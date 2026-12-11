@@ -450,6 +450,8 @@ input.number-control-input {
   color: var(--text-tertiary);
   font-size: 0.82em;
   line-height: 1.35;
+  /* A folder path has long unbroken segments: it wraps inside its box, never under the badge. */
+  overflow-wrap: anywhere;
 }
 
 .ksel-option-badge {

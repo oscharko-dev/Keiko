@@ -112,6 +112,27 @@ describe("RepositoryToolbar — Connect to Chat", () => {
     expect(screen.queryByRole("option", { name: "Add repository" })).not.toBeInTheDocument();
   });
 
+  // #4667: a repository whose location Keiko cannot read stays listed but cannot be opened.
+  it("lists a repository whose location cannot be read as unavailable, never as a choice", async () => {
+    const user = userEvent.setup();
+    const locked: ProjectWithAvailability = {
+      ...REPO,
+      path: "/repos/locked",
+      name: "locked",
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name",
+    };
+    const props = { ...baseProps(), repositories: [REPO, locked] };
+    render(<RepositoryToolbar {...props} />);
+    await user.click(screen.getByRole("combobox", { name: "Repository" }));
+    const option = await screen.findByRole("option", { name: /locked/ });
+    expect(option).toBeDisabled();
+    expect(option).toHaveTextContent("Unavailable");
+    await user.click(option);
+    expect(props.onSelectRepository).not.toHaveBeenCalled();
+  });
+
   // A locked window keeps the Repository picker disabled so its bound task-workspace project cannot
   // be swapped out. The Add repository action must still reach the operator — otherwise a locked
   // window is the only surface and it hides that entry entirely (#3390 follow-up).

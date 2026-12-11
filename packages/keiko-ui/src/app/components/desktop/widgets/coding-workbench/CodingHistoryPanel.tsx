@@ -8,13 +8,13 @@ import { FOLDER_WORKSPACE_BRANCH } from "@oscharko-dev/keiko-contracts/runtime/t
 import { ApiError } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import {
-  CODING_HISTORY_CHANGED,
   exportCodingTask,
   fetchCodingHistory,
   importCodingTask,
   saveCodingTaskExport,
   updateCodingTask,
 } from "@/lib/coding-history-api";
+import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-events";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";

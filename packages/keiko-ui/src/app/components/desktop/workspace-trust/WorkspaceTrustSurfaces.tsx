@@ -3,8 +3,9 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { WorkspaceTrustReason, WorkspaceTrustStatus } from "@oscharko-dev/keiko-contracts";
-import type { MessageKey } from "@/lib/i18n-messages.en";
-import { useTranslate } from "@/lib/i18n";
+import type { OptionalWidgetMessageKey as MessageKey } from "@/lib/i18n-messages.optional.en";
+// Only windows show these surfaces, so their words load with them, not with the shell.
+import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import type { WorkspaceTrustFailure } from "@/lib/workspace-trust-api";
 import { useDialogTabTrap } from "../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../hooks/useModalInteractionLock";

@@ -92,11 +92,11 @@ export interface VerificationDeps {
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
   readonly now?: (() => number) | undefined;
   readonly fs?: WorkspaceFs | undefined;
-  readonly resolveExecutable?: RunCommandDeps["resolveExecutable"] | undefined;
-  readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"] | undefined;
-  readonly platform?: RunCommandDeps["platform"] | undefined;
+  readonly resolveExecutable?: RunCommandDeps["resolveExecutable"];
+  readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"];
+  readonly platform?: RunCommandDeps["platform"];
   // #4496: the pinned Windows runtime supervisor, which runs each step in a per-run AppContainer.
-  readonly windowsStepSupervisor?: RunCommandDeps["windowsStepSupervisor"] | undefined;
+  readonly windowsStepSupervisor?: RunCommandDeps["windowsStepSupervisor"];
   // #4496: the workspace the steps run in, when it is not `workspace` itself: a private copy that
   // leaves credential-named entries out. Asked for at each step, after the dependency bootstrap
   // installed into `workspace`, so the first step's request makes the copy and the others share it.

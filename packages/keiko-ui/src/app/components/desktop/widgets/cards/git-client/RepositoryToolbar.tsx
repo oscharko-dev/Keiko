@@ -10,6 +10,7 @@ import {
 import type { GitRepositoryStatusResponse, ProjectWithAvailability } from "@/lib/types";
 import { Icons } from "../../../Icons";
 import KeikoSelect, { type KeikoSelectProps } from "../../../KeikoSelect";
+import { unreadableLocation } from "../../../windows/listedRegistration";
 import { BranchSelector } from "./BranchSelector";
 import { SyncControl, type GitSyncView } from "./SyncControl";
 import type { SyncOutcomeView } from "./sync-outcome";
@@ -94,7 +95,7 @@ function repositorySections(
   addRepositoryLabel: string | undefined,
   selectedPath: string | null,
   repositorySelectionLocked: boolean,
-  boundWorkspaceLabel: string,
+  labels: RepositoryOptionLabels,
 ): RepositorySection[] {
   const sections: RepositorySection[] = [
     {
@@ -102,7 +103,11 @@ function repositorySections(
         value: repo.path,
         label: repo.name,
         description:
-          repositorySelectionLocked && repo.path === selectedPath ? boundWorkspaceLabel : repo.path,
+          repositorySelectionLocked && repo.path === selectedPath
+            ? labels.boundWorkspace
+            : repo.path,
+        // A repository whose location Keiko cannot read cannot be opened (#4667).
+        ...(unreadableLocation(repo) ? { disabled: true, badge: labels.unavailable } : {}),
       })),
     },
   ];
@@ -316,6 +321,19 @@ const REPOSITORY_TRIGGER_STYLE: CSSProperties = {
   color: "var(--fg)",
 };
 
+interface RepositoryOptionLabels {
+  readonly boundWorkspace: string;
+  readonly unavailable: string;
+}
+
+function useRepositoryOptionLabels(): RepositoryOptionLabels {
+  const t = useTranslate();
+  return {
+    boundWorkspace: t("gitClientWindow.ui.boundWorkspace"),
+    unavailable: t("gitClientWindow.ui.repositoryUnavailable"),
+  };
+}
+
 function RepositoryCell({
   repositories,
   selectedPath,
@@ -335,6 +353,7 @@ function RepositoryCell({
   // when locked, `LockedAddRepositoryButton` below exposes the action as a separate control that
   // stays clickable without changing the bound project.
   const menuAddRepositoryLabel = repositorySelectionLocked ? undefined : addRepository?.label;
+  const labels = useRepositoryOptionLabels();
   return (
     <ToolbarCell label={t("gitClientWindow.ui.repository")} minWidth={248}>
       <span
@@ -355,7 +374,7 @@ function RepositoryCell({
             menuAddRepositoryLabel,
             selectedPath,
             repositorySelectionLocked,
-            t("gitClientWindow.ui.boundWorkspace"),
+            labels,
           )}
           onValueChange={(value) => {
             if (value === ADD_REPOSITORY_OPTION) addRepository?.onSelect();

@@ -1195,8 +1195,7 @@ export interface UiHandlerDeps
   readonly redactionSecrets?: readonly string[] | undefined;
   // Optional deployment replacement for the default mode-independent memory category denylist.
   // Category names and matched bodies remain inside the capture policy boundary.
-  readonly memoryDeniedCategoryMatchers?:
-    CapturePolicyOptions["deniedCategoryMatchers"] | undefined;
+  readonly memoryDeniedCategoryMatchers?: CapturePolicyOptions["deniedCategoryMatchers"];
   // UI-local persistence (ADR-0013). Holds projects, chats, and chat messages. Tests inject the
   // in-memory store via createInMemoryUiStore; production wiring resolves a node:sqlite file path.
   readonly store: UiStore;
@@ -1495,8 +1494,7 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
   readonly closeActivityLogOnDispose?: boolean | undefined;
   // Optional deployment replacement for the default memory category denylist. Production leaves
   // this unset unless an operator supplies a reviewed, ReDoS-safe policy at composition time.
-  readonly memoryDeniedCategoryMatchers?:
-    CapturePolicyOptions["deniedCategoryMatchers"] | undefined;
+  readonly memoryDeniedCategoryMatchers?: CapturePolicyOptions["deniedCategoryMatchers"];
   readonly workspaceScriptTrust?: WorkspaceScriptTrustService | undefined;
   // Optional injected registry (tests); a fresh bounded registry is created otherwise.
   readonly registry?: RunRegistry | undefined;
@@ -1588,7 +1586,7 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
   // Test-only dynamic updater facts/runner seams. Production always derives facts from the
   // executing package and uses the governed command runner.
   readonly updateRuntimeFacts?: (() => UpdateRuntimeFacts) | undefined;
-  readonly updateRunCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"] | undefined;
+  readonly updateRunCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
   readonly updatePreflightCatalog?: ReleaseImpactCatalog | undefined;
   readonly updateStartupRecovery?: UpdateStartupRecoveryPort | undefined;
   readonly portableHandoffShutdown?:
@@ -2916,7 +2914,7 @@ function buildUpdateSession(options: {
   readonly portableHandoffRuntime: ProductionPortableHandoffRuntime;
   readonly updateSessionLock: UpdateSessionLock;
   readonly runtimeFacts?: (() => UpdateRuntimeFacts) | undefined;
-  readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"] | undefined;
+  readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
 }): UpdateSessionManager {
   if (options.injected !== undefined) return options.injected;
   return createUpdateSessionManager({
@@ -3380,8 +3378,10 @@ export function ensureManagedTaskWorkspaceIdentity(input: {
   /** The UI database path, so the repository registration asks the canonical containment rule. */
   readonly uiDbPath?: string | undefined;
   readonly activityLog?: ServerLogSink | undefined;
+  /** False for an existing workspace: the repository it was bound from is never registered again. */
+  readonly registerRepository?: boolean | undefined;
 }): void {
-  ensureBoundRepositoryProject(input);
+  if (input.registerRepository !== false) ensureBoundRepositoryProject(input);
   ensureManagedProjectIdentity(input);
   if (input.workspaceScriptTrust.trustLevelForRoot(input.instance.repositoryRoot) !== "trusted") {
     return;
@@ -3407,6 +3407,7 @@ function ensureManagedProjectIdentity(input: {
     input.uiStore.createProject(
       path,
       `${basename(input.instance.repositoryRoot)} · Coding Workbench`,
+      input.correlationId,
     );
     return;
   }
@@ -3414,7 +3415,7 @@ function ensureManagedProjectIdentity(input: {
   if (managedManifestMatchesLiveRoot(manifest, path, liveRoot)) return;
   // A recreated managed worktree may reuse its path. Reconnect revokes its old trust before the
   // new identity can serve editor actions; a current repository grant is reconsidered afterward.
-  input.uiStore.reconnectProject(path);
+  input.uiStore.reconnectProject(path, input.correlationId);
   const refreshed = input.uiStore.findWorkspaceManifestRecordByProject(path);
   if (refreshed === undefined || !managedManifestMatchesLiveRoot(refreshed, path, liveRoot)) {
     throw new Error("Managed workspace manifest identity could not be refreshed.");
@@ -3478,7 +3479,7 @@ function ensureBoundRepositoryProject(input: {
     );
     return;
   }
-  input.uiStore.createProject(repositoryRoot, basename(repositoryRoot));
+  input.uiStore.createProject(repositoryRoot, basename(repositoryRoot), input.correlationId);
   logTaskWorkspaceRepositoryRegistration(
     input.activityLog ?? processServerLogSink(),
     input.correlationId,
@@ -3507,6 +3508,7 @@ function withManagedWorkspaceIdentity(
     activate: async (request): ReturnType<WorkspaceProvisioningService["activate"]> => {
       const result = await provisioning.activate(request);
       ensureManagedTaskWorkspaceIdentity({
+        registerRepository: false,
         uiStore,
         workspaceScriptTrust,
         instance: result.instance,
@@ -3520,6 +3522,7 @@ function withManagedWorkspaceIdentity(
     ensureIdentity: (instance): void => {
       provisioning.ensureIdentity?.(instance);
       ensureManagedTaskWorkspaceIdentity({
+        registerRepository: false,
         uiStore,
         workspaceScriptTrust,
         instance,
@@ -3569,8 +3572,9 @@ function buildWorkspaceProvisioning(
     redactString: args.redactString,
     now: () => Date.now(),
     newId: randomUUID,
-    ensureManagedWorkspaceIdentity: (instance, correlationId): void => {
+    ensureManagedWorkspaceIdentity: (instance, correlationId, identityOptions): void => {
       ensureManagedTaskWorkspaceIdentity({
+        ...(identityOptions?.registerRepository === false ? { registerRepository: false } : {}),
         uiStore,
         workspaceScriptTrust,
         instance,
@@ -3826,7 +3830,7 @@ function seedInitialProject(
     );
     return undefined;
   }
-  const project = store.createProject(normalizedPath);
+  const project = store.createProject(normalizedPath, undefined, correlationId);
   if (trustSource === "explicit-launcher-selection") {
     workspaceScriptTrust.grant(project.path, correlationId);
   }
@@ -5401,6 +5405,8 @@ function activityAwareWorkspaceLifecycle(
     listAll: lifecycle.listAll,
     selectable: lifecycle.selectable,
     getActive: lifecycle.getActive,
+    activeWorkspaceId: lifecycle.activeWorkspaceId,
+    activeRepositoryRoot: lifecycle.activeRepositoryRoot,
     selectLocal: purgingSelection(lifecycle.selectLocal, purge),
     selectFolder: purgingSelection(lifecycle.selectFolder, purge),
     setActive: (request): ReturnType<WorkspaceLifecycleService["setActive"]> => {

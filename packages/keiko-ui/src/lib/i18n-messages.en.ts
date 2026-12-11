@@ -126,28 +126,6 @@ export const EN_MESSAGES = {
   "editor.command.cancelVerification": "Cancel Verification",
   "editor.command.trustWorkspaceScripts": "Trust Workspace Scripts",
   "editor.command.revokeWorkspaceScriptTrust": "Revoke Workspace Script Trust",
-  "settings.profiles.reset": "Reset to Default",
-  "settings.profiles.portabilityTitle": "Profile portability",
-  "settings.profiles.portabilityDescription":
-    "Export a server-redacted profile or preview every setting before importing it as a new profile.",
-  "settings.profiles.export": "Export selected profile",
-  "settings.profiles.importFile": "Import profile file",
-  "settings.profiles.switchAfterImport": "Switch after import",
-  "settings.profiles.proposedName": "New profile: {name}",
-  "settings.profiles.setting": "Setting",
-  "settings.profiles.disposition": "Change",
-  "settings.profiles.value": "Value or reason",
-  "settings.profiles.disposition.add": "Add",
-  "settings.profiles.disposition.change": "Change",
-  "settings.profiles.disposition.noOp": "No change",
-  "settings.profiles.disposition.rejected": "Rejected",
-  "settings.profiles.applyImport": "Apply import",
-  "settings.profiles.exported": "Profile exported.",
-  "settings.profiles.exportedRedacted": "Profile exported with {count} unsafe value(s) removed.",
-  "settings.profiles.imported": "Profile imported as a new profile.",
-  "settings.profiles.fileTooLarge": "The profile file exceeds the 64 KiB import limit.",
-  "settings.profiles.invalid": "The profile import could not be validated or applied.",
-  "settings.profiles.stale": "Profiles changed after the preview. Preview the file again.",
   "boundRoot.pickerLabel": "{surface} root",
   "boundRoot.surface.problems": "Problems",
   "boundRoot.surface.debug": "Debug",
@@ -162,57 +140,6 @@ export const EN_MESSAGES = {
   "boundRoot.denied.rootBindingRequired":
     "This window acts on one workspace root and none was chosen. The focused root is never used automatically, so choose a root above to continue.",
   "boundRoot.denied.placeholder": "No root chosen",
-  "workspaceTrust.title": "Workspace Trust",
-  "workspaceTrust.restrictedMode": "Restricted Mode",
-  "workspaceTrust.trustedMode": "Trusted workspace",
-  "workspaceTrust.unavailable": "Workspace Trust unavailable",
-  "workspaceTrust.manage": "Manage Workspace Trust",
-  "workspaceTrust.loading": "Loading server-owned trust state…",
-  "workspaceTrust.retry": "Retry",
-  "workspaceTrust.loadFailed":
-    "Workspace Trust could not be read safely. Execution capabilities remain unavailable.",
-  "workspaceTrust.updateFailed":
-    "The server did not confirm the trust change. This workspace remains restricted.",
-  "workspaceTrust.updateFailedTrusted":
-    "The server did not confirm the trust change. This workspace remains trusted.",
-  "workspaceTrust.errorCode": "Error code: {code}",
-  "workspaceTrust.supportId": "Support ID: {correlationId}",
-  "workspaceTrust.banner.editor":
-    "Workspace scripts, language servers, and agent execution remain unavailable for this root.",
-  "workspaceTrust.banner.commands":
-    "Repository-authored commands remain disabled until this root is trusted.",
-  "workspaceTrust.banner.languages":
-    "Managed language servers remain disabled until this root is trusted.",
-  "workspaceTrust.reason.humanGrant": "Trust was granted explicitly for the current workspace.",
-  "workspaceTrust.reason.derivedFromTrustedRoot": "Derived from the trusted repository.",
-  "workspaceTrust.reason.humanRevocation": "Trust was revoked explicitly for this workspace.",
-  "workspaceTrust.reason.identityChanged": "Trust expired because the workspace identity changed.",
-  "workspaceTrust.reason.manifestChanged": "Trust expired because the workspace manifest changed.",
-  "workspaceTrust.reason.trustBasisChanged":
-    "Trust expired because the workspace manifest changed.",
-  "workspaceTrust.reason.policy": "Deployment policy requires this workspace to stay restricted.",
-  "workspaceTrust.reason.stateUnavailable":
-    "No current server-validated trust grant is available for this workspace.",
-  "workspaceTrust.dialog.grantTitle": "Trust this workspace?",
-  "workspaceTrust.dialog.grantBody":
-    "Trusting allows workspace scripts, language servers, and agent execution for this root. Repository-authored code may run with the authority allowed by policy.",
-  "workspaceTrust.dialog.revokeTitle": "Revoke trust for this workspace?",
-  "workspaceTrust.dialog.revokeBody":
-    "Revoking trust stops or disables workspace scripts, language servers, and agent execution for this root.",
-  "workspaceTrust.dialog.cancel": "Cancel",
-  "workspaceTrust.dialog.trust": "Trust workspace",
-  "workspaceTrust.dialog.revoke": "Revoke trust",
-  "workspaceTrust.dialog.waiting": "Waiting for server…",
-  "workspaceTrust.action.trust": "Trust",
-  "workspaceTrust.action.revoke": "Revoke",
-  "workspaceTrust.management.description":
-    "Review every registered root and make an explicit trust decision. Trust decisions are stored and enforced by the local server.",
-  "workspaceTrust.management.digestHelp":
-    "A grant is bound to the current workspace identity and manifest. Keiko returns to Restricted Mode when either changes.",
-  "workspaceTrust.management.empty": "No registered workspace roots are available.",
-  "workspaceTrust.settings.description":
-    "Review or revoke the execution trust assigned to registered workspace roots.",
-  "workspaceTrust.settings.open": "Open Workspace Trust",
   "rail.figma": "Figma Snapshot",
   "rail.lightMode": "Light mode",
   "rail.darkMode": "Dark mode",
@@ -261,6 +188,8 @@ export const EN_MESSAGES = {
     "The active task workspace failed re-verification. Re-bind it before starting a coding run.",
   "workspace.binding.provisionFailed":
     "The task workspace could not be verified and activated. Review the repository and try again.",
+  "workspace.binding.moduleLoadFailed":
+    "Keiko could not load the task workspace setup. Reload Keiko and try again.",
   "workspace.binding.repairOperatorRequired":
     "This recovery needs an operator first. Inspect the managed worktree, then retry the repair.",
   "workspace.selection.one": "1 workspace window selected",
@@ -496,9 +425,7 @@ export const EN_MESSAGES = {
   "command.open": "Open {label}",
   "command.openEditorSettings": "Open Editor settings",
   "command.toggleTheme": "Toggle light / dark theme",
-  "command.undo": "Undo (window and panel changes only)",
   "command.undoLabelled": "Undo: {label}",
-  "command.redo": "Redo (window and panel changes only)",
 
   // #3591: gateway failures on the desktop chat surfaces (format-error.ts). A slow gateway is not a
   // broken gateway, and neither text blames the size of the request.

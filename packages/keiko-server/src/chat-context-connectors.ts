@@ -36,11 +36,11 @@ export interface ChatConnectorTools {
 
 interface ConnectorChat {
   readonly selectedModel?: string | undefined;
-  readonly mcpServers?: Chat["mcpServers"] | undefined;
-  readonly jiraPodBinding?: Chat["jiraPodBinding"] | undefined;
-  readonly githubPodBinding?: Chat["githubPodBinding"] | undefined;
-  readonly localKnowledgeScope?: Chat["localKnowledgeScope"] | undefined;
-  readonly localKnowledgeScopes?: Chat["localKnowledgeScopes"] | undefined;
+  readonly mcpServers?: Chat["mcpServers"];
+  readonly jiraPodBinding?: Chat["jiraPodBinding"];
+  readonly githubPodBinding?: Chat["githubPodBinding"];
+  readonly localKnowledgeScope?: Chat["localKnowledgeScope"];
+  readonly localKnowledgeScopes?: Chat["localKnowledgeScopes"];
 }
 type ConnectorDepsKey =
   | "mcpSettings"

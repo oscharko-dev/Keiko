@@ -130,6 +130,7 @@ describe("workbench execution location restoration", () => {
   it.each([
     [new ApiError("REPOSITORY_UNREACHABLE", "unreachable", 503), "git-unreadable"],
     [new ApiError("MISSING_REPOSITORY", "missing", 404), "unregistered"],
+    [new ApiError("RUN_ACTIVE", "A coding run is still active.", 409), "run-active"],
     [new ApiError("UNSAFE_PATH", "unsafe", 400), undefined],
     [new Error("WORKSPACE_REFRESH_UNAVAILABLE"), undefined],
   ])("names the server's cause of a failed checkout (%s)", async (failure, reason) => {
@@ -152,6 +153,32 @@ describe("workbench execution location restoration", () => {
     });
     await waitFor(() => expect(result.current.error).toBe(true));
     expect(result.current.reason).toBe(reason);
+  });
+
+  it("keeps the run-active refusal of a new worktree as its own cause", async () => {
+    mocks.bindVerifiedTaskWorkspace.mockResolvedValue({
+      ok: false,
+      stage: "activate",
+      code: "RUN_ACTIVE",
+    });
+    const { result } = renderHook(useWorkbenchExecutionLocation, {
+      initialProps: {
+        root: "/repo",
+        branch: "main",
+        location: "worktree" as const,
+        activeInstance: null,
+        workspaceLoading: false,
+        workspaceError: false,
+        branchLoading: false,
+        branchError: false,
+        branchDenied: false,
+        runIsActive: false,
+        folderMode: false,
+        refresh,
+      },
+    });
+    await waitFor(() => expect(result.current.error).toBe(true));
+    expect(result.current.reason).toBe("run-active");
   });
 
   // #4068: before readiness answers, the runtime's confinable locations are unknown, so the default

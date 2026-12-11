@@ -3,15 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingHistoryTask } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { FOLDER_WORKSPACE_BRANCH } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import { CodingHistoryPanel, CodingHistoryWindowHost } from "./CodingHistoryPanel";
-import {
-  CODING_HISTORY_CHANGED,
-  fetchCodingHistory,
-  updateCodingTask,
-} from "@/lib/coding-history-api";
+import { fetchCodingHistory, updateCodingTask } from "@/lib/coding-history-api";
+import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-events";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 
 vi.mock("@/lib/coding-history-api", () => ({
-  CODING_HISTORY_CHANGED: "keiko:coding-history-changed",
   fetchCodingHistory: vi.fn(),
   updateCodingTask: vi.fn(),
 }));

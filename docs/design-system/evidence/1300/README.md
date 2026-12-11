@@ -777,3 +777,31 @@ captures and 14 editor reference captures. The 427 component and 160 editor prob
 gated differences. The seven Axe modes recorded zero serious or critical findings and zero
 unresolved incomplete findings. The browser manifest binds the CSS and capture inputs of the same
 source tree.
+
+## Dependabot #4668 lockfile rerun — 2026-12-10
+
+PR #4667 integrates the Dependabot group #4668 (Monaco 0.58.0, Mermaid 12.4.1, Vite 8.4.1 and the
+other updates recorded in `docs/release/2296-dependency-security-closeout.md`), a change of
+`package.json`, `package-lock.json` and `packages/keiko-ui/package.json`. All four original producers
+passed in the Linux gates image (Node 26.13.1) on a copy of the branch's pre-rebase head (a local commit that was never pushed). The sources that
+the records hash are the ones pushed in `3b3ce60d7` of PR #4667, whose tree is the one to check out.
+Component and editor fidelity passed with zero gated differences, the browser replay captured all 108
+scenarios without page errors, unexpected API requests, missing selectors, crashes, visible error
+notices or unavailable workspace trust, the editor captured all 14 reference pages, and the seven
+accessibility modes reported zero serious or critical violations and zero unresolved incomplete
+findings. The checked-in PNGs retain their original capture provenance. The generated JSON records
+the new run.
+
+## Repository removal review rounds — 2026-12-10 (#4667)
+
+`packages/keiko-ui/src/app/globals.css` gained `overflow-wrap: anywhere` on `.ksel-option-desc`, so a
+long repository path in the Coding Workbench picker wraps inside its option. The first-load message
+catalogs lost 23 dead copies of Settings strings, and the `workspaceTrust.*` strings moved to the
+optional widget catalogs, which keeps the first-load JavaScript under its unchanged ceiling. The
+German catalog names the Workspace Trust window "Arbeitsbereichsvertrauen". All four original
+producers passed in the Linux gates image (Node 26.13.1) on a clean export of `afd18b372`.
+Component fidelity recorded zero gated differences and no missing selectors, the browser replay
+captured all 108 scenarios, the editor recorded zero gated differences over 160 probes and captured
+all 14 reference pages, and the seven accessibility modes reported zero serious or critical
+violations and zero unresolved incomplete findings. The checked-in PNGs retain their original capture
+provenance. The generated JSON records the new run.

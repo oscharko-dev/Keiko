@@ -56,6 +56,7 @@ import {
   sharedFetchChatsWithEvidence,
   isInFlight,
   notifyChatDeleted,
+  notifyProjectRemoved,
   notifyChatUpsert,
   pickChatModelId,
   RUN_SUMMARY_SYNC_INTERVAL_MS,
@@ -93,6 +94,7 @@ import {
   registerChatWindowRuntime,
   chatScopeTransition,
 } from "../windows/chatWindowActivity";
+import { CODING_HISTORY_CHANGED, removedRepositoryOf } from "@/lib/coding-history-events";
 
 const runSummaryModule = vi.hoisted(() => {
   let finishLoad = (): void => undefined;
@@ -1641,6 +1643,297 @@ describe("useChatSession bootstrap", () => {
     expect(memory.result.current.memoryEnabled).toBe(false);
   });
 
+  it("drops a project another surface removed, with its conversation when it was active", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo"), project("/repo-other")],
+    });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [message()] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+
+    window.dispatchEvent(new CustomEvent("keiko:project-removed", { detail: { path: "/repo" } }));
+    act(() => {
+      notifyProjectRemoved("/repo-other");
+    });
+    expect(result.current.projects.map((item) => item.path)).toEqual(["/repo"]);
+    expect(result.current.activeProject?.path).toBe("/repo");
+
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+    expect(result.current.projects).toEqual([]);
+    expect(result.current.activeProject).toBeUndefined();
+    expect(result.current.activeChat).toBeUndefined();
+    expect(result.current.chats).toEqual([]);
+    expect(result.current.messages).toEqual([]);
+  });
+
+  // #4667: the session opens another project itself, in every tab, when the shown one is removed;
+  // before, only the Workbench window that removed it did, so another tab kept a removed project.
+  it("opens another available project when the one it shows is removed", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [
+        project("/repo"),
+        project("/repo-gone", { available: false }),
+        project("/repo-other"),
+      ],
+    });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo-other"));
+    expect(result.current.projects.map((item) => item.path)).toEqual(["/repo-gone", "/repo-other"]);
+  });
+
+  it("hears a removal another tab of the browser shared, and nothing else on that channel", async () => {
+    const diagnostics = vi.fn();
+    setClientDiagnosticWriter(diagnostics);
+    // The removal took the repository's Coding tasks with it; this tab's history windows and task
+    // sessions hear it as they would from a removal in this tab.
+    const historyRemovals: string[] = [];
+    const onHistoryChange = (event: Event): void => {
+      const removed = removedRepositoryOf(event);
+      if (removed !== undefined) historyRemovals.push(removed);
+    };
+    window.addEventListener(CODING_HISTORY_CHANGED, onHistoryChange);
+    try {
+      vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+      vi.mocked(fetchProjects).mockResolvedValue({
+        projects: [project("/repo"), project("/repo-other")],
+      });
+      vi.mocked(fetchChats).mockResolvedValue({ chats: [] });
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+      const share = (key: string, newValue: string | null): void => {
+        act(() => {
+          window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
+        });
+      };
+
+      share("keiko:project-removed", null);
+      share("keiko:project-removed", "nonce-without-path");
+      share("keiko.other", "nonce\n/repo-other");
+      expect(result.current.projects.map((item) => item.path)).toEqual(["/repo", "/repo-other"]);
+      const received = (): number =>
+        diagnostics.mock.calls.filter(
+          ([, meta]) =>
+            (meta as { composerActivity?: string } | undefined)?.composerActivity ===
+            "project-removal-received",
+        ).length;
+      expect(received()).toBe(0);
+      expect(historyRemovals).toEqual([]);
+
+      share("keiko:project-removed", "nonce-1\n/repo-other");
+      expect(result.current.projects.map((item) => item.path)).toEqual(["/repo"]);
+      expect(received()).toBe(1);
+      expect(historyRemovals).toEqual(["/repo-other"]);
+    } finally {
+      window.removeEventListener(CODING_HISTORY_CHANGED, onHistoryChange);
+      resetClientDiagnosticWriter();
+    }
+  });
+
+  it("shares a removal with the other tabs, and says so when the browser refuses it", () => {
+    const setItem = vi.spyOn(window.localStorage, "setItem");
+    const removeItem = vi.spyOn(window.localStorage, "removeItem");
+    const diagnostics = vi.fn();
+    setClientDiagnosticWriter(diagnostics);
+    try {
+      notifyProjectRemoved("/work/shared");
+      expect(setItem).toHaveBeenCalledWith(
+        "keiko:project-removed",
+        expect.stringMatching(/^[^\n]+\n\/work\/shared$/u),
+      );
+      // The key holds the removal for an instant only.
+      expect(removeItem).toHaveBeenCalledWith("keiko:project-removed");
+      expect(diagnostics).not.toHaveBeenCalled();
+
+      setItem.mockImplementation(() => {
+        throw new DOMException("Blocked.", "SecurityError");
+      });
+      expect(() => {
+        notifyProjectRemoved("/work/blocked");
+      }).not.toThrow();
+      expect(diagnostics).toHaveBeenCalledWith(
+        "[keiko] project removal not shared with other tabs",
+        expect.objectContaining({ kind: "other", errorKind: "write-failed" }),
+      );
+    } finally {
+      setItem.mockRestore();
+      removeItem.mockRestore();
+      resetClientDiagnosticWriter();
+    }
+  });
+
+  // #4667: an answer still arriving for a removed project's chat is stopped by the session that
+  // receives it, whichever window shows it; the server already deleted the chat.
+  it("stops an answer it is still receiving when its project is removed", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    let activeSignal: AbortSignal | undefined;
+    vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal, handlers) => {
+      activeSignal = signal;
+      return new Promise((resolve) =>
+        signal.addEventListener(
+          "abort",
+          () => {
+            handlers.onCancelled();
+            resolve();
+          },
+          { once: true },
+        ),
+      );
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    act(() => {
+      void result.current.sendMessage({ text: "Summarize the repository." });
+    });
+    await waitFor(() => expect(activeSignal).toBeDefined());
+    expect(activeSignal?.aborted).toBe(false);
+
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+
+    expect(activeSignal?.aborted).toBe(true);
+    await waitFor(() => expect(result.current.sendStatus).not.toBe("streaming"));
+    expect(result.current.messages).toEqual([]);
+  });
+
+  it("keeps an answer it is receiving when another project is removed", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo"), project("/repo-other")],
+    });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    let activeSignal: AbortSignal | undefined;
+    vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal) => {
+      activeSignal = signal;
+      return new Promise(() => undefined);
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    act(() => {
+      void result.current.sendMessage({ text: "Summarize the repository." });
+    });
+    await waitFor(() => expect(activeSignal).toBeDefined());
+
+    act(() => {
+      notifyProjectRemoved("/repo-other");
+    });
+
+    expect(activeSignal?.aborted).toBe(false);
+  });
+
+  // The answer belongs to the project it was started in. Opening another project moves the
+  // navigation target there while the answer still arrives; removing that other project must not
+  // stop it (#4667).
+  it("keeps an answer started in one project when the project being opened is removed", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo"), project("/repo-other")],
+    });
+    const otherChats = deferred<Awaited<ReturnType<typeof fetchChats>>>();
+    vi.mocked(fetchChats).mockImplementation((projectPath: string) =>
+      projectPath === "/repo-other"
+        ? otherChats.promise
+        : Promise.resolve({ chats: [chat({ id: "chat-live-id" })] }),
+    );
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    let activeSignal: AbortSignal | undefined;
+    vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal) => {
+      activeSignal = signal;
+      return new Promise(() => undefined);
+    });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    act(() => {
+      void result.current.sendMessage({ text: "Summarize the repository." });
+    });
+    await waitFor(() => expect(activeSignal).toBeDefined());
+    act(() => {
+      void result.current.openProject(project("/repo-other"));
+    });
+    await waitFor(() =>
+      expect(vi.mocked(fetchChats).mock.calls.some(([path]) => path === "/repo-other")).toBe(true),
+    );
+
+    act(() => {
+      notifyProjectRemoved("/repo-other");
+    });
+
+    expect(activeSignal?.aborted).toBe(false);
+  });
+
+  it("supersedes a chat navigation into the removed project", async () => {
+    const opened = chat({ id: "chat-opened", projectPath: "/repo", updatedAt: 5 });
+    const pending = deferred<Awaited<ReturnType<typeof fetchChatMessages>>>();
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({
+      chats: [chat({ id: "chat-live-id", updatedAt: 10 }), opened],
+    });
+    vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [message()] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+
+    vi.mocked(fetchChatMessages).mockReturnValueOnce(pending.promise);
+    let navigation: Promise<void> | undefined;
+    act(() => {
+      navigation = result.current.openChat(opened);
+    });
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+    pending.resolve({ messages: [message()] });
+    await act(async () => {
+      await navigation;
+    });
+    expect(result.current.activeChat).toBeUndefined();
+    expect(result.current.messages).toEqual([]);
+  });
+
+  it("keeps a chat navigation into another project when an unrelated project is removed", async () => {
+    const opened = chat({ id: "chat-opened", projectPath: "/repo", updatedAt: 5 });
+    const pending = deferred<Awaited<ReturnType<typeof fetchChatMessages>>>();
+    vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
+    vi.mocked(fetchProjects).mockResolvedValue({
+      projects: [project("/repo"), project("/repo-other")],
+    });
+    vi.mocked(fetchChats).mockResolvedValue({
+      chats: [chat({ id: "chat-live-id", updatedAt: 10 }), opened],
+    });
+    vi.mocked(fetchChatMessages).mockResolvedValueOnce({ messages: [message()] });
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+
+    vi.mocked(fetchChatMessages).mockReturnValueOnce(pending.promise);
+    let navigation: Promise<void> | undefined;
+    act(() => {
+      navigation = result.current.openChat(opened);
+    });
+    act(() => {
+      notifyProjectRemoved("/repo-other");
+    });
+    pending.resolve({ messages: [message()] });
+    await act(async () => {
+      await navigation;
+    });
+    expect(result.current.activeChat?.id).toBe("chat-opened");
+  });
+
   it("keeps chat mutation broadcasts inside their owning project catalog", async () => {
     const projectBChat = chat({ id: "chat-b", projectPath: "/repo-b", updatedAt: 20 });
     vi.mocked(fetchModels).mockResolvedValue({ models: [model({ id: "chat-live" })] });
@@ -2788,6 +3081,58 @@ describe("useChatSession conversation switch — composer isolation", () => {
     expect(result.current.activeChat?.id).toBe("chat-2");
     expect(result.current.draft).toBe("");
     expect(result.current.pendingAttachments).toEqual([]);
+  });
+
+  it("drops the staged attachments of the project that was removed, and only of it", async () => {
+    const { result } = await setupTwoChatSession();
+    await act(async () => {
+      await result.current.addPendingAttachment(
+        new File(["staged"], "notes.txt", { type: "text/plain" }),
+      );
+    });
+    expect(result.current.pendingAttachments).toHaveLength(1);
+
+    act(() => {
+      notifyProjectRemoved("/unrelated");
+    });
+    expect(result.current.pendingAttachments).toHaveLength(1);
+
+    act(() => {
+      notifyProjectRemoved("/repo");
+    });
+    expect(result.current.activeChat).toBeUndefined();
+    expect(result.current.pendingAttachments).toEqual([]);
+  });
+
+  it("forgets an uploaded image of the removed project without deleting it again", async () => {
+    const preview = "blob:removed-project-preview";
+    const create = vi.spyOn(URL, "createObjectURL").mockReturnValue(preview);
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    try {
+      const { result } = await setupTwoChatSession();
+      await act(async () => {
+        expect(
+          await result.current.addPendingAttachment(
+            new File(["image"], "screen.png", { type: "image/png" }),
+          ),
+        ).toEqual({ ok: true });
+      });
+      expect(uploadConversationAttachment).toHaveBeenCalledTimes(1);
+      expect(result.current.pendingAttachments.map(({ kind }) => kind)).toEqual(["image"]);
+
+      act(() => {
+        notifyProjectRemoved("/repo");
+      });
+
+      expect(result.current.pendingAttachments).toEqual([]);
+      expect(revoke).toHaveBeenCalledWith(preview);
+      // The server deleted the chat and its staged images with the repository.
+      expect(deleteConversationAttachment).not.toHaveBeenCalled();
+      expect(result.current.error).toBeUndefined();
+    } finally {
+      create.mockRestore();
+      revoke.mockRestore();
+    }
   });
 
   it("keeps the composer when the same chat is re-opened", async () => {
@@ -6022,6 +6367,114 @@ describe("useChatSession canonical Voice FIFO", () => {
       vi.useRealTimers();
     }
   });
+
+  it("purges a removed project's queued voice turns without resuming a suspended head", async () => {
+    const chatA = chat({ id: "chat-a", updatedAt: 2 });
+    const chatB = chat({ id: "chat-b", updatedAt: 1, projectPath: "/repo-b" });
+    const rendered = await setupVoiceQueueSession([chatA, chatB]);
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    vi.mocked(sendDesktopChat).mockRejectedValue(new TypeError("network unavailable"));
+    vi.useFakeTimers();
+    try {
+      let second: Promise<SendMessageOutcome> | undefined;
+      act(() => {
+        void rendered.result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("suspended A", "suspended-a", chatA),
+        );
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      act(() => {
+        second = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+          canonicalVoiceTurn("queued B", "queued-b", chatB),
+        );
+        notifyProjectRemoved("/repo-b");
+      });
+      await expect(second).resolves.toEqual({ status: "failed", retryable: false });
+      expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The turn whose request is still awaiting its answer when its project is removed has left the
+  // outbox already. Its late "chat closed" answer is a cancellation: it must not suspend the whole
+  // page's outbox, because nothing is left for the person to retry or discard and every other
+  // chat's spoken turn would wait behind it. (The purge aborts the delivery, which turns the late
+  // answer into a cancellation, so no separate guard around the suspension is needed.)
+  // The removal can land before the request answers or while the failed send is being reconciled
+  // against the server. Either way a surviving chat's spoken turn must still reach the server (#4667).
+  it.each(["before its request answers", "while its failed send is reconciled"] as const)(
+    "does not suspend the outbox when a purged turn's project is removed %s",
+    async (moment) => {
+      // The shown chat belongs to another project, so removing this one leaves the session alone and
+      // only the outbox has to let go of the turn.
+      const shown = chat({ id: "chat-a", updatedAt: 2 });
+      const target = chat({ id: "chat-b", updatedAt: 1, projectPath: "/repo-b" });
+      const rendered = await setupVoiceQueueSession([shown, target]);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+      const answer = deferred<never>();
+      const reconciliation = deferred<Awaited<ReturnType<typeof fetchChatMessages>>>();
+      vi.mocked(sendDesktopChat)
+        .mockReturnValueOnce(answer.promise)
+        .mockResolvedValue(completedTurn("after the removal", "voice-a-answer", "chat-a"));
+      vi.useFakeTimers();
+      try {
+        let delivery: Promise<SendMessageOutcome> | undefined;
+        act(() => {
+          delivery = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+            canonicalVoiceTurn("awaiting its answer", "voice-late", target),
+          );
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(sendDesktopChat).toHaveBeenCalledOnce();
+        if (moment === "while its failed send is reconciled") {
+          const reads = vi.mocked(fetchChatMessages).mock.calls.length;
+          vi.mocked(fetchChatMessages).mockReturnValueOnce(reconciliation.promise);
+          await act(async () => {
+            answer.reject(new TypeError("network unavailable"));
+            await vi.advanceTimersByTimeAsync(1);
+          });
+          expect(vi.mocked(fetchChatMessages).mock.calls).toHaveLength(reads + 1);
+          act(() => {
+            notifyProjectRemoved("/repo-b");
+          });
+          await act(async () => {
+            reconciliation.resolve({ messages: [] });
+            await vi.advanceTimersByTimeAsync(5_000);
+          });
+        } else {
+          act(() => {
+            notifyProjectRemoved("/repo-b");
+          });
+          await act(async () => {
+            answer.reject(new ApiError("CHAT_CLOSED", "Chat is closed", 409));
+            await vi.advanceTimersByTimeAsync(5_000);
+          });
+        }
+        await expect(delivery).resolves.toMatchObject({ status: "failed", retryable: false });
+        expect(rendered.result.current.canonicalVoiceTurnRequiresRetry).toBe(false);
+        // The surviving chat's spoken turn is not held behind the purged one.
+        let survivor: Promise<SendMessageOutcome> | undefined;
+        act(() => {
+          survivor = rendered.result.current.enqueueCanonicalVoiceTurn?.(
+            canonicalVoiceTurn("after the removal", "voice-a", shown),
+          );
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(5_000);
+        });
+        expect(sendDesktopChat).toHaveBeenCalledTimes(2);
+        expect(vi.mocked(sendDesktopChat).mock.calls[1]?.[0]).toMatchObject({ chatId: "chat-a" });
+        await expect(survivor).resolves.toMatchObject({ status: "completed" });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("projects one final transcript immediately while a composer turn owns the send slot", async () => {
     const composer = deferred<Awaited<ReturnType<typeof sendDesktopChat>>>();

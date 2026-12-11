@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceManifest, WorkspaceRootDispatch } from "@oscharko-dev/keiko-contracts";
 import { buildCspHeader } from "./csp.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
@@ -18,6 +18,7 @@ import { createEditorSettingsStore } from "./editor/settings/editorSettingsStore
 import { createWorkspaceMutexRegistry } from "./task-workspace/mutex.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { WorkspaceManifestService } from "./workspace-manifests.js";
+import { projectLocationUnreadable } from "./store/errors.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,
@@ -283,6 +284,35 @@ describe("workspace manifest routes", () => {
     expect(acceptedBody.manifest.roots.map((root) => root.canonicalRoot)).toEqual([rootA, rootB]);
   });
 
+  // #4667: the four root routes share one handler; a refused change is findable in the log under
+  // the request's correlation id, without the path or the request body.
+  it("records a refused root change under the request's correlation id, body-free", async () => {
+    const manifest = await alphaManifest();
+    const refused = await fetch(requestUrl(`/api/workspaces/${manifest.workspaceId}/roots`), {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        projectPath: rootB,
+        dispatch: {
+          ...dispatch(manifest),
+          rootRef: "root-foreign",
+          rootIdentityDigest: "f".repeat(64),
+        },
+      }),
+    });
+
+    expect(refused.status).toBe(403);
+    const entries = diagnostics.filter((record) => record.operation === "workspace.root.add");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      correlationId: TEST_CORRELATION_ID,
+      source: "workspace-manifest-routes",
+      errorClass: "WorkspaceManifestError",
+    });
+    expect(JSON.stringify(entries[0])).not.toContain(rootA);
+    expect(JSON.stringify(entries[0])).not.toContain(rootB);
+  });
+
   it("serves a manifest without a task-domain binding field and 404s an unknown workspace id", async () => {
     const manifest = await alphaManifest();
     const found = await fetch(requestUrl(`/api/workspaces/${manifest.workspaceId}`), {
@@ -352,6 +382,28 @@ describe("workspace manifest routes", () => {
       ((await dispatchForOtherWorkspace.json()) as { readonly error: { readonly code: string } })
         .error.code,
     ).toBe("WORKSPACE_REQUEST_INVALID");
+  });
+
+  // #4667: an earlier location of the folder that cannot be read is a conflict the person can
+  // resolve; the route answered "An unexpected error occurred." with a 500 and only the log knew.
+  it("answers an unreadable earlier location of the added root with its own conflict", async () => {
+    const manifest = await alphaManifest();
+    const replace = vi.spyOn(store, "replaceWorkspaceManifest").mockImplementation(() => {
+      throw projectLocationUnreadable("permission-denied");
+    });
+    try {
+      const added = await fetch(requestUrl(`/api/workspaces/${manifest.workspaceId}/roots`), {
+        method: "POST",
+        headers: { ...JSON_HEADERS, "X-Keiko-Correlation-Id": "add-root-unreadable-1" },
+        body: JSON.stringify({ projectPath: rootB, dispatch: dispatch(manifest) }),
+      });
+      expect(added.status).toBe(409);
+      expect(await added.json()).toMatchObject({
+        error: { code: "PROJECT_LOCATION_UNREADABLE", correlationId: "add-root-unreadable-1" },
+      });
+    } finally {
+      replace.mockRestore();
+    }
   });
 
   it("rejects an over-limit body while streaming, before parsing", async () => {
@@ -540,7 +592,8 @@ describe("workspace manifest routes", () => {
     // diagnostic sink never reads (#2768): occurrenceCount is a real field on the record, unlike
     // the discarded `WORKSPACE_ROOT_NOT_RESTORED count=…` message the pre-fix code only built.
     expect(restoreDiagnostic).toMatchObject({
-      correlationId: manifest.workspaceId,
+      // The request's own correlation id, so the degradation joins its 200 in the timeline.
+      correlationId: TEST_CORRELATION_ID,
       source: "workspace-manifest-routes",
       errorClass: "WorkspaceRootNotRestoredError",
       occurrenceCount: 1,
@@ -555,7 +608,8 @@ describe("workspace manifest routes", () => {
       (record) => record.operation === "workspace.root.restore.reason",
     );
     expect(reasonDiagnostic).toMatchObject({
-      correlationId: manifest.workspaceId,
+      // The request's own correlation id, so the degradation joins its 200 in the timeline.
+      correlationId: TEST_CORRELATION_ID,
       source: "workspace-manifest-routes",
       occurrenceCount: 1,
     });
@@ -599,7 +653,8 @@ describe("workspace manifest routes", () => {
       (record) => record.operation === "workspace.root.settings.invalidate",
     );
     expect(entry).toMatchObject({
-      correlationId: manifest.workspaceId,
+      // The request's own correlation id, so the degradation joins its 200 in the timeline.
+      correlationId: TEST_CORRELATION_ID,
       source: "workspace-manifest-routes",
     });
     // Body-free: no canonical path and no foreign error text reach the diagnostic.

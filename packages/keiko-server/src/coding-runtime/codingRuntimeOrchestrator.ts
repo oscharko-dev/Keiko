@@ -358,6 +358,14 @@ const CODING_RUNTIME_RUN_STARTED_OPERATION = defineActivityLogOperation({
       required: false,
       maxLength: 128,
     },
+    // The acknowledged recovery-required run this start released (#4666). It is also the run's
+    // predecessor only when both are one task; a start of another task releases it without lineage.
+    releasedRecoveryRunId: {
+      type: "string",
+      dataClass: "opaque-id",
+      required: false,
+      maxLength: 128,
+    },
     primaryAgent: {
       type: "string",
       dataClass: "closed-enum",
@@ -878,6 +886,87 @@ const CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION = defineActivityLogOperatio
   releaseImpact: "patch",
 });
 
+/** A repository removal the orchestrator refused, or admitted with what its write committed. */
+/**
+ * `withdrawn`: the caller's own re-check on the lane found the removal no longer applies, and its
+ * write committed nothing; the undo window and the runtime slot stay exactly as they were (#4667).
+ */
+export type RepositoryRemovalOutcome<T> =
+  | { readonly admitted: false; readonly withdrawn: boolean }
+  | {
+      readonly admitted: true;
+      readonly committed: T;
+      /** The repository's run still holds the runtime slot: its stop and the reap both failed. */
+      readonly runtimeKept: boolean;
+    };
+
+/** What refuses a task-workspace selection, by closed cause and the run that holds the slot. */
+export interface WorkspaceSelectionBlock {
+  readonly cause: "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
+  readonly runId: string;
+}
+
+/**
+ * A run the previous process left unfinished holds the runtime slot as `recovery-required` at
+ * startup: `interrupted` when this start moved it there, `carried-over` when an earlier start did
+ * and nobody started anew since. While it is unacknowledged every workspace selection is refused,
+ * so a customer log must name it before the first refusal (#4666).
+ */
+const CODING_RUNTIME_RECOVERY_PENDING_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.run.recovery-pending",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.codingRuntimeOrchestrator.startupReconcileNow",
+  fields: {
+    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    revision: { type: "integer", dataClass: "count", required: true },
+    origin: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["interrupted", "carried-over"],
+    },
+    acknowledged: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-startup-recovery"],
+  proofIds: ["coding-runtime.run.recovery-pending.emitted-line"],
+  releaseImpact: "patch",
+});
+
+/**
+ * A workspace selection the runtime refused, under the selection request's own correlation, with
+ * the closed cause: a run still executes, an interrupted run awaits its recovery acknowledgement,
+ * or the runtime manager still holds its slot (#4666).
+ */
+const CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.workspace-selection.refused",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.codingRuntimeOrchestrator.workspaceSelectionRefused",
+  fields: {
+    blockedBy: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["run-executing", "recovery-unacknowledged", "runtime-slot-held"],
+    },
+    runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-workspace-selection"],
+  proofIds: ["coding-runtime.workspace-selection.refused.emitted-line"],
+  releaseImpact: "patch",
+});
+
 const CODING_RUNTIME_DELIVERY_EVIDENCE_UNREADABLE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -1297,7 +1386,8 @@ type RuntimeStartFailureReason =
   | "initial-turn-recovery"
   | "launch-resolution"
   | "manager-exception"
-  | "run-mismatch";
+  | "run-mismatch"
+  | "snapshot-create";
 
 type RuntimeLifecycleFailureReason =
   | "failure-redacted"
@@ -1606,13 +1696,13 @@ function runtimeVersionLogFields(runtimeVersion: CodingWorkbenchRuntimeVersion |
 
 function recordRuntimeRunStarted(
   activityLog: ServerLogSink | undefined,
-  snapshot: CodingRuntimeSnapshot,
+  selection: PredecessorSelection,
   effectiveMode: CodingWorkbenchMode,
-  predecessorSelectionReason: PredecessorSelectionReason,
   taskIntent: string,
   identity?: RuntimeRunIdentity,
   runtimeVersion?: CodingWorkbenchRuntimeVersion,
 ): void {
+  const { snapshot, reason: predecessorSelectionReason, releasedRecoveryRunId } = selection;
   activityLog?.write(
     activityLogEvent(
       CODING_RUNTIME_RUN_STARTED_OPERATION,
@@ -1631,6 +1721,7 @@ function recordRuntimeRunStarted(
         ...(snapshot.predecessorRunId === undefined
           ? {}
           : { predecessorRunId: snapshot.predecessorRunId }),
+        ...(releasedRecoveryRunId === undefined ? {} : { releasedRecoveryRunId }),
         ...runIdentityLogFields(identity),
         ...runtimeVersionLogFields(runtimeVersion),
       },
@@ -1680,6 +1771,14 @@ function recordRuntimeProjectMemoryFailure(
   });
 }
 
+/** The acknowledged recovery a start releases, and whether the person retried it by name. */
+interface ReleasedRecovery {
+  readonly runId: string | undefined;
+  readonly continuation: "retry" | "start";
+}
+
+const NO_RELEASED_RECOVERY: ReleasedRecovery = { runId: undefined, continuation: "start" };
+
 type PredecessorSelectionReason =
   | "acknowledged-recovery"
   | "failed-successor-lineage"
@@ -1689,6 +1788,7 @@ type PredecessorSelectionReason =
 interface PredecessorSelection {
   readonly snapshot: CodingRuntimeSnapshot;
   readonly reason: PredecessorSelectionReason;
+  readonly releasedRecoveryRunId?: string | undefined;
 }
 
 function eligibleFailedLineageCandidate(
@@ -2431,7 +2531,7 @@ export class CodingRuntimeOrchestrator {
       try {
         return await this.startFreshAgainstPredecessor(
           input,
-          this.acknowledgedRecoveryPredecessorId(),
+          { runId: this.acknowledgedRecoveryPredecessorId(), continuation: "start" },
           correlationId,
         );
       } finally {
@@ -2475,7 +2575,7 @@ export class CodingRuntimeOrchestrator {
 
   private async startFreshAgainstPredecessor(
     input: unknown,
-    predecessorRunId: string | undefined,
+    recovery: ReleasedRecovery,
     correlationId?: string,
   ): Promise<CodingRuntimeStartResult> {
     // A start still queued in the serial lane when the server began shutting down launches nothing.
@@ -2483,11 +2583,13 @@ export class CodingRuntimeOrchestrator {
     if (statesNoExpectedWorkspace(input)) {
       return this.refuseStartScope({ gap: "expected-workspace-missing" }, correlationId);
     }
-    if (predecessorRunId === undefined) return this.startFresh(input, undefined, correlationId);
+    const predecessorRunId = recovery.runId;
+    if (predecessorRunId === undefined)
+      return this.startFresh(input, NO_RELEASED_RECOVERY, correlationId);
     this.activeRunId = undefined;
     this.activeEffectiveMode = undefined;
     try {
-      return await this.startFresh(input, predecessorRunId, correlationId);
+      return await this.startFresh(input, recovery, correlationId);
     } finally {
       this.restoreUnsettledRecoverySlot(predecessorRunId);
     }
@@ -2505,7 +2607,11 @@ export class CodingRuntimeOrchestrator {
       if (this.activeRunId !== undefined && this.activeRunId !== runId)
         return this.fail("active-run-conflict");
       await this.closeUndoWindow("next-run");
-      return this.startFreshAgainstPredecessor(input, runId, correlationId);
+      return this.startFreshAgainstPredecessor(
+        input,
+        { runId, continuation: "retry" },
+        correlationId,
+      );
     });
   }
 
@@ -2525,7 +2631,8 @@ export class CodingRuntimeOrchestrator {
   }
 
   /** Finalizes recovery cleanup once — and only once — its successor holds the active slot. */
-  private settlePredecessorRecovery(predecessorRunId: string): void {
+  private settlePredecessorRecovery(predecessorRunId: string | undefined): void {
+    if (predecessorRunId === undefined) return;
     const prior = this.deps.snapshots.get(predecessorRunId);
     if (prior?.state !== "recovery-required") return;
     if (prior.terminalAt === undefined)
@@ -2557,11 +2664,93 @@ export class CodingRuntimeOrchestrator {
    * and refuse every switch. A staged undo is committed as at any close. A running run or an
    * unacknowledged recovery still blocks the selection.
    */
-  admitWorkspaceSelection(): Promise<boolean> {
+  admitWorkspaceSelection(correlationId?: string): Promise<boolean> {
     return this.serial(async () => {
       await this.closeUndoWindow("workspace-selected");
-      return !this.blocksWorkspaceSelection();
+      return !this.workspaceSelectionRefused(correlationId);
     });
+  }
+
+  /**
+   * Removes one repository from Keiko on the serial lane, so none of its runs starts or settles while
+   * its rows go. Only a run of THAT repository matters (`owns` says which task roots are its), and a
+   * run whose task is unknown counts as its. Its executing run or unacknowledged recovery refuses the removal before anything is ended.
+   * Otherwise `commit`, the synchronous write, runs; only once it committed is the repository's undo
+   * window closed (a staged undo is committed as at any close) or the stale runtime slot of its
+   * settled run reaped; `runtimeKept` says when that failed and the slot stayed taken. A refused,
+   * withdrawn (`commit` returned `undefined`) or failed removal
+   * therefore keeps the undo window open (ADR-0137), and another repository's run, undo window or
+   * runtime slot is left exactly as it is.
+   */
+  removeRepository<T>(
+    owns: (projectPath: string) => boolean,
+    commit: () => T | undefined,
+    correlationId?: string,
+  ): Promise<RepositoryRemovalOutcome<T>> {
+    return this.serial(async () => {
+      const block = this.repositoryRemovalBlock(owns);
+      if (block !== undefined) {
+        this.recordWorkspaceSelectionRefusal(block, correlationId);
+        return { admitted: false, withdrawn: false };
+      }
+      // Read while the repository's tasks exist: once they are gone every run of theirs is unknown.
+      const ownsRuntime = this.repositoryOwnsRuntime(owns);
+      const committed = commit();
+      if (committed === undefined) return { admitted: false, withdrawn: true };
+      if (!ownsRuntime) return { admitted: true, committed, runtimeKept: false };
+      await this.closeUndoWindow("repository-removed");
+      // The close and the reap log a failed stop or reconcile and go on; the removal still has to
+      // say that its run kept the slot. Nothing else can take the slot meanwhile: this is the lane.
+      return {
+        admitted: true,
+        committed,
+        runtimeKept: this.deps.manager.health().status !== "stopped",
+      };
+    });
+  }
+
+  /**
+   * What refuses removing a repository: its own executing run, its unacknowledged recovery, or a
+   * runtime slot one of its runs holds without having settled. A slot its settled run holds, for
+   * undo or after a stop that failed, ends with the removal and never keeps the repository.
+   */
+  private repositoryRemovalBlock(
+    owns: (projectPath: string) => boolean,
+  ): WorkspaceSelectionBlock | undefined {
+    const block = this.workspaceSelectionBlock();
+    if (block === undefined || !this.runBelongsToRepository(block.runId, owns)) {
+      return undefined;
+    }
+    return block.cause === "runtime-slot-held" && this.runSettled(block.runId) ? undefined : block;
+  }
+
+  /** Whether the held undo window, or else the held runtime slot, is this repository's. */
+  private repositoryOwnsRuntime(owns: (projectPath: string) => boolean): boolean {
+    const held = this.undoWindow.heldRunId();
+    if (held !== undefined) return this.runBelongsToRepository(held, owns);
+    const health = this.deps.manager.health();
+    return health.status !== "stopped" && this.runBelongsToRepository(health.activeRunId, owns);
+  }
+
+  private runSettled(runId: string): boolean {
+    if (this.undoWindow.heldRunId() === runId) return true;
+    const snapshot = this.deps.snapshots.get(runId);
+    return snapshot !== undefined && TERMINAL_STATES.has(snapshot.state);
+  }
+
+  /**
+   * Drops the retained runtime sessions whose Coding task no longer exists, so a removed repository's
+   * conversation history does not wait for the next retention or restart. A no-op without retention.
+   * Returns how many entries a process still holds open: they stay until the next pruning removes
+   * them, and the caller reports them as left behind.
+   */
+  pruneRetainedSessions(): number {
+    return this.deps.sessionContinuity?.store?.prune().blocked ?? 0;
+  }
+
+  private runBelongsToRepository(runId: string, owns: (projectPath: string) => boolean): boolean {
+    const task = this.deps.history?.forRun(runId);
+    return task === undefined || owns(task.projectPath);
   }
 
   /**
@@ -2596,11 +2785,45 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
-  blocksWorkspaceSelection(): boolean {
+  /**
+   * Whether a workspace selection is refused right now; a refusal is recorded with its closed cause
+   * under the selection request's correlation, so the log names what holds the slot (#4666).
+   */
+  workspaceSelectionRefused(correlationId?: string): boolean {
+    const block = this.workspaceSelectionBlock();
+    if (block === undefined) return false;
+    this.recordWorkspaceSelectionRefusal(block, correlationId);
+    return true;
+  }
+
+  private recordWorkspaceSelectionRefusal(
+    block: WorkspaceSelectionBlock,
+    correlationId: string | undefined,
+  ): void {
+    this.deps.activityLog?.write(
+      activityLogEvent(
+        CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION,
+        { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
+        { blockedBy: block.cause, runId: block.runId },
+      ),
+    );
+  }
+
+  /**
+   * What refuses a workspace selection: a run that still executes, an interrupted run whose
+   * recovery is not acknowledged, or a runtime slot the manager still holds without one.
+   */
+  workspaceSelectionBlock(): WorkspaceSelectionBlock | undefined {
     const current = this.current();
-    if (this.deps.manager.health().status !== "stopped") return true;
-    if (current === undefined) return false;
-    return current.state !== "recovery-required" || current.recoveryAcknowledgedAt === undefined;
+    if (current !== undefined) {
+      if (current.state !== "recovery-required")
+        return { cause: "run-executing", runId: current.runId };
+      if (current.recoveryAcknowledgedAt === undefined)
+        return { cause: "recovery-unacknowledged", runId: current.runId };
+    }
+    const health = this.deps.manager.health();
+    if (health.status === "stopped") return undefined;
+    return { cause: "runtime-slot-held", runId: health.activeRunId };
   }
   snapshot(): PublicSnapshot {
     const visibleRunId = this.activeRunId ?? this.settledRunId;
@@ -4487,7 +4710,9 @@ export class CodingRuntimeOrchestrator {
 
   /** Synchronous bootstrap boundary used before the HTTP dependency graph becomes observable. */
   startupReconcileNow(): void {
-    this.deps.snapshots.markNonterminalRecoveryRequired(this.now().toISOString());
+    const interrupted = new Set(
+      this.deps.snapshots.markNonterminalRecoveryRequired(this.now().toISOString()),
+    );
     // #3401: a description attempt still `dispatched` from a prior process has no live promise to
     // resume — it is reconciled to a closed blocked status, never silently re-run or lost.
     this.reconcileInterruptedDescriptionJobs(this.description);
@@ -4513,6 +4738,18 @@ export class CodingRuntimeOrchestrator {
         provenanceDigest: snapshot.provenanceDigest,
       });
       this.deps.safeActivityProjection?.markUnavailable(snapshot.runId);
+      this.deps.activityLog?.write(
+        activityLogEvent(
+          CODING_RUNTIME_RECOVERY_PENDING_OPERATION,
+          { correlationId: runtimeDiagnosticCorrelationId(snapshot.runId) },
+          {
+            runId: snapshot.runId,
+            revision: snapshot.revision,
+            origin: interrupted.has(snapshot.runId) ? "interrupted" : "carried-over",
+            acknowledged: snapshot.recoveryAcknowledgedAt !== undefined,
+          },
+        ),
+      );
     }
     this.pruneSettled();
     this.activeRunId = this.deps.snapshots.listRecentActive(1)[0]?.runId;
@@ -4680,7 +4917,7 @@ export class CodingRuntimeOrchestrator {
       if (request === undefined) return { ok: false, refusal: "invalid-intent" };
       this.startOrigin = "schedule-wake";
       try {
-        const result = await this.startFresh(request, undefined, request.requestId);
+        const result = await this.startFresh(request, NO_RELEASED_RECOVERY, request.requestId);
         if (result.ok)
           return {
             ok: true,
@@ -4726,9 +4963,10 @@ export class CodingRuntimeOrchestrator {
 
   private async startFresh(
     input: unknown,
-    predecessorRunId?: string,
+    recovery: ReleasedRecovery,
     correlationId?: string,
   ): Promise<CodingRuntimeStartResult> {
+    const predecessorRunId = recovery.runId;
     const parsed = parseCodingWorkbenchRuntimeStartRequest(input);
     if (!parsed.ok || this.activeRunId)
       return this.fail(parsed.ok ? "active-run-conflict" : "invalid-intent");
@@ -4740,7 +4978,8 @@ export class CodingRuntimeOrchestrator {
     const { active, principal } = scope;
     let { request } = scope;
     const runId = this.newRunId();
-    const issue = await this.admitIssue(request, active, runId, predecessorRunId);
+    const lineage = this.sameTaskRecovery(recovery, active, request);
+    const issue = await this.admitIssue(request, active, runId, lineage);
     if (!issue.ok) return { ...issue, runId };
     request = this.requestWithContextPurpose(request, issue.contextBinding);
     const resolved = await this.resolveLaunch(
@@ -4753,28 +4992,63 @@ export class CodingRuntimeOrchestrator {
     );
     if (!resolved.ok) return { ...resolved, runId };
     const launch = resolved.launch;
-    const initialSnapshot = this.buildStartSnapshot(
-      request,
-      active,
-      principal,
-      runId,
-      launch,
+    const persisted = await this.persistStartSnapshot(
+      this.buildStartSnapshot(request, active, principal, runId, launch, {
+        issueBinding: issue.binding,
+        issueContextBinding: issue.contextBinding,
+      }),
+      lineage,
       predecessorRunId,
-      { issueBinding: issue.binding, issueContextBinding: issue.contextBinding },
     );
-    const selection = this.selectStartPredecessor(initialSnapshot, predecessorRunId);
-    const snapshot = selection.snapshot;
-    this.deps.snapshots.create(snapshot);
+    if (!persisted.ok) return { ok: false, failureCode: "runtime-failed", runId };
+    const { selection, snapshot } = persisted;
     this.runIdentity = startedRunIdentity(runId, request);
     this.activateStartedRun(runId, launch, selection, request.taskIntent);
     // The task's last change still has no passing check (#4492): a follow-up that only reruns the
     // check owes the same evidence, so a failed rerun cannot settle the task as succeeded.
     this.effort.inheritVerificationDebt(runId, scope.unverifiedPredecessor === true);
     this.recordIssueAdmission(request, runId, issue.attachment);
-    if (predecessorRunId !== undefined) this.settlePredecessorRecovery(predecessorRunId);
+    this.settlePredecessorRecovery(predecessorRunId);
     this.projection.publish(snapshot);
     if (!this.beginHistory(request, active, runId)) return this.failMintedStart(runId);
     return this.startWithCancellation(request, active, runId, launch, issue.attachment);
+  }
+
+  /**
+   * Chooses the run's predecessor and writes its first row. The launch has already minted the run's
+   * authority and backend, and nothing else releases them when this write fails (a locked database,
+   * a full disk): the authority would stay `starting` and refuse every later start until restart.
+   * The failure is logged, the minted run released, and the start refused with a closed code.
+   */
+  private async persistStartSnapshot(
+    initial: CodingRuntimeSnapshot,
+    lineage: string | undefined,
+    releasedRecoveryRunId: string | undefined,
+  ): Promise<
+    | {
+        readonly ok: true;
+        readonly selection: PredecessorSelection;
+        readonly snapshot: CodingRuntimeSnapshot;
+      }
+    | { readonly ok: false }
+  > {
+    try {
+      // Read in the same synchronous turn as the write: only a recovery row this write settles is
+      // logged as released. An earlier start may have settled it, and the write leaves it as is.
+      const releases =
+        releasedRecoveryRunId !== undefined &&
+        this.deps.snapshots.get(releasedRecoveryRunId)?.terminalAt === undefined;
+      const selection = {
+        ...this.selectStartPredecessor(initial, lineage),
+        releasedRecoveryRunId: releases ? releasedRecoveryRunId : undefined,
+      };
+      this.deps.snapshots.create(selection.snapshot, releasedRecoveryRunId);
+      return { ok: true, selection, snapshot: selection.snapshot };
+    } catch (error) {
+      recordRuntimeStartFailure(this.deps.diagnostics, initial.runId, "snapshot-create", error);
+      await this.stopForSettlement(initial.runId, "failed");
+      return { ok: false };
+    }
   }
 
   private refuseStartScope(
@@ -4841,9 +5115,8 @@ export class CodingRuntimeOrchestrator {
     this.effort.begin(runId);
     recordRuntimeRunStarted(
       this.deps.activityLog,
-      selection.snapshot,
+      selection,
       launch.effectiveMode,
-      selection.reason,
       taskIntent,
       this.runIdentity,
       this.deps.runtimeVersion,
@@ -5004,11 +5277,43 @@ export class CodingRuntimeOrchestrator {
     };
   }
 
+  /**
+   * #4666: an acknowledged recovery releases the slot for any start, but its durable issue and its
+   * lineage belong to its own task. Only work that continues that task takes either: a retry, which
+   * names the recovered run, or a start that continues its Coding History conversation. The active
+   * workspace must be the recovered run's too. Every task of a Local checkout shares one workspace
+   * task id, so a new task there, a start with no continuing conversation, neither inherits the
+   * issue nor is refused by it. Without Coding History the workspace is the only task identity.
+   */
+  private sameTaskRecovery(
+    released: ReleasedRecovery,
+    active: ActiveWorkspaceView,
+    request: CodingWorkbenchRuntimeStartRequest,
+  ): string | undefined {
+    const runId = released.runId;
+    if (runId === undefined) return undefined;
+    const recovery = this.deps.snapshots.get(runId);
+    const sameWorkspace =
+      recovery?.workspaceDigest === DIGEST(active.binding.activeRoot) &&
+      recovery.taskDigest === DIGEST(active.instance.taskId);
+    if (!sameWorkspace) return undefined;
+    if (released.continuation === "retry" || this.deps.history === undefined) return runId;
+    const task = this.deps.history.forRun(runId);
+    return task !== undefined && request.conversationId === task.id ? runId : undefined;
+  }
+
+  // The released recovery is the run's predecessor only when both are one task (#4666): every
+  // model call of a run whose chain spans two tasks is refused by the CI-repair lineage.
   private selectStartPredecessor(
     snapshot: CodingRuntimeSnapshot,
-    requested: string | undefined,
+    recovery: string | undefined,
   ): PredecessorSelection {
-    if (requested !== undefined) return { snapshot, reason: "acknowledged-recovery" };
+    const released = recovery === undefined ? undefined : this.deps.snapshots.get(recovery);
+    if (released !== undefined && this.chainIsOneTask(snapshot, released))
+      return {
+        snapshot: { ...snapshot, predecessorRunId: released.runId },
+        reason: "acknowledged-recovery",
+      };
     const failed = this.failedSuccessorLineagePredecessor(snapshot);
     if (failed !== undefined)
       return {
@@ -5022,6 +5327,27 @@ export class CodingRuntimeOrchestrator {
           snapshot: { ...snapshot, predecessorRunId: historical },
           reason: "historical-local-draft",
         };
+  }
+
+  /**
+   * The released row's whole chain must be one task: an edge written across two tasks by an earlier
+   * release would otherwise carry into the successor and fail the CI-repair lineage again.
+   */
+  private chainIsOneTask(
+    snapshot: CodingRuntimeSnapshot,
+    released: CodingRuntimeSnapshot,
+  ): boolean {
+    const seen = new Set<string>();
+    let current: CodingRuntimeSnapshot | undefined = released;
+    while (current !== undefined && !seen.has(current.runId)) {
+      if (!sameDraftRecoveryTask(snapshot, current)) return false;
+      seen.add(current.runId);
+      current =
+        current.predecessorRunId === undefined
+          ? undefined
+          : this.deps.snapshots.get(current.predecessorRunId);
+    }
+    return true;
   }
 
   private failedSuccessorLineagePredecessor(snapshot: CodingRuntimeSnapshot): string | undefined {
@@ -5411,7 +5737,6 @@ export class CodingRuntimeOrchestrator {
     principal: string,
     runId: string,
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
-    predecessorRunId?: string,
     issue: Pick<CodingRuntimeSnapshot, "issueBinding" | "issueContextBinding"> = {},
   ): CodingRuntimeSnapshot {
     const now = this.now().toISOString();
@@ -5433,7 +5758,6 @@ export class CodingRuntimeOrchestrator {
       provenanceDigest: DIGEST(`${launch.adapterKind}:${launch.executablePath}`),
       patchByteCount: 0,
       modelRequestCount: 0,
-      ...(predecessorRunId ? { predecessorRunId } : {}),
       ...(issue.issueBinding === undefined ? {} : { issueBinding: issue.issueBinding }),
       ...(issue.issueContextBinding === undefined
         ? {}

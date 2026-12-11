@@ -1,7 +1,7 @@
 import { chatToolTranscriptSize, updateChatToolTranscript } from "./chatToolTranscript.js";
 import { readContinuityCheckpoint, writeContinuityCheckpoint } from "./chatContinuity.js";
 import { createChatToolMutationStore } from "./chatToolMutations.js";
-import { withImmediateTransaction } from "./transaction.js";
+import { afterCommit, withImmediateTransaction } from "./transaction.js";
 import { replayChatCreationIntent, withChatCreationIntent } from "./chatCreationIntents.js";
 import {
   readChatDraft,
@@ -71,6 +71,7 @@ import type {
   UpdateChatMessagePatch,
   UpdateChatPatch,
   UpdateProjectPatch,
+  ProjectRemovalCleanup,
   WorkspaceManifestMutationInput,
   WorkspaceManifestRecordRow,
   WorkspaceTrustRecordRow,
@@ -135,6 +136,7 @@ import {
   listWorkspaceManifestRecords as sqlListWorkspaceManifestRecords,
   readWorkspaceManifestRecord as sqlReadWorkspaceManifestRecord,
   reconnectProjectWorkspaceManifest,
+  takeReleasedObjectIdentityRoots,
   replaceWorkspaceManifest as sqlReplaceWorkspaceManifest,
   workspaceManifestRootCountForProject,
 } from "./workspaceManifests.js";
@@ -148,9 +150,13 @@ import {
 import { readMemoryPersonSetting, writeMemoryPersonSetting } from "./memory-person-setting.js";
 import {
   readGitHubIssueReaderAuthorization as sqlReadGitHubIssueReaderAuthorization,
+  revokeGitHubIssueReaderAuthorizationInTransaction,
   updateGitHubIssueReaderAuthorization as sqlUpdateGitHubIssueReaderAuthorization,
 } from "./github-issue-reader-authorization.js";
+import { deriveRepositoryId } from "../task-workspace/naming.js";
 import { invalidRequest, UiStoreError } from "./errors.js";
+import { processServerLogSink } from "../process-log-sink.js";
+import { logTaskWorkspaceRootIdentityReleased } from "../deps-activity.js";
 
 const STORE_OPENED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -353,6 +359,50 @@ function createTurnAssistantRecord(
   return message;
 }
 
+// The repository id the sibling `task-workspace.repository.*` lines carry: `deriveRepositoryId` of
+// the released root's canonical root, read from its row while the stale registration still holds
+// it. A rootRef names no repository anywhere else, so it must never be logged as one.
+function releasedRepositoryId(db: DatabaseSync, rootRef: string): string | undefined {
+  const row = db
+    .prepare("SELECT canonical_root FROM workspace_manifest_roots WHERE root_ref = ?")
+    .get(rootRef) as { readonly canonical_root?: unknown } | undefined;
+  return typeof row?.canonical_root === "string"
+    ? deriveRepositoryId(row.canonical_root)
+    : undefined;
+}
+
+function releasedRepositoryIds(db: DatabaseSync, rootRefs: readonly string[]): readonly string[] {
+  return rootRefs
+    .map((rootRef) => releasedRepositoryId(db, rootRef))
+    .filter((repositoryId): repositoryId is string => repositoryId !== undefined);
+}
+
+function logReleasedObjectIdentities(
+  repositoryIds: readonly string[],
+  correlationId: string | undefined,
+): void {
+  for (const repositoryId of repositoryIds)
+    logTaskWorkspaceRootIdentityReleased(processServerLogSink(), correlationId, repositoryId);
+}
+
+// The identity denial and the unreadable earlier location are the refusals a registration records;
+// the second keeps the closed cause the answer names.
+function recordProjectRegistrationRefusal(error: unknown, correlationId: string | undefined): void {
+  if (!(error instanceof UiStoreError)) return;
+  if (error.code !== "PROJECT_IDENTITY_CHANGED" && error.code !== "PROJECT_LOCATION_UNREADABLE")
+    return;
+  const unreadable = error.code === "PROJECT_LOCATION_UNREADABLE";
+  recordWorkspaceRootDenied(
+    {
+      reason: "ordinary-root-identity",
+      failureKind: error.code,
+      errorKind:
+        unreadable && error.refusal?.reason === "read-failed" ? "read-failed" : "permission-denied",
+    },
+    { correlationId },
+  );
+}
+
 function createProjectRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
@@ -362,8 +412,9 @@ function createProjectRecord(
 ): Project {
   const normalized = validateProjectPath(path, { mustExist: true });
   const now = options.now();
+  takeReleasedObjectIdentityRoots();
   try {
-    return withImmediateTransaction(db, () => {
+    const created = withImmediateTransaction(db, () => {
       const registeredPath = resolveRegisteredWorkspaceProjectPath(
         {
           listProjects: () => sqlListProjects(db),
@@ -379,16 +430,15 @@ function createProjectRecord(
       ensureProjectWorkspaceManifest(db, project.path, project.name, now);
       return project;
     });
+    // Inside a caller's transaction the release is only real once that caller commits.
+    const released = releasedRepositoryIds(db, takeReleasedObjectIdentityRoots());
+    afterCommit(db, () => {
+      logReleasedObjectIdentities(released, correlationId);
+    });
+    return created;
   } catch (error) {
-    if (error instanceof UiStoreError && error.code === "PROJECT_IDENTITY_CHANGED")
-      recordWorkspaceRootDenied(
-        {
-          reason: "ordinary-root-identity",
-          failureKind: error.code,
-          errorKind: "permission-denied",
-        },
-        { correlationId },
-      );
+    takeReleasedObjectIdentityRoots();
+    recordProjectRegistrationRefusal(error, correlationId);
     throw error;
   }
 }
@@ -397,18 +447,25 @@ function reconnectProjectRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
   path: string,
+  correlationId?: string,
 ): Project {
   const normalized = validateProjectPath(path, { mustExist: false });
   const now = options.now();
+  takeReleasedObjectIdentityRoots();
   db.exec("BEGIN IMMEDIATE");
   try {
     const project = sqlUpdateProject(db, normalized, {}, now);
     validateProjectPath(project.path, { mustExist: true });
     reconnectProjectWorkspaceManifest(db, project.path, project.name, now);
     db.exec("COMMIT");
+    logReleasedObjectIdentities(
+      releasedRepositoryIds(db, takeReleasedObjectIdentityRoots()),
+      correlationId,
+    );
     return project;
   } catch (error) {
     db.exec("ROLLBACK");
+    takeReleasedObjectIdentityRoots();
     throw error;
   }
 }
@@ -423,21 +480,55 @@ function updateProjectRecord(
   return sqlUpdateProject(db, normalized, patch, options.now());
 }
 
-function deleteProjectRecord(db: DatabaseSync, path: string): void {
+function replaceWorkspaceManifestRecord(
+  db: DatabaseSync,
+  options: ResolvedFactoryOptions,
+  input: WorkspaceManifestMutationInput,
+  correlationId?: string,
+): boolean {
+  takeReleasedObjectIdentityRoots();
+  try {
+    const replaced = sqlReplaceWorkspaceManifest(db, input, options.now());
+    // A root that takes over a moved folder's identity releases its stale holder in this write; it
+    // is logged only once the write is durable, and forgotten when it was not.
+    const released = takeReleasedObjectIdentityRoots();
+    if (replaced) logReleasedObjectIdentities(releasedRepositoryIds(db, released), correlationId);
+    return replaced;
+  } catch (error) {
+    takeReleasedObjectIdentityRoots();
+    throw error;
+  }
+}
+
+function deleteProjectRecord(
+  db: DatabaseSync,
+  options: ResolvedFactoryOptions,
+  path: string,
+  beforeDelete?: () => (() => void) | undefined,
+  cleanup?: ProjectRemovalCleanup,
+): void {
   const normalized = validateProjectPath(path, { mustExist: false });
   const rootCount = workspaceManifestRootCountForProject(db, normalized);
   if (rootCount !== undefined && rootCount > 1) {
     throw invalidRequest("Project is bound to a multi-root workspace.");
   }
+  const afterDelete = beforeDelete?.();
   db.exec("BEGIN IMMEDIATE");
   try {
     deleteSingletonWorkspaceManifestForProject(db, normalized);
     sqlDeleteProject(db, normalized);
+    // The grant belongs to the registration: it ends in the same write, so a later folder at this
+    // path never inherits GitHub reading from the one that was removed.
+    const revokedAt = new Date(options.now()).toISOString();
+    for (const repositoryId of cleanup?.githubIssueReaderRepositoryIds ?? []) {
+      revokeGitHubIssueReaderAuthorizationInTransaction(db, repositoryId, revokedAt);
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  afterDelete?.();
 }
 
 function validateClientTurnId(clientTurnId: string): void {
@@ -753,11 +844,16 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
     listProjects: () => sqlListProjects(db),
     createProject: (path: string, name?: string, correlationId?: string): Project =>
       createProjectRecord(db, options, path, name, correlationId),
-    reconnectProject: (path: string): Project => reconnectProjectRecord(db, options, path),
+    reconnectProject: (path: string, correlationId?: string): Project =>
+      reconnectProjectRecord(db, options, path, correlationId),
     updateProject: (path: string, patch: UpdateProjectPatch): Project =>
       updateProjectRecord(db, options, path, patch),
-    deleteProject: (path: string): void => {
-      deleteProjectRecord(db, path);
+    deleteProject: (
+      path: string,
+      beforeDelete?: () => (() => void) | undefined,
+      cleanup?: ProjectRemovalCleanup,
+    ): void => {
+      deleteProjectRecord(db, options, path, beforeDelete, cleanup);
     },
     listChats: (projectPath: string, limit?: number) =>
       limit === undefined
@@ -937,8 +1033,10 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
       projectPath: string,
     ): WorkspaceManifestRecordRow | undefined =>
       sqlFindWorkspaceManifestRecordByProject(db, projectPath),
-    replaceWorkspaceManifest: (input: WorkspaceManifestMutationInput): boolean =>
-      sqlReplaceWorkspaceManifest(db, input, options.now()),
+    replaceWorkspaceManifest: (
+      input: WorkspaceManifestMutationInput,
+      correlationId?: string,
+    ): boolean => replaceWorkspaceManifestRecord(db, options, input, correlationId),
     close: (): void => {
       db.close();
     },

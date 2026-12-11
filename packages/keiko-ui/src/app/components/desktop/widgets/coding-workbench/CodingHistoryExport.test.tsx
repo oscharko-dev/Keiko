@@ -15,7 +15,6 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { CodingHistoryPanel } from "./CodingHistoryPanel";
 
 vi.mock("@/lib/coding-history-api", () => ({
-  CODING_HISTORY_CHANGED: "keiko:coding-history-changed",
   exportCodingTask: vi.fn(),
   fetchCodingHistory: vi.fn(),
   saveCodingTaskExport: vi.fn(),

@@ -7,7 +7,6 @@ import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
 
 const read = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-history-api", () => ({
-  CODING_HISTORY_CHANGED: "keiko:coding-history-changed",
   fetchCodingTask: read,
   updateCodingTask: vi.fn(),
 }));
@@ -69,6 +68,8 @@ function workspace(): ActiveWorkspaceApi {
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    errorCode: null,
+    readFailed: false,
     refresh: action,
     switchTo: action,
     clearActive: action,

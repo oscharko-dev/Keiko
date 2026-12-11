@@ -947,8 +947,9 @@ All required status checks must pass on the current pull-request head before a c
 
 The full SonarCloud analysis is not a pull-request check (ADR-0131, amended 2026-11-21). It needs
 most of a hosted runner's memory, and its verdict depended on the runner rather than on the change.
-A pull request targeting `dev` is held by two steps inside the required `ci`: the
-`SonarJS rules on the changed files` step of Core quality, and the SonarCloud analysis of its
+A pull request targeting `dev` is held by these checks inside the required `ci`: the
+`SonarJS rules on the changed files` step of Core quality, the `SonarJS rules after a rule engine
+change` job (every source file, only when the pull request changes the rule engine), and the SonarCloud analysis of its
 changed files in `coverage-sonar` (ADR-0131, amended 2026-12-05), which fails on a finding, on a
 scanner warning and on the Banking Grade gate, and is skipped only for a Dependabot or fork pull
 request (GitHub gives those no SonarCloud credential) and when every changed file is excluded in

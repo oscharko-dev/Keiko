@@ -169,8 +169,10 @@ class are treated as gate defects, not as occasions for suppression comments.
 ### D6 — External-service steps retry before they fail
 
 Required steps that call external services (SonarCloud scanner provisioning and analysis
-submission, and npm's shipped-dependency audit endpoint) wrap the call in bounded retry with
-backoff. A persistent outage still fails closed — availability of the review product remains a
+submission, npm's shipped-dependency audit endpoint, and the artifact service that hands a release
+tree from one job to the next) wrap the call in bounded retry. The scanner and audit calls wait
+between attempts; the artifact download runs a second bounded attempt at once after the first one
+timed out and its partial download was discarded. A persistent outage still fails closed — availability of the review product remains a
 quality property (ADR-0135 D4) — but a transient network failure or 5xx no longer consumes an
 integration attempt. Audit retries preserve npm's original non-zero advisory verdict and bound
 npm's own fetch timeout so all three permitted attempts fit inside the job timeout. The
@@ -183,6 +185,14 @@ on 2026-11-27 and turned three dev runs red on a clean analysis; a persistent ou
 closed. Scanner 8.1 reports the former `sonar.ws.timeout` key with a deprecation WARN, which the
 full-analysis log check rejects, so `scripts/sonar-analysis-scope.mjs` refuses deprecated scanner
 keys before a pull request can carry one to `dev`.
+The scanner loop also retries a 5xx from any SonarCloud endpoint and a request timeout: on
+2026-12-04 an HTTP 500 from the architecture endpoint failed the compute task of a clean analysis
+and turned `dev` red. A Node.js heap exhaustion repeats on every attempt and is not retried.
+An artifact download is bounded per attempt with `timeout-minutes` and attempted twice, because
+`actions/download-artifact` retries only a stream that stays silent for 30 seconds: on 2026-12-10 a
+958 MB tree that normally arrives in under a minute trickled for 23 minutes and the qualification
+job ran out of its budget. The first attempt runs with `continue-on-error`, its partial download is
+discarded, and the second attempt is the last; its failure fails the job.
 
 ### D7 — Merge-queue readiness removes the up-to-date race
 

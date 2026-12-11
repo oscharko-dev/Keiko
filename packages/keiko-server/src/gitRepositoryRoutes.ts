@@ -1,11 +1,11 @@
 import { lookup as lookupHost } from "node:dns/promises";
-import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import { lstat, mkdir, rm, stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { IncomingMessage } from "node:http";
+import { readBoundedRequestBody, RequestBodyTooLargeError } from "./bounded-request-body.js";
 import type { HandlerOutcome, RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { errorBody, STREAMING } from "./routes.js";
@@ -52,38 +52,6 @@ const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 export const CLONE_STALL_TIMEOUT_MS = 10 * 60_000;
 // Bounds credential discovery only; the clone itself is bounded by its silence.
 const CLONE_DISCOVERY_TIMEOUT_MS = 120_000;
-
-class BodyTooLargeError extends Error {
-  public constructor() {
-    super("body too large");
-    this.name = "BodyTooLargeError";
-  }
-}
-
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let capped = false;
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        if (!capped) {
-          capped = true;
-          chunks.length = 0;
-          reject(new BodyTooLargeError());
-          req.resume();
-        }
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (!capped) resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    req.on("error", reject);
-  });
-}
 
 // Two Pods hold this repository, so no connection was chosen: telling the person to add it to a Pod
 // would be wrong, they must keep it in one. The connection-unavailable sentence in the dialog names
@@ -134,8 +102,13 @@ class InvalidFieldTypeError extends Error {
   }
 }
 
-async function readJsonObject(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const raw = await readBody(req);
+// The route's correlation id travels to the bounded reader, so an oversized clone body's rejection
+// line joins the timeline of the request that answered 413 (#4667).
+async function readJsonObject(
+  req: IncomingMessage,
+  correlationId: string | undefined,
+): Promise<Record<string, unknown>> {
+  const raw = await readBoundedRequestBody(req, MAX_BODY_BYTES, undefined, correlationId);
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;
@@ -808,7 +781,7 @@ function reportCloneError(ctx: RouteContext, deps: UiHandlerDeps, error: unknown
       reportCloneFailure(ctx, deps, error),
     );
   }
-  if (error instanceof BodyTooLargeError) {
+  if (error instanceof RequestBodyTooLargeError) {
     return { status: 413, body: errorBody("PAYLOAD_TOO_LARGE", "Request body is too large.") };
   }
   if (error instanceof UiStoreError) {
@@ -837,7 +810,7 @@ async function validatedCloneRequest(
   deps: UiHandlerDeps,
   lookup: RepositoryDnsLookup,
 ): Promise<CloneRequest | RouteResult> {
-  const body = await readJsonObject(ctx.req);
+  const body = await readJsonObject(ctx.req, ctx.correlationId);
   const repositoryUrl = requireString(body, "repositoryUrl");
   const destinationInput = requireString(body, "destinationPath");
   const name = optionalString(body, "name");
@@ -1135,7 +1108,7 @@ async function registerClone(
   const normalizedPath = validateProjectPath(request.destination, { mustExist: true });
   // Registration owns the paired project + single-root manifest transaction. Only after that
   // durable membership exists do we return the cloned repository to the Git client.
-  const project = deps.store.createProject(normalizedPath, request.name);
+  const project = deps.store.createProject(normalizedPath, request.name, ctx.correlationId);
   return {
     status: 201,
     body: {

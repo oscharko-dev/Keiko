@@ -35,7 +35,7 @@ export interface EvaluationModelProviderDeps {
   // The Activity Log port the live Model Gateway writes through (#3532). Injected by the higher
   // layer that owns the process log (the CLI passes the server's process-wide port), so a live
   // evaluation leaves the same gateway evidence a BFF call does instead of an unwired no-op.
-  readonly logSink?: GatewayDeps["log"] | undefined;
+  readonly logSink?: GatewayDeps["log"];
 }
 
 // Builds the ModelPort for the given mode. In live mode this loads the gateway config and constructs

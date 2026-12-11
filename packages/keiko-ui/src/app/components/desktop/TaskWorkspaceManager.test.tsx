@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import { I18nProvider, I18N_STORAGE_KEY } from "@/lib/i18n";
+import { OPTIONAL_WIDGET_DE_MESSAGES } from "@/lib/i18n-messages.optional.de";
+import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import { ActiveWorkspaceProvider, type ActiveWorkspaceApi } from "./context/ActiveWorkspaceContext";
 import { AnnouncerProvider } from "./context/AnnouncerContext";
 import { TaskWorkspaceManager } from "./TaskWorkspaceManager";
@@ -40,6 +43,8 @@ function api(overrides: Partial<ActiveWorkspaceApi> = {}): ActiveWorkspaceApi {
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    errorCode: null,
+    readFailed: false,
     refresh: vi.fn(() => Promise.resolve(true)),
     switchTo: vi.fn(() => Promise.resolve(true)),
     clearActive: vi.fn(() => Promise.resolve(true)),
@@ -69,6 +74,10 @@ function openManager(): HTMLElement {
 }
 
 describe("TaskWorkspaceManager", () => {
+  afterEach(() => {
+    window.localStorage.removeItem(I18N_STORAGE_KEY);
+  });
+
   it("lists the server-provided inventory and routes each supported lifecycle action", () => {
     const active = instance();
     const paused = instance({
@@ -325,6 +334,43 @@ describe("TaskWorkspaceManager", () => {
         "Task workspaces refreshed.",
       );
     });
+  });
+
+  // #4667: the server refuses a workspace change during a Coding run with English text; the panel
+  // says it in the person's language, with the way out, from the refusal's closed code.
+  it.each([
+    ["en", OPTIONAL_WIDGET_EN_MESSAGES["taskWorkspace.error.runActive"]],
+    ["de", OPTIONAL_WIDGET_DE_MESSAGES["taskWorkspace.error.runActive"]],
+  ] as const)("says a run-active refusal in %s", async (locale, sentence) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    render(
+      <I18nProvider>
+        <AnnouncerProvider>
+          <ActiveWorkspaceProvider
+            value={api({ error: "A coding run is still active.", errorCode: "RUN_ACTIVE" })}
+          >
+            <TaskWorkspaceManager />
+          </ActiveWorkspaceProvider>
+        </AnnouncerProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /task[ -]workspaces/i }));
+    const panel = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(within(panel).getByRole("alert")).toHaveTextContent(sentence);
+    });
+    expect(within(panel).getByRole("alert")).not.toHaveTextContent("still active.");
+  });
+
+  it("shows a refusal without a known code as the server worded it", () => {
+    renderManager(
+      api({ error: "The workspace changed on another client.", errorCode: "CONFLICT" }),
+    );
+
+    const panel = openManager();
+    expect(within(panel).getByRole("alert")).toHaveTextContent(
+      "The workspace changed on another client.",
+    );
   });
 
   it("does not announce success when refresh resolves as failed", async () => {

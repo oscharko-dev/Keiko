@@ -1674,6 +1674,7 @@ describe("client module and markdown identity boundaries", () => {
     "widget-locale",
     "browser-approval",
     "update-startup",
+    "task-workspace-binding",
   ])("accepts the closed module %s", (moduleLoadFailure) => {
     expect(isClientDiagnosticIngestRequest({ ...base, moduleLoadFailure })).toBe(true);
   });

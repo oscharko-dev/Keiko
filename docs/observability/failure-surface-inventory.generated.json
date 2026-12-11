@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "19d9b4dc0a335ad32b39f6458aeb64fbf5c99be451592ab68036a70eb0e83bbb"
+    "catalogDigest": "0c74e0f312a995241b4a558242a33ea00548c3720679f25ab831834b33ff0be4"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 803,
-    "proofCount": 829,
-    "resolvedProofCount": 829,
-    "failureClassCount": 431,
+    "operationCount": 809,
+    "proofCount": 835,
+    "resolvedProofCount": 835,
+    "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -134,6 +134,7 @@
         "chat.creation.intent",
         "chat.creation.opened",
         "chat.creation.rejected",
+        "chat.deletion",
         "chat.draft.operation",
         "chat.grounded-tool-round.completed",
         "chat.messages.projected",
@@ -225,6 +226,7 @@
         "jira.template.metadata",
         "pr-description.chat.turn.admitted",
         "pr-description.chat.turn.denied",
+        "project.removal",
         "project.workspace.reconnect",
         "reference-id.exhausted",
         "reference-id.issued",
@@ -240,6 +242,7 @@
         "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
         "store.opened",
+        "store.workspace-manifest.repaired",
         "support.report.ui.completed",
         "support.report.ui.delivered",
         "support.report.ui.delivery-released",
@@ -532,6 +535,7 @@
         "coding-runtime.run.issue-context-attached",
         "coding-runtime.run.operator-decision",
         "coding-runtime.run.recovery-acknowledged",
+        "coding-runtime.run.recovery-pending",
         "coding-runtime.run.refusal-escalated",
         "coding-runtime.run.settled",
         "coding-runtime.run.shutdown",
@@ -557,6 +561,7 @@
         "coding-runtime.websearch.performed",
         "coding-runtime.workspace-discovery",
         "coding-runtime.workspace-read",
+        "coding-runtime.workspace-selection.refused",
         "coding-sidecar.gateway.outcome",
         "coding-sidecar.gateway.readiness-insufficient",
         "coding-sidecar.gateway.rejected",
@@ -904,7 +909,8 @@
         "support.incident.rejected",
         "support.incident.retirement-failed",
         "support.incident.retirement-started",
-        "task-workspace.manifest.reconnected"
+        "task-workspace.manifest.reconnected",
+        "task-workspace.repository.identity-released"
       ],
       "scenarios": [
         "lifecycle-crash.crash",
@@ -1117,6 +1123,8 @@
     "coding-runtime-question-revision-rebound": ["tools-workflows.dependency-failure"],
     "coding-runtime-readiness": ["tools-workflows.dependency-failure"],
     "coding-runtime-recovery-acknowledgement": ["tools-workflows.dependency-failure"],
+    "coding-runtime-startup-recovery": ["tools-workflows.dependency-failure"],
+    "coding-runtime-workspace-selection": ["tools-workflows.rejection"],
     "coding-runtime-repository-rerank": ["tools-workflows.dependency-failure"],
     "coding-runtime-revert": ["tools-workflows.rejection"],
     "coding-runtime-revert-dispatch": ["tools-workflows.dependency-failure"],
@@ -1390,6 +1398,7 @@
     "task-workspace-lifecycle": ["tools-workflows.dependency-failure"],
     "task-workspace-manifest-reconnect": ["lifecycle-crash.dependency-failure"],
     "task-workspace-repository-registration": ["tools-workflows.rejection"],
+    "task-workspace-root-identity-released": ["lifecycle-crash.dependency-failure"],
     "tool-catalog-binding": ["tools-workflows.dependency-failure"],
     "tool-catalog-binding-unavailable": ["tools-workflows.dependency-failure"],
     "tool-catalog-dispatch-unbound": ["tools-workflows.dependency-failure"],
@@ -1425,6 +1434,8 @@
     "windows-system-binary-unavailable": ["runtime-packages.dependency-failure"],
     "windows-system-root-refused": ["runtime-packages.rejection"],
     "workspace-identity-capability": ["tools-workflows.dependency-failure"],
+    "project-removal": ["bff.dependency-failure"],
+    "chat-deletion": ["bff.dependency-failure"],
     "workspace-reconnect": ["bff.dependency-failure"],
     "workspace-root-denial": ["tools-workflows.rejection"],
     "workspace-script-trust": ["tools-workflows.rejection"],
@@ -1567,6 +1578,7 @@
     ],
     "chat.creation.opened.line": ["packages/keiko-server/src/chat-handlers.test.ts"],
     "chat.creation.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
+    "chat.deletion.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "chat.draft.operation.lifecycle": ["packages/keiko-server/src/chat-draft-routes.test.ts"],
     "chat.git.read.observed": ["packages/keiko-server/src/gitDelivery/chatGitRead.test.ts"],
     "chat.git.write.body-free": ["packages/keiko-server/src/connected-folder-chat-turn.test.ts"],
@@ -2162,6 +2174,9 @@
     "coding-runtime.run.recovery-acknowledged.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
     ],
+    "coding-runtime.run.recovery-pending.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
+    ],
     "coding-runtime.run.refusal-escalated.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
       "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.test.ts"
@@ -2249,6 +2264,9 @@
       "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts",
       "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.test.ts",
       "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.test.ts"
+    ],
+    "coding-runtime.workspace-selection.refused.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
     ],
     "coding-sidecar.gateway.outcome.line": [
       "packages/keiko-server/src/coding-sidecar-gateway.test.ts"
@@ -3396,6 +3414,7 @@
     "process.heartbeat.event-loop": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.runtime": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.configuration": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
+    "project.removal.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "project.workspace.reconnect.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "reference-id.exhausted.line": ["packages/keiko-server/src/reference-id.test.ts"],
     "reference-id.issued.line": ["packages/keiko-server/src/reference-id.test.ts"],
@@ -3691,6 +3710,9 @@
       "packages/keiko-server/src/store/journeyOutcomeMigration.test.ts"
     ],
     "store.opened.identity": ["packages/keiko-server/src/store/db.test.ts"],
+    "store.workspace-manifest.repaired.count": [
+      "packages/keiko-server/src/store/workspaceManifests.test.ts"
+    ],
     "support.incident.created.emitted-line": [
       "packages/keiko-activity-log/src/support-incident-retention.test.ts",
       "packages/keiko-activity-log/src/support-incident.test.ts"
@@ -3774,6 +3796,9 @@
       "packages/keiko-server/src/task-workspace/local-checkout.test.ts"
     ],
     "task-workspace.manifest.reconnected.trust-revoked": [
+      "packages/keiko-server/src/deps-activity.test.ts"
+    ],
+    "task-workspace.repository.identity-released.moved-folder": [
       "packages/keiko-server/src/deps-activity.test.ts"
     ],
     "task-workspace.repository.registered.restricted": [

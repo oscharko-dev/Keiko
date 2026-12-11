@@ -337,6 +337,66 @@ describe("CodingRuntimeSnapshotStore", () => {
     expect(s.listRecentActive()).toEqual([acknowledged]);
   });
 
+  describe("an acknowledged recovery released without lineage", () => {
+    const replacement = {
+      ...snapshot("run-2"),
+      createdAt: "2026-07-13T10:04:00.000Z",
+      updatedAt: "2026-07-13T10:04:00.000Z",
+    } satisfies CodingRuntimeSnapshot;
+
+    it("frees the slot in the same write that inserts the replacement", () => {
+      const s = store();
+      s.create(snapshot());
+      s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
+      s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+
+      expect(s.create(replacement, "run-1")).toEqual(replacement);
+      expect(s.get("run-2")?.predecessorRunId).toBeUndefined();
+      expect(s.get("run-1")).toMatchObject({
+        state: "recovery-required",
+        terminalAt: replacement.updatedAt,
+        revision: 3,
+      });
+      expect(s.listRecentActive()).toEqual([replacement]);
+    });
+
+    it("leaves a recovery released earlier untouched", () => {
+      const s = store();
+      s.create(snapshot());
+      s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
+      s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+      const released = s.releaseRecoveryForRetry("run-1", "2026-07-13T10:03:00.000Z");
+
+      expect(s.create(replacement, "run-1")).toEqual(replacement);
+      expect(s.get("run-1")).toEqual(released);
+    });
+
+    it("refuses an unacknowledged recovery and inserts nothing", () => {
+      const s = store();
+      s.create(snapshot());
+      const recovering = s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
+
+      expect(() => s.create(replacement, "run-1")).toThrow(
+        "acknowledged recovery runtime snapshot was not found",
+      );
+      expect(s.listRecentActive().map(({ runId }) => runId)).toEqual(recovering);
+      expect(s.get("run-2")).toBeUndefined();
+    });
+
+    it("keeps the recovery holding its slot when the replacement cannot be inserted", () => {
+      const s = store();
+      s.create(snapshot("run-2"));
+      s.transition("run-2", { state: "succeeded", revision: 1, updatedAt: at, terminalAt: at });
+      s.create(snapshot());
+      s.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
+      const acknowledged = s.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+
+      expect(() => s.create(replacement, "run-1")).toThrow();
+      expect(s.get("run-1")).toEqual(acknowledged);
+      expect(s.listRecentActive()).toEqual([acknowledged]);
+    });
+  });
+
   it("prunes oldest settled entries in one bounded transaction", () => {
     const s = store();
     for (let i = 0; i < 10_001; i += 1) {

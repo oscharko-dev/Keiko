@@ -163,7 +163,7 @@ export interface QualityIntelligenceModelRoutedTestDesignDeps {
   readonly clock?: QualityIntelligenceClock | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly limits?: QualityIntelligenceWorkflowLimits | undefined;
-  readonly redaction?: QualityIntelligenceRecordOptions["redaction"] | undefined;
+  readonly redaction?: QualityIntelligenceRecordOptions["redaction"];
   readonly modelRouting?: QI.QualityIntelligenceModelRouting | undefined;
   readonly retentionPolicyId?: QI.QualityIntelligenceRetentionPolicyId | undefined;
 }
@@ -884,6 +884,26 @@ interface MutableJudgeCounts {
   modelParameters?: Record<string, unknown> | undefined;
 }
 
+function tallyJudgeOutcome(
+  counts: MutableJudgeCounts,
+  slots: JudgeSlots,
+  index: number,
+  outcome: JudgeOutcome,
+): void {
+  counts.modelParameters ??= outcome.modelParameters;
+  if (!outcome.judged) {
+    recordJudgeOutcome(slots, index, outcome);
+    incrementDiagnosticCount(counts, outcome);
+    return;
+  }
+  counts.judgedCount += 1;
+  if (recordJudgeOutcome(slots, index, outcome)) {
+    counts.strongCount += 1;
+  } else {
+    counts.weakCount += 1;
+  }
+}
+
 async function judgeCandidates(
   ctx: RunContext,
   candidates: readonly Candidate[],
@@ -909,19 +929,15 @@ async function judgeCandidates(
       if (i >= candidates.length) return;
       const candidate = candidates[i];
       if (candidate === undefined) continue;
-      const outcome = await judgeOneCandidate(ctx, candidate, i, ingestedAtoms, judge);
-      counts.modelParameters ??= outcome.modelParameters;
-      if (outcome.judged) {
-        counts.judgedCount += 1;
-        if (recordJudgeOutcome(slots, i, outcome)) {
-          counts.strongCount += 1;
-        } else {
-          counts.weakCount += 1;
-        }
-      } else {
-        recordJudgeOutcome(slots, i, outcome);
-        incrementDiagnosticCount(counts, outcome);
-      }
+      const outcome =
+        await /* NOSONAR typescript:S9382 -- one candidate at a time per pool worker */ judgeOneCandidate(
+          ctx,
+          candidate,
+          i,
+          ingestedAtoms,
+          judge,
+        );
+      tallyJudgeOutcome(counts, slots, i, outcome);
     }
   };
 

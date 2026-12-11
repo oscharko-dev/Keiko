@@ -1127,6 +1127,25 @@ checks before body parsing and immediately before checkout mutation remain; an u
 or a host in any other state still blocks selection. History and shutdown keep the broader live-row
 predicate, and acknowledgement never turns an unproven host into a stopped one.
 
+A replacement start releases an acknowledged recovery row whatever task it starts, in the same write
+that inserts the replacement, so the one active slot never holds both rows. If that write fails (a
+locked database, a full disk), the run the launch already minted is released and the start is refused
+as `runtime-failed`, so the authority never stays `starting` and refuses every later start; the
+recovery row stays open. Two separate rules decide what the replacement takes over from the row
+(#4666):
+
+- **Issue:** the row's durable issue is re-attached when the replacement names none and both runs are
+  one task in one workspace. The active workspace names its task before the launch resolves, so the
+  issue intake compares the task as well as the repository. A start of another task or in another
+  repository never takes the issue and is never refused by it. A start that names another issue than
+  the row's is not the row's work either: it resolves its own issue, and only the same issue with a
+  changed identity is refused.
+- **Lineage:** the row becomes the replacement's predecessor only when both runs are one task in one
+  workspace with the same issue binding and the row's whole predecessor chain is that one task. A
+  replacement of another task or in another repository, or a chain an earlier release linked across
+  two tasks, starts without that lineage, because a chain spanning two tasks fails the CI-repair
+  lineage that admits every model call.
+
 Supported platform names are not sufficient evidence that confinement exists. Runtime availability
 uses this release-qualified matrix:
 
@@ -3101,7 +3120,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   `session.revert.commit` (the run is settled and its history captured by then, so no live
   projection depends on the rewound messages), then the runtime is stopped and its session retained
   like any settled run. Evidence is `coding-runtime.undo-window` (`opened`, `closed` with
-  `next-run`, `workspace-selected`, `expired`, `shutdown` or `not-succeeded`, the staged-undo outcome and whether the stop
+  `next-run`, `workspace-selected`, `repository-removed` (only for a run of the removed repository,
+  and only after the removal committed inside the serial lane, so a removal whose write fails leaves
+  the window open), `expired`, `shutdown` or `not-succeeded`,
+  the staged-undo outcome and whether the stop
   succeeded) beside the existing `coding-runtime.revert.*` lines (`commit` for the final commit).
   The original executable proves the undo, restore and closing commit of a settled turn and that
   the committed session passes the retention audit (`opencodeNativeRevert.real.test.ts`).

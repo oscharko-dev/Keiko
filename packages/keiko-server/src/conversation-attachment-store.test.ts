@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_ATTACHMENT_MIME_BYTES } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import { SecretboxError } from "@oscharko-dev/keiko-security/errors";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import type { SecurityLogEvent, SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
@@ -155,6 +156,219 @@ describe("conversation attachment store", () => {
     const expired = store.put({ ...binding(), bytes: BYTES });
     now = 1_026;
     expect(() => store.resolve(expired.ref, binding())).toThrow(ConversationAttachmentStoreError);
+  });
+
+  it("stages one enumeration for many chats, deletes nothing until run, and keeps other chats", () => {
+    const store = createConversationAttachmentStore({
+      runtimeStateDir: realpathSync(mkdtempSync(join(tmpdir(), "keiko-chat-attachments-"))),
+      env: { KEIKO_CONVERSATION_ATTACHMENT_KEY: Buffer.alloc(32, 8).toString("base64") },
+    });
+    const mine = store.put({ ...binding(), chatId: "chat-1", bytes: BYTES });
+    const sibling = store.put({ ...binding(), chatId: "chat-2", bytes: BYTES });
+    const other = store.put({ ...binding(), chatId: "chat-3", bytes: BYTES });
+    const elsewhere = store.put({
+      ...binding(),
+      projectPath: "/workspace/other",
+      chatId: "chat-1",
+      bytes: BYTES,
+    });
+    const run = store.stageDeleteForChats(binding().projectPath, ["chat-1", "chat-2"]);
+    expect(store.resolve(mine.ref, { ...binding(), chatId: "chat-1" })).toEqual(BYTES);
+    run();
+    expect(() => store.resolve(mine.ref, { ...binding(), chatId: "chat-1" })).toThrow(
+      ConversationAttachmentStoreError,
+    );
+    expect(() => store.resolve(sibling.ref, { ...binding(), chatId: "chat-2" })).toThrow(
+      ConversationAttachmentStoreError,
+    );
+    expect(store.resolve(other.ref, { ...binding(), chatId: "chat-3" })).toEqual(BYTES);
+    expect(store.resolve(elsewhere.ref, { ...binding(), projectPath: "/workspace/other" })).toEqual(
+      BYTES,
+    );
+  });
+
+  it("attempts every image of a removal when one deletion fails, and raises that failure after", () => {
+    // The rows are already gone when the images go, so an image skipped here could not be found
+    // again by retrying the removal (#4667).
+    const { vault, entries } = memoryVault();
+    const refs = [attachmentRef(1), attachmentRef(2), attachmentRef(3)];
+    const seed = createConversationAttachmentStore({
+      runtimeStateDir: "/unused",
+      env: {},
+      vault,
+      now: () => 1_000,
+      mintRef: () => refs.shift() ?? "missing-ref",
+    });
+    const first = seed.put({ ...binding(), chatId: "chat-1", bytes: BYTES });
+    const second = seed.put({ ...binding(), chatId: "chat-1", bytes: BYTES });
+    const third = seed.put({ ...binding(), chatId: "chat-2", bytes: BYTES });
+    const refused = new InjectedVaultError("delete refused");
+    const failing: LocalSecretVault = {
+      ...vault,
+      delete: (reference): void => {
+        if (reference === first.ref) throw refused;
+        vault.delete(reference);
+      },
+    };
+    const store = createConversationAttachmentStore({
+      runtimeStateDir: "/unused",
+      env: {},
+      vault: failing,
+      now: () => 1_000,
+    });
+    const run = store.stageDeleteForChats(binding().projectPath, ["chat-1", "chat-2"]);
+    expect(run).toThrow(refused);
+    expect(entries.has(first.ref)).toBe(true);
+    expect(entries.has(second.ref)).toBe(false);
+    expect(entries.has(third.ref)).toBe(false);
+  });
+
+  it("raises the first failure when several deletions of a removal fail, after trying the rest", () => {
+    const { vault, entries } = memoryVault();
+    const refs = [attachmentRef(1), attachmentRef(2), attachmentRef(3)];
+    const seed = createConversationAttachmentStore({
+      runtimeStateDir: "/unused",
+      env: {},
+      vault,
+      now: () => 1_000,
+      mintRef: () => refs.shift() ?? "missing-ref",
+    });
+    const first = seed.put({ ...binding(), chatId: "chat-1", bytes: BYTES });
+    const second = seed.put({ ...binding(), chatId: "chat-1", bytes: BYTES });
+    const third = seed.put({ ...binding(), chatId: "chat-2", bytes: BYTES });
+    const firstRefusal = new InjectedVaultError("first delete refused");
+    const laterRefusal = new InjectedVaultError("later delete refused");
+    const attempted: string[] = [];
+    const failing: LocalSecretVault = {
+      ...vault,
+      delete: (reference): void => {
+        attempted.push(reference);
+        if (reference === first.ref) throw firstRefusal;
+        if (reference === third.ref) throw laterRefusal;
+        vault.delete(reference);
+      },
+    };
+    const store = createConversationAttachmentStore({
+      runtimeStateDir: "/unused",
+      env: {},
+      vault: failing,
+      now: () => 1_000,
+    });
+    const run = store.stageDeleteForChats(binding().projectPath, ["chat-1", "chat-2"]);
+    expect(run).toThrow(firstRefusal);
+    expect(new Set(attempted)).toEqual(new Set([first.ref, second.ref, third.ref]));
+    expect(entries.has(second.ref)).toBe(false);
+    expect(entries.has(first.ref)).toBe(true);
+    expect(entries.has(third.ref)).toBe(true);
+  });
+
+  describe("staging a repository removal over records the vault cannot read", () => {
+    const UNREADABLE_REF = attachmentRef(0x77);
+    function seeded(
+      readFault: (ref: string) => "decrypt" | "unavailable" | undefined,
+      listFault?: Error,
+    ): {
+      readonly store: ReturnType<typeof createConversationAttachmentStore>;
+      readonly entries: Map<string, string>;
+      readonly mine: string;
+      readonly other: string;
+    } {
+      const { vault, entries } = memoryVault();
+      const refs = [attachmentRef(1), attachmentRef(2)];
+      const seed = createConversationAttachmentStore({
+        runtimeStateDir: "/unused",
+        env: {},
+        vault,
+        now: () => 1_000,
+        mintRef: () => refs.shift() ?? "missing-ref",
+      });
+      const mine = seed.put({ ...binding(), bytes: BYTES });
+      const other = seed.put({ ...binding(), chatId: "chat-2", bytes: BYTES });
+      entries.set(UNREADABLE_REF, "sealed-under-another-key");
+      const faulting: LocalSecretVault = {
+        ...vault,
+        list: (): readonly string[] => {
+          if (listFault !== undefined) throw listFault;
+          return vault.list();
+        },
+        get: (reference): string | undefined => {
+          const fault = readFault(reference);
+          if (fault === "decrypt") throw new SecretboxError("secretbox: authentication failed");
+          return fault === "unavailable" ? undefined : vault.get(reference);
+        },
+      };
+      const store = createConversationAttachmentStore({
+        runtimeStateDir: "/unused",
+        env: {},
+        vault: faulting,
+        now: () => 1_000,
+      });
+      return { store, entries, mine: mine.ref, other: other.ref };
+    }
+
+    it("does not let a record that no longer decrypts block the removal", () => {
+      const { store, entries, mine, other } = seeded((ref) =>
+        ref === UNREADABLE_REF ? "decrypt" : undefined,
+      );
+      const reported: number[] = [];
+      const run = store.stageDeleteForChats(binding().projectPath, ["chat-1"], (count): void => {
+        reported.push(count);
+      });
+      run();
+      expect(entries.has(mine)).toBe(false);
+      expect(entries.has(other)).toBe(true);
+      expect(entries.has(UNREADABLE_REF)).toBe(true);
+      expect(reported).toEqual([1]);
+    });
+
+    it("deletes a single chat's records past one that does not decrypt, and counts it", () => {
+      const { store, entries, mine } = seeded((ref) =>
+        ref === UNREADABLE_REF ? "decrypt" : undefined,
+      );
+      // The record names no chat it can be proven to belong to: it stays, and blocks nothing.
+      expect(store.deleteForChat(binding().projectPath, binding().chatId)).toEqual({
+        unreadable: 1,
+      });
+      expect(entries.has(mine)).toBe(false);
+      expect(entries.has(UNREADABLE_REF)).toBe(true);
+    });
+
+    it("uploads past a record that does not decrypt and keeps that record", () => {
+      const { store, entries } = seeded((ref) => (ref === UNREADABLE_REF ? "decrypt" : undefined));
+      expect(() => store.put({ ...binding(), chatId: "chat-3", bytes: BYTES })).not.toThrow();
+      expect(entries.has(UNREADABLE_REF)).toBe(true);
+    });
+
+    it("never deletes another chat's record the vault cannot return right now on upload", () => {
+      const { store, entries, other } = seeded((ref) =>
+        ref === attachmentRef(2) ? "unavailable" : undefined,
+      );
+      expect(() => store.put({ ...binding(), chatId: "chat-3", bytes: BYTES })).not.toThrow();
+      expect(entries.has(other)).toBe(true);
+    });
+
+    it("never deletes a record of another chat that the vault cannot return right now", () => {
+      const { store, entries, mine, other } = seeded((ref) =>
+        ref === attachmentRef(2) ? "unavailable" : undefined,
+      );
+      store.stageDeleteForChats(binding().projectPath, ["chat-1"])();
+      expect(entries.has(mine)).toBe(false);
+      expect(entries.has(other)).toBe(true);
+    });
+
+    it("does not touch the vault when the repository has no chats", () => {
+      const { store } = seeded(() => undefined, new InjectedVaultError("vault unavailable"));
+      expect(() => {
+        store.stageDeleteForChats(binding().projectPath, [])();
+      }).not.toThrow();
+    });
+
+    it("still fails closed on a listing fault when chats are being purged", () => {
+      const { store } = seeded(() => undefined, new InjectedVaultError("vault unavailable"));
+      expect(() => store.stageDeleteForChats(binding().projectPath, ["chat-1"])).toThrow(
+        InjectedVaultError,
+      );
+    });
   });
 
   it("removes expired entries during an upload scan before applying live quotas", () => {

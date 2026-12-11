@@ -25,6 +25,7 @@ import {
   runWithWorkspaceLifecycleFailureLogging,
   type WorkspaceLifecycleFailureInput,
 } from "./activity-log.js";
+import { isRegisteredLocalRoot } from "./canonical-root.js";
 import { TaskWorkspaceError } from "./errors.js";
 import { assertSafeFieldValue } from "./field-safety.js";
 import { IssueProvisioningError, issueProvisioningBase } from "./issueProvisioning.js";
@@ -454,7 +455,8 @@ export async function handleSetActiveTaskWorkspace(
       }
       const unchanged = alreadyActiveWorkspace(deps, guard, ctx, workspaceId, body.acquireLock);
       if (unchanged !== undefined) return unchanged;
-      await admitWorkspaceSelection(deps);
+      assertRepositoryRegistered(deps, workspaceId);
+      await admitWorkspaceSelection(deps, ctx.correlationId);
       const result = await guard.setActive({
         workspaceId,
         requestedBy,
@@ -470,13 +472,28 @@ export async function handleSetActiveTaskWorkspace(
 }
 
 /**
+ * A workspace left behind by a repository that was removed from Keiko is not selected again: only
+ * adding the repository brings it back, exactly as for a Local checkout or a folder. Selected, a run
+ * started in it would register the repository again unasked (#4667).
+ */
+function assertRepositoryRegistered(deps: UiHandlerDeps, workspaceId: string): void {
+  const instance = deps.workspaceProvisioning?.getInstance(workspaceId);
+  if (instance !== undefined && !isRegisteredLocalRoot(deps.store, instance.repositoryRoot)) {
+    throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
+  }
+}
+
+/**
  * A selection ends a settled run's held undo window first (r4368730403); a run that is still live
  * keeps the workspace bound and the selection is refused.
  */
-async function admitWorkspaceSelection(deps: UiHandlerDeps): Promise<void> {
+async function admitWorkspaceSelection(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): Promise<void> {
   const orchestrator = deps.codingRuntimeOrchestrator;
-  if (orchestrator !== undefined && !(await orchestrator.admitWorkspaceSelection())) {
-    throw new TaskWorkspaceError("LOCK_CONTENTION", "A coding run is still active.");
+  if (orchestrator !== undefined && !(await orchestrator.admitWorkspaceSelection(correlationId))) {
+    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
 }
 
@@ -546,7 +563,7 @@ function alreadyActiveWorkspace(
   acquireLock: unknown,
 ): RouteResult | undefined {
   if (acquireLock === true) return undefined;
-  const current = guard.getActive(ctx.correlationId);
+  const current = activeForRepeatCheck(guard, ctx.correlationId);
   if (
     current?.instance.workspaceId !== workspaceId ||
     current.instance.executionLocation !== "local" ||
@@ -558,6 +575,23 @@ function alreadyActiveWorkspace(
     status: 200,
     body: redacted(deps, { instance: current.instance, binding: current.binding }),
   };
+}
+
+// The repeat check only asks whether the requested workspace is already the active one. An active
+// workspace whose own proof fails (its repository became unreadable) is not that workspace, so its
+// failure must not block selecting a different repository: the failure is already logged by the
+// lifecycle read, and a selection of the unreadable workspace itself still fails closed in its own
+// identity validation.
+function activeForRepeatCheck(
+  guard: WorkspaceLifecycleService,
+  correlationId: string | undefined,
+): ActiveWorkspaceView | undefined {
+  try {
+    return guard.getActive(correlationId);
+  } catch (error) {
+    if (error instanceof TaskWorkspaceError) return undefined;
+    throw error;
+  }
 }
 
 // Reads an in-place selection (Local checkout, folder) and admits it against the coding runtime.
@@ -575,7 +609,7 @@ async function readInPlaceSelection(
   const resolved = await resolveRoot(deps.store, root, deps.redactor, ctx.correlationId);
   const branch = withBranch ? requireSafeField(body.branch, "branch") : undefined;
   const current = alreadyActiveSelection(
-    guard.getActive(ctx.correlationId),
+    activeForRepeatCheck(guard, ctx.correlationId),
     resolved.realRoot,
     branch,
   );
@@ -583,9 +617,9 @@ async function readInPlaceSelection(
     recordUnchangedSelection(deps, current, ctx.correlationId);
     return { body, realRoot: resolved.realRoot, requestedBy, current };
   }
-  await admitWorkspaceSelection(deps);
-  if (deps.codingRuntimeOrchestrator?.blocksWorkspaceSelection()) {
-    throw new TaskWorkspaceError("LOCK_CONTENTION", "A coding run is still active.");
+  await admitWorkspaceSelection(deps, ctx.correlationId);
+  if (deps.codingRuntimeOrchestrator?.workspaceSelectionRefused(ctx.correlationId) === true) {
+    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
   return { body, realRoot: resolved.realRoot, requestedBy };
 }
@@ -668,15 +702,35 @@ export async function handleSelectFolderWorkspace(
   );
 }
 
-// DELETE /api/task-workspaces/active — clear the active pointer → unbound mode.
+// DELETE /api/task-workspaces/active — clear the active pointer → unbound mode. A running run's
+// authority is bound to the active workspace, so clearing it is admitted like any selection: a
+// settled run's undo window ends first and a run that still executes refuses it (RUN_ACTIVE),
+// instead of failing closed at its next tool call (#4666). Nothing active means nothing to admit.
 export function handleClearActiveTaskWorkspace(
-  _ctx: RouteContext,
+  ctx: RouteContext,
   deps: UiHandlerDeps,
-): RouteResult {
+): Promise<RouteResult> {
   const guard = requireLifecycle(deps);
-  if (isRouteResult(guard)) return guard;
-  guard.clearActive();
-  return { status: 200, body: redacted(deps, { active: null }) };
+  if (isRouteResult(guard)) return Promise.resolve(guard);
+  return runLoggedMutationHandler(
+    deps,
+    {
+      operation: "activate",
+      workspaceIdentitySeed: "route-clear-active-request",
+      correlationId: ctx.correlationId,
+    },
+    async () => {
+      // The stored pointer decides, not its proof: a pointer whose binding cannot be proven right now
+      // (a renamed checkout, an unreadable repository) still points at a workspace, and clearing it
+      // is the way out of that drift. Left in place, the old binding would come back with its
+      // directory (#4667).
+      if (guard.activeWorkspaceId() !== undefined) {
+        await admitWorkspaceSelection(deps, ctx.correlationId);
+        guard.clearActive();
+      }
+      return { status: 200, body: redacted(deps, { active: null }) };
+    },
+  );
 }
 
 type LifecycleAction = (
@@ -702,6 +756,11 @@ async function runLifecycleAction(
     async () => {
       const body = await readJsonObject(ctx.req);
       const request = parseLifecycleActionBody(workspaceId, body, ctx.correlationId);
+      // A resume moves the active binding; a pause or a handoff of the active workspace takes it
+      // away. Each is a selection, so a live run refuses it exactly as it refuses a switch (#4667).
+      if (operation === "resume" || guard.activeWorkspaceId() === request.workspaceId) {
+        await admitWorkspaceSelection(deps, ctx.correlationId);
+      }
       const result = await pick(guard)(request);
       return {
         status: 200,
@@ -821,10 +880,18 @@ export async function handleRepairTaskWorkspace(
     async () => {
       const body = await readJsonObject(ctx.req);
       const requestedBy = requireSafeField(body.requestedBy, "requestedBy");
+      const strategy = parseRepairStrategy(body.strategy);
+      // Abandoning the active workspace clears the active binding: a live run refuses it (#4667).
+      if (
+        strategy === "abandon-and-cleanup" &&
+        deps.workspaceLifecycle?.activeWorkspaceId() === workspaceId
+      ) {
+        await admitWorkspaceSelection(deps, ctx.correlationId);
+      }
       const result = await guard.repair({
         workspaceId,
         requestedBy,
-        strategy: parseRepairStrategy(body.strategy),
+        strategy,
         operatorApproved: body.operatorApproved === true,
         correlationId: ctx.correlationId,
       });

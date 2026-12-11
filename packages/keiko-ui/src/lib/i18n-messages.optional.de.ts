@@ -4202,6 +4202,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.addRepository.code.alreadyAdded": "Dieses Repository wurde bereits hinzugefügt.",
   "gitClientWindow.addRepository.code.identityChanged":
     "Der Ordner an diesem Pfad ist nicht mehr das Repository, das Keiko zuvor hinzugefügt hat. Den Pfad prüfen.",
+  "gitClientWindow.addRepository.code.locationUnreadable":
+    "Dieser Ordner ist vielleicht schon von einem früheren Ort aus hinzugefügt, den Keiko gerade nicht lesen kann. Stelle den Zugriff auf diesen Ort wieder her oder entferne seinen Eintrag mit „Repository entfernen…“ in der Coding Workbench und füge den Ordner dann erneut hinzu.",
   "gitClientWindow.addRepository.code.generic":
     "Keiko konnte dieses Repository nicht hinzufügen. Noch einmal versuchen.",
   "gitClientWindow.addRepository.pickerFailed":
@@ -6304,6 +6306,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "taskWorkspace.loading": "Workspaces werden geladen…",
   "taskWorkspace.status.updating": "Task Workspace wird aktualisiert…",
   "taskWorkspace.status.reconciled": "Task Workspaces aktualisiert.",
+  "taskWorkspace.error.runActive":
+    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“, dann versuche es erneut.",
   "taskWorkspace.reason.busy": "Eine andere Workspace-Aktion wird gerade ausgeführt.",
   "taskWorkspace.reason.switchUnavailable":
     "Es kann nur zu Workspaces gewechselt werden, die aktiv, pausiert oder handoff-bereit sind oder den Status „Wiederherstellung erforderlich“ haben.",
@@ -7373,6 +7377,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "runtimeHub.ui.containers": "Container",
   "gitClientWindow.ui.new": "Neu",
   "gitClientWindow.ui.recent": "Zuletzt verwendet",
+  "gitClientWindow.ui.repositoryUnavailable": "Nicht verfügbar",
+  "gitClientWindow.ui.repositoryUnreadableNote":
+    "Keiko kann den Ort dieses Ordners gerade nicht lesen. Den Zugriff wiederherstellen oder das Repository in der Coding Workbench entfernen.",
   "gitClientWindow.ui.error": "Fehler",
   "gitClientWindow.ui.commitLateError":
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",
@@ -7477,4 +7484,60 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.ui.breadcrumbs": "Editor-Brotkrümelnavigation",
   "editor.ui.fileSymbols": "Symbole der aktuellen Datei",
   "editor.ui.dropTab": "Tab ablegen: {zone}",
+  "workspaceTrust.title": "Arbeitsbereichsvertrauen",
+  "workspaceTrust.restrictedMode": "Eingeschränkter Modus",
+  "workspaceTrust.trustedMode": "Vertrauenswürdiger Arbeitsbereich",
+  "workspaceTrust.unavailable": "Arbeitsbereichsvertrauen nicht verfügbar",
+  "workspaceTrust.manage": "Arbeitsbereichsvertrauen verwalten",
+  "workspaceTrust.loading": "Serverseitigen Vertrauensstatus laden…",
+  "workspaceTrust.retry": "Erneut versuchen",
+  "workspaceTrust.loadFailed":
+    "Das Arbeitsbereichsvertrauen konnte nicht sicher gelesen werden. Ausführungsfunktionen bleiben nicht verfügbar.",
+  "workspaceTrust.updateFailed":
+    "Der Server hat die Vertrauensänderung nicht bestätigt. Dieser Arbeitsbereich bleibt eingeschränkt.",
+  "workspaceTrust.updateFailedTrusted":
+    "Der Server hat die Vertrauensänderung nicht bestätigt. Dieser Arbeitsbereich bleibt vertrauenswürdig.",
+  "workspaceTrust.errorCode": "Fehlercode: {code}",
+  "workspaceTrust.supportId": "Support-ID: {correlationId}",
+  "workspaceTrust.banner.editor":
+    "Arbeitsbereichsskripte, Sprachserver und Agentenausführung bleiben für diese Wurzel nicht verfügbar.",
+  "workspaceTrust.banner.commands":
+    "Vom Repository definierte Befehle bleiben deaktiviert, bis dieser Wurzel vertraut wird.",
+  "workspaceTrust.banner.languages":
+    "Verwaltete Sprachserver bleiben deaktiviert, bis dieser Wurzel vertraut wird.",
+  "workspaceTrust.reason.humanGrant":
+    "Das Vertrauen wurde ausdrücklich für den aktuellen Arbeitsbereich erteilt.",
+  "workspaceTrust.reason.derivedFromTrustedRoot": "Vom freigegebenen Repository abgeleitet.",
+  "workspaceTrust.reason.humanRevocation":
+    "Das Vertrauen wurde ausdrücklich für diesen Arbeitsbereich widerrufen.",
+  "workspaceTrust.reason.identityChanged":
+    "Das Vertrauen ist abgelaufen, weil sich die Arbeitsbereichsidentität geändert hat.",
+  "workspaceTrust.reason.manifestChanged":
+    "Das Vertrauen ist abgelaufen, weil sich das Arbeitsbereichsmanifest geändert hat.",
+  "workspaceTrust.reason.trustBasisChanged":
+    "Das Vertrauen ist abgelaufen, weil sich das Arbeitsbereichsmanifest geändert hat.",
+  "workspaceTrust.reason.policy":
+    "Die Bereitstellungsrichtlinie verlangt, dass dieser Arbeitsbereich eingeschränkt bleibt.",
+  "workspaceTrust.reason.stateUnavailable":
+    "Für diesen Arbeitsbereich ist keine aktuelle servervalidierte Vertrauensfreigabe verfügbar.",
+  "workspaceTrust.dialog.grantTitle": "Diesem Arbeitsbereich vertrauen?",
+  "workspaceTrust.dialog.grantBody":
+    "Vertrauen erlaubt Arbeitsbereichsskripte, Sprachserver und Agentenausführung für diese Wurzel. Vom Repository definierter Code kann mit der von der Richtlinie erlaubten Berechtigung ausgeführt werden.",
+  "workspaceTrust.dialog.revokeTitle": "Vertrauen für diesen Arbeitsbereich widerrufen?",
+  "workspaceTrust.dialog.revokeBody":
+    "Der Widerruf stoppt oder deaktiviert Arbeitsbereichsskripte, Sprachserver und Agentenausführung für diese Wurzel.",
+  "workspaceTrust.dialog.cancel": "Abbrechen",
+  "workspaceTrust.dialog.trust": "Arbeitsbereich vertrauen",
+  "workspaceTrust.dialog.revoke": "Vertrauen widerrufen",
+  "workspaceTrust.dialog.waiting": "Auf Server warten…",
+  "workspaceTrust.action.trust": "Vertrauen",
+  "workspaceTrust.action.revoke": "Widerrufen",
+  "workspaceTrust.management.description":
+    "Prüfen Sie jede registrierte Wurzel und treffen Sie eine ausdrückliche Vertrauensentscheidung. Vertrauensentscheidungen werden vom lokalen Server gespeichert und durchgesetzt.",
+  "workspaceTrust.management.digestHelp":
+    "Eine Freigabe ist an die aktuelle Arbeitsbereichsidentität und das Manifest gebunden. Keiko kehrt in den eingeschränkten Modus zurück, wenn sich eines davon ändert.",
+  "workspaceTrust.management.empty": "Keine registrierten Arbeitsbereichswurzeln verfügbar.",
+  "workspaceTrust.settings.description":
+    "Prüfen oder widerrufen Sie das Ausführungsvertrauen registrierter Arbeitsbereichswurzeln.",
+  "workspaceTrust.settings.open": "Arbeitsbereichsvertrauen öffnen",
 } satisfies OptionalWidgetMessageCatalog;

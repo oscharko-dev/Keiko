@@ -29,6 +29,7 @@ const CANDIDATE = { treeSha: "c".repeat(40), baseSha: "e".repeat(40) };
 const EVERY_REUSED_JOB = [
   "Semantic duplication",
   "Core quality",
+  "SonarJS rules after a rule engine change",
   "Coverage suite (keiko-ui)",
   "Coverage and SonarCloud",
   "Build, scan, SBOM, smoke",

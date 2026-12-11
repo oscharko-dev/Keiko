@@ -361,6 +361,13 @@ task_workspace_active_pointer`. No new index (single row). PRAGMA `foreign_keys`
 must be ON for the cascade — confirm it is enabled where the handle is opened;
 if not, the lifecycle service must clear the pointer explicitly on instance delete.
 
+Clearing decides by the stored pointer, not by whether its binding still proves (#4667). A pointer
+whose Local checkout was renamed on disk, or whose repository cannot be read, reads as no active
+workspace, yet `DELETE /api/task-workspaces/active` still removes it under the same run admission, so
+the old binding cannot come back with its directory. In the UI only the server's own `4xx` refusal
+proves that a selection change left the binding as it was; a transport failure, an unreadable
+response or a server failure marks the binding shown as unconfirmed and reads it again.
+
 ### (b) New active-pointer store — `task-workspace/active-store.ts` (dev/server)
 
 ```ts
@@ -493,10 +500,10 @@ Reuse `requireService`/`unavailable` pattern but gated on a new optional
 | GET | `/api/task-workspaces?root=<repoRoot>` | `handleListTaskWorkspaces` | — | `{ instances: WorkspaceInstance[] }` | `resolveRoot(deps.store, root, deps.redactor)` then `lifecycle.list(realRoot)`. Read-only. Matches the **collection** path with a `root` query, distinct from the existing `GET /api/task-workspaces/:workspaceId`. Without a `root` (absent or blank) the handler answers `lifecycle.listAll()` — every managed workspace across repositories, the inventory the switcher needs because the active pointer is global (2026-09-03). |
 | GET | `/api/task-workspaces/active` | `handleGetActiveTaskWorkspace` | — | `{ active: ActiveWorkspaceView \| null }` | `lifecycle.getActive() ?? null`. Read-only. MUST be registered **before** `GET /api/task-workspaces/:workspaceId` so the literal `active` wins over `:workspaceId`. |
 | POST | `/api/task-workspaces/active` | `handleSetActiveTaskWorkspace` | `{ workspaceId, requestedBy, acquireLock? }` | `{ instance, binding }` | CSRF-gated. `boundedString` each field; `acquireLock = body.acquireLock === true`. An id `lifecycle.selectable` does not know (absent, the `listAll()` inventory decides) is refused with `WORKSPACE_NOT_FOUND` before selection admission; then calls `lifecycle.setActive`. The inventory leaves Local checkouts and folders out, but `selectable` admits their persisted records, so a Coding History task of another checkout reopens through this route and `setActive` re-validates the checkout; a checkout or folder whose directory identity no longer matches the id is refused with `WORKSPACE_NOT_FOUND` before any branch switch (#4271). |
-| DELETE | `/api/task-workspaces/active` | `handleClearActiveTaskWorkspace` | — | `{ active: null }` | CSRF-gated. `lifecycle.clearActive()`. |
-| POST | `/api/task-workspaces/:workspaceId/pause` | `handlePauseTaskWorkspace` | `{ requestedBy }` | `{ instance, binding }` | CSRF-gated. `lifecycle.pause`. |
-| POST | `/api/task-workspaces/:workspaceId/resume` | `handleResumeTaskWorkspace` | `{ requestedBy }` | `{ instance, binding }` | CSRF-gated. `lifecycle.resume`. |
-| POST | `/api/task-workspaces/:workspaceId/handoff` | `handleHandoffTaskWorkspace` | `{ requestedBy }` | `{ instance, binding }` | CSRF-gated. `lifecycle.prepareHandoff`. |
+| DELETE | `/api/task-workspaces/active` | `handleClearActiveTaskWorkspace` | — | `{ active: null }` | CSRF-gated. A running Coding run's authority is bound to the active workspace, so a clear is admitted like any selection: a settled run's undo window ends first, and a run that still executes or awaits its recovery acknowledgement refuses it with `RUN_ACTIVE` (409) instead of failing closed at its next tool call. The decision reads the stored pointer (`lifecycle.activeWorkspaceId()`), never the re-proved view: a Local or folder binding whose branch or folder drifted re-proves as nothing active yet is still stored, so it is admitted and cleared, and the clear remains the way out of that drift (#4667). With no stored pointer nothing is admitted or cleared (#4666). Then `lifecycle.clearActive()`. |
+| POST | `/api/task-workspaces/:workspaceId/pause` | `handlePauseTaskWorkspace` | `{ requestedBy }` | `{ instance, binding }` | CSRF-gated. Pausing the stored active workspace takes the binding away from a running run, so it is admitted like a selection first and a live run refuses it with `RUN_ACTIVE` (409) (#4667). Then `lifecycle.pause`. |
+| POST | `/api/task-workspaces/:workspaceId/resume` | `handleResumeTaskWorkspace` | `{ requestedBy }` | `{ instance, binding }` | CSRF-gated. Every resume moves the active binding, so it is always admitted like a selection first (#4667). Then `lifecycle.resume`. |
+| POST | `/api/task-workspaces/:workspaceId/handoff` | `handleHandoffTaskWorkspace` | `{ requestedBy }` | `{ instance, binding }` | CSRF-gated. A handoff of the stored active workspace is admitted like a selection first (#4667). Then `lifecycle.prepareHandoff`. A repair with `abandon-and-cleanup` of the stored active workspace clears the binding and is admitted the same way. |
 
 Route registration order in `packages/keiko-server/src/routes.ts` (literal-before-param):
 

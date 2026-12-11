@@ -12,8 +12,13 @@ import {
   inspectWorkspaceRootDescriptor,
   reviseWorkspaceManifest,
 } from "../workspace-manifest-identity.js";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import type { ServerLogSink } from "../observability/index.js";
 import { inspectWorkspaceRootIdentity } from "../workspace-root-identity.js";
-import { projectExists } from "./errors.js";
+import { projectExists, projectLocationUnreadable } from "./errors.js";
 import type {
   WorkspaceManifestMutationInput,
   WorkspaceManifestRecordRow,
@@ -66,6 +71,12 @@ INSERT INTO workspace_manifest_roots (
   workspace_id, root_ref, position, project_path, canonical_root, identity_digest,
   object_identity_digest
 ) VALUES (?, ?, ?, ?, ?, ?, ?)
+`;
+
+const SQL_INSERT_ROOT_WITHOUT_IDENTITY = `
+INSERT INTO workspace_manifest_roots (
+  workspace_id, root_ref, position, project_path, canonical_root, identity_digest
+) VALUES (?, ?, ?, ?, ?, ?)
 `;
 
 const MAX_WORKSPACE_IDENTITY_ATTEMPTS = 8;
@@ -205,12 +216,24 @@ export function findWorkspaceManifestRecordByProject(
   return rowBySql(db, SQL_FIND_BY_PROJECT, projectPath);
 }
 
+// The V15 backfill runs before V17 adds the object-identity column, so a store upgraded from a
+// schema below 15 registers its roots without it; V17 then binds the identities it can prove.
+function rootsTableHasObjectIdentity(db: DatabaseSync): boolean {
+  const columns = db
+    .prepare("PRAGMA table_info(workspace_manifest_roots)")
+    .all() as unknown as readonly {
+    readonly name: string;
+  }[];
+  return columns.some((column) => column.name === "object_identity_digest");
+}
+
 function insertRootRows(
   db: DatabaseSync,
   manifest: WorkspaceManifest,
   projects: ReadonlyMap<string, string>,
 ): void {
-  const insert = db.prepare(SQL_INSERT_ROOT);
+  const withIdentity = rootsTableHasObjectIdentity(db);
+  const insert = db.prepare(withIdentity ? SQL_INSERT_ROOT : SQL_INSERT_ROOT_WITHOUT_IDENTITY);
   manifest.roots.forEach((root, position) => {
     const projectPath = projects.get(root.rootRef);
     if (projectPath === undefined) throw new Error("WORKSPACE_ROOT_PROJECT_MISSING");
@@ -218,15 +241,20 @@ function insertRootRows(
     if (inspected.rootRef !== root.rootRef || inspected.identityDigest !== root.identityDigest) {
       throw new Error("WORKSPACE_ROOT_IDENTITY_CHANGED");
     }
-    insert.run(
+    const values = [
       manifest.workspaceId,
       root.rootRef,
       position,
       projectPath,
       root.canonicalRoot,
       root.identityDigest,
-      inspected.objectIdentityDigest ?? null,
-    );
+    ];
+    if (!withIdentity) {
+      insert.run(...values);
+      return;
+    }
+    releaseStaleObjectIdentity(db, inspected.objectIdentityDigest, root.rootRef);
+    insert.run(...values, inspected.objectIdentityDigest ?? null);
   });
 }
 
@@ -246,6 +274,114 @@ function liveObjectIdentity(row: LegacyRootIdentityRow): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Errors that prove the holder's recorded path no longer names a directory: it is gone, a path
+ * component stopped being a directory, it turned into a link, or it is no longer a directory.
+ */
+const HOLDER_GONE_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
+const HOLDER_REPLACED_MESSAGES: ReadonlySet<string> = new Set([
+  "WORKSPACE_ROOT_ALIAS_DENIED",
+  "WORKSPACE_ROOT_INVALID",
+]);
+
+export function holderPathNoLongerNamesObject(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  return (
+    (code !== undefined && HOLDER_GONE_CODES.has(code)) ||
+    HOLDER_REPLACED_MESSAGES.has(error.message)
+  );
+}
+
+const ACCESS_DENIED_CODES: ReadonlySet<string> = new Set(["EACCES", "EPERM"]);
+
+function unreadableHolderCause(error: unknown): "permission-denied" | "read-failed" {
+  const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+  return code !== undefined && ACCESS_DENIED_CODES.has(code) ? "permission-denied" : "read-failed";
+}
+
+/**
+ * The object the holder's recorded path names now, or `undefined` when the path provably names no
+ * such object any more. A read that fails for any other reason (no permission, an offline volume, an
+ * I/O error) proves nothing, so the holder keeps its identity and the registration is refused as a
+ * conflict rather than taking an identity that may still be held (#4666).
+ */
+function provenHolderIdentity(row: LegacyRootIdentityRow): string | undefined {
+  let live: ReturnType<typeof inspectWorkspaceRootIdentity>;
+  try {
+    live = inspectWorkspaceRootIdentity(row.canonical_root);
+  } catch (error) {
+    if (holderPathNoLongerNamesObject(error)) return undefined;
+    // The read proved nothing, so the registration stays refused; the closed cause is kept so the
+    // person and the log learn why instead of reading "already registered".
+    throw projectLocationUnreadable(unreadableHolderCause(error));
+  }
+  // The mode and owner inside `identityDigest` change under a plain chmod/chown of a directory that
+  // is still there, so only the canonical root and the object identity decide loss: a permission
+  // change must never let another path (a bind-mounted alias) take the holder's identity.
+  if (live.rootRef !== row.root_ref) return undefined;
+  return live.objectIdentityDigest;
+}
+
+/**
+ * A folder that moved on disk is still the filesystem object its old registration recorded, and at
+ * most one registered root may hold an object identity. The old registration's path no longer names
+ * that object, so its record is stale: it keeps the project but loses the object identity (NULL is
+ * the fail-closed "no durable identity" state), and the root at the new location takes it. A holder
+ * whose directory still is that very object is a second registration of one directory and stays
+ * refused as a conflict, never as a raw database error.
+ */
+export function releaseStaleObjectIdentity(
+  db: DatabaseSync,
+  objectIdentityDigest: string | undefined,
+  rootRef: string,
+  liveIdentity: (row: LegacyRootIdentityRow) => string | undefined = provenHolderIdentity,
+): void {
+  if (objectIdentityDigest === undefined) return;
+  const holder = db
+    .prepare(
+      `SELECT root_ref, canonical_root, identity_digest FROM workspace_manifest_roots
+       WHERE object_identity_digest = ? AND root_ref <> ?`,
+    )
+    .get(objectIdentityDigest, rootRef) as unknown as LegacyRootIdentityRow | undefined;
+  if (holder === undefined) return;
+  if (liveIdentity(holder) === objectIdentityDigest) throw projectExists();
+  db.prepare(
+    "UPDATE workspace_manifest_roots SET object_identity_digest = NULL WHERE root_ref = ?",
+  ).run(holder.root_ref);
+  releasedRootRefs.push(holder.root_ref);
+}
+
+// Roots whose identity a registration released inside the open transaction. The store is
+// synchronous, so one transaction runs at a time; its caller takes the list after the commit (to log
+// what really happened) or after the rollback (to forget what did not).
+const releasedRootRefs: string[] = [];
+
+export function takeReleasedObjectIdentityRoots(): readonly string[] {
+  return releasedRootRefs.splice(0);
+}
+
+/**
+ * One part of a write in its own savepoint, with the release record kept in step with the rows: a
+ * rolled-back part also undid the identities it released, so they are forgotten with it, while what
+ * earlier parts released stays to be logged once the write commits (#4667). `open` returns the mark
+ * `rollBack` returns the record to.
+ */
+export function openReleaseSavepoint(db: DatabaseSync): number {
+  db.exec("SAVEPOINT keiko_release_scope");
+  return releasedRootRefs.length;
+}
+
+export function closeReleaseSavepoint(db: DatabaseSync): void {
+  db.exec("RELEASE keiko_release_scope");
+}
+
+export function rollBackReleaseSavepoint(db: DatabaseSync, mark: number): void {
+  db.exec("ROLLBACK TO keiko_release_scope");
+  db.exec("RELEASE keiko_release_scope");
+  releasedRootRefs.length = mark;
 }
 
 export function migrateWorkspaceRootObjectIdentities(db: DatabaseSync): void {
@@ -436,10 +572,14 @@ export function migrateLegacyProjectManifests(db: DatabaseSync): void {
     // fail-closed `createProjectRecord` path: a legacy project row whose directory no longer
     // exists on disk must not brick the forward-only schema upgrade for the whole store. The
     // skipped project simply stays pre-manifest, which downstream code already handles (#2613).
+    // A savepoint keeps a failed row from leaving a manifest written without its root rows.
+    db.exec("SAVEPOINT keiko_legacy_manifest_backfill");
     try {
       ensureProjectWorkspaceManifest(db, project.path, project.name, 0);
+      db.exec("RELEASE keiko_legacy_manifest_backfill");
     } catch {
-      continue;
+      db.exec("ROLLBACK TO keiko_legacy_manifest_backfill");
+      db.exec("RELEASE keiko_legacy_manifest_backfill");
     }
   }
   const count = db.prepare("SELECT COUNT(*) AS count FROM workspace_manifests").get() as {
@@ -448,6 +588,48 @@ export function migrateLegacyProjectManifests(db: DatabaseSync): void {
   if ((count.count ?? 0) > 0) {
     db.prepare("DELETE FROM workspace_trust_records").run();
   }
+}
+
+const STORE_WORKSPACE_MANIFEST_REPAIR_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "store.workspace-manifest.repaired",
+  category: "setup",
+  owner: "keiko-server",
+  emitter: "store.workspaceManifests.repairOrphanWorkspaceManifests",
+  fields: {
+    removedCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "none",
+  lifecycle: "end",
+  analyzerProjection: "capability",
+  failureClasses: ["ui-store-migration"],
+  proofIds: ["store.workspace-manifest.repaired.count"],
+  releaseImpact: "patch",
+});
+
+/**
+ * A manifest that has no root rows serves nothing and makes every workspace read as unavailable. An
+ * upgrade from a schema below 15 used to leave one behind (the backfill wrote the manifest, then its
+ * root insert failed); a store that already took that upgrade is repaired here on open. Idempotent.
+ * A repair that removed anything says how many manifests it removed (#4667).
+ */
+export function repairOrphanWorkspaceManifests(
+  db: DatabaseSync,
+  activityLog?: ServerLogSink,
+): void {
+  const removed = db
+    .prepare(
+      `DELETE FROM workspace_manifests WHERE NOT EXISTS (
+         SELECT 1 FROM workspace_manifest_roots r
+         WHERE r.workspace_id = workspace_manifests.workspace_id)`,
+    )
+    .run();
+  const removedCount = Number(removed.changes);
+  if (removedCount === 0) return;
+  activityLog?.write(
+    activityLogEvent(STORE_WORKSPACE_MANIFEST_REPAIR_OPERATION, {}, { removedCount }),
+  );
 }
 
 /**
@@ -468,22 +650,21 @@ function restoreReleasedProjects(
   const read = db.prepare("SELECT path, name FROM projects WHERE path = ?");
   for (const projectPath of input.releasedProjectPaths) {
     // A savepoint keeps a failed restore from committing a half-written manifest (the row inserted
-    // without its root rows) while leaving the membership change itself intact.
-    db.exec("SAVEPOINT keiko_restore_released_root");
+    // without its root rows), or an identity release it made, while leaving the membership change
+    // itself intact. The same per-row tolerance the D9 migration documents: a root whose directory
+    // no longer exists cannot be re-inspected, and a root that is already gone from disk must stay
+    // removable. That project then stays pre-manifest, which downstream code already fails closed
+    // on (#2613). The failure is not swallowed — it is handed to the caller's sink, which turns it
+    // into a redacted operator diagnostic carrying the reason, not just a count.
+    const mark = openReleaseSavepoint(db);
     try {
       const project = read.get(projectPath) as unknown as ProjectRow | undefined;
       if (project !== undefined) {
         ensureProjectWorkspaceManifest(db, project.path, project.name, now);
       }
-      db.exec("RELEASE keiko_restore_released_root");
+      closeReleaseSavepoint(db);
     } catch (error) {
-      // The same per-row tolerance the D9 migration documents: a root whose directory no longer
-      // exists cannot be re-inspected, and a root that is already gone from disk must stay
-      // removable. That project then stays pre-manifest, which downstream code already fails closed
-      // on (#2613). The failure is not swallowed — it is handed to the caller's sink, which turns
-      // it into a redacted operator diagnostic carrying the reason, not just a count.
-      db.exec("ROLLBACK TO keiko_restore_released_root");
-      db.exec("RELEASE keiko_restore_released_root");
+      rollBackReleaseSavepoint(db, mark);
       input.onReleasedRestoreFailure?.(projectPath, error);
     }
   }

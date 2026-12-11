@@ -84,3 +84,24 @@ export function updateGitHubIssueReaderAuthorization(
     throw error;
   }
 }
+
+/**
+ * Withdraws a grant inside the caller's open transaction, so a repository's removal and the end of
+ * its GitHub reading are one atomic write. The revision moves on (a stale client can never re-grant
+ * over it) and an absent or already withdrawn grant stays untouched. True when a grant was ended.
+ */
+export function revokeGitHubIssueReaderAuthorizationInTransaction(
+  db: DatabaseSync,
+  repositoryId: string,
+  updatedAt: string,
+): boolean {
+  if (!isStorableRepositoryId(repositoryId)) return false;
+  const result = db
+    .prepare(
+      `UPDATE github_issue_reader_authorization
+       SET authorized = 0, revision = revision + 1, updated_at = ?
+       WHERE repository_id = ? AND authorized = 1`,
+    )
+    .run(updatedAt, repositoryId);
+  return Number(result.changes) > 0;
+}

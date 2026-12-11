@@ -319,8 +319,15 @@ function restoreOutcome(
   return { restoredWorkspaceIds, unrestoredProjectPaths };
 }
 
+// The store a revision is written to and the request it belongs to: the roots whose identity the
+// write releases are logged under that request's correlation (#4667).
+interface ManifestWriteTarget {
+  readonly store: UiStore;
+  readonly correlationId: string | undefined;
+}
+
 function persistRevision(
-  store: UiStore,
+  { store, correlationId }: ManifestWriteTarget,
   row: WorkspaceManifestRecordRow,
   dispatch: WorkspaceRootDispatch,
   current: WorkspaceManifest,
@@ -339,16 +346,19 @@ function persistRevision(
   authorizeDispatch(store, dispatch);
   const released = releasedProjectPaths(current, next, projects);
   const restoreFailureClasses: string[] = [];
-  const replaced = store.replaceWorkspaceManifest({
-    manifest: next,
-    expectedRevision: current.revision,
-    absorbedWorkspaceIds,
-    rootProjects: rootProjects(next.roots, projects),
-    releasedProjectPaths: released,
-    onReleasedRestoreFailure: (_projectPath, error): void => {
-      restoreFailureClasses.push(contentFreeErrorClass(error));
+  const replaced = store.replaceWorkspaceManifest(
+    {
+      manifest: next,
+      expectedRevision: current.revision,
+      absorbedWorkspaceIds,
+      rootProjects: rootProjects(next.roots, projects),
+      releasedProjectPaths: released,
+      onReleasedRestoreFailure: (_projectPath, error): void => {
+        restoreFailureClasses.push(contentFreeErrorClass(error));
+      },
     },
-  });
+    correlationId,
+  );
   if (!replaced || row.revision !== current.revision) {
     throw new WorkspaceManifestError(
       "WORKSPACE_REVISION_CONFLICT",
@@ -366,9 +376,15 @@ function persistRevision(
 
 export class WorkspaceManifestService {
   private readonly store: UiStore;
+  private readonly correlationId: string | undefined;
 
-  public constructor(store: UiStore) {
+  public constructor(store: UiStore, correlationId?: string) {
     this.store = store;
+    this.correlationId = correlationId;
+  }
+
+  private get writeTarget(): ManifestWriteTarget {
+    return { store: this.store, correlationId: this.correlationId };
   }
 
   public list(): readonly WorkspaceManifest[] {
@@ -421,7 +437,7 @@ export class WorkspaceManifestService {
     projects.set(root.rootRef, project.path);
     const next = revisedManifest(manifest, [...manifest.roots, root], manifest.focusedRootRef);
     return persistRevision(
-      this.store,
+      this.writeTarget,
       row,
       dispatch,
       manifest,
@@ -449,7 +465,7 @@ export class WorkspaceManifestService {
     if (focused === undefined) return unavailable();
     const row = requireManifest(this.store, manifest.workspaceId);
     const next = revisedManifest(manifest, roots, focused);
-    return persistRevision(this.store, row, dispatch, manifest, next, projectMap(row));
+    return persistRevision(this.writeTarget, row, dispatch, manifest, next, projectMap(row));
   }
 
   public reorderRoots(
@@ -474,7 +490,7 @@ export class WorkspaceManifestService {
     }
     const row = requireManifest(this.store, manifest.workspaceId);
     const next = revisedManifest(manifest, roots, manifest.focusedRootRef);
-    return persistRevision(this.store, row, dispatch, manifest, next, projectMap(row));
+    return persistRevision(this.writeTarget, row, dispatch, manifest, next, projectMap(row));
   }
 
   public focusRoot(input: unknown, focusedRootRef: string): WorkspaceManifestMutationResult {
@@ -488,6 +504,6 @@ export class WorkspaceManifestService {
     }
     const row = requireManifest(this.store, manifest.workspaceId);
     const next = revisedManifest(manifest, manifest.roots, focusedRootRef as WorkspaceRootRef);
-    return persistRevision(this.store, row, dispatch, manifest, next, projectMap(row));
+    return persistRevision(this.writeTarget, row, dispatch, manifest, next, projectMap(row));
   }
 }

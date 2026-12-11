@@ -725,6 +725,42 @@ function inPlaceView(
     : localView(store, instances, pointer);
 }
 
+/**
+ * Reads the active workspace: an in-place checkout or folder from the pointer, otherwise the
+ * managed one. An in-place pointer whose checkout no longer holds reads as no workspace, and the
+ * reason is logged once per pointer.
+ */
+function activeViewReader(
+  managed: WorkspaceLifecycleService,
+  pointerStore: ActiveWorkspacePointerStore,
+  store: UiStore,
+  instances: WorkspaceInstanceStore,
+  activityLog: LocalCheckoutEvidenceDeps,
+): (correlationId?: string) => ActiveWorkspaceView | undefined {
+  const invalidationLogger = createLocalInvalidationLogger(activityLog);
+  return (correlationId?: string): ActiveWorkspaceView | undefined => {
+    const pointer = pointerStore.get();
+    if (pointer === undefined || !isInPlacePointer(pointer.workspaceId)) {
+      invalidationLogger.clear();
+      return managed.getActive(correlationId);
+    }
+    const startedAt = Date.now();
+    let result: InPlaceViewResult;
+    try {
+      result = inPlaceView(store, instances, pointer);
+    } catch (cause) {
+      invalidationLogger.record(pointer, correlationId, startedAt, "inspection-failed", cause);
+      return undefined;
+    }
+    if ("cause" in result) {
+      invalidationLogger.record(pointer, correlationId, startedAt, result.cause);
+      return undefined;
+    }
+    invalidationLogger.clear();
+    return result.view;
+  };
+}
+
 export function withLocalCheckout(
   managed: WorkspaceLifecycleService,
   pointerStore: ActiveWorkspacePointerStore,
@@ -732,30 +768,17 @@ export function withLocalCheckout(
   instances: WorkspaceInstanceStore,
   activityLog: LocalCheckoutEvidenceDeps,
 ): LocalCheckoutLifecycle {
-  const invalidationLogger = createLocalInvalidationLogger(activityLog);
-  const getActive = (correlationId?: string): ActiveWorkspaceView | undefined => {
-    const pointer = pointerStore.get();
-    if (pointer !== undefined && isInPlacePointer(pointer.workspaceId)) {
-      const startedAt = Date.now();
-      let result: InPlaceViewResult;
-      try {
-        result = inPlaceView(store, instances, pointer);
-      } catch (cause) {
-        invalidationLogger.record(pointer, correlationId, startedAt, "inspection-failed", cause);
-        return undefined;
-      }
-      if ("cause" in result) {
-        invalidationLogger.record(pointer, correlationId, startedAt, result.cause);
-        return undefined;
-      }
-      invalidationLogger.clear();
-      return result.view;
-    }
-    invalidationLogger.clear();
-    return managed.getActive(correlationId);
-  };
+  const getActive = activeViewReader(managed, pointerStore, store, instances, activityLog);
   return {
     ...managed,
+    activeWorkspaceId: (): string | undefined => pointerStore.get()?.workspaceId,
+    activeRepositoryRoot: (): string | undefined => {
+      const pointer = pointerStore.get();
+      if (pointer === undefined || !isInPlacePointer(pointer.workspaceId)) {
+        return managed.activeRepositoryRoot();
+      }
+      return instances.getById(pointer.workspaceId)?.repositoryRoot;
+    },
     list: (repositoryRoot): readonly WorkspaceInstance[] =>
       managed.list(repositoryRoot).filter((instance) => instance.executionLocation !== "local"),
     listAll: (): readonly WorkspaceInstance[] =>

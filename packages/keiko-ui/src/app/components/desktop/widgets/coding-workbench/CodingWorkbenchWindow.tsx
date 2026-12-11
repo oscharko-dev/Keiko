@@ -211,6 +211,8 @@ import {
   generatingRunState,
   modeLabel,
   modelSourceLabel,
+  runFailureFact,
+  runStateFact,
   startBlockedReason,
   visibleAlertFailure,
   visibleStatusNotice,
@@ -249,6 +251,8 @@ const EMPTY_WORKSPACE = {
   loading: false,
   switching: false,
   error: null,
+  errorCode: null,
+  readFailed: false,
   refresh: (): Promise<boolean> => Promise.resolve(true),
 } as const;
 
@@ -852,7 +856,7 @@ type WorkbenchWorkspaceApi = UseCodingWorkbenchRuntimeInput["workspace"];
 /** The live active root, or null when the read failed — one definition, so the surfaces that
  * consume it (the editor bridge, the changes panel, the run-workspace lock) cannot disagree. */
 function liveWorkspaceRootOf(workspace: WorkbenchWorkspaceApi): string | null {
-  return workspace.error === null ? (workspace.activeBinding?.activeRoot ?? null) : null;
+  return workspace.readFailed ? null : (workspace.activeBinding?.activeRoot ?? null);
 }
 
 /** True while the live binding is unsettled and therefore proves nothing about where it points. */
@@ -896,7 +900,7 @@ function liveRepositoryTrustBindingOf(
 ): CodingWorkbenchRepositoryTrustBinding | null {
   const instance = workspace.activeInstance;
   if (
-    workspace.error !== null ||
+    workspace.readFailed ||
     workspaceBindingPendingOf(workspace) ||
     instance === null ||
     workspace.activeBinding?.workspaceId !== instance.workspaceId ||
@@ -964,7 +968,7 @@ function useRunWorkspaceBinding(
     live: liveWorkspaceIdentity(activeWorkspace, state),
     // An unreadable binding is as unsettled as a switching one: it proves nothing about where the
     // pointer now points, so it must not be read as a divergence from the run's workspace.
-    bindingPending: workspaceBindingPendingOf(activeWorkspace) || activeWorkspace.error !== null,
+    bindingPending: workspaceBindingPendingOf(activeWorkspace) || activeWorkspace.readFailed,
   });
 }
 
@@ -1432,7 +1436,7 @@ export function CodingWorkbenchWindow({
     branchError: branchInventory.error !== null,
     branchDenied: branchInventory.denied,
     workspaceLoading: locationSelectionPending(activeWorkspace, history, historySelection),
-    workspaceError: activeWorkspace.error !== null,
+    workspaceError: activeWorkspace.readFailed,
     runIsActive,
     locationsPending: executionLocationsPending(state),
     activationTrigger,
@@ -2678,7 +2682,9 @@ function workspaceContextValue(
   t: CodingWorkbenchTranslate,
 ): string {
   if (workspace === null) return t("codingWorkbench.readiness.workspace.none");
-  return `${workspace.taskId} · ${workspace.taskBranch} · ${workspace.health}`;
+  // The workspace's health in the person's language, never the protocol value (#4667).
+  const health = t(`codingWorkbench.info.health.${workspace.health}`);
+  return `${workspace.taskId} · ${workspace.taskBranch} · ${health}`;
 }
 
 function sessionSourceValue(
@@ -2688,6 +2694,16 @@ function sessionSourceValue(
   if (source === null) return t("codingWorkbench.readiness.modelSource.select");
   const label = modelSourceLabel(source.modelSource, t);
   return source.available ? label : `${label} — ${t("codingWorkbench.resourceStatus.unavailable")}`;
+}
+
+function modelReadinessValue(
+  verification:
+    NonNullable<CodingWorkbenchRuntimeState["source"]["value"]>["verification"] | undefined,
+  t: CodingWorkbenchTranslate,
+): string {
+  return verification === undefined
+    ? t("codingWorkbench.info.notReported")
+    : t(`codingWorkbench.info.modelReadiness.${verification}`);
 }
 
 function valueOrNone(value: string | null | undefined, none: string): string {
@@ -2815,8 +2831,10 @@ function sessionRunFacts(
   const unstated = identity.source === "run" ? t("codingWorkbench.info.notReported") : none;
   const facts: CodingWorkbenchInfoFact[] = [
     {
+      // The panel names the run's state and the model's readiness in the person's language; the raw
+      // protocol values ("awaiting-approval", "verified") are not words of either catalog (#4667).
       label: t("codingWorkbench.info.runState"),
-      value: valueOrNone(state.run.value?.state, "idle"),
+      value: runStateFact(state, t),
     },
     {
       label: t("codingWorkbench.info.model"),
@@ -2825,7 +2843,7 @@ function sessionRunFacts(
     },
     {
       label: t("codingWorkbench.info.modelReadiness"),
-      value: valueOrNone(state.source.value?.verification, t("codingWorkbench.info.notReported")),
+      value: modelReadinessValue(state.source.value?.verification, t),
     },
   ];
   facts.push(...runtimeIdentityFacts(state, identity.agent, unstated, t));
@@ -2842,7 +2860,7 @@ function sessionRunFacts(
   if (snapshot?.failureCode !== undefined) {
     facts.push({
       label: t("codingWorkbench.info.failure"),
-      value: snapshot.failureCode,
+      value: runFailureFact(snapshot.failureCode, t),
       tone: "warning",
     });
   }

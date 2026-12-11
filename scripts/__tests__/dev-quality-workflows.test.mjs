@@ -51,6 +51,7 @@ function runCiAggregate(overrides = {}) {
       PROTECTED_BRANCH_RESULT: "success",
       SECRET_SCAN_RESULT: "success",
       SEMANTIC_DUPLICATION_RESULT: "success",
+      SONAR_RULES_ENGINE_RESULT: "success",
       UI_RESULT: "success",
       VERIFIED_TREE_RESULT: "success",
       ...overrides,
@@ -237,8 +238,27 @@ describe("dev quality workflows", () => {
       name: "SonarJS rules on the changed files",
       if: "${{ github.event_name == 'pull_request' }}",
       env: { KEIKO_NEW_CODE_BASE_REF: "${{ github.event.pull_request.base.sha }}" },
-      run: "npm run check:sonar-rules",
+      run: "npm run check:sonar-rules -- --scope=changed",
     });
+
+    // A rule engine change is checked over every source file in its own job, beside Core quality,
+    // whose bound the whole-tree analysis outlasted (#4667); the aggregate requires its success.
+    const engine = ciWorkflow.jobs["sonar-rules-engine"];
+    expect(engine.needs).toBe("verified-tree");
+    expect(engine["timeout-minutes"]).toBe(75);
+    // The type-aware rules read keiko-ui's imports of the shared packages through their built
+    // declarations, so the packages are built first, as Core quality's typecheck builds them.
+    expect(engine.steps.at(-2)).toEqual({
+      run: "npm run build:packages",
+      if: "${{ github.event_name == 'pull_request' }}",
+    });
+    expect(engine.steps.at(-1)).toEqual({
+      name: "SonarJS rules over every source file after a rule engine change",
+      if: "${{ github.event_name == 'pull_request' }}",
+      env: { KEIKO_NEW_CODE_BASE_REF: "${{ github.event.pull_request.base.sha }}" },
+      run: "npm run check:sonar-rules -- --scope=engine",
+    });
+    expect(ciWorkflow.jobs.ci.needs).toContain("sonar-rules-engine");
   });
 
   it("runs full mutation on a daily or explicit bounded lane, never on the PR critical path", () => {
@@ -694,10 +714,25 @@ describe("dev quality workflows", () => {
     ).toBe(true);
     expect(retryable.test("503 Service Unavailable")).toBe(true);
     expect(retryable.test("ERROR: Quality Gate check timeout exceeded")).toBe(true);
+    // The two lines that failed dev closed on 2026-11-27 and 2026-12-04 with a clean analysis.
+    expect(
+      retryable.test(
+        "WARN  Failed to send the architecture analysis report: POST https://api.sonarcloud.io/architecture/analysis failed with HTTP 500: Internal Server error",
+      ),
+    ).toBe(true);
+    expect(retryable.test("Caused by: java.net.http.HttpTimeoutException: request timed out")).toBe(
+      true,
+    );
 
     // A genuine verdict must never be retried into a green run.
     expect(retryable.test("QUALITY GATE STATUS: FAILED")).toBe(false);
     expect(retryable.test("You are not authorized to run analysis")).toBe(false);
+    // Running out of heap repeats on every attempt; it is a sizing defect, not a vendor outage.
+    expect(
+      retryable.test(
+        "ERROR The analysis will stop due to the Node.js process running out of memory (heap size limit 10432 MB)",
+      ),
+    ).toBe(false);
   });
 
   // Issue #2704 / ADR-0157 moved the three coverage suites into their own jobs, so `coverage-sonar`

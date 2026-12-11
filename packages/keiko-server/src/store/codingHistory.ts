@@ -40,6 +40,8 @@ export interface CodingHistoryCreateInput {
   readonly taskId: string;
   readonly branch: string;
   readonly operatorDigest: string;
+  /** The operation's correlation id, so a registration this records joins its timeline. */
+  readonly correlationId?: string | undefined;
 }
 
 export interface CodingHistoryBeginInput extends CodingHistoryCreateInput {
@@ -135,8 +137,11 @@ export interface CodingHistoryStore {
   readonly messagesBeforeRun: (id: string, runId: string) => readonly ChatMessage[];
   readonly detail: (id: string, operatorDigest: string) => CodingHistoryDetail | undefined;
   readonly forRun: (runId: string) => CodingHistoryTask | undefined;
-  /** Whether any Coding task is registered under the repository path (project removal guard). */
-  readonly hasTasksForProject: (projectPath: string) => boolean;
+  /**
+   * The chats of the Coding tasks registered under the repository path: a repository's removal
+   * guard, and the task chats it removes besides its ordinary chats (#4667).
+   */
+  readonly taskChatIdsForProject: (projectPath: string) => readonly string[];
   /**
    * The user message that carries the run's task intent: created when the run began, it holds the
    * conversation's skill selection of that moment as its immutable turn binding (#4025).
@@ -304,9 +309,12 @@ function createTask(
   if (!/^[a-f0-9]{64}$/u.test(input.operatorDigest))
     throw invalidRequest("Invalid operator identity.");
   return withImmediateTransaction(db, () => {
-    if (!store.listProjects().some((project) => project.path === input.projectPath))
-      store.createProject(input.projectPath);
-    const chat = store.createChat(input.projectPath, input.title.trim(), input.modelId, {
+    // A repository registered under another spelling of its path (a symlinked parent, another
+    // letter case) is the same registration: the chat belongs to the path it is registered under.
+    const registered =
+      store.listProjects().find((project) => project.path === input.projectPath) ??
+      store.createProject(input.projectPath, undefined, input.correlationId);
+    const chat = store.createChat(registered.path, input.title.trim(), input.modelId, {
       branchLabel: input.branch,
     });
     db.prepare("INSERT INTO coding_history_tasks VALUES (?, ?, ?, ?, 'active')").run(
@@ -962,13 +970,13 @@ function messagesBeforeRun(
   const listed = store.listMessages(id, 200);
   return listed.filter((message) => !ids.has(message.id) && !repeated.has(message.id));
 }
-function hasTasksForProject(db: DatabaseSync, projectPath: string): boolean {
-  const row = db
+function taskChatIdsForProject(db: DatabaseSync, projectPath: string): readonly string[] {
+  return db
     .prepare(
-      "SELECT 1 AS found FROM coding_history_tasks t JOIN chats c ON c.id = t.chat_id WHERE c.project_path = ? LIMIT 1",
+      "SELECT t.chat_id AS chat_id FROM coding_history_tasks t JOIN chats c ON c.id = t.chat_id WHERE c.project_path = ? ORDER BY c.created_at",
     )
-    .get(projectPath);
-  return row !== undefined;
+    .all(projectPath)
+    .map((row) => String(row.chat_id));
 }
 
 export function createCodingHistoryStore(
@@ -996,7 +1004,7 @@ export function createCodingHistoryStore(
       const row = db.prepare("SELECT chat_id FROM coding_history_runs WHERE run_id = ?").get(runId);
       return typeof row?.chat_id === "string" ? readTask(db, store, row.chat_id) : undefined;
     },
-    hasTasksForProject: (projectPath) => hasTasksForProject(db, projectPath),
+    taskChatIdsForProject: (projectPath) => taskChatIdsForProject(db, projectPath),
     intentMessageId: (runId) => readIntentMessageId(db, runId),
     bindNativeTurn: (runId, nativeMessageId, text) =>
       bindNativeTurn(db, store, now, runId, nativeMessageId, text),

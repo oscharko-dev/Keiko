@@ -1276,6 +1276,33 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     }
   });
 
+  // The removal of a repository ends its registration; a workspace that outlived it (a worktree that
+  // held changes, a second window) must not register it again by being switched to or re-read.
+  it("registers the worktree's own identity but never the repository when told not to", () => {
+    const repositoryRoot = tmp("managed-root-no-register-source-");
+    const managedRoot = tmp("managed-root-no-register-target-");
+    const instance = managedWorkspaceInstance(repositoryRoot, managedRoot);
+    const store = createInMemoryUiStore();
+    const workspaceScriptTrust = createWorkspaceScriptTrustService({ store });
+    const events: ServerLogEvent[] = [];
+    const activityLog = { write: (event: ServerLogEvent): void => void events.push(event) };
+
+    try {
+      ensureManagedTaskWorkspaceIdentity({
+        uiStore: store,
+        workspaceScriptTrust,
+        instance,
+        activityLog,
+        registerRepository: false,
+      });
+
+      expect(store.listProjects().map((project) => project.path)).toEqual([managedRoot]);
+      expect(events).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
   it("reconnects a recreated managed root before the editor can use its stale manifest", () => {
     const repositoryRoot = tmp("managed-root-reconnect-source-");
     const managedRoot = tmp("managed-root-reconnect-target-");

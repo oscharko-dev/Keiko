@@ -132,7 +132,7 @@ describe("CodingWorkbenchRepositorySelector option names", () => {
     await user.click(repository);
     await expectNamedOptions([
       "plain-folder, /repos/plain-folder",
-      "archive, /repos/archive, unavailable",
+      "archive, /repos/archive · choose to remove it from Keiko, unavailable",
     ]);
     await user.keyboard("{Escape}");
 
@@ -147,15 +147,17 @@ describe("CodingWorkbenchRepositorySelector option names", () => {
   });
 });
 
-// ADR-0121 D9: a folder package and a desktop installation run inside their program folder, which
-// only keeps the Chats of a person who has chosen no folder. The server lists it `readable: false`;
-// it stays visible and is never offered for a coding run, like Keiko's own state area (#4371).
+// A folder whose parent became inaccessible is listed `readable: false` for the one cause the
+// catalog keeps (`unresolvable-name`): it may be a person's repository, so it stays visible, can
+// never be chosen for a coding run and can only be removed (#4666). A folder refused for any other
+// reason (Keiko's own program folder, ADR-0121 D9) never reaches the selector: the real
+// `selectableRepositories` filters it, which codingWorkbenchRepositories.test.ts pins.
 describe("CodingWorkbenchRepositorySelector folders the read surface refuses", () => {
-  it("lists a refused folder as unavailable and does not let it be chosen", async () => {
+  it("lists an inaccessible folder as unavailable and does not let it be chosen", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     selectableRepositories.mockResolvedValue([
-      { ...project("/opt/Keiko"), readable: false },
+      { ...project("/mnt/archive"), readable: false, readDenial: "unresolvable-name" },
       { ...project("/work/app"), readable: true },
     ]);
     listBranches.mockResolvedValue(branchList(["main"]));
@@ -165,11 +167,17 @@ describe("CodingWorkbenchRepositorySelector folders the read surface refuses", (
     await waitFor(() => expect(repository).toBeEnabled());
     await user.click(repository);
 
-    const refused = screen.getByRole("option", { name: "Keiko, /opt/Keiko, unavailable" });
-    expect(refused).toBeDisabled();
+    const refused = screen.getByRole("option", {
+      name: "archive, /mnt/archive · choose to remove it from Keiko, unavailable",
+    });
     expect(screen.getByRole("option", { name: "app, /work/app" })).toBeEnabled();
     await user.click(refused);
+    // Choosing it never makes it the working repository: it only offers to remove the
+    // registration, the one thing that can be done with it (#4666).
     expect(onSelect).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("alertdialog", { name: "Remove archive from Keiko?" }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -197,6 +205,7 @@ describe("CodingWorkbenchRepositorySelector folders that share a name", () => {
       "app, /home/me/app",
       "Clone repository…",
       "Open folder…",
+      "Remove repository…",
     ]);
     expect(new Set(names).size).toBe(names.length);
 
@@ -385,7 +394,7 @@ describe("CodingWorkbenchRepositorySelector after a folder's workspace came back
     listBranches.mockResolvedValue(branchList(["main"]));
     const view = renderSelector({ catalogRefreshKey: "unbound" });
     expect(
-      await screen.findByText(/This repository is no longer available in Git/u),
+      await screen.findByText(/The folder behind this repository changed/u),
     ).toBeInTheDocument();
 
     view.rerender(
@@ -404,7 +413,7 @@ describe("CodingWorkbenchRepositorySelector after a folder's workspace came back
     );
 
     await waitFor(() =>
-      expect(screen.queryByText(/This repository is no longer available in Git/u)).toBeNull(),
+      expect(screen.queryByText(/The folder behind this repository changed/u)).toBeNull(),
     );
     expect(selectableRepositories).toHaveBeenCalledTimes(2);
   });
@@ -444,13 +453,19 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     expect(reconnectRepository).not.toHaveBeenCalled();
   });
 
-  it("keeps a missing folder disabled as unavailable, without a reconnect", async () => {
+  it("never chooses or reconnects a missing folder, and only offers its removal", async () => {
     selectableRepositories.mockResolvedValue([project("/work/app"), project("/work/gone", false)]);
-    const user = await openPicker();
-    const option = screen.getByRole("option", { name: "gone, /work/gone, unavailable" });
-    expect(option).toBeDisabled();
+    const onSelect = vi.fn();
+    const user = await openPicker({ onSelect });
+    const option = screen.getByRole("option", {
+      name: "gone, /work/gone · choose to remove it from Keiko, unavailable",
+    });
     await user.click(option);
     expect(reconnectRepository).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("alertdialog", { name: "Remove gone from Keiko?" }),
+    ).toBeInTheDocument();
   });
 
   it("reconnects once on choosing it, then reloads the catalog, then selects it", async () => {
@@ -710,16 +725,28 @@ describe("CodingWorkbenchRepositorySelector reconnect of a changed folder (U-16)
     errors.mockRestore();
   });
 
-  it("keeps a refused folder disabled even when its workspace is not current", async () => {
+  it("never reconnects a refused folder even when its workspace is not current", async () => {
     selectableRepositories.mockResolvedValue([
       project("/work/app"),
-      { ...drifted, path: "/opt/Keiko", name: "Keiko", readable: false },
+      {
+        ...drifted,
+        path: "/mnt/archive",
+        name: "archive",
+        readable: false,
+        readDenial: "unresolvable-name",
+      },
     ]);
-    const user = await openPicker();
-    const option = screen.getByRole("option", { name: "Keiko, /opt/Keiko, unavailable" });
-    expect(option).toBeDisabled();
+    const onSelect = vi.fn();
+    const user = await openPicker({ onSelect });
+    const option = screen.getByRole("option", {
+      name: "archive, /mnt/archive · choose to remove it from Keiko, unavailable",
+    });
     await user.click(option);
     expect(reconnectRepository).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(
+      await screen.findByRole("alertdialog", { name: "Remove archive from Keiko?" }),
+    ).toBeInTheDocument();
   });
 
   it("shows a visible error and a body-free diagnostic when the reconnect fails", async () => {

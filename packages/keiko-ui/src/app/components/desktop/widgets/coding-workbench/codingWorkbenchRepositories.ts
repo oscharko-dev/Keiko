@@ -1,5 +1,6 @@
 import type { ProjectWithAvailability } from "@/lib/types";
 import { fetchGitSummary, fetchProjects } from "@/lib/api";
+import { listedRegistration } from "../../windows/listedRegistration";
 import { locallyAvailable } from "./codingWorkbenchRepositoryAvailability";
 
 async function gitAvailable(root: string): Promise<boolean> {
@@ -7,10 +8,16 @@ async function gitAvailable(root: string): Promise<boolean> {
   return summary.available && summary.state === "available";
 }
 
-/** Mirror Git's complete registered repository list, including unavailable entries. */
+/**
+ * The registered repositories the Workbench offers, as the Git window lists them: a folder that is
+ * gone, or whose parent became inaccessible, stays listed so it can be removed, but a folder the read
+ * surface refuses as Keiko's own (its program folder or state area, ADR-0121 D9) is never offered.
+ * Such a row only holds a folderless Chat; nobody chose it as a repository, so it is neither
+ * selectable nor removable here (`listedRegistration`).
+ */
 export async function selectableRepositories(): Promise<readonly ProjectWithAvailability[]> {
   const { projects } = await fetchProjects();
-  return projects;
+  return projects.filter(listedRegistration);
 }
 
 /**

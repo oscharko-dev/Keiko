@@ -41,6 +41,7 @@ import { pathToFileURL } from "node:url";
 export const REUSED_JOB_NAMES = Object.freeze([
   "Semantic duplication",
   "Core quality",
+  "SonarJS rules after a rule engine change",
   "Coverage suite (keiko-ui)",
   "Coverage and SonarCloud",
   "Build, scan, SBOM, smoke",

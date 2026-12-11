@@ -17,6 +17,7 @@ import {
 // applied uniformly by the server layer. JSON body reading is bounded by MAX_STORE_BODY_BYTES.
 
 import type { IncomingMessage } from "node:http";
+import { readBoundedRequestBody, RequestBodyTooLargeError } from "./bounded-request-body.js";
 import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
@@ -46,6 +47,7 @@ import {
 } from "./github/chatBindingPatch.js";
 import { containsPath } from "@oscharko-dev/keiko-git";
 import type { UiHandlerDeps } from "./deps.js";
+import type { RepositoryRemovalOutcome } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import {
   currentConversationReadinessObservation,
   currentGatewayConfig,
@@ -103,9 +105,22 @@ import { isLegacyEmptyAssistantPlaceholder } from "./assistant-response.js";
 import {
   CHAT_TURN_WAIT_CANCELLED,
   interruptChangedChatGenerations,
+  interruptChatGenerations,
   hasChatGenerations,
   runSerializedChatTurn,
 } from "./chat-turn-serializer.js";
+import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
+import {
+  activeWorkspaceBelongsTo,
+  pruneRetainedSessions,
+  registeredProjectPathFor,
+  removedRepository,
+  removeManagedWorkspaces,
+  workspacesOfRepository,
+  type RemovalCleanupReporter,
+  type RemovedRepository,
+  type RemovalCleanupSource,
+} from "./project-removal-cleanup.js";
 import { createRequestCancellation } from "./request-cancellation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
@@ -125,12 +140,26 @@ const MAX_CHAT_LIST_LIMIT = 200;
 const DEFAULT_MESSAGE_LIST_LIMIT = 200;
 const MAX_MESSAGE_LIST_LIMIT = 500;
 
-const PROJECT_WORKSPACE_RECONNECT_OPERATION = defineActivityLogOperation({
+// What every project operation shares: it ends one request, under that request's correlation.
+const PROJECT_OUTCOME_REGISTRATION = {
   contractKind: "activity-log-operation",
   schemaVersion: 1,
-  op: "project.workspace.reconnect",
   category: "setup",
   owner: "keiko-server",
+  causal: "correlation",
+  lifecycle: "end",
+  analyzerProjection: "timeline",
+  releaseImpact: "patch",
+} as const;
+
+const PROJECT_OUTCOME_COMPLETENESS_FIELDS = {
+  completeness: { type: "string", dataClass: "completeness-state", required: true },
+  loss: { type: "string", dataClass: "loss-state", required: true },
+} as const;
+
+const PROJECT_WORKSPACE_RECONNECT_OPERATION = defineActivityLogOperation({
+  ...PROJECT_OUTCOME_REGISTRATION,
+  op: "project.workspace.reconnect",
   emitter: "store-handlers.reconnectExistingProject",
   fields: {
     outcome: {
@@ -139,59 +168,100 @@ const PROJECT_WORKSPACE_RECONNECT_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["available", "unavailable"],
     },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
+    ...PROJECT_OUTCOME_COMPLETENESS_FIELDS,
   },
-  causal: "correlation",
-  lifecycle: "end",
-  analyzerProjection: "timeline",
   failureClasses: ["workspace-reconnect"],
   proofIds: ["project.workspace.reconnect.outcome"],
-  releaseImpact: "patch",
 });
 
-class BodyTooLargeError extends Error {
-  public constructor() {
-    super("body too large");
-    this.name = "BodyTooLargeError";
-  }
+/**
+ * The outcome of removing a repository from Keiko, one line per request: removed (with how many
+ * chats, whether its Coding History and its GitHub reading went with it, and which Keiko-owned
+ * workspaces were removed or kept), refused with a closed reason (Coding tasks the person did not
+ * confirm, a Coding run that still holds the runtime slot, no paired app session for a removal that
+ * destroys Coding History), or failed with the envelope's closed `errorKind` (#4666).
+ */
+const PROJECT_REMOVAL_OPERATION = defineActivityLogOperation({
+  ...PROJECT_OUTCOME_REGISTRATION,
+  op: "project.removal",
+  emitter: "store-handlers.recordProjectRemoval",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: [
+        "removed",
+        "refused-coding-tasks",
+        "refused-run-active",
+        "refused-not-paired",
+        "refused-multi-root",
+        "failed",
+      ],
+    },
+    chatCount: { type: "integer", dataClass: "count", required: true },
+    codingHistoryRemoved: { type: "boolean", dataClass: "closed-enum", required: true },
+    githubAccessRevoked: { type: "boolean", dataClass: "closed-enum", required: true },
+    workspacesRemoved: { type: "integer", dataClass: "count", required: true },
+    workspacesKept: { type: "integer", dataClass: "count", required: true },
+    // Kept worktrees whose governed removal was attempted and refused or failed (#4667).
+    workspacesRefused: { type: "integer", dataClass: "count", required: true },
+    // Retained runtime sessions a process still holds open; the next pruning removes them (#4667).
+    sessionsBlocked: { type: "integer", dataClass: "count", required: true },
+    // Image records of the vault that could not be read: never deleted, never blocking (#4667).
+    attachmentsUnreadable: { type: "integer", dataClass: "count", required: true },
+    // The removed repository's run still holds the runtime slot: its stop and reap failed (#4667).
+    runtimeKept: { type: "boolean", dataClass: "closed-enum", required: true },
+    // The id the `task-workspace.repository.*` lines name, once the registration was resolved.
+    repositoryId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
+    ...PROJECT_OUTCOME_COMPLETENESS_FIELDS,
+  },
+  failureClasses: ["project-removal"],
+  proofIds: ["project.removal.outcome"],
+});
+
+/**
+ * The outcome of deleting one chat for good: how many image records of the vault could not be read
+ * and stayed on disk. Such a record names no chat it can be proven to belong to, so it is neither
+ * deleted nor allowed to block the deletion (#4667).
+ */
+const CHAT_DELETION_OPERATION = defineActivityLogOperation({
+  ...PROJECT_OUTCOME_REGISTRATION,
+  op: "chat.deletion",
+  emitter: "store-handlers.recordChatDeletion",
+  fields: {
+    attachmentsUnreadable: { type: "integer", dataClass: "count", required: true },
+    ...PROJECT_OUTCOME_COMPLETENESS_FIELDS,
+  },
+  failureClasses: ["chat-deletion"],
+  proofIds: ["chat.deletion.outcome"],
+});
+
+function recordChatDeletion(ctx: RouteContext, attachmentsUnreadable: number): void {
+  processServerLogSink().write(
+    activityLogEvent(
+      CHAT_DELETION_OPERATION,
+      { correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID, status: 204 },
+      { attachmentsUnreadable, completeness: "complete", loss: "none" },
+    ),
+  );
 }
 
 // ──────────────────────────────────────────────────────────────────────────
 // Body parsing helpers
 // ──────────────────────────────────────────────────────────────────────────
 
-function readBody(req: IncomingMessage): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let capped = false;
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > MAX_STORE_BODY_BYTES) {
-        if (!capped) {
-          capped = true;
-          chunks.length = 0;
-          reject(new BodyTooLargeError());
-          req.resume();
-        }
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
-      if (!capped) resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    req.on("error", reject);
-  });
-}
-
-async function readJsonObject(req: IncomingMessage): Promise<Record<string, unknown>> {
+// The route's correlation id travels to the bounded reader, so an oversized body's rejection line
+// joins the timeline of the request that answered 413 (#4667).
+async function readJsonObject(
+  req: IncomingMessage,
+  correlationId: string | undefined,
+): Promise<Record<string, unknown>> {
   let raw: string;
   try {
-    raw = await readBody(req);
+    raw = await readBoundedRequestBody(req, MAX_STORE_BODY_BYTES, undefined, correlationId);
   } catch (error) {
-    if (error instanceof BodyTooLargeError) throw error;
+    if (error instanceof RequestBodyTooLargeError) throw error;
     throw new InvalidRequest("Failed to read request body.");
   }
   let parsed: unknown;
@@ -244,7 +314,7 @@ async function runHandler(worker: () => Promise<RouteResult> | RouteResult): Pro
   try {
     return await worker();
   } catch (error) {
-    if (error instanceof BodyTooLargeError) return payloadTooLarge();
+    if (error instanceof RequestBodyTooLargeError) return payloadTooLarge();
     if (error instanceof InvalidRequest) return badRequest("INVALID_REQUEST", error.message);
     if (error instanceof UiStoreError) return uiStoreErrorResult(error);
     throw error;
@@ -523,7 +593,7 @@ export async function handleCreateProject(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(async () => {
-    const body = await readJsonObject(ctx.req);
+    const body = await readJsonObject(ctx.req, ctx.correlationId);
     const path = requireString(body, "path");
     const name = optionalString(body, "name");
     const explicitSelection = isExplicitProjectSelection(body);
@@ -599,7 +669,7 @@ async function reconnectExistingProject(
   try {
     const project = await projectWithWorkspaceAvailability(
       deps.store,
-      deps.store.reconnectProject(targetPath),
+      deps.store.reconnectProject(targetPath, ctx.correlationId),
       ctx,
     );
     processServerLogSink().write(
@@ -638,7 +708,7 @@ export async function handleUpdateProject(
 ): Promise<RouteResult> {
   return runHandler(async () => {
     const targetPath = requireQuery(ctx, "path");
-    const body = await readJsonObject(ctx.req);
+    const body = await readJsonObject(ctx.req, ctx.correlationId);
     const patch = buildProjectPatch(body);
     // An empty PATCH is the existing-project reconnect operation. Re-entering the store's
     // existing-only paired-write owner repairs a missing single-root manifest atomically without
@@ -661,31 +731,411 @@ export async function handleUpdateProject(
 // Route 16 — DELETE /api/projects?path=...
 // ──────────────────────────────────────────────────────────────────────────
 
-export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  return runHandlerSync(() => {
-    const targetPath = requireQuery(ctx, "path");
-    const normalizedPath = validateProjectPath(targetPath, { mustExist: false });
-    // Coding tasks cascade from their repository's project row; removing the project from the
-    // generic list must never destroy Coding History.
-    if (deps.store.codingHistory?.hasTasksForProject(normalizedPath) === true)
-      return {
-        status: 409,
-        body: errorBody(
-          "PROJECT_HAS_CODING_TASKS",
-          "This repository still has Coding tasks and cannot be removed.",
-          ctx.correlationId,
-        ),
-      };
-    const deletedChats = deps.store.listChats(normalizedPath);
-    deps.store.deleteProject(normalizedPath);
-    for (const chat of deletedChats) {
-      revokeJiraChatAccess(deps, chat.id, ctx.correlationId);
-      clearGroundedContextIndexesForConversation(chat.id);
-      clearGroundedTurnsForConversation(chat.id);
+function requestedCodingHistoryRemoval(ctx: RouteContext): boolean {
+  const flag = ctx.url.searchParams.get("removeCodingHistory");
+  if (flag === null) return false;
+  if (flag !== "true") throw new InvalidRequest('Query "removeCodingHistory" must be "true".');
+  return true;
+}
+
+type ProjectRemovalRefusal =
+  "refused-coding-tasks" | "refused-run-active" | "refused-not-paired" | "refused-multi-root";
+
+const PROJECT_REMOVAL_REFUSALS: Readonly<
+  Record<
+    ProjectRemovalRefusal,
+    { readonly status: number; readonly code: string; readonly message: string }
+  >
+> = {
+  "refused-coding-tasks": {
+    status: 409,
+    code: "PROJECT_HAS_CODING_TASKS",
+    message: "This repository still has Coding tasks. Confirm to remove it together with them.",
+  },
+  "refused-run-active": {
+    status: 409,
+    code: "ACTIVE_RUN_CONFLICT",
+    message: "Stop the active run or confirm its recovery before removing this repository.",
+  },
+  // The refusal an unpaired Coding History read gets, so the caller learns nothing about whether
+  // the repository holds tasks (ADR-0141 D6): destroying history needs the pairing reading it needs.
+  "refused-not-paired": {
+    status: 404,
+    code: "CODING_HISTORY_UNAVAILABLE",
+    message: "Coding task not available.",
+  },
+  // A folder of a workspace with several folders leaves that workspace in the workspace editor
+  // first. Its own code, so a client never reads another invalid request as this one (#4667).
+  "refused-multi-root": {
+    status: 409,
+    code: "PROJECT_IN_MULTI_ROOT_WORKSPACE",
+    message: "Remove this folder from its workspace with several folders first.",
+  },
+};
+
+interface ProjectRemovalRecord {
+  readonly outcome: ProjectRemovalRefusal | "removed" | "failed";
+  readonly status: number;
+  readonly chatCount?: number;
+  readonly codingHistoryRemoved?: boolean;
+  readonly githubAccessRevoked?: boolean;
+  readonly workspacesRemoved?: number;
+  readonly workspacesKept?: number;
+  readonly workspacesRefused?: number;
+  readonly sessionsBlocked?: number;
+  readonly attachmentsUnreadable?: number;
+  readonly runtimeKept?: boolean;
+  readonly repositoryId?: string;
+  /** Something the removal set out to end stayed: the removal stands, the line says partial. */
+  readonly partial?: boolean;
+  readonly errorKind?: "invalid-request" | "validation-failed" | "internal";
+}
+
+// What a removal record states when it does not say otherwise: nothing removed, nothing kept.
+const NO_REMOVAL_EFFECTS = {
+  chatCount: 0,
+  codingHistoryRemoved: false,
+  githubAccessRevoked: false,
+  workspacesRemoved: 0,
+  workspacesKept: 0,
+  workspacesRefused: 0,
+  sessionsBlocked: 0,
+  attachmentsUnreadable: 0,
+  runtimeKept: false,
+} as const;
+
+function recordProjectRemoval(ctx: RouteContext, record: ProjectRemovalRecord): void {
+  const effects = { ...NO_REMOVAL_EFFECTS, ...record };
+  processServerLogSink().write(
+    activityLogEvent(
+      PROJECT_REMOVAL_OPERATION,
+      {
+        correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+        status: record.status,
+        ...(record.errorKind === undefined ? {} : { level: "warn", errorKind: record.errorKind }),
+      },
+      {
+        outcome: record.outcome,
+        chatCount: effects.chatCount,
+        codingHistoryRemoved: effects.codingHistoryRemoved,
+        githubAccessRevoked: effects.githubAccessRevoked,
+        workspacesRemoved: effects.workspacesRemoved,
+        workspacesKept: effects.workspacesKept,
+        workspacesRefused: effects.workspacesRefused,
+        sessionsBlocked: effects.sessionsBlocked,
+        attachmentsUnreadable: effects.attachmentsUnreadable,
+        runtimeKept: effects.runtimeKept,
+        ...(record.repositoryId === undefined ? {} : { repositoryId: record.repositoryId }),
+        completeness: record.partial === true ? "partial" : "complete",
+        loss: "none",
+      },
+    ),
+  );
+}
+
+function refuseProjectRemoval(
+  ctx: RouteContext,
+  refusal: ProjectRemovalRefusal,
+  repositoryId?: string,
+): RouteResult {
+  const { status, code, message } = PROJECT_REMOVAL_REFUSALS[refusal];
+  recordProjectRemoval(ctx, {
+    outcome: refusal,
+    status,
+    ...(repositoryId === undefined ? {} : { repositoryId }),
+  });
+  return { status, body: errorBody(code, message, ctx.correlationId) };
+}
+
+type ProjectRemovalErrorKind = NonNullable<ProjectRemovalRecord["errorKind"]>;
+
+function projectRemovalFailureStatus(error: unknown): number {
+  if (error instanceof UiStoreError) return error.status;
+  return error instanceof InvalidRequest ? 400 : 500;
+}
+
+function projectRemovalErrorKind(error: unknown): ProjectRemovalErrorKind {
+  if (error instanceof InvalidRequest) return "invalid-request";
+  return error instanceof UiStoreError ? "validation-failed" : "internal";
+}
+
+function recordProjectRemovalFailure(ctx: RouteContext, error: unknown): void {
+  recordProjectRemoval(ctx, {
+    outcome: "failed",
+    status: projectRemovalFailureStatus(error),
+    errorKind: projectRemovalErrorKind(error),
+  });
+}
+
+// The rows are gone when this runs, so a failure cannot fail the removal; it is named once, body-free,
+// so an operator sees what was left behind (an unreachable image keeps its time to live; an active
+// binding keeps pointing at a repository that is no longer registered).
+function reportRemovalCleanupFailure(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  error: unknown,
+  source: RemovalCleanupSource,
+): void {
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+      operation: "DELETE /api/projects",
+      source: `store-handlers.${source}`,
+      error,
+      summary: "server-operation-failed",
+      redact: (): string => "server-operation-failed",
+    }),
+  );
+}
+
+function detachActiveManagedBinding(
+  reportFailure: RemovalCleanupReporter,
+  deps: UiHandlerDeps,
+): void {
+  try {
+    deps.workspaceLifecycle?.clearActive();
+  } catch (error) {
+    reportFailure(error, "binding-detach");
+  }
+}
+
+type RemovalOutcome = RepositoryRemovalOutcome<CommittedRemoval>;
+
+// Every removal is judged against the removed repository's own run only: a run, an undo window or a
+// held runtime slot of another repository is none of its business. The write runs on the runtime's
+// serial lane, where no run starts meanwhile, and ends the repository's undo window only once it
+// committed. A write that returns `undefined` withdrew: it found Coding tasks it may not remove.
+function removeThroughRuntime(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  repository: RemovedRepository,
+  write: () => CommittedRemoval | undefined,
+): Promise<RemovalOutcome> {
+  const orchestrator = deps.codingRuntimeOrchestrator;
+  if (orchestrator !== undefined) {
+    return orchestrator.removeRepository(repository.owns, write, ctx.correlationId);
+  }
+  // Without a runtime there is no lane to wait for; the write runs now, and a throw still reaches
+  // the caller's await.
+  const committed = write();
+  return Promise.resolve(
+    committed === undefined
+      ? { admitted: false, withdrawn: true }
+      : { admitted: true, committed, runtimeKept: false },
+  );
+}
+
+// The registration a removal ends is a single-root one; a multi-root workspace is dissolved in the
+// workspace editor, and is refused before anything the removal would end is touched.
+function boundToMultiRootWorkspace(deps: UiHandlerDeps, projectPath: string): boolean {
+  const record = deps.store.findWorkspaceManifestRecordByProject(projectPath);
+  return record !== undefined && record.rootProjects.length > 1;
+}
+
+interface RemovedRepositoryScope {
+  readonly projectPath: string;
+  readonly workspaces: ReturnType<typeof workspacesOfRepository>;
+  readonly activeWorkspaceBound: boolean;
+  readonly githubRepositoryIds: readonly string[];
+  readonly githubAccessGranted: boolean;
+}
+
+// What the removal must end besides the rows, read while the repository is still registered
+// (reading the active binding repairs a missing registration, so it must not wait until after).
+function removedRepositoryScope(
+  deps: UiHandlerDeps,
+  repository: RemovedRepository,
+  reportFailure: RemovalCleanupReporter,
+): RemovedRepositoryScope {
+  const githubRepositoryIds = repository.grantRepositoryIds;
+  return {
+    projectPath: repository.projectPath,
+    workspaces: workspacesOfRepository(deps, repository, reportFailure),
+    activeWorkspaceBound: activeWorkspaceBelongsTo(deps, repository, reportFailure),
+    githubRepositoryIds,
+    githubAccessGranted: githubRepositoryIds.some(
+      (id) => deps.store.readGitHubIssueReaderAuthorization(id)?.authorized === true,
+    ),
+  };
+}
+
+// The one write that ends the registration, its rows and the repository's GitHub reading together.
+// The removed chats' answers still being generated end only once the rows are committed away, so a
+// write that fails leaves both the chats and their answers; their images go right after.
+function commitProjectRemoval(
+  deps: UiHandlerDeps,
+  scope: RemovedRepositoryScope,
+  deletedChatIds: readonly string[],
+  purge: (() => void) | undefined,
+  reportFailure: RemovalCleanupReporter,
+): void {
+  deps.store.deleteProject(
+    scope.projectPath,
+    () => (): void => {
+      for (const chatId of deletedChatIds) interruptChatGenerations(deps, chatId);
+      try {
+        purge?.();
+      } catch (error) {
+        reportFailure(error, "attachment-purge");
+      }
+    },
+    { githubIssueReaderRepositoryIds: scope.githubRepositoryIds },
+  );
+}
+
+interface CommittedRemoval {
+  readonly scope: RemovedRepositoryScope;
+  /** The repository's ordinary chats and its Coding task chats. */
+  readonly deletedChatIds: readonly string[];
+  readonly codingHistoryRemoved: boolean;
+  readonly attachmentsUnreadable: number;
+}
+
+// The removal's one synchronous turn: the chats are listed, their images staged and the rows
+// deleted with nothing in between, so no chat or image created meanwhile escapes the purge. Fail
+// closed like a single chat's delete without losing images to a removal that then does not happen:
+// the vault is enumerated before any row goes (a listing fault leaves the repository in place for a
+// retry) and the images are deleted only after the rows are committed.
+function writeProjectRemoval(
+  deps: UiHandlerDeps,
+  repository: RemovedRepository,
+  removeCodingHistory: boolean,
+  reportFailure: RemovalCleanupReporter,
+): CommittedRemoval | undefined {
+  const { projectPath } = repository;
+  // Read again on the lane: a first run of this repository may have recorded its task since the
+  // request was read. Without consent to remove Coding History the removal withdraws (#4667).
+  const taskChatIds = codingTaskChatIds(deps, projectPath);
+  if (taskChatIds.length > 0 && !removeCodingHistory) return undefined;
+  const deletedChatIds = [
+    ...deps.store.listChats(projectPath).map((chat) => chat.id),
+    ...taskChatIds,
+  ];
+  let attachmentsUnreadable = 0;
+  const purge = deps.conversationAttachmentStore?.stageDeleteForChats(
+    projectPath,
+    deletedChatIds,
+    (count) => {
+      attachmentsUnreadable = count;
+    },
+  );
+  const scope = removedRepositoryScope(deps, repository, reportFailure);
+  commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure);
+  // Detached on the lane too: a run queued behind the removal must not start in the removed
+  // repository's workspace and register it again. Only the pointer is cleared.
+  if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
+  const codingHistoryRemoved = taskChatIds.length > 0;
+  return { scope, deletedChatIds, codingHistoryRemoved, attachmentsUnreadable };
+}
+
+function codingTaskChatIds(deps: UiHandlerDeps, projectPath: string): readonly string[] {
+  return deps.store.codingHistory?.taskChatIdsForProject(projectPath) ?? [];
+}
+
+async function removeProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
+  const requestedPath = validateProjectPath(requireQuery(ctx, "path"), { mustExist: false });
+  const removeCodingHistory = requestedCodingHistoryRemoval(ctx);
+  // Reading Coding History needs the paired app session; destroying it needs nothing less.
+  if (removeCodingHistory && resolveAppSessionReadAuthority(deps, ctx.req) === undefined) {
+    return refuseProjectRemoval(ctx, "refused-not-paired");
+  }
+  const projectPath = registeredProjectPathFor(deps, requestedPath);
+  if (codingTaskChatIds(deps, projectPath).length > 0 && !removeCodingHistory) {
+    return refuseProjectRemoval(ctx, "refused-coding-tasks");
+  }
+  if (boundToMultiRootWorkspace(deps, projectPath)) {
+    return refuseProjectRemoval(ctx, "refused-multi-root");
+  }
+  const leftovers = { count: 0 };
+  const reportFailure: RemovalCleanupReporter = (error, source): void => {
+    leftovers.count += 1;
+    reportRemovalCleanupFailure(ctx, deps, error, source);
+  };
+  const repository = removedRepository(deps, projectPath);
+  const outcome = await removeThroughRuntime(ctx, deps, repository, () =>
+    writeProjectRemoval(deps, repository, removeCodingHistory, reportFailure),
+  );
+  if (!outcome.admitted) {
+    const refusal = outcome.withdrawn ? "refused-coding-tasks" : "refused-run-active";
+    return refuseProjectRemoval(ctx, refusal, repository.repositoryId);
+  }
+  const left = await cleanUpRemovedRepository(ctx, deps, outcome.committed, reportFailure);
+  recordRemoved(ctx, repository, outcome, {
+    ...left,
+    failedSteps: leftovers.count,
+  });
+  return { status: 204, body: null };
+}
+
+// The line of a removal that happened: what went, and whether anything it set out to end stayed.
+function recordRemoved(
+  ctx: RouteContext,
+  repository: RemovedRepository,
+  { committed, runtimeKept }: Extract<RemovalOutcome, { readonly admitted: true }>,
+  left: RemovalLeftovers & { readonly failedSteps: number },
+): void {
+  recordProjectRemoval(ctx, {
+    outcome: "removed",
+    status: 204,
+    repositoryId: repository.repositoryId,
+    chatCount: committed.deletedChatIds.length,
+    codingHistoryRemoved: committed.codingHistoryRemoved,
+    githubAccessRevoked: committed.scope.githubAccessGranted,
+    workspacesRemoved: left.workspaces.removed,
+    workspacesKept: left.workspaces.kept,
+    workspacesRefused: left.workspaces.refused,
+    sessionsBlocked: left.sessionsBlocked,
+    attachmentsUnreadable: committed.attachmentsUnreadable,
+    runtimeKept,
+    partial:
+      left.failedSteps > 0 ||
+      left.workspaces.refused > 0 ||
+      left.sessionsBlocked > 0 ||
+      runtimeKept,
+  });
+}
+
+interface RemovalLeftovers {
+  readonly workspaces: Awaited<ReturnType<typeof removeManagedWorkspaces>>;
+  readonly sessionsBlocked: number;
+}
+
+// Everything the removal ends once the registration is gone (the active pointer already went with
+// the write), in the order that keeps a failure from stranding the next step: the settled
+// worktrees, then the retained sessions of the deleted tasks, then each removed chat's in-memory
+// grants and indexes.
+async function cleanUpRemovedRepository(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  { scope, deletedChatIds }: CommittedRemoval,
+  reportFailure: RemovalCleanupReporter,
+): Promise<RemovalLeftovers> {
+  const workspaces = await removeManagedWorkspaces(
+    deps,
+    scope.workspaces,
+    ctx.correlationId,
+    reportFailure,
+  );
+  const sessionsBlocked = pruneRetainedSessions(deps, reportFailure);
+  for (const chatId of deletedChatIds) {
+    revokeJiraChatAccess(deps, chatId, ctx.correlationId);
+    clearGroundedContextIndexesForConversation(chatId);
+    clearGroundedTurnsForConversation(chatId);
+  }
+  clearGroundedContextIndexesForWorkspace(scope.projectPath);
+  clearGroundedTurnsForWorkspace(scope.projectPath);
+  return { workspaces, sessionsBlocked };
+}
+
+export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<RouteResult> {
+  return runHandler(async () => {
+    try {
+      return await removeProject(ctx, deps);
+    } catch (error) {
+      recordProjectRemovalFailure(ctx, error);
+      throw error;
     }
-    clearGroundedContextIndexesForWorkspace(normalizedPath);
-    clearGroundedTurnsForWorkspace(normalizedPath);
-    return { status: 204, body: null };
   });
 }
 
@@ -746,7 +1196,7 @@ export async function handleCreateChat(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(async () => {
-    const body = await readJsonObject(ctx.req);
+    const body = await readJsonObject(ctx.req, ctx.correlationId);
     const projectPath = requireProjectPathField(body);
     const title = requireString(body, "title");
     const selectedModel = requireChatModelId(deps, body, "selectedModel");
@@ -1346,7 +1796,7 @@ export async function handleUpdateChat(
   try {
     return await runHandler(async () => {
       const id = requireQuery(ctx, "id");
-      const body = await readJsonObject(ctx.req);
+      const body = await readJsonObject(ctx.req, ctx.correlationId);
       const expected = parseExpectedGroundingScopeIdentity(body.expectedGroundingScopeIdentity);
       if (expected !== undefined && typeof expected !== "string") return expected;
       const patch = buildChatPatch(deps, body, expected, () => {
@@ -1517,14 +1967,16 @@ export async function handleDeleteChat(
   try {
     return await runHandler(async () => {
       const id = requireQuery(ctx, "id");
-      const body = await readJsonObject(ctx.req);
+      const body = await readJsonObject(ctx.req, ctx.correlationId);
       const projectPath = requireChatPurgeConfirmation(body, id);
       if (!chatBelongsToProject(deps, projectPath, id)) return notFoundResult("Chat not found.");
       const result = await runSerializedChatTurn(deps, id, cancellation.signal, (): RouteResult => {
-        // Fail closed: encrypted image custody is purged before the SQLite chat row. A vault fault
-        // leaves the chat intact, so the UI can retry rather than orphaning content-bearing blobs.
-        deps.conversationAttachmentStore?.deleteForChat(projectPath, id);
+        // Encrypted image custody is purged before the SQLite chat row. A vault that cannot be
+        // listed leaves the chat intact, so the UI can retry rather than orphaning content-bearing
+        // blobs; a single record that cannot be read names no chat and stays, counted (#4667).
+        const purge = deps.conversationAttachmentStore?.deleteForChat(projectPath, id);
         deps.store.deleteChat(id);
+        recordChatDeletion(ctx, purge?.unreadable ?? 0);
         revokeJiraChatAccess(deps, id, ctx.correlationId);
         clearGroundedContextIndexesForConversation(id);
         clearGroundedTurnsForConversation(id);
@@ -1657,7 +2109,7 @@ export async function handleCreateMessage(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   return runHandler(async () => {
-    const body = await readJsonObject(ctx.req);
+    const body = await readJsonObject(ctx.req, ctx.correlationId);
     const chatId = requireString(body, "chatId");
     const projectPath = requireProjectPathField(body);
     if (!chatBelongsToProject(deps, projectPath, chatId)) {
@@ -1716,7 +2168,7 @@ export async function handleUpdateMessage(
     ) {
       return notFoundResult("Message not found.");
     }
-    const body = await readJsonObject(ctx.req);
+    const body = await readJsonObject(ctx.req, ctx.correlationId);
     const patch = buildMessagePatch(body);
     const message = deps.store.updateMessage(id, patch);
     return { status: 200, body: { message: browserChatMessages([message], ctx.correlationId)[0] } };
@@ -1802,7 +2254,7 @@ export async function handleCompactChatContext(
   const cancellation = createRequestCancellation(ctx, "context compaction cancelled");
   try {
     return await runHandler(async () => {
-      const body = await readJsonObject(ctx.req);
+      const body = await readJsonObject(ctx.req, ctx.correlationId);
       const chatId = requireString(body, "chatId");
       const projectPath = requireProjectPathField(body);
       const modelId = requireString(body, "modelId");

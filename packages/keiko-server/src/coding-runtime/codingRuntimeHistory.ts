@@ -594,6 +594,7 @@ export class CodingRuntimeHistory {
       branch: active.instance.taskBranch,
       operatorDigest,
       runId,
+      correlationId: runId,
       intent: startedIntent(request),
       ...(options.scheduled === true ? { intentKind: "scheduled" as const } : {}),
     });

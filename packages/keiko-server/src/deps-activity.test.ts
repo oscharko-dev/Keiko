@@ -12,6 +12,7 @@ import {
   logRuntimeShutdown,
   logTaskWorkspaceManifestReconnected,
   logTaskWorkspaceRepositoryRegistration,
+  logTaskWorkspaceRootIdentityReleased,
 } from "./deps-activity.js";
 import { stopRuntimeThenMcp } from "./deps.js";
 import {
@@ -105,6 +106,26 @@ describe("logTaskWorkspaceRepositoryRegistration — Activity Log proof", () => 
       formatActivityLogProofLine(line ?? {}),
     );
     expect(proven).toMatchObject({ repositoryId: "repo_test", granted: false });
+  });
+
+  it("writes a body-free task-workspace.repository.identity-released line for a stale holder", () => {
+    const sink = createBufferedServerLogSink();
+
+    logTaskWorkspaceRootIdentityReleased(sink, "req-repo-registration-0003", "repo_stale");
+
+    expect(sink.events).toHaveLength(1);
+    const [line] = sink.events;
+    expect(line).toMatchObject({
+      category: "security",
+      op: "task-workspace.repository.identity-released",
+      correlationId: "req-repo-registration-0003",
+      extra: { repositoryId: "repo_stale", completeness: "complete", loss: "none" },
+    });
+    const proven = expectActivityLogProof(
+      "task-workspace.repository.identity-released.moved-folder",
+      formatActivityLogProofLine(line ?? {}),
+    );
+    expect(proven).toMatchObject({ repositoryId: "repo_stale" });
   });
 
   it("writes a body-free task-workspace.repository.registration-refused line with its closed reason", () => {

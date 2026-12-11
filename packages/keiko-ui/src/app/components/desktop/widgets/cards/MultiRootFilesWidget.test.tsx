@@ -393,6 +393,14 @@ describe("MultiRootFilesWidget", () => {
     );
   });
 
+  it("moves a root's badge and buttons below its name instead of squeezing them", (): void => {
+    // A narrow Files window squeezed the trust badge to one letter per line and the name to nothing.
+    expect(rootGroupCss).toContain(
+      ".cmpRootHeader { display: flex; flex-wrap: wrap; align-items: center; gap: 5px;",
+    );
+    expect(rootGroupCss).toContain(".cmpRootToggle { display: flex; flex: 1 1 12rem;");
+  });
+
   it("allows the root toolbar to shrink inside a narrow explorer", (): void => {
     expect(rootGroupCss).toContain(
       ".cmpToolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0;",

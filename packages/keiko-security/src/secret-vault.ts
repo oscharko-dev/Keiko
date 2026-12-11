@@ -1131,15 +1131,20 @@ function isEnoent(cause: unknown): boolean {
   );
 }
 
-function emitShardUnreadable(sink: SecurityLogSink | undefined, cause: unknown): void {
+/** `count` is the entry files that could not be read; 0 means the shard directory itself. */
+function emitShardUnreadable(
+  sink: SecurityLogSink | undefined,
+  cause: unknown,
+  count: 0 | 1 = 1,
+): void {
   emitSecurityLogEvent(
     sink,
     activityLogEvent(
       SECURITY_VAULT_SHARD_UNREADABLE_OPERATION,
       { level: "warn", errorKind: "read-failed" },
-      // A single unreadable file per call; never the filename (it decodes to the reference) or the
-      // read error's message (it can carry the resolved path).
-      { count: 1, ...vaultFailureEvidence(cause) },
+      // Never the filename (it decodes to the reference) or the read error's message (it can carry
+      // the resolved path).
+      { count, ...vaultFailureEvidence(cause) },
     ),
   );
 }
@@ -1159,7 +1164,7 @@ function readShardEnvelope(filePath: string, sink?: SecurityLogSink): string | u
   return isSealed(envelope) ? envelope : undefined;
 }
 
-function listShardReferences(dir: string): readonly string[] {
+function listShardReferences(dir: string, sink?: SecurityLogSink): readonly string[] {
   // The single-file layout's list() reads through readStore, which refuses a symlinked path; the
   // sharded one asserts here so the same hostile redirect cannot make it enumerate a foreign
   // directory's references.
@@ -1167,8 +1172,13 @@ function listShardReferences(dir: string): readonly string[] {
   let names: readonly string[];
   try {
     names = readdirSync(dir);
-  } catch {
-    return [];
+  } catch (cause) {
+    // A directory that was never created holds no references; a listing that failed for any other
+    // reason (permission, I/O) is not an empty vault, and a caller purging by listing must not read
+    // it as one.
+    if (isEnoent(cause)) return [];
+    emitShardUnreadable(sink, cause, 0);
+    throw cause;
   }
   const references: string[] = [];
   for (const name of names) {
@@ -1285,6 +1295,9 @@ function replaceAllShards(
   next: ReadonlyMap<string, string>,
   sink?: SecurityLogSink,
 ): void {
+  // Listed before anything is written: a listing that fails must stop the call with the vault
+  // unchanged, never after the new entries are in and the stale ones are not out.
+  const stale = listShardReferences(storeDir, sink).filter((reference) => !next.has(reference));
   mergeShardEntries(
     storeDir,
     (reference) => requiredShardPath(storeDir, reference),
@@ -1292,9 +1305,7 @@ function replaceAllShards(
     next,
     sink,
   );
-  for (const reference of listShardReferences(storeDir)) {
-    if (!next.has(reference)) removeShard(storeDir, reference);
-  }
+  for (const reference of stale) removeShard(storeDir, reference);
 }
 
 /**
@@ -1306,10 +1317,12 @@ function replaceAllShards(
  * entry file, so an append-heavy store stops paying for its own history on every write.
  *
  * Two behaviours deliberately differ, and a caller storing credentials should weigh them:
- *   - a store the layout cannot read reports EMPTY (`list` returns `[]`, `get` returns `undefined`)
- *     where the single-file layout raises `SecretVaultStoreError` rather than treat a damaged store
- *     as empty. Per entry there is nothing to conflate — one unreadable file says nothing about the
- *     others — but a caller that rewrites its own config from `list` must not adopt this layout;
+ *   - an entry the layout cannot read reports ABSENT (`get` returns `undefined`) where the
+ *     single-file layout raises `SecretVaultStoreError` rather than treat a damaged store as empty.
+ *     Per entry there is nothing to conflate — one unreadable file says nothing about the others —
+ *     but a caller that rewrites its own config from `list` must not adopt this layout. A directory
+ *     that was never created lists as `[]`; one that cannot be read raises, because a caller that
+ *     purges by listing must not take an unreadable vault for an empty one;
  *   - a reference no filename can represent is refused by `set`, where the single-file layout
  *     accepts any string as a JSON key.
  *
@@ -1393,7 +1406,7 @@ export function createShardedLocalSecretVault(deps: ShardedLocalSecretVaultDeps)
       );
     },
     has: (reference): boolean => envelopeFor(reference) !== undefined,
-    list: (): readonly string[] => listShardReferences(storeDir),
+    list: (): readonly string[] => listShardReferences(storeDir, sink),
   }));
 }
 

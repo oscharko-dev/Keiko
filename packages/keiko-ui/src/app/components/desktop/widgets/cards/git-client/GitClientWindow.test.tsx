@@ -51,6 +51,7 @@ import { GitClientWindow } from "./GitClientWindow";
 import { parseUnifiedDiff } from "../shared/diffParser";
 import { notifyWorkspaceFileMutated } from "../workspace-file-events";
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
+import { notifyProjectRemoved } from "../../../hooks/useChatSession";
 import type { WindowCfgValue } from "../../../windows/types";
 
 // Issue #3400 — the "Connect to Chat" dialog calls fetchChats/connectGitChangeToChat directly
@@ -693,6 +694,49 @@ describe("GitClientWindow — repository list", () => {
     expect(screen.queryByRole("button", { name: /app/ })).not.toBeInTheDocument();
   });
 
+  // #4667 review: a person's repository whose parent became inaccessible is refused only because its
+  // name cannot be resolved. It stays listed like a gone folder, so it can be removed.
+  it("keeps listing a registration refused only for an unresolvable name", async () => {
+    const locked = {
+      ...makeRepo("/work/locked", "locked"),
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name" as const,
+    };
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects: [REPO_A, locked] })),
+    });
+    const user = userEvent.setup();
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    // It reads as unavailable, says where it is removed, and choosing it reconnects nothing.
+    const row = screen.getByRole("button", { name: /locked/ });
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveAccessibleDescription(/remove the repository in the Coding Workbench/u);
+    expect(row).toHaveTextContent("Unavailable");
+    await user.click(row);
+    expect(client.reconnectRepository).not.toHaveBeenCalled();
+  });
+
+  // An id built from the path split at a space into two references, so the note was no longer the
+  // row's description (#4667 review).
+  it("keeps the note as the description of an unavailable row whose path has a space", async () => {
+    const spaced = {
+      ...makeRepo("/work/My Repo", "My Repo"),
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name" as const,
+    };
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects: [REPO_A, spaced] })),
+    });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /My Repo/ })).toHaveAccessibleDescription(
+      /remove the repository in the Coding Workbench/u,
+    );
+  });
+
   // #3652: a transient repository-list failure left Recent repositories empty with an error and no
   // way to retry — the list was requested again only after an unrelated re-pair or a successful
   // add-repository flow, stranding the normal selection path.
@@ -714,6 +758,25 @@ describe("GitClientWindow — repository list", () => {
 
     expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
+  });
+
+  // #4667: a repository removed in the Coding Workbench leaves an open Git window's list at once,
+  // instead of staying offered until a later reload.
+  it("drops a repository another surface removed from its list", async () => {
+    let projects = [REPO_A, REPO_B];
+    const client = makeClient({ listRepositories: vi.fn(() => Promise.resolve({ projects })) });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /beta/ })).toBeInTheDocument();
+
+    projects = [REPO_A];
+    act(() => {
+      notifyProjectRemoved(REPO_B.path);
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /beta/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /alpha/ })).toBeInTheDocument();
   });
 
   it("revalidates a repo without registering it again before persisting the path", async () => {
@@ -1540,6 +1603,57 @@ describe("GitClientWindow — repository list", () => {
     );
     expect(attempts).toBe(2);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // #4667: a list read after an unrelated removal keeps a failed switch and its Retry; a removal of
+  // the repository the switch failed for takes that failure with it.
+  it.each([
+    ["keeps a failed switch when another repository is removed", "/repos/gamma", true],
+    ["drops a failed switch when its repository is removed", REPO_B.path, false],
+  ])("%s", async (_case, removedPath, kept) => {
+    const user = userEvent.setup();
+    const gamma = makeRepo("/repos/gamma", "gamma");
+    let projects = [REPO_A, REPO_B, gamma];
+    let attempts = 0;
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects })),
+      reconnectRepository: vi.fn((path: string) => {
+        if (path !== REPO_B.path) return Promise.resolve(makeProjectResponse(REPO_A));
+        attempts += 1;
+        if (attempts === 1) return Promise.reject(new Error("folder moved"));
+        return Promise.resolve(makeProjectResponse(REPO_B));
+      }),
+    });
+    render(<GitClientWindow client={client} />);
+    await user.click(await screen.findByRole("button", { name: /beta/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Repository reconnection failed: folder moved",
+    );
+    const listReads = vi.mocked(client.listRepositories).mock.calls.length;
+
+    projects = projects.filter((project) => project.path !== removedPath);
+    act(() => {
+      notifyProjectRemoved(removedPath);
+    });
+    await waitFor(() =>
+      expect(vi.mocked(client.listRepositories).mock.calls).toHaveLength(listReads + 1),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /alpha/ })).toBeInTheDocument(),
+    );
+
+    if (!kept) {
+      expect(screen.queryByRole("alert")).toBeNull();
+      return;
+    }
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Repository reconnection failed: folder moved",
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(REPO_B.path),
+    );
+    expect(attempts).toBe(2);
   });
 
   // CodeRabbit on #4553: a list load that fails after a failed switch owns the shown error, so

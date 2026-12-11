@@ -42,9 +42,10 @@ jobs:
           # Scheduled runs always inspect dev; a manual dispatch inspects the dispatched ref so a
           # branch can ask the same question before it pays for a local re-measurement.
           ref: ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'dev' }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
+          package-manager-cache: false
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
       - run: npm ci --ignore-scripts

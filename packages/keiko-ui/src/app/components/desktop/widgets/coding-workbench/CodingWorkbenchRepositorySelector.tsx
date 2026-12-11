@@ -22,6 +22,20 @@ import {
 import { selectableRepositories } from "./codingWorkbenchRepositories";
 import { locallyAvailable, needsReconnect } from "./codingWorkbenchRepositoryAvailability";
 import { useRepositoryReconnect, type ReconnectOrigin } from "./useRepositoryReconnect";
+import { notifyChatDeleted, notifyProjectRemoved } from "../../hooks/useChatSession";
+import { restoreModalTriggerFocus } from "../../hooks/useModalInteractionLock";
+import { useOptionalActiveWorkspace } from "../../context/ActiveWorkspaceContext";
+import { useOptionalAnnouncer } from "../../context/AnnouncerContext";
+import {
+  useOptionalChatSessionCatalog,
+  type ChatSessionCatalog,
+} from "../../context/ChatSessionContext";
+import {
+  RepositoryRemoveDialog,
+  repositoryRemoveOption,
+  useRepositoryRemoval,
+  type RepositoryRemoval,
+} from "./CodingWorkbenchRepositoryRemove";
 import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
@@ -114,7 +128,9 @@ interface RepositoryOption {
 }
 
 // U-16: a folder that exists but changed since it was added stays enabled — choosing it reconnects
-// it. A folder that is gone, or that the read surface refuses, is disabled with its plain badge.
+// it. A folder that is gone, or that the read surface refuses, carries its plain badge, and choosing
+// it offers to remove the registration: nothing else can be done with it, and a moved folder's old
+// entry would otherwise stay in the list for good (#4666).
 function registeredOption(
   project: ProjectWithAvailability,
   t: CodingWorkbenchTranslate,
@@ -128,7 +144,18 @@ function registeredOption(
   if (needsReconnect(project)) {
     return { ...base, description: t("codingWorkbench.repository.changedReason") };
   }
-  return { ...base, disabled: true, badge: t("codingWorkbench.repository.unavailable") };
+  // Choosing this row opens the removal question, so the row says so (it is read aloud with it).
+  return {
+    ...base,
+    description: t("codingWorkbench.repository.removeOptionHint", { path: project.path }),
+    badge: t("codingWorkbench.repository.unavailable"),
+  };
+}
+
+/** A registered repository that cannot be worked in because its folder is gone. */
+function unavailableRegistration(catalog: CatalogState, path: string): boolean {
+  const project = catalog.repositories.find((candidate) => candidate.path === path);
+  return project !== undefined && !locallyAvailable(project) && !needsReconnect(project);
 }
 
 function repositoryOptions(
@@ -174,6 +201,7 @@ interface RepositoryChipProps {
   readonly busy: boolean;
   readonly catalog: CatalogState;
   readonly onSelect: (root: string) => void;
+  readonly removal: RepositoryRemoval;
   readonly t: CodingWorkbenchTranslate;
   readonly placement: SelectorPlacement;
 }
@@ -188,6 +216,8 @@ function RepositoryMenu({
   placement,
 }: RepositoryChipProps): ReactNode {
   const options = repositoryOptions(catalog, root, t);
+  const removable =
+    root !== null && !locked && catalog.repositories.some((project) => project.path === root);
   const selected = options.find((option) => option.value === root);
   const label =
     selected?.label ??
@@ -195,7 +225,12 @@ function RepositoryMenu({
   return (
     <KeikoSelect
       value={root ?? ""}
-      sections={[{ options }, { options: repositoryAddOptions(t) }]}
+      sections={[
+        { options },
+        {
+          options: [...repositoryAddOptions(t), ...(removable ? [repositoryRemoveOption(t)] : [])],
+        },
+      ]}
       onValueChange={onSelect}
       onOpen={catalog.reload}
       busy={busy}
@@ -214,17 +249,41 @@ function RepositoryMenu({
   );
 }
 
+// Set when the removed repository was the window's own: the window returns to its setup view, whose
+// repository field mounts new, and the person's focus (which sat in the field that is gone) goes
+// there instead of dropping to the page. Only focus that did drop moves: a field that mounts later,
+// while the person types somewhere else, never takes it (#4667).
+let focusPickerOnNextMount = false;
+
+function focusDroppedToPage(): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body;
+}
+
 // The menu's last two entries clone a repository or open a folder (#4616); what they add is
 // selected at once, and the catalog reloads so it appears with its name.
 function RepositoryChip(props: RepositoryChipProps): ReactNode {
-  const { catalog, onSelect, t } = props;
+  const { catalog, onSelect, removal, t } = props;
   const addition = useRepositoryAddition(t);
+  const chip = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!focusPickerOnNextMount) return;
+    focusPickerOnNextMount = false;
+    if (!focusDroppedToPage()) return;
+    // The new field may be locked for a moment while the active binding is read again; a plain
+    // focus() on it would leave the person on the page. The restoration waits until it is enabled.
+    const field = chip.current?.querySelector<HTMLElement>('[role="combobox"]');
+    if (field !== null && field !== undefined) restoreModalTriggerFocus(field);
+  }, []);
   return (
-    <>
+    <span ref={chip} style={{ display: "contents" }}>
       <RepositoryMenu
         {...props}
         onSelect={(value): void => {
-          if (!addition.start(value)) onSelect(value);
+          if (addition.start(value) || removal.start(value)) return;
+          // The selected repository too: its help says to choose it in this list to remove it (#4667).
+          if (unavailableRegistration(catalog, value)) removal.startFor(value);
+          else onSelect(value);
         }}
       />
       <RepositoryAddDialog
@@ -234,8 +293,53 @@ function RepositoryChip(props: RepositoryChipProps): ReactNode {
           onSelect(path);
         }}
       />
-    </>
+    </span>
   );
+}
+
+function repositoryNameIn(catalog: CatalogState, path: string): string {
+  const listed = catalog.repositories.find((project) => project.path === path)?.name;
+  return listed === undefined || listed === "" ? repositoryName(path) : listed;
+}
+
+// The session after a removal (#4666): each of its chats goes the way a deleted chat goes, and the
+// project leaves the session. The session itself, in this tab and every other one, stops the answer
+// still being written in the project and opens another project when it was the shown one (#4667).
+function endSessionOfRemovedProject(session: ChatSessionCatalog | null, removed: string): void {
+  for (const chatId of chatIdsOf(session, removed)) notifyChatDeleted(chatId);
+  notifyProjectRemoved(removed);
+}
+
+function chatIdsOf(session: ChatSessionCatalog | null, projectPath: string): readonly string[] {
+  const chats = session?.chats ?? [];
+  return chats.filter((chat) => chat.projectPath === projectPath).map((chat) => chat.id);
+}
+
+// What removing a repository sets in motion beyond the server's own work: the session forgets it,
+// the catalog and the server's active binding are read again (the server detaches the binding that
+// named it) and a screen reader is told. Removing the window's own repository also ends the
+// window's choice of it: an empty choice returns the Workbench to its setup instead of a removed
+// repository that reads as moved away.
+function useSelectorRemoval(
+  root: string | null,
+  catalog: CatalogState,
+  onSelect: (root: string) => void,
+  t: CodingWorkbenchTranslate,
+): RepositoryRemoval {
+  const activeWorkspace = useOptionalActiveWorkspace();
+  const announcer = useOptionalAnnouncer();
+  const session = useOptionalChatSessionCatalog();
+  return useRepositoryRemoval(root, (removed): void => {
+    const name = repositoryNameIn(catalog, removed);
+    endSessionOfRemovedProject(session, removed);
+    catalog.reload();
+    void activeWorkspace?.refresh();
+    if (removed === root) {
+      focusPickerOnNextMount = true;
+      onSelect("");
+    }
+    announcer.announce(t("codingWorkbench.repository.removed", { name }));
+  });
 }
 
 // The current branch first, then every other local branch. #I review: a stored branch that is
@@ -369,6 +473,26 @@ function repositoryReconnectable(root: string | null, catalog: CatalogState): bo
   return selected !== undefined && selected.available && selected.workspaceAvailable === false;
 }
 
+type UnavailableHelpKey =
+  | "codingWorkbench.repository.unavailableHelp"
+  | "codingWorkbench.repository.changedHelp"
+  | "codingWorkbench.repository.unregisteredHelp";
+
+// One help per cause, each naming only the ways out that are really offered: a folder that changed
+// has a Reconnect button, a folder that is gone can be removed from the list, a folder that is not
+// registered can only be added again.
+function unavailableHelpKey(
+  root: string | null,
+  catalog: CatalogState,
+): UnavailableHelpKey | undefined {
+  if (!repositoryUnavailable(root, catalog)) return undefined;
+  const selected = catalog.repositories.find((project) => project.path === root);
+  if (selected === undefined) return "codingWorkbench.repository.unregisteredHelp";
+  return needsReconnect(selected)
+    ? "codingWorkbench.repository.changedHelp"
+    : "codingWorkbench.repository.unavailableHelp";
+}
+
 function repositoryUnavailable(root: string | null, catalog: CatalogState): boolean {
   if (root === null || catalog.loading || catalog.error) return false;
   const selected = catalog.repositories.find((project) => project.path === root);
@@ -440,11 +564,11 @@ function SelectorField({
 // (#3873 F1: a policy decision the Git window names as `DENIED`, never a missing Git repository), or
 // for a folder whose Git status could not be read.
 function selectorNoticeKey(
-  unavailable: boolean,
+  unavailableHelp: UnavailableHelpKey | undefined,
   branchUnavailable: boolean,
   branchDenied: boolean,
 ): Parameters<CodingWorkbenchTranslate>[0] | undefined {
-  if (unavailable) return "codingWorkbench.repository.unavailableHelp";
+  if (unavailableHelp !== undefined) return unavailableHelp;
   if (branchDenied) return "codingWorkbench.repository.deniedHelp";
   if (branchUnavailable) return "codingWorkbench.repository.gitUnavailableHelp";
   return undefined;
@@ -456,7 +580,7 @@ function selectorNoticeKey(
 // affordance the Workbench already has (`RetryMessage`, CodingWorkbenchChanges.tsx) instead of a
 // second copy of "message plus button".
 function SelectorNotice({
-  unavailable,
+  unavailableHelp,
   branchUnavailable,
   branchDenied,
   folderMode,
@@ -465,7 +589,7 @@ function SelectorNotice({
   onRetryCatalog,
   t,
 }: {
-  readonly unavailable: boolean;
+  readonly unavailableHelp: UnavailableHelpKey | undefined;
   readonly branchUnavailable: boolean;
   readonly branchDenied: boolean;
   readonly folderMode: boolean;
@@ -486,7 +610,7 @@ function SelectorNotice({
     );
   }
   if (folderMode) return <FolderNotice unsupported={folderUnsupported} t={t} />;
-  const key = selectorNoticeKey(unavailable, branchUnavailable, branchDenied);
+  const key = selectorNoticeKey(unavailableHelp, branchUnavailable, branchDenied);
   if (key === undefined) return null;
   return (
     <p className={styles.cmpRepositorySelectorNotice} role="alert">
@@ -553,6 +677,7 @@ function SelectorRecovery({
   placement,
   root,
   unavailable,
+  unavailableHelp,
   branchUnavailable,
   branchDenied,
   folderMode,
@@ -565,6 +690,7 @@ function SelectorRecovery({
   readonly placement: SelectorPlacement;
   readonly root: string | null;
   readonly unavailable: boolean;
+  readonly unavailableHelp: UnavailableHelpKey | undefined;
   readonly branchUnavailable: boolean;
   readonly branchDenied: boolean;
   readonly folderMode: boolean;
@@ -582,7 +708,7 @@ function SelectorRecovery({
       {showGit ? <GitEscape noProject={noProject} onOpenGit={onOpenGit} t={t} /> : null}
       {noProject ? <NoProjectNotice t={t} /> : null}
       <SelectorNotice
-        unavailable={unavailable}
+        unavailableHelp={unavailableHelp}
         branchUnavailable={branchUnavailable}
         branchDenied={branchDenied}
         folderMode={folderMode}
@@ -597,7 +723,9 @@ function SelectorRecovery({
 
 interface RepositorySelectorState {
   readonly catalog: CatalogState;
+  readonly removal: RepositoryRemoval;
   readonly unavailable: boolean;
+  readonly unavailableHelp: UnavailableHelpKey | undefined;
   readonly branchLocked: boolean;
   readonly branchState: RepositoryBranchState;
   readonly branchUnavailable: boolean;
@@ -612,6 +740,8 @@ interface RepositorySelectorState {
   readonly choose: (root: string) => void;
   readonly reconnectFailed: boolean;
   readonly reconnectFailedFrom: ReconnectOrigin | null;
+  // The folder the failed reconnect tried, which the person may remove instead.
+  readonly reconnectFailedPath: string | null;
   // The Reconnect button: reconnects the selected folder and tells the window, never re-selects it.
   readonly reconnectSelected: (root: string) => void;
   // U-44: a reconnect is running; the repository field stays locked until it lands.
@@ -630,8 +760,10 @@ function useRepositorySelectorState(
   }: Pick<CodingWorkbenchRepositorySelectorProps, "offeredLocations" | "catalogRefreshKey">,
   onSelect: (root: string) => void,
   onReconnected: (() => void) | undefined,
+  t: CodingWorkbenchTranslate,
 ): RepositorySelectorState {
   const catalog = useGitRepositoryCatalog(catalogRefreshKey);
+  const removal = useSelectorRemoval(root, catalog, onSelect, t);
   const reconnect = useRepositoryReconnect(
     catalog.repositories,
     catalog.reload,
@@ -647,7 +779,9 @@ function useRepositorySelectorState(
   const folderUnsupported = folderMode && offered !== undefined && !offered.includes("local");
   return {
     catalog,
+    removal,
     unavailable,
+    unavailableHelp: unavailableHelpKey(root, catalog),
     branchLocked,
     branchState,
     branchUnavailable,
@@ -659,6 +793,7 @@ function useRepositorySelectorState(
     reconnectSelected: reconnect.reconnectSelected,
     reconnectFailed: reconnect.failed,
     reconnectFailedFrom: reconnect.failedFrom,
+    reconnectFailedPath: reconnect.failedPath,
     reconnecting: reconnect.reconnecting,
   };
 }
@@ -798,6 +933,15 @@ function SelectorRecoveryForState({
         failed={state.reconnectFailed}
         reconnecting={state.reconnecting}
         failedFrom={state.reconnectFailedFrom}
+        onRemove={
+          state.reconnectFailedPath === null
+            ? undefined
+            : (): void => {
+                if (state.reconnectFailedPath !== null) {
+                  state.removal.startFor(state.reconnectFailedPath);
+                }
+              }
+        }
         t={t}
       />
     </>
@@ -822,6 +966,7 @@ function SelectorRecoveryNotice({
       placement={placement}
       root={root}
       unavailable={state.unavailable}
+      unavailableHelp={state.unavailableHelp}
       branchUnavailable={state.branchUnavailable}
       branchDenied={state.branchDenied}
       folderMode={state.folderMode}
@@ -857,9 +1002,11 @@ function RepositorySelectorField({
         busy={state.reconnecting}
         catalog={state.catalog}
         onSelect={onSelect}
+        removal={state.removal}
         t={t}
         placement={placement}
       />
+      <SelectorRemoveDialog removal={state.removal} catalog={state.catalog} t={t} />
     </SelectorField>
   );
 }
@@ -868,12 +1015,15 @@ function ReconnectNotice({
   failed,
   reconnecting,
   failedFrom,
+  onRemove,
   t,
 }: {
   readonly failed: boolean;
   readonly reconnecting: boolean;
   // The failure names the Git route only when the Reconnect button started the attempt.
   readonly failedFrom: ReconnectOrigin | null;
+  // A folder that cannot be reconnected can be removed instead of staying a dead entry.
+  readonly onRemove: (() => void) | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   // The status region stays mounted and empty, so a screen reader announces the text swapped in.
@@ -891,6 +1041,11 @@ function ReconnectNotice({
           )}
         </p>
       ) : null}
+      {failed && onRemove !== undefined ? (
+        <button type="button" className={styles.cmpRepositorySelectorGit} onClick={onRemove}>
+          {t("codingWorkbench.repository.removeAction")}
+        </button>
+      ) : null}
     </>
   );
 }
@@ -904,6 +1059,25 @@ function locationLocked(
   return locked || state.reconnecting || root === null || state.folderMode;
 }
 
+function SelectorRemoveDialog({
+  removal,
+  catalog,
+  t,
+}: {
+  readonly removal: RepositoryRemoval;
+  readonly catalog: CatalogState;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <RepositoryRemoveDialog
+      removal={removal}
+      nameOf={(path): string => repositoryNameIn(catalog, path)}
+      isUnavailable={(path): boolean => unavailableRegistration(catalog, path)}
+      t={t}
+    />
+  );
+}
+
 export function CodingWorkbenchRepositorySelector({
   root,
   branch,
@@ -915,7 +1089,7 @@ export function CodingWorkbenchRepositorySelector({
   ...work
 }: CodingWorkbenchRepositorySelectorProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const state = useRepositorySelectorState(root, locked, work, onSelect, work.onReconnected);
+  const state = useRepositorySelectorState(root, locked, work, onSelect, work.onReconnected, t);
   return (
     <div className={placement === "setup" ? styles.cmpSetupSelector : styles.cmpRepositorySelector}>
       <RepositorySelectorField

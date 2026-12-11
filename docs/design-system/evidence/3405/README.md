@@ -243,8 +243,8 @@ npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
   (including style/token/translation dependencies), and four harness provenance hashes.
 - [Fidelity proof](update-experience-fidelity-proof.json): seven canonical modes, responsive/manual,
   progress, critical notice, portable eligibility, reconnect and remediation captures.
-- [Accessibility proof](a11y-proof.json): axe-core 4.12.1 reported no violations in its 12 recorded
-  captures; the suite also asserts English/German control, focus and polite-live-region parity.
+- [Accessibility proof](a11y-proof.json): axe-core reported no violations in its 12 recorded
+  captures, run and labelled by the locked axe-core 4.14.0; the suite also asserts English/German control, focus and polite-live-region parity.
 - The ready-marker selector lives in `UpdateWindow.module.css` because it bridges the existing
   desktop-window and startup-notice contracts in compact viewports (≤720px), with 320px browser
   proof. Its scoped `:global()` references are registered in the Design System exception inventory;
@@ -1260,3 +1260,35 @@ The window focus restoration changed with the fix that keeps focus a person plac
 control after a close. The nine Chromium cases passed again in the Linux gates image; the records
 were renewed from a clean export of `6ce0b0589`, the B1, B2 and B3 budgets passed and the Editor
 bundle record did not change.
+
+## Repository removal client — 2026-12-10 (#4666)
+
+`packages/keiko-ui/src/lib/api.ts` changed with the repository removal request that carries the
+explicit Coding History confirmation. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1. The records were renewed from a clean export of `72e9cb3bf` (this branch merged with
+`dev` after #4663); the B1, B2 and B3 budgets passed and the Editor bundle record did not change.
+
+## Workspace refusal catalogs and lazy bind sequence — 2026-12-10 (#4666)
+
+The optional widget catalogs gained the run-active refusal the task workspace manager shows, and the
+first-load catalogs returned to their earlier entries. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1. The records were renewed from a clean export of `e3bb36a90`; the B1,
+B2 and B3 budgets passed. The Editor bundle record counts one more static-export file, the lazily
+loaded task-workspace bind sequence; its Monaco measurements did not change.
+
+## Repository removal review catalogs — 2026-12-10 (#4667)
+
+The optional widget catalogs gained the unavailable-repository label and note of the Git window.
+The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The records were renewed
+from a clean export of `93ca8da2e`; the B1, B2 and B3 budgets passed and the Editor bundle record
+did not change.
+
+## First-load catalog reclaim — 2026-12-10 (#4667)
+
+`globals.css` gained the wrap rule for long picker option descriptions. The first-load message
+catalogs lost 23 dead copies of Settings strings, and the `workspaceTrust.*` strings moved to the
+optional widget catalogs, so the first-load JavaScript stays under its unchanged ceiling. The German
+catalog names the Workspace Trust window "Arbeitsbereichsvertrauen". The nine Chromium cases passed
+in the Linux gates image with Node 26.13.1. The records were renewed from a clean export of
+`afd18b372`; the B1, B2 and B3 budgets passed and the Editor bundle record did not
+change.

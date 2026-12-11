@@ -6,7 +6,16 @@ import { createBufferedServerLogSink } from "../../../../tests/support/buffered-
 
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest, type Server } from "node:http";
@@ -32,7 +41,11 @@ import { createWorkspaceLifecycleService } from "./lifecycle.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "./active-store.js";
 import { withLocalCheckout } from "./local-checkout.js";
 import { TaskWorkspaceError } from "./errors.js";
-import type { WorkspaceProvisioningService, WorkspaceLifecycleService } from "./types.js";
+import type {
+  WorkspaceProvisioningService,
+  WorkspaceLifecycleService,
+  WorkspaceRepairService,
+} from "./types.js";
 import { createWorkspaceMutexRegistry } from "./mutex.js";
 import {
   createFakeSessionPairingPort,
@@ -472,6 +485,7 @@ describe("GET /api/task-workspaces/:workspaceId", () => {
 
 interface LocalRouteFixture {
   readonly admitWorkspaceSelection: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
+  readonly getActive: ReturnType<typeof vi.fn<WorkspaceLifecycleService["getActive"]>>;
   readonly selectLocal: ReturnType<
     typeof vi.fn<NonNullable<WorkspaceLifecycleService["selectLocal"]>>
   >;
@@ -501,19 +515,20 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
     now: Date.now,
   });
   const selectLocal = vi.fn(lifecycle.selectLocal);
+  const getActive = vi.fn(lifecycle.getActive);
   const admitWorkspaceSelection = vi.fn(() => Promise.resolve(!hasLiveRun()));
   const sink = createBufferedServerLogSink();
   setServerLogger(createServerLogger({ sink, level: "debug" }));
   await rebuild({
     store,
-    workspaceLifecycle: { ...lifecycle, selectLocal },
+    workspaceLifecycle: { ...lifecycle, selectLocal, getActive },
     codingRuntimeOrchestrator: {
-      blocksWorkspaceSelection: hasLiveRun,
+      workspaceSelectionRefused: hasLiveRun,
       admitWorkspaceSelection,
       hasLiveRun: vi.fn(() => true),
     } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
   });
-  return { selectLocal, sink, pointer, admitWorkspaceSelection };
+  return { selectLocal, getActive, sink, pointer, admitWorkspaceSelection };
 }
 
 function postLocal(
@@ -754,7 +769,7 @@ describe("POST /api/task-workspaces/local", () => {
     const fixture = await localRouteFixture(hasLiveRun);
     const response = await postLocal();
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ error: { code: "LOCK_CONTENTION" } });
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
     expect(hasLiveRun).toHaveBeenCalledTimes(phase === "at-admission" ? 1 : 2);
     expect(fixture.selectLocal).not.toHaveBeenCalled();
   });
@@ -818,6 +833,106 @@ describe("POST /api/task-workspaces/local", () => {
       expect(fixture.pointer.get()).toBeUndefined();
     },
   );
+});
+
+function deleteActive(): Promise<Response> {
+  return fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    method: "DELETE",
+    headers: { ...csrfHeaders(), "X-Keiko-Correlation-Id": "clear-route-regression" },
+  });
+}
+
+// #4666: a running run's authority is bound to the active workspace, so clearing it mid-run made
+// the run's next tool call fail closed as workspace drift and ended the run as a model failure.
+describe("DELETE /api/task-workspaces/active", () => {
+  it("refuses to clear the workspace a running run is bound to, with correlated evidence", async () => {
+    const hasLiveRun = vi.fn(() => false);
+    const fixture = await localRouteFixture(hasLiveRun);
+    expect((await postLocal()).status).toBe(200);
+    const bound = fixture.pointer.get()?.workspaceId;
+    hasLiveRun.mockReturnValue(true);
+    fixture.admitWorkspaceSelection.mockClear();
+    fixture.sink.events.length = 0;
+
+    const response = await deleteActive();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()?.workspaceId).toBe(bound);
+    expect(fixture.sink.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          op: "task-workspace.lifecycle",
+          correlationId: "clear-route-regression",
+          errorKind: "conflict",
+        }),
+      ]),
+    );
+  });
+
+  it("clears the active workspace once no run holds it", async () => {
+    const fixture = await localRouteFixture();
+    expect((await postLocal()).status).toBe(200);
+    fixture.admitWorkspaceSelection.mockClear();
+
+    const response = await deleteActive();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ active: null });
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()).toBeUndefined();
+  });
+
+  it("clears a pointer whose binding no longer proves, the way out of that drift", async () => {
+    const fixture = await localRouteFixture();
+    expect((await postLocal()).status).toBe(200);
+    fixture.getActive.mockImplementation(() => {
+      throw new TaskWorkspaceError("POINTER_DRIFT", "The active workspace drifted.");
+    });
+    fixture.admitWorkspaceSelection.mockClear();
+
+    const response = await deleteActive();
+
+    expect(response.status).toBe(200);
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()).toBeUndefined();
+  });
+
+  // A Local checkout renamed on disk reads as no active workspace, but its pointer stays stored; the
+  // clear must still remove it, or the old binding returns with the directory (#4667).
+  it("clears the pointer of a Local checkout that was renamed on disk", async () => {
+    const fixture = await localRouteFixture();
+    expect((await postLocal()).status).toBe(200);
+    const moved = `${repoRoot}-moved`;
+    renameSync(repoRoot, moved);
+    try {
+      // The binding no longer proves, while its pointer is still stored.
+      expect(fixture.getActive("renamed-checkout")).toBeUndefined();
+      expect(fixture.pointer.get()).toBeDefined();
+      fixture.admitWorkspaceSelection.mockClear();
+
+      const response = await deleteActive();
+
+      expect(response.status).toBe(200);
+      expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+      expect(fixture.pointer.get()).toBeUndefined();
+    } finally {
+      renameSync(moved, repoRoot);
+    }
+    // With the directory back, the cleared selection stays cleared.
+    expect(fixture.getActive("renamed-checkout")).toBeUndefined();
+  });
+
+  it("keeps a held undo window when nothing is active to clear", async () => {
+    const fixture = await localRouteFixture();
+
+    const response = await deleteActive();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ active: null });
+    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+  });
 });
 
 describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
@@ -898,5 +1013,179 @@ describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
     if (lifecycle === undefined) throw new Error("lifecycle was not composed");
     await rebuild({ workspaceLifecycle: { ...lifecycle, selectFolder: undefined } });
     expect((await postFolder()).status).toBe(503);
+  });
+});
+
+describe.skipIf(process.platform === "win32")(
+  "selecting another repository while the active workspace's repository is unreadable",
+  () => {
+    function initRepository(root: string): void {
+      mkdirSync(root);
+      const git = (...args: string[]): void => {
+        execFileSync("git", args, { cwd: root });
+      };
+      git("init", "-q", "-b", "main");
+      git("config", "user.email", "test@keiko.example");
+      git("config", "user.name", "Keiko Test");
+      git("config", "commit.gpgsign", "false");
+      writeFileSync(join(root, "README.md"), "# a\n");
+      git("add", "README.md");
+      git("commit", "-q", "-m", "initial");
+    }
+
+    // A process that may override file permissions (root, CAP_DAC_OVERRIDE) still reads a mode-000
+    // directory, so the fixture proves the denial it relies on before the test goes on.
+    function deniesAccess(directory: string): boolean {
+      try {
+        readdirSync(directory);
+        return false;
+      } catch {
+        return true;
+      }
+    }
+
+    it("fails closed for the unreadable repository and never for another one", async (context) => {
+      const parent = realpathSync(mkdtempSync(join(tmpdir(), "keiko-locked-")));
+      const repoA = join(parent, "repo-a");
+      initRepository(repoA);
+      const fixture = await localRouteFixture();
+      deps.store.createProject(repoA, "repo A");
+      const provisioned = await fetch(`${baseUrl()}/api/task-workspaces`, {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({
+          root: repoA,
+          taskId: "locked-a",
+          baseBranch: "main",
+          requestedBy: "u",
+        }),
+      });
+      const workspaceId = ((await provisioned.json()) as ProvisionBody).instance.workspaceId;
+      const activated = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({ workspaceId, requestedBy: "u" }),
+      });
+      expect(activated.status).toBe(200);
+      try {
+        chmodSync(parent, 0o000);
+        if (!deniesAccess(parent))
+          context.skip("this process reads a mode-000 directory, so no denial can be produced");
+        expect((await fetch(`${baseUrl()}/api/task-workspaces/active`)).status).toBe(503);
+        const selectB = await postLocal();
+        expect(selectB.status).toBe(200);
+        expect(await selectB.json()).toMatchObject({
+          active: { instance: { repositoryRoot: repoRoot } },
+        });
+        expect(fixture.pointer.get()?.workspaceId).not.toBe(workspaceId);
+        const selectA = await postLocal({ root: repoA, branch: "main", requestedBy: "u" });
+        expect(selectA.status).not.toBe(200);
+      } finally {
+        chmodSync(parent, 0o700);
+        rmSync(parent, { recursive: true, force: true });
+      }
+    });
+  },
+);
+
+// #4667: pause, handoff and resume took the workspace away from a live run without asking it, so the
+// run failed at its next tool call. Each one that touches the active binding is now a selection.
+describe("lifecycle actions under a live run", () => {
+  interface LiveRunFixture {
+    readonly fixture: LocalRouteFixture;
+    readonly active: string;
+    readonly other: string;
+    readonly setRunning: (running: boolean) => void;
+  }
+
+  async function liveRunFixture(): Promise<LiveRunFixture> {
+    let running = false;
+    const fixture = await localRouteFixture(vi.fn(() => running));
+    const first = (await (await provision("t1")).json()) as ProvisionBody;
+    const second = (await (await provision("t2")).json()) as ProvisionBody;
+    const activated = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify({ workspaceId: first.instance.workspaceId, requestedBy: "u" }),
+    });
+    expect(activated.status).toBe(200);
+    fixture.admitWorkspaceSelection.mockClear();
+    return {
+      fixture,
+      active: first.instance.workspaceId,
+      other: second.instance.workspaceId,
+      setRunning: (next): void => {
+        running = next;
+      },
+    };
+  }
+
+  function act(
+    workspaceId: string,
+    action: string,
+    body: unknown = { requestedBy: "u" },
+  ): Promise<Response> {
+    return fetch(`${baseUrl()}/api/task-workspaces/${workspaceId}/${action}`, {
+      method: "POST",
+      headers: csrfHeaders(),
+      body: JSON.stringify(body),
+    });
+  }
+
+  it.each(["pause", "handoff"])("refuses to %s the active workspace", async (action) => {
+    const { fixture, active, setRunning } = await liveRunFixture();
+    setRunning(true);
+    const response = await act(active, action);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+    const read = await fetch(`${baseUrl()}/api/task-workspaces/${active}`);
+    expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
+      "active",
+    );
+  });
+
+  it("refuses to resume another workspace", async () => {
+    const { fixture, active, other, setRunning } = await liveRunFixture();
+    expect((await act(other, "pause")).status).toBe(200);
+    setRunning(true);
+    const response = await act(other, "resume");
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+  });
+
+  it("pauses a workspace that is not the active one without asking the run", async () => {
+    const { fixture, active, other, setRunning } = await liveRunFixture();
+    setRunning(true);
+    expect((await act(other, "pause")).status).toBe(200);
+    expect(fixture.admitWorkspaceSelection).not.toHaveBeenCalled();
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+  });
+
+  it("pauses the active workspace once no run is live", async () => {
+    const { fixture, active } = await liveRunFixture();
+    expect((await act(active, "pause")).status).toBe(200);
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
+    expect(fixture.pointer.get()).toBeUndefined();
+  });
+
+  it("refuses to abandon the active workspace and leaves other repairs alone", async () => {
+    const { fixture, active, other, setRunning } = await liveRunFixture();
+    const repair = vi.fn<WorkspaceRepairService["repair"]>(() =>
+      Promise.reject(new Error("repair stand-in")),
+    );
+    await rebuild({ ...deps, workspaceRepair: { repair } });
+    setRunning(true);
+    const body = { requestedBy: "u", strategy: "abandon-and-cleanup", operatorApproved: true };
+    const refused = await act(active, "repair", body);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(repair).not.toHaveBeenCalled();
+    expect(fixture.pointer.get()?.workspaceId).toBe(active);
+    await act(other, "repair", body);
+    expect(repair).toHaveBeenCalledOnce();
+    expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
   });
 });

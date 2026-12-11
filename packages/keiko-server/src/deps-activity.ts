@@ -60,72 +60,83 @@ const CHAT_CONTENT_POLICY_RESOLVED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-const TASK_WORKSPACE_REPOSITORY_REGISTRATION_REFUSED_OPERATION = defineActivityLogOperation({
+// What every line about a registered repository root shares: a security fact about one opaque root.
+const TASK_WORKSPACE_REPOSITORY_REGISTRATION = {
   contractKind: "activity-log-operation",
   schemaVersion: 1,
-  op: "task-workspace.repository.registration-refused",
   category: "security",
   owner: "keiko-server",
+  causal: "correlation",
+  releaseImpact: "patch",
+} as const;
+
+const TASK_WORKSPACE_COMPLETENESS_FIELDS = {
+  completeness: { type: "string", dataClass: "completeness-state", required: true },
+  loss: { type: "string", dataClass: "loss-state", required: true },
+} as const;
+
+const TASK_WORKSPACE_REPOSITORY_FIELDS = {
+  repositoryId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+  ...TASK_WORKSPACE_COMPLETENESS_FIELDS,
+} as const;
+
+const TASK_WORKSPACE_REPOSITORY_REGISTRATION_REFUSED_OPERATION = defineActivityLogOperation({
+  ...TASK_WORKSPACE_REPOSITORY_REGISTRATION,
+  op: "task-workspace.repository.registration-refused",
   emitter: "deps-activity.logTaskWorkspaceRepositoryRegistration.refused",
   fields: {
-    repositoryId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    ...TASK_WORKSPACE_REPOSITORY_FIELDS,
     reason: {
       type: "string",
       dataClass: "closed-enum",
       required: true,
       values: ["ui-database-inside-repository"],
     },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
   },
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["task-workspace-repository-registration"],
   proofIds: ["task-workspace.repository.registration-refused.reason"],
-  releaseImpact: "patch",
 });
 
 const TASK_WORKSPACE_REPOSITORY_REGISTERED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...TASK_WORKSPACE_REPOSITORY_REGISTRATION,
   op: "task-workspace.repository.registered",
-  category: "security",
-  owner: "keiko-server",
   emitter: "deps-activity.logTaskWorkspaceRepositoryRegistration.registered",
   fields: {
-    repositoryId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    ...TASK_WORKSPACE_REPOSITORY_FIELDS,
     granted: { type: "boolean", dataClass: "closed-enum", required: true },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
   },
-  causal: "correlation",
   lifecycle: "state",
   analyzerProjection: "timeline",
   failureClasses: ["task-workspace-repository-registration"],
   proofIds: ["task-workspace.repository.registered.restricted"],
-  releaseImpact: "patch",
+});
+
+const TASK_WORKSPACE_ROOT_IDENTITY_RELEASED_OPERATION = defineActivityLogOperation({
+  ...TASK_WORKSPACE_REPOSITORY_REGISTRATION,
+  op: "task-workspace.repository.identity-released",
+  emitter: "deps-activity.logTaskWorkspaceRootIdentityReleased",
+  fields: TASK_WORKSPACE_REPOSITORY_FIELDS,
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["task-workspace-root-identity-released"],
+  proofIds: ["task-workspace.repository.identity-released.moved-folder"],
 });
 
 const TASK_WORKSPACE_MANIFEST_RECONNECTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...TASK_WORKSPACE_REPOSITORY_REGISTRATION,
   op: "task-workspace.manifest.reconnected",
-  category: "security",
-  owner: "keiko-server",
   emitter: "deps-activity.logTaskWorkspaceManifestReconnected",
   fields: {
     workspaceId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
     trustRevoked: { type: "boolean", dataClass: "closed-enum", required: true },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
+    ...TASK_WORKSPACE_COMPLETENESS_FIELDS,
   },
-  causal: "correlation",
   lifecycle: "state",
   analyzerProjection: "timeline",
   failureClasses: ["task-workspace-manifest-reconnect"],
   proofIds: ["task-workspace.manifest.reconnected.trust-revoked"],
-  releaseImpact: "patch",
 });
 
 const SERVER_RUNTIME_SHUTDOWN_OPERATION = defineActivityLogOperation({
@@ -351,6 +362,25 @@ export function logTaskWorkspaceRepositoryRegistration(
         completeness: "complete",
         loss: "none",
       },
+    ),
+  );
+}
+
+/**
+ * A registered root lost its filesystem object identity because the same folder was registered at a
+ * new location. The root keeps its project; only the stale claim on the object ends, so the line is
+ * what tells an operator why that root has no durable identity any more.
+ */
+export function logTaskWorkspaceRootIdentityReleased(
+  sink: ServerLogSink,
+  correlationId: string | undefined,
+  repositoryId: string,
+): void {
+  sink.write(
+    activityLogEvent(
+      TASK_WORKSPACE_ROOT_IDENTITY_RELEASED_OPERATION,
+      { correlationId: correlationIdOrUnknown(correlationId) },
+      { repositoryId, completeness: "complete", loss: "none" },
     ),
   );
 }

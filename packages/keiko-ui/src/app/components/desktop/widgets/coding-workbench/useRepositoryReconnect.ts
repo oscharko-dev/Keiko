@@ -8,6 +8,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
 import type { ProjectWithAvailability } from "@/lib/types";
+import { subscribeProjectRemoved } from "../../hooks/useChatSession";
 import { DEFAULT_GIT_CLIENT } from "../cards/git-client/git-client-seam";
 import { needsReconnect } from "./codingWorkbenchRepositoryAvailability";
 
@@ -19,6 +20,8 @@ export interface RepositoryReconnect {
   readonly failed: boolean;
   /** Where the failed attempt started: the Reconnect button or a choice in the picker. */
   readonly failedFrom: ReconnectOrigin | null;
+  /** The folder the failed attempt tried to reconnect, so the person can remove it instead. */
+  readonly failedPath: string | null;
   /** A reconnect is running: the picker stays locked so no choice can be dropped or replaced. */
   readonly reconnecting: boolean;
 }
@@ -104,20 +107,36 @@ function applyReconnected(apply: (path: string) => void, path: string): void {
 
 function useReconnectStatus(): {
   readonly failedFrom: ReconnectOrigin | null;
-  readonly setFailedFrom: (origin: ReconnectOrigin | null) => void;
+  readonly failedPath: string | null;
+  readonly setFailure: (failure: { origin: ReconnectOrigin; path: string } | null) => void;
   readonly reconnecting: boolean;
   readonly setReconnecting: (reconnecting: boolean) => void;
 } {
-  const [failedFrom, setFailedFrom] = useState<ReconnectOrigin | null>(null);
+  const [failure, setFailure] = useState<{ origin: ReconnectOrigin; path: string } | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
-  return { failedFrom, setFailedFrom, reconnecting, setReconnecting };
+  // A repository removed from Keiko, here or in another tab, has nothing left to reconnect: its
+  // notice and its "Remove repository…" button go with it (#4667).
+  useEffect(
+    () =>
+      subscribeProjectRemoved((removed) => {
+        setFailure((current) => (current?.path === removed ? null : current));
+      }),
+    [],
+  );
+  return {
+    failedFrom: failure?.origin ?? null,
+    failedPath: failure?.path ?? null,
+    setFailure,
+    reconnecting,
+    setReconnecting,
+  };
 }
 
 // One request per folder; where it settles follows the person's latest choice (see `settle`).
 function useReconnectRequest(
   reload: () => void,
   latest: { readonly current: string | null },
-  { setFailedFrom, setReconnecting }: ReturnType<typeof useReconnectStatus>,
+  { setFailure, setReconnecting }: ReturnType<typeof useReconnectStatus>,
 ): (path: string, apply: (path: string) => void, origin: ReconnectOrigin) => void {
   const mounted = useMounted();
   const inFlight = useRef(new Set<string>());
@@ -133,7 +152,7 @@ function useReconnectRequest(
       const outcome = reconnectOutcome(mounted.current, latest.current === path);
       if (failure !== null) {
         if (outcome !== "selector-gone") reportReconnectFailure(failure);
-        if (outcome === "selected") setFailedFrom(origin);
+        if (outcome === "selected") setFailure({ origin, path });
         return;
       }
       // The catalog is read again for every successful reconnect, even a superseded one, so the
@@ -142,7 +161,7 @@ function useReconnectRequest(
       if (outcome === "selected") applyReconnected(apply, path);
       reportReconnected(outcome);
     },
-    [mounted, latest, reload, setFailedFrom, setReconnecting],
+    [mounted, latest, reload, setFailure, setReconnecting],
   );
   return useCallback(
     (path: string, apply: (path: string) => void, origin: ReconnectOrigin): void => {
@@ -177,26 +196,33 @@ export function useRepositoryReconnect(
   onReconnected?: (() => void) | undefined,
 ): RepositoryReconnect {
   const status = useReconnectStatus();
-  const { failedFrom, setFailedFrom, reconnecting } = status;
+  const { failedFrom, failedPath, setFailure, reconnecting } = status;
   const latest = useRef<string | null>(null);
   const reconnect = useReconnectRequest(reload, latest, status);
   const choose = useCallback(
     (path: string): void => {
       latest.current = path;
-      setFailedFrom(null);
+      setFailure(null);
       const project = repositories.find((entry) => entry.path === path);
       if (project !== undefined && needsReconnect(project)) reconnect(path, onSelect, "picker");
       else onSelect(path);
     },
-    [onSelect, reconnect, repositories, setFailedFrom],
+    [onSelect, reconnect, repositories, setFailure],
   );
   const reconnectSelected = useCallback(
     (path: string): void => {
       latest.current = path;
-      setFailedFrom(null);
+      setFailure(null);
       reconnect(path, () => onReconnected?.(), "button");
     },
-    [onReconnected, reconnect, setFailedFrom],
+    [onReconnected, reconnect, setFailure],
   );
-  return { choose, reconnectSelected, failed: failedFrom !== null, failedFrom, reconnecting };
+  return {
+    choose,
+    reconnectSelected,
+    failed: failedFrom !== null,
+    failedFrom,
+    failedPath,
+    reconnecting,
+  };
 }

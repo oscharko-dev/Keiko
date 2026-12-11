@@ -199,9 +199,16 @@ change.
   every push to `dev` and on a manual dispatch, never on a pull request. A finding on `dev` turns
   that run red and is repaired by the next pull request. (`scripts/check-sonar-pr-quality-gate.mjs`
   left CI with this amendment and returned on 2026-12-05 for the changed-file analysis.)
-- On a pull request, Core quality runs `npm run check:sonar-rules` (the SonarJS rule engine over the
-  changed files, against the pull-request base), so the `ci` aggregate still fails on a SonarJS
-  finding the plugin can detect.
+- On a pull request, Core quality runs `npm run check:sonar-rules -- --scope=changed` (the SonarJS
+  rule engine over the changed files, against the pull-request base), so the `ci` aggregate still
+  fails on a SonarJS finding the plugin can detect. A pull request that changes the rule engine (the
+  script, its profile snapshot, or the locked `eslint`, `eslint-plugin-sonarjs` or
+  `typescript-eslint` version) is also checked over the whole tree, so the findings a new rule
+  reports in untouched files are repaired in that pull request and never surface first on `dev`
+  (#4667). That whole-tree analysis runs in its own required job, `sonar-rules-engine`
+  (`--scope=engine`), beside Core quality: behind lint it outlasted Core quality's 60-minute bound.
+  It builds the packages first, as Core quality's typecheck does, because keiko-ui reads the shared
+  packages' types through their built declarations. Without an engine change it lints nothing.
 - Before a push, `.githooks/pre-push` (installed with `node scripts/install-git-hooks.mjs`) runs
   `npm run gates:sonar`: the real SonarJS analyzer over the changed files in the self-hosted local
   SonarQube. It covers the rules the plugin does not ship. A hook can be skipped; the full

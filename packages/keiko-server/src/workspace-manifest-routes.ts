@@ -14,9 +14,11 @@ import type { RouteContext, RouteDefinition, RouteResult } from "./routes.js";
 // KEIKO-0622: errorStatus lives in ./workspace-manifest-error-status.js so unit tests can import
 // it without triggering the routes.ts <-> workspace-manifest-routes.ts import cycle.
 import { errorStatus } from "./workspace-manifest-error-status.js";
+import { UiStoreError } from "./store/errors.js";
 import { WorkspaceManifestError, WorkspaceManifestService } from "./workspace-manifests.js";
 import type { WorkspaceManifestMutationResult } from "./workspace-manifests.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
+import { correlationIdOrUnknown } from "./correlation.js";
 
 const MAX_BODY_BYTES = 65_536;
 
@@ -53,6 +55,12 @@ function failure(error: unknown, correlationId: string | undefined): RouteResult
       status: 400,
       body: errorBody("WORKSPACE_REQUEST_INVALID", "Workspace request is invalid.", correlationId),
     };
+  }
+  // A store refusal carries its own code, status and person-safe sentence (ADR-0013): an earlier
+  // location of the folder that cannot be read is a conflict the person can resolve, not an
+  // unexpected error (#4667).
+  if (error instanceof UiStoreError && error.code !== "INTERNAL") {
+    return { status: error.status, body: errorBody(error.code, error.message, correlationId) };
   }
   throw error;
 }
@@ -136,13 +144,13 @@ class WorkspaceRootNotRestoredError extends Error {}
  */
 function reportRootBindingFailure(
   deps: UiHandlerDeps,
-  workspaceId: string,
+  correlationId: string,
   operation: string,
   error: unknown,
   occurrenceCount?: number,
 ): void {
   const record = serverDiagnosticFromError({
-    correlationId: workspaceId,
+    correlationId,
     operation,
     source: "workspace-manifest-routes",
     error,
@@ -167,7 +175,7 @@ function reportRootBindingFailure(
  */
 function reportRestoreFailureClasses(
   deps: UiHandlerDeps,
-  workspaceId: string,
+  correlationId: string,
   restoreFailureClasses: readonly string[],
 ): void {
   const occurrencesByClass = new Map<string, number>();
@@ -176,7 +184,7 @@ function reportRestoreFailureClasses(
   }
   for (const [errorClass, occurrenceCount] of occurrencesByClass) {
     emitServerDiagnostic(deps.diagnostics, {
-      correlationId: workspaceId,
+      correlationId,
       timestamp: new Date().toISOString(),
       operation: "workspace.root.restore.reason",
       source: "workspace-manifest-routes",
@@ -196,12 +204,15 @@ function reportRestoreFailureClasses(
  * changing membership changes every member's composed authority. `invalidatedRoots` is only the
  * roots that left or were replaced — dropping a surviving root's per-root settings because a
  * sibling was removed would destroy state the human never touched.
+ *
+ * Every post-commit diagnostic carries the request's correlation id, so a degradation behind a 200
+ * joins the timeline of the request that caused it (#4667).
  */
 async function applyRootBindingChanges(
   deps: UiHandlerDeps,
   result: WorkspaceManifestMutationResult,
+  correlationId: string,
 ): Promise<void> {
-  const workspaceId = result.manifest.workspaceId;
   deps.workspaceScriptTrust?.recomputeForRoots?.(result.affectedRoots);
   // A root that left with no workspace of its own stays registered and undispatchable. The
   // membership change is already committed and must not be undone for it, but the loss is a real
@@ -211,26 +222,29 @@ async function applyRootBindingChanges(
   if (result.unrestoredProjectPaths.length > 0) {
     reportRootBindingFailure(
       deps,
-      workspaceId,
+      correlationId,
       "workspace.root.restore",
       new WorkspaceRootNotRestoredError(),
       result.unrestoredProjectPaths.length,
     );
   }
-  reportRestoreFailureClasses(deps, workspaceId, result.restoreFailureClasses);
+  reportRestoreFailureClasses(deps, correlationId, result.restoreFailureClasses);
   const invalidate = deps.editorSettingsControl?.invalidateRoot;
   if (invalidate === undefined) return;
-  for (const root of result.invalidatedRoots) {
-    // The membership change is already committed, so a propagation failure must not be reported as
-    // a failed mutation: the caller would see a 500 for a removal that did happen, and retrying it
-    // would then fail as a non-member. It is reported as a redacted operator diagnostic instead,
-    // the same shape managed-LSP restriction propagation uses. This stays defence in depth — the
-    // record binds the root's filesystem identity, so a replaced root cannot inherit it even when
-    // this rewrite never lands.
-    await invalidate(root).catch((error: unknown): void => {
-      reportRootBindingFailure(deps, workspaceId, "workspace.root.settings.invalidate", error);
-    });
-  }
+  // The membership change is already committed, so a propagation failure must not be reported as
+  // a failed mutation: the caller would see a 500 for a removal that did happen, and retrying it
+  // would then fail as a non-member. It is reported as a redacted operator diagnostic instead,
+  // the same shape managed-LSP restriction propagation uses. This stays defence in depth — the
+  // record binds the root's filesystem identity, so a replaced root cannot inherit it even when
+  // this rewrite never lands. Each root's records live under that root's own locks, so the roots
+  // are invalidated together.
+  await Promise.all(
+    result.invalidatedRoots.map((root) =>
+      invalidate(root).catch((error: unknown): void => {
+        reportRootBindingFailure(deps, correlationId, "workspace.root.settings.invalidate", error);
+      }),
+    ),
+  );
 }
 
 export function handleListWorkspaceManifests(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
@@ -245,7 +259,7 @@ export function handleListWorkspaceManifests(ctx: RouteContext, deps: UiHandlerD
       status: 200,
       body: workspaceManifestAccessResponse(
         "paired",
-        new WorkspaceManifestService(deps.store).list(),
+        new WorkspaceManifestService(deps.store, ctx.correlationId).list(),
       ),
     };
   } catch (error) {
@@ -258,7 +272,7 @@ export function handleGetWorkspaceManifest(ctx: RouteContext, deps: UiHandlerDep
     return unpairedWorkspaceRequest(ctx.correlationId);
   }
   try {
-    const service = new WorkspaceManifestService(deps.store);
+    const service = new WorkspaceManifestService(deps.store, ctx.correlationId);
     const manifest = service.get(ctx.params.workspaceId ?? "");
     // KEIKO-0538: the previous `binding` field repurposed WorkspaceBindingV2.taskId to hold the
     // plain workspaceId (via WorkspaceManifestService.binding), a latent trap for any future
@@ -270,88 +284,103 @@ export function handleGetWorkspaceManifest(ctx: RouteContext, deps: UiHandlerDep
   }
 }
 
-export async function handleAddWorkspaceRoot(
+/** The root changes a person can ask for; each names its diagnostic when it is refused or fails. */
+type RootChangeOperation =
+  | "workspace.root.add"
+  | "workspace.root.remove"
+  | "workspace.root.reorder"
+  | "workspace.root.focus";
+
+/** One root change of a workspace: the body fields it reads and the change it asks the service for. */
+type RootMutation = (
+  service: WorkspaceManifestService,
+  dispatch: unknown,
+  body: Record<string, unknown>,
+  ctx: RouteContext,
+) => WorkspaceManifestMutationResult;
+
+/**
+ * Runs one root change under the request's correlation: the paired-session check, the body read,
+ * the change, then the binding changes it implies. Every root route answers the same way, and a
+ * refused or failed change leaves a redacted diagnostic under the request's correlation id, so the
+ * answer the person sees can be found in the log.
+ */
+async function handleRootMutation(
   ctx: RouteContext,
   deps: UiHandlerDeps,
+  operation: RootChangeOperation,
+  fields: readonly string[],
+  mutate: RootMutation,
 ): Promise<RouteResult> {
   if (!hasWorkspacePathReadAuthority(ctx, deps)) {
     return unpairedWorkspaceRequest(ctx.correlationId);
   }
   try {
-    const body = await readBody(ctx.req, ["dispatch", "projectPath"]);
-    const workspaceId = ctx.params.workspaceId ?? "";
-    const result = new WorkspaceManifestService(deps.store).addRoot(
-      dispatchForWorkspace(body, workspaceId),
-      requiredString(body, "projectPath"),
-    );
-    await applyRootBindingChanges(deps, result);
+    const body = await readBody(ctx.req, ["dispatch", ...fields]);
+    const service = new WorkspaceManifestService(deps.store, ctx.correlationId);
+    const dispatch = dispatchForWorkspace(body, ctx.params.workspaceId ?? "");
+    const result = mutate(service, dispatch, body, ctx);
+    await applyRootBindingChanges(deps, result, correlationIdOrUnknown(ctx.correlationId));
     return { status: 200, body: { manifest: result.manifest } };
   } catch (error) {
+    reportRootBindingFailure(deps, correlationIdOrUnknown(ctx.correlationId), operation, error);
     return failure(error, ctx.correlationId);
   }
 }
 
-export async function handleRemoveWorkspaceRoot(
+export function handleAddWorkspaceRoot(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  if (!hasWorkspacePathReadAuthority(ctx, deps)) {
-    return unpairedWorkspaceRequest(ctx.correlationId);
-  }
-  try {
-    const body = await readBody(ctx.req, ["dispatch"]);
-    const workspaceId = ctx.params.workspaceId ?? "";
-    const result = new WorkspaceManifestService(deps.store).removeRoot(
-      dispatchForWorkspace(body, workspaceId),
-      ctx.params.rootRef ?? "",
-    );
-    await applyRootBindingChanges(deps, result);
-    return { status: 200, body: { manifest: result.manifest } };
-  } catch (error) {
-    return failure(error, ctx.correlationId);
-  }
+  return handleRootMutation(
+    ctx,
+    deps,
+    "workspace.root.add",
+    ["projectPath"],
+    (service, dispatch, body) => service.addRoot(dispatch, requiredString(body, "projectPath")),
+  );
 }
 
-export async function handleReorderWorkspaceRoots(
+export function handleRemoveWorkspaceRoot(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  if (!hasWorkspacePathReadAuthority(ctx, deps)) {
-    return unpairedWorkspaceRequest(ctx.correlationId);
-  }
-  try {
-    const body = await readBody(ctx.req, ["dispatch", "orderedRootRefs"]);
-    const workspaceId = ctx.params.workspaceId ?? "";
-    const result = new WorkspaceManifestService(deps.store).reorderRoots(
-      dispatchForWorkspace(body, workspaceId),
-      requiredStringArray(body, "orderedRootRefs"),
-    );
-    await applyRootBindingChanges(deps, result);
-    return { status: 200, body: { manifest: result.manifest } };
-  } catch (error) {
-    return failure(error, ctx.correlationId);
-  }
+  return handleRootMutation(
+    ctx,
+    deps,
+    "workspace.root.remove",
+    [],
+    (service, dispatch, _body, request) =>
+      service.removeRoot(dispatch, request.params.rootRef ?? ""),
+  );
 }
 
-export async function handleFocusWorkspaceRoot(
+export function handleReorderWorkspaceRoots(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  if (!hasWorkspacePathReadAuthority(ctx, deps)) {
-    return unpairedWorkspaceRequest(ctx.correlationId);
-  }
-  try {
-    const body = await readBody(ctx.req, ["dispatch", "focusedRootRef"]);
-    const workspaceId = ctx.params.workspaceId ?? "";
-    const result = new WorkspaceManifestService(deps.store).focusRoot(
-      dispatchForWorkspace(body, workspaceId),
-      requiredString(body, "focusedRootRef"),
-    );
-    await applyRootBindingChanges(deps, result);
-    return { status: 200, body: { manifest: result.manifest } };
-  } catch (error) {
-    return failure(error, ctx.correlationId);
-  }
+  return handleRootMutation(
+    ctx,
+    deps,
+    "workspace.root.reorder",
+    ["orderedRootRefs"],
+    (service, dispatch, body) =>
+      service.reorderRoots(dispatch, requiredStringArray(body, "orderedRootRefs")),
+  );
+}
+
+export function handleFocusWorkspaceRoot(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
+  return handleRootMutation(
+    ctx,
+    deps,
+    "workspace.root.focus",
+    ["focusedRootRef"],
+    (service, dispatch, body) =>
+      service.focusRoot(dispatch, requiredString(body, "focusedRootRef")),
+  );
 }
 
 export const WORKSPACE_MANIFEST_ROUTE_GROUP: readonly RouteDefinition[] = [

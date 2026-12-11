@@ -720,6 +720,13 @@ export function createWorkspaceLifecycleService(
       getActiveImpl(ctx, correlationId),
     setActive: (request: SetActiveWorkspaceRequest): Promise<ActiveWorkspaceView> =>
       runLoggedSetActive(ctx, request),
+    activeWorkspaceId: (): string | undefined => deps.activePointerStore.get()?.workspaceId,
+    activeRepositoryRoot: (): string | undefined => {
+      const pointer = deps.activePointerStore.get();
+      return pointer === undefined
+        ? undefined
+        : deps.store.getById(pointer.workspaceId)?.repositoryRoot;
+    },
     clearActive: (): void => {
       deps.activePointerStore.clear();
     },
