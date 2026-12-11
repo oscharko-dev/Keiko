@@ -87,6 +87,19 @@ describe("BFF route authority", () => {
     }
   });
 
+  it("observes browser authority without renewing idle expiry", () => {
+    let now = 1_000;
+    const { channel, cookie } = createPairedBrowserFixture({ now: () => now, idleTtlMs: 1_000 });
+    const deps = { codingAppSessionChannel: channel, activityLog: createBufferedServerLogSink() };
+    const req = { headers: { cookie } } as IncomingMessage;
+    const route = { authority: "human", pattern: "/api/test" } as const;
+
+    now = 1_999;
+    expect(checkBffRouteAuthority(deps, req, route)).toBe(true);
+    now = 2_000;
+    expect(checkBffRouteAuthority(deps, req, route)).toBe(false);
+  });
+
   it.each([
     { authority: "human", reason: "authorization-header-on-human-route" },
     { authority: undefined, reason: "unclassified-route" },

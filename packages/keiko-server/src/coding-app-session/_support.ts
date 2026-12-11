@@ -31,7 +31,11 @@ import {
   type SessionPairingPort,
 } from "./sessionPairingPort.js";
 import type { LauncherBrowser } from "./launcherBrowser.js";
-import { createSessionRegistry, type AppSession } from "./sessionRegistry.js";
+import {
+  createSessionRegistry,
+  type AppSession,
+  type SessionRegistryDeps,
+} from "./sessionRegistry.js";
 
 export interface FakeSessionPairingPortOptions {
   readonly principalLabel?: string;
@@ -75,12 +79,12 @@ export function fakePairingRequestBody(
 }
 
 /** An in-memory paired session for tests exercising an already connected browser. */
-export function createPairedBrowserFixture(): {
+export function createPairedBrowserFixture(registryDeps?: SessionRegistryDeps): {
   readonly channel: CodingAppSessionChannel;
   readonly cookie: string;
 } {
   const channel = createCodingAppSessionChannel({
-    registry: createSessionRegistry(),
+    registry: createSessionRegistry(registryDeps),
     pairingPort: createFakeSessionPairingPort(),
   });
   const pairing = channel.pair(fakePairingRequestBody());

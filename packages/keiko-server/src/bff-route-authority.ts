@@ -50,7 +50,7 @@ function refusalReason(
       return undefined;
     case "human":
       if (req.headers.authorization !== undefined) return "authorization-header-on-human-route";
-      return resolveAppSessionReadAuthority(deps, req) === undefined
+      return resolveAppSessionReadAuthority(deps, req, { refreshInactivity: false }) === undefined
         ? "missing-human-authority"
         : undefined;
     default:

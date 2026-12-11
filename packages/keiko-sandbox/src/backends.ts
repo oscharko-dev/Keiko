@@ -277,6 +277,8 @@ export function buildGatewaySeatbeltCommand(
 // Gateway and tool facade are loopback, and so are the dev servers a test starts. Every other
 // destination, unix-socket peer included (ssh-agent, container daemons, the resolver), is denied
 // by the kernel before any traffic. `inherited` (Full access) adds no network rule at all.
+// The runtime endpoints share the BFF listener. The BFF checks browser sessions on human routes
+// and run-bound credentials on runtime routes in both network dispositions (ADR-0141).
 const NATIVE_LOOPBACK_ONLY_NETWORK_RULES =
   "(deny network*)" +
   '(allow network-outbound (remote ip "localhost:*"))' +

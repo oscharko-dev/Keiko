@@ -2783,7 +2783,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   and a dev server a second process of the run calls both run natively and are refused `EPERM` under
   that rule (`runtime-gateway.test.ts`, "loopback decision"). What follows is published as a limit:
   below Full access a run's shell can reach any port a program on this machine serves on loopback,
-  a local forwarding proxy included. The child inherits the launcher's allowlisted
+  a local forwarding proxy included. The model gateway, tool facade, and credential relays share
+  the BFF's loopback listener. They verify run-bound credentials at their own ingress, and the
+  human BFF routes and voice upgrades require a paired browser session in every operating mode
+  ([ADR-0141](ADR-0141-authenticated-local-app-session-channel.md)). This keeps the application
+  authority boundary independent of Seatbelt's network disposition. The child inherits the launcher's allowlisted
   environment (`PATH`, locale, `TZ`, `TERM`, `SHELL`) with the attested Git directory first, so the
   agent's shell finds the project's toolchains the way it does standalone; the mapped profiles
   still inherit nothing. An operator's explicit OpenSSL and FIPS configuration is kept as a

@@ -175,12 +175,13 @@ export interface CodingAppSessionChannel {
   /**
    * Verify a presented cookie token into its live session, or `undefined` for every invalid,
    * revoked, or expired presentation. This is the read-authority primitive the W1.5 route guard
-   * (and the later W1.6–W1.9 content surfaces) enforce content-bearing reads with (#2478); a
-   * successful verification refreshes the session's inactivity window.
+   * (and the later W1.6–W1.9 content surfaces) enforce content-bearing reads with (#2478).
+   * Admission can check a proof without renewing inactivity before the handler knows its work.
    */
   readonly verifySession: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
+    options?: { readonly refreshInactivity: boolean },
   ) => AppSession | undefined;
   /** Explicit request activity protects only idle expiry and returns idempotent cleanup. */
   readonly beginOperation: (
@@ -665,8 +666,10 @@ export function createCodingAppSessionChannel(
     },
     sessionCount: (): number => registry.sessionCount(),
     proofStanding: (cookieToken): SessionProofStanding => registry.proofStanding(cookieToken),
-    verifySession: (cookieToken, observation): AppSession | undefined =>
-      registry.verify(cookieToken, observation),
+    verifySession: (cookieToken, observation, options): AppSession | undefined =>
+      options?.refreshInactivity === false
+        ? registry.inspect(cookieToken, observation)
+        : registry.verify(cookieToken, observation),
     inspectOperationCount: (cookieToken, observation): number | undefined =>
       registry.inspectOperationCount(cookieToken, observation),
     isSessionLive: (sessionId: string): boolean => registry.inspectSession(sessionId) !== undefined,
