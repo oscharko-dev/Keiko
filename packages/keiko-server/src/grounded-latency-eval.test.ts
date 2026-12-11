@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_EXPLORATION_BUDGET,
   isWithinBudget,
@@ -9,6 +9,30 @@ import { FIXTURE_ANSWER_CLAIMS, runGroundedRetrievalLatencyEval } from "./ground
 // Audit KEIKO-0053. The gate script owns the budget decision; this suite owns the measurement's
 // two load-bearing properties: it really runs both stages, and the injected-delay lever really
 // moves the entailment measurement. Without the second, the gate's non-tautology proof is vacuous.
+//
+// The lever assertions below run under controlled time: `performance.now()` and `setTimeout` are
+// faked, and the clock only moves to the next scheduled timer once the event loop is otherwise
+// idle. A sample then measures exactly the injected delays, so a scheduling pause on a loaded
+// runner cannot move the verdict. The real wall-clock budget stays with
+// `check:grounded-retrieval-latency`, which owns the performance decision.
+async function underControlledTime<T>(run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    const progress = { settled: false };
+    const pending = run().finally(() => {
+      progress.settled = true;
+    });
+    while (!progress.settled) {
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      await vi.advanceTimersToNextTimerAsync();
+    }
+    return await pending;
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 describe("runGroundedRetrievalLatencyEval", () => {
   it("measures both stages and reports their sum", async () => {
@@ -30,27 +54,29 @@ describe("runGroundedRetrievalLatencyEval", () => {
   // passing at a lower expectation the moment the fixture shrank, which is the failure this guards.
   it("runs cited-claim judges in parallel within the bounded stage budget", async () => {
     const delayMs = 20;
-    const sample = await runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: delayMs });
+    const sample = await underControlledTime(() =>
+      runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: delayMs }),
+    );
 
     expect(sample.judgedClaims).toBe(FIXTURE_ANSWER_CLAIMS);
     expect(sample.entailmentMs).toBeGreaterThan(0);
     expect(sample.entailmentMs).toBeLessThan(delayMs * FIXTURE_ANSWER_CLAIMS);
   }, 30_000);
 
-  // Relative, not an absolute millisecond ceiling: an absolute threshold is a wall-clock assertion
-  // on a shared runner and would flake under load. The claim that matters is that the delay lever —
-  // and only the delay lever — moves the number, so compare the two runs against each other.
+  // Relative, not an absolute millisecond ceiling: the claim that matters is that the delay lever —
+  // and only the delay lever — moves the number, so compare the two runs against each other. Under
+  // controlled time the clean run's entailment stage spends no clock at all and the delayed run
+  // spends the delay once, because the cited-claim judges fan out in parallel.
   it("is inert when no delay is injected", async () => {
     const delayMs = 20;
-    // Warm the module and JIT first: when the shuffled order runs this test first in its file, the
-    // cold clean run otherwise carries the warm-up cost and shrinks the delta below the bound.
-    await runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: 0 });
-    const clean = await runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: 0 });
-    const delayed = await runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: delayMs });
+    const clean = await underControlledTime(() =>
+      runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: 0 }),
+    );
+    const delayed = await underControlledTime(() =>
+      runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: delayMs }),
+    );
 
-    // A DELTA assertion, not an absolute ceiling: the delayed run does strictly more work than the
-    // clean one, so machine load slows both and cancels out. The parallel fan-out makes the delay
-    // visible once per stage rather than once per claim.
+    expect(clean.judgedClaims).toBe(FIXTURE_ANSWER_CLAIMS);
     expect(delayed.entailmentMs - clean.entailmentMs).toBeGreaterThan(delayMs / 2);
   }, 30_000);
 
@@ -76,11 +102,12 @@ describe("runGroundedRetrievalLatencyEval", () => {
 
   it("injects the follow-up regression into the actual second synthesis", async () => {
     const injectedFollowUpDelayMs = 40;
-    const clean = await runGroundedRetrievalLatencyEval({ scenario: "bounded-follow-up" });
-    const delayed = await runGroundedRetrievalLatencyEval({
-      scenario: "bounded-follow-up",
-      injectedFollowUpDelayMs,
-    });
+    const clean = await underControlledTime(() =>
+      runGroundedRetrievalLatencyEval({ scenario: "bounded-follow-up" }),
+    );
+    const delayed = await underControlledTime(() =>
+      runGroundedRetrievalLatencyEval({ scenario: "bounded-follow-up", injectedFollowUpDelayMs }),
+    );
 
     expect(clean.followUp).toBeDefined();
     expect(delayed.followUp).toBeDefined();
