@@ -90,7 +90,12 @@ export function createOperatorCapability(stateDir: string, port: number): Operat
     },
     publish: (): void => {
       try {
-        savePrivateJson(path, { schemaVersion: OPERATOR_CAPABILITY_SCHEMA_VERSION, token });
+        // Staged under the capability's own name pattern, which every subprocess profile denies.
+        savePrivateJson(
+          path,
+          { schemaVersion: OPERATOR_CAPABILITY_SCHEMA_VERSION, token },
+          (unique) => `operator-capability-${unique}.json`,
+        );
         published = true;
       } catch (error) {
         // Without the file the recovery commands meet the ordinary browser-session refusal.

@@ -1,0 +1,30 @@
+// #4673: the capability is staged under its own name pattern, which every subprocess profile
+// denies, so its token is never readable under an unmatched name before the rename.
+import { describe, expect, it, vi } from "vitest";
+import { LOCAL_AUTHORITY_PATH_DENY_PATTERNS } from "@oscharko-dev/keiko-contracts/sensitive-path-patterns";
+import { createOperatorCapability } from "./operator-capability.js";
+import { savePrivateJson } from "./private-json.js";
+
+vi.mock("./private-json.js", () => ({ savePrivateJson: vi.fn() }));
+
+function globMatches(pattern: string, name: string): boolean {
+  const source = pattern
+    .split("*")
+    .map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/gu, "\\$&"))
+    .join("[^/]*");
+  return new RegExp(`^${source}$`, "u").test(name);
+}
+
+describe("operator capability staging (#4673)", () => {
+  it("stages the file under a name every subprocess profile denies", () => {
+    createOperatorCapability("/state", 41_234).publish();
+
+    const tempName = vi.mocked(savePrivateJson).mock.calls[0]?.[2];
+    expect(tempName).toBeDefined();
+    const staged = tempName?.("4242.lx3.0f3a") ?? "";
+    expect(staged).not.toBe("operator-capability-41234.json");
+    expect(LOCAL_AUTHORITY_PATH_DENY_PATTERNS.some((pattern) => globMatches(pattern, staged))).toBe(
+      true,
+    );
+  });
+});

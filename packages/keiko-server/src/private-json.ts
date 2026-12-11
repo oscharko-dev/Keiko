@@ -58,7 +58,16 @@ export function serializePrivateJson(raw: Record<string, unknown>): string {
   return `${JSON.stringify(raw, null, 2)}\n`;
 }
 
-export function savePrivateJson(path: string, raw: Record<string, unknown>): void {
+/**
+ * `tempName` names the staging file from a unique stem; a caller whose target is denied to
+ * subprocesses by name keeps its staging file under the same name pattern, so the content is never
+ * readable under an unmatched name, not even before the rename.
+ */
+export function savePrivateJson(
+  path: string,
+  raw: Record<string, unknown>,
+  tempName: (unique: string) => string = (unique) => `.keiko-config.${unique}.tmp`,
+): void {
   const resolvedPath = resolve(path);
   const dir = dirname(resolvedPath);
   assertNoSymlinkedPathSegments(resolvedPath);
@@ -69,7 +78,7 @@ export function savePrivateJson(path: string, raw: Record<string, unknown>): voi
   }
   const tempPath = join(
     dir,
-    `.keiko-config.${String(process.pid)}.${Date.now().toString(36)}.${randomUUID()}.tmp`,
+    tempName(`${String(process.pid)}.${Date.now().toString(36)}.${randomUUID()}`),
   );
   try {
     writeDurableTextFile(tempPath, serializePrivateJson(raw), 0o600);
