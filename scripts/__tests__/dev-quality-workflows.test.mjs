@@ -1022,6 +1022,8 @@ describe("dev quality workflows", () => {
           "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\ndeb file:/srv/mirror resolute main\n",
         "uppercase-scheme.list":
           "deb HTTPS://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "cdrom.list":
+          "deb cdrom:[Ubuntu 26.04 LTS]/ resolute main\ndeb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
         // The official entry first and enough vendor entries to outgrow a pipe buffer.
         "large-mixed.list": `deb http://archive.ubuntu.com/ubuntu resolute main\n${"deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n".repeat(4000)}`,
       };
@@ -1042,6 +1044,7 @@ describe("dev quality workflows", () => {
         "lowercase-field.sources",
         "file-mirror.list",
         "uppercase-scheme.list",
+        "cdrom.list",
         "large-mixed.list",
       ]);
     } finally {

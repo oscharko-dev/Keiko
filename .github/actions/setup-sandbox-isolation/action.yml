@@ -25,15 +25,15 @@ runs:
         # owns this job's apt configuration -- Keiko installs no Chrome from apt, Playwright
         # downloads its own browser builds. On 2026-12-10/11 the Microsoft feed for Ubuntu 26.04
         # answered 403 and stopped `playwright install --with-deps` the same way (run 48778312797);
-        # Keiko installs nothing from it either. Only a dedicated vendor file goes: every URI-shaped
-        # token on its non-comment lines (any scheme, `file:/` included, on any line -- Deb822
-        # continuations and field-name spelling do not matter) must be on an unused host. A file
-        # that names anything else, or no URI at all, stays whole, so Ubuntu's archive and apt's
-        # signature checks are never touched.
+        # Keiko installs nothing from it either. Only a dedicated vendor file goes: every
+        # `scheme:value` token on its non-comment lines (any scheme -- `file:/`, `cdrom:[...]` --
+        # on any line, Deb822 continuations included; a `Field: value` name is not a token) must
+        # be on an unused host. Anything else, or no token at all, keeps the file whole, so
+        # Ubuntu's archive and apt's signature checks are never touched.
         unused_host='^[a-z+]+://(dl\.google\.com|packages\.microsoft\.com)(/|$)'
         for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
           [ -f "${source}" ] || continue
-          uris="$(grep -v '^[[:space:]]*#' "${source}" | grep -Eo '[A-Za-z][A-Za-z0-9+.-]*:/[^[:space:]]*' || true)"
+          uris="$(grep -v '^[[:space:]]*#' "${source}" | grep -Eo '[A-Za-z][A-Za-z0-9+.-]*:[^[:space:]]+' || true)"
           [ -n "${uris}" ] || continue
           # A here-string, not a pipe: `grep -q` stops at the first kept URI, and under pipefail
           # the writer's SIGPIPE would otherwise turn "keep" into "remove".
