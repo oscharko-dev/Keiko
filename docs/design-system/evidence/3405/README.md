@@ -1292,3 +1292,11 @@ catalog names the Workspace Trust window "Arbeitsbereichsvertrauen". The nine Ch
 in the Linux gates image with Node 26.13.1. The records were renewed from a clean export of
 `afd18b372`; the B1, B2 and B3 budgets passed and the Editor bundle record did not
 change.
+
+## Repository list read after a removal — 2026-12-12
+
+`packages/keiko-ui/src/lib/api.ts` changed: a repository list read that was on its way during a
+removal no longer refills the list cache. The nine Chromium cases passed in the Linux gates image
+with Node 26.13.1, from a clean clone of this branch. `11-progress-state.png` and
+`13-reconnecting-state-mocked.png` changed bytes and were inspected; the Editor bundle record did
+not change.
