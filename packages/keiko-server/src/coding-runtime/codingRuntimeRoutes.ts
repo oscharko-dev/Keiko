@@ -58,7 +58,7 @@ import {
   STREAMING,
   type HandlerOutcome,
   type RouteContext,
-  type RouteDefinition,
+  type HumanRouteTableEntry,
   type RouteResult,
 } from "../routes.js";
 import { startSseHeartbeat, openSseResponse } from "../sse.js";
@@ -1312,195 +1312,164 @@ export function handleCodingRuntimeScheduleControl(
   }, ctx.correlationId);
 }
 
-export const CODING_RUNTIME_ROUTE_GROUP: readonly RouteDefinition[] = [
+// Every Coding runtime browser route is human: the API table that spreads this group classifies it.
+export const CODING_RUNTIME_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/schedules",
     handler: handleCodingRuntimeSchedules,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/schedules/:scheduleId/:action",
     handler: handleCodingRuntimeScheduleControl,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs",
     handler: handleCreateCodingRuntimeRun,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/readiness",
     handler: handleCodingRuntimeReadiness,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/status",
     handler: handleCodingRuntimeStatus,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/events",
     handler: handleCodingRuntimeEvents,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/research",
     handler: handleCodingRuntimeResearch,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/skills",
     handler: handleCodingRuntimeSkills,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/approval-review",
     handler: handleCodingRuntimeApprovalReview,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/description-draft",
     handler: handleCodingRuntimeDescriptionDraft,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/approvals",
     handler: handleCodingRuntimeApproval,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/stop",
     handler: handleCodingRuntimeStop,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/takeover",
     handler: handleCodingRuntimeTakeover,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/retry",
     handler: handleCodingRuntimeRetry,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/recovery-ack",
     handler: handleCodingRuntimeRecoveryAcknowledgement,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/pause",
     handler: handleCodingRuntimePause,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/resume",
     handler: handleCodingRuntimeResume,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/follow-up",
     handler: handleCodingRuntimeFollowUp,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/revert",
     handler: handleCodingRuntimeRevert,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/revert",
     handler: handleCodingRuntimeRevertState,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/commands",
     handler: handleCodingRuntimeCommands,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/mcp",
     handler: handleCodingRuntimeMcpServers,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/mcp/authorization",
     handler: handleCodingRuntimeMcpAuthorization,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/mcp/authorization/status",
     handler: handleCodingRuntimeMcpAuthorizationStatus,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/mcp/authorization/cancel",
     handler: handleCodingRuntimeMcpAuthorizationCancel,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/inbox",
     handler: handleCodingRuntimeInboxAction,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/inbox",
     handler: handleCodingRuntimeInbox,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/research/revoke",
     handler: handleCodingRuntimeResearchRevoke,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/questions",
     handler: handleCodingRuntimeQuestionList,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/questions/answer",
     handler: handleCodingRuntimeQuestionAnswer,
   },
   {
-    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/runtime/runs/:runId/questions/reject",
     handler: handleCodingRuntimeQuestionReject,
   },
   {
-    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId",
     handler: handleGetCodingRuntimeRun,

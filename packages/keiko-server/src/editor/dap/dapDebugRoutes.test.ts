@@ -766,6 +766,23 @@ describe("governed DAP debug routes", () => {
     expect((await instrumentation(cookie)).status).toBe(200);
   });
 
+  it("requires both proofs independently: the browser session and the debug capability", async () => {
+    enableDebug();
+    const cookie = cookieFrom(await bootstrap());
+    const url = `${baseUrl()}/api/editor/debug/instrumentation?workspaceId=${encodeURIComponent(workspaceId)}`;
+
+    // A valid debug capability without the paired browser session stops at ingress.
+    const capabilityOnly = await fetch(url, { headers: { Cookie: cookie } });
+    expect(capabilityOnly.status).toBe(401);
+    expect(await capabilityOnly.json()).toMatchObject({
+      error: { code: "BROWSER_SESSION_REQUIRED" },
+    });
+    // The paired browser session without the debug capability is refused by the debug route.
+    expect((await instrumentation()).status).toBe(403);
+    // Both together are admitted.
+    expect((await instrumentation(cookie)).status).toBe(200);
+  });
+
   it("rejects missing, malformed, duplicate, expired, restarted, and cross-workspace cookies", async () => {
     enableDebug();
     const issued = await bootstrap();
