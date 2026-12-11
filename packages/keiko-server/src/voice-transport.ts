@@ -120,10 +120,19 @@ export function acceptVoiceUpgrade(
 }
 
 const voiceSocketOwners = new WeakMap<WebSocket, string>();
+const voiceSocketAuthorities = new WeakMap<WebSocket, () => boolean>();
 
 /** The browser session a voice socket was admitted on; a resumed voice session must match it. */
 export function voiceSocketOwner(ws: WebSocket): string | undefined {
   return voiceSocketOwners.get(ws);
+}
+
+/**
+ * Whether the browser session a voice socket was admitted on is still live. It outlives the socket,
+ * so a negotiation retained for a reconnect ends with its browser session, not only with its TTL.
+ */
+export function voiceSocketAuthority(ws: WebSocket): (() => boolean) | undefined {
+  return voiceSocketAuthorities.get(ws);
 }
 
 /** The close code a voice socket ends with once the browser session that opened it has ended. */
@@ -144,6 +153,7 @@ function bindVoiceSocketToSession(
   if (live === undefined) return;
   const owner = requestStreamOwner(req);
   if (owner !== undefined) voiceSocketOwners.set(ws, owner);
+  voiceSocketAuthorities.set(ws, live);
   const end = (): void => {
     clearInterval(timer);
     if (isRejectedVoiceSocket(ws)) return;

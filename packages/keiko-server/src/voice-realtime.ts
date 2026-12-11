@@ -3,6 +3,7 @@ import {
   rawDataByteLength,
   closeRejectedSocket,
   isRejectedVoiceSocket,
+  voiceSocketAuthority,
   voiceSocketOwner,
   createVoiceSocketPlane,
   type VoiceSocketPlane,
@@ -250,8 +251,10 @@ interface SessionState {
   readonly capabilities: VoiceCapabilityResolution["capabilities"];
   readonly providerLocality: VoiceProviderLocality | undefined;
   readonly chatContext: VoiceSessionChatContext | undefined;
-  // The browser session that created it; only that session may resume it (ADR-0141).
+  // The browser session that created it; only that session may resume it (ADR-0141), and a
+  // detached record ends once that session is no longer live.
   readonly owner: string | undefined;
+  readonly ownerLive: (() => boolean) | undefined;
   hostSeq: number;
   lastClientSeq: number;
   readonly replay: VoiceControlMessage[];
@@ -845,7 +848,7 @@ function newSessionState(
   sessionId: string,
   idempotencyKey: string,
   chatContext: VoiceSessionChatContext | undefined,
-  owner: string | undefined,
+  ws: WsSocket,
 ): SessionState {
   return {
     sessionId,
@@ -854,7 +857,8 @@ function newSessionState(
     capabilities: { ...voice.capabilities },
     providerLocality: voice.providerLocality,
     chatContext,
-    owner,
+    owner: voiceSocketOwner(ws),
+    ownerLive: voiceSocketAuthority(ws),
     hostSeq: 0,
     lastClientSeq: 0,
     replay: [],
@@ -898,7 +902,8 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
 
   private sweepExpired(now: number): void {
     for (const [key, state] of this.sessions) {
-      if (state.detachedAt !== undefined && now - state.detachedAt > SESSION_RESUME_TTL_MS) {
+      if (state.detachedAt === undefined) continue;
+      if (now - state.detachedAt > SESSION_RESUME_TTL_MS || state.ownerLive?.() === false) {
         this.sessions.delete(key);
       }
     }
@@ -1012,13 +1017,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
       );
       return undefined;
     }
-    const state = newSessionState(
-      voice,
-      sessionId,
-      idempotencyKey,
-      chatContext,
-      voiceSocketOwner(ws),
-    );
+    const state = newSessionState(voice, sessionId, idempotencyKey, chatContext, ws);
     this.sessions.set(idempotencyKey, state);
     return { state, resume: false };
   }

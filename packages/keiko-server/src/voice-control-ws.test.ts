@@ -1170,6 +1170,32 @@ describe("WebSocket voice control upgrade — protocol behavior", () => {
     }
   });
 
+  it("drops a detached negotiation once its browser session is revoked", async () => {
+    const { deps, chat } = depsWithChat({ config: voiceConfig(true), configPresent: true });
+    const port = await boot(deps);
+    const ownerCookie = pairedCookie ?? "";
+    const { ws: first, next: nextFirst } = expectOpen(await connect(port));
+    first.send(sessionCreate(chat.id));
+    await nextFirst();
+    await nextFirst();
+    // An ordinary disconnect leaves the negotiation resumable; the sign-out comes after it.
+    const detached = nextClose(first);
+    first.close();
+    await detached;
+    pairedFixture?.channel.signOut(ownerCookie.slice(ownerCookie.indexOf("=") + 1));
+
+    const successor = pairedFixture?.mintCookie() ?? "";
+    const { ws: fresh, next: nextFresh } = expectOpen(
+      await connect(port, { omitCookie: true, headers: { Cookie: successor } }),
+    );
+    try {
+      fresh.send(sessionCreate(chat.id));
+      expect(await nextFresh()).toMatchObject({ kind: "session.created", seq: 0 });
+    } finally {
+      fresh.close();
+    }
+  });
+
   it("delivers no provider answer that arrives after the browser session ended", async () => {
     let answer: ((value: { ok: true; value: { answerSdp: string } }) => void) | undefined;
     const { deps, chat } = depsWithChat({
