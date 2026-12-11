@@ -6,7 +6,7 @@ import type { IsolatedRunPlan, RuntimeGatewayFilesystem } from "./types.js";
 // This filesystem capability describes the POSIX native backends even when its policy is
 // inspected on Windows. Windows' mapped profile carries no filesystem block; accepting a policy
 // here never establishes host support or authorizes the native backend to launch it.
-const { basename, dirname, isAbsolute, relative, resolve } = posix;
+const { basename, dirname, isAbsolute, join, relative, resolve } = posix;
 
 const MACOS_RUNTIME_READ_ROOTS = [
   "/System/Library",
@@ -431,6 +431,7 @@ export function nativeWorkspaceSeatbeltRules(filesystem: RuntimeGatewayFilesyste
     // root; the workspace is re-allowed after the denial like the private state (#3897 lab:
     // OpenCode 2.0.10 could not even realpath its workspace in the customer shape).
     `(allow file-read* file-write* ${pathFilters("subpath", own)})` +
+    hostEscapeSeatbeltRules(own) +
     // A denied root may be an ancestor of the workspace and of the private state (Keiko's own
     // state directory holds both). Path resolution stats every ancestor, Git refuses a snapshot
     // `--git-dir` whose parent it cannot stat, and the runtime opens the workspace's parent to
@@ -547,8 +548,8 @@ function intermediateDirectories(root: string, writable: readonly string[]): rea
 
 /**
  * The one process-authority rule for a Seatbelt profile that starts from `allow default` (ADR-0043,
- * #3901). A confined process and every descendant may signal and inspect itself and the processes
- * of its own sandbox, which covers shells cancelling their children, process groups, a runtime
+ * #3901). A confined process and every descendant may signal, inspect and take the task port of
+ * itself and the processes of its own sandbox, which covers shells cancelling their children, process groups, a runtime
  * stopping its tree and a descendant reparented to launchd. Any other process of the same OS user
  * is refused: a process outside the run, and the tree of another run, whose sandbox is a separate
  * instance even when the profile text is identical. The check is made on the sender, so the
@@ -557,8 +558,40 @@ function intermediateDirectories(root: string, writable: readonly string[]): rea
  * `signal` or `process-info*` afterwards.
  */
 export const OWN_PROCESS_TARGETS_SEATBELT_RULE =
-  "(deny signal process-info*)" +
-  "(allow signal process-info* (target self) (target same-sandbox))";
+  "(deny signal process-info* mach-priv-task-port mach-task-name)" +
+  "(allow signal process-info* mach-priv-task-port mach-task-name (target self) (target same-sandbox))";
+
+/**
+ * The host escapes a profile that starts from `allow default` must close for any confined tree:
+ * a launchd job (`launchctl submit`, `bootstrap`, `setenv`) runs outside every sandbox, and a hard
+ * link or an APFS clone gives a file outside the admitted roots a second name inside them, which
+ * the path-based read rules then admit. Links and clones stay open inside `writable`, where the
+ * tree may already read and write every file. Placed before any later rule that narrows links.
+ */
+export function hostEscapeSeatbeltRules(writable: readonly string[]): string {
+  return (
+    "(deny job-creation)" +
+    "(deny file-link file-clone)" +
+    `(allow file-link file-clone ${pathFilters("subpath", writable)})`
+  );
+}
+
+/** What a verification step may never write inside its execution root (#4673 M-3). */
+function stepProtectedWriteRules(cwd: string): string {
+  return (
+    `(deny file-write* ${pathFilters("subpath", [join(cwd, ".git"), join(cwd, ".keiko")])} ` +
+    `(regex ${JSON.stringify(`^${seatbeltRegexLiteral(cwd)}/[.]env[^/]*$`)}))`
+  );
+}
+
+/**
+ * A path as a Seatbelt regex that matches it: letters, digits and `/._-` stay literal (`.` as
+ * `[.]`), any other character matches any one character. The rules this feeds only deny, so a
+ * wider match denies a little more, never less.
+ */
+function seatbeltRegexLiteral(path: string): string {
+  return path.replaceAll(/[^A-Za-z0-9/_-]/gu, (character) => (character === "." ? "[.]" : "."));
+}
 
 export function executionRootSeatbeltProfile(
   plan: IsolatedRunPlan,
@@ -580,6 +613,8 @@ export function executionRootSeatbeltProfile(
     installedLibraryReads(systemReadRoots) +
     `(allow file-read* ${pathFilters("subpath", reads)} ${pathFilters("literal", READ_LITERALS)})` +
     `(allow file-read-metadata ${pathFilters("literal", reads.flatMap(ancestors))})` +
-    `(allow file-write* (subpath ${JSON.stringify(plan.cwd)}) (literal "/dev/null"))`
+    `(allow file-write* (subpath ${JSON.stringify(plan.cwd)}) (literal "/dev/null"))` +
+    hostEscapeSeatbeltRules([plan.cwd]) +
+    stepProtectedWriteRules(plan.cwd)
   );
 }

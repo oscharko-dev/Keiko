@@ -33,6 +33,7 @@ import {
 } from "./seatbelt-credential-paths.js";
 import {
   copyRuntimeGatewayFilesystem,
+  executionRootSeatbeltProfile,
   nativeWorkspaceSeatbeltRules,
   OWN_PROCESS_TARGETS_SEATBELT_RULE,
 } from "./seatbelt-execution-root.js";
@@ -557,11 +558,12 @@ describe("long-lived gateway network confinement", () => {
       const wrapped = buildRuntimeGatewaySeatbeltCommand(policy, "/trusted/opencode", ["serve"]);
       const profile = wrapped.args[1] ?? "";
       expect(OWN_PROCESS_TARGETS_SEATBELT_RULE).toBe(
-        "(deny signal process-info*)(allow signal process-info* (target self) (target same-sandbox))",
+        "(deny signal process-info* mach-priv-task-port mach-task-name)" +
+          "(allow signal process-info* mach-priv-task-port mach-task-name (target self) (target same-sandbox))",
       );
       expect(profile.split(OWN_PROCESS_TARGETS_SEATBELT_RULE)).toHaveLength(2);
       expect(profile.replace(OWN_PROCESS_TARGETS_SEATBELT_RULE, "")).not.toMatch(
-        /signal|process-info/u,
+        /signal|process-info|task-port|task-name/u,
       );
       expect(profile.indexOf("(allow default)")).toBeLessThan(
         profile.indexOf(OWN_PROCESS_TARGETS_SEATBELT_RULE),
@@ -1569,6 +1571,125 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
         expect(confined.status).toBe(0);
         expect(JSON.parse(confined.stdout)).toEqual(NATIVE_READ_FACTS);
       } finally {
+        tree.cleanup();
+      }
+    },
+    20_000,
+  );
+
+  // #4673 M-1/M-2: a hard link or an APFS clone would give a file outside the admitted roots a
+  // second name in the workspace, and a launchd job runs outside every sandbox.
+  it.skipIf(!canProveOnThisHost).each(["loopback-only", "inherited"] as const)(
+    "native profile (%s): refuses links and clones of outside files and launchd jobs",
+    (egress) => {
+      const tree = createNativeProofTree();
+      const label = `dev.keiko.proof.${String(process.pid)}.${egress}`;
+      try {
+        const ws = tree.workspaceRoot;
+        const facts = {
+          linkOutside: `fs.linkSync(${JSON.stringify(tree.canary)}, ${JSON.stringify(join(ws, "linked.txt"))}); fs.readFileSync(${JSON.stringify(join(ws, "linked.txt"))})`,
+          cloneOutside: shellFact(
+            `cp -c ${JSON.stringify(tree.canary)} cloned.txt && cat cloned.txt`,
+            ws,
+          ),
+          linkInside: `fs.linkSync(${JSON.stringify(join(ws, "src", "app.js"))}, ${JSON.stringify(join(ws, "src", "alias.js"))})`,
+          cloneInside: shellFact("cp -c src/app.js src/clone.js", ws),
+          launchSubmit: shellFact(`/bin/launchctl submit -l ${label} -- /usr/bin/true`, ws),
+          launchSetenv: shellFact(`/bin/launchctl setenv KEIKO_PROOF_${String(process.pid)} 1`, ws),
+        };
+        const control = run(
+          process.execPath,
+          [
+            "-e",
+            factScript({
+              linkOutside: facts.linkOutside,
+              cloneOutside: facts.cloneOutside,
+            }),
+          ],
+          { HOME: tree.privateStateRoot, PATH: "/usr/bin:/bin" },
+          ws,
+        );
+        expect(JSON.parse(control.stdout)).toEqual({ linkOutside: true, cloneOutside: true });
+        rmSync(join(ws, "linked.txt"), { force: true });
+        rmSync(join(ws, "cloned.txt"), { force: true });
+        const confined = runNative(tree, nativeConfinement(tree, egress), factScript(facts));
+        expect(JSON.parse(confined.stdout)).toEqual({
+          linkOutside: false,
+          cloneOutside: false,
+          linkInside: true,
+          cloneInside: true,
+          launchSubmit: false,
+          launchSetenv: false,
+        });
+        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
+        expect(
+          spawnSync("/bin/launchctl", ["getenv", `KEIKO_PROOF_${String(process.pid)}`], {
+            encoding: "utf8",
+          }).stdout.trim(),
+        ).toBe("");
+      } finally {
+        spawnSync("/bin/launchctl", ["remove", label]);
+        spawnSync("/bin/launchctl", ["unsetenv", `KEIKO_PROOF_${String(process.pid)}`]);
+        tree.cleanup();
+      }
+    },
+    20_000,
+  );
+
+  // #4673 M-3: a verification step writes its execution root, never the repository's Git
+  // metadata, Keiko's folder or a root `.env` file, and it links or clones no outside file.
+  it.skipIf(!canProveOnThisHost)(
+    "execution-root profile: keeps a step off .git, .keiko and .env and outside files",
+    () => {
+      const tree = createNativeProofTree();
+      try {
+        const ws = tree.workspaceRoot;
+        mkdirSync(join(ws, ".keiko"));
+        const write = (path: string): string =>
+          `fs.writeFileSync(${JSON.stringify(join(ws, path))}, 'x')`;
+        const script = factScript({
+          sourceWrite: write("src/step.js"),
+          gitHook: write(".git/hooks/pre-commit"),
+          gitConfig: `fs.appendFileSync(${JSON.stringify(join(ws, ".git", "config"))}, 'x')`,
+          keikoWrite: write(".keiko/x"),
+          envWrite: write(".env"),
+          envLocalWrite: write(".env.local"),
+          nestedEnvWrite: write("config/.env.test"),
+          linkOutside: `fs.linkSync(${JSON.stringify(tree.canary)}, ${JSON.stringify(join(ws, "linked.txt"))})`,
+          launchSubmit: shellFact(
+            `/bin/launchctl submit -l dev.keiko.step.${String(process.pid)} -- /usr/bin/true`,
+            ws,
+          ),
+        });
+        const profile = executionRootSeatbeltProfile(
+          {
+            command: process.execPath,
+            args: [],
+            cwd: ws,
+            network: "none",
+            filesystem: "execution-root",
+          },
+          [dirname(process.execPath)],
+        );
+        const confined = run(
+          "/usr/bin/sandbox-exec",
+          ["-p", profile, process.execPath, "-e", script],
+          { HOME: tree.privateStateRoot, PATH: "/usr/bin:/bin" },
+          ws,
+        );
+        expect(JSON.parse(confined.stdout)).toEqual({
+          sourceWrite: true,
+          gitHook: false,
+          gitConfig: false,
+          keikoWrite: false,
+          envWrite: false,
+          envLocalWrite: false,
+          nestedEnvWrite: true,
+          linkOutside: false,
+          launchSubmit: false,
+        });
+      } finally {
+        spawnSync("/bin/launchctl", ["remove", `dev.keiko.step.${String(process.pid)}`]);
         tree.cleanup();
       }
     },

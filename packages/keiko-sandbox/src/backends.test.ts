@@ -267,6 +267,27 @@ describe("buildWrappedCommand", () => {
     expect(bounded).not.toContain(`(subpath ${JSON.stringify(home)})`);
   });
 
+  // #4673 M-1/M-2/M-3: a step creates no launchd job, links or clones nothing from outside its
+  // root, and never writes the repository's Git metadata, Keiko's folder or a root `.env` file.
+  it("closes host escapes and protects .git, .keiko and .env in an execution-root step", () => {
+    const profile = executionRootSeatbeltProfile(
+      { ...plan, filesystem: "execution-root", cwd: "/work/my root.v2" },
+      [],
+    );
+    const writeAllow = profile.indexOf('(allow file-write* (subpath "/work/my root.v2")');
+    expect(writeAllow).toBeGreaterThan(-1);
+    const tail = profile.slice(writeAllow);
+    expect(tail).toContain("(deny job-creation)");
+    expect(tail).toContain(
+      '(deny file-link file-clone)(allow file-link file-clone (subpath "/work/my root.v2"))',
+    );
+    expect(tail).toContain(
+      '(deny file-write* (subpath "/work/my root.v2/.git") (subpath "/work/my root.v2/.keiko") ' +
+        '(regex "^/work/my.root[.]v2/[.]env[^/]*$"))',
+    );
+    expect(profile.endsWith("))")).toBe(true);
+  });
+
   it("does not import broad Linux install roots or mutable System volumes into macOS", () => {
     const wrapped = expectWrapped(
       buildWrappedCommand("seatbelt", {
@@ -563,6 +584,19 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
       );
     }
     expect(nativeProfile("inherited")).not.toContain("(deny network-outbound (remote ip");
+  });
+
+  // #4673 M-1/M-2/M-4: no launchd job, no link or clone of a file outside the run's own roots, no
+  // task port of another process, in every network disposition.
+  it("closes launchd, link, clone and task-port escapes in the native profile", () => {
+    for (const egress of ["inherited", "loopback-only"] as const) {
+      const profile = nativeProfile(egress);
+      expect(profile).toContain("(deny job-creation)");
+      expect(profile).toContain(
+        '(deny file-link file-clone)(allow file-link file-clone (subpath "/accepted/workspace") (subpath "/private/state"))',
+      );
+      expect(profile).toContain("(deny signal process-info* mach-priv-task-port mach-task-name)");
+    }
   });
 
   it("refuses denied loopback ports that are not distinct TCP ports", () => {
