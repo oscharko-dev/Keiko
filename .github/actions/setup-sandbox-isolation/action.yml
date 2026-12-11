@@ -25,11 +25,22 @@ runs:
         # owns this job's apt configuration -- Keiko installs no Chrome from apt, Playwright
         # downloads its own browser builds. On 2026-12-10/11 the Microsoft feed for Ubuntu 26.04
         # answered 403 and stopped `playwright install --with-deps` the same way (run 48778312797);
-        # Keiko installs nothing from it either. Ubuntu's own archive sources stay, and with them
-        # apt's signature checks.
+        # Keiko installs nothing from it either. Only a dedicated vendor file goes: one whose every
+        # active repository URI (one-line `deb` entries or Deb822 `URIs:`, comments ignored) is on an
+        # unused host. A file that also serves anything else stays whole, so Ubuntu's archive and
+        # apt's signature checks are never touched.
+        unused_host='^[a-z+]+://(dl\.google\.com|packages\.microsoft\.com)(/|$)'
         for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
           [ -f "${source}" ] || continue
-          if grep -Eq "dl\.google\.com|packages\.microsoft\.com" "${source}"; then
+          uris="$(awk '
+            /^[[:space:]]*#/ { next }
+            /^[[:space:]]*deb(-src)?[[:space:]]/ {
+              for (i = 2; i <= NF; i++) if ($i ~ /^[a-z+]+:\/\//) { print $i; break }
+            }
+            /^[[:space:]]*URIs:/ { for (i = 2; i <= NF; i++) print $i }
+          ' "${source}")"
+          [ -n "${uris}" ] || continue
+          if ! printf '%s\n' "${uris}" | grep -Evq "${unused_host}"; then
             echo "removing unused third-party apt source: ${source}"
             sudo rm -f "${source}"
           fi

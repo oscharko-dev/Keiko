@@ -1008,6 +1008,12 @@ describe("dev quality workflows", () => {
           "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n",
         "ubuntu.sources": "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSigned-By: x.gpg\n",
         "ppa.list": "deb https://ppa.launchpadcontent.net/git-core/ppa/ubuntu resolute main\n",
+        "mixed.sources":
+          "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\n\nTypes: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "commented.list":
+          "# mirrors once pointed at https://packages.microsoft.com\ndeb http://archive.ubuntu.com/ubuntu resolute main\n",
+        "comment-only.list":
+          "# deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
       };
       for (const [name, body] of Object.entries(files)) writeFileSync(join(sources, name), body);
       const script = removal.run
@@ -1016,7 +1022,13 @@ describe("dev quality workflows", () => {
       const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], { encoding: "utf8" });
       expect(result.status, result.stderr).toBe(0);
       const remaining = Object.keys(files).filter((name) => existsSync(join(sources, name)));
-      expect(remaining).toEqual(["ubuntu.sources", "ppa.list"]);
+      expect(remaining).toEqual([
+        "ubuntu.sources",
+        "ppa.list",
+        "mixed.sources",
+        "commented.list",
+        "comment-only.list",
+      ]);
     } finally {
       rmSync(sources, { recursive: true, force: true });
     }
