@@ -207,7 +207,8 @@ change.
   reports in untouched files are repaired in that pull request and never surface first on `dev`
   (#4667). That whole-tree analysis runs in its own required job, `sonar-rules-engine`
   (`--scope=engine`), beside Core quality: behind lint it outlasted Core quality's 60-minute bound.
-  Without an engine change the job answers within its setup.
+  It builds the packages first, as Core quality's typecheck does, because keiko-ui reads the shared
+  packages' types through their built declarations. Without an engine change it lints nothing.
 - Before a push, `.githooks/pre-push` (installed with `node scripts/install-git-hooks.mjs`) runs
   `npm run gates:sonar`: the real SonarJS analyzer over the changed files in the self-hosted local
   SonarQube. It covers the rules the plugin does not ship. A hook can be skipped; the full

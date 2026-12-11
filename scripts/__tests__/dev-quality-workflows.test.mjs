@@ -246,6 +246,12 @@ describe("dev quality workflows", () => {
     const engine = ciWorkflow.jobs["sonar-rules-engine"];
     expect(engine.needs).toBe("verified-tree");
     expect(engine["timeout-minutes"]).toBe(75);
+    // The type-aware rules read keiko-ui's imports of the shared packages through their built
+    // declarations, so the packages are built first, as Core quality's typecheck builds them.
+    expect(engine.steps.at(-2)).toEqual({
+      run: "npm run build:packages",
+      if: "${{ github.event_name == 'pull_request' }}",
+    });
     expect(engine.steps.at(-1)).toEqual({
       name: "SonarJS rules over every source file after a rule engine change",
       if: "${{ github.event_name == 'pull_request' }}",

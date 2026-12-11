@@ -611,7 +611,7 @@ jobs:
   # A change to the SonarJS rule engine (its packages, the quality profile or the gate itself) can
   # turn untouched code into findings, so such a pull request is checked over every source file
   # (#4667). That analysis outlasted Core quality's bound behind lint (27 minutes when cancelled at
-  # 60), so it runs here, beside it. Without an engine change it answers within the setup minute.
+  # 60), so it runs here, beside it. Without an engine change it answers once the packages are built.
   # The groups run one after another: one group's analysis peaked at 7.8 GB, so two at once would
   # exhaust a 16 GB runner. The whole tree took 13 minutes on a workstation, about 40 expected
   # here, and the bound leaves close to twice that.
@@ -636,6 +636,11 @@ jobs:
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
       - run: npm ci --ignore-scripts
+        if: ${{ github.event_name == 'pull_request' }}
+      # keiko-ui has no project references, so its imports of the shared packages resolve through
+      # their built declarations; without them the type-aware rules read those imports as `any`
+      # and see less than Core quality, which builds before its own check (`npm run typecheck`).
+      - run: npm run build:packages
         if: ${{ github.event_name == 'pull_request' }}
       - name: SonarJS rules over every source file after a rule engine change
         if: ${{ github.event_name == 'pull_request' }}
