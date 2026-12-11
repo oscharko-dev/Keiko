@@ -137,8 +137,11 @@ loopback port before it composes the handler dependencies and names it in `KEIKO
 the runtime activation builds the gateway, tool facade, repository relay and MCP relay origins
 from that port only. The listener serves the routes whose authority is `runtime` and answers 404
 for everything else, the shell, the health probe and the app-session bootstrap included. The
-macOS native profile denies the ports that serve the human routes (the BFF's own and, in the dev
-lane, the runner's public proxy) after every network allow, in every mode, Full access included.
+macOS native profile closes the ports that serve the human routes (the BFF's own and, in the dev
+lane, the runner's public proxy) in every mode: below Full access the loopback allow itself
+excludes them (`require-not`), because Seatbelt does not let a later deny override an explicit
+allow; at Full access a deny after the inherited network closes them. The macOS qualification
+measures the refusal in all three modes.
 On Windows the supervisor relays a run only to the port the run's open names, which is this one.
 A run therefore reaches no human or public route, whatever a route's classification says.
 

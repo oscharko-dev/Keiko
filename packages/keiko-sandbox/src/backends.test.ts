@@ -576,7 +576,7 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
   });
 
   // ADR-0141: a run reaches Keiko only through its runtime port; the ports serving the BFF's human
-  // routes are denied after every network allow, in both dispositions, so the last match wins.
+  // routes are denied after every network allow, in both dispositions.
   it("denies the BFF's human ports last in every network disposition", () => {
     const deny = (port: number): string =>
       `(deny network-outbound (remote ip "localhost:${String(port)}"))`;
@@ -596,6 +596,23 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
         profile.lastIndexOf("(allow network"),
       );
     }
+    // #4673: below Full access the loopback allow carries the exclusion itself; a later deny does
+    // not override an explicit allow on macOS.
+    const restricted =
+      buildGatewaySeatbeltCommand(
+        gateway,
+        "/trusted/opencode",
+        ["serve"],
+        "/qualified/apple/git",
+        { ...nativeFilesystem, deniedLoopbackPorts: [1983, 61_234] },
+        "keiko-native",
+        "loopback-only",
+      ).args[1] ?? "";
+    expect(restricted).toContain(
+      '(allow network-outbound (require-all (remote ip "localhost:*")' +
+        '(require-not (remote ip "localhost:1983"))(require-not (remote ip "localhost:61234"))))',
+    );
+    expect(restricted).not.toContain('(allow network-outbound (remote ip "localhost:*"))');
     expect(nativeProfile("inherited")).not.toContain("(deny network-outbound (remote ip");
   });
 

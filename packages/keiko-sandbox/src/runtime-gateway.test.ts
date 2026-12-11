@@ -2064,6 +2064,47 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
     30_000,
   );
 
+  // ADR-0141, #4673: the BFF's human port refuses the run in every network disposition, while
+  // another loopback listener stays reachable. Measured in the kernel, not only in the profile text:
+  // below Full access a later deny did not override the loopback allow.
+  it.skipIf(!canProveOnThisHost)(
+    "native profile: the BFF's human port is refused in every disposition and other loopback stays open",
+    async () => {
+      const tree = createNativeProofTree();
+      const human = createServer((socket) => socket.end());
+      const other = createServer((socket) => socket.end());
+      const port = async (server: Server): Promise<number> => {
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        if (address === null || typeof address === "string") throw new Error("no tcp port");
+        return address.port;
+      };
+      try {
+        const humanPort = await port(human);
+        const otherPort = await port(other);
+        const measured: Record<string, string> = {};
+        for (const egress of ["loopback-only", "inherited"] as const) {
+          const policy = nativeConfinement(tree, egress, 1983, {
+            deniedLoopbackPorts: [humanPort],
+          });
+          measured[egress] =
+            `human=${runNative(tree, policy, connectProbe("127.0.0.1", humanPort)).stdout} ` +
+            `other=${runNative(tree, policy, connectProbe("127.0.0.1", otherPort)).stdout}`;
+        }
+        expect(measured).toEqual({
+          "loopback-only": "human=BLOCKED:EPERM other=CONNECTED",
+          inherited: "human=BLOCKED:EPERM other=CONNECTED",
+        });
+      } finally {
+        human.close();
+        other.close();
+        tree.cleanup();
+      }
+    },
+    30_000,
+  );
+
   // The destination is 192.0.2.1 (RFC 5737 TEST-NET-1): routable in form, answered by nobody. The
   // kernel denial returns EPERM before any packet is sent; an open network ends in a timeout or
   // an unreachable error. The machine's own addresses are not a valid second destination: the
