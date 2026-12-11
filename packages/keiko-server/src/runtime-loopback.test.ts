@@ -179,4 +179,28 @@ describe("runtime loopback listener", () => {
     });
     await expect(fetch(at(runtime.port, "/api/coding-sidecar/tool"))).rejects.toThrow();
   });
+
+  it("raises a fault held from before the server existed only once its owner could handle it", async () => {
+    const early = new Error("synthetic-pre-attach-fault");
+    runtime.server.emit("error", early);
+    let open: Server | undefined;
+    expect(() => {
+      open = createUiServer({
+        staticRoot,
+        csp: buildCspHeader([]),
+        port: 0,
+        runtimeLoopback: runtime,
+      });
+    }).not.toThrow();
+    if (open === undefined) throw new Error("expected a server");
+    const owned = open;
+    const faults: Error[] = [];
+    owned.on("error", (error: Error) => {
+      faults.push(error);
+      owned.close();
+    });
+    await new Promise<void>((settled) => setImmediate(settled));
+    expect(faults).toEqual([early]);
+    await expect(fetch(at(runtime.port, "/api/coding-sidecar/tool"))).rejects.toThrow();
+  });
 });
