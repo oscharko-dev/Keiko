@@ -1611,12 +1611,20 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
             factScript({
               linkOutside: facts.linkOutside,
               cloneOutside: facts.cloneOutside,
+              launchSubmit: facts.launchSubmit,
             }),
           ],
           { HOME: tree.privateStateRoot, PATH: "/usr/bin:/bin" },
           ws,
         );
-        expect(JSON.parse(control.stdout)).toEqual({ linkOutside: true, cloneOutside: true });
+        // Positive control: unconfined, the account can submit the inert job, which is then gone.
+        expect(JSON.parse(control.stdout)).toEqual({
+          linkOutside: true,
+          cloneOutside: true,
+          launchSubmit: true,
+        });
+        expect(spawnSync("/bin/launchctl", ["remove", label]).status).toBe(0);
+        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
         rmSync(join(ws, "linked.txt"), { force: true });
         rmSync(join(ws, "cloned.txt"), { force: true });
         const confined = runNative(tree, nativeConfinement(tree, egress), factScript(facts));
@@ -1777,9 +1785,16 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
         ".then(([unixSocket, loopback]) => process.stdout.write(JSON.stringify({ unixSocket, loopback, launch })));",
       ].join("");
       try {
+        // Positive control: unconfined, the account can submit this inert job and reach both. A
+        // host where submission is unavailable fails here, never as a vacuous confinement pass.
         const control = run(process.execPath, ["-e", script]);
-        spawnSync("/bin/launchctl", ["remove", label]);
-        expect(JSON.parse(control.stdout)).toMatchObject({ unixSocket: true, loopback: true });
+        expect(JSON.parse(control.stdout)).toEqual({
+          unixSocket: true,
+          loopback: true,
+          launch: true,
+        });
+        expect(spawnSync("/bin/launchctl", ["remove", label]).status).toBe(0);
+        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
         const confined = run("/usr/bin/sandbox-exec", [
           "-p",
           SEATBELT_DENY_EGRESS_PROFILE,
@@ -1792,6 +1807,8 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
           loopback: true,
           launch: false,
         });
+        // The policy denial left no job behind.
+        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
       } finally {
         spawnSync("/bin/launchctl", ["remove", label]);
         unix.close();
