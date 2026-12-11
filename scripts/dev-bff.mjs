@@ -116,7 +116,15 @@ heartbeat.unref();
 
 let shutdownStarted = false;
 
-async function shutdown() {
+// The owner of both listeners: a fault on either (a listen failure, or a runtime-listener fault the
+// server raises on itself) ends the process through the same supervised shutdown, never as an
+// unhandled 'error' event.
+server.on("error", (error) => {
+  console.error(`[dev:bff] server failed (${String(error?.code ?? error?.name ?? "error")}).`);
+  void shutdown(1);
+});
+
+async function shutdown(failureCode = 0) {
   if (shutdownStarted) return;
   shutdownStarted = true;
   clearInterval(heartbeat);
@@ -134,7 +142,7 @@ async function shutdown() {
     ];
     console.error(`[dev:bff] graceful shutdown did not complete (${pending.join("+")}).`);
   }
-  process.exit(outcome.ok ? 0 : 1);
+  process.exit(outcome.ok ? failureCode : 1);
 }
 
 process.once("SIGINT", () => void shutdown());

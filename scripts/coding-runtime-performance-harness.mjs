@@ -166,6 +166,13 @@ async function boot(root, modules, observed) {
       routed.emit("upgrade", request, socket, head),
     );
     listener.on("close", () => routed.emit("close"));
+    // The routed server never listens itself, so it owns no default 'error' handling: a fault the
+    // runtime listener raises on it fails the measurement and closes both listeners.
+    routed.on("error", (error) => {
+      console.error(`[perf] runtime listener failed (${String(error?.code ?? error?.name)}).`);
+      process.exitCode = 1;
+      void closeListener(listener);
+    });
     return { listener, runtimeLoopback, deps, base: `http://127.0.0.1:${String(port)}` };
   } catch (error) {
     try {
