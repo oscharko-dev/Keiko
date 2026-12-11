@@ -1,8 +1,8 @@
 // Test-only provider boundary. Ordinary Git remains real; accepted remote effects target a real
 // disposable bare repository. This is composed functional evidence, never live authentication.
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join, relative, isAbsolute } from "node:path";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import {
@@ -12,6 +12,7 @@ import {
   deliveryRemote,
   deliveryRepository,
 } from "../support/coding-issue-delivery.js";
+import { writeJsonFileAtomically } from "../support/atomic-json-file.js";
 
 export interface DeliveryProviderState {
   readonly headRef: string;
@@ -47,14 +48,7 @@ export function readState(stateDir: string): DeliveryProviderState {
   return JSON.parse(readFileSync(deliveryProviderState(stateDir), "utf8")) as DeliveryProviderState;
 }
 export function writeState(stateDir: string, state: DeliveryProviderState): void {
-  const path = deliveryProviderState(stateDir);
-  const temporary = `${path}.${randomUUID()}.next`;
-  try {
-    writeFileSync(temporary, JSON.stringify(state), { flag: "wx" });
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
+  writeJsonFileAtomically(deliveryProviderState(stateDir), state);
 }
 export function denyDeliveryTransport(stateDir: string, reason: string): never {
   const state = readState(stateDir);

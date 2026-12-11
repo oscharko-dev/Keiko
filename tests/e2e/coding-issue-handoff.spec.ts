@@ -15,7 +15,8 @@
 // endpoint — there is none to call, and this proves the observation path never attempts one.
 
 import { expect, test, type Page, type APIResponse } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeJsonFileAtomically } from "./support/atomic-json-file.js";
 import {
   handoffProviderPath,
   handoffStateDir,
@@ -64,7 +65,7 @@ function provider(): HandoffProviderState {
   return JSON.parse(readFileSync(handoffProviderPath(stateDir), "utf8")) as HandoffProviderState;
 }
 function mode(value: HandoffFixtureMode): void {
-  writeFileSync(handoffProviderPath(stateDir), JSON.stringify({ ...provider(), mode: value }));
+  writeJsonFileAtomically(handoffProviderPath(stateDir), { ...provider(), mode: value });
 }
 
 interface JourneyRefreshResponse {

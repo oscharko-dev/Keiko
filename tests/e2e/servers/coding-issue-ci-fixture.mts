@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { CommandResult } from "@oscharko-dev/keiko-tools";
 import {
   readGitCiFacts,
@@ -10,6 +10,7 @@ import type {
   GitCiReadTarget,
 } from "../../../packages/keiko-tools/src/git-ci-read-operation.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
+import { writeJsonFileAtomically } from "../support/atomic-json-file.js";
 import { ciProviderPath, type CiProviderState } from "../support/coding-issue-ci.js";
 import { deliveryProviderState, DELIVERY_REPOSITORY } from "../support/coding-issue-delivery.js";
 import type { DeliveryProviderState } from "./coding-issue-delivery-transport.mjs";
@@ -110,13 +111,13 @@ export function createCiFixtureReader(stateDir: string): GitCiProviderReader {
         (candidate) => String(candidate.number) === target.prExternalId,
       );
       if (pr === undefined || !exactTarget(pr, target)) {
-        writeFileSync(
-          ciProviderPath(stateDir),
-          JSON.stringify({ ...state, rejectedTargets: state.rejectedTargets + 1 }),
-        );
+        writeJsonFileAtomically(ciProviderPath(stateDir), {
+          ...state,
+          rejectedTargets: state.rejectedTargets + 1,
+        });
         throw new Error("ci-fixture-target-denied");
       }
-      writeFileSync(ciProviderPath(stateDir), JSON.stringify({ ...state, reads: state.reads + 1 }));
+      writeJsonFileAtomically(ciProviderPath(stateDir), { ...state, reads: state.reads + 1 });
       const payloads = values(pr, state);
       return readGitCiFacts({
         target,

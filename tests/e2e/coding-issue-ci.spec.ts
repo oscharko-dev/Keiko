@@ -5,7 +5,8 @@ import {
 } from "./support/coding-issue-ci-evidence.js";
 import { createCiFixtureReader } from "./servers/coding-issue-ci-fixture.mjs";
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeJsonFileAtomically } from "./support/atomic-json-file.js";
 import type { ReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import {
   ciStateDir,
@@ -41,7 +42,7 @@ function provider(): CiProviderState {
   return JSON.parse(readFileSync(ciProviderPath(stateDir), "utf8")) as CiProviderState;
 }
 function mode(value: CiFixtureMode): void {
-  writeFileSync(ciProviderPath(stateDir), JSON.stringify({ ...provider(), mode: value }));
+  writeJsonFileAtomically(ciProviderPath(stateDir), { ...provider(), mode: value });
 }
 async function observe(
   page: Page,
