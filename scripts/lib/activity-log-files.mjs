@@ -142,7 +142,7 @@ export function readActivityLogSegmentSample(logsDir, hooks = {}) {
 }
 
 /** One read of every file's bytes with its stable key, oldest first; vanished files are skipped. */
-export function readActivityLogSegments(logsDir) {
+function readActivityLogSegments(logsDir) {
   return readActivityLogSegmentSample(logsDir).segments;
 }
 

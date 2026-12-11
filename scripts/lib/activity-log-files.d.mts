@@ -39,8 +39,6 @@ export function readActivityLogSegmentSample(
   hooks?: { readonly afterList?: () => void },
 ): ActivityLogSegmentSample;
 
-export function readActivityLogSegments(logsDir: string): readonly ActivityLogSegmentBytes[];
-
 export function activityLogSegmentTextsSince(
   segments: readonly ActivityLogSegmentBytes[],
   snapshot: ReadonlyMap<string, number>,
