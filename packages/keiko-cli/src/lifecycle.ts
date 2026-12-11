@@ -669,10 +669,11 @@ function runningPid(
 }
 
 // #2478 (ADR-0141 W1.5): `keiko start` is the trusted launcher of the UI process. It provisions a
-// process-scoped pairing secret to the spawned BFF as an inherited environment value only — never
-// a disk file, never a URL — and, unless `--no-open`, hands the browser one single-use, freshness-bounded
-// pairing attestation in the boot URL fragment. An operator-provisioned secret in the caller's
-// environment is respected so external supervision setups keep working.
+// process-scoped pairing secret to the spawned BFF over its standard input, or an owner-only file
+// the BFF reads once and removes — never its environment, never a URL (#4673) — and, unless
+// `--no-open`, hands the browser one single-use, freshness-bounded pairing attestation through a
+// one-shot owner-only handoff page. An operator-provisioned secret in the caller's environment is
+// respected so external supervision setups keep working; it is still passed on the same way.
 function resolveLauncherPairingSecret(env: EnvSource): string {
   const provisioned = env[CODING_APP_SESSION_LAUNCHER_SECRET_ENV];
   if (
