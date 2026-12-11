@@ -1,7 +1,7 @@
 // #3389 test-only connector operations for journey observation and the draft-to-ready transition.
 // The #3387 fixture supplies other reads and writes, including the native per-PR readback.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type {
   GitHubHttpReadResult,
   GitHubOperationRequest,
@@ -15,9 +15,11 @@ import {
   writeState as writeDeliveryState,
   type DeliveryProviderState,
 } from "./coding-issue-delivery-transport.mjs";
+import { writeJsonFileAtomically } from "../support/atomic-json-file.js";
 import { DELIVERY_REPOSITORY } from "../support/coding-issue-delivery.js";
 import {
   handoffProviderPath,
+  readHandoffMode,
   type HandoffFixtureMode,
   type HandoffProviderState,
 } from "../support/coding-issue-handoff.js";
@@ -28,7 +30,7 @@ function readHandoffState(stateDir: string): HandoffProviderState {
   return JSON.parse(readFileSync(handoffProviderPath(stateDir), "utf8")) as HandoffProviderState;
 }
 function writeHandoffState(stateDir: string, state: HandoffProviderState): void {
-  writeFileSync(handoffProviderPath(stateDir), JSON.stringify(state));
+  writeJsonFileAtomically(handoffProviderPath(stateDir), state);
 }
 function deny(stateDir: string): GitHubHttpReadResult {
   const state = readHandoffState(stateDir);
@@ -117,7 +119,7 @@ function answerJourneyQuery(
     return deny(stateDir);
   }
   writeHandoffState(stateDir, { ...handoff, reads: handoff.reads + 1 });
-  return response(journeyResponse(handoff.mode, pr, issueNumber));
+  return response(journeyResponse(readHandoffMode(stateDir), pr, issueNumber));
 }
 
 // The connector's preceding read and following verification see the same synthetic pull request.

@@ -30,6 +30,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 
+import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
+import { activateChatModel } from "./support/chat-model-activation.js";
+
 import {
   RESEARCH_APP_SESSION_LAUNCHER_SECRET,
   RESEARCH_INJECTION_PAYLOAD,
@@ -119,7 +122,11 @@ async function currentSnapshot(page: Page): Promise<{
   readonly runId?: string;
   readonly revision?: number;
 }> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok()).toBe(true);
   return (await response.json()) as {
     readonly runId?: string;
@@ -280,6 +287,9 @@ test("#2387 research: approval mints the grant, the governed fetch runs, revoke 
   // Registered before the Workbench reads Git's catalog: the client serves that catalog from a
   // short-lived cache that only its own registration flow invalidates (#3625 registration).
   await registerFixtureRepositoryProject(page);
+  // The journey's model starts inactive, as every chat model of a fresh server does; a person
+  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
+  await activateChatModel(page.request, functionalChatModelId());
   await openWorkbench(page, launcherPairingFragment());
   await bindFixtureWorkspace(page);
 

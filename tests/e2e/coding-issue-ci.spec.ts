@@ -1,15 +1,22 @@
 import {
+  awaitPersistedCiReadinessShown,
   captureCiModes,
+  ciActivityLogCursor,
+  expectCiCardShows,
   writeCiJourneyReceipt,
   type CiReadinessDisplay,
 } from "./support/coding-issue-ci-evidence.js";
 import { createCiFixtureReader } from "./servers/coding-issue-ci-fixture.mjs";
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
 import {
   ciStateDir,
+  ciModePath,
   ciProviderPath,
+  writeCiMode,
   type CiFixtureMode,
   type CiProviderState,
 } from "./support/coding-issue-ci.js";
@@ -21,6 +28,7 @@ import {
   pushCiCandidate,
   stopCiRun,
 } from "./support/coding-issue-ci-journey.js";
+import { deliveryProviderState } from "./support/coding-issue-delivery.js";
 
 test.describe.configure({ mode: "serial" });
 const stateDir = ciStateDir();
@@ -32,16 +40,24 @@ let technicalReadyDisplay: CiReadinessDisplay | undefined;
 test.afterEach(() => {
   if (test.info().status === "passed") completedCases.push(test.info().title);
 });
-test.afterAll(() => {
+test.afterAll(async () => {
   if (completedCases.length === 2 && technicalReadyDisplay !== undefined) {
-    writeCiJourneyReceipt(stateDir, completedCases, technicalReadyDisplay);
+    await writeCiJourneyReceipt(stateDir, completedCases, technicalReadyDisplay);
   }
 });
-function provider(): CiProviderState {
-  return JSON.parse(readFileSync(ciProviderPath(stateDir), "utf8")) as CiProviderState;
+function provider(dir = stateDir): CiProviderState {
+  return JSON.parse(readFileSync(ciProviderPath(dir), "utf8")) as CiProviderState;
+}
+// The direct negative reads run against a private copy of the fixture state, so the live counter
+// file keeps the e2e server as its only writer.
+function privateFixtureCopy(): string {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "keiko-ci-fixture-"));
+  for (const path of [ciProviderPath, ciModePath, deliveryProviderState])
+    copyFileSync(path(stateDir), path(dir));
+  return dir;
 }
 function mode(value: CiFixtureMode): void {
-  writeFileSync(ciProviderPath(stateDir), JSON.stringify({ ...provider(), mode: value }));
+  writeCiMode(stateDir, value);
 }
 async function observe(
   page: Page,
@@ -93,13 +109,26 @@ test("#3388 @coding-issue-ci pending failure approved repair new head and techni
   );
   expect((await ciSnapshot(page)).draftDelivery?.binding.headSha).not.toBe(initial.headSha);
   mode("ready");
+  const logCursor = ciActivityLogCursor(stateDir);
   const ready = await observe(page, "technical-ready");
   expect(ready.requiredChecks).toMatchObject({ total: 1, passed: 1, failed: 0 });
   expect(ready.advisoryChecks.failed).toBe(1);
   expect(ready.humanReview).toMatchObject({ requiredCount: 1, approvedCount: 0 });
   await expect(page.getByText("Technical checks ready", { exact: true })).toBeVisible();
-  technicalReadyDisplay = { state: "technical-ready", headSha: ready.headSha };
+  const { runId } = await ciSnapshot(page);
+  if (runId === undefined) throw new Error("Expected the subject run in the runtime snapshot");
+  const display: CiReadinessDisplay = {
+    state: "technical-ready",
+    runId,
+    headSha: ready.headSha,
+    logCursor,
+  };
+  await expectCiCardShows(page, display);
+  await awaitPersistedCiReadinessShown(page, stateDir, display);
+  // A reload can also bring back the journey outcome card, which names the same state.
+  await expectCiCardShows(page, display);
   const ci = page.getByRole("region", { name: "CI readiness", exact: true });
+  technicalReadyDisplay = display;
   await expect(ci).toContainText("Draft pull request");
   await expect(ci.getByRole("button")).toHaveCount(0);
   await captureCiModes(page);
@@ -136,15 +165,24 @@ test("#3388 @coding-issue-ci incomplete visibility and wrong PR or head never be
     baseBranchName: pr.baseRef,
     headSha: pr.headSha,
   };
-  for (const mismatch of [
-    { ownerAndRepo: "fixture/foreign" },
-    { prExternalId: "999" },
-    { headSha: "f".repeat(40) },
-  ])
-    await expect(
-      createCiFixtureReader(stateDir).readFacts({ ...target, ...mismatch }),
-    ).rejects.toThrow("ci-fixture-target-denied");
-  expect(provider().rejectedTargets).toBe(3);
+  const privateDir = privateFixtureCopy();
+  try {
+    const copied = provider(privateDir);
+    for (const mismatch of [
+      { ownerAndRepo: "fixture/foreign" },
+      { prExternalId: "999" },
+      { headSha: "f".repeat(40) },
+    ])
+      await expect(
+        createCiFixtureReader(privateDir).readFacts({ ...target, ...mismatch }),
+      ).rejects.toThrow("ci-fixture-target-denied");
+    expect(provider(privateDir)).toEqual({
+      reads: copied.reads,
+      rejectedTargets: copied.rejectedTargets + 3,
+    });
+  } finally {
+    rmSync(privateDir, { recursive: true, force: true });
+  }
   // #3388: forceFresh is now a recognized (not rejected) field -- only the two genuinely
   // malformed target overrides stay in this negative list; see the "pending failure approved
   // repair" case above for the positive forceFresh proof.

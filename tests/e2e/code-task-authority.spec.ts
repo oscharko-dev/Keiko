@@ -33,6 +33,7 @@ import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contr
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 import {
   FUNCTIONAL_ACTIVITY_ASSISTANT_PREFIX,
+  FUNCTIONAL_ACTIVITY_TRUNCATED_TAIL,
   FUNCTIONAL_PLAN_STEP_READ,
   FUNCTIONAL_PLAN_STEP_VERIFY,
 } from "../../packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional/_support.js";
@@ -170,7 +171,11 @@ function findManagedTargetFiles(dir: string, depth: number): readonly string[] {
 
 // The live run id, read from the REAL status route (the same truth the workbench polls).
 async function currentRunId(page: Page): Promise<string> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok()).toBe(true);
   const body = (await response.json()) as { readonly runId?: string };
   expect(typeof body.runId).toBe("string");
@@ -439,12 +444,15 @@ async function proveRevocationSurfacesRepairState(page: Page, runId: string): Pr
   });
   expect(signedOut.ok()).toBe(true);
   await page.getByRole("button", { name: "Pause run" }).click();
-  await expect(runtimeQuestions(page)).toHaveAttribute("data-question-state", "unpaired", {
-    timeout: 15_000,
-  });
+  // The question was answered before this step, and since #4586 the questions surface renders
+  // inline only while a question is pending. The unpaired state is now named in the live run
+  // status narration (release-audit F-08), and no question surface or question content remains.
   await expect(
-    runtimeQuestions(page).getByText("not paired for question content", { exact: false }),
-  ).toBeVisible();
+    workbench(page)
+      .getByRole("status")
+      .filter({ hasText: "Workbench is not paired. Open Keiko from the launcher." }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(runtimeQuestions(page)).toHaveCount(0);
   // The refused Pause makes the window inspect its pairing again, so it is now confirmed unpaired
   // and the Changes panel names that cause (release-audit F-08) instead of the generic refusal it
   // showed while the browser still believed itself paired. The disclosure stays open throughout.
@@ -515,7 +523,13 @@ async function proveLiveActivityTimeline(
   }));
   expect(JSON.stringify(browserRetention)).not.toContain(FUNCTIONAL_ACTIVITY_ASSISTANT_PREFIX);
   await expect(timeline.getByText(FUNCTIONAL_PLAN_STEP_VERIFY, { exact: true })).toBeVisible();
-  await expect(timeline.getByText("Output truncated", { exact: false })).toBeVisible();
+  // The scripted answer exceeds the safe-activity message bound. Since #4558 the Workbench reads
+  // the whole answer instead of showing the bounded preview with a truncation notice, so the tail
+  // past the bound is visible and no "Text shortened" mark remains.
+  await expect(
+    timeline.getByText(FUNCTIONAL_ACTIVITY_TRUNCATED_TAIL, { exact: false }).first(),
+  ).toBeVisible();
+  await expect(timeline.getByText("Text shortened", { exact: false })).toHaveCount(0);
   const edited = findManagedTargetFiles(managedRoot, 4);
   expect(edited).toHaveLength(1);
   expect(readFileSync(edited[0] ?? "", "utf8")).toBe(AUTHORITY_EDITED_CONTENT);
@@ -528,10 +542,13 @@ async function proveScriptedWorkspaceRead(timeline: Locator): Promise<void> {
   await expect(toolActivity(timeline, "keiko_workspace_read")).toHaveCount(1);
 }
 
+// A row names a known tool by its localized label ("Workspace read") and keeps the raw tool id as
+// the title's tooltip; a tool without a label, or a command row, still shows the raw id as text.
 function toolActivity(timeline: Locator, tool: string): Locator {
-  return timeline
-    .locator('[data-tool-state="succeeded"]')
-    .filter({ has: timeline.page().getByText(tool, { exact: true }) });
+  const page = timeline.page();
+  return timeline.locator('[data-tool-state="succeeded"]').filter({
+    has: page.getByText(tool, { exact: true }).or(page.locator(`[title="${tool}"]`)),
+  });
 }
 
 async function expandCompletedActivity(timeline: Locator): Promise<void> {
