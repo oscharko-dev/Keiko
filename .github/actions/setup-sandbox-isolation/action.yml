@@ -35,7 +35,9 @@ runs:
           [ -f "${source}" ] || continue
           uris="$(grep -v '^[[:space:]]*#' "${source}" | grep -Eo '[A-Za-z][A-Za-z0-9+.-]*:/[^[:space:]]*' || true)"
           [ -n "${uris}" ] || continue
-          if ! printf '%s\n' "${uris}" | grep -Evq "${unused_host}"; then
+          # A here-string, not a pipe: `grep -q` stops at the first kept URI, and under pipefail
+          # the writer's SIGPIPE would otherwise turn "keep" into "remove".
+          if ! grep -Evq "${unused_host}" <<<"${uris}"; then
             echo "removing unused third-party apt source: ${source}"
             sudo rm -f "${source}"
           fi

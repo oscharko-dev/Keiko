@@ -1022,6 +1022,8 @@ describe("dev quality workflows", () => {
           "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\ndeb file:/srv/mirror resolute main\n",
         "uppercase-scheme.list":
           "deb HTTPS://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        // The official entry first and enough vendor entries to outgrow a pipe buffer.
+        "large-mixed.list": `deb http://archive.ubuntu.com/ubuntu resolute main\n${"deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n".repeat(4000)}`,
       };
       for (const [name, body] of Object.entries(files)) writeFileSync(join(sources, name), body);
       const script = removal.run
@@ -1040,6 +1042,7 @@ describe("dev quality workflows", () => {
         "lowercase-field.sources",
         "file-mirror.list",
         "uppercase-scheme.list",
+        "large-mixed.list",
       ]);
     } finally {
       rmSync(sources, { recursive: true, force: true });
