@@ -155,6 +155,49 @@ describe("redeemCodingAppSessionPairingFragment (#2478)", () => {
     expect(strip).toHaveBeenCalledTimes(1);
   });
 
+  it("delivers a failed first pairing's kind through the bounded route under its own correlation", async () => {
+    const fragment = encodeCodingAppSessionPairingFragment(attestation);
+    const reported = vi.fn((_kind: string, _correlationId: string) =>
+      Promise.resolve<unknown>(undefined),
+    );
+    const post = vi.fn((_attestation: CodingAppSessionPairingAttestation, _correlationId: string) =>
+      Promise.reject(new DOMException("Timed out", "TimeoutError")),
+    );
+    await expect(
+      redeemCodingAppSessionPairingFragment({
+        readFragment: () => fragment,
+        stripFragment: vi.fn(),
+        postPairing: post,
+        postPairingFailure: reported,
+      }),
+    ).resolves.toBe(false);
+    expect(reported).toHaveBeenCalledExactlyOnceWith("timeout", post.mock.calls[0]?.[1]);
+  });
+
+  it("reports an undelivered pairing failure report without retrying it", async () => {
+    const fragment = encodeCodingAppSessionPairingFragment(attestation);
+    const diagnostic = vi.fn();
+    setClientDiagnosticWriter(diagnostic);
+    const reported = vi.fn(() => Promise.reject(new TypeError("offline")));
+    try {
+      await expect(
+        redeemCodingAppSessionPairingFragment({
+          readFragment: () => fragment,
+          stripFragment: vi.fn(),
+          postPairing: () => Promise.reject(new TypeError("offline")),
+          postPairingFailure: reported,
+        }),
+      ).resolves.toBe(false);
+      expect(reported).toHaveBeenCalledTimes(1);
+      expect(diagnostic).toHaveBeenCalledWith(
+        "[keiko] local app session pairing failure report not delivered",
+        expect.objectContaining({ errorKind: "unavailable" }),
+      );
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
   it("is a no-op outside a browser context", async () => {
     await expect(redeemCodingAppSessionPairingFragment(undefined)).resolves.toBe(false);
   });

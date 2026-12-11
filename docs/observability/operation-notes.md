@@ -2136,6 +2136,13 @@ accessory policy was refused, activation still requested) or `failed` (the AppKi
 returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
 this line first (#4596).
 
+## Failed first pairing
+
+`coding-app-session.pairing.failure-reported` is written when a browser whose first pairing failed
+reports it through the public pairing-failure route: one line under the pairing request's own
+correlation id with the closed `reportedErrorKind`, never anything else from the request. The route
+admits at most eight reports a minute; the rest are refused with 429 and record nothing.
+
 ## Browser approval
 
 `coding-app-session.browser-approval.state` with `action: inspect` is written once per distinct

@@ -71,6 +71,10 @@ import {
 } from "./sessionCookie.js";
 
 import { SESSION_EXPIRY_REFUSAL_REASONS } from "./sessionRegistry.js";
+import {
+  CODING_APP_SESSION_PAIRING_FAILURE_PATH,
+  handleCodingAppSessionPairingFailure,
+} from "./pairingFailureRoute.js";
 
 const MAX_PAIRING_BODY_BYTES = 8 * 1_024;
 export { CODING_APP_SESSION_STREAM_DRAIN_TIMEOUT_MS };
@@ -1046,6 +1050,12 @@ export const CODING_APP_SESSION_ROUTE_GROUP: readonly RouteDefinition[] = [
     method: "POST",
     pattern: "/api/coding-workbench/app-session/pair",
     handler: handleCodingAppSessionPair,
+  },
+  {
+    authority: "public",
+    method: "POST",
+    pattern: CODING_APP_SESSION_PAIRING_FAILURE_PATH,
+    handler: handleCodingAppSessionPairingFailure,
   },
   {
     authority: "public",

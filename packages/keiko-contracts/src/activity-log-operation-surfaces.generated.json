@@ -135,6 +135,7 @@
   "coding-app-session.local-session.refused": "tools-workflows",
   "coding-app-session.operation.state": "tools-workflows",
   "coding-app-session.paired": "tools-workflows",
+  "coding-app-session.pairing.failure-reported": "tools-workflows",
   "coding-app-session.proof.refused": "tools-workflows",
   "coding-app-session.rotated": "tools-workflows",
   "coding-app-session.rotation.state": "tools-workflows",

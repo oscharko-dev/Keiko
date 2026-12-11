@@ -10272,6 +10272,7 @@
           "bff.route-authority.refused",
           "coding-app-session.local-session.denied",
           "coding-app-session.local-session.refused",
+          "coding-app-session.pairing.failure-reported",
           "coding-app-session.proof.refused"
         ],
         "loss": []
@@ -10319,6 +10320,10 @@
         },
         {
           "op": "coding-app-session.paired",
+          "mode": "correlation"
+        },
+        {
+          "op": "coding-app-session.pairing.failure-reported",
           "mode": "correlation"
         },
         {
@@ -10822,6 +10827,30 @@
             "causeChain": false
           },
           "proofIds": ["coding-app-session.paired.request"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-app-session.pairing.failure-reported",
+          "owner": "keiko-server",
+          "category": "http",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "reportedErrorKind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-app-session.pairing.failure-reported.kind"],
           "replayReferences": [],
           "missingObligations": []
         },

@@ -117,8 +117,15 @@ capability) or `public` (the health probe and the app-session bootstrap) itself,
 dispatcher refuses any route without an authority. The dispatcher checks the matched
 human route before invoking its handler. Both voice upgrades use the same check before accepting
 a WebSocket. The check observes the session without renewing inactivity. An HTTP refusal returns
-a constant `401 BROWSER_SESSION_REQUIRED`, independent of the requested object. The Activity Log
-records the request correlation, route template, and a closed refusal reason.
+a constant `401 BROWSER_SESSION_REQUIRED`, independent of the requested object, marked
+`preBodySessionDenied` because no handler ran and no body was read; only Coding Start replays on
+that marker, once, after repairing the session. The Activity Log records the request correlation,
+route template, and a closed refusal reason. A browser whose first pairing failed has no session
+for the protected diagnostic ingest; it reports one closed failure kind through the public,
+per-minute-capped `/api/coding-workbench/app-session/pairing-failure` route under the pairing's own
+correlation id, which grants nothing. Streams and voice sockets stay bound to the admitting session
+and end within a second of its sign-out, revocation or expiry; a successful Files save renews the
+inactivity deadline, passive reads never do.
 
 The runtime routes also have their own loopback listener. The composition root reserves a second
 loopback port before it composes the handler dependencies and names it in `KEIKO_RUNTIME_PORT`;

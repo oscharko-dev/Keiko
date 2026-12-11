@@ -35,6 +35,7 @@ describe("route table authority", () => {
       "POST /api/coding-workbench/app-session/local-session",
       "POST /api/coding-workbench/app-session/open-browser",
       "POST /api/coding-workbench/app-session/pair",
+      "POST /api/coding-workbench/app-session/pairing-failure",
       "POST /api/coding-workbench/app-session/sign-out",
     ]);
   });
