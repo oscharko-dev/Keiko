@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Response } from "@playwright/test";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 
@@ -89,25 +89,33 @@ test("restores the unsent task text after a reload through the real draft route 
   // therefore types its own text.
   const draft = `Investigate the flaky import (run ${String(testInfo.repeatEachIndex)}.${String(testInfo.retry)})`;
   const fixture = await installLiveCodingWorkbenchRuntime(page);
+  // The draft store is shared with the other journeys of this server. Typing starts only after the
+  // window's own first read settled, so a stored draft cannot land over the typed text.
+  const firstRead = page.waitForResponse((response) => isDraftResponse(response, "GET"));
   await page.goto(`/${editorM11PairingFragment("coding-workbench-draft-4068")}`);
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   await openWorkbenchLauncher(page);
+  expect((await firstRead).status()).toBe(200);
 
-  const saved = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" &&
-      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
-  );
-  await page.getByLabel("Task instructions").fill(draft);
+  const instructions = page.getByLabel("Task instructions");
+  const saved = page.waitForResponse((response) => isDraftResponse(response, "PUT"));
+  await instructions.fill(draft);
   expect((await saved).status()).toBe(200);
 
-  const restored = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
-  );
+  const restored = page.waitForResponse((response) => isDraftResponse(response, "GET"));
   await page.reload();
   expect((await restored).status()).toBe(200);
-  await expect(page.getByLabel("Task instructions")).toHaveValue(draft);
+  await expect(instructions).toHaveValue(draft);
+  // Leave no draft behind for the journeys that open the same window later.
+  const cleared = page.waitForResponse((response) => isDraftResponse(response, "PUT"));
+  await instructions.fill("");
+  expect((await cleared).status()).toBe(200);
   fixture.assertValidRequests();
 });
+
+function isDraftResponse(response: Response, method: "GET" | "PUT"): boolean {
+  return (
+    response.request().method() === method &&
+    new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/")
+  );
+}
