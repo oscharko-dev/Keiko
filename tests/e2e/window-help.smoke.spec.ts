@@ -1,4 +1,4 @@
-// Window help button smoke (#4649).
+// Window help button smoke (#4649, #4650).
 //
 // Chat, Local Knowledge, Files and the Coding Workbench carry a help button (a question mark)
 // directly under their close button. It must never cover one of the window's own controls, also at
@@ -178,6 +178,71 @@ test("window help @smoke — the help button never covers a control, also at min
   // "too small" card); the two whose minimum still shows their content must keep it, clear.
   await expect(helpButton(page, "e2e-help-knowledge")).toBeVisible();
   await expect(helpButton(page, "e2e-help-coding")).toBeVisible();
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+});
+
+// The other left-rail windows with a guide (#4650), cascaded so each window's east and south resize
+// handles stay reachable: the topmost window sits furthest left and every lower one reaches further
+// right and down than the windows above it. The Prompt Enhancer keeps nothing across a reload, so
+// the journey opens it from the left rail instead of seeding it.
+const RAIL_HELP_WINDOWS = [
+  "chatHistory",
+  "codingHistory",
+  "memoria",
+  "quality",
+  "governedGit",
+  "editor",
+  "figma",
+  "settings",
+].map((type, index, all) => ({
+  id: `e2e-help-${type}`,
+  type,
+  x: 20 + index * 60,
+  y: 20 + index * 30,
+  z: all.length - index,
+}));
+
+async function seedRailHelpWindows(page: Page): Promise<void> {
+  await page.addInitScript(
+    ({ argument: windows, storageKeys }) => {
+      window.localStorage.setItem(
+        storageKeys.workspace,
+        JSON.stringify(windows.map((win) => ({ ...win, w: 900, h: 600, cfg: {}, max: false }))),
+      );
+      window.localStorage.removeItem(storageKeys.connections);
+    },
+    await workspaceStorageArgs(page, RAIL_HELP_WINDOWS),
+  );
+}
+
+test("window help @smoke — every left-rail guide's button stays clear at minimum size", async ({
+  page,
+}) => {
+  await seedRailHelpWindows(page);
+  await page.goto("/");
+  for (const win of RAIL_HELP_WINDOWS) {
+    await expect(helpButton(page, win.id)).toBeAttached({ timeout: 30_000 });
+  }
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+
+  await page
+    .locator("nav.rail-left")
+    .getByRole("button", { name: "Prompt Enhancer", exact: true })
+    .click();
+  const enhancer = page.locator('.window[aria-label^="Prompt Enhancer"]');
+  await expect(enhancer.getByRole("button", { name: /^Help for / })).toBeVisible();
+  const enhancerId = await enhancer.getAttribute("data-window-id");
+  if (enhancerId === null) throw new Error("The Prompt Enhancer window has no id");
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+
+  for (const id of [enhancerId, ...RAIL_HELP_WINDOWS.map((win) => win.id)]) {
+    const frame = windowFrame(page, id);
+    const before = await frame.boundingBox();
+    await shrinkToMinimum(page, id);
+    await expect
+      .poll(async () => (await frame.boundingBox())?.width ?? Infinity)
+      .toBeLessThan(before?.width ?? 0);
+  }
   expect(await helpButtonOverlaps(page)).toEqual([]);
 });
 

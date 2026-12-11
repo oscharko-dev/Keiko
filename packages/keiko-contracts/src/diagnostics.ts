@@ -1188,8 +1188,26 @@ export interface ClientBrowserApprovalEvidence {
   readonly outcome?: (typeof CLIENT_BROWSER_APPROVAL_OUTCOMES)[number] | undefined;
 }
 
-/** The windows that ship a guide; each names the window type its guide explains. */
-export const CLIENT_WINDOW_HELP_TOPICS = ["chat", "localKnowledge", "files", "coding"] as const;
+/**
+ * The windows that ship a guide; each names the window type its guide explains. A guide may also
+ * serve related windows (the Knowledge Pod window opens the Local Knowledge guide); that grouping
+ * lives in the UI, so this set stays the closed vocabulary of guides.
+ */
+export const CLIENT_WINDOW_HELP_TOPICS = [
+  "chat",
+  "files",
+  "chatHistory",
+  "codingHistory",
+  "memoria",
+  "quality",
+  "promptEnhancer",
+  "coding",
+  "governedGit",
+  "editor",
+  "localKnowledge",
+  "figma",
+  "settings",
+] as const;
 export type ClientWindowHelpTopic = (typeof CLIENT_WINDOW_HELP_TOPICS)[number];
 export const CLIENT_WINDOW_HELP_ACTIONS = ["open", "close"] as const;
 /** `guide` is a link from one open guide to another. */

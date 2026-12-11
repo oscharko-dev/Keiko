@@ -38,7 +38,7 @@ describe("HelpWindow", () => {
     const figures = content.steps.flatMap((step) =>
       step.figure === undefined ? [] : [step.figure],
     );
-    const images = screen.getAllByRole("img");
+    const images = screen.queryAllByRole("img");
     expect(images.map((image) => image.getAttribute("src"))).toEqual(figures.map((f) => f.src));
     figures.forEach((figure, index) => {
       expect(images[index]).toHaveAttribute("width", String(figure.width));
@@ -81,7 +81,7 @@ describe("HelpWindow", () => {
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
   });
 
-  it.each([undefined, "", "settings", "../chat", 42])(
+  it.each([undefined, "", "terminal", "../chat", 42])(
     "asks to choose a guide for an unknown topic (%s)",
     (topic) => {
       const { onTopicChange } = renderGuide(topic);

@@ -3,7 +3,7 @@ import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { translate } from "@/lib/i18n";
 import { workspaceApiFixture } from "../../../../test-utils/workspace-api-fixture";
-import { HELP_TOPICS } from "../help/helpTopics";
+import { helpTopicForWindow } from "../help/helpTopics";
 import { WindowFrame } from "./WindowFrame";
 import type { AppWindow } from "./types";
 import { localizedWindowTitle, WIN_TYPES, type WindowType } from "./WindowsRegistry";
@@ -63,14 +63,14 @@ function helpLabel(type: WindowType): string {
   });
 }
 
-const windowsWithoutHelp = (Object.keys(WIN_TYPES) as WindowType[]).filter(
-  (type) => !(HELP_TOPICS as readonly WindowType[]).includes(type),
-);
+const windowTypes = Object.keys(WIN_TYPES) as WindowType[];
+const windowsWithHelp = windowTypes.filter((type) => helpTopicForWindow(type) !== null);
+const windowsWithoutHelp = windowTypes.filter((type) => helpTopicForWindow(type) === null);
 
 describe("WindowFrame help button", () => {
-  it.each(HELP_TOPICS)("shows the help button inside the %s window", (topic) => {
-    renderFrame(topic);
-    expect(screen.getByRole("button", { name: helpLabel(topic) })).toBeInTheDocument();
+  it.each(windowsWithHelp)("shows the help button inside the %s window", (type) => {
+    renderFrame(type);
+    expect(screen.getByRole("button", { name: helpLabel(type) })).toBeInTheDocument();
   });
 
   it.each(windowsWithoutHelp)("has no help button in the %s window", (type) => {
@@ -145,7 +145,7 @@ describe("WindowFrame help button", () => {
 
   it("leaves F1 alone in a window without a guide", () => {
     const add = vi.fn(() => "help");
-    const section = renderFrame("settings", add);
+    const section = renderFrame("terminal", add);
     const f1 = createEvent.keyDown(section, { key: "F1" });
     fireEvent(section, f1);
     expect(add).not.toHaveBeenCalled();

@@ -382,7 +382,7 @@ describe("workspace-persistence", () => {
       win({ id: "help", type: "help", cfg: { topic: "localKnowledge", extra: "x" } }),
     ]);
     expect(kept?.cfg).toEqual({ topic: "localKnowledge" });
-    for (const topic of ["settings", "help", "", "../chat", 1, true, { topic: "chat" }]) {
+    for (const topic of ["terminal", "help", "", "../chat", 1, true, { topic: "chat" }]) {
       const [rejected] = sanitizePersistedWindows([
         { ...win({ id: "help", type: "help" }), cfg: { topic } },
       ]);
