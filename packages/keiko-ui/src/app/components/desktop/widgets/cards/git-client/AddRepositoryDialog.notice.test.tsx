@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AddRepositoryDialog } from "./AddRepositoryDialog";
 import { DEFAULT_GIT_CLIENT, type GitClientSeam } from "./git-client-seam";
@@ -55,7 +55,10 @@ describe("AddRepositoryDialog notice with a consumer that unmounts it on onAdded
     const activated = vi.fn();
     await cloneWithNotice(activated);
     expect(activated).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+    const done = screen.getByRole("button", { name: "Done" });
+    await waitFor(() => {
+      expect(done).toHaveFocus();
+    });
   });
 
   it("keeps focus on Done when the dialog's first frame comes only after the notice", async () => {
@@ -75,10 +78,16 @@ describe("AddRepositoryDialog notice with a consumer that unmounts it on onAdded
     });
     try {
       await cloneWithNotice(vi.fn());
+      // Done takes focus in a passive effect, which can still be pending when the notice text is
+      // found; the precondition is that it has landed before the late frame arrives.
+      const done = screen.getByRole("button", { name: "Done" });
+      await waitFor(() => {
+        expect(done).toHaveFocus();
+      });
       act(() => {
         for (const callback of [...frames.values()]) callback(0);
       });
-      expect(screen.getByRole("button", { name: "Done" })).toHaveFocus();
+      expect(done).toHaveFocus();
     } finally {
       requestFrame.mockRestore();
       cancelFrame.mockRestore();
