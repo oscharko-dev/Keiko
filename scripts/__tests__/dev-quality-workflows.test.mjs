@@ -1022,6 +1022,10 @@ describe("dev quality workflows", () => {
           "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\ndeb file:/srv/mirror resolute main\n",
         "uppercase-scheme.list":
           "deb HTTPS://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "vendor-unspaced.sources":
+          "Types: deb\nURIs:https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "vendor-inline-comment.list":
+          "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main # see https://learn.microsoft.com/linux\n",
         "cdrom.list":
           "deb cdrom:[Ubuntu 26.04 LTS]/ resolute main\ndeb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
         // The official entry first and enough vendor entries to outgrow a pipe buffer.
