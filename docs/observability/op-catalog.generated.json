@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0c74e0f312a995241b4a558242a33ea00548c3720679f25ab831834b33ff0be4",
+    "catalogDigest": "118b16217e4c4877a0832641ce18caaedccf137b3d9ae4fcf8892fa6ecaba315",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2141,6 +2141,50 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/atlassian/targetAdmissionActivity.ts:8",
         "emitterSites": ["packages/keiko-server/src/atlassian/targetAdmissionActivity.ts:54"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "bff.route-authority.refused",
+        "category": "http",
+        "owner": "keiko-server",
+        "emitter": "bff-route-authority.checkBffRouteAuthority",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "routeTemplate": {
+            "type": "string",
+            "dataClass": "opaque-id",
+            "maxLength": 8192,
+            "required": true
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "values": [
+              "missing-human-authority",
+              "authorization-header-on-human-route",
+              "unclassified-route"
+            ],
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "failure",
+        "analyzerProjection": "failure-cluster",
+        "failureClasses": ["coding-app-session-pairing"],
+        "proofIds": ["bff.route-authority.refused.line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:20",
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:69"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -51618,8 +51662,8 @@
         "failureClasses": ["http-request"],
         "proofIds": ["request.close-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/server.ts:502",
-        "emitterSites": ["packages/keiko-server/src/server.ts:603"]
+        "registrationSite": "packages/keiko-server/src/server.ts:512",
+        "emitterSites": ["packages/keiko-server/src/server.ts:613"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61810,8 +61854,8 @@
         "failureClasses": ["voice-live-dictation-admission"],
         "proofIds": ["voice.live-dictation.capacity-rejected.count"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-transport.ts:176",
-        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:385"]
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:193",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:402"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61844,8 +61888,8 @@
         "failureClasses": ["voice-live-dictation-admission"],
         "proofIds": ["voice.live-dictation.initial-frame-timeout.deadline"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-transport.ts:201",
-        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:466"]
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:218",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:487"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -62002,8 +62046,8 @@
         "failureClasses": ["voice-live-dictation-admission"],
         "proofIds": ["voice.transport.opening-refused.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/voice-transport.ts:292",
-        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:444"]
+        "registrationSite": "packages/keiko-server/src/voice-transport.ts:309",
+        "emitterSites": ["packages/keiko-server/src/voice-transport.ts:465"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -75206,8 +75250,8 @@
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
       "supportedClassCount": 436,
-      "completeClassCount": 436,
-      "completeness": "complete",
+      "completeClassCount": 435,
+      "completeness": "incomplete",
       "classes": [
         {
           "failureClass": "activity-log-contract",
@@ -85568,6 +85612,7 @@
               "coding-app-session.paired"
             ],
             "failure": [
+              "bff.route-authority.refused",
               "coding-app-session.local-session.denied",
               "coding-app-session.local-session.refused",
               "coding-app-session.proof.refused"
@@ -85575,6 +85620,10 @@
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "bff.route-authority.refused",
+              "mode": "correlation"
+            },
             {
               "op": "coding-app-session.browser-approval.state",
               "mode": "correlation"
@@ -85623,6 +85672,36 @@
           ],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "bff.route-authority.refused",
+              "owner": "keiko-server",
+              "category": "http",
+              "lifecycle": "failure",
+              "causal": "correlation",
+              "analyzerProjection": "failure-cluster",
+              "safeContextFields": [
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "routeTemplate",
+                  "type": "string",
+                  "dataClass": "opaque-id",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["bff.route-authority.refused.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "coding-app-session.browser-approval.state",
               "owner": "keiko-server",
@@ -86074,8 +86153,13 @@
               "missingObligations": []
             }
           ],
-          "missingObligations": [],
-          "completeness": "complete"
+          "missingObligations": [
+            "causal-edges",
+            "evidence-classes",
+            "executable-proof",
+            "lifecycle-failure"
+          ],
+          "completeness": "incomplete"
         },
         {
           "failureClass": "coding-app-session-rotation",
@@ -137522,7 +137606,38 @@
         }
       ]
     },
-    "violations": []
+    "violations": [
+      {
+        "code": "failure-class-contract-unsatisfied",
+        "site": "typedRegistry.failureClassContracts.coding-app-session-pairing",
+        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
+        "detail": "lifecycle-failure"
+      },
+      {
+        "code": "failure-class-contract-unsatisfied",
+        "site": "typedRegistry.failureClassContracts.coding-app-session-pairing",
+        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
+        "detail": "causal-edges"
+      },
+      {
+        "code": "failure-class-contract-unsatisfied",
+        "site": "typedRegistry.failureClassContracts.coding-app-session-pairing",
+        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
+        "detail": "executable-proof"
+      },
+      {
+        "code": "failure-class-contract-unsatisfied",
+        "site": "typedRegistry.failureClassContracts.coding-app-session-pairing",
+        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
+        "detail": "evidence-classes"
+      },
+      {
+        "code": "failure-class-incomplete",
+        "site": "typedRegistry.failureClassCoverage.coding-app-session-pairing",
+        "correctiveAction": "Add the missing registered completeness, loss, and executable proof obligations.",
+        "detail": "causal-edges,evidence-classes,executable-proof,lifecycle-failure"
+      }
+    ]
   },
   "legacyDiscovery": {
     "dynamicCount": 110,
@@ -140541,6 +140656,12 @@
       "category": "diagnostic",
       "site": "packages/keiko-server/src/atlassian/targetAdmissionActivity.ts:70",
       "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "bff.route-authority.refused",
+      "category": "http",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:23",
       "package": "keiko-server"
     },
     {
@@ -144661,7 +144782,7 @@
     {
       "op": "request",
       "category": "http",
-      "site": "packages/keiko-server/src/server.ts:505",
+      "site": "packages/keiko-server/src/server.ts:515",
       "package": "keiko-server"
     },
     {
@@ -144886,7 +145007,7 @@
     {
       "op": "server.request",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/server.ts:635",
+      "site": "packages/keiko-server/src/server.ts:645",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145437,13 +145558,13 @@
     {
       "op": "voice.live-dictation.capacity-rejected",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-transport.ts:179",
+      "site": "packages/keiko-server/src/voice-transport.ts:196",
       "package": "keiko-server"
     },
     {
       "op": "voice.live-dictation.initial-frame-timeout",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-transport.ts:204",
+      "site": "packages/keiko-server/src/voice-transport.ts:221",
       "package": "keiko-server"
     },
     {
@@ -145488,13 +145609,13 @@
     {
       "op": "voice.transport.opening-refused",
       "category": "http",
-      "site": "packages/keiko-server/src/voice-transport.ts:295",
+      "site": "packages/keiko-server/src/voice-transport.ts:312",
       "package": "keiko-server"
     },
     {
       "op": "voice.transport.terminate-rejected-socket",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-transport.ts:363",
+      "site": "packages/keiko-server/src/voice-transport.ts:380",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145613,6 +145734,7 @@
     "atlassian.jira.human-input",
     "atlassian.sync-job",
     "atlassian.target.admission",
+    "bff.route-authority.refused",
     "chat.approval-continuation.state",
     "chat.compaction.checkpoint",
     "chat.compaction.evidence",

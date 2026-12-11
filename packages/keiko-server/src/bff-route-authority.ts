@@ -1,0 +1,86 @@
+import type { IncomingMessage } from "node:http";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
+import { resolveCorrelationId } from "./correlation.js";
+import type { UiHandlerDeps } from "./deps.js";
+import { processServerLogSink } from "./process-log-sink.js";
+import type { RouteAuthority } from "./routes.js";
+
+const REFUSAL_REASONS = [
+  "missing-human-authority",
+  "authorization-header-on-human-route",
+  "unclassified-route",
+] as const;
+
+type RefusalReason = (typeof REFUSAL_REASONS)[number];
+
+const ROUTE_AUTHORITY_REFUSED = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "bff.route-authority.refused",
+  category: "http",
+  owner: "keiko-server",
+  emitter: "bff-route-authority.checkBffRouteAuthority",
+  fields: {
+    routeTemplate: { type: "string", dataClass: "opaque-id", maxLength: 8192, required: true },
+    reason: { type: "string", dataClass: "closed-enum", values: REFUSAL_REASONS, required: true },
+  },
+  causal: "correlation",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["coding-app-session-pairing"],
+  proofIds: ["bff.route-authority.refused.line"],
+  releaseImpact: "patch",
+});
+
+type AuthorityDeps = Pick<UiHandlerDeps, "codingAppSessionChannel" | "activityLog">;
+
+function refusalReason(
+  deps: AuthorityDeps,
+  req: IncomingMessage,
+  authority: RouteAuthority | undefined,
+): RefusalReason | undefined {
+  switch (authority) {
+    // Bootstrap routes have their own proof protocol. Runtime handlers verify a run capability.
+    case "public":
+    case "runtime":
+      return undefined;
+    case "human":
+      if (req.headers.authorization !== undefined) return "authorization-header-on-human-route";
+      return resolveAppSessionReadAuthority(deps, req) === undefined
+        ? "missing-human-authority"
+        : undefined;
+    default:
+      return "unclassified-route";
+  }
+}
+
+/** Check a classified ingress before it dispatches to a browser handler. */
+export function checkBffRouteAuthority(
+  deps: AuthorityDeps,
+  req: IncomingMessage,
+  route: { readonly authority?: RouteAuthority | undefined; readonly pattern: string },
+): boolean {
+  const reason = refusalReason(deps, req, route.authority);
+  if (reason === undefined) return true;
+  const event = activityLogEvent(
+    ROUTE_AUTHORITY_REFUSED,
+    {
+      correlationId: resolveCorrelationId(req),
+      level: "warn",
+      status: 401,
+      errorKind: "authority-denied",
+    },
+    { routeTemplate: route.pattern, reason },
+  );
+  const fallback = processServerLogSink();
+  try {
+    (deps.activityLog ?? fallback).write(event);
+  } catch {
+    fallback.write(event);
+  }
+  return false;
+}

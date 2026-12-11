@@ -860,6 +860,8 @@ function newSessionState(
 }
 
 const VOICE_CONTROL_SOCKETS: VoiceSocketPlaneSpec = {
+  authority: "human",
+  pattern: VOICE_CONTROL_PATH,
   transport: "control",
   maxOpenSockets: MAX_OPEN_VOICE_CONTROL_SOCKETS,
   maxFrameBytes: MAX_VOICE_CONTROL_FRAME_BYTES,

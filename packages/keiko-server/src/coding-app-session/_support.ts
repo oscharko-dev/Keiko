@@ -18,7 +18,11 @@ import { createInMemoryUiStore } from "../store/index.js";
 import { startUiTestServer } from "../ui-test-server/_support.js";
 import type { CodingAppSessionChannelContent } from "./channelContract.js";
 import { APP_SESSION_COOKIE_NAME } from "./sessionCookie.js";
-import type { CodingAppSessionContentSource } from "./sessionChannel.js";
+import {
+  createCodingAppSessionChannel,
+  type CodingAppSessionContentSource,
+  type CodingAppSessionChannel,
+} from "./sessionChannel.js";
 import {
   SESSION_PAIRING_DENIED,
   isWellFormedSessionPairingAttestation,
@@ -27,7 +31,7 @@ import {
   type SessionPairingPort,
 } from "./sessionPairingPort.js";
 import type { LauncherBrowser } from "./launcherBrowser.js";
-import type { AppSession } from "./sessionRegistry.js";
+import { createSessionRegistry, type AppSession } from "./sessionRegistry.js";
 
 export interface FakeSessionPairingPortOptions {
   readonly principalLabel?: string;
@@ -68,6 +72,20 @@ export function fakePairingRequestBody(
     issuedAtMs: overrides.issuedAtMs ?? 1,
     claim: overrides.claim ?? FAKE_PAIRING_CLAIM,
   };
+}
+
+/** An in-memory paired session for tests exercising an already connected browser. */
+export function createPairedBrowserFixture(): {
+  readonly channel: CodingAppSessionChannel;
+  readonly cookie: string;
+} {
+  const channel = createCodingAppSessionChannel({
+    registry: createSessionRegistry(),
+    pairingPort: createFakeSessionPairingPort(),
+  });
+  const pairing = channel.pair(fakePairingRequestBody());
+  if (!pairing.paired) throw new Error("Could not pair test browser");
+  return { channel, cookie: `${APP_SESSION_COOKIE_NAME}=${pairing.cookieToken}` };
 }
 
 /** A content source returning a fixed bounded payload to any paired session (journey canary). */

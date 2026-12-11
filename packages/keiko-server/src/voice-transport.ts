@@ -16,6 +16,7 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { getServerLogger } from "./observability/index.js";
+import { checkBffRouteAuthority } from "./bff-route-authority.js";
 
 export function rawDataToString(data: RawData, isBinary: boolean): string | undefined {
   if (isBinary) {
@@ -74,7 +75,7 @@ export interface VoiceUpgradeCeiling {
 
 export function acceptVoiceUpgrade(
   context: VoiceUpgradeContext,
-  ceiling: VoiceUpgradeCeiling,
+  spec: VoiceSocketPlaneSpec,
   server: WebSocketServer,
   req: IncomingMessage,
   socket: Duplex,
@@ -85,11 +86,25 @@ export function acceptVoiceUpgrade(
   if (!isVoiceUpgradeAllowed(req, context.port, deps)) return false;
   // Resolve once so every later negotiation diagnostic retains the same request identity.
   const correlationId = resolveCorrelationId(req);
+  if (!checkBffRouteAuthority(deps, req, spec)) {
+    endUpgrade(
+      socket,
+      [
+        "HTTP/1.1 401 Unauthorized",
+        "Connection: close",
+        `X-Keiko-Correlation-Id: ${correlationId}`,
+        "Content-Length: 0",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    return true;
+  }
   // The ceiling is checked before ws sees the upgrade: a refused overflow never allocates or tracks
   // a WebSocket and never arms a close or terminate timer. The count includes this attempt.
   const observedCount = server.clients.size + 1;
-  if (voiceSocketExceedsCap(observedCount, ceiling.maxOpenSockets)) {
-    refuseVoiceUpgradeForCapacity(socket, correlationId, ceiling.transport, observedCount);
+  if (voiceSocketExceedsCap(observedCount, spec.maxOpenSockets)) {
+    refuseVoiceUpgradeForCapacity(socket, correlationId, spec.transport, observedCount);
     return true;
   }
   server.handleUpgrade(req, socket, head, (ws) => {
@@ -103,6 +118,8 @@ export type VoiceUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: B
 // What one voice transport fixes about its sockets: the ceiling, the largest frame, the liveness
 // sweep interval and the upgrade requests it owns.
 export interface VoiceSocketPlaneSpec extends VoiceUpgradeCeiling {
+  readonly authority: "human";
+  readonly pattern: string;
   readonly maxFrameBytes: number;
   readonly heartbeatIntervalMs: number;
   readonly matches: (req: IncomingMessage) => boolean;
@@ -422,13 +439,17 @@ function refuseVoiceUpgradeForCapacity(
     reason: "socket-cap",
     observedCount,
   });
+  endUpgrade(socket, VOICE_UPGRADE_CAPACITY_RESPONSE);
+}
+
+function endUpgrade(socket: Duplex, response: string): void {
   socket.on("error", () => {
     socket.destroy();
   });
   socket.once("finish", () => {
     socket.destroy();
   });
-  socket.end(VOICE_UPGRADE_CAPACITY_RESPONSE);
+  socket.end(response);
 }
 
 // Refuses a socket's opening frame: records the closed cause under the socket's correlation id, then

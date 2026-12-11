@@ -13,12 +13,8 @@ export const APP_SESSION_COOKIE_NAME = "keiko_coding_app_session";
 /** Advisory browser hygiene only; server-side expiry in the registry is the authoritative bound. */
 export const APP_SESSION_COOKIE_MAX_AGE_SECONDS = 12 * 60 * 60;
 /**
- * Path scopes: API families that consume protected authority or explicit normal Chat activity.
- * W1.9 (#2482)
- * first added Git; the managed-worktree integration adds Files, Editor (including ADR-0147 D7
- * local-history reads), runtime capabilities, and canonical workspace-manifest projections without
- * returning to their broader `/api` ancestor. `Path` is browser hygiene, not a security boundary
- * (RFC 6265 §8.6); `HttpOnly`, `SameSite=Strict`, and loopback host scope carry bearer protection.
+ * Browser route scopes. The runtime endpoints share the loopback listener and receive no browser
+ * cookie projection. Path is browser hygiene (RFC 6265 §8.6); the BFF verifies the bearer.
  */
 export const APP_SESSION_COOKIE_PATH = "/api/coding-workbench";
 export const APP_SESSION_GIT_COOKIE_PATH = "/api/git";
@@ -76,6 +72,35 @@ const APP_SESSION_ACTIVE_COOKIE_PATHS = [
   APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH,
   APP_SESSION_PROJECTS_COOKIE_PATH,
   APP_SESSION_CHAT_APPROVAL_COOKIE_PATH,
+  "/api/atlassian-connectors/action-approvals",
+  "/api/atlassian-connectors/credentials",
+  "/api/atlassian-connectors/human-inputs",
+  "/api/atlassian-connectors/jira-drafts",
+  "/api/atlassian-connectors/jira-reports",
+  "/api/atlassian-connectors/sync-jobs",
+  "/api/browser",
+  "/api/coding-sidecar/gateway/profile",
+  "/api/commands",
+  "/api/config",
+  "/api/containers",
+  "/api/desktop/chats",
+  "/api/diagnostics/client",
+  "/api/evidence",
+  "/api/figma",
+  "/api/gateway",
+  "/api/git-change",
+  "/api/git-delivery",
+  "/api/local-knowledge",
+  "/api/memory",
+  "/api/models",
+  "/api/native-file-dialog",
+  "/api/quality-intelligence",
+  "/api/relationships",
+  "/api/terminal",
+  "/api/update",
+  "/api/voice",
+  "/api/workflows",
+  "/api/workspace",
 ] as const;
 
 /** Count of live route projections; retired cookies are not successful session repairs. */

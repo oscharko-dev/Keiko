@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { WebSocket } from "ws";
 import { createUiServer, UI_HOST } from "./server.js";
+import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { CORRELATION_HEADER } from "./correlation.js";
 import { MAX_VOICE_CONTROL_FRAME_BYTES } from "./voice-realtime.js";
@@ -138,11 +139,13 @@ function depsWithChat(overrides: Partial<UiHandlerDeps>): { deps: UiHandlerDeps;
 }
 
 let server: Server | undefined;
+let pairedCookie: string | undefined;
 
 afterEach(async () => {
   resetServerLogger();
   const current = server;
   server = undefined;
+  pairedCookie = undefined;
   if (current !== undefined) {
     await new Promise<void>((res) => {
       current.close(() => {
@@ -156,13 +159,16 @@ async function boot(
   handlerDeps: UiHandlerDeps,
   liveDictationInitialFrameTimeoutMs?: number,
 ): Promise<number> {
+  const { channel, cookie } = createPairedBrowserFixture();
+  pairedCookie = cookie;
+  const deps = { ...handlerDeps, codingAppSessionChannel: channel };
   const staticRoot = tmpdir();
   const csp = "default-src 'none'";
   const probe = createUiServer({
     staticRoot,
     csp,
     port: 0,
-    handlerDeps,
+    handlerDeps: deps,
     ...(liveDictationInitialFrameTimeoutMs === undefined
       ? {}
       : { liveDictationInitialFrameTimeoutMs }),
@@ -181,7 +187,7 @@ async function boot(
     staticRoot,
     csp,
     port,
-    handlerDeps,
+    handlerDeps: deps,
     ...(liveDictationInitialFrameTimeoutMs === undefined
       ? {}
       : { liveDictationInitialFrameTimeoutMs }),
@@ -195,6 +201,7 @@ async function boot(
 
 interface Client {
   readonly opened: boolean;
+  readonly status?: number | undefined;
   readonly ws?: WebSocket;
   // Queue-based reader so messages emitted back-to-back are never dropped between awaits.
   readonly next?: () => Promise<Record<string, unknown>>;
@@ -202,13 +209,19 @@ interface Client {
 
 function connect(
   port: number,
-  options: { path?: string; headers?: Record<string, string>; omitOrigin?: boolean } = {},
+  options: {
+    path?: string;
+    headers?: Record<string, string>;
+    omitOrigin?: boolean;
+    omitCookie?: boolean;
+  } = {},
 ): Promise<Client> {
   const path = options.path ?? "/api/voice/control";
   // A browser always sends Origin on a WS handshake; default to a loopback Origin so the accept tests
   // mirror a real browser. `omitOrigin` / an explicit Origin header exercise the gate's edge cases.
   const headers: Record<string, string> = {
     ...(options.omitOrigin === true ? {} : { Origin: `http://${UI_HOST}:${String(port)}` }),
+    ...(options.omitCookie === true || pairedCookie === undefined ? {} : { Cookie: pairedCookie }),
     ...(options.headers ?? {}),
   };
   return new Promise((resolve) => {
@@ -234,9 +247,9 @@ function connect(
     ws.once("open", () => {
       resolve({ opened: true, ws, next });
     });
-    ws.once("unexpected-response", () => {
+    ws.once("unexpected-response", (_request, response) => {
       ws.terminate();
-      resolve({ opened: false });
+      resolve({ opened: false, status: response.statusCode });
     });
     ws.once("error", () => {
       resolve({ opened: false });
@@ -1390,3 +1403,41 @@ describe("WebSocket voice control upgrade — protocol behavior", () => {
     expect(code).toBe(1003);
   });
 });
+
+it.each(["/api/voice/control", VOICE_LIVE_TRANSCRIBE_PATH])(
+  "requires a paired browser before accepting the voice upgrade at %s",
+  async (path) => {
+    const negotiate = vi.fn<NonNullable<UiHandlerDeps["voiceRealtimeNegotiationRequest"]>>();
+    const sink = createBufferedServerLogSink();
+    const port = await boot(
+      depsWith({
+        config: voiceConfig(true),
+        configPresent: true,
+        voiceRealtimeNegotiationRequest: negotiate,
+        activityLog: sink,
+      }),
+    );
+    const correlationId = "voice-session-required";
+    await expect(
+      connect(port, {
+        path,
+        omitCookie: true,
+        headers: { [CORRELATION_HEADER]: correlationId },
+      }),
+    ).resolves.toEqual({ opened: false, status: 401 });
+    expect(negotiate).not.toHaveBeenCalled();
+    expect(sink.events).toContainEqual(
+      expect.objectContaining({
+        op: "bff.route-authority.refused",
+        correlationId,
+        errorKind: "authority-denied",
+        extra: {
+          routeTemplate: path,
+          reason: "missing-human-authority",
+          completeness: "complete",
+          loss: "none",
+        },
+      }),
+    );
+  },
+);

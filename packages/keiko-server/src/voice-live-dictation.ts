@@ -472,6 +472,8 @@ interface LiveDictationConnectionState {
 }
 
 const LIVE_DICTATION_SOCKETS: VoiceSocketPlaneSpec = {
+  authority: "human",
+  pattern: VOICE_LIVE_TRANSCRIBE_PATH,
   transport: "live-dictation",
   maxOpenSockets: MAX_OPEN_LIVE_DICTATION_SOCKETS,
   maxFrameBytes: MAX_VOICE_CONTROL_FRAME_BYTES,

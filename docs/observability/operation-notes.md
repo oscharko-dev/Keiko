@@ -1839,6 +1839,14 @@ Coding Workbench composer reuses that store per Workbench window (`surface: "cod
 Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
 browser persistence; stale revisions fail closed (ADR-0114 D1).
 
+## BFF route authority
+
+`bff.route-authority.refused` records rejected HTTP and voice WebSocket admission using the
+request correlation, the declared route template, and `errorKind: authority-denied`. The closed
+reason is `missing-human-authority`, `authorization-header-on-human-route`, or
+`unclassified-route`. The operation carries no request target, object identifier, headers, or
+body.
+
 ## Voice WebSocket admission
 
 Both voice WebSocket transports (dialogue control and live dictation) share one admission contract,

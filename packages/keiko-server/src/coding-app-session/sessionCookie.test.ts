@@ -1,5 +1,8 @@
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
+import { API_ROUTES } from "../routes.js";
+import { VOICE_CONTROL_PATH } from "../voice-realtime.js";
+import { VOICE_LIVE_TRANSCRIBE_PATH } from "../voice-live-dictation.js";
 
 import {
   APP_SESSION_EDITOR_COOKIE_PATH,
@@ -50,6 +53,35 @@ const activeCookiePaths = [
   APP_SESSION_PROJECTS_COOKIE_PATH,
   APP_SESSION_CHAT_APPROVAL_COOKIE_PATH,
   APP_SESSION_SKILL_DRAFT_COOKIE_PATH,
+  "/api/atlassian-connectors/action-approvals",
+  "/api/atlassian-connectors/credentials",
+  "/api/atlassian-connectors/human-inputs",
+  "/api/atlassian-connectors/jira-drafts",
+  "/api/atlassian-connectors/jira-reports",
+  "/api/atlassian-connectors/sync-jobs",
+  "/api/browser",
+  "/api/coding-sidecar/gateway/profile",
+  "/api/commands",
+  "/api/config",
+  "/api/containers",
+  "/api/desktop/chats",
+  "/api/diagnostics/client",
+  "/api/evidence",
+  "/api/figma",
+  "/api/gateway",
+  "/api/git-change",
+  "/api/git-delivery",
+  "/api/local-knowledge",
+  "/api/memory",
+  "/api/models",
+  "/api/native-file-dialog",
+  "/api/quality-intelligence",
+  "/api/relationships",
+  "/api/terminal",
+  "/api/update",
+  "/api/voice",
+  "/api/workflows",
+  "/api/workspace",
 ];
 const retiredCookiePaths = ["/api/editor/local-history", "/api"];
 
@@ -107,7 +139,24 @@ describe("serializeSessionCookie", () => {
     expect(serializeSessionCookie("t", { secure: true, maxAgeSeconds: 10 })).toContain("Secure");
   });
 
-  it("issues the bearer only on protected coding-session route families", () => {
+  it("covers every protected HTTP route and both voice upgrades and excludes runtime routes", () => {
+    const cookies = serializeSessionCookies("fixture", { secure: false, maxAgeSeconds: 10 });
+    const paths = cookiePaths(cookies.filter((cookie) => !cookie.includes("Max-Age=0")));
+    const receivesCookie = (route: string): boolean =>
+      paths.some((path) => route === path || route.startsWith(`${path}/`));
+    const withoutCookie = API_ROUTES.filter(
+      ({ authority, pattern }) => authority === "human" && !receivesCookie(pattern),
+    );
+    const coveredRuntime = API_ROUTES.filter(
+      ({ authority, pattern }) => authority === "runtime" && receivesCookie(pattern),
+    );
+    expect(withoutCookie).toEqual([]);
+    expect(coveredRuntime).toEqual([]);
+    expect(receivesCookie(VOICE_CONTROL_PATH)).toBe(true);
+    expect(receivesCookie(VOICE_LIVE_TRANSCRIBE_PATH)).toBe(true);
+  });
+
+  it("issues the bearer only on registered browser route scopes", () => {
     const cookies = serializeSessionCookies("t", { secure: false, maxAgeSeconds: 10 });
     const active = cookies.filter((cookie) => !cookie.includes("Max-Age=0"));
     const expired = cookies.filter((cookie) => cookie.includes("Max-Age=0"));

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
   "supportedClassCount": 436,
-  "completeClassCount": 436,
-  "completeness": "complete",
+  "completeClassCount": 435,
+  "completeness": "incomplete",
   "classes": [
     {
       "failureClass": "activity-log-contract",
@@ -10267,6 +10267,7 @@
           "coding-app-session.paired"
         ],
         "failure": [
+          "bff.route-authority.refused",
           "coding-app-session.local-session.denied",
           "coding-app-session.local-session.refused",
           "coding-app-session.proof.refused"
@@ -10274,6 +10275,10 @@
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "bff.route-authority.refused",
+          "mode": "correlation"
+        },
         {
           "op": "coding-app-session.browser-approval.state",
           "mode": "correlation"
@@ -10322,6 +10327,36 @@
       ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "bff.route-authority.refused",
+          "owner": "keiko-server",
+          "category": "http",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "routeTemplate",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["bff.route-authority.refused.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "coding-app-session.browser-approval.state",
           "owner": "keiko-server",
@@ -10773,8 +10808,13 @@
           "missingObligations": []
         }
       ],
-      "missingObligations": [],
-      "completeness": "complete"
+      "missingObligations": [
+        "causal-edges",
+        "evidence-classes",
+        "executable-proof",
+        "lifecycle-failure"
+      ],
+      "completeness": "incomplete"
     },
     {
       "failureClass": "coding-app-session-rotation",

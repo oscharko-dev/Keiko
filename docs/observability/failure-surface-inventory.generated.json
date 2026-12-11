@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0c74e0f312a995241b4a558242a33ea00548c3720679f25ab831834b33ff0be4"
+    "catalogDigest": "118b16217e4c4877a0832641ce18caaedccf137b3d9ae4fcf8892fa6ecaba315"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 809,
-    "proofCount": 835,
-    "resolvedProofCount": 835,
+    "operationCount": 810,
+    "proofCount": 836,
+    "resolvedProofCount": 836,
     "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -1544,6 +1544,7 @@
     "atlassian.target.admission.line": [
       "packages/keiko-server/src/atlassian/wiring.target-admission.test.ts"
     ],
+    "bff.route-authority.refused.line": ["packages/keiko-server/src/bff-route-authority.test.ts"],
     "chat.approval-continuation.state.line": [
       "packages/keiko-server/src/atlassian/jiraChatToolTurn.test.ts"
     ],
@@ -3955,5 +3956,12 @@
     "ui.crash": ["tests/activity-log-scenarios/client-diagnostics-ui.test.ts"],
     "ui.dependency-failure": ["tests/activity-log-scenarios/client-diagnostics-ui.test.ts"]
   },
-  "violations": []
+  "violations": [
+    {
+      "code": "surface-unmapped",
+      "site": "operations.bff.route-authority.refused",
+      "detail": "keiko-server:bff-route-authority.checkBffRouteAuthority",
+      "correctiveAction": "Map the operation's owner package and emitter module to a product surface."
+    }
+  ]
 }

@@ -2072,6 +2072,48 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "bff.route-authority.refused",
+    category: "http",
+    owner: "keiko-server",
+    emitter: "bff-route-authority.checkBffRouteAuthority",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      routeTemplate: {
+        type: "string",
+        dataClass: "opaque-id",
+        maxLength: 8192,
+        required: true,
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        values: [
+          "missing-human-authority",
+          "authorization-header-on-human-route",
+          "unclassified-route",
+        ],
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "failure",
+    analyzerProjection: "failure-cluster",
+    failureClasses: ["coding-app-session-pairing"],
+    proofIds: ["bff.route-authority.refused.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "chat.approval-continuation.state",
     category: "security",
     owner: "keiko-server",

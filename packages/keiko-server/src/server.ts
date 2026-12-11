@@ -42,6 +42,7 @@ import { createVoiceLiveDictationPlane } from "./voice-live-dictation.js";
 import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import { checkBffRouteAuthority } from "./bff-route-authority.js";
 
 configureActivityLogRouteRedactor(ROUTE_TEMPLATE_REDACTOR_ID, redactRoutePath);
 
@@ -177,10 +178,8 @@ function rejectCsrf(req: IncomingMessage, res: ServerResponse): void {
   writeJson(req, res, 403, errorBody("FORBIDDEN_CSRF", "Missing state-changing request guard."));
 }
 
-// A minimal default deps object so a 3-arg server can still serve the deps-bound read routes (e.g.
-// `/api/models` and `/api/workspace`, which need no config) without a config or evidence dir. The
-// fallback UI store is in-memory: a 3-arg server is used by the Wave 1 host smoke and by tests that
-// never exercise the store routes, so an ephemeral in-memory store is the safe degraded shape.
+// A server without composed dependencies can still serve health and static assets. The
+// fallback has no app-session channel or runtime authority and cannot dispatch private requests.
 function fallbackDeps(): UiHandlerDeps {
   return {
     config: undefined,
@@ -287,6 +286,15 @@ async function dispatchApi(
   const invalidStateChange =
     isStateChangingMethod(method) && rejectIfInvalidStateChange(req, res, method, url.pathname);
   if (invalidStateChange) {
+    return;
+  }
+  if (!checkBffRouteAuthority(handlerDeps, req, match.definition)) {
+    writeJson(
+      req,
+      res,
+      401,
+      errorBody("BROWSER_SESSION_REQUIRED", "Connect a browser to use this route.", correlationId),
+    );
     return;
   }
   const ctx: RouteContext = { req, res, params: match.params, url, correlationId };
