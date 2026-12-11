@@ -1049,6 +1049,8 @@ describe("local-knowledge preview session handlers", () => {
       expect(outcome).toBe(STREAMING);
       expect(captured.res.destroyed).toBe(true);
       expect(captured.res.writableEnded).toBe(false);
+      // #4673: the watch is armed before any file work, so not even the headers go out.
+      expect(captured.headers.get("content-type")).toBeUndefined();
       const lines = sink.events.filter((event) => event.op === "http.byte-stream.authority-ended");
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatchObject({

@@ -10,7 +10,7 @@ import {
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
-import { bindRequestStreamAuthority } from "./sse-write.js";
+import { bindRequestStreamAuthority, SSE_AUTHORITY_WATCH_INTERVAL_MS } from "./sse-write.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { STREAMING, type RouteContext, type RouteResult } from "./routes.js";
@@ -749,6 +749,50 @@ describe("POST /api/voice/speak/stream bound to its browser session (ADR-0141)",
       expect(lines[0]?.correlationId).toBe("voice-stream-test");
     } finally {
       resetServerLogger();
+    }
+  });
+
+  // #4673: the watch is armed before synthesis, so a provider that never sends its first byte is
+  // released when the session ends, and no audio header or byte goes out.
+  it("releases a provider stalled before its first byte once the session ends", async () => {
+    vi.useFakeTimers();
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      let live = true;
+      let providerSignal: AbortSignal | undefined;
+      const res = new ClosingRes();
+      const context = streamCtx({ text: "spoken answer" }, res);
+      bindRequestStreamAuthority(context.req, () => live);
+      const deps = depsWith({
+        config: SPEECH_OUTPUT_CONFIG,
+        configPresent: true,
+        voiceSpeechStreamRequest: (request): Promise<TextToSpeechStreamOutcome> => {
+          providerSignal = request.signal;
+          return new Promise((resolve) => {
+            request.signal?.addEventListener("abort", () => {
+              resolve({ ok: false, kind: "cancelled" });
+            });
+          });
+        },
+      });
+
+      const outcome = handleVoiceSpeakStream(context, deps);
+      await vi.advanceTimersByTimeAsync(0);
+      live = false;
+      await vi.advanceTimersByTimeAsync(SSE_AUTHORITY_WATCH_INTERVAL_MS);
+
+      expect(await outcome).toBe(STREAMING);
+      expect(providerSignal?.aborted).toBe(true);
+      expect(res.statusCode).toBeUndefined();
+      expect(res.chunks).toHaveLength(0);
+      expect(res.destroyed).toBe(true);
+      expect(
+        sink.events.filter((event) => event.op === "http.byte-stream.authority-ended"),
+      ).toHaveLength(1);
+    } finally {
+      resetServerLogger();
+      vi.useRealTimers();
     }
   });
 

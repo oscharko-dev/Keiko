@@ -938,9 +938,11 @@ async function copyAudio(
   signal: AbortSignal,
   authorityEnded: () => boolean,
 ): Promise<void> {
+  const stopped = (): boolean => signal.aborted || authorityEnded();
   for (;;) {
+    if (stopped()) return;
     const { done, value } = await reader.read();
-    if (done || signal.aborted || authorityEnded()) return;
+    if (done || stopped()) return;
     if (!ctx.res.write(value) && !(await waitForResponseDrain(ctx, signal))) return;
   }
 }
@@ -952,17 +954,18 @@ async function pipeAudioStream(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   deps: UiHandlerDeps,
+  authorityEnded: () => boolean,
 ): Promise<void> {
   const reader = body.getReader();
-  // ADR-0141: the audio stops once the browser session that asked for it ends.
-  const authority = watchByteStreamAuthority(ctx.req, ctx.res, "speech-audio", ctx.correlationId);
-  // A pending provider read ends with the response, whether or not the provider honors the signal.
+  // A pending provider read ends with the response, whether or not the provider honors the signal;
+  // a response that already closed releases it at once.
   const releaseReader = (): void => {
     reader.cancel().catch(() => undefined);
   };
   signal.addEventListener("abort", releaseReader, { once: true });
+  if (signal.aborted) releaseReader();
   try {
-    await copyAudio(ctx, reader, signal, authority.check);
+    await copyAudio(ctx, reader, signal, authorityEnded);
   } catch (error) {
     if (!signal.aborted) {
       emitServerDiagnostic(
@@ -977,7 +980,6 @@ async function pipeAudioStream(
       );
     }
   } finally {
-    authority.stop();
     signal.removeEventListener("abort", releaseReader);
     try {
       await reader.cancel();
@@ -997,6 +999,9 @@ export async function handleVoiceSpeakStream(
     return resolved;
   }
   const cancellation = createRequestCancellation(ctx, "voice speech stream request cancelled");
+  // ADR-0141: armed before synthesis, so a session that ends while the provider is still preparing
+  // closes the response, which cancels the provider request through the response close.
+  const authority = watchByteStreamAuthority(ctx.req, ctx.res, "speech-audio", ctx.correlationId);
   const synthesizeStream: (request: TextToSpeechRequest) => Promise<TextToSpeechStreamOutcome> =
     deps.voiceSpeechStreamRequest ?? requestTextToSpeechStream;
   try {
@@ -1008,6 +1013,10 @@ export async function handleVoiceSpeakStream(
         ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
       ),
     );
+    if (authority.check() || ctx.res.destroyed) {
+      if (outcome.ok) await outcome.value.body.cancel().catch(() => undefined);
+      return STREAMING;
+    }
     if (!outcome.ok) {
       return speechProviderErrorResult(deps, outcome.kind);
     }
@@ -1015,9 +1024,10 @@ export async function handleVoiceSpeakStream(
       ? outcome.value.mimeType
       : DEFAULT_SPEECH_MIME;
     ctx.res.writeHead(200, { "Content-Type": mimeType, "Cache-Control": "no-store" });
-    await pipeAudioStream(ctx, outcome.value.body, cancellation.signal, deps);
+    await pipeAudioStream(ctx, outcome.value.body, cancellation.signal, deps, authority.check);
     return STREAMING;
   } finally {
+    authority.stop();
     cancellation.dispose();
   }
 }

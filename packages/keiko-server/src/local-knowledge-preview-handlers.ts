@@ -721,16 +721,35 @@ async function readExpectedChunk(
 }
 
 // ADR-0141: the preview stops once the browser session that opened it ends, also mid-drain.
-async function writePreviewChunks(ctx: RouteContext, chunks: readonly Uint8Array[]): Promise<void> {
-  const authority = watchByteStreamAuthority(ctx.req, ctx.res, "pdf-preview", ctx.correlationId);
-  try {
-    for (const chunk of chunks) {
-      if (authority.check() || !(await writeResponseChunk(ctx, chunk))) return;
-    }
-    ctx.res.end();
-  } finally {
-    authority.stop();
+async function writePreviewChunks(
+  ctx: RouteContext,
+  chunks: readonly Uint8Array[],
+  authorityEnded: () => boolean,
+): Promise<void> {
+  for (const chunk of chunks) {
+    if (authorityEnded() || !(await writeResponseChunk(ctx, chunk))) return;
   }
+  ctx.res.end();
+}
+
+type PreviewChunks = readonly Uint8Array[] | "dehydrated" | "authority-ended";
+
+// Reads the selected range before any header, so a dehydrated source still gets its error; a
+// session that ends meanwhile stops the read at the next chunk.
+async function readPreviewChunks(
+  reader: PdfPreviewSourceReader,
+  range: ParsedPreviewRange,
+  authorityEnded: () => boolean,
+): Promise<PreviewChunks> {
+  const chunks: Uint8Array[] = [];
+  for (let offset = range.start; offset <= range.end; offset += pdfPreviewStreamChunkBytes()) {
+    if (authorityEnded()) return "authority-ended";
+    const length = Math.min(pdfPreviewStreamChunkBytes(), range.end - offset + 1);
+    const chunk = await readExpectedChunk(reader, offset, length);
+    if (chunk === undefined) return "dehydrated";
+    chunks.push(chunk);
+  }
+  return chunks;
 }
 
 async function streamPdfPreview(
@@ -744,24 +763,21 @@ async function streamPdfPreview(
     return previewSourceError("preview-source-unreadable");
   }
   let reader: PdfPreviewSourceReader | undefined;
+  // Armed before any file work, so the session's end also stops a read in progress.
+  const authority = watchByteStreamAuthority(ctx.req, ctx.res, "pdf-preview", ctx.correlationId);
   try {
     reader = await openPdfPreviewSourceReader(deps, source);
     if (reader === undefined) {
       return previewSourceError("preview-source-unreadable");
     }
-    const chunks: Uint8Array[] = [];
-    for (let offset = range.start; offset <= range.end; offset += pdfPreviewStreamChunkBytes()) {
-      const length = Math.min(pdfPreviewStreamChunkBytes(), range.end - offset + 1);
-      const chunk = await readExpectedChunk(reader, offset, length);
-      if (chunk === undefined) {
-        return previewSourceError("source-dehydrated");
-      }
-      chunks.push(chunk);
-    }
+    const chunks = await readPreviewChunks(reader, range, authority.check);
+    if (chunks === "authority-ended") return STREAMING;
+    if (chunks === "dehydrated") return previewSourceError("source-dehydrated");
     ctx.res.writeHead(range.status, previewResponseHeaders(source, range, contentLength));
-    await writePreviewChunks(ctx, chunks);
+    await writePreviewChunks(ctx, chunks, authority.check);
     return STREAMING;
   } finally {
+    authority.stop();
     try {
       await reader?.close();
     } catch {
