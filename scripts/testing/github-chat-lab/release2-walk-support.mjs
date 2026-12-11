@@ -17,6 +17,7 @@ import { openBrowser } from "../jira-chat-lab/browser-read.mjs";
 import { redeemWorkflowBrowserSession } from "../jira-chat-lab/browser-workflow-turn.mjs";
 import { LabError, labFailure, privateLabRoot, requireLab } from "./lab-session.mjs";
 import {
+  composeWithRuntimeListener,
   labActivityLog,
   selectPort,
   serveProduct,
@@ -262,7 +263,7 @@ function writeConfigFile(directory, config, seal = true) {
   writeFileSync(configFile, JSON.stringify({ ...config, providers }), { flag: "wx", mode: 0o600 });
 }
 
-function productEnvironment(directory, port, secret, { devLane, hostEnvironment }) {
+function productEnvironment(directory, port, secret, { devLane, hostEnvironment, runtimeEnv }) {
   return {
     ...(hostEnvironment
       ? {
@@ -276,6 +277,7 @@ function productEnvironment(directory, port, secret, { devLane, hostEnvironment 
     KEIKO_OS_KEYCHAIN: "off",
     KEIKO_UI_PORT: String(port),
     ...(devLane ? { KEIKO_CODING_RUNTIME_DEV_LANE: "1" } : {}),
+    ...runtimeEnv,
     KEIKO_CLI_BIN_PATH: CLI_ENTRY,
     [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret,
   };
@@ -289,16 +291,19 @@ function productEnvironment(directory, port, secret, { devLane, hostEnvironment 
 async function startWalkProduct(directory, port, secret, projectPath, options = {}) {
   const { devLane = false, fileDialog, hostEnvironment = true } = options;
   const { activityLog, closeLog } = labActivityLog(directory);
-  const deps = buildUiHandlerDeps({
-    configPath: join(directory, "keiko.config.json"),
-    evidenceDir: join(directory, "evidence"),
-    uiDbPath: join(directory, "ui.db"),
-    env: productEnvironment(directory, port, secret, { devLane, hostEnvironment }),
-    activityLog,
+  const { deps, runtimeLoopback } = await composeWithRuntimeListener(devLane, (runtimeEnv) => {
+    const composed = buildUiHandlerDeps({
+      configPath: join(directory, "keiko.config.json"),
+      evidenceDir: join(directory, "evidence"),
+      uiDbPath: join(directory, "ui.db"),
+      env: productEnvironment(directory, port, secret, { devLane, hostEnvironment, runtimeEnv }),
+      activityLog,
+    });
+    if (fileDialog !== undefined) composed.nativeFileDialog = { adapter: fileDialog };
+    composed.store.createProject(projectPath);
+    return composed;
   });
-  if (fileDialog !== undefined) deps.nativeFileDialog = { adapter: fileDialog };
-  deps.store.createProject(projectPath);
-  return await serveProduct(deps, port, { activityLog, closeLog });
+  return await serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback });
 }
 
 /**
