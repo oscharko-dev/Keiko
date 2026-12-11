@@ -5,10 +5,11 @@
 // the task-workspace report and recovery routes listed here and nothing else.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   OPERATOR_CAPABILITY_HEADER,
+  OPERATOR_CAPABILITY_FILE_MAX_BYTES,
   OPERATOR_CAPABILITY_SCHEMA_VERSION,
   operatorCapabilityFileName,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -18,6 +19,7 @@ import {
   emitServerDiagnostic,
   serverDiagnosticFromError,
 } from "./diagnostics-log.js";
+import { readOwnerPrivateFile } from "@oscharko-dev/keiko-security/owner-private-file";
 import { savePrivateJson } from "./private-json.js";
 
 /** The routes `keiko task-workspace` calls, each with its one method. */
@@ -38,7 +40,10 @@ export interface OperatorCapability {
   readonly verify: (presented: string) => boolean;
   /** Writes the file; the server calls it only once its own listener is bound. */
   readonly publish: () => void;
-  /** Removes the file only while it still carries this instance's token. */
+  /**
+   * Removes the file only while it still carries this instance's token. The server calls it while
+   * its listener still holds the port, so no successor can have published in between (#4673).
+   */
   readonly dispose: () => void;
 }
 
@@ -57,13 +62,12 @@ function reportFailure(operation: string, error: unknown): void {
 
 function holdsToken(path: string, token: string): boolean {
   try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as { readonly token?: unknown };
-    return raw.token === token;
+    const raw = readOwnerPrivateFile(path, { maxBytes: OPERATOR_CAPABILITY_FILE_MAX_BYTES });
+    if (raw === undefined) return false; // nothing of this instance's is left to remove
+    return (JSON.parse(raw) as { readonly token?: unknown }).token === token;
   } catch (error) {
-    // Absent: nothing of this instance's is left to remove. Anything else is recorded and the
-    // file is left alone, because it cannot be shown to be this instance's.
-    const code = typeof error === "object" && error !== null && "code" in error ? error.code : "";
-    if (code !== "ENOENT") reportFailure("operator-capability.dispose", error);
+    // A file that cannot be shown to be this instance's is recorded and left alone.
+    reportFailure("operator-capability.dispose", error);
     return false;
   }
 }

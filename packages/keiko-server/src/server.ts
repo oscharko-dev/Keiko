@@ -3,6 +3,7 @@
 // and serves the static export from a contained root.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { OperatorCapability } from "./operator-capability.js";
 import { extname, join, resolve, sep } from "node:path";
 import { type Duplex, Readable } from "node:stream";
 import { createGzip } from "node:zlib";
@@ -332,6 +333,21 @@ async function dispatchApi(
     return;
   }
   writeJson(req, res, outcome.status, outcome.body, outcome.headers);
+}
+
+// #4673: only the port's holder publishes the capability, once its listener is bound, and withdraws
+// it while it still holds the port, before `close` releases it, so a successor that binds the port
+// next can never have its publication removed.
+function bindOperatorCapability(server: Server, capability: OperatorCapability | undefined): void {
+  if (capability === undefined) return;
+  server.on("listening", () => {
+    capability.publish();
+  });
+  const close = server.close.bind(server);
+  server.close = (callback?: (error?: Error) => void): Server => {
+    capability.dispose();
+    return close(callback);
+  };
 }
 
 // The ingress refuses before any handler runs or any request body is read. Only Coding Start replays
@@ -790,9 +806,8 @@ export function createUiServer(deps: UiServerDeps): Server {
     voiceControl.closeAll();
     liveDictation.closeAll();
   });
+  bindOperatorCapability(server, handlerDeps.operatorCapability);
   server.on("listening", () => {
-    handlerDeps.operatorCapability?.publish(); // #4673: only the port's holder publishes
-
     // #4213: what was left unlearned before the last stop is learned once this server is idle.
     memoryLearningRuntime(handlerDeps).start();
     const address = server.address();

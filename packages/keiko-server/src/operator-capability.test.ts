@@ -198,4 +198,36 @@ describe("operator capability (#4673)", () => {
     }
     await expect(stat(path)).rejects.toThrow();
   });
+
+  // #4673: an orderly restart. The capability is withdrawn while the old server still holds its
+  // port, before `close` releases it, so the successor that binds next publishes into an empty slot
+  // and the old process's later cleanup leaves that publication alone.
+  it("withdraws before the port is released and never removes a successor's publication", async () => {
+    const root = await tempRoot();
+    const path = operatorCapabilityFilePath(root, 41_238);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: join(root, "evidence"),
+      uiDbPath: join(root, "ui.db"),
+      env: {},
+      modelPortFactory: () => undefined,
+      operatorCapability: createOperatorCapability(root, 41_238),
+    });
+    const { server } = await startUiTestServer({
+      staticRoot: root,
+      csp: "default-src 'none'",
+      handlerDeps: deps,
+    });
+    expect((await stat(path)).isFile()).toBe(true);
+    const closed = closeUiTestServer(server);
+    // Still holding the port here: the publication is already gone.
+    await expect(stat(path)).rejects.toThrow();
+    await closed;
+    const successor = publishOperatorCapability(root, 41_238);
+    const published = await readFile(path, "utf8");
+    await deps.dispose?.();
+    expect(await readFile(path, "utf8")).toBe(published);
+    successor.dispose();
+    await expect(stat(path)).rejects.toThrow();
+  });
 });

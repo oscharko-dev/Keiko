@@ -436,6 +436,25 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     expect(scan.retained).toEqual([]);
   });
 
+  // #4673: an ungraceful exit leaves the UI's per-port operator capability behind; repair and
+  // uninstall own exactly that name and nothing that merely looks like it.
+  it("owns the operator capability file and only its exact name", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(stateDir, { recursive: true });
+    const owned = ["operator-capability-1983.json", "operator-capability-65535.json"];
+    const foreign = [
+      "operator-capability-0.json",
+      "operator-capability-65536.json",
+      "operator-capability-01983.json",
+      "operator-capability-1983.json.bak",
+      "operator-capability-.json",
+    ];
+    for (const name of [...owned, ...foreign]) touch(join(stateDir, name));
+    const scan = scanRuntimeState(stateDir);
+    for (const name of owned) expect(categoryOf(scan, name)).toBe("lifecycle");
+    expect(scan.retained.map((node) => node.relPath).sort()).toEqual([...foreign].sort());
+  });
+
   it("classifies every Keiko-owned artifact with the correct category", () => {
     const stateDir = seedRuntimeState(makeRoot());
     const scan = scanRuntimeState(stateDir);
