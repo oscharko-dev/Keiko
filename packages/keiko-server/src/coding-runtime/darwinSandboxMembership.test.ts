@@ -47,8 +47,9 @@ function channel(): Channel {
 
 // The signal rules of the native profile (keiko-sandbox seatbelt-execution-root.ts).
 const SIGNAL_PROFILE =
-  "(version 1)(allow default)(deny signal process-info*)" +
-  "(allow signal process-info* (target self) (target same-sandbox))";
+  "(version 1)(allow default)(deny signal process-info* mach-priv-task-port mach-task-name)" +
+  "(allow signal process-info* mach-priv-task-port mach-task-name " +
+  "(target self) (target same-sandbox))";
 
 function alive(pid: number | undefined): boolean {
   if (pid === undefined) return false;

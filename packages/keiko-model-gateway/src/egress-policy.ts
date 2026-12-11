@@ -196,6 +196,17 @@ function embeddedIpv4FromHextets(
   );
 }
 
+// RFC 8215 local-use IPv4/IPv6 translation (64:ff9b:1::/48) is not globally reachable and its
+// embedding depends on a site's own translator, which Keiko does not configure. It is never public:
+// a non-public IPv4 in the common /96 position keeps that address's own class, so a metadata or
+// link-local alias stays as blocked as its literal form, and anything else is private (#4673).
+function localUseTranslationClass(hextets: readonly number[]): OutboundTargetClass | undefined {
+  if (hextets[0] !== 0x64 || hextets[1] !== 0xff9b || hextets[2] !== 1) return undefined;
+  const embedded = hextetPairToIpv4(hextets[6], hextets[7]);
+  const embeddedClass = embedded === undefined ? "private" : classifyIpv4(embedded);
+  return embeddedClass === "public" || embeddedClass === "loopback" ? "private" : embeddedClass;
+}
+
 function isIpv6Multicast(hextets: readonly number[]): boolean {
   return (hextets[0] ?? 0) >= 0xff00;
 }
@@ -205,6 +216,8 @@ function isIpv6Multicast(hextets: readonly number[]): boolean {
 function classifyIpv6ByHextets(hextets: readonly number[]): OutboundTargetClass | undefined {
   const embeddedIpv4 = embeddedIpv4FromHextets(hextets);
   if (embeddedIpv4 !== undefined) return classifyIpv4(embeddedIpv4);
+  const localUse = localUseTranslationClass(hextets);
+  if (localUse !== undefined) return localUse;
   return isIpv6Multicast(hextets) ? "multicast" : undefined;
 }
 
