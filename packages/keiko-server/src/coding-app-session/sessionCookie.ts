@@ -45,8 +45,8 @@ export const APP_SESSION_PROJECTS_COOKIE_PATH = "/api/projects";
 /**
  * Chat review observation (GET) and decision (POST) revalidate the original paired app session.
  * The route carries the approval id as its last segment, so this prefix contains exactly those two
- * routes (pinned by `chatWriteApprovalCookieScope.test.ts`); the generic connector approval routes
- * live elsewhere and never receive the cookie.
+ * routes (pinned by `chatWriteApprovalCookieScope.test.ts`). The generic connector approval routes
+ * get their own projection and are admitted only by the paired human ingress.
  */
 export const APP_SESSION_CHAT_APPROVAL_COOKIE_PATH =
   "/api/atlassian-connectors/chat-write-approval";
@@ -188,11 +188,14 @@ export function readSessionCookieObservation(req: IncomingMessage): {
   readonly distinctProofCount: number;
 } {
   const values = presentedSessionProofs(req);
-  const value = values[0];
+  // RFC 6265 §4.2.2 leaves duplicate-name ordering undefined, so the reading never depends on it:
+  // repeated copies of one proof and empty retired projections are ignored, and two different
+  // non-empty proofs are a conflict that authenticates nothing.
+  const distinct = [...new Set(values.filter((candidate) => candidate.length > 0))];
   return {
-    cookieToken: value === undefined || value.length === 0 ? undefined : value,
+    cookieToken: distinct.length === 1 ? distinct[0] : undefined,
     presentedProofCount: values.length,
-    distinctProofCount: new Set(values.filter((candidate) => candidate.length > 0)).size,
+    distinctProofCount: distinct.length,
   };
 }
 /** Read the app-session cookie value without exposing it to diagnostics. */

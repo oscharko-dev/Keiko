@@ -28,6 +28,7 @@ import {
   clearSessionCookie,
   clearSessionCookies,
   readSessionCookie,
+  readSessionCookieObservation,
   requestIsSecure,
   serializeSessionCookie,
   serializeSessionCookies,
@@ -233,6 +234,34 @@ describe("readSessionCookie", () => {
   it("returns undefined when the cookie header is absent or the cookie is missing", () => {
     expect(readSessionCookie(requestWith({}))).toBeUndefined();
     expect(readSessionCookie(requestWith({ cookie: "other=1" }))).toBeUndefined();
+  });
+
+  it("reads one proof independently of duplicate order and empty retired projections", () => {
+    const name = APP_SESSION_COOKIE_NAME;
+    for (const cookie of [
+      `${name}=; ${name}=sess_x.secret`,
+      `${name}=sess_x.secret; ${name}=`,
+      `${name}=sess_x.secret; ${name}=sess_x.secret`,
+      `${name}=; ${name}=sess_x.secret; ${name}=; ${name}=sess_x.secret`,
+    ]) {
+      expect(readSessionCookieObservation(requestWith({ cookie }))).toEqual({
+        cookieToken: "sess_x.secret",
+        presentedProofCount: cookie.split(";").length,
+        distinctProofCount: 1,
+      });
+    }
+  });
+
+  it("authenticates nothing when two different non-empty proofs are presented, in either order", () => {
+    const name = APP_SESSION_COOKIE_NAME;
+    for (const cookie of [
+      `${name}=sess_a.one; ${name}=sess_b.two`,
+      `${name}=sess_b.two; ${name}=; ${name}=sess_a.one`,
+    ]) {
+      const observation = readSessionCookieObservation(requestWith({ cookie }));
+      expect(observation.cookieToken).toBeUndefined();
+      expect(observation.distinctProofCount).toBe(2);
+    }
   });
 
   it("returns undefined for an empty app-session value", () => {

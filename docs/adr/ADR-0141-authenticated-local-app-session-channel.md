@@ -168,10 +168,15 @@ endpoint. Valid-cookie reloads remain automatic and do not widen authority.
 The active inventory includes the `/api/atlassian-connectors/chat-write-approval` projection for
 ordinary Chat Jira review observation and decisions (#4288). A cookie Path matches by prefix, and
 the approval id is the last segment of the route, so the Chat review routes (`GET` and `POST`
-`/api/atlassian-connectors/chat-write-approval/:approvalId`) own their own prefix and the generic
-connector approval routes under `/api/atlassian-connectors/action-approvals` never receive the
-cookie. The route table, not a convention, proves this (`chatWriteApprovalCookieScope.test.ts`), and
-no generic approval handler consults the session. The projection carries the same existing HttpOnly,
+`/api/atlassian-connectors/chat-write-approval/:approvalId`) own their own prefix, and the Chat
+review projection never reaches the generic connector approval routes under
+`/api/atlassian-connectors/action-approvals`. Amended 2026-12-11 (#4673): those generic routes are
+human routes like every other browser route, so they receive only their own
+`/api/atlassian-connectors/action-approvals` projection and are admitted solely by the paired
+browser ingress; a runtime or unpaired caller can never approve a connector action. No generic
+approval handler consults the session beyond that ingress, and no generic route reads or decides a
+Chat review. The route table and the mounted routes, not a convention, prove this
+(`chatWriteApprovalCookieScope.test.ts`, `chatWriteApprovalRoutes.test.ts`). The projection carries the same existing HttpOnly,
 SameSite=Strict bearer, and sign-out clears it through the same inventory. A retained pending review
 checks the original live session, exact action and original expiry before a claim and before
 dispatch. An observed review may keep its bounded worker across page reload; the worker's timers are
