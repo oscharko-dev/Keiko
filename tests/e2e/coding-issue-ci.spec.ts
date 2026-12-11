@@ -101,9 +101,10 @@ test("#3388 @coding-issue-ci pending failure approved repair new head and techni
   expect(ready.humanReview).toMatchObject({ requiredCount: 1, approvedCount: 0 });
   await expect(page.getByText("Technical checks ready", { exact: true })).toBeVisible();
   await awaitPersistedCiReadinessShown(page, stateDir, "technical-ready");
-  await expect(page.getByText("Technical checks ready", { exact: true })).toBeVisible();
-  technicalReadyDisplay = { state: "technical-ready", headSha: ready.headSha };
+  // A reload can also bring back the journey outcome card, which names the same state.
   const ci = page.getByRole("region", { name: "CI readiness", exact: true });
+  await expect(ci.getByText("Technical checks ready", { exact: true })).toBeVisible();
+  technicalReadyDisplay = { state: "technical-ready", headSha: ready.headSha };
   await expect(ci).toContainText("Draft pull request");
   await expect(ci.getByRole("button")).toHaveCount(0);
   await captureCiModes(page);
