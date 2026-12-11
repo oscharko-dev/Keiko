@@ -18,7 +18,7 @@ test("loads the workspace after launcher pairing @smoke", async ({ browser, base
     // The redeemed fragment opens the desktop itself, not a loading or failure surface.
     const navigation = page.getByRole("navigation", { name: "Primary workspace navigation" });
     await expect(navigation).toBeVisible();
-    await expect(page.getByRole("button", { name: "New chat" })).toBeEnabled();
+    await expect(navigation.getByRole("button", { name: "New chat", exact: true })).toBeEnabled();
     await expect
       .poll(async () => (await page.request.get("/api/workspace/state")).status())
       .toBe(200);
