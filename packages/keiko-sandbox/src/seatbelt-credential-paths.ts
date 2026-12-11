@@ -111,9 +111,10 @@ function buildCredentialPathRule(certificateFiles: readonly string[]): string {
   const plain = segments.filter(
     (segment) => !exemptable.includes(segment) && !trust.includes(segment),
   );
+  // A hard link or a clone would give a credential file a second, unmatched name (#4673 M-2).
   return (
-    `(deny file-read* file-write* (regex ${pathRegexArguments(plain)}))` +
-    "(deny file-read* file-write* (require-all " +
+    `(deny file-read* file-write* file-link file-clone (regex ${pathRegexArguments(plain)}))` +
+    "(deny file-read* file-write* file-link file-clone (require-all " +
     `(regex ${pathRegexArguments(exemptable)}) ` +
     `(require-not (regex ${JSON.stringify("/" + exemptSegment + "$")}))))` +
     trustBundleRule(trust, certificateFiles)

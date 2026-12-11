@@ -6,8 +6,16 @@
 // no network at all. npm is told to refuse those itself (`registryEgressEnv`). What flows through
 // a tunnel is npm's TLS session with the registry, verified by npm against the registry's
 // certificate; the proxy only decides where a connection may go.
+//
+// #4673 M-5: the proxy listens on loopback, which a native run's shell reaches too, so a CONNECT
+// must carry this install's random credential. npm reads it from an owner-only user configuration
+// (`writeRegistryEgressUserconfig`), never from its environment or arguments, which every process
+// of the same OS user can read; a native run is denied every `.npmrc` by name.
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
+import { join } from "node:path";
 
 // npm opens at most `maxsockets` (15) connections per origin; the ceiling leaves room for that and
 // refuses a flood rather than queueing it.
@@ -28,8 +36,10 @@ export interface RegistryEgressCounts {
 }
 
 export interface RegistryEgressProxy {
-  // `http://127.0.0.1:<port>`, the value npm's `proxy` and `https-proxy` are set to.
+  // `http://127.0.0.1:<port>`, credential-free; npm's `proxy` adds the credential to it.
   readonly url: string;
+  // The install's proxy credential, required on every CONNECT.
+  readonly credential: string;
   readonly counts: () => RegistryEgressCounts;
   // The code of a server-level fault (for example EMFILE on accept) that closed the proxy while the
   // install ran, or undefined. The install then fails: its egress was cut, not confined.
@@ -60,12 +70,12 @@ export interface RegistryEgressOptions {
  * registry tarballs (npm/cli#9347); Keiko requires npm 11.16.0 or later.
  */
 export function registryEgressEnv(
-  proxyUrl: string,
+  userconfig: string,
   registry: string,
 ): Readonly<Record<string, string>> {
   return {
-    npm_config_proxy: proxyUrl,
-    npm_config_https_proxy: proxyUrl,
+    // The proxy, with its credential, comes from this file only (`writeRegistryEgressUserconfig`).
+    npm_config_userconfig: userconfig,
     npm_config_noproxy: "",
     npm_config_allow_git: "none",
     npm_config_allow_remote: "none",
@@ -73,6 +83,38 @@ export function registryEgressEnv(
     npm_config_allow_directory: "root",
     npm_config_registry: registry,
   };
+}
+
+const PROXY_USER = "keiko";
+
+/** The proxy URL with this install's credential, as npm's `proxy` and `https-proxy` name it. */
+export function authenticatedProxyUrl(
+  proxy: Pick<RegistryEgressProxy, "url" | "credential">,
+): string {
+  const url = new URL(proxy.url);
+  url.username = PROXY_USER;
+  url.password = proxy.credential;
+  return url.href;
+}
+
+/**
+ * Writes the install's npm user configuration, owner-only, in a fresh owner-only folder under
+ * `parent` (the install's execution root, the only place its step may read), and returns its path.
+ */
+export function writeRegistryEgressUserconfig(
+  parent: string,
+  proxy: Pick<RegistryEgressProxy, "url" | "credential">,
+): string {
+  const directory = mkdtempSync(join(parent, ".keiko-npm-"));
+  const userconfig = join(directory, ".npmrc");
+  const url = authenticatedProxyUrl(proxy);
+  writeFileSync(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, { mode: 0o600, flag: "wx" });
+  return userconfig;
+}
+
+function proxyAuthorized(request: IncomingMessage, expected: Buffer): boolean {
+  const presented = Buffer.from(request.headers["proxy-authorization"] ?? "", "utf8");
+  return presented.length === expected.length && timingSafeEqual(presented, expected);
 }
 
 interface Destination {
@@ -184,6 +226,11 @@ export async function startRegistryEgressProxy(
   const connectUpstream =
     options.connectUpstream ?? ((host: string, port: number): Socket => connect({ host, port }));
   const state: ProxyState = { allowed: 0, refused: 0, sockets: new Set() };
+  const credential = randomBytes(32).toString("hex");
+  const expected = Buffer.from(
+    `Basic ${Buffer.from(`${PROXY_USER}:${credential}`).toString("base64")}`,
+    "utf8",
+  );
   const server = createServer((_request, response) => {
     // A plain-HTTP request names its destination in the request line; none is approved.
     state.refused += 1;
@@ -195,7 +242,10 @@ export async function startRegistryEgressProxy(
   });
   server.on("connect", (request: IncomingMessage, client: Socket, head: Buffer) => {
     track(state, client);
-    if ((request.url ?? "").toLowerCase() !== destination.authority) {
+    if (
+      !proxyAuthorized(request, expected) ||
+      (request.url ?? "").toLowerCase() !== destination.authority
+    ) {
       refuse(state, client);
       return;
     }
@@ -213,6 +263,7 @@ export async function startRegistryEgressProxy(
   options.inspectServer?.(server);
   return {
     url: `http://127.0.0.1:${String(port)}`,
+    credential,
     counts: () => ({ allowed: state.allowed, refused: state.refused }),
     fault: () => state.fault,
     close: () => closeProxy(server, state),

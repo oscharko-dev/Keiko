@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInfo, WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -1019,6 +1019,7 @@ describe("runDependencyBootstrap — registry egress", () => {
     let closed = 0;
     return {
       url: "http://127.0.0.1:4873",
+      credential: "f".repeat(64),
       counts: () => counts,
       fault: () => fault,
       close: (): Promise<void> => {
@@ -1368,16 +1369,28 @@ describe("runDependencyBootstrap — registry egress", () => {
     const proxy = fakeEgressProxy({ allowed: 3, refused: 0 });
     const rec = recordingSpawn();
     scriptChildClose(rec.child, { exitCode: 0 });
+    const userconfigs: string[] = [];
+    const spawnReadingUserconfig: DependencyBootstrapDeps["spawn"] = (command, args, options) => {
+      userconfigs.push(readFileSync(String(options.env.npm_config_userconfig), "utf8"));
+      return rec.fn(command, args, options);
+    };
 
     const outcome = await runDependencyBootstrap(plan, {
-      ...bootstrapDepsFor(root, rec.fn),
+      ...bootstrapDepsFor(root, spawnReadingUserconfig),
       startEgressProxy: () => Promise.resolve(proxy),
     });
 
     const env = rec.calls()[0]?.options.env;
-    expect(env).toMatchObject(registryEgressEnv(proxy.url, DEPENDENCY_APPROVED_REGISTRY));
-    // The configuration is only as good as its wiring: the proxy itself must reach the child.
-    expect(env?.npm_config_https_proxy).toBe(proxy.url);
+    const userconfig = String(env?.npm_config_userconfig);
+    expect(env).toMatchObject(registryEgressEnv(userconfig, DEPENDENCY_APPROVED_REGISTRY));
+    // The configuration is only as good as its wiring: the proxy and its credential reach npm in
+    // the install's own user configuration, inside the execution root, and nowhere else.
+    expect(userconfig.startsWith(join(root, ".keiko-npm-"))).toBe(true);
+    expect(userconfigs[0]).toContain(
+      `https-proxy=http://keiko:${proxy.credential}@127.0.0.1:4873/`,
+    );
+    expect(JSON.stringify(env)).not.toContain(proxy.credential);
+    expect(existsSync(dirname(userconfig))).toBe(false);
     expect(outcome.summary).toMatchObject({
       state: "installed",
       egress: { allowed: 3, refused: 0 },

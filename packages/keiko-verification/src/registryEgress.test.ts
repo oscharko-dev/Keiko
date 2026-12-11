@@ -1,10 +1,14 @@
 import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
+  writeRegistryEgressUserconfig,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
 
@@ -59,9 +63,14 @@ async function proxyWith(
 }
 
 // Sends a raw CONNECT and resolves with the status line the proxy answered and the open socket.
+function proxyAuthorization(proxy: RegistryEgressProxy): string {
+  return `Proxy-Authorization: Basic ${Buffer.from(`keiko:${proxy.credential}`).toString("base64")}\r\n`;
+}
+
 async function connectThrough(
   proxy: RegistryEgressProxy,
   authority: string,
+  authorization: string = proxyAuthorization(proxy),
 ): Promise<{ status: string; socket: Socket }> {
   const socket = connect({ host: "127.0.0.1", port: Number(new URL(proxy.url).port) });
   cleanups.push(() => {
@@ -69,7 +78,7 @@ async function connectThrough(
     return Promise.resolve();
   });
   await once(socket, "connect");
-  socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`);
+  socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n${authorization}\r\n`);
   const [chunk] = (await once(socket, "data")) as [Buffer];
   return { status: chunk.toString("latin1").split("\r\n")[0] ?? "", socket };
 }
@@ -110,7 +119,7 @@ describe("startRegistryEgressProxy", () => {
     // The first bytes of the tunnel travel in the same write as the request, as a client that
     // does not wait for the 200 sends its TLS ClientHello.
     socket.write(
-      "CONNECT registry.npmjs.org:443 HTTP/1.1\r\nHost: registry.npmjs.org:443\r\n\r\nping",
+      `CONNECT registry.npmjs.org:443 HTTP/1.1\r\nHost: registry.npmjs.org:443\r\n${proxyAuthorization(proxy)}\r\nping`,
     );
 
     await vi.waitFor(() => {
@@ -207,6 +216,47 @@ describe("startRegistryEgressProxy", () => {
     expect(proxy.counts()).toEqual({ allowed: 1, refused: 0 });
   });
 
+  // #4673 M-5: another process on loopback, a native run's shell among them, holds no credential.
+  it("refuses a CONNECT without this install's credential, even to the approved registry", async () => {
+    const dialled: string[] = [];
+    const proxy = await proxyWith((host, port) => {
+      dialled.push(`${host}:${String(port)}`);
+      return connect({ host: "127.0.0.1", port: 9 });
+    });
+    const other = await proxyWith();
+    for (const authorization of [
+      "",
+      "Proxy-Authorization: Basic \r\n",
+      proxyAuthorization(other),
+      proxyAuthorization(proxy).replace("Basic", "Bearer"),
+    ]) {
+      const { status } = await connectThrough(proxy, "registry.npmjs.org:443", authorization);
+      expect(status).toBe("HTTP/1.1 403 Forbidden");
+    }
+    expect(dialled).toEqual([]);
+    expect(proxy.counts()).toEqual({ allowed: 0, refused: 4 });
+  });
+
+  it("hands npm its credential in an owner-only user configuration, never its environment", () => {
+    const parent = mkdtempSync(join(tmpdir(), "keiko-egress-userconfig-"));
+    cleanups.push(() => {
+      rmSync(parent, { recursive: true, force: true });
+      return Promise.resolve();
+    });
+    const proxy = { url: "http://127.0.0.1:4873", credential: "c".repeat(64) };
+    const userconfig = writeRegistryEgressUserconfig(parent, proxy);
+    expect(userconfig.startsWith(join(parent, ".keiko-npm-"))).toBe(true);
+    expect(readFileSync(userconfig, "utf8")).toBe(
+      `proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n` +
+        `https-proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n`,
+    );
+    if (process.platform !== "win32") {
+      expect(statSync(userconfig).mode & 0o777).toBe(0o600);
+      expect(statSync(dirname(userconfig)).mode & 0o777).toBe(0o700);
+    }
+    expect(JSON.stringify(registryEgressEnv(userconfig, REGISTRY))).not.toContain(proxy.credential);
+  });
+
   it("survives a client that resets while it is being refused", async () => {
     const proxy = await proxyWith();
     const port = Number(new URL(proxy.url).port);
@@ -286,9 +336,8 @@ describe("startRegistryEgressProxy", () => {
 
 describe("registryEgressEnv", () => {
   it("routes every npm fetch through the proxy, bypasses nothing and refuses what it cannot see", () => {
-    expect(registryEgressEnv("http://127.0.0.1:4873", REGISTRY)).toEqual({
-      npm_config_proxy: "http://127.0.0.1:4873",
-      npm_config_https_proxy: "http://127.0.0.1:4873",
+    expect(registryEgressEnv("/work/.keiko-npm-x/.npmrc", REGISTRY)).toEqual({
+      npm_config_userconfig: "/work/.keiko-npm-x/.npmrc",
       npm_config_noproxy: "",
       npm_config_allow_git: "none",
       npm_config_allow_remote: "none",
