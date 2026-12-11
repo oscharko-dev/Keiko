@@ -33,7 +33,12 @@ import { logChatResponseMessages } from "./chat-activity.js";
 // JSON RouteResult BEFORE any SSE header so the client can fall back to the buffered route.
 
 import { startSseHeartbeat, openSseResponse } from "./sse.js";
-import { recordSseStreamFrame, whenSseWritable, writeSseFrame } from "./sse-write.js";
+import {
+  endSseStreamIfAuthorityEnded,
+  recordSseStreamFrame,
+  whenSseWritable,
+  writeSseFrame,
+} from "./sse-write.js";
 import {
   STREAMING,
   errorBody,
@@ -283,8 +288,11 @@ async function waitForStreamDelivery(res: RouteContext["res"]): Promise<void> {
 // — and the `res.on("close", …)` listener that emits the terminal `sse.stream.closed` line — is only
 // created lazily on the first recorded frame, so such a stream produced no closed line and no
 // correlationId, silently disappearing from the operator trail.
+// Like every other frame, a terminal frame reaches only a stream whose browser session is still live
+// (ADR-0141, #4673).
 function writeTerminalFrame(ctx: RouteContext, frame: string): void {
   if (ctx.res.writableEnded || ctx.res.destroyed) return;
+  if (endSseStreamIfAuthorityEnded(ctx.res)) return;
   recordSseStreamFrame(ctx.res, frame, ctx.correlationId);
   ctx.res.write(frame);
 }

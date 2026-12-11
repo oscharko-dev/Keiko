@@ -54,7 +54,7 @@ import { composeDiscussionDirectiveBlock } from "./discussion-prompt.js";
 import { STREAMING, type RouteContext } from "./routes.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
-import { SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
+import { bindRequestStreamAuthority, SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { RuntimeGatewayConfig } from "./deps.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
@@ -4674,6 +4674,35 @@ describe("desktop chat SSE streaming handler", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // ADR-0141 (#4673): the terminal `done` frame is written only while the browser session that
+  // opened the stream is still live, like every other frame.
+  it("writes no terminal done frame once the stream's browser session has ended", async () => {
+    const chatId = seedChat();
+    const captured = captureResWithEvents();
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      modelId: CHAT_MODEL,
+      content: "hello ended session",
+    });
+    let live = true;
+    Object.assign(captured.res, { req });
+    bindRequestStreamAuthority(req, () => live);
+    // The session ends while the provider is still answering, before any frame reaches the stream.
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("answer")),
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+        live = false;
+        yield { type: "done", response: normalizedResponse("answer") };
+      },
+    };
+    await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
+
+    expect(parseSse(captured.writes)).toEqual([]);
+    expect(captured.destroyed).toBe(true);
   });
 
   it("destroys the socket and aborts the controller when the reader stalls after res.write() returns false (backpressure)", async () => {
