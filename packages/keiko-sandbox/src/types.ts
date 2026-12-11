@@ -95,6 +95,12 @@ export interface RuntimeGatewayFilesystem {
    * rules, which still decide whether their directory is readable at all (#4271). Absent means none.
    */
   readonly certificateReadFiles?: readonly string[] | undefined;
+  /**
+   * Native profile only: loopback ports the process tree may never connect to, in any mode: the
+   * ports that serve the BFF's human routes (ADR-0141). A run reaches Keiko only through the
+   * runtime loopback port its gateway names. Absent means none.
+   */
+  readonly deniedLoopbackPorts?: readonly number[] | undefined;
 }
 
 // Which enforcing backends a host has available. Produced by the probe, then fed into the PURE

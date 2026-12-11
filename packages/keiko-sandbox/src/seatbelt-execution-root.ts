@@ -132,6 +132,7 @@ const OPTIONAL_GATEWAY_FILESYSTEM_KEYS = new Set([
   "linkFreeWriteRoots",
   "linkedFiles",
   "certificateReadFiles",
+  "deniedLoopbackPorts",
 ]);
 
 function validRoot(value: unknown): value is string {
@@ -207,7 +208,24 @@ function validOptionalRoots(value: Record<string, unknown>): boolean {
     validProtectedWriteRoots(value) &&
     validLinkFreeWriteRoots(value) &&
     validLinkedFiles(value) &&
-    validCertificateReadFiles(value)
+    validCertificateReadFiles(value) &&
+    validDeniedLoopbackPorts(value)
+  );
+}
+
+const NATIVE_DENIED_LOOPBACK_PORTS_MAX = 4;
+
+/** A denied loopback port is a TCP port of the writable native profile, each named once. */
+function validDeniedLoopbackPorts(value: Record<string, unknown>): boolean {
+  const ports = value.deniedLoopbackPorts;
+  if (ports === undefined) return true;
+  return (
+    value.workspaceAccess === "read-write" &&
+    Array.isArray(ports) &&
+    ports.length > 0 &&
+    ports.length <= NATIVE_DENIED_LOOPBACK_PORTS_MAX &&
+    new Set(ports).size === ports.length &&
+    ports.every((port) => Number.isSafeInteger(port) && port > 0 && port <= 65_535)
   );
 }
 

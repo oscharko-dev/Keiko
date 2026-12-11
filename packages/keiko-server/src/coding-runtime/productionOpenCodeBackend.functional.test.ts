@@ -225,6 +225,7 @@ describe("production OpenCode backend functional pipeline", () => {
       workspaceLifecycle: fixture.lifecycle,
       script: fixture.script,
       uiPort: await reserveLoopbackPort(),
+      runtimePort: await reserveLoopbackPort(),
     });
     disposers.push(async () => {
       await deps.codingRuntimeOrchestrator?.shutdown();

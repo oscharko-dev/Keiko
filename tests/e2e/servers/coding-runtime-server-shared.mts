@@ -71,6 +71,7 @@ import {
   type VerificationRunnerManager,
 } from "../../../packages/keiko-server/src/editor/verificationRunner.js";
 import { createUiServer, UI_HOST } from "../../../packages/keiko-server/src/server.js";
+import { listenRuntimeLoopback } from "../../../packages/keiko-server/src/runtime-loopback.js";
 import { processServerLogSink } from "../../../packages/keiko-server/src/process-log-sink.js";
 import { createInMemoryUiStore } from "../../../packages/keiko-server/src/store/index.js";
 import { createCodingRuntimeSnapshotStore } from "../../../packages/keiko-server/src/coding-runtime/codingRuntimeSnapshotStore.js";
@@ -940,6 +941,7 @@ function productionDiscoveryComposition(
   stateDir: string,
   port: number,
   services: JourneyWorkspaceServices,
+  runtimePort: number,
 ): JourneyComposition {
   const observeGatewayRequest = gatewayObserver();
   const deps = productionDiscoveryBffDeps({
@@ -952,6 +954,7 @@ function productionDiscoveryComposition(
     workspaceReconciliation: services.reconciliation,
     script: journeyScript(config, stateDir),
     uiPort: port,
+    runtimePort,
     ...(config.launcherSessionSecret === undefined
       ? {}
       : { launcherSessionSecret: config.launcherSessionSecret }),
@@ -1098,14 +1101,17 @@ export async function runCodingRuntimeJourneyServer(
   const services = createWorkspaceServices(managedRoot);
   if (config.issue !== undefined || config.commit === true)
     services.uiStore.createProject(config.repositoryRoot(stateDir), config.fixtureLabel);
+  // ADR-0141: the runtime routes' own loopback port, reserved before the composition names it.
+  const runtimeLoopback = await listenRuntimeLoopback();
   const composition =
     config.runtime === "scripted"
       ? scriptedComposition(config, stateDir, port, services)
-      : productionDiscoveryComposition(config, stateDir, port, services);
+      : productionDiscoveryComposition(config, stateDir, port, services, runtimeLoopback.port);
   if (config.runtime === "production-discovery") {
     assertProductionDiscovery(composition.deps);
     if (process.env.KEIKO_2483_EXPECT_UNAVAILABLE_REASON !== undefined) {
       await composition.deps.dispose?.();
+      await runtimeLoopback.close();
       return;
     }
   }
@@ -1117,6 +1123,7 @@ export async function runCodingRuntimeJourneyServer(
     port,
     handlerDeps: composition.deps,
     activityLog: processServerLogSink(),
+    runtimeLoopback,
   });
   registerShutdown(server, composition);
   await new Promise<void>((resolve) => {

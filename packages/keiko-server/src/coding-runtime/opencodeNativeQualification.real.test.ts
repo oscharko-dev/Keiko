@@ -424,6 +424,8 @@ interface LaunchOptions {
    * Full access (`openCodeNativeEgress`), so no other test here can reach beyond this machine.
    */
   readonly egress?: OpenCodeNativeEgress | undefined;
+  /** The loopback ports the profile denies, as production denies the BFF's human ports (ADR-0141). */
+  readonly deniedLoopbackPorts?: readonly number[] | undefined;
 }
 
 const PRODUCTION_LAUNCH: LaunchOptions = {
@@ -604,6 +606,9 @@ function launch(
         fixture.workspace,
         ...external,
       ]),
+      ...(options.deniedLoopbackPorts === undefined
+        ? {}
+        : { deniedLoopbackPorts: options.deniedLoopbackPorts }),
     },
     ...(options.egress === undefined ? {} : { egress: options.egress }),
   });
@@ -2502,6 +2507,49 @@ describe("pinned native OpenCode plan tool (T19)", () => {
         "supervised-coding": "stdout=yes stderr=yes fd=yes",
         "autonomous-delivery": "stdout=yes stderr=yes fd=yes",
       });
+    },
+    240_000,
+  );
+
+  // ADR-0141: a run reaches Keiko only on its runtime port. The BFF's human port, where the public
+  // and browser routes live, refuses the connection in every mode, Full access included, while
+  // another loopback listener (a dev server the run talks to) stays reachable.
+  it.skipIf(skip)(
+    "keeps the BFF's human port unreachable from a run's shell, in every mode",
+    async () => {
+      const answer = (_request: IncomingMessage, response: ServerResponse): void => {
+        response.end("reached");
+      };
+      const human = createServer(answer);
+      const other = createServer(answer);
+      const humanPort = await listenOnLoopback(human);
+      const otherPort = await listenOnLoopback(other);
+      const reach = (name: string, port: number): string =>
+        `curl -s --max-time 5 http://127.0.0.1:${String(port)}/api/coding-workbench/app-session/open-browser ` +
+        `>/dev/null; echo ${name}=$?`;
+      try {
+        const measured: Record<string, string> = {};
+        for (const mode of ALL_MODES) {
+          await withRun(
+            { mode, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [humanPort] },
+            async (run) => {
+              const result = await scriptedTurn(
+                run,
+                shell(`${reach("human", humanPort)}; ${reach("other", otherPort)}`),
+              );
+              measured[mode] = exitVerdicts(result, ["human", "other"]);
+            },
+          );
+        }
+        expect(measured).toEqual({
+          "governed-assist": "human=refused other=0",
+          "supervised-coding": "human=refused other=0",
+          "autonomous-delivery": "human=refused other=0",
+        });
+      } finally {
+        human.close();
+        other.close();
+      }
     },
     240_000,
   );

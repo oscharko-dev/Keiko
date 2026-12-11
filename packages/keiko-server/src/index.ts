@@ -4,6 +4,11 @@
 // and token-scoped WebSocket seams.
 
 export { createUiServer, DEFAULT_UI_PORT, UI_HOST, type UiServerDeps } from "./server.js";
+export {
+  KEIKO_RUNTIME_PORT_ENV,
+  listenRuntimeLoopback,
+  type RuntimeLoopbackListener,
+} from "./runtime-loopback.js";
 export { buildCspHeader, extractInlineScriptHashes } from "./csp.js";
 export { createLiveCspHeaderProvider, loadCspHeader } from "./load-csp.js";
 export { applySecurityHeaders } from "./headers.js";

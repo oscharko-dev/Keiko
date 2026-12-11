@@ -443,6 +443,37 @@ describe("long-lived gateway network confinement", () => {
     ).toThrow("runtime-gateway-policy-invalid");
   });
 
+  it("binds the denied human ports into the policy digest and never denies the run's own gateway", () => {
+    const filesystem = {
+      workspaceRoot: "/accepted/workspace",
+      workspaceAccess: "read-write" as const,
+      privateStateRoot: "/private/state",
+      runtimeReadRoot: "/immutable/runtime",
+    };
+    const native = { ...input, profile: "keiko-native" as const };
+    const plain = createRuntimeGatewayConfinement({ ...native, filesystem });
+    const guarded = createRuntimeGatewayConfinement({
+      ...native,
+      filesystem: { ...filesystem, deniedLoopbackPorts: [1984] },
+    });
+    expect(guarded.policyDigest).not.toBe(plain.policyDigest);
+    expect(isRuntimeGatewayConfinement(guarded)).toBe(true);
+    expect(guarded.filesystem?.deniedLoopbackPorts).toEqual([1984]);
+    // `input` names its gateway on 1983: a policy that denies it would strand the run.
+    expect(() =>
+      createRuntimeGatewayConfinement({
+        ...native,
+        filesystem: { ...filesystem, deniedLoopbackPorts: [1983] },
+      }),
+    ).toThrow("runtime-gateway-policy-invalid");
+    expect(() =>
+      createRuntimeGatewayConfinement({
+        ...input,
+        filesystem: { ...filesystem, workspaceAccess: "read-only", deniedLoopbackPorts: [1984] },
+      }),
+    ).toThrow("runtime-gateway-policy-invalid");
+  });
+
   it("refuses prototype-bearing filesystem input and a writable ancestor with a dot-prefix child", () => {
     const filesystem = {
       workspaceRoot: "/private/state/..accepted",

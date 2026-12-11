@@ -8,6 +8,8 @@ import {
   checkActivityLogReadiness,
   createUiServer,
   flushClientDiagnosticsIngestCounts,
+  KEIKO_RUNTIME_PORT_ENV,
+  listenRuntimeLoopback,
   persistActivityLogLossSummary,
   resolveLauncherSecretEnv,
   UI_HOST,
@@ -60,7 +62,12 @@ applyProcessWideEvidenceEnv(builtEnv, process.env);
 // ADR-0141 D2: the pairing secret arrives on standard input (or, for a lab harness, the
 // environment) and lives only in this view; `process.env` loses every launcher name, so no child
 // of this BFF inherits it. Resolved after the evidence directory is set, so its line lands there.
-const env = resolveLauncherSecretEnv(builtEnv);
+// ADR-0141: the runtime routes get their own loopback port, named before the composition below.
+const runtimeLoopback = await listenRuntimeLoopback();
+const env = {
+  ...resolveLauncherSecretEnv(builtEnv),
+  [KEIKO_RUNTIME_PORT_ENV]: String(runtimeLoopback.port),
+};
 // The product's own crash evidence: an uncaught exception or unhandled rejection is written as a
 // body-free `process.fatal` line before the process exits, as `keiko ui` does — resolved against
 // this SAME effective `env`, so the fatal line lands in `stateDir` like everything else this
@@ -94,6 +101,7 @@ const server = createUiServer({
   csp: buildCspHeader([]),
   port,
   handlerDeps,
+  runtimeLoopback,
 });
 
 server.listen(port, UI_HOST, () => {

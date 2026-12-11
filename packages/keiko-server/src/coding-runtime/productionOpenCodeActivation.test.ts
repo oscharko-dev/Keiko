@@ -92,32 +92,56 @@ describe("production OpenCode activation", () => {
     );
     const activity: ServerLogEvent[] = [];
     const result = resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }, { activity }),
+      activationInput(
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
+        { activity },
+      ),
     );
     expect(result.unavailableReason).toBeUndefined();
     expect(result.ports?.secureWorkspaceTextRead).toBeDefined();
     expect(activity[0]?.extra?.lane).toBe("dev-checkout");
     const normal = resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_CODING_RUNTIME_DEV_LANE: "0", KEIKO_UI_PORT: "1983" }),
+      activationInput({
+        ...staged.env,
+        KEIKO_CODING_RUNTIME_DEV_LANE: "0",
+        KEIKO_UI_PORT: "1983",
+        KEIKO_RUNTIME_PORT: "1984",
+      }),
     );
     expect(normal.unavailableReason).toBe("payload-missing");
     expect(normal.ports).toBeUndefined();
   });
 
-  it("derives the model gateway and tool facade from one production loopback origin", () => {
-    const endpoints = productionOpenCodeLoopbackEndpoints({ KEIKO_UI_PORT: "1983" });
+  it("derives the model gateway and tool facade from the runtime loopback origin only", () => {
+    const endpoints = productionOpenCodeLoopbackEndpoints({
+      KEIKO_UI_PORT: "1983",
+      KEIKO_RUNTIME_PORT: "1984",
+    });
     expect(endpoints).toEqual({
-      gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
-      toolFacadeUrl: "http://127.0.0.1:1983/api/coding-sidecar/tool",
+      gatewayUrl: "http://127.0.0.1:1984/api/coding-sidecar/gateway",
+      toolFacadeUrl: "http://127.0.0.1:1984/api/coding-sidecar/tool",
+      bffOrigin: "http://127.0.0.1:1983",
     });
     if (endpoints === undefined) throw new Error("expected production loopback endpoints");
     expect(new URL(endpoints.gatewayUrl).origin).toBe(new URL(endpoints.toolFacadeUrl).origin);
   });
 
+  it("refuses to name runtime endpoints without both loopback ports", () => {
+    expect(productionOpenCodeLoopbackEndpoints({ KEIKO_UI_PORT: "1983" })).toBeUndefined();
+    expect(productionOpenCodeLoopbackEndpoints({ KEIKO_RUNTIME_PORT: "1984" })).toBeUndefined();
+    expect(
+      productionOpenCodeLoopbackEndpoints({ KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "0" }),
+    ).toBeUndefined();
+  });
+
   it("names platform-unqualified without a discoverable runtime on this platform", () => {
     const result = resolveProductionOpenCodeActivation(
       activationInput(
-        { KEIKO_UI_PORT: "1983", KEIKO_CLI_BIN_PATH: "/nonexistent/entry.js" },
+        {
+          KEIKO_UI_PORT: "1983",
+          KEIKO_RUNTIME_PORT: "1984",
+          KEIKO_CLI_BIN_PATH: "/nonexistent/entry.js",
+        },
         {
           withSecureRead: true,
         },
@@ -131,7 +155,11 @@ describe("production OpenCode activation", () => {
   it("keeps the install-the-runtime answer for a macOS installation without a runtime package", () => {
     const result = resolveProductionOpenCodeActivation(
       activationInput(
-        { KEIKO_UI_PORT: "1983", KEIKO_CLI_BIN_PATH: "/nonexistent/entry.js" },
+        {
+          KEIKO_UI_PORT: "1983",
+          KEIKO_RUNTIME_PORT: "1984",
+          KEIKO_CLI_BIN_PATH: "/nonexistent/entry.js",
+        },
         { withSecureRead: true, platform: "darwin", arch: "x64" },
       ),
     );
@@ -145,6 +173,7 @@ describe("production OpenCode activation", () => {
         activationInput({
           ...staged.env,
           KEIKO_UI_PORT: "1983",
+          KEIKO_RUNTIME_PORT: "1984",
           KEIKO_CODING_SIDECAR_DISABLED: token,
         }),
       );
@@ -168,7 +197,7 @@ describe("production OpenCode activation", () => {
     const staged = devLaneFixture();
     unlinkSync(join(staged.root, "tsconfig.packages.json"));
     const result = resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }),
+      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }),
     );
     expect(result.unavailableReason).toBe("dev-lane-refused");
   });
@@ -177,7 +206,7 @@ describe("production OpenCode activation", () => {
     const staged = devLaneFixture();
     unlinkSync(staged.paths.executable);
     const result = resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }),
+      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }),
     );
     expect(result.unavailableReason).toBe("payload-missing");
   });
@@ -188,7 +217,10 @@ describe("production OpenCode activation", () => {
     unlinkSync(staged.paths.executable);
 
     const result = resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }, { activity }),
+      activationInput(
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
+        { activity },
+      ),
     );
 
     expect(result.unavailableReason).toBe("payload-missing");
@@ -236,7 +268,11 @@ describe("production OpenCode activation", () => {
 
     const result = resolveProductionOpenCodeActivation(
       activationInput(
-        { KEIKO_CLI_BIN_PATH: join(keikoRoot, "dist", "cli", "index.js"), KEIKO_UI_PORT: "1983" },
+        {
+          KEIKO_CLI_BIN_PATH: join(keikoRoot, "dist", "cli", "index.js"),
+          KEIKO_UI_PORT: "1983",
+          KEIKO_RUNTIME_PORT: "1984",
+        },
         { activity },
       ),
     );
@@ -266,7 +302,11 @@ describe("production OpenCode activation", () => {
 
     const result = resolveProductionOpenCodeActivation(
       activationInput(
-        { KEIKO_CLI_BIN_PATH: join(keikoRoot, "dist", "cli", "index.js"), KEIKO_UI_PORT: "1983" },
+        {
+          KEIKO_CLI_BIN_PATH: join(keikoRoot, "dist", "cli", "index.js"),
+          KEIKO_UI_PORT: "1983",
+          KEIKO_RUNTIME_PORT: "1984",
+        },
         { activity, platform: "win32", arch: "x64" },
       ),
     );
@@ -308,6 +348,7 @@ describe("production OpenCode activation", () => {
           {
             KEIKO_CLI_BIN_PATH: join(keikoRoot, "dist", "cli", "index.js"),
             KEIKO_UI_PORT: "1983",
+            KEIKO_RUNTIME_PORT: "1984",
             KEIKO_PORTABLE_MANAGEMENT: management,
           },
           { activity, platform: "win32", arch: "x64" },
@@ -354,6 +395,7 @@ describe("production OpenCode activation", () => {
           {
             KEIKO_CLI_BIN_PATH: join(appRoot, "dist", "cli", "index.js"),
             KEIKO_UI_PORT: "1983",
+            KEIKO_RUNTIME_PORT: "1984",
             ...(management === undefined ? {} : { KEIKO_PORTABLE_MANAGEMENT: management }),
           },
           { activity, platform: "linux", arch: "x64" },
@@ -375,7 +417,10 @@ describe("production OpenCode activation", () => {
     writeFileSync(staged.paths.executable, "tampered");
 
     resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }, { activity }),
+      activationInput(
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
+        { activity },
+      ),
     );
 
     expect(activity.at(-1)).toMatchObject({
@@ -387,7 +432,10 @@ describe("production OpenCode activation", () => {
   it("names secure-read-unavailable when workspace-root resolution is not composed", () => {
     const staged = devLaneFixture();
     const result = resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }, { withWorkspaceRoot: false }),
+      activationInput(
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
+        { withWorkspaceRoot: false },
+      ),
     );
     expect(result.ports).toBeUndefined();
     expect(result.unavailableReason).toBe("secure-read-unavailable");
@@ -397,7 +445,10 @@ describe("production OpenCode activation", () => {
     const staged = devLaneFixture();
     const stateDir = join(staged.root, "runtime-state");
     const result = resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }, { stateDir }),
+      activationInput(
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
+        { stateDir },
+      ),
     );
     expect(result.unavailableReason).toBeUndefined();
     expect(result.ports).toBeDefined();
@@ -428,6 +479,7 @@ describe("production OpenCode activation", () => {
       activationInput({
         ...staged.env,
         KEIKO_UI_PORT: "1983",
+        KEIKO_RUNTIME_PORT: "1984",
         ...(value === undefined ? {} : { KEIKO_CODING_REPOSITORY_ITEMS_ENABLED: value }),
       }),
     );
@@ -444,11 +496,13 @@ describe("production OpenCode activation", () => {
     const create = vi.spyOn(backendModule, "createProductionOpenCodeBackend");
     const relay = createRepositoryCredentialRelay({ activityLog: () => undefined });
     resolveProductionOpenCodeActivation({
-      ...activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }),
+      ...activationInput({ ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }),
       repositoryRelay: relay,
     });
     expect(create.mock.calls.at(-1)?.[0].repositoryRelay).toBe(relay);
-    resolveProductionOpenCodeActivation(activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }));
+    resolveProductionOpenCodeActivation(
+      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }),
+    );
     expect(create.mock.calls.at(-1)?.[0].repositoryRelay).toBeUndefined();
   });
 
@@ -461,7 +515,10 @@ describe("production OpenCode activation", () => {
     makeOwnerPrivateDirectory(stateDir);
     const create = vi.spyOn(backendModule, "createProductionOpenCodeBackend");
     resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }, { stateDir }),
+      activationInput(
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
+        { stateDir },
+      ),
     );
     const registry = create.mock.calls.at(-1)?.[0].operatorPluginRegistry;
     expect(registry?.()).toEqual({ state: "absent", plugins: [] });
@@ -477,7 +534,7 @@ describe("production OpenCode activation", () => {
     const activity: ServerLogEvent[] = [];
     const result = resolveProductionOpenCodeActivation(
       activationInput(
-        { ...staged.env, KEIKO_UI_PORT: "1983" },
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
         { platform: "win32", arch: "x64", stateDir, activity },
       ),
     );
@@ -522,6 +579,7 @@ describe("production OpenCode activation", () => {
           {
             ...staged.env,
             KEIKO_UI_PORT: "1983",
+            KEIKO_RUNTIME_PORT: "1984",
             ...(management === undefined ? {} : { KEIKO_PORTABLE_MANAGEMENT: management }),
           },
           { platform: "win32", arch: "x64", stateDir: join(staged.root, "runtime-state") },
@@ -536,7 +594,7 @@ describe("production OpenCode activation", () => {
     const staged = devLaneFixture();
     const result = resolveProductionOpenCodeActivation(
       activationInput(
-        { ...staged.env, KEIKO_UI_PORT: "1983" },
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
         { stateDir: join(staged.root, "runtime-state") },
       ),
     );
@@ -547,7 +605,10 @@ describe("production OpenCode activation", () => {
   it("prefers an injected secure-read port over dev-lane construction", () => {
     const staged = devLaneFixture();
     const result = resolveProductionOpenCodeActivation(
-      activationInput({ ...staged.env, KEIKO_UI_PORT: "1983" }, { withSecureRead: true }),
+      activationInput(
+        { ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" },
+        { withSecureRead: true },
+      ),
     );
     expect(result.ports?.secureWorkspaceTextRead).toBe(secureRead);
   });

@@ -120,6 +120,16 @@ a WebSocket. The check observes the session without renewing inactivity. An HTTP
 a constant `401 BROWSER_SESSION_REQUIRED`, independent of the requested object. The Activity Log
 records the request correlation, route template, and a closed refusal reason.
 
+The runtime routes also have their own loopback listener. The composition root reserves a second
+loopback port before it composes the handler dependencies and names it in `KEIKO_RUNTIME_PORT`;
+the runtime activation builds the gateway, tool facade, repository relay and MCP relay origins
+from that port only. The listener serves the routes whose authority is `runtime` and answers 404
+for everything else, the shell, the health probe and the app-session bootstrap included. The
+macOS native profile denies the ports that serve the human routes (the BFF's own and, in the dev
+lane, the runner's public proxy) after every network allow, in every mode, Full access included.
+On Windows the supervisor relays a run only to the port the run's open names, which is this one.
+A run therefore reaches no human or public route, whatever a route's classification says.
+
 The BFF's own server-side Editor agent client (the Editor producer turn and the OpenCode Editor
 bridge) reaches four human Editor routes over loopback without a browser: agent sessions,
 snapshot, actions and verification agent runs. It presents a per-process dispatch credential that

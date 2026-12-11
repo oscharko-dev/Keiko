@@ -277,8 +277,8 @@ export function buildGatewaySeatbeltCommand(
 // Gateway and tool facade are loopback, and so are the dev servers a test starts. Every other
 // destination, unix-socket peer included (ssh-agent, container daemons, the resolver), is denied
 // by the kernel before any traffic. `inherited` (Full access) adds no network rule at all.
-// The runtime endpoints share the BFF listener. The BFF checks browser sessions on human routes
-// and run-bound credentials on runtime routes in both network dispositions (ADR-0141).
+// The runtime endpoints have their own loopback listener; the BFF's human ports are denied after
+// this allow (ADR-0141).
 const NATIVE_LOOPBACK_ONLY_NETWORK_RULES =
   "(deny network*)" +
   '(allow network-outbound (remote ip "localhost:*"))' +
@@ -318,6 +318,17 @@ function nativeFullAccessUnixSocketRules(filesystem: RuntimeGatewayFilesystem): 
 }
 
 /**
+ * ADR-0141: the ports that serve the BFF's human routes are closed to the run in every mode. They
+ * come after every network allow, because the last matching rule wins, so the loopback allow below
+ * Full access and the inherited network at Full access both lose them.
+ */
+function nativeDeniedLoopbackPortRules(ports: readonly number[]): string {
+  return ports
+    .map((port) => `(deny network-outbound (remote ip "localhost:${String(port)}"))`)
+    .join("");
+}
+
+/**
  * The native profile (#3897): the agent runs its own shell and toolchains like standalone
  * OpenCode. What the kernel enforces for the whole process tree is the filesystem boundary (a read
  * allowlist of the workspace, the private state, the system and toolchain roots; writes only inside
@@ -345,7 +356,8 @@ function buildNativeSeatbeltCommand(
     nativeWorkspaceSeatbeltRules(filesystem) +
     (egress === "inherited"
       ? nativeFullAccessUnixSocketRules(filesystem)
-      : NATIVE_LOOPBACK_ONLY_NETWORK_RULES);
+      : NATIVE_LOOPBACK_ONLY_NETWORK_RULES) +
+    nativeDeniedLoopbackPortRules(filesystem.deniedLoopbackPorts ?? []);
   return { command: "/usr/bin/sandbox-exec", args: ["-p", profile, command, ...args] };
 }
 

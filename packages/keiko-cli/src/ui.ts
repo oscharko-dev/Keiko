@@ -42,9 +42,11 @@ import type {
   ImportLegacyUpdateAuditSnapshotOptions,
   LegacyUpdateAuditImportOutcome,
   PortableHandoffShutdownRequest,
+  RuntimeLoopbackListener,
   ServerLogThreshold,
   ServerLogSink,
   UiHandlerDeps,
+  UiServerDeps,
   UpdateStartupRecoveryCurrent,
   UpdateStartupRecoveryPort,
 } from "@oscharko-dev/keiko-server";
@@ -1440,6 +1442,7 @@ interface StartUiServerOptions {
   readonly stateDirSource: StateDirSource;
   readonly logLevel: ServerLogThreshold;
   readonly runtimeEnv: EnvSource;
+  readonly runtimeLoopback?: RuntimeLoopbackListener | undefined;
 }
 
 function startupRecoveryCurrent(parsed: UiCliArgs, env: EnvSource): UpdateStartupRecoveryCurrent {
@@ -1815,8 +1818,26 @@ function armExitEvidence(
   return exit;
 }
 
+function uiServerDeps(
+  options: StartUiServerOptions,
+  activityLog: ServerLogSink | undefined,
+  readiness: () => boolean,
+): UiServerDeps & { readonly handlerDeps: UiHandlerDeps } {
+  const { staticRoot, csp, cspProvider, parsed, handlerDeps, runtimeLoopback } = options;
+  return {
+    staticRoot,
+    csp,
+    ...(cspProvider === undefined ? {} : { cspProvider }),
+    port: parsed.port,
+    handlerDeps,
+    runtimeLoopback,
+    readiness,
+    ...(activityLog === undefined ? {} : { activityLog }),
+  };
+}
+
 async function startUiServer(options: StartUiServerOptions): Promise<void> {
-  const { staticRoot, csp, cspProvider, parsed, handlerDeps, io, deps, stateDir } = options;
+  const { parsed, handlerDeps, io, deps, stateDir } = options;
   const { runtimeEnv } = options;
   const isRealLaunch = deps.createServer === undefined;
   const launch = await launchActivityLog(options, isRealLaunch);
@@ -1838,15 +1859,7 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   };
   const recoveryCurrent = await reconcileBeforeListen(recoveryContext);
   advanceStartupProgress();
-  const server = await factory({
-    staticRoot,
-    csp,
-    ...(cspProvider === undefined ? {} : { cspProvider }),
-    port: parsed.port,
-    handlerDeps,
-    readiness: () => readiness.open,
-    ...(activityLog === undefined ? {} : { activityLog }),
-  });
+  const server = await factory(uiServerDeps(options, activityLog, () => readiness.open));
   applyServerTimeouts(server);
   advanceStartupProgress();
   await listen(server, parsed.port);
@@ -1949,7 +1962,53 @@ async function launchUiFromDeps(
   // a new load.
   const logLevel = (await loadServerModule()).resolveServerLogThreshold(effectiveEnv);
   advanceStartupProgress();
-  const runtimeEnv = withDefaultLocalRuntimeStateEnv(stateDir, parsed, effectiveEnv, cwd);
+  // ADR-0141: the runtime routes get their own loopback port, reserved before the handler
+  // dependencies are composed because the runtime activation names it in every run's configuration.
+  const runtimeLoopback =
+    deps.createServer === undefined
+      ? await (await loadServerModule()).listenRuntimeLoopback()
+      : undefined;
+  try {
+    return await launchWithRuntimeLoopback(
+      { parsed, staticRoot, csp, cwd, io, deps, stateDir, stateDirSource, logLevel },
+      withRuntimeLoopbackEnv(
+        withDefaultLocalRuntimeStateEnv(stateDir, parsed, effectiveEnv, cwd),
+        runtimeLoopback,
+      ),
+      runtimeLoopback,
+    );
+  } finally {
+    await runtimeLoopback?.close();
+  }
+}
+
+function withRuntimeLoopbackEnv(
+  env: EnvSource,
+  runtimeLoopback: RuntimeLoopbackListener | undefined,
+): EnvSource {
+  return runtimeLoopback === undefined
+    ? env
+    : { ...env, KEIKO_RUNTIME_PORT: String(runtimeLoopback.port) };
+}
+
+interface LaunchContext {
+  readonly parsed: UiCliArgs;
+  readonly staticRoot: string;
+  readonly csp: CspSnapshot;
+  readonly cwd: string;
+  readonly io: CliIo;
+  readonly deps: UiCliDeps;
+  readonly stateDir: string;
+  readonly stateDirSource: StateDirSource;
+  readonly logLevel: ServerLogThreshold;
+}
+
+async function launchWithRuntimeLoopback(
+  context: LaunchContext,
+  runtimeEnv: EnvSource,
+  runtimeLoopback: RuntimeLoopbackListener | undefined,
+): Promise<number> {
+  const { parsed, staticRoot, csp, cwd, io, deps, stateDir, stateDirSource, logLevel } = context;
   const handlerDeps = await buildHandlerDepsOrReport(
     parsed,
     cwd,
@@ -1977,6 +2036,7 @@ async function launchUiFromDeps(
       stateDirSource,
       logLevel,
       runtimeEnv,
+      runtimeLoopback,
     });
     return 0;
   } finally {

@@ -10,6 +10,7 @@ import type {
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts";
 import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
+import { KEIKO_RUNTIME_PORT_ENV } from "../runtime-loopback.js";
 import {
   createFetchEditorAgentHttpTransport,
   EditorAgentHttpClient,
@@ -286,18 +287,25 @@ export type ProductionOpenCodeActivationResult =
 export interface ProductionOpenCodeLoopbackEndpoints {
   readonly gatewayUrl: string;
   readonly toolFacadeUrl: string;
+  /** The BFF's own origin, where the Editor client reaches the human Editor routes. */
+  readonly bffOrigin: string;
 }
 
-/** Derives both sidecar endpoints from the one attested BFF loopback origin. */
+/**
+ * Derives both sidecar endpoints from the runtime loopback origin, which serves the runtime routes
+ * only, and keeps the BFF's own origin apart for the Editor client. Both ports are required.
+ */
 export function productionOpenCodeLoopbackEndpoints(
   env: NodeJS.ProcessEnv,
 ): ProductionOpenCodeLoopbackEndpoints | undefined {
-  const loopback = loopbackBaseUrl(env);
-  return loopback === undefined
+  const runtime = loopbackBaseUrl(env, KEIKO_RUNTIME_PORT_ENV);
+  const bffOrigin = loopbackBaseUrl(env, "KEIKO_UI_PORT");
+  return runtime === undefined || bffOrigin === undefined
     ? undefined
     : {
-        gatewayUrl: `${loopback}/api/coding-sidecar/gateway`,
-        toolFacadeUrl: `${loopback}/api/coding-sidecar/tool`,
+        gatewayUrl: `${runtime}/api/coding-sidecar/gateway`,
+        toolFacadeUrl: `${runtime}/api/coding-sidecar/tool`,
+        bffOrigin,
       };
 }
 
@@ -410,6 +418,7 @@ function activatedPorts(
       portable,
       runtimeStateRoot: input.runtimeStateDir,
       processEnv: input.env,
+      humanLoopbackPorts: humanLoopbackPorts(input.env),
       // #3903: the native profile admits the workspace's Markdown agents, commands and skills as
       // sanitized copies, read through this same helper.
       secureWorkspaceTextRead,
@@ -431,8 +440,7 @@ function activatedPorts(
       resolveGatewayRunMetadata:
         input.resolveGatewayRunMetadata ??
         ((): CodingWorkbenchSidecarGatewayRunMetadata | undefined => undefined),
-      // ADR-0043 D11-D14 (#3390): the SAME single attested loopback origin as the model
-      // gateway above, never a second listener's own port.
+      // ADR-0043 D11-D14 (#3390): the same runtime loopback origin as the model gateway above.
       toolFacadeUrl: endpoints.toolFacadeUrl,
       runtimeEvidence: input.runtimeEvidence,
       gatewayReadiness: input.gatewayReadiness,
@@ -444,7 +452,7 @@ function activatedPorts(
     editorAgentClient:
       input.editorAgentClient ??
       new EditorAgentHttpClient({
-        baseUrl: new URL(endpoints.gatewayUrl).origin,
+        baseUrl: endpoints.bffOrigin,
         // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
         transport: createFetchEditorAgentHttpTransport(
           bffInternalDispatchFetch(input.fetch ?? fetch),
@@ -709,8 +717,23 @@ function isDevLaneRuntime(
   return "lane" in portable;
 }
 
-function loopbackBaseUrl(env: NodeJS.ProcessEnv): string | undefined {
-  const port = Number(env.KEIKO_UI_PORT);
-  if (!Number.isSafeInteger(port) || port <= 0 || port > 65_535) return undefined;
+// The ports a browser reaches the BFF's human routes on: the BFF's own, and in the dev lane the
+// BFF behind the runner's public proxy. Never the runtime loopback port.
+function humanLoopbackPorts(env: NodeJS.ProcessEnv): readonly number[] {
+  return [...new Set([env.KEIKO_UI_PORT, env.KEIKO_DEV_BFF_PORT].map(Number))].filter(
+    (port) => isLoopbackPort(port) && port !== Number(env[KEIKO_RUNTIME_PORT_ENV]),
+  );
+}
+
+function isLoopbackPort(port: number): boolean {
+  return Number.isSafeInteger(port) && port > 0 && port <= 65_535;
+}
+
+function loopbackBaseUrl(
+  env: NodeJS.ProcessEnv,
+  variable: typeof KEIKO_RUNTIME_PORT_ENV | "KEIKO_UI_PORT",
+): string | undefined {
+  const port = Number(env[variable]);
+  if (!isLoopbackPort(port)) return undefined;
   return `http://127.0.0.1:${String(port)}`;
 }

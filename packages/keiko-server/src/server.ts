@@ -43,6 +43,7 @@ import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
+import type { RuntimeLoopbackListener } from "./runtime-loopback.js";
 
 configureActivityLogRouteRedactor(ROUTE_TEMPLATE_REDACTOR_ID, redactRoutePath);
 
@@ -99,6 +100,16 @@ export interface UiServerDeps {
   // health, API, static, and upgrade traffic; the CLI opens it only after in-process post-listen
   // reconciliation succeeds.
   readonly readiness?: (() => boolean) | undefined;
+  // The reserved runtime loopback listener (runtime-loopback.ts). Present, it serves the runtime
+  // routes only, on its own port, and closes with this server.
+  readonly runtimeLoopback?: RuntimeLoopbackListener | undefined;
+}
+
+// Which surface a listener serves: the BFF port serves every route; the runtime loopback port
+// serves the runtime routes and nothing else, not even static assets.
+interface ListenerSurface {
+  readonly port: number;
+  readonly runtimeOnly: boolean;
 }
 
 // Per-request scratch space the http-request line reads at response `close`, populated as the
@@ -258,6 +269,17 @@ function isRequestedCatalogRefresh(method: string, url: URL): boolean {
   );
 }
 
+// On the runtime loopback port a route that is not a runtime route does not exist.
+function matchListenerRoute(
+  method: string,
+  pathname: string,
+  runtimeOnly: boolean,
+): ReturnType<typeof matchRoute> {
+  const match = matchRoute(method, pathname);
+  if (!runtimeOnly) return match;
+  return typeof match === "object" && match.definition.authority === "runtime" ? match : undefined;
+}
+
 async function dispatchApi(
   handlerDeps: UiHandlerDeps,
   req: IncomingMessage,
@@ -266,8 +288,9 @@ async function dispatchApi(
   url: URL,
   correlationId: string,
   context: RequestLogContext,
+  runtimeOnly: boolean,
 ): Promise<void> {
-  const match = matchRoute(method, url.pathname);
+  const match = matchListenerRoute(method, url.pathname, runtimeOnly);
   if (match === undefined) {
     setFallbackRouteTemplate(context, url.pathname);
     writeJson(req, res, 404, notFoundBody());
@@ -429,6 +452,7 @@ export function computeQueryParamFields(url: URL, context: RequestLogContext): v
 
 async function handle(
   deps: UiServerDeps,
+  surface: ListenerSurface,
   handlerDeps: UiHandlerDeps,
   req: IncomingMessage,
   res: ServerResponse,
@@ -443,7 +467,7 @@ async function handle(
   applySecurityHeaders(res, await resolveCsp(deps), apiPath, {
     allowMicrophone: isVoiceDictationCapable(handlerDeps) || isVoiceRealtimeCapable(handlerDeps),
   });
-  if (!isAllowedHost(req, deps.port)) {
+  if (!isAllowedHost(req, surface.port)) {
     rejectForbiddenHost(req, res);
     return;
   }
@@ -461,7 +485,21 @@ async function handle(
   computeQueryParamFields(url, context);
   const method = (req.method ?? "GET").toUpperCase();
   if (apiPath) {
-    await dispatchApi(handlerDeps, req, res, method, url, correlationId, context);
+    await dispatchApi(
+      handlerDeps,
+      req,
+      res,
+      method,
+      url,
+      correlationId,
+      context,
+      surface.runtimeOnly,
+    );
+    return;
+  }
+  if (surface.runtimeOnly) {
+    setFallbackRouteTemplate(context, url.pathname);
+    writeJson(req, res, 404, notFoundBody());
     return;
   }
   await serveStatic(req, res, deps.staticRoot, url.pathname, context);
@@ -684,21 +722,27 @@ export function createUiServer(deps: UiServerDeps): Server {
   );
   const activityLog: ServerLogSink = deps.activityLog ?? processServerLogSink();
   let unregisterAtlassianListener: (() => void) | undefined;
-  const server = createServer((req, res) => {
-    const correlationId = resolveCorrelationId(req);
-    res.setHeader(CORRELATION_RESPONSE_HEADER, correlationId);
-    const requestLogContext: RequestLogContext = {};
-    logRequestOnClose(req, res, correlationId, activityLog, requestLogContext);
-    void handle(deps, handlerDeps, req, res, correlationId, requestLogContext).catch(
-      (error: unknown) => {
-        reportTopLevelFailure(req, res, correlationId, handlerDeps, requestLogContext, error);
-      },
-    );
-  });
+  const serve =
+    (surface: ListenerSurface) =>
+    (req: IncomingMessage, res: ServerResponse): void => {
+      const correlationId = resolveCorrelationId(req);
+      res.setHeader(CORRELATION_RESPONSE_HEADER, correlationId);
+      const requestLogContext: RequestLogContext = {};
+      logRequestOnClose(req, res, correlationId, activityLog, requestLogContext);
+      void handle(deps, surface, handlerDeps, req, res, correlationId, requestLogContext).catch(
+        (error: unknown) => {
+          reportTopLevelFailure(req, res, correlationId, handlerDeps, requestLogContext, error);
+        },
+      );
+    };
+  const server = createServer(serve({ port: deps.port, runtimeOnly: false }));
+  const runtimeLoopback = deps.runtimeLoopback;
+  runtimeLoopback?.attach(serve({ port: runtimeLoopback.port, runtimeOnly: true }));
   server.on("upgrade", (req, socket, head) => {
     routeUpgrade(deps, [voiceControl, liveDictation], req, socket, head);
   });
   server.on("close", () => {
+    void runtimeLoopback?.close();
     disposeMemoryLearningRuntime(handlerDeps);
     unregisterAtlassianListener?.();
     voiceControl.closeAll();

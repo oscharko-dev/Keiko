@@ -541,6 +541,44 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
     expect(nativeProfile("loopback-only")).not.toContain("remote unix-socket");
   });
 
+  // ADR-0141: a run reaches Keiko only through its runtime port; the ports serving the BFF's human
+  // routes are denied after every network allow, in both dispositions, so the last match wins.
+  it("denies the BFF's human ports last in every network disposition", () => {
+    const deny = (port: number): string =>
+      `(deny network-outbound (remote ip "localhost:${String(port)}"))`;
+    for (const egress of ["inherited", "loopback-only"] as const) {
+      const profile =
+        buildGatewaySeatbeltCommand(
+          gateway,
+          "/trusted/opencode",
+          ["serve"],
+          "/qualified/apple/git",
+          { ...nativeFilesystem, deniedLoopbackPorts: [1983, 61_234] },
+          "keiko-native",
+          egress,
+        ).args[1] ?? "";
+      expect(profile.endsWith(deny(1983) + deny(61_234))).toBe(true);
+      expect(profile.lastIndexOf(deny(1983))).toBeGreaterThan(
+        profile.lastIndexOf("(allow network"),
+      );
+    }
+    expect(nativeProfile("inherited")).not.toContain("(deny network-outbound (remote ip");
+  });
+
+  it("refuses denied loopback ports that are not distinct TCP ports", () => {
+    for (const deniedLoopbackPorts of [[], [0], [65_536], [1.5], [1983, 1983], [1, 2, 3, 4, 5]])
+      expect(() =>
+        buildGatewaySeatbeltCommand(
+          gateway,
+          "/trusted/opencode",
+          [],
+          "/git",
+          { ...nativeFilesystem, deniedLoopbackPorts },
+          "keiko-native",
+        ),
+      ).toThrow("native-seatbelt-filesystem-invalid");
+  });
+
   it("refuses a native profile without a writable filesystem", () => {
     expect(() =>
       buildGatewaySeatbeltCommand(
