@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cf49b6b9ecda2b5a90860032481300242229659d807426a0d8af794be274e223"
+    "catalogDigest": "f9561d4381d171718fd02d9c92b949d7ae20edd677f6b128a58c89fd0ec2522e"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -122,6 +122,7 @@
         "atlassian.jira-report",
         "atlassian.jira.human-input",
         "atlassian.target.admission",
+        "bff.route-authority.refused",
         "chat.compaction.facts.classified",
         "chat.compaction.summary.work",
         "chat.context.failed",
@@ -1076,7 +1077,7 @@
     "client-session-repair": ["client-diagnostics.dependency-failure"],
     "client-stage": ["client-diagnostics.dependency-failure"],
     "coding-app-session-channel": ["tools-workflows.dependency-failure"],
-    "coding-app-session-pairing": ["tools-workflows.rejection"],
+    "coding-app-session-pairing": ["bff.rejection", "tools-workflows.rejection"],
     "coding-app-session-rotation": ["tools-workflows.dependency-failure"],
     "coding-app-session-sign-out": ["tools-workflows.dependency-failure"],
     "coding-context-linked-issue": ["tools-workflows.dependency-failure"],
@@ -3956,12 +3957,5 @@
     "ui.crash": ["tests/activity-log-scenarios/client-diagnostics-ui.test.ts"],
     "ui.dependency-failure": ["tests/activity-log-scenarios/client-diagnostics-ui.test.ts"]
   },
-  "violations": [
-    {
-      "code": "surface-unmapped",
-      "site": "operations.bff.route-authority.refused",
-      "detail": "keiko-server:bff-route-authority.checkBffRouteAuthority",
-      "correctiveAction": "Map the operation's owner package and emitter module to a product surface."
-    }
-  ]
+  "violations": []
 }

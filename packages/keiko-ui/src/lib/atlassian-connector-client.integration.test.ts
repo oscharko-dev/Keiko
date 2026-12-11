@@ -11,6 +11,7 @@ import { createInMemoryUiStore, buildRedactor } from "../../../keiko-server/dist
 import type { UiHandlerDeps } from "../../../keiko-server/dist/deps.js";
 import { createRunRegistry } from "../../../keiko-server/dist/runs.js";
 import { createUiServer, UI_HOST } from "../../../keiko-server/dist/server.js";
+import { createPairedBrowserFixture } from "../../../keiko-server/src/coding-app-session/_support.js";
 import { buildAtlassianConnectorCredentialDeps } from "../../../keiko-server/dist/atlassian/wiring.js";
 import { atlassianCredentialMetadataPath } from "../../../keiko-server/dist/atlassian/credentialMetadataStore.js";
 import { atlassianCredentialStorePath } from "../../../keiko-server/dist/atlassian/credentialVault.js";
@@ -101,13 +102,14 @@ beforeEach(async () => {
   configDir = await mkdtemp(join(realpathSync(tmpdir()), "keiko-jira-client-"));
   configPath = join(configDir, "keiko.config.json");
   let port = 0;
+  const browser = createPairedBrowserFixture();
   const server = createUiServer({
     staticRoot: configDir,
     csp: "default-src 'self'",
     get port() {
       return port;
     },
-    handlerDeps: dependencies(),
+    handlerDeps: { ...dependencies(), codingAppSessionChannel: browser.channel },
   });
   close = async (): Promise<void> => {
     await new Promise<void>((resolve, reject) =>
@@ -125,11 +127,17 @@ beforeEach(async () => {
   listenerPort = port;
   const origin = `http://${UI_HOST}:${String(port)}`;
   const platformFetch = globalThis.fetch;
-  // Browser-relative URL resolution only: the real client, HTTP server, route and vault execute.
+  // Supply the browser's same-origin cookie in Node, where fetch has no browser cookie jar.
   vi.stubGlobal(
     "fetch",
-    (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> =>
-      platformFetch(typeof input === "string" ? new URL(input, origin) : input, init),
+    (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
+      if (typeof input !== "string") return platformFetch(input, init);
+      const url = new URL(input, origin);
+      if (url.origin !== origin) return platformFetch(url, init);
+      const headers = new Headers(init?.headers);
+      headers.set("Cookie", browser.cookie);
+      return platformFetch(url, { ...init, headers });
+    },
   );
 });
 

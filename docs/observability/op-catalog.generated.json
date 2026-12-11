@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cf49b6b9ecda2b5a90860032481300242229659d807426a0d8af794be274e223",
+    "catalogDigest": "f9561d4381d171718fd02d9c92b949d7ae20edd677f6b128a58c89fd0ec2522e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -64782,6 +64782,7 @@
             "coding-app-session.paired"
           ],
           "failure": [
+            "bff.route-authority.refused",
             "coding-app-session.local-session.denied",
             "coding-app-session.local-session.refused",
             "coding-app-session.proof.refused"
@@ -64789,6 +64790,7 @@
           "loss": []
         },
         "requiredCausalOperations": [
+          "bff.route-authority.refused",
           "coding-app-session.browser-approval.state",
           "coding-app-session.browser-open",
           "coding-app-session.expired",
@@ -64801,6 +64803,7 @@
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
+          "bff.route-authority.refused",
           "coding-app-session.browser-approval.state",
           "coding-app-session.browser-open",
           "coding-app-session.expired",
@@ -64825,7 +64828,8 @@
           "completeness-state",
           "count",
           "duration",
-          "loss-state"
+          "loss-state",
+          "opaque-id"
         ],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
@@ -75250,8 +75254,8 @@
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
       "supportedClassCount": 436,
-      "completeClassCount": 435,
-      "completeness": "incomplete",
+      "completeClassCount": 436,
+      "completeness": "complete",
       "classes": [
         {
           "failureClass": "activity-log-contract",
@@ -86153,13 +86157,8 @@
               "missingObligations": []
             }
           ],
-          "missingObligations": [
-            "causal-edges",
-            "evidence-classes",
-            "executable-proof",
-            "lifecycle-failure"
-          ],
-          "completeness": "incomplete"
+          "missingObligations": [],
+          "completeness": "complete"
         },
         {
           "failureClass": "coding-app-session-rotation",
@@ -137606,38 +137605,7 @@
         }
       ]
     },
-    "violations": [
-      {
-        "code": "failure-class-contract-unsatisfied",
-        "site": "typedRegistry.failureClassContracts.coding-app-session-pairing",
-        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
-        "detail": "lifecycle-failure"
-      },
-      {
-        "code": "failure-class-contract-unsatisfied",
-        "site": "typedRegistry.failureClassContracts.coding-app-session-pairing",
-        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
-        "detail": "causal-edges"
-      },
-      {
-        "code": "failure-class-contract-unsatisfied",
-        "site": "typedRegistry.failureClassContracts.coding-app-session-pairing",
-        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
-        "detail": "executable-proof"
-      },
-      {
-        "code": "failure-class-contract-unsatisfied",
-        "site": "typedRegistry.failureClassContracts.coding-app-session-pairing",
-        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
-        "detail": "evidence-classes"
-      },
-      {
-        "code": "failure-class-incomplete",
-        "site": "typedRegistry.failureClassCoverage.coding-app-session-pairing",
-        "correctiveAction": "Add the missing registered completeness, loss, and executable proof obligations.",
-        "detail": "causal-edges,evidence-classes,executable-proof,lifecycle-failure"
-      }
-    ]
+    "violations": []
   },
   "legacyDiscovery": {
     "dynamicCount": 111,

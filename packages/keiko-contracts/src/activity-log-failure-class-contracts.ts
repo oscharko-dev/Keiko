@@ -2218,6 +2218,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
         "coding-app-session.paired",
       ],
       failure: [
+        "bff.route-authority.refused",
         "coding-app-session.local-session.denied",
         "coding-app-session.local-session.refused",
         "coding-app-session.proof.refused",
@@ -2225,6 +2226,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       loss: [],
     },
     requiredCausalOperations: [
+      "bff.route-authority.refused",
       "coding-app-session.browser-approval.state",
       "coding-app-session.browser-open",
       "coding-app-session.expired",
@@ -2237,6 +2239,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
+      "bff.route-authority.refused",
       "coding-app-session.browser-approval.state",
       "coding-app-session.browser-open",
       "coding-app-session.expired",
@@ -2262,6 +2265,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       "count",
       "duration",
       "loss-state",
+      "opaque-id",
     ],
     requiredFrameOperations: [],
     requiredCauseOperations: [],

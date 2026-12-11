@@ -78,6 +78,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   // registered lifecycle evidence remains one closed surface regardless of module filename.
   { owner: "keiko-activity-log", emitterPrefix: "", surface: "lifecycle-crash" },
   { owner: "keiko-server", emitterPrefix: "atlassian", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "bff-route-authority", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "bounded-request-body", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "support-report-evidence", surface: "bff" },
   {

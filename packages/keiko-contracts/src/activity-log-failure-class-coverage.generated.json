@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
   "supportedClassCount": 436,
-  "completeClassCount": 435,
-  "completeness": "incomplete",
+  "completeClassCount": 436,
+  "completeness": "complete",
   "classes": [
     {
       "failureClass": "activity-log-contract",
@@ -10808,13 +10808,8 @@
           "missingObligations": []
         }
       ],
-      "missingObligations": [
-        "causal-edges",
-        "evidence-classes",
-        "executable-proof",
-        "lifecycle-failure"
-      ],
-      "completeness": "incomplete"
+      "missingObligations": [],
+      "completeness": "complete"
     },
     {
       "failureClass": "coding-app-session-rotation",

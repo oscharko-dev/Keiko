@@ -23,6 +23,7 @@
   "atlassian.jira-report": "bff",
   "atlassian.jira.human-input": "bff",
   "atlassian.target.admission": "bff",
+  "bff.route-authority.refused": "bff",
   "chat.approval-continuation.state": "tools-workflows",
   "chat.compaction.facts.classified": "bff",
   "chat.compaction.summary.work": "bff",
