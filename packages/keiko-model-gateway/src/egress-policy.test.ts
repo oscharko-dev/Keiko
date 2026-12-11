@@ -85,13 +85,26 @@ describe("classifyOutboundHost IPv6 edge ranges (AUDIT-SEC-003)", () => {
     expect(classifyOutboundHost("[ff02::1]")).toBe("multicast");
   });
 
-  it("never classifies the RFC 8215 local-use translation range as public", () => {
-    expect(classifyOutboundHost("[64:ff9b:1::808:808]")).toBe("private");
-    expect(classifyOutboundHost("[64:ff9b:1::7f00:1]")).toBe("private");
-    expect(classifyOutboundHost("[64:ff9b:1:abcd::]")).toBe("unspecified");
-    expect(classifyOutboundHost("[64:ff9b:1::a9fe:a9fe]")).toBe("metadata");
-    expect(classifyOutboundHost("[64:ff9b:1::a9fe:1]")).toBe("link-local");
-    expect(classifyOutboundHost("[64:ff9b:1::a00:1]")).toBe("private");
+  // #4673: no translator is configured, so the low bits of the local-use range establish no
+  // destination; the range fails closed even under every egress opt-in.
+  it("fails closed for the whole RFC 8215 local-use translation range", () => {
+    for (const host of [
+      "[64:ff9b:1::808:808]",
+      "[64:ff9b:1::7f00:1]",
+      "[64:ff9b:1:abcd::]",
+      "[64:ff9b:1::a9fe:a9fe]",
+      "[64:ff9b:1::a9fe:1]",
+      "[64:ff9b:1::a00:1]",
+      "[64:ff9b:1:ffff:ffff:ffff:ffff:ffff]",
+    ]) {
+      expect(classifyOutboundHost(host)).toBe("unspecified");
+      expect(
+        outboundTargetBlockedReason(new URL(`https://${host}/`), {
+          allowPrivateNetwork: true,
+          allowLinkLocalAndMetadata: true,
+        }),
+      ).toBe("unspecified address");
+    }
     // Neighbours of the range keep their own class.
     expect(classifyOutboundHost("[64:ff9b:2::808:808]")).toBe("public");
     expect(classifyOutboundHost("[64:ff9b::808:808]")).toBe("public");
