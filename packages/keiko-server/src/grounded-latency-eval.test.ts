@@ -42,6 +42,9 @@ describe("runGroundedRetrievalLatencyEval", () => {
   // and only the delay lever — moves the number, so compare the two runs against each other.
   it("is inert when no delay is injected", async () => {
     const delayMs = 20;
+    // Warm the module and JIT first: when the shuffled order runs this test first in its file, the
+    // cold clean run otherwise carries the warm-up cost and shrinks the delta below the bound.
+    await runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: 0 });
     const clean = await runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: 0 });
     const delayed = await runGroundedRetrievalLatencyEval({ injectedJudgeDelayMs: delayMs });
 
