@@ -108,7 +108,8 @@ export interface UiServerDeps {
 // Which surface a listener serves: the BFF port serves every route; the runtime loopback port
 // serves the runtime routes and nothing else, not even static assets.
 interface ListenerSurface {
-  readonly port: number;
+  // Read per request: a caller may bind first and name the bound port afterwards.
+  readonly port: () => number;
   readonly runtimeOnly: boolean;
 }
 
@@ -467,7 +468,7 @@ async function handle(
   applySecurityHeaders(res, await resolveCsp(deps), apiPath, {
     allowMicrophone: isVoiceDictationCapable(handlerDeps) || isVoiceRealtimeCapable(handlerDeps),
   });
-  if (!isAllowedHost(req, surface.port)) {
+  if (!isAllowedHost(req, surface.port())) {
     rejectForbiddenHost(req, res);
     return;
   }
@@ -735,9 +736,9 @@ export function createUiServer(deps: UiServerDeps): Server {
         },
       );
     };
-  const server = createServer(serve({ port: deps.port, runtimeOnly: false }));
+  const server = createServer(serve({ port: () => deps.port, runtimeOnly: false }));
   const runtimeLoopback = deps.runtimeLoopback;
-  runtimeLoopback?.attach(serve({ port: runtimeLoopback.port, runtimeOnly: true }));
+  runtimeLoopback?.attach(serve({ port: () => runtimeLoopback.port, runtimeOnly: true }));
   server.on("upgrade", (req, socket, head) => {
     routeUpgrade(deps, [voiceControl, liveDictation], req, socket, head);
   });

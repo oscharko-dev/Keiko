@@ -2,7 +2,12 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
-import { resolveWindowsUrlOpener, type WindowsBrowserApp } from "@oscharko-dev/keiko-security";
+import { join } from "node:path";
+import {
+  resolveWindowsUrlOpener,
+  writeBrowserHandoffPage,
+  type WindowsBrowserApp,
+} from "@oscharko-dev/keiko-security";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session-pairing";
 import {
   mintLauncherPairingAttestation,
@@ -175,7 +180,14 @@ function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<
   });
 }
 
-export function resolveLauncherBrowser(env: EnvSource): LauncherBrowser | undefined {
+/**
+ * `stateRoot` is Keiko's own runtime state, which a native run cannot read: the opener gets a
+ * one-shot page there, never the pairing URL as an argument (ADR-0141).
+ */
+export function resolveLauncherBrowser(
+  env: EnvSource,
+  stateRoot: string,
+): LauncherBrowser | undefined {
   const secret = env[SESSION_PAIRING_LAUNCHER_SECRET_ENV];
   const port = Number(env.KEIKO_UI_PORT);
   if (
@@ -190,6 +202,7 @@ export function resolveLauncherBrowser(env: EnvSource): LauncherBrowser | undefi
   return createLauncherBrowser({
     secret,
     port,
-    open: openNativeBrowser,
+    open: (target, url) =>
+      openNativeBrowser(target, writeBrowserHandoffPage(join(stateRoot, "browser-handoff"), url)),
   });
 }

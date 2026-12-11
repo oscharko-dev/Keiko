@@ -11,6 +11,7 @@ import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   resolveWindowsUrlOpener,
+  writeBrowserHandoffPage,
   securityErrorKind,
   bindSecurityLogCorrelation,
   unwiredSecurityLogSink,
@@ -114,7 +115,11 @@ type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 type HealthProbeFn = (url: string, timeoutMs?: number) => Promise<HealthProbeResult>;
 type SleepFn = (ms: number) => Promise<void>;
 type ProcessKiller = (pid: number, signal?: NodeJS.Signals | 0) => void;
-type BrowserOpener = (url: string) => void | Promise<void>;
+/**
+ * `handoffDirectory`, given with a pairing URL, is where the real opener writes the one-shot page
+ * it opens instead (ADR-0141); an injected opener may ignore it.
+ */
+type BrowserOpener = (url: string, handoffDirectory?: string) => void | Promise<void>;
 type PortAvailabilityFn = (host: string, port: number) => Promise<boolean>;
 type LifecycleFlag =
   | "--port"
@@ -815,9 +820,14 @@ export async function defaultOpenExternal(
   url: string,
   platform: NodeJS.Platform,
   env: EnvSource,
+  handoffDirectory?: string,
 ): Promise<void> {
   const { buildSandboxEnv } = await import("@oscharko-dev/keiko-tools");
-  const opener = resolveExternalOpener(url, platform, env);
+  // A process's argument list is readable by every process of the same user: a pairing URL never
+  // goes there, only the `file:` URL of a one-shot page that forwards to it (ADR-0141).
+  const opened =
+    handoffDirectory === undefined ? url : writeBrowserHandoffPage(handoffDirectory, url);
+  const opener = resolveExternalOpener(opened, platform, env);
   const child = spawn(
     opener.command,
     [...opener.args],
@@ -842,8 +852,20 @@ async function maybeOpenBrowser(
     io,
     openExternal,
     securityLogSink,
-    pairingSecret,
+    pairingSecret === undefined
+      ? undefined
+      : { secret: pairingSecret, handoffDirectory: browserHandoffDirectory(options.stateDir) },
   );
+}
+
+/** Where the one-shot browser handoff pages live: Keiko's own state, which no run can read. */
+export function browserHandoffDirectory(stateDir: string): string {
+  return join(stateDir, "browser-handoff");
+}
+
+interface BrowserHandoffPairing {
+  readonly secret: string;
+  readonly handoffDirectory: string;
 }
 
 export async function performBrowserHandoff(
@@ -851,20 +873,19 @@ export async function performBrowserHandoff(
   io: CliIo,
   openExternal: BrowserOpener,
   securityLogSink: SecurityLogSink | undefined,
-  pairingSecret?: string,
+  pairing?: BrowserHandoffPairing,
 ): Promise<void> {
   try {
-    const target =
-      pairingSecret === undefined ? baseUrl : await pairedOpenUrl(baseUrl, pairingSecret);
-    await openExternal(target);
+    if (pairing === undefined) await openExternal(baseUrl);
+    else await openExternal(await pairedOpenUrl(baseUrl, pairing.secret), pairing.handoffDirectory);
     emitBrowserHandoff(securityLogSink, {
       outcome: "requested",
-      attestationProvided: pairingSecret !== undefined,
+      attestationProvided: pairing !== undefined,
     });
   } catch (error) {
     emitBrowserHandoff(securityLogSink, {
       outcome: "failed",
-      attestationProvided: pairingSecret !== undefined,
+      attestationProvided: pairing !== undefined,
       error,
     });
     emitCliWindowsSystemFailure(error, securityLogSink, "start-open-browser");
@@ -2024,7 +2045,8 @@ function runtimeDeps(
     isPortAvailable: deps.isPortAvailable ?? defaultIsPortAvailable,
     openExternal:
       deps.openExternal ??
-      ((url: string): Promise<void> => defaultOpenExternal(url, platform, env)),
+      ((url: string, handoffDirectory?: string): Promise<void> =>
+        defaultOpenExternal(url, platform, env, handoffDirectory)),
     platform,
     killWindowsTree: deps.killWindowsTree,
     processEnv: deps.processEnv,

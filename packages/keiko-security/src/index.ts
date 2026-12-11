@@ -201,6 +201,7 @@ export {
 } from "./windows-process-identity.js";
 export type { WindowsProcessIdentityOptions } from "./windows-process-identity.js";
 export { WINDOWS_URL_OPENER_TIMEOUT_MS, resolveWindowsUrlOpener } from "./windows-url-opener.js";
+export { BROWSER_HANDOFF_PAGE_TTL_MS, writeBrowserHandoffPage } from "./browser-handoff-page.js";
 export {
   currentWindowsVaultCustody,
   secureWindowsVaultDirectory,

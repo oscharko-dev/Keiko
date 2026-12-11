@@ -88,6 +88,29 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+// ADR-0141: a process's arguments are readable by every process of the same user, so the opener
+// is given the `file:` URL of a one-shot page in Keiko's state, never the pairing URL itself.
+it.skipIf(process.platform === "win32")(
+  "never puts a pairing URL on the opener's argument list",
+  async () => {
+    const fixture = launchFixture();
+    const capture = join(fixture.root, "opener-args");
+    writeFileSync(join(fixture.root, "xdg-open"), `#!/bin/sh\nprintf '%s' "$1" > '${capture}'\n`, {
+      mode: 0o700,
+    });
+    const directory = join(fixture.root, ".keiko", "browser-handoff");
+    const pairing = "http://127.0.0.1:1983/#keiko-pairing=synthetic-attestation";
+    await defaultOpenExternal(pairing, "linux", { PATH: fixture.root }, directory);
+    await vi.waitFor(() => {
+      expect(readFileSync(capture, "utf8")).toMatch(/^file:\/\//u);
+    });
+    const opened = readFileSync(capture, "utf8");
+    expect(opened).not.toContain("#");
+    expect(opened.startsWith(`file://${directory}/handoff-`)).toBe(true);
+    expect(readFileSync(new URL(opened), "utf8")).toContain(pairing);
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "waits for the actual opener result instead of its spawn event",
   async () => {
@@ -186,7 +209,7 @@ function launchFixture(): {
   const spawned: SpawnOptions[] = [];
   const secrets: string[] = [];
   const events: SecurityLogEvent[] = [];
-  const openExternal = vi.fn<(url: string) => void>();
+  const openExternal = vi.fn<(url: string, handoffDirectory?: string) => void>();
   return {
     root,
     spawned,
@@ -222,6 +245,13 @@ function launchFixture(): {
 
 const io = { out: vi.fn(), err: vi.fn() };
 
+// ADR-0141: the real opener writes its one-shot page into Keiko's own state.
+function expectHandoffDirectory(fixture: ReturnType<typeof launchFixture>): void {
+  expect(fixture.openExternal.mock.calls[0]?.[1]).toBe(
+    join(fixture.root, ".keiko", "browser-handoff"),
+  );
+}
+
 // The BFF's own view: the spawned environment plus the secret it read from standard input.
 function bffEnvironment(fixture: ReturnType<typeof launchFixture>): NodeJS.ProcessEnv {
   return {
@@ -242,6 +272,7 @@ it.each(["start", "restart"] as const)(
     ).toBe(0);
     expect(fixture.openExternal).toHaveBeenCalledTimes(1);
     const opened = String(fixture.openExternal.mock.calls[0]?.[0]);
+    expectHandoffDirectory(fixture);
     const attestation = decodeCodingAppSessionPairingFragment(new URL(opened).hash);
     expect(attestation).toBeDefined();
     if (attestation === undefined) throw new TypeError("Expected launcher attestation");

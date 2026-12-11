@@ -6302,7 +6302,9 @@ function buildRuntimeUiHandlerDeps(
   );
   return {
     codingAppSessionChannel: services.codingAppSessionChannel,
-    launcherBrowser: args.options.launcherBrowser ?? resolveLauncherBrowser(args.options.env),
+    launcherBrowser:
+      args.options.launcherBrowser ??
+      resolveLauncherBrowser(args.options.env, dirname(args.resolvedUiDbPath)),
     registry: args.options.registry ?? createRunRegistry(),
     modelPortFactory: args.options.modelPortFactory ?? defaultModelPortFactory(args.runtimeConfig),
     ...codingSidecarGatewayModelSourceFields(args),
