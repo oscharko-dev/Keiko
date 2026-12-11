@@ -28,8 +28,6 @@ import {
   ErrorState,
   formatError,
   formatDate,
-  runStatusLabel,
-  reviewLabel,
 } from "./qiShared";
 
 export interface QiHubPanelProps {
@@ -90,7 +88,6 @@ function RunRow({
   // surviving row's Open button after the deleted row unmounts (GEN-UI-FOCUS-003, WCAG 2.4.3).
   readonly openButtonRef?: (id: string, el: HTMLButtonElement | null) => void;
 }): ReactNode {
-  const cases = run.totals.candidates;
   const [confirming, setConfirming] = useState(false);
 
   // Refs for focus management — focus Cancel when confirm appears; return to Delete on cancel.
@@ -145,20 +142,11 @@ function RunRow({
           // set so the card never borrows whichever source happens to be connected now (#744).
           onOpen(run.id, []);
         }}
-        // uiux-fix F030 C270: aria-label REPLACES the computed name from content — a bare
-        // "Open run <id>" hid status, date and case count from screen-reader users. Compose
-        // the full label so failed and succeeded runs are distinguishable while list-navigating.
-        // "test case(s)" — the suite-wide object name (uiux-fix F047 C388: the hub said "cases",
-        // the export preview "candidates", launcher/card "test cases").
-        // Issue #282 A11y-2: append review state so screen-reader list-navigation announces the
-        // artifact lifecycle state (AC1 — run-as-artifact has a visible + announced review state).
-        aria-label={t("qi.hub.openRunAria", {
-          runId: run.id,
-          status: runStatusLabel(run.status, t, run.degraded === true),
-          requestedAt: formatDate(run.requestedAt),
-          count: cases,
-          review: reviewLabel(run.reviewState, t),
-        })}
+        // uiux-fix F030 C270 / Issue #282 A11y-2: screen-reader users need status, date, case
+        // count and review state, not a bare "Open run <id>". The name is computed from the
+        // visible row content (date, status, review badge with its sr-only prefix, id, count)
+        // behind an sr-only "Open run <id>" verb, never from an aria-label: a label that reorders
+        // the visible text fails WCAG 2.5.3 Label in Name (axe label-content-name-mismatch).
         title={t("qi.hub.openRunTitle", { runId: run.id })}
       >
         {/* uiux-fix F038 C145: the wire summary carries no source label, so the opaque UUID
@@ -166,13 +154,17 @@ function RunRow({
             sourceLabel, the human-meaningful signal is the request date — promote it to the
             primary line and demote the id to truncated meta WITH an ellipsis (the bare 16-char
             slice looked like a complete id). Full id stays in title + aria-label. */}
-        <span className="qi-run-title">{formatDate(run.requestedAt)}</span>
-        <StatusBadge status={run.status} degraded={run.degraded === true} />
+        {/* The {" "} separators are whitespace between flex items, so they never render, but
+            they keep the computed name word-separated ("… AM Failed Review: Open …") in every
+            accessible-name implementation instead of gluing the spans together. */}
+        <span className="sr-only">{t("qi.hub.openRunTitle", { runId: run.id })},</span>{" "}
+        <span className="qi-run-title">{formatDate(run.requestedAt)}</span>{" "}
+        <StatusBadge status={run.status} degraded={run.degraded === true} />{" "}
         {/* Issue #282 A11y-2: review badge surfaces the run-as-artifact lifecycle state in the
             primary scanning view (AC1). Reuses ReviewBadge from qiShared — same CSS tokens,
             same sr-only prefix, no duplication of the class map. */}
-        <ReviewBadge state={run.reviewState} />
-        <span className="qi-run-id">{run.id.slice(0, 16)}…</span>
+        <ReviewBadge state={run.reviewState} />{" "}
+        <span className="qi-run-id">{run.id.slice(0, 16)}…</span>{" "}
         <span className="qi-run-totals">
           {t("qi.hub.testCaseCount", { count: run.totals.candidates })}
         </span>

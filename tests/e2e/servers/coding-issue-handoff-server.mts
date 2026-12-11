@@ -12,14 +12,13 @@ import {
   HANDOFF_PORT,
   handoffProviderPath,
   handoffStateDir,
+  writeHandoffMode,
 } from "../support/coding-issue-handoff.js";
 
 const stateDir = handoffStateDir();
 mkdirSync(stateDir, { recursive: true });
-writeFileSync(
-  handoffProviderPath(stateDir),
-  JSON.stringify({ mode: "open", reads: 0, deniedCalls: 0 }),
-);
+writeFileSync(handoffProviderPath(stateDir), JSON.stringify({ reads: 0, deniedCalls: 0 }));
+writeHandoffMode(stateDir, "open");
 await runIssueDeliveryServer({
   port: HANDOFF_PORT,
   installTransport: (dir) => installDeliveryTransport(dir, { ciFacts: true }),

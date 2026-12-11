@@ -85,7 +85,11 @@ async function waitControl(id: number): Promise<Observation> {
   return { ...current, ...(result === undefined ? {} : { result }) };
 }
 async function snapshot(page: Page): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok()).toBe(true);
   return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
 }
@@ -269,6 +273,59 @@ async function startVerified(
   return root;
 }
 
+async function stopRun(page: Page, runId: string | undefined): Promise<void> {
+  const stopped = await page.request.post(
+    `/api/coding-workbench/runtime/runs/${runId ?? ""}/stop`,
+    { headers: CSRF, data: { requestId: runId } },
+  );
+  expect(stopped.ok(), await stopped.text()).toBe(true);
+}
+
+async function runSnapshot(page: Page, runId: string): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const response = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`, {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
+  expect(response.ok()).toBe(true);
+  return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+}
+
+// A Full access run whose commit the journey refused must settle by itself, without an operator
+// stop, as `failed` with `delivery-not-evidenced` (ADR-0137): it never reports a success it did not
+// deliver. Only when that assertion did not hold does teardown cancel a run that is still live, so
+// the cleanup can never satisfy the behaviour the journey proves nor replace its failure.
+async function finishUndelivered(page: Page): Promise<void> {
+  const { runId } = await snapshot(page);
+  if (runId === undefined) throw new Error("Expected the journey's run id");
+  await control("finish");
+  try {
+    await expect
+      .poll(async () => {
+        const current = await runSnapshot(page, runId);
+        return `${current.state}:${current.failureCode ?? "none"}`;
+      })
+      .toBe("failed:delivery-not-evidenced");
+  } catch (primary) {
+    await stopIfLive(page, runId).catch((cleanup: unknown) => {
+      // The settlement failure stays the reported cause; the cleanup failure is added context.
+      throw new AggregateError(
+        [primary, cleanup],
+        `${errorMessage(primary)} (cleanup also failed: ${errorMessage(cleanup)})`,
+        { cause: primary },
+      );
+    });
+    throw primary;
+  }
+}
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+async function stopIfLive(page: Page, runId: string): Promise<void> {
+  const current = await runSnapshot(page, runId);
+  if (!/^(?:succeeded|failed|cancelled)$/u.test(current.state)) await stopRun(page, runId);
+}
+
 async function finish(page: Page, expected: "succeeded" | "revoked" = "succeeded"): Promise<void> {
   await control("finish");
   const current = await snapshot(page);
@@ -278,16 +335,7 @@ async function finish(page: Page, expected: "succeeded" | "revoked" = "succeeded
   }
   // Same terminal cleanup as the existing functional harness: a scripted child can settle its
   // stop before the operator request lands. Neither outcome establishes live-model qualification.
-  if (current.state !== "succeeded") {
-    const stopped = await page.request.post(
-      `/api/coding-workbench/runtime/runs/${current.runId ?? ""}/stop`,
-      {
-        headers: CSRF,
-        data: { requestId: current.runId },
-      },
-    );
-    expect(stopped.ok(), await stopped.text()).toBe(true);
-  }
+  if (current.state !== "succeeded") await stopRun(page, current.runId);
   await expect.poll(async () => (await snapshot(page)).state).toMatch(/^(?:succeeded|cancelled)$/u);
 }
 
@@ -344,9 +392,11 @@ test("#3386 @coding-issue-commit dirty worktree cannot become an approvable prop
   writeFileSync(join(root, COMMIT_TARGET), "export const value = 'UNVERIFIED_COMMIT_3386';\n");
   expect(git(root, ["diff", "--name-only"])).toBe(COMMIT_TARGET);
   const proposed = await control("propose");
+  // #4573 split the proof-drift reason: a candidate that moved after its verification is
+  // "candidate-drift"; "verification-stale" is kept for a moved run context or an expired proof.
   expect(proposed.result?.verifiedCommit).toMatchObject({
     status: "drift",
-    reason: "verification-stale",
+    reason: "candidate-drift",
   });
   await page.reload();
   await expect(page.getByRole("region", { name: "Commit result" })).toContainText(
@@ -354,7 +404,7 @@ test("#3386 @coding-issue-commit dirty worktree cannot become an approvable prop
   );
   await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
   expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
-  await finish(page);
+  await finishUndelivered(page);
   completedCases.push("dirty-worktree-refused");
 });
 
@@ -382,7 +432,7 @@ test("#3386 @coding-issue-commit staged drift after review cannot execute", asyn
     "Commit proposal changed",
   );
   await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  await finish(page);
+  await finishUndelivered(page);
   completedCases.push("staged-drift-refused");
 });
 

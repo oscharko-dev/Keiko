@@ -88,6 +88,11 @@
 }
 
 .cmpRunStatusReadiness > summary {
+  /* WCAG 2.5.8 Target Size (Minimum): a one-line summary was shorter than 24px (axe target-size). */
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
   width: fit-content;
   border-radius: var(--radius-sm);
   color: var(--text-tertiary);
