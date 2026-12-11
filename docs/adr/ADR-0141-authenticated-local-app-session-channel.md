@@ -636,6 +636,11 @@ run's shell could otherwise read the secret the BFF was started with and mint it
 The BFF keeps the secret in an in-memory environment view only and removes every launcher name from
 its `process.env`, so no child inherits it; `coding-app-session.launcher-secret.resolved` records
 which channel answered and whether the secret was provisioned, absent or rejected, never the secret.
+The file channel reads only the launch's own owner-only artifact under the state directory, never a
+link, FIFO or other non-regular file, and is not offered on Windows, where POSIX modes protect
+nothing; the launcher deletes that artifact on every outcome. A foreground `keiko ui` started with
+no launcher at all is its own launcher: it draws a fresh secret in memory (`self`), so its Connect
+browser flow pairs without any secret leaving the process.
 The development lane follows the same rule: `dev:start` writes the secret to the runner's standard
 input and the runner to each BFF it starts. A lab or test harness may still provision it in the
 environment, which the BFF honours and then strips. The asymmetry (a read secret mints unlimited

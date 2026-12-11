@@ -1818,14 +1818,34 @@ async function startOwnedUi(
   context: OwnedUiStartContext,
   runtime: NativeUiRuntime,
 ): Promise<number> {
-  const { options, io, env, deps, cwd, pairingSecret, launchId } = context;
+  const { options, io, deps, pairingSecret, launchId } = context;
   const deadline = performance.now() + options.startTimeoutMs;
   if (!ensureStartStateDir(options, io, deps.securityLogSink))
     return startFailed(deps, "state-dir");
-  let launch: NativeUiLaunch;
-  let secretFile: LauncherSecretFile | undefined;
+  let secretFile: LauncherSecretFile;
   try {
     secretFile = writeLauncherSecretFile(options.stateDir, launchId, pairingSecret);
+  } catch (error) {
+    return reportOwnedAdmissionFailure(context, error);
+  }
+  try {
+    return await launchOwnedUi(context, runtime, secretFile, deadline);
+  } finally {
+    // Every outcome after the file exists ends here: a healthy UI already deleted it when it read
+    // it, and any other end (refused admission, PID publication, health, an exception) leaves none.
+    secretFile.discard();
+  }
+}
+
+async function launchOwnedUi(
+  context: OwnedUiStartContext,
+  runtime: NativeUiRuntime,
+  secretFile: LauncherSecretFile,
+  deadline: number,
+): Promise<number> {
+  const { options, io, env, deps, cwd, launchId } = context;
+  let launch: NativeUiLaunch;
+  try {
     launch = await startNativeUiProcess({
       runtime,
       args: [runtime.cliBinPath, ...uiProcessArguments(options, cwd, env, launchId).slice(1)],
@@ -1842,16 +1862,12 @@ async function startOwnedUi(
       spawnFn: deps.spawnFn,
     });
   } catch (error) {
-    secretFile?.discard();
     return reportOwnedAdmissionFailure(context, error);
   }
-
   emitNativeUiOwnership(deps.securityLogSink, "admission", "acknowledged");
   if (!(await publishOwnedUiPid(context, launch))) return startFailed(deps, "pid-publication");
   io.out(`Starting Keiko UI on ${lifecycleBaseUrl(options)} ...\n`);
   const started = await waitForHealth(options, launch.pid, launchId, deps, io, deadline);
-  // A healthy UI deleted the file when it read it; one that never got that far leaves none behind.
-  secretFile.discard();
   const outcome = started.outcome;
   emitLifecycleHealth(deps.securityLogSink, "start", outcome, outcome === "healthy", started.signs);
   if (outcome === "healthy") return commitOwnedUi(context, launch, deadline);

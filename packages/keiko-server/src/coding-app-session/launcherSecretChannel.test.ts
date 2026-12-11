@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,15 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
-import { resolveLauncherSecretEnv } from "./launcherSecretChannel.js";
+import {
+  resolveLauncherSecretEnv,
+  type LauncherSecretChannelPorts,
+} from "./launcherSecretChannel.js";
+
+// The file channel reads only the artifact its caller derived, on the platforms that use it.
+function fileLane(path: string): ExtraPorts {
+  return { expectedSecretFile: path, platform: "linux" };
+}
 
 const SECRET = "s".repeat(CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS);
 const directories: string[] = [];
@@ -43,10 +52,17 @@ interface Resolution {
   readonly fields: Record<string, unknown>;
 }
 
-function resolve(env: NodeJS.ProcessEnv, readStandardInput?: () => string): Resolution {
-  const processEnv: NodeJS.ProcessEnv = { ...env, KEEP: "1" };
+type ExtraPorts = Omit<LauncherSecretChannelPorts, "processEnv" | "sink">;
+
+function resolve(
+  env: NodeJS.ProcessEnv,
+  readStandardInput?: () => string,
+  extra: ExtraPorts = {},
+  processEnv: NodeJS.ProcessEnv = { ...env, KEEP: "1" },
+): Resolution {
   const sink = createBufferedServerLogSink();
   const view = resolveLauncherSecretEnv(env, {
+    ...extra,
     processEnv,
     sink,
     ...(readStandardInput === undefined ? {} : { readStandardInput }),
@@ -82,9 +98,11 @@ describe("resolveLauncherSecretEnv", () => {
 
   it("reads an owner-only secret file once and deletes it", () => {
     const path = secretFile(SECRET);
-    const { view, processEnv, fields } = resolve({
-      [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path,
-    });
+    const { view, processEnv, fields } = resolve(
+      { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path },
+      undefined,
+      fileLane(path),
+    );
     expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBe(SECRET);
     expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]).toBeUndefined();
     expect(existsSync(path)).toBe(false);
@@ -96,7 +114,11 @@ describe("resolveLauncherSecretEnv", () => {
     "refuses a secret file others may read, and still deletes it",
     () => {
       const path = secretFile(SECRET, 0o644);
-      const { view, fields } = resolve({ [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path });
+      const { view, fields } = resolve(
+        { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path },
+        undefined,
+        fileLane(path),
+      );
       expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
       expect(existsSync(path)).toBe(false);
       expect(fields).toMatchObject({ channel: "file", outcome: "rejected" });
@@ -107,7 +129,11 @@ describe("resolveLauncherSecretEnv", () => {
     const target = secretFile(SECRET);
     const link = join(stateDir(), "launcher-secret-link");
     symlinkSync(target, link);
-    const { view, fields } = resolve({ [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: link });
+    const { view, fields } = resolve(
+      { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: link },
+      undefined,
+      fileLane(link),
+    );
     expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
     expect(existsSync(target)).toBe(true);
     expect(fields).toMatchObject({ channel: "file", outcome: "rejected" });
@@ -117,7 +143,11 @@ describe("resolveLauncherSecretEnv", () => {
     { name: "a relative path", path: "launcher-secret" },
     { name: "a missing file", path: join(tmpdir(), "keiko-launcher-secret-missing") },
   ])("rejects $name as the secret file", ({ path }) => {
-    const { view, fields } = resolve({ [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path });
+    const { view, fields } = resolve(
+      { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path },
+      undefined,
+      fileLane(path),
+    );
     expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
     expect(fields).toMatchObject({ channel: "file", outcome: "rejected" });
   });
@@ -177,5 +207,74 @@ describe("resolveLauncherSecretEnv", () => {
     );
     expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
     expect(fields).toMatchObject({ channel: "stdin", outcome: "rejected" });
+  });
+
+  // #4673: without a `.env`, the CLI hands this function `process.env` itself.
+  it("reads the handoff before it removes the launcher names from the same environment", () => {
+    const path = secretFile(SECRET);
+    const shared: NodeJS.ProcessEnv = { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path };
+    const { view, fields } = resolve(shared, undefined, fileLane(path), shared);
+    expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBe(SECRET);
+    expectNoLauncherNames(shared);
+    expect(fields).toMatchObject({ channel: "file", outcome: "provisioned" });
+  });
+
+  it("reads and removes no file but this launch's own artifact", () => {
+    const unrelated = secretFile(SECRET);
+    const { view, fields } = resolve(
+      { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: unrelated },
+      undefined,
+      fileLane(join(stateDir(), "launcher-secret-expected")),
+    );
+    expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
+    expect(existsSync(unrelated)).toBe(true);
+    expect(fields).toMatchObject({ channel: "file", outcome: "rejected" });
+    const unnamed = resolve({ [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: unrelated });
+    expect(unnamed.fields).toMatchObject({ channel: "file", outcome: "rejected" });
+    expect(existsSync(unrelated)).toBe(true);
+  });
+
+  it("keeps Windows on standard input and never opens a file there", () => {
+    const path = secretFile(SECRET);
+    const { view, fields } = resolve(
+      { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path },
+      undefined,
+      { expectedSecretFile: path, platform: "win32" },
+    );
+    expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
+    expect(existsSync(path)).toBe(true);
+    expect(fields).toMatchObject({ channel: "file", outcome: "rejected" });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a FIFO at the artifact without waiting on it",
+    () => {
+      const path = join(stateDir(), "launcher-secret-fifo");
+      expect(spawnSync("mkfifo", ["-m", "600", path]).status).toBe(0);
+      const { view, fields } = resolve(
+        { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path },
+        undefined,
+        fileLane(path),
+      );
+      expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
+      expect(fields).toMatchObject({ channel: "file", outcome: "rejected" });
+    },
+  );
+
+  it("lets a foreground launch with no handoff draw its own secret, and only then", () => {
+    const own = resolve({}, undefined, { selfProvisionWhenAbsent: true });
+    expect(own.view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toMatch(/^[0-9a-f]{64}$/u);
+    expect(own.fields).toMatchObject({ channel: "self", outcome: "provisioned" });
+    expect(JSON.stringify(own.fields)).not.toContain(
+      own.view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV] ?? "unset",
+    );
+    // A handoff that failed stays failed: it never falls back to a secret of its own.
+    const failed = resolve(
+      { [CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV]: "stdin" },
+      () => "short",
+      { selfProvisionWhenAbsent: true },
+    );
+    expect(failed.view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
+    expect(failed.fields).toMatchObject({ channel: "stdin", outcome: "rejected" });
   });
 });

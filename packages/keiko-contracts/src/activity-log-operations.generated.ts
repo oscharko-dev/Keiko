@@ -9402,7 +9402,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
       channel: {
         type: "string",
         dataClass: "closed-enum",
-        values: ["stdin", "file", "environment", "none"],
+        values: ["stdin", "file", "environment", "self", "none"],
         required: true,
       },
       outcome: {

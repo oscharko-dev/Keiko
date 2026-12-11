@@ -28,6 +28,23 @@ import {
   type SecurityLogEvent,
 } from "@oscharko-dev/keiko-security";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
+
+// The Windows opener cases run on a Linux or macOS host: the handoff page is written for real, but
+// Windows' DACL tool needs the host's System32, so it is a recorded seam here.
+const protectHandoffDirectory = vi.hoisted(() => vi.fn((): undefined => undefined));
+vi.mock("@oscharko-dev/keiko-security", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@oscharko-dev/keiko-security")>();
+  return {
+    ...actual,
+    writeBrowserHandoffPage: vi.fn(
+      (...[directory, url, options]: Parameters<typeof actual.writeBrowserHandoffPage>) =>
+        actual.writeBrowserHandoffPage(directory, url, {
+          ...options,
+          protectDirectory: protectHandoffDirectory,
+        }),
+    ),
+  };
+});
 import { resolveExternalOpener, runLifecycleCli, safeKillProcess } from "./lifecycle.js";
 import {
   INSTALL_LAYOUT_CORRELATION_ID_ENV,
@@ -1837,6 +1854,8 @@ describe("runLifecycleCli", () => {
       expect(c.err()).toContain("failed to open http://127.0.0.1:1983");
       const windowsFailures = events.filter((event) => event.op === op);
       expect(windowsFailures).toHaveLength(1);
+      // The page was written into a directory that got the owner-private DACL first.
+      expect(protectHandoffDirectory).toHaveBeenCalled();
       expect(windowsFailures[0]).toMatchObject({ category, op, errorKind, extra: { failureKind } });
       expect(windowsFailures[0]?.correlationId).toMatch(/^[0-9a-f-]{36}$/u);
       expect(events.find((event) => event.op === "cli.lifecycle.browser-handoff")).toMatchObject({

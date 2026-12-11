@@ -6,6 +6,7 @@
 // cannot (the native UI supervisor), in an owner-only file in Keiko's state directory, which the
 // native profile denies to a run. This process keeps the secret out of `process.env`, so no process
 // it starts inherits it either.
+import { randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
@@ -31,7 +32,7 @@ import {
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 
-const SECRET_CHANNELS = ["stdin", "file", "environment", "none"] as const;
+const SECRET_CHANNELS = ["stdin", "file", "environment", "self", "none"] as const;
 const SECRET_OUTCOMES = ["provisioned", "absent", "rejected"] as const;
 type SecretChannel = (typeof SECRET_CHANNELS)[number];
 type SecretOutcome = (typeof SECRET_OUTCOMES)[number];
@@ -57,6 +58,18 @@ const LAUNCHER_SECRET_RESOLVED = defineActivityLogOperation({
 
 /** The seams a test replaces: where the secret is read from and where the line is written. */
 export interface LauncherSecretChannelPorts {
+  /**
+   * The one launch artifact the file channel may read and remove: `<state>/launcher-secret-<id>`,
+   * derived by the caller from its trusted state directory and launch id. Without it, or for any
+   * other path the environment names, the file channel is refused and nothing is touched.
+   */
+  readonly expectedSecretFile?: string | undefined;
+  /**
+   * A foreground `keiko ui` is its own trusted launcher: with no handoff at all, it draws its own
+   * secret in memory, so its browser can still be connected through the launcher browser.
+   */
+  readonly selfProvisionWhenAbsent?: boolean | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
   readonly processEnv?: NodeJS.ProcessEnv;
   readonly readStandardInput?: () => string;
   readonly readSecretFile?: (path: string) => string | undefined;
@@ -95,7 +108,8 @@ function readOpenSecretFile(fd: number): string | undefined {
  */
 function readSecretFile(path: string): string | undefined {
   if (!isAbsolute(path)) return undefined;
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  // Non-blocking, so a FIFO or device planted under the name is refused by its type, never waited on.
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     return readOpenSecretFile(fd);
   } finally {
@@ -113,27 +127,55 @@ function boundedSecret(text: string | undefined): string | undefined {
     : undefined;
 }
 
-function channelOf(env: EnvSource): SecretChannel {
-  if (env[CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV] !== undefined) return "file";
-  const named = env[CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV];
-  if (named === CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL) return "stdin";
-  return env[CODING_APP_SESSION_LAUNCHER_SECRET_ENV] === undefined ? "none" : "environment";
+/** What the launcher handed over, read before any launcher name leaves the environment (#4673). */
+interface LauncherHandoff {
+  readonly stdin: boolean;
+  readonly file: string | undefined;
+  readonly environment: string | undefined;
+}
+
+function launcherHandoff(env: EnvSource): LauncherHandoff {
+  return {
+    stdin:
+      env[CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV] ===
+      CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL,
+    file: env[CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV],
+    environment: env[CODING_APP_SESSION_LAUNCHER_SECRET_ENV],
+  };
+}
+
+function channelOf(handoff: LauncherHandoff, ports: LauncherSecretChannelPorts): SecretChannel {
+  if (handoff.file !== undefined) return "file";
+  if (handoff.stdin) return "stdin";
+  if (handoff.environment !== undefined) return "environment";
+  return ports.selfProvisionWhenAbsent === true ? "self" : "none";
+}
+
+/**
+ * The file channel reads exactly the launch artifact its caller derived, and only where the
+ * launcher uses it: macOS and Linux. Windows keeps standard input, because Node opens a file there
+ * without refusing a reparse point and the mode bits say nothing about its ACL.
+ */
+function fileSecret(path: string, ports: LauncherSecretChannelPorts): string | undefined {
+  if ((ports.platform ?? process.platform) === "win32") return undefined;
+  if (ports.expectedSecretFile === undefined || path !== ports.expectedSecretFile) return undefined;
+  return (ports.readSecretFile ?? readSecretFile)(path);
 }
 
 function providedSecret(
   channel: SecretChannel,
-  env: EnvSource,
+  handoff: LauncherHandoff,
   ports: LauncherSecretChannelPorts,
 ): string | undefined {
   switch (channel) {
     case "stdin":
       return (ports.readStandardInput ?? readStandardInput)();
     case "file":
-      return (ports.readSecretFile ?? readSecretFile)(
-        env[CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV] ?? "",
-      );
+      return fileSecret(handoff.file ?? "", ports);
     case "environment":
-      return env[CODING_APP_SESSION_LAUNCHER_SECRET_ENV];
+      return handoff.environment;
+    case "self":
+      return randomBytes(32).toString("hex");
     case "none":
       return undefined;
   }
@@ -168,13 +210,15 @@ export function resolveLauncherSecretEnv(
   ports: LauncherSecretChannelPorts = {},
 ): EnvSource {
   const processEnv = ports.processEnv ?? process.env;
-  const channel = channelOf(env);
+  // Read first: `env` may be `processEnv` itself, whose launcher names are removed below.
+  const handoff = launcherHandoff(env);
+  const channel = channelOf(handoff, ports);
   const view = withoutLauncherNames(env);
   for (const name of LAUNCHER_NAMES) Reflect.deleteProperty(processEnv, name);
   let secret: string | undefined;
   let outcome: SecretOutcome = "absent";
   try {
-    secret = boundedSecret(providedSecret(channel, env, ports));
+    secret = boundedSecret(providedSecret(channel, handoff, ports));
     if (channel !== "none") outcome = secret === undefined ? "rejected" : "provisioned";
   } catch (error) {
     // An unreadable channel (a missing or linked file, a closed input) is a refused launch secret;

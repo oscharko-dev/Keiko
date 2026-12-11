@@ -8,6 +8,11 @@ export interface LauncherSecretFile {
   readonly discard: () => void;
 }
 
+/** The one place a launch's secret file lives; the BFF reads exactly this path and nothing else. */
+export function launcherSecretFilePath(stateDir: string, launchId: string): string {
+  return join(stateDir, `launcher-secret-${launchId}`);
+}
+
 /**
  * ADR-0141 D2: a launcher that cannot write the child's standard input (the native UI supervisor)
  * hands the pairing secret over in an owner-only file inside the state directory, which a native
@@ -19,7 +24,7 @@ export function writeLauncherSecretFile(
   launchId: string,
   pairingSecret: string,
 ): LauncherSecretFile {
-  const path = join(stateDir, `launcher-secret-${launchId}`);
+  const path = launcherSecretFilePath(stateDir, launchId);
   const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
   const fd = openSync(path, flags, 0o600);
   try {
@@ -34,8 +39,14 @@ export function writeLauncherSecretFile(
     environment: {
       [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path,
     },
+    // Idempotent and never throws, so a failed cleanup never replaces the launch's own outcome; a
+    // file it could not remove is spent anyway once the BFF has read it, and is single-use.
     discard: (): void => {
-      rmSync(path, { force: true });
+      try {
+        rmSync(path, { force: true });
+      } catch {
+        return;
+      }
     },
   };
 }

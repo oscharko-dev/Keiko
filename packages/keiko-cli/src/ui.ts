@@ -56,6 +56,7 @@ import {
   writeInstallLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
+import { launcherSecretFilePath } from "./launcher-secret-file.js";
 // GEN-PERF-CLI-001 — the server module graph (routes, local-knowledge/sqlite wiring,
 // ws, …) loads on FIRST USE, not when this module is parsed. The CLI barrel evaluates
 // ui.ts on every `keiko` invocation, and this one eager import accounted for most of
@@ -2044,6 +2045,21 @@ async function launchWithRuntimeLoopback(
   }
 }
 
+async function resolveUiLauncherSecretEnv(
+  cwd: string,
+  localEnv: EnvSource,
+  launchId: string | undefined,
+): Promise<EnvSource> {
+  const expectedSecretFile =
+    launchId === undefined
+      ? undefined
+      : launcherSecretFilePath(resolveRuntimeStateDir(cwd, localEnv), launchId);
+  return (await loadServerModule()).resolveLauncherSecretEnv(localEnv, {
+    expectedSecretFile,
+    selfProvisionWhenAbsent: true,
+  });
+}
+
 export async function runUiCli(
   args: readonly string[],
   io: CliIo,
@@ -2063,7 +2079,9 @@ export async function runUiCli(
   // Only after a re-exec decision: the re-executed child inherits standard input and reads the
   // launcher's pairing secret itself (ADR-0141 D2). The secret then lives in this in-memory view,
   // never in `process.env`, so no process this one starts inherits it.
-  const effectiveEnv = (await loadServerModule()).resolveLauncherSecretEnv(localEnv);
+  // The file channel reads only this launch's own artifact; a foreground `keiko ui` with no
+  // launcher at all is its own launcher and draws its secret in memory (#4673).
+  const effectiveEnv = await resolveUiLauncherSecretEnv(cwd, localEnv, parsed.launchId);
   prepareUiInstallLayoutEvidence(cwd, effectiveEnv, deps);
   await beginStartupProgress(cwd, effectiveEnv, parsed, deps);
   advanceStartupProgress();

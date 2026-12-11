@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "8f288b92cef4819400afb092f2536e40b83c1853c2f93830c0639f8fbef7dced",
+    "catalogDigest": "a7c7aa31470499ee19ed07ae65306b650c6ba41e575b8803de6e015602448746",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -9755,7 +9755,7 @@
           "channel": {
             "type": "string",
             "dataClass": "closed-enum",
-            "values": ["stdin", "file", "environment", "none"],
+            "values": ["stdin", "file", "environment", "self", "none"],
             "required": true
           },
           "outcome": {
@@ -9771,9 +9771,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.launcher-secret.resolved.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:39",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:40",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:144"
+          "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:186"
         ]
       },
       {
@@ -51226,8 +51226,8 @@
         "failureClasses": ["process-stall", "memory-pressure"],
         "proofIds": ["process.heartbeat.resources", "process.heartbeat.event-loop"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/ui.ts:95",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1275"]
+        "registrationSite": "packages/keiko-cli/src/ui.ts:96",
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1276"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -51367,8 +51367,8 @@
         "failureClasses": ["process-startup", "install-mode-probe-failed"],
         "proofIds": ["process.started.runtime", "process.started.configuration"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/ui.ts:123",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1400"]
+        "registrationSite": "packages/keiko-cli/src/ui.ts:124",
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1401"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -61533,8 +61533,8 @@
         "failureClasses": ["legacy-update-audit-import"],
         "proofIds": ["update.runtime.legacy-import-deferred.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/ui.ts:239",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1697"]
+        "registrationSite": "packages/keiko-cli/src/ui.ts:240",
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1698"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -138244,13 +138244,13 @@
     {
       "op": "process.heartbeat",
       "category": "process",
-      "site": "packages/keiko-cli/src/ui.ts:98",
+      "site": "packages/keiko-cli/src/ui.ts:99",
       "package": "keiko-cli"
     },
     {
       "op": "process.started",
       "category": "process",
-      "site": "packages/keiko-cli/src/ui.ts:126",
+      "site": "packages/keiko-cli/src/ui.ts:127",
       "package": "keiko-cli"
     },
     {
@@ -138364,7 +138364,7 @@
     {
       "op": "update.runtime.legacy-import-deferred",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/ui.ts:242",
+      "site": "packages/keiko-cli/src/ui.ts:243",
       "package": "keiko-cli"
     },
     {
@@ -139987,7 +139987,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:187",
+      "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:231",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141303,7 +141303,7 @@
     {
       "op": "coding-app-session.launcher-secret.resolved",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:42",
+      "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:43",
       "package": "keiko-server"
     },
     {
