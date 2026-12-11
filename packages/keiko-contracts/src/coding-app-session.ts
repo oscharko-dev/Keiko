@@ -129,7 +129,7 @@ export const OPERATOR_CAPABILITY_FILE_MAX_BYTES = 1024;
 export function operatorCapabilityFileName(port: number): string {
   return `operator-capability-${String(port)}.json`;
 }
-const OPERATOR_CAPABILITY_FILE_NAME = /^operator-capability-([1-9][0-9]{0,4})\.json$/u;
+const OPERATOR_CAPABILITY_FILE_NAME = /^operator-capability-([1-9]\d{0,4})\.json$/u;
 /** Whether `name` is exactly a capability file name for a TCP port; repair and uninstall own it. */
 export function isOperatorCapabilityFileName(name: string): boolean {
   const port = OPERATOR_CAPABILITY_FILE_NAME.exec(name)?.[1];
