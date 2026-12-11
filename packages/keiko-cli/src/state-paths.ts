@@ -14,7 +14,10 @@
 import { UNINSTALL_JOURNAL_FILE } from "./uninstall-journal.js";
 import { isProcessAlive, isProcessId } from "@oscharko-dev/keiko-security/process-scope";
 import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
-import { isOperatorCapabilityFileName } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import {
+  isOperatorCapabilityFileName,
+  isOperatorCapabilityStagingFileName,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 export {
   KEIKO_UI_LAUNCH_ID_ENV,
   UI_LAUNCH_ID_FLAG,
@@ -1293,8 +1296,15 @@ const LIFECYCLE_STATE_FILES: ReadonlySet<string> = new Set([
 
 function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
   // The UI's per-port operator capability (#4673) is a lifecycle record too: an ungraceful exit
-  // leaves it behind, and repair and uninstall must recognize it as Keiko's own.
-  if (LIFECYCLE_STATE_FILES.has(name) || isOperatorCapabilityFileName(name)) return "lifecycle";
+  // leaves it behind, and repair and uninstall must recognize it as Keiko's own, together with the
+  // staging file of a publication that was interrupted before its rename.
+  if (
+    LIFECYCLE_STATE_FILES.has(name) ||
+    isOperatorCapabilityFileName(name) ||
+    isOperatorCapabilityStagingFileName(name)
+  ) {
+    return "lifecycle";
+  }
   if (
     name === "launcher-state.json" ||
     name === "portable-install-state.json" ||

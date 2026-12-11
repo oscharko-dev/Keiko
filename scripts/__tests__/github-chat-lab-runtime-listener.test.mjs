@@ -110,6 +110,22 @@ describe("lab product start", () => {
     expect(loggerRestored).toBe(true);
   });
 
+  // #4673: a disposer that throws synchronously is settled like a rejecting one.
+  it("keeps the starting fault when disposal throws synchronously", async () => {
+    const { failure, runtimePort, loggerRestored } = await failedStart({
+      nativeCoding: true,
+      dispose: () => {
+        throw Object.assign(new Error("dispose failed"), { code: "EKEIKO_DISPOSE" });
+      },
+      prepare: () => {
+        throw Object.assign(new Error("workspace is a file"), { code: "EEXIST" });
+      },
+    });
+    expect(failure.code).toBe("EEXIST");
+    await expect(accepts(runtimePort)).resolves.toBe(false);
+    expect(loggerRestored).toBe(true);
+  });
+
   // #4673: a runtime listener fault after the start stops the whole lab, and stopping it reports
   // that fault instead of hiding it.
   it("stops both listeners on a runtime fault after the start and rejects its stop with it", async () => {

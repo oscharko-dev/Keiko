@@ -2,10 +2,14 @@
 // denies, so its token is never readable under an unmatched name before the rename.
 import { describe, expect, it, vi } from "vitest";
 import { LOCAL_AUTHORITY_PATH_DENY_PATTERNS } from "@oscharko-dev/keiko-contracts/sensitive-path-patterns";
+import { isOperatorCapabilityStagingFileName } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { createOperatorCapability } from "./operator-capability.js";
-import { savePrivateJson } from "./private-json.js";
+import { privateJsonStagingStem, savePrivateJson } from "./private-json.js";
 
-vi.mock("./private-json.js", () => ({ savePrivateJson: vi.fn() }));
+vi.mock("./private-json.js", async (importActual) => ({
+  ...(await importActual<typeof import("./private-json.js")>()),
+  savePrivateJson: vi.fn(),
+}));
 
 function globMatches(pattern: string, name: string): boolean {
   const source = pattern
@@ -21,10 +25,12 @@ describe("operator capability staging (#4673)", () => {
 
     const tempName = vi.mocked(savePrivateJson).mock.calls[0]?.[2];
     expect(tempName).toBeDefined();
-    const staged = tempName?.("4242.lx3.0f3a") ?? "";
+    const staged = tempName?.(privateJsonStagingStem()) ?? "";
     expect(staged).not.toBe("operator-capability-41234.json");
     expect(LOCAL_AUTHORITY_PATH_DENY_PATTERNS.some((pattern) => globMatches(pattern, staged))).toBe(
       true,
     );
+    // Repair and uninstall recognize a staging file an interrupted publication left behind.
+    expect(isOperatorCapabilityStagingFileName(staged)).toBe(true);
   });
 });

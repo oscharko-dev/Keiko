@@ -11,6 +11,7 @@ import {
   OPERATOR_CAPABILITY_HEADER,
   OPERATOR_CAPABILITY_FILE_MAX_BYTES,
   OPERATOR_CAPABILITY_SCHEMA_VERSION,
+  operatorCapabilityStagingFileName,
   operatorCapabilityFileName,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
@@ -94,7 +95,7 @@ export function createOperatorCapability(stateDir: string, port: number): Operat
         savePrivateJson(
           path,
           { schemaVersion: OPERATOR_CAPABILITY_SCHEMA_VERSION, token },
-          (unique) => `operator-capability-${unique}.json`,
+          operatorCapabilityStagingFileName,
         );
         published = true;
       } catch (error) {

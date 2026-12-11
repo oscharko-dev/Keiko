@@ -107,11 +107,14 @@ export async function startLabProduct(
 // cleanup failure is reported, never thrown, so it cannot replace the fault that ended the lab.
 async function releaseLab({ server, runtimeLoopback, deps, closeLog }) {
   try {
-    const results = await Promise.allSettled([
-      server === undefined ? undefined : closeServer(server),
-      runtimeLoopback?.close(),
-      deps?.dispose?.(),
-    ]);
+    // Each release runs inside its own async call, so a synchronous throw settles like a rejection.
+    const results = await Promise.allSettled(
+      [
+        () => (server === undefined ? undefined : closeServer(server)),
+        () => runtimeLoopback?.close(),
+        () => deps?.dispose?.(),
+      ].map(async (release) => release()),
+    );
     for (const result of results)
       if (result.status === "rejected") reportCleanupFailure(result.reason);
   } finally {

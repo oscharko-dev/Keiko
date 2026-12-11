@@ -130,6 +130,20 @@ export function operatorCapabilityFileName(port: number): string {
   return `operator-capability-${String(port)}.json`;
 }
 const OPERATOR_CAPABILITY_FILE_NAME = /^operator-capability-([1-9]\d{0,4})\.json$/u;
+/**
+ * The capability's staging file, `operator-capability-<pid>.<base-36 time>.<uuid>.json`: written
+ * before the atomic rename and left behind only by a process that ended in between. It keeps the
+ * capability's own name prefix, so every subprocess profile denies it, and repair and uninstall
+ * own exactly this shape.
+ */
+export function operatorCapabilityStagingFileName(stem: string): string {
+  return `operator-capability-${stem}.json`;
+}
+const OPERATOR_CAPABILITY_STAGING_FILE_NAME =
+  /^operator-capability-[1-9]\d{0,9}\.[\da-z]{1,11}\.[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.json$/u;
+export function isOperatorCapabilityStagingFileName(name: string): boolean {
+  return OPERATOR_CAPABILITY_STAGING_FILE_NAME.test(name);
+}
 /** Whether `name` is exactly a capability file name for a TCP port; repair and uninstall own it. */
 export function isOperatorCapabilityFileName(name: string): boolean {
   const port = OPERATOR_CAPABILITY_FILE_NAME.exec(name)?.[1];

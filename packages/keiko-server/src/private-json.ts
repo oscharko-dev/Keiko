@@ -25,13 +25,35 @@ import { randomUUID } from "node:crypto";
 import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 import { protectWindowsOwnerPrivateFile } from "@oscharko-dev/keiko-security/windows-owner-private";
 
-function writeDurableTextFile(path: string, content: string, mode: number): void {
-  const fd = openSync(path, "wx", mode);
+// The file is created empty and `protect` runs before the first byte is written, so its private
+// content never exists under permissions the file merely inherited (#4673).
+function writeDurableTextFile(
+  path: string,
+  content: string,
+  mode: number,
+  protect: (path: string) => void,
+): void {
+  closeSync(openSync(path, "wx", mode));
+  protect(path);
+  const fd = openSync(path, "r+");
   try {
     writeSync(fd, content, 0, "utf8");
     fsyncSync(fd);
   } finally {
     closeSync(fd);
+  }
+}
+
+function protectOwnerPrivate(path: string): void {
+  if (process.platform === "win32") {
+    // Mode bits mean nothing on Windows: give the file a protected owner-only DACL before it holds
+    // anything, so it never inherits a profile or drive ACL that lets other accounts read or modify
+    // it. A same-volume rename keeps the descriptor; a file that cannot be protected is not written.
+    protectWindowsOwnerPrivateFile(path, {
+      securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID),
+    });
+  } else {
+    chmodSync(path, 0o600);
   }
 }
 
@@ -58,6 +80,11 @@ export function serializePrivateJson(raw: Record<string, unknown>): string {
   return `${JSON.stringify(raw, null, 2)}\n`;
 }
 
+/** The unique stem of one staging file: `<pid>.<base-36 time>.<uuid>`. */
+export function privateJsonStagingStem(): string {
+  return `${String(process.pid)}.${Date.now().toString(36)}.${randomUUID()}`;
+}
+
 /**
  * `tempName` names the staging file from a unique stem; a caller whose target is denied to
  * subprocesses by name keeps its staging file under the same name pattern, so the content is never
@@ -76,22 +103,9 @@ export function savePrivateJson(
   if (process.platform !== "win32") {
     chmodSync(dir, 0o700);
   }
-  const tempPath = join(
-    dir,
-    tempName(`${String(process.pid)}.${Date.now().toString(36)}.${randomUUID()}`),
-  );
+  const tempPath = join(dir, tempName(privateJsonStagingStem()));
   try {
-    writeDurableTextFile(tempPath, serializePrivateJson(raw), 0o600);
-    if (process.platform === "win32") {
-      // Mode bits mean nothing on Windows: give the file a protected owner-only DACL before it is
-      // published, so it never inherits a profile or drive ACL that lets other accounts modify it.
-      // A same-volume rename keeps the descriptor; a file that cannot be protected is not written.
-      protectWindowsOwnerPrivateFile(tempPath, {
-        securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID),
-      });
-    } else {
-      chmodSync(tempPath, 0o600);
-    }
+    writeDurableTextFile(tempPath, serializePrivateJson(raw), 0o600, protectOwnerPrivate);
     atomicPublishRename(tempPath, resolvedPath, { rename: renameSync });
     fsyncDirectory(dir);
   } finally {

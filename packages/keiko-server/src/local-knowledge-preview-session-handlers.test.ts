@@ -149,6 +149,26 @@ function auditKinds(capsuleId: KnowledgeCapsuleId): readonly string[] {
   }
 }
 
+function documentAccessDetails(capsuleId: KnowledgeCapsuleId): readonly unknown[] {
+  const knowledgeStore = openKnowledgeStore({
+    dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+  });
+  try {
+    const rows = knowledgeStore._internal.db
+      .prepare(
+        "SELECT details_json FROM capsule_audit_events WHERE capsule_id = :capsuleId AND kind = 'citation-preview-document-accessed' ORDER BY occurred_at ASC, rowid ASC",
+      )
+      .all({ capsuleId: String(capsuleId) }) as unknown as readonly {
+      readonly details_json: string | null;
+    }[];
+    return rows.map((row): unknown =>
+      row.details_json === null ? null : (JSON.parse(row.details_json) as unknown),
+    );
+  } finally {
+    knowledgeStore.close();
+  }
+}
+
 function makeReference(
   capsuleId: KnowledgeCapsuleId,
   sourceId: KnowledgeSourceId,
@@ -1057,6 +1077,11 @@ describe("local-knowledge preview session handlers", () => {
         correlationId: "pdf-preview-4673",
         extra: { surface: "pdf-preview" },
       });
+      // #4673: a delivery the session's end stopped is audited as interrupted, with the bytes
+      // that actually went out, never as a successful range.
+      expect(documentAccessDetails(fixture.capsuleId)).toEqual([
+        expect.objectContaining({ outcome: "interrupted", byteCount: 0 }),
+      ]);
     } finally {
       resetServerLogger();
     }
