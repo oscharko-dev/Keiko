@@ -269,11 +269,20 @@ async function startVerified(
   return root;
 }
 
-async function finish(page: Page, expected: "succeeded" | "revoked" = "succeeded"): Promise<void> {
+async function finish(
+  page: Page,
+  expected: "succeeded" | "revoked" | "undelivered" = "succeeded",
+): Promise<void> {
   await control("finish");
   const current = await snapshot(page);
   if (expected === "revoked") {
     expect(current).toMatchObject({ state: "failed", failureCode: "revoked" });
+    return;
+  }
+  // A Full access run whose commit the journey refused may settle by itself before the stop lands;
+  // ADR-0137 then fails it truthfully as `delivery-not-evidenced`, never as a success.
+  if (expected === "undelivered" && current.state === "failed") {
+    expect(current).toMatchObject({ state: "failed", failureCode: "delivery-not-evidenced" });
     return;
   }
   // Same terminal cleanup as the existing functional harness: a scripted child can settle its
@@ -344,9 +353,11 @@ test("#3386 @coding-issue-commit dirty worktree cannot become an approvable prop
   writeFileSync(join(root, COMMIT_TARGET), "export const value = 'UNVERIFIED_COMMIT_3386';\n");
   expect(git(root, ["diff", "--name-only"])).toBe(COMMIT_TARGET);
   const proposed = await control("propose");
+  // #4573 split the proof-drift reason: a candidate that moved after its verification is
+  // "candidate-drift"; "verification-stale" is kept for a moved run context or an expired proof.
   expect(proposed.result?.verifiedCommit).toMatchObject({
     status: "drift",
-    reason: "verification-stale",
+    reason: "candidate-drift",
   });
   await page.reload();
   await expect(page.getByRole("region", { name: "Commit result" })).toContainText(
@@ -354,7 +365,7 @@ test("#3386 @coding-issue-commit dirty worktree cannot become an approvable prop
   );
   await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
   expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
-  await finish(page);
+  await finish(page, "undelivered");
   completedCases.push("dirty-worktree-refused");
 });
 
@@ -382,7 +393,7 @@ test("#3386 @coding-issue-commit staged drift after review cannot execute", asyn
     "Commit proposal changed",
   );
   await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  await finish(page);
+  await finish(page, "undelivered");
   completedCases.push("staged-drift-refused");
 });
 

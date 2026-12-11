@@ -21,6 +21,9 @@ import { join } from "node:path";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 
+import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
+import { activateChatModel } from "./support/chat-model-activation.js";
+
 import {
   TRACER_APP_SESSION_LAUNCHER_SECRET,
   TRACER_EDITED_CONTENT,
@@ -166,6 +169,9 @@ test("#2385 tracer: bind, run, observe live SSE activity, and settle against the
   // Registered before the Workbench reads Git's catalog: the client serves that catalog from a
   // short-lived cache that only its own registration flow invalidates (#3625 registration).
   await registerFixtureRepositoryProject(page);
+  // The journey's model starts inactive, as every chat model of a fresh server does; a person
+  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
+  await activateChatModel(page.request, functionalChatModelId());
   await openWorkbench(page, launcherPairingFragment());
   await bindFixtureWorkspace(page);
 

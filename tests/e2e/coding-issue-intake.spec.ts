@@ -15,6 +15,8 @@ import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { assertWorkbenchTrustLayout } from "./support/coding-issue-commit-evidence.js";
 import { selectCodingIssueMode } from "./support/coding-issue-browser.js";
+import { activateChatModel } from "./support/chat-model-activation.js";
+import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import {
   prepareBoundIssueForRun,
   previewAndAcceptIssue,
@@ -113,6 +115,9 @@ async function openWorkbench(page: Page): Promise<void> {
       issuedAtMs: Date.now(),
     }),
   );
+  // The journey's model starts inactive, as every chat model of a fresh server does; a person
+  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
+  await activateChatModel(page.request, functionalChatModelId());
   await page.goto(`/${fragment}`);
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   await expect(workbench(page)).toBeVisible();
@@ -552,7 +557,7 @@ async function assertInitialModelContext(): Promise<void> {
  * PR #3625 retired the setup card's own "Use this issue"/"Bind workspace" moment the retired flow
  * used to assert `assertWorkbenchTrustLayout` at, so its only call site went with it. The invariant
  * it pins -- the repository-trust affordance's own layout ("coding-workbench-trust-affordance" and
- * the "Allow package scripts for verification" button, CodingWorkbenchTrustAffordance.tsx) -- is
+ * the "Trust this repository's build files" button, CodingWorkbenchTrustAffordance.tsx) -- is
  * unrelated to issue intake and still needs a home. The affordance only ever renders while a run is
  * genuinely paused for `pauseReason: "workspace-script-trust"` (CodingWorkbenchWindow.tsx's
  * `state.run.value?.pauseReason`), which the retired flow's own pre-run call site could never
@@ -570,7 +575,7 @@ async function assertAndGrantWorkspaceScriptTrust(page: Page): Promise<void> {
   await expect(notice).toBeVisible({ timeout: 60_000 });
   await assertWorkbenchTrustLayout(page, SURFACE);
   await workbench(page)
-    .getByRole("button", { name: "Allow package scripts for verification", exact: true })
+    .getByRole("button", { name: "Trust this repository's build files", exact: true })
     .click();
   await expect(notice).toHaveCount(0, { timeout: 30_000 });
 }

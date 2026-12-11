@@ -33,6 +33,7 @@ import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contr
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 import {
   FUNCTIONAL_ACTIVITY_ASSISTANT_PREFIX,
+  FUNCTIONAL_ACTIVITY_TRUNCATED_TAIL,
   FUNCTIONAL_PLAN_STEP_READ,
   FUNCTIONAL_PLAN_STEP_VERIFY,
 } from "../../packages/keiko-server/src/coding-runtime/productionOpenCodeBackend.functional/_support.js";
@@ -515,7 +516,13 @@ async function proveLiveActivityTimeline(
   }));
   expect(JSON.stringify(browserRetention)).not.toContain(FUNCTIONAL_ACTIVITY_ASSISTANT_PREFIX);
   await expect(timeline.getByText(FUNCTIONAL_PLAN_STEP_VERIFY, { exact: true })).toBeVisible();
-  await expect(timeline.getByText("Output truncated", { exact: false })).toBeVisible();
+  // The scripted answer exceeds the safe-activity message bound. Since #4558 the Workbench reads
+  // the whole answer instead of showing the bounded preview with a truncation notice, so the tail
+  // past the bound is visible and no "Text shortened" mark remains.
+  await expect(
+    timeline.getByText(FUNCTIONAL_ACTIVITY_TRUNCATED_TAIL, { exact: false }).first(),
+  ).toBeVisible();
+  await expect(timeline.getByText("Text shortened", { exact: false })).toHaveCount(0);
   const edited = findManagedTargetFiles(managedRoot, 4);
   expect(edited).toHaveLength(1);
   expect(readFileSync(edited[0] ?? "", "utf8")).toBe(AUTHORITY_EDITED_CONTENT);
@@ -528,10 +535,13 @@ async function proveScriptedWorkspaceRead(timeline: Locator): Promise<void> {
   await expect(toolActivity(timeline, "keiko_workspace_read")).toHaveCount(1);
 }
 
+// A row names a known tool by its localized label ("Workspace read") and keeps the raw tool id as
+// the title's tooltip; a tool without a label, or a command row, still shows the raw id as text.
 function toolActivity(timeline: Locator, tool: string): Locator {
-  return timeline
-    .locator('[data-tool-state="succeeded"]')
-    .filter({ has: timeline.page().getByText(tool, { exact: true }) });
+  const page = timeline.page();
+  return timeline.locator('[data-tool-state="succeeded"]').filter({
+    has: page.getByText(tool, { exact: true }).or(page.locator(`[title="${tool}"]`)),
+  });
 }
 
 async function expandCompletedActivity(timeline: Locator): Promise<void> {

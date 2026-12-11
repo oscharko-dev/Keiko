@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
+import { functionalChatModelId } from "../../../packages/keiko-server/src/test-support/functional-bff-server.js";
+import { activateChatModel } from "./chat-model-activation.js";
 
 export async function openCodingIssueWorkbench(
   page: Page,
@@ -45,6 +47,9 @@ export async function openCodingIssueWorkbench(
       issuedAtMs: Date.now(),
     }),
   );
+  // The journey's model starts inactive, as every chat model of a fresh server does; a person
+  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
+  await activateChatModel(page.request, functionalChatModelId());
   await page.goto(`/${fragment}`);
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   await expect(page.locator('section[aria-label="Coding Workbench"][data-state]')).toBeVisible();
