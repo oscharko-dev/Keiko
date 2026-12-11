@@ -51,6 +51,7 @@ interface TestSession {
   };
   providerLocality: "azure-foundry" | undefined;
   chatContext: VoiceSessionChatContext | undefined;
+  owner: string | undefined;
   hostSeq: number;
   lastClientSeq: number;
   replay: VoiceControlMessage[];
@@ -67,6 +68,7 @@ function makeSession(overrides: Partial<TestSession> = {}): TestSession {
     capabilities: { speechToText: true, speechOutput: false, realtimeVoice: true },
     providerLocality: "azure-foundry",
     chatContext: undefined,
+    owner: undefined,
     hostSeq: 0,
     lastClientSeq: 0,
     replay: [],

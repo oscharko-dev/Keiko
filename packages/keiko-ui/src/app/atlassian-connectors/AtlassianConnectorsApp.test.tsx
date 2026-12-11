@@ -2,6 +2,7 @@
 // and the default same-origin client (fetch stubbed to empty lists). Covers the route entry and the
 // default-client path the injected-client component tests do not exercise.
 
+import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AtlassianConnectorsApp from "./AtlassianConnectorsApp";
@@ -9,7 +10,7 @@ import AtlassianConnectorsPage from "./page";
 
 // The connection flow itself is covered by its own tests; here only its presence matters.
 vi.mock("@/app/components/desktop/browser/BrowserApprovalNotice", () => ({
-  BrowserApprovalNotice: () => <button type="button">Connect browser</button>,
+  BrowserApprovalNotice: (): ReactNode => <button type="button">Connect browser</button>,
 }));
 
 function stubEmptyFetch(): void {

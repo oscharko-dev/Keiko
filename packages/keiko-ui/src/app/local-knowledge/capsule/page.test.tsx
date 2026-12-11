@@ -1,14 +1,15 @@
+import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CapsuleDetailPage, { metadata } from "./page";
 
 // The connection flow itself is covered by its own tests; here only its presence matters.
 vi.mock("@/app/components/desktop/browser/BrowserApprovalNotice", () => ({
-  BrowserApprovalNotice: () => <button type="button">Connect browser</button>,
+  BrowserApprovalNotice: (): ReactNode => <button type="button">Connect browser</button>,
 }));
 
 vi.mock("../[capsuleId]/capsule-detail", () => ({
-  CapsuleDetail: () => <section aria-label="Knowledge Pod detail client" />,
+  CapsuleDetail: (): ReactNode => <section aria-label="Knowledge Pod detail client" />,
 }));
 
 afterEach(() => {
