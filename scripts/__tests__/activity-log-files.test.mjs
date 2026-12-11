@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TextEncoder } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   activityLogPinFileName,
@@ -21,6 +22,7 @@ import {
   activityLogFiles,
   activityLogSnapshot,
   activityLogRecordSnapshot,
+  activityLogSegmentTextsSince,
   readActivityLogSegmentsSince,
   readActivityLogSince,
   readActivityLogText,
@@ -123,6 +125,11 @@ describe("activity-log-files (repository tooling reader)", () => {
       `${line("first")}{"op":"unfinished`,
       line("second"),
     ]);
+  });
+
+  it("decodes segment bytes from any Uint8Array as UTF-8 text", () => {
+    const bytes = new TextEncoder().encode(line("é"));
+    expect(activityLogSegmentTextsSince([{ key: "k", bytes }], new Map())).toEqual([line("é")]);
   });
 
   it("takes a record snapshot before a record still being written", () => {

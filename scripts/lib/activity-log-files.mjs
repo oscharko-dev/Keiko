@@ -12,6 +12,7 @@
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { TextDecoder } from "node:util";
 import {
   ACTIVITY_LOG_DIRECTORY_NAME,
   orderActivityLogFileNames,
@@ -112,12 +113,15 @@ export function readActivityLogSegments(logsDir) {
   return segments;
 }
 
+const UTF8 = new TextDecoder("utf-8");
+
 /** The texts of `segments` after `snapshot`, from bytes already read, one per file. */
 export function activityLogSegmentTextsSince(segments, snapshot) {
   return segments.map(({ key, bytes }) => {
     const seen = snapshot.get(key) ?? 0;
     const offset = seen <= bytes.length ? seen : 0;
-    return bytes.subarray(offset).toString("utf8");
+    // Decoded explicitly, so any Uint8Array (not only a Buffer) yields the same text.
+    return UTF8.decode(bytes.subarray(offset));
   });
 }
 
