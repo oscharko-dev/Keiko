@@ -50858,15 +50858,19 @@
       "failureClass": "process-startup",
       "requirementContract": "process-startup",
       "productSurfaces": ["keiko-cli"],
-      "lifecycleTransitions": ["start", "state"],
+      "lifecycleTransitions": ["failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["process.started"],
         "state": ["cli.lifecycle.health", "cli.lifecycle.native-owner"],
         "end": [],
-        "failure": [],
+        "failure": ["cli.launcher-secret.cleanup-failed"],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "cli.launcher-secret.cleanup-failed",
+          "mode": "correlation"
+        },
         {
           "op": "cli.lifecycle.health",
           "mode": "correlation"
@@ -50884,6 +50888,36 @@
       "resourceSignals": ["cli.lifecycle.health", "cli.lifecycle.native-owner", "process.started"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "cli.launcher-secret.cleanup-failed",
+          "owner": "keiko-cli",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": true
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["cli.launcher-secret.cleanup-failed.phase"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "cli.lifecycle.health",
           "owner": "keiko-cli",
@@ -60954,10 +60988,17 @@
         "start": [],
         "state": [],
         "end": [],
-        "failure": ["security.windows-owner-private.refused"],
+        "failure": [
+          "security.browser-handoff.cleanup-failed",
+          "security.windows-owner-private.refused"
+        ],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "security.browser-handoff.cleanup-failed",
+          "mode": "none"
+        },
         {
           "op": "security.windows-owner-private.refused",
           "mode": "none"
@@ -60967,6 +61008,36 @@
       "resourceSignals": [],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "security.browser-handoff.cleanup-failed",
+          "owner": "keiko-security",
+          "category": "security",
+          "lifecycle": "failure",
+          "causal": "none",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": true
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["security.browser-handoff.cleanup-failed.phase"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "security.windows-owner-private.refused",
           "owner": "keiko-security",

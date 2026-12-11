@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a2a8ff41b05d2151ef0f2d64c2a3f43468ff3c3d72bffdbec164425ff93c9af8"
+    "catalogDigest": "5f58589b0a06f71cba0f3123c7f22fe809cc4b538b4b7d7d3a00a392a1e893ce"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 814,
-    "proofCount": 840,
-    "resolvedProofCount": 840,
+    "operationCount": 816,
+    "proofCount": 842,
+    "resolvedProofCount": 842,
     "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -88,6 +88,7 @@
       "owners": ["keiko-cli", "keiko-server"],
       "ports": ["ServerLogSink"],
       "operations": [
+        "cli.launcher-secret.cleanup-failed",
         "cli.lifecycle.browser-handoff",
         "cli.lifecycle.health",
         "cli.lifecycle.launch-order",
@@ -945,6 +946,7 @@
         "portable.normal-startup-recovery.completed",
         "portable.normal-startup-recovery.required",
         "portable.windows-authenticode.system-binary-refused",
+        "security.browser-handoff.cleanup-failed",
         "security.fs.atomic-rename-failed",
         "security.fs.atomic-rename-retried",
         "security.java-parser.unavailable",
@@ -1689,6 +1691,9 @@
     ],
     "cli.install-layout.normalized.before-support-snapshot": [
       "packages/keiko-cli/src/install-layout.activity-log-proof.test.ts"
+    ],
+    "cli.launcher-secret.cleanup-failed.phase": [
+      "packages/keiko-cli/src/launcher-secret-file.test.ts"
     ],
     "cli.lifecycle.browser-handoff.outcome": [
       "packages/keiko-cli/src/lifecycle-browser-default.test.ts",
@@ -3567,6 +3572,9 @@
     "search.rerank.completed.line": ["packages/keiko-server/src/grounded-rerank-facade.test.ts"],
     "search.symbol-line.unavailable.line": [
       "packages/keiko-server/src/grounded-symbol-read-failure.test.ts"
+    ],
+    "security.browser-handoff.cleanup-failed.phase": [
+      "packages/keiko-security/src/browser-handoff-page.test.ts"
     ],
     "security.fs.atomic-rename-failed.attempts": [
       "packages/keiko-security/src/fs-atomic-rename.test.ts"

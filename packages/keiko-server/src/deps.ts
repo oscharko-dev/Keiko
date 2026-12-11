@@ -5613,6 +5613,7 @@ function finishAssembledUiHandlerDeps(
   );
   installCodingJiraPods(deps, runtimeArgs.codingJiraPods);
   installCodingGitHubPods(deps, runtimeArgs.codingGitHubPods);
+  installLauncherBrowserClose(deps);
   return installConversationReadinessInitialization(
     installChatToolCatalogs(deps, runtimeArgs.options),
   );
@@ -5661,6 +5662,19 @@ function installCodingGitHubPods(deps: UiHandlerDeps, pods: CodingGitHubPods | u
       } finally {
         await previous?.();
       }
+    },
+  });
+}
+
+/** The launcher browser's handoff-page sweeper stops with the deps graph. */
+function installLauncherBrowserClose(deps: UiHandlerDeps): void {
+  const close = deps.launcherBrowser?.close;
+  if (close === undefined) return;
+  const previous = deps.dispose;
+  Object.assign(deps, {
+    dispose: async (): Promise<void> => {
+      close();
+      await previous?.();
     },
   });
 }

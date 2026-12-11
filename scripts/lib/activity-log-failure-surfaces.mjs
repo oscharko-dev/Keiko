@@ -54,6 +54,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-cli", emitterPrefix: "lifecycle-browser-activity", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "lifecycle-health-activity", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "lifecycle-native-activity", surface: "ui" },
+  { owner: "keiko-cli", emitterPrefix: "launcher-secret-file", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "portable-launch-failure", surface: "lifecycle-crash" },
   { owner: "keiko-cli", emitterPrefix: "process-activity-log", surface: "lifecycle-crash" },
   { owner: "keiko-cli", emitterPrefix: "provisioned-config", surface: "runtime-packages" },

@@ -15,12 +15,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import {
   BROWSER_HANDOFF_PAGE_TTL_MS,
+  BROWSER_HANDOFF_SWEEP_INTERVAL_MS,
   startBrowserHandoffSweeper,
+  sweepBrowserHandoffPages,
   writeBrowserHandoffPage as writePage,
   type BrowserHandoffPageOptions,
 } from "./browser-handoff-page.js";
-import { nullSecurityLogSink } from "./log-port.js";
+import { nullSecurityLogSink, type SecurityLogEvent } from "./log-port.js";
 import type { WindowsOwnerPrivateProtectOptions } from "./windows-owner-private.js";
 
 // Every production caller passes its security sink; Windows requires it for the DACL tool.
@@ -165,5 +171,52 @@ describe("browser handoff page", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("removes a page written just after a sweep within its lifetime plus one sweep interval", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: Date.now() });
+    try {
+      const stop = startBrowserHandoffSweeper([directory]);
+      // The page appears right after the start sweep, and its short-lived writer has exited.
+      const page = fileURLToPath(writeBrowserHandoffPage(directory, PAIRING_URL));
+      vi.advanceTimersByTime(BROWSER_HANDOFF_PAGE_TTL_MS - BROWSER_HANDOFF_SWEEP_INTERVAL_MS);
+      expect(existsSync(page)).toBe(true);
+      vi.advanceTimersByTime(2 * BROWSER_HANDOFF_SWEEP_INTERVAL_MS);
+      expect(existsSync(page)).toBe(false);
+      stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "never sweeps through a linked directory and reports it as a body-free cleanup outcome",
+    () => {
+      const elsewhere = join(root, "elsewhere");
+      mkdirSync(elsewhere);
+      const victim = join(elsewhere, "handoff-0123456789abcdef0123456789abcdef.html");
+      writeFileSync(victim, "x");
+      expirePage(victim);
+      symlinkSync(elsewhere, directory);
+      const events: SecurityLogEvent[] = [];
+      sweepBrowserHandoffPages(directory, Date.now(), { write: (event) => events.push(event) });
+      expect(existsSync(victim)).toBe(true);
+      expect(events).toHaveLength(1);
+      const persisted = expectActivityLogProof(
+        "security.browser-handoff.cleanup-failed.phase",
+        formatActivityLogProofLine(events[0] ?? {}),
+      );
+      expect(persisted).toMatchObject({ phase: "directory", failureKind: "TypeError" });
+      expect(JSON.stringify(events)).not.toContain(root);
+    },
+  );
+
+  it("treats a missing directory as empty without a failure line", () => {
+    const events: SecurityLogEvent[] = [];
+    sweepBrowserHandoffPages(join(root, "never-created"), Date.now(), {
+      write: (event) => events.push(event),
+    });
+    expect(events).toEqual([]);
   });
 });

@@ -1824,7 +1824,12 @@ async function startOwnedUi(
     return startFailed(deps, "state-dir");
   let secretFile: LauncherSecretFile;
   try {
-    secretFile = writeLauncherSecretFile(options.stateDir, launchId, pairingSecret);
+    secretFile = writeLauncherSecretFile(
+      options.stateDir,
+      launchId,
+      pairingSecret,
+      deps.securityLogSink,
+    );
   } catch (error) {
     return reportOwnedAdmissionFailure(context, error);
   }

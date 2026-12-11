@@ -21,6 +21,8 @@ export type LauncherBrowserTarget = "default" | "chrome" | "firefox" | "edge" | 
 export type LauncherBrowserOutcome = "opened" | "busy" | "unavailable" | "failed";
 export interface LauncherBrowser {
   readonly open: (target: LauncherBrowserTarget, origin: string) => Promise<LauncherBrowserOutcome>;
+  /** Stops the owner's handoff-page sweeper at shutdown. */
+  readonly close?: (() => void) | undefined;
 }
 export function isLauncherBrowserTarget(value: unknown): value is LauncherBrowserTarget {
   return typeof value === "string" && BROWSERS.has(value as LauncherBrowserTarget);
@@ -204,12 +206,13 @@ export function resolveLauncherBrowser(
   const handoffDirectory = join(stateRoot, "browser-handoff");
   // This process outlives the launcher that wrote a page into Keiko's state; it removes what is left.
   const launcherState = env.KEIKO_STATE_DIR;
-  startBrowserHandoffSweeper(
+  const stopSweeper = startBrowserHandoffSweeper(
     launcherState === undefined || launcherState === ""
       ? [handoffDirectory]
       : [handoffDirectory, join(launcherState, "browser-handoff")],
+    processServerLogSink(),
   );
-  return createLauncherBrowser({
+  const browser = createLauncherBrowser({
     secret,
     port,
     open: (target, url) =>
@@ -218,4 +221,5 @@ export function resolveLauncherBrowser(
         writeBrowserHandoffPage(handoffDirectory, url, { securityLogSink: processServerLogSink() }),
       ),
   });
+  return { ...browser, close: stopSweeper };
 }

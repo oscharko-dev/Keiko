@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -6,6 +15,11 @@ import {
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
 import { writeLauncherSecretFile } from "./launcher-secret-file.js";
 
 const SECRET = "a".repeat(64);
@@ -42,5 +56,38 @@ describe("writeLauncherSecretFile", () => {
     symlinkSync(target, join(dir, "launcher-secret-launch-2"));
     expect(() => writeLauncherSecretFile(dir, "launch-2", SECRET)).toThrow();
     expect(existsSync(target)).toBe(false);
+  });
+
+  it("records an unexpected discard failure body-free and never throws", () => {
+    const dir = stateDir();
+    const events: SecurityLogEvent[] = [];
+    const file = writeLauncherSecretFile(dir, "launch-3", SECRET, {
+      write: (event) => events.push(event),
+    });
+    const path = String(file.environment[CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]);
+    // Something that a plain removal cannot delete now stands at the path.
+    rmSync(path);
+    mkdirSync(path);
+    writeFileSync(join(path, "inner"), "x");
+    expect(() => {
+      file.discard();
+    }).not.toThrow();
+    expect(events).toHaveLength(1);
+    const persisted = expectActivityLogProof(
+      "cli.launcher-secret.cleanup-failed.phase",
+      formatActivityLogProofLine(events[0] ?? {}),
+    );
+    expect(persisted).toMatchObject({ phase: "discard" });
+    expect(JSON.stringify(events)).not.toContain(dir);
+  });
+
+  it("treats an already removed file as clean without a failure line", () => {
+    const events: SecurityLogEvent[] = [];
+    const file = writeLauncherSecretFile(stateDir(), "launch-4", SECRET, {
+      write: (event) => events.push(event),
+    });
+    file.discard();
+    file.discard();
+    expect(events).toEqual([]);
   });
 });

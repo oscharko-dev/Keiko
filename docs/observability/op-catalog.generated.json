@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a2a8ff41b05d2151ef0f2d64c2a3f43468ff3c3d72bffdbec164425ff93c9af8",
+    "catalogDigest": "5f58589b0a06f71cba0f3123c7f22fe809cc4b538b4b7d7d3a00a392a1e893ce",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -5568,6 +5568,46 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-cli/src/install-layout.ts:34",
         "emitterSites": ["packages/keiko-cli/src/install-layout.ts:109"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "cli.launcher-secret.cleanup-failed",
+        "category": "diagnostic",
+        "owner": "keiko-cli",
+        "emitter": "launcher-secret-file.reportCleanupFailure",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "phase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["write", "discard"]
+          },
+          "failureKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": true,
+            "maxLength": 64
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "failure",
+        "analyzerProjection": "failure-cluster",
+        "failureClasses": ["process-startup"],
+        "proofIds": ["cli.launcher-secret.cleanup-failed.phase"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-cli/src/launcher-secret-file.ts:20",
+        "emitterSites": ["packages/keiko-cli/src/launcher-secret-file.ts:56"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55031,6 +55071,46 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "security.browser-handoff.cleanup-failed",
+        "category": "security",
+        "owner": "keiko-security",
+        "emitter": "browser-handoff-page.sweepBrowserHandoffPages",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "failureKind": {
+            "type": "string",
+            "dataClass": "error-kind",
+            "required": true,
+            "maxLength": 64
+          },
+          "phase": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["directory", "entry"]
+          }
+        },
+        "causal": "none",
+        "lifecycle": "failure",
+        "analyzerProjection": "failure-cluster",
+        "failureClasses": ["windows-owner-private"],
+        "proofIds": ["security.browser-handoff.cleanup-failed.phase"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:59",
+        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:94"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "security.fs.atomic-rename-failed",
         "category": "security",
         "owner": "keiko-security",
@@ -73052,12 +73132,17 @@
           "start": ["process.started"],
           "state": ["cli.lifecycle.health", "cli.lifecycle.native-owner"],
           "end": [],
-          "failure": [],
+          "failure": ["cli.launcher-secret.cleanup-failed"],
           "loss": []
         },
-        "requiredCausalOperations": ["cli.lifecycle.health", "cli.lifecycle.native-owner"],
+        "requiredCausalOperations": [
+          "cli.launcher-secret.cleanup-failed",
+          "cli.lifecycle.health",
+          "cli.lifecycle.native-owner"
+        ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
+          "cli.launcher-secret.cleanup-failed",
           "cli.lifecycle.health",
           "cli.lifecycle.native-owner",
           "process.started"
@@ -74962,12 +75047,18 @@
           "start": [],
           "state": [],
           "end": [],
-          "failure": ["security.windows-owner-private.refused"],
+          "failure": [
+            "security.browser-handoff.cleanup-failed",
+            "security.windows-owner-private.refused"
+          ],
           "loss": []
         },
         "requiredCausalOperations": [],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["security.windows-owner-private.refused"],
+        "requiredProofOperations": [
+          "security.browser-handoff.cleanup-failed",
+          "security.windows-owner-private.refused"
+        ],
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [],
         "requiredEvidenceClasses": [
@@ -126695,15 +126786,19 @@
           "failureClass": "process-startup",
           "requirementContract": "process-startup",
           "productSurfaces": ["keiko-cli"],
-          "lifecycleTransitions": ["start", "state"],
+          "lifecycleTransitions": ["failure", "start", "state"],
           "lifecycleOperations": {
             "start": ["process.started"],
             "state": ["cli.lifecycle.health", "cli.lifecycle.native-owner"],
             "end": [],
-            "failure": [],
+            "failure": ["cli.launcher-secret.cleanup-failed"],
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "cli.launcher-secret.cleanup-failed",
+              "mode": "correlation"
+            },
             {
               "op": "cli.lifecycle.health",
               "mode": "correlation"
@@ -126725,6 +126820,36 @@
           ],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "cli.launcher-secret.cleanup-failed",
+              "owner": "keiko-cli",
+              "category": "diagnostic",
+              "lifecycle": "failure",
+              "causal": "correlation",
+              "analyzerProjection": "failure-cluster",
+              "safeContextFields": [
+                {
+                  "name": "failureKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": true
+                },
+                {
+                  "name": "phase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["cli.launcher-secret.cleanup-failed.phase"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "cli.lifecycle.health",
               "owner": "keiko-cli",
@@ -136810,10 +136935,17 @@
             "start": [],
             "state": [],
             "end": [],
-            "failure": ["security.windows-owner-private.refused"],
+            "failure": [
+              "security.browser-handoff.cleanup-failed",
+              "security.windows-owner-private.refused"
+            ],
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "security.browser-handoff.cleanup-failed",
+              "mode": "none"
+            },
             {
               "op": "security.windows-owner-private.refused",
               "mode": "none"
@@ -136823,6 +136955,36 @@
           "resourceSignals": [],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "security.browser-handoff.cleanup-failed",
+              "owner": "keiko-security",
+              "category": "security",
+              "lifecycle": "failure",
+              "causal": "none",
+              "analyzerProjection": "failure-cluster",
+              "safeContextFields": [
+                {
+                  "name": "failureKind",
+                  "type": "string",
+                  "dataClass": "error-kind",
+                  "required": true
+                },
+                {
+                  "name": "phase",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["security.browser-handoff.cleanup-failed.phase"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "security.windows-owner-private.refused",
               "owner": "keiko-security",
@@ -138364,6 +138526,12 @@
       "op": "cli.install-layout.normalized",
       "category": "diagnostic",
       "site": "packages/keiko-cli/src/install-layout.ts:37",
+      "package": "keiko-cli"
+    },
+    {
+      "op": "cli.launcher-secret.cleanup-failed",
+      "category": "diagnostic",
+      "site": "packages/keiko-cli/src/launcher-secret-file.ts:23",
       "package": "keiko-cli"
     },
     {
@@ -140003,6 +140171,12 @@
       "category": "gateway",
       "site": "packages/keiko-model-gateway/src/text-to-speech-adapter.ts:75",
       "package": "keiko-model-gateway"
+    },
+    {
+      "op": "security.browser-handoff.cleanup-failed",
+      "category": "security",
+      "site": "packages/keiko-security/src/browser-handoff-page.ts:62",
+      "package": "keiko-security"
     },
     {
       "op": "security.fs.atomic-rename-failed",
@@ -141778,7 +141952,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:6999",
+      "site": "packages/keiko-server/src/deps.ts:7013",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143331,7 +143505,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7567",
+      "site": "packages/keiko-server/src/deps.ts:7581",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146110,6 +146284,7 @@
     "cli.gateway-service.failed",
     "cli.gateway-service.started",
     "cli.install-layout.normalized",
+    "cli.launcher-secret.cleanup-failed",
     "cli.lifecycle.browser-handoff",
     "cli.lifecycle.health",
     "cli.lifecycle.launch-order",
@@ -146843,6 +147018,7 @@
     "search.prompt.window-fitted",
     "search.rerank.completed",
     "search.symbol-line.unavailable",
+    "security.browser-handoff.cleanup-failed",
     "security.fs.atomic-rename-failed",
     "security.fs.atomic-rename-retried",
     "security.java-parser.unavailable",

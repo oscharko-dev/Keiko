@@ -12,14 +12,17 @@ import {
   mkdirSync,
   readdirSync,
   rmSync,
-  statSync,
   unlink,
   writeFileSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { SecurityLogSink } from "./log-port.js";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { emitSecurityLogEvent, securityErrorKind, type SecurityLogSink } from "./log-port.js";
 import { protectWindowsOwnerPrivateFile } from "./windows-owner-private.js";
 
 /** How long a page waits for its browser before it is removed. */
@@ -46,20 +49,87 @@ function pageFor(target: string): string {
   );
 }
 
-/** Removes the pages a browser never needed again, whoever wrote them; a missing directory is empty. */
-export function sweepBrowserHandoffPages(directory: string, now = Date.now()): void {
-  let names: readonly string[];
+/**
+ * How often the long-lived owner sweeps. A page a short-lived writer left behind is therefore gone
+ * no later than its lifetime plus one sweep interval.
+ */
+export const BROWSER_HANDOFF_SWEEP_INTERVAL_MS = 5_000;
+
+const BROWSER_HANDOFF_CLEANUP_FAILED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "security.browser-handoff.cleanup-failed",
+  category: "security",
+  owner: "keiko-security",
+  emitter: "browser-handoff-page.sweepBrowserHandoffPages",
+  fields: {
+    failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    phase: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["directory", "entry"],
+    },
+  },
+  causal: "none",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["windows-owner-private"],
+  proofIds: ["security.browser-handoff.cleanup-failed.phase"],
+  releaseImpact: "patch",
+});
+
+function isMissing(error: unknown): boolean {
+  return securityErrorKind(error) === "ENOENT";
+}
+
+function reportCleanupFailure(
+  sink: SecurityLogSink | undefined,
+  phase: "directory" | "entry",
+  error: unknown,
+): void {
+  emitSecurityLogEvent(
+    sink,
+    activityLogEvent(
+      BROWSER_HANDOFF_CLEANUP_FAILED_OPERATION,
+      { level: "warn", errorKind: "unavailable" },
+      { failureKind: securityErrorKind(error), phase },
+    ),
+  );
+}
+
+/** The page names of a real, non-linked handoff directory; a missing directory is empty. */
+function handoffPageNames(directory: string, sink: SecurityLogSink | undefined): readonly string[] {
   try {
-    names = readdirSync(directory);
-  } catch {
-    return;
+    const stat = lstatSync(directory);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new TypeError("browser-handoff-directory-invalid");
+    }
+    return readdirSync(directory).filter((name) => PAGE_NAME.test(name));
+  } catch (error) {
+    if (!isMissing(error)) reportCleanupFailure(sink, "directory", error);
+    return [];
   }
-  for (const name of names) {
-    if (!PAGE_NAME.test(name)) continue;
-    const path = join(directory, name);
-    const stat = statSync(path, { throwIfNoEntry: false });
-    if (stat !== undefined && now - stat.mtimeMs >= BROWSER_HANDOFF_PAGE_TTL_MS) {
-      rmSync(path, { force: true });
+}
+
+/**
+ * Removes the pages a browser never needed again, whoever wrote them. It stays inside the same
+ * verified, non-linked directory the writer uses, removes only expired regular files, and reports
+ * any failure but a vanished entry as a body-free cleanup outcome instead of throwing.
+ */
+export function sweepBrowserHandoffPages(
+  directory: string,
+  now = Date.now(),
+  sink?: SecurityLogSink,
+): void {
+  for (const name of handoffPageNames(directory, sink)) {
+    try {
+      const stat = lstatSync(join(directory, name));
+      if (stat.isFile() && now - stat.mtimeMs >= BROWSER_HANDOFF_PAGE_TTL_MS) {
+        rmSync(join(directory, name), { force: true });
+      }
+    } catch (error) {
+      if (!isMissing(error)) reportCleanupFailure(sink, "entry", error);
     }
   }
 }
@@ -111,7 +181,7 @@ export function writeBrowserHandoffPage(
     throw new TypeError("browser-handoff-url-invalid");
   }
   privateHandoffDirectory(directory, options);
-  sweepBrowserHandoffPages(directory, options.now ?? Date.now());
+  sweepBrowserHandoffPages(directory, options.now ?? Date.now(), options.securityLogSink);
   const page = join(directory, `handoff-${randomBytes(16).toString("hex")}.html`);
   writeFileSync(page, pageFor(target.href), { mode: 0o600, flag: "wx" });
   setTimeout(() => {
@@ -121,16 +191,21 @@ export function writeBrowserHandoffPage(
 }
 
 /**
- * The long-lived owner's cleanup: sweeps each directory now and once per page lifetime, so a page
- * a short-lived launcher wrote does not outlive its time. The timer never holds the process open.
+ * The long-lived owner's cleanup: sweeps each directory now and every
+ * {@link BROWSER_HANDOFF_SWEEP_INTERVAL_MS}, so a page a short-lived launcher wrote does not outlive
+ * its lifetime by more than one interval. The timer never holds the process open; the returned
+ * function stops it at shutdown.
  */
-export function startBrowserHandoffSweeper(directories: readonly string[]): () => void {
+export function startBrowserHandoffSweeper(
+  directories: readonly string[],
+  sink?: SecurityLogSink,
+): () => void {
   const unique = [...new Set(directories)];
   const sweep = (): void => {
-    for (const directory of unique) sweepBrowserHandoffPages(directory);
+    for (const directory of unique) sweepBrowserHandoffPages(directory, Date.now(), sink);
   };
   sweep();
-  const timer = setInterval(sweep, BROWSER_HANDOFF_PAGE_TTL_MS);
+  const timer = setInterval(sweep, BROWSER_HANDOFF_SWEEP_INTERVAL_MS);
   timer.unref();
   return (): void => {
     clearInterval(timer);
