@@ -14,12 +14,26 @@ import { errorBody } from "./route-error.js";
 /** The environment variable that names the runtime loopback port to the runtime activation. */
 export const KEIKO_RUNTIME_PORT_ENV = "KEIKO_RUNTIME_PORT";
 
+/**
+ * The ingress budgets of the BFF's loopback listeners (the CLI's UI listener uses the same): a
+ * client gets 10 seconds for its headers and 30 for its request before a run is authenticated.
+ * Execution and streamed responses keep the runtime's own budgets.
+ */
+export const RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS = 10_000;
+export const RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS = 30_000;
+
 export type RuntimeLoopbackHandler = (req: IncomingMessage, res: ServerResponse) => void;
+export type RuntimeLoopbackFaultHandler = (error: Error) => void;
 
 export interface RuntimeLoopbackListener {
   readonly port: number;
-  /** Serves every later request through `handler`; a second attach replaces the first. */
-  attach(handler: RuntimeLoopbackHandler): void;
+  /** The bound listener, for its owner's lifetime wiring; serve requests through `attach`. */
+  readonly server: Server;
+  /**
+   * Serves every later request through `handler`; a second attach replaces the first. A fault of
+   * the bound listener goes to `onFault`, so the server that owns it shuts both listeners down.
+   */
+  attach(handler: RuntimeLoopbackHandler, onFault: RuntimeLoopbackFaultHandler): void;
   close(): Promise<void>;
 }
 
@@ -44,9 +58,13 @@ function closeServer(server: Server): Promise<void> {
 /** Binds a fresh loopback port, on `UI_HOST` only, chosen by the operating system. */
 export async function listenRuntimeLoopback(): Promise<RuntimeLoopbackListener> {
   let current: RuntimeLoopbackHandler = answerNotReady;
+  let fault: RuntimeLoopbackFaultHandler | undefined;
+  let pendingFault: Error | undefined;
   const server = createServer((req, res) => {
     current(req, res);
   });
+  server.headersTimeout = RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS;
+  server.requestTimeout = RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, UI_HOST, () => {
@@ -59,10 +77,19 @@ export async function listenRuntimeLoopback(): Promise<RuntimeLoopbackListener> 
     await closeServer(server);
     throw new Error("runtime-loopback-address-unavailable");
   }
+  // A fault before any owner attached is held for it: no listener fault is ever thrown or lost.
+  server.on("error", (error: Error) => {
+    if (fault === undefined) pendingFault ??= error;
+    else fault(error);
+  });
   return {
     port: address.port,
-    attach: (handler): void => {
+    server,
+    attach: (handler, onFault): void => {
       current = handler;
+      fault = onFault;
+      if (pendingFault !== undefined) onFault(pendingFault);
+      pendingFault = undefined;
     },
     close: () => closeServer(server),
   };

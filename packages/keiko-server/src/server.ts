@@ -740,7 +740,10 @@ export function createUiServer(deps: UiServerDeps): Server {
     };
   const server = createServer(serve({ port: () => deps.port, runtimeOnly: false }));
   const runtimeLoopback = deps.runtimeLoopback;
-  runtimeLoopback?.attach(serve({ port: () => runtimeLoopback.port, runtimeOnly: true }));
+  // A runtime-listener fault is this server's fault: its lifetime handler shuts both down.
+  runtimeLoopback?.attach(serve({ port: () => runtimeLoopback.port, runtimeOnly: true }), (error) =>
+    server.emit("error", error),
+  );
   server.on("upgrade", (req, socket, head) => {
     routeUpgrade(deps, [voiceControl, liveDictation], req, socket, head);
   });

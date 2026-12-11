@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildCspHeader } from "./csp.js";
-import { listenRuntimeLoopback, type RuntimeLoopbackListener } from "./runtime-loopback.js";
+import {
+  listenRuntimeLoopback,
+  RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS,
+  RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS,
+  type RuntimeLoopbackListener,
+} from "./runtime-loopback.js";
 import { API_ROUTES } from "./routes.js";
 import { createUiServer, UI_HOST } from "./server.js";
 
@@ -132,6 +137,45 @@ describe("runtime loopback listener", () => {
       open.close(() => {
         closed();
       });
+    });
+    await expect(fetch(at(runtime.port, "/api/coding-sidecar/tool"))).rejects.toThrow();
+  });
+
+  it("cuts slow clients with the BFF's ingress budgets", () => {
+    expect(RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS).toBe(10_000);
+    expect(RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS).toBe(30_000);
+    expect(runtime.server.headersTimeout).toBe(RUNTIME_LOOPBACK_HEADERS_TIMEOUT_MS);
+    expect(runtime.server.requestTimeout).toBe(RUNTIME_LOOPBACK_REQUEST_TIMEOUT_MS);
+  });
+
+  it("hands a listener fault to its owner, and one raised before attach as soon as it attaches", () => {
+    const early = new Error("synthetic-early-fault");
+    runtime.server.emit("error", early);
+    const seen: Error[] = [];
+    runtime.attach(
+      () => undefined,
+      (error) => seen.push(error),
+    );
+    const late = new Error("synthetic-late-fault");
+    runtime.server.emit("error", late);
+    expect(seen).toEqual([early, late]);
+  });
+
+  it("raises a runtime-listener fault on the server that owns it, which then closes both", async () => {
+    await startServer();
+    const open = server;
+    if (open === undefined) throw new Error("expected a server");
+    const faults: Error[] = [];
+    open.on("error", (error: Error) => {
+      faults.push(error);
+      open.close();
+    });
+    const fault = new Error("synthetic-post-bind-fault");
+    runtime.server.emit("error", fault);
+    expect(faults).toEqual([fault]);
+    await new Promise<void>((closed) => {
+      if (!open.listening) closed();
+      else open.once("close", closed);
     });
     await expect(fetch(at(runtime.port, "/api/coding-sidecar/tool"))).rejects.toThrow();
   });
