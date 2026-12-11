@@ -582,6 +582,7 @@ import {
   resolveLauncherBrowser,
   type LauncherBrowser,
 } from "./coding-app-session/launcherBrowser.js";
+import { resolveOperatorCapability, type OperatorCapability } from "./operator-capability.js";
 import { resolveLauncherSessionPairingPort } from "./coding-app-session/launcherSessionPairingPort.js";
 import { CodingAppSessionDenialWindows } from "./coding-app-session/denialWindows.js";
 import { abortCodingRunSessionLeases } from "./coding-app-session/codingRunSessionLease.js";
@@ -1096,6 +1097,8 @@ export interface UiHandlerDeps
   readonly codingAppSessionChannel?: CodingAppSessionChannel | undefined;
   /** Content-free native handoff; never returns proof or cookies to its requester. */
   readonly launcherBrowser?: LauncherBrowser | undefined;
+  /** The `keiko task-workspace` CLI's capability for the recovery routes (ADR-0141, #4673). */
+  readonly operatorCapability?: OperatorCapability | undefined;
   // KEIKO-0838 follow-up (#2906 round 3): graph-scoped pairing/rotate denial-window counters for
   // the aggregate diagnostic in codingAppSessionRoutes.ts. One instance per composed deps graph
   // (see assembleUiHandlerDeps), reset on disposal, so two independently composed `UiHandlerDeps`
@@ -1522,6 +1525,7 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
    */
   readonly sessionPairingPort?: SessionPairingPort | undefined;
   readonly launcherBrowser?: LauncherBrowser | undefined;
+  readonly operatorCapability?: OperatorCapability | undefined;
   /**
    * Bounded content source the app-session channel projects to a paired session. Absent in this
    * wave's production composition (content routing is W1.5+); tests inject a deterministic payload.
@@ -5666,14 +5670,16 @@ function installCodingGitHubPods(deps: UiHandlerDeps, pods: CodingGitHubPods | u
   });
 }
 
-/** The launcher browser's handoff-page sweeper stops with the deps graph. */
+/** The handoff-page sweeper and the operator capability file end with the deps graph. */
 function installLauncherBrowserClose(deps: UiHandlerDeps): void {
   const close = deps.launcherBrowser?.close;
-  if (close === undefined) return;
+  const capability = deps.operatorCapability;
+  if (close === undefined && capability === undefined) return;
   const previous = deps.dispose;
   Object.assign(deps, {
     dispose: async (): Promise<void> => {
-      close();
+      close?.();
+      capability?.dispose();
       await previous?.();
     },
   });
@@ -6296,6 +6302,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     UiHandlerDeps,
     | "codingAppSessionChannel"
     | "launcherBrowser"
+    | "operatorCapability"
     | "registry"
     | "modelPortFactory"
     | "codingWorkbenchEvidenceStore"
@@ -6319,6 +6326,8 @@ function buildRuntimeUiHandlerDeps(
     launcherBrowser:
       args.options.launcherBrowser ??
       resolveLauncherBrowser(args.options.env, dirname(args.resolvedUiDbPath)),
+    operatorCapability:
+      args.options.operatorCapability ?? resolveOperatorCapability(args.options.env),
     registry: args.options.registry ?? createRunRegistry(),
     modelPortFactory: args.options.modelPortFactory ?? defaultModelPortFactory(args.runtimeConfig),
     ...codingSidecarGatewayModelSourceFields(args),

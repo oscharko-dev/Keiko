@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5f58589b0a06f71cba0f3123c7f22fe809cc4b538b4b7d7d3a00a392a1e893ce"
+    "catalogDigest": "8001039f958a12814d43dc13ce515d7e694cb9b63619a34000f998e7bd739a61"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 816,
-    "proofCount": 842,
-    "resolvedProofCount": 842,
+    "operationCount": 817,
+    "proofCount": 843,
+    "resolvedProofCount": 843,
     "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -124,6 +124,7 @@
         "atlassian.jira.human-input",
         "atlassian.target.admission",
         "bff.route-authority.internal-dispatch",
+        "bff.route-authority.operator-capability",
         "bff.route-authority.refused",
         "chat.compaction.facts.classified",
         "chat.compaction.summary.work",
@@ -1553,6 +1554,9 @@
     ],
     "bff.route-authority.internal-dispatch.line": [
       "packages/keiko-server/src/bff-internal-dispatch.test.ts"
+    ],
+    "bff.route-authority.operator-capability.line": [
+      "packages/keiko-server/src/operator-capability.test.ts"
     ],
     "bff.route-authority.refused.line": ["packages/keiko-server/src/bff-route-authority.test.ts"],
     "chat.approval-continuation.state.line": [

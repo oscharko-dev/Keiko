@@ -8,11 +8,18 @@ import {
   isWorkspaceCleanupMode,
   isWorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  OPERATOR_CAPABILITY_HEADER,
+  operatorCapabilityFileName,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { resolveLoopbackEndpoint, type LoopbackEndpointOptions } from "./loopback-endpoint.js";
+import { resolveStateDir } from "./state-paths.js";
 import type { CliIo } from "./runner.js";
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
-type ValueOption = "--root" | "--host" | "--port" | "--strategy" | "--mode";
+type ValueOption = "--root" | "--host" | "--port" | "--strategy" | "--mode" | "--state-dir";
 
 const VALUE_OPTIONS: ReadonlySet<string> = new Set<ValueOption>([
   "--root",
@@ -20,8 +27,11 @@ const VALUE_OPTIONS: ReadonlySet<string> = new Set<ValueOption>([
   "--port",
   "--strategy",
   "--mode",
+  "--state-dir",
 ]);
-const ENDPOINT_OPTIONS: ReadonlySet<string> = new Set(["--host", "--port"]);
+const ENDPOINT_OPTIONS: ReadonlySet<string> = new Set(["--host", "--port", "--state-dir"]);
+const OPERATOR_CAPABILITY_MAX_BYTES = 1024;
+const OPERATOR_CAPABILITY_TOKEN = /^[A-Za-z0-9_-]{43}$/u;
 const RESPONSE_MAX_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 const REQUESTED_BY = "keiko-cli";
@@ -38,7 +48,9 @@ const USAGE = `Usage:
 Reconciliation reads its persisted report. Health performs a live, read-only filesystem and Git
 probe. Neither command starts recovery. Mutating commands require the explicit --approve flag.
 The local server is resolved from
---host/--port, KEIKO_UI_HOST/KEIKO_UI_PORT, or the standard loopback defaults.
+--host/--port, KEIKO_UI_HOST/KEIKO_UI_PORT, or the standard loopback defaults. The commands present
+the operator capability that the running UI keeps in its state directory (--state-dir,
+KEIKO_STATE_DIR, or ./.keiko, as for keiko start).
 `;
 
 interface ParsedTokens {
@@ -49,8 +61,11 @@ interface ParsedTokens {
 
 interface TaskWorkspaceRequest {
   readonly endpoint: LoopbackEndpointOptions;
+  readonly stateDir: string | undefined;
   readonly path: string;
-  readonly init: RequestInit;
+  readonly init: Omit<RequestInit, "headers"> & {
+    readonly headers: Readonly<Record<string, string>>;
+  };
 }
 
 interface ParsedJsonResponse {
@@ -60,6 +75,7 @@ interface ParsedJsonResponse {
 
 export interface TaskWorkspaceCliDeps {
   readonly fetchImpl?: FetchFn | undefined;
+  readonly cwd?: string | undefined;
   readonly createTimeoutSignal?: ((timeoutMs: number) => AbortSignal) | undefined;
 }
 
@@ -116,12 +132,13 @@ function reportRequest(
   const query = search.size === 0 ? "" : `?${search.toString()}`;
   return {
     endpoint: endpointOptions(tokens),
+    stateDir: tokens.values.get("--state-dir"),
     path: `/api/task-workspaces/${kind}${query}`,
     init: { method: "GET", headers: { accept: "application/json" } },
   };
 }
 
-function mutationInit(body: unknown): RequestInit {
+function mutationInit(body: unknown): TaskWorkspaceRequest["init"] {
   return {
     method: "POST",
     headers: {
@@ -158,6 +175,7 @@ function approvedWorkspaceMutation(
 ): TaskWorkspaceRequest {
   return {
     endpoint: endpointOptions(tokens),
+    stateDir: tokens.values.get("--state-dir"),
     path: `/api/task-workspaces/${encodeURIComponent(workspaceId)}/${action}`,
     init: mutationInit({ requestedBy: REQUESTED_BY, ...detail, operatorApproved: true }),
   };
@@ -186,6 +204,7 @@ function cleanupOrphansRequest(tokens: ParsedTokens): TaskWorkspaceRequest | nul
   const root = tokens.values.get("--root");
   return {
     endpoint: endpointOptions(tokens),
+    stateDir: tokens.values.get("--state-dir"),
     path: "/api/task-workspaces/cleanup/orphans",
     init: mutationInit({
       requestedBy: REQUESTED_BY,
@@ -253,10 +272,29 @@ function responseErrorCode(payload: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * The operator capability the UI on `port` published in `stateDir`, or none when that UI published
+ * none. A file that is not the expected small JSON document fails the command instead.
+ */
+function readOperatorCapability(stateDir: string, port: number): string | undefined {
+  const path = join(stateDir, operatorCapabilityFileName(port));
+  if (!existsSync(path)) return undefined;
+  const raw = readFileSync(path, "utf8");
+  if (Buffer.byteLength(raw) > OPERATOR_CAPABILITY_MAX_BYTES)
+    throw new RangeError("operator capability file exceeds the size limit");
+  const parsed = JSON.parse(raw) as unknown;
+  const token =
+    typeof parsed === "object" && parsed !== null && "token" in parsed ? parsed.token : undefined;
+  if (typeof token !== "string" || !OPERATOR_CAPABILITY_TOKEN.test(token))
+    throw new TypeError("operator capability file is malformed");
+  return token;
+}
+
 async function executeRequest(
   request: TaskWorkspaceRequest,
   io: CliIo,
   env: EnvSource,
+  cwd: string,
   fetchImpl: FetchFn,
   createTimeoutSignal: (timeoutMs: number) => AbortSignal,
 ): Promise<number> {
@@ -266,8 +304,16 @@ async function executeRequest(
     return 2;
   }
   try {
+    const capability = readOperatorCapability(
+      resolveStateDir(cwd, env, request.stateDir),
+      endpoint.port,
+    );
     const response = await fetchImpl(`${endpoint.baseUrl}${request.path}`, {
       ...request.init,
+      headers:
+        capability === undefined
+          ? request.init.headers
+          : { ...request.init.headers, [OPERATOR_CAPABILITY_HEADER]: capability },
       redirect: "error",
       signal: createTimeoutSignal(REQUEST_TIMEOUT_MS),
     });
@@ -311,6 +357,7 @@ export async function runTaskWorkspaceCli(
     request,
     io,
     env,
+    deps.cwd ?? process.cwd(),
     deps.fetchImpl ?? fetch,
     deps.createTimeoutSignal ?? ((timeoutMs): AbortSignal => AbortSignal.timeout(timeoutMs)),
   );

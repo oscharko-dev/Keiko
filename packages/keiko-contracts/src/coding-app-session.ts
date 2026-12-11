@@ -118,6 +118,15 @@ export const CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV =
   "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET_FILE";
 
 /**
+ * The operator capability of `keiko task-workspace` (#4673): the request header that carries it,
+ * and the name of the owner-only file in the UI's state directory that holds it for one port.
+ */
+export const OPERATOR_CAPABILITY_HEADER = "x-keiko-operator-capability";
+export function operatorCapabilityFileName(port: number): string {
+  return `operator-capability-${String(port)}.json`;
+}
+
+/**
  * One bounded content item served over the authenticated channel to a paired session. `body` is
  * untrusted runtime text for transient browser rendering only; it reuses the runtime-question
  * bounding discipline (bounded, non-empty, aggregate-capped).

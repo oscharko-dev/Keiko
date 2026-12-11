@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5f58589b0a06f71cba0f3123c7f22fe809cc4b538b4b7d7d3a00a392a1e893ce",
+    "catalogDigest": "8001039f958a12814d43dc13ce515d7e694cb9b63619a34000f998e7bd739a61",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2179,8 +2179,48 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["bff.route-authority.internal-dispatch.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:50",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:150"]
+        "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:51",
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:182"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "bff.route-authority.operator-capability",
+        "category": "security",
+        "owner": "keiko-server",
+        "emitter": "bff-route-authority.recordOperatorCapability",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "routeTemplate": {
+            "type": "string",
+            "dataClass": "opaque-id",
+            "maxLength": 8192,
+            "required": true
+          },
+          "method": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "values": ["GET", "POST"],
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["coding-app-session-pairing"],
+        "proofIds": ["bff.route-authority.operator-capability.line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:77",
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:201"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -2223,8 +2263,8 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["bff.route-authority.refused.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:27",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:174"]
+        "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:28",
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:229"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55105,8 +55145,8 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.browser-handoff.cleanup-failed.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:59",
-        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:94"]
+        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:58",
+        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:93"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -65024,6 +65064,7 @@
           "start": [],
           "state": [
             "bff.route-authority.internal-dispatch",
+            "bff.route-authority.operator-capability",
             "coding-app-session.browser-approval.state",
             "coding-app-session.expired",
             "coding-app-session.operation.state"
@@ -65045,6 +65086,7 @@
         },
         "requiredCausalOperations": [
           "bff.route-authority.internal-dispatch",
+          "bff.route-authority.operator-capability",
           "bff.route-authority.refused",
           "coding-app-session.browser-approval.state",
           "coding-app-session.browser-open",
@@ -65061,6 +65103,7 @@
         "requiredLossOperations": [],
         "requiredProofOperations": [
           "bff.route-authority.internal-dispatch",
+          "bff.route-authority.operator-capability",
           "bff.route-authority.refused",
           "coding-app-session.browser-approval.state",
           "coding-app-session.browser-open",
@@ -65077,6 +65120,7 @@
         "requiredReplayProofIds": [],
         "requiredResourceOperations": [
           "bff.route-authority.internal-dispatch",
+          "bff.route-authority.operator-capability",
           "coding-app-session.browser-approval.state",
           "coding-app-session.browser-open",
           "coding-app-session.expired",
@@ -85883,6 +85927,7 @@
             "start": [],
             "state": [
               "bff.route-authority.internal-dispatch",
+              "bff.route-authority.operator-capability",
               "coding-app-session.browser-approval.state",
               "coding-app-session.expired",
               "coding-app-session.operation.state"
@@ -85905,6 +85950,10 @@
           "causalEdges": [
             {
               "op": "bff.route-authority.internal-dispatch",
+              "mode": "correlation"
+            },
+            {
+              "op": "bff.route-authority.operator-capability",
               "mode": "correlation"
             },
             {
@@ -85959,6 +86008,7 @@
           "lossSignals": [],
           "resourceSignals": [
             "bff.route-authority.internal-dispatch",
+            "bff.route-authority.operator-capability",
             "coding-app-session.browser-approval.state",
             "coding-app-session.browser-open",
             "coding-app-session.expired",
@@ -85996,6 +86046,36 @@
                 "causeChain": false
               },
               "proofIds": ["bff.route-authority.internal-dispatch.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "bff.route-authority.operator-capability",
+              "owner": "keiko-server",
+              "category": "security",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "method",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "routeTemplate",
+                  "type": "string",
+                  "dataClass": "opaque-id",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["bff.route-authority.operator-capability.line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -138085,7 +138165,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 112,
+    "dynamicCount": 113,
     "unknownCategoryCount": 89,
     "authoritative": false
   },
@@ -140175,7 +140255,7 @@
     {
       "op": "security.browser-handoff.cleanup-failed",
       "category": "security",
-      "site": "packages/keiko-security/src/browser-handoff-page.ts:62",
+      "site": "packages/keiko-security/src/browser-handoff-page.ts:61",
       "package": "keiko-security"
     },
     {
@@ -140338,7 +140418,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/bff-route-authority.ts:129",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:161",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140719,6 +140799,13 @@
       "op": "<dynamic>",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/model-activation-memory.ts:358",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/operator-capability.ts:44",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141132,13 +141219,19 @@
     {
       "op": "bff.route-authority.internal-dispatch",
       "category": "security",
-      "site": "packages/keiko-server/src/bff-route-authority.ts:53",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:54",
+      "package": "keiko-server"
+    },
+    {
+      "op": "bff.route-authority.operator-capability",
+      "category": "security",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:80",
       "package": "keiko-server"
     },
     {
       "op": "bff.route-authority.refused",
       "category": "http",
-      "site": "packages/keiko-server/src/bff-route-authority.ts:30",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:31",
       "package": "keiko-server"
     },
     {
@@ -141952,7 +142045,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7013",
+      "site": "packages/keiko-server/src/deps.ts:7022",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143492,7 +143585,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1926",
+      "site": "packages/keiko-server/src/deps.ts:1930",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143505,7 +143598,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7581",
+      "site": "packages/keiko-server/src/deps.ts:7590",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143531,7 +143624,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1754",
+      "site": "packages/keiko-server/src/deps.ts:1758",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143606,7 +143699,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1825",
+      "site": "packages/keiko-server/src/deps.ts:1829",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144839,7 +144932,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2876",
+      "site": "packages/keiko-server/src/deps.ts:2880",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145471,7 +145564,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5257",
+      "site": "packages/keiko-server/src/deps.ts:5261",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145656,7 +145749,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3785",
+      "site": "packages/keiko-server/src/deps.ts:3789",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146230,6 +146323,7 @@
     "atlassian.sync-job",
     "atlassian.target.admission",
     "bff.route-authority.internal-dispatch",
+    "bff.route-authority.operator-capability",
     "bff.route-authority.refused",
     "chat.approval-continuation.state",
     "chat.compaction.checkpoint",

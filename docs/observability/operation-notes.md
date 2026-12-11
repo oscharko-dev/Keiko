@@ -2143,6 +2143,13 @@ reports it through the public pairing-failure route: one line under the pairing 
 correlation id with the closed `reportedErrorKind`, never anything else from the request. The route
 admits at most eight reports a minute; the rest are refused with 429 and record nothing.
 
+## Operator capability
+
+`bff.route-authority.operator-capability` is written for each `keiko task-workspace` request the
+ingress admitted on the operator capability: the route template and method, never the token. The
+capability opens only the task-workspace reconciliation, health, repair, cleanup and orphan-cleanup
+routes; its file is removed when the UI stops.
+
 ## Browser approval
 
 `coding-app-session.browser-approval.state` with `action: inspect` is written once per distinct

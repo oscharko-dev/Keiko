@@ -123,7 +123,12 @@ that marker, once, after repairing the session. The Activity Log records the req
 route template, and a closed refusal reason. A browser whose first pairing failed has no session
 for the protected diagnostic ingest; it reports one closed failure kind through the public,
 per-minute-capped `/api/coding-workbench/app-session/pairing-failure` route under the pairing's own
-correlation id, which grants nothing. Streams and voice sockets stay bound to the admitting session
+correlation id, which grants nothing. The `keiko task-workspace` report and recovery commands run
+in the operator's shell, not a browser: a launched UI publishes a random operator capability in an
+owner-only file in its state directory (which native runs cannot read), the CLI presents it in the
+`x-keiko-operator-capability` header, and the ingress admits it on exactly those five routes,
+recording `bff.route-authority.operator-capability`; every other human route still needs a paired
+browser. Streams and voice sockets stay bound to the admitting session
 and end within a second of its sign-out, revocation or expiry; a successful Files save renews the
 inactivity deadline, passive reads never do.
 
