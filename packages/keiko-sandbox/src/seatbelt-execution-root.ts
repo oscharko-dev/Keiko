@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import { NATIVE_LINKED_FILES_MAX } from "./native-linked-files.js";
 import { credentialPathSeatbeltRule } from "./seatbelt-credential-paths.js";
 import type { IsolatedRunPlan, RuntimeGatewayFilesystem } from "./types.js";
+import { isSbplSafe, sbplString } from "./seatbelt-string.js";
 
 // This filesystem capability describes the POSIX native backends even when its policy is
 // inspected on Windows. Windows' mapped profile carries no filesystem block; accepting a policy
@@ -29,7 +30,7 @@ const READ_LITERALS = [
 ] as const;
 
 function pathFilters(kind: "literal" | "subpath", paths: readonly string[]): string {
-  return [...new Set(paths)].map((path) => `(${kind} ${JSON.stringify(path)})`).join(" ");
+  return [...new Set(paths)].map((path) => `(${kind} ${sbplString(path)})`).join(" ");
 }
 
 function ancestors(path: string): readonly string[] {
@@ -59,10 +60,10 @@ function installedLibraryReads(systemReadRoots: readonly string[]): string {
     .map((prefix) => {
       const library = `^${prefix}/(Cellar/[^/]+/[^/]+|opt/[^/]+)/lib/[^/]+[.]dylib$`;
       return (
-        `(allow file-read-metadata (subpath ${JSON.stringify(prefix + "/Cellar")}) ` +
-        `(subpath ${JSON.stringify(prefix + "/opt")}) ` +
-        `(subpath ${JSON.stringify(prefix + "/bin")}))` +
-        `(allow file-read-data (regex ${JSON.stringify(library)}))`
+        `(allow file-read-metadata (subpath ${sbplString(prefix + "/Cellar")}) ` +
+        `(subpath ${sbplString(prefix + "/opt")}) ` +
+        `(subpath ${sbplString(prefix + "/bin")}))` +
+        `(allow file-read-data (regex ${sbplString(library)}))`
       );
     })
     .join("");
@@ -141,7 +142,7 @@ function validRoot(value: unknown): value is string {
     value.length <= 4_096 &&
     isAbsolute(value) &&
     value !== "/" &&
-    !/[\0\r\n]/u.test(value) &&
+    isSbplSafe(value) &&
     resolve(value) === value
   );
 }
@@ -366,7 +367,7 @@ export function gatewayFilesystemSeatbeltRules(
     "(deny file-read* file-write*)" +
     `(allow file-read* ${pathFilters("subpath", reads)} ${pathFilters("literal", READ_LITERALS)})` +
     `(allow file-read-metadata ${pathFilters("literal", roots.flatMap(ancestors))})` +
-    `(allow file-write* (subpath ${JSON.stringify(closed.privateStateRoot)}) (literal "/dev/null"))`
+    `(allow file-write* (subpath ${sbplString(closed.privateStateRoot)}) (literal "/dev/null"))`
   );
 }
 
@@ -578,7 +579,7 @@ export function hostEscapeSeatbeltRules(writable: readonly string[]): string {
 
 /** What a verification step may never write inside its execution root (#4673 M-3). */
 function stepProtectedWriteRules(cwd: string): string {
-  const envFiles = JSON.stringify(`^${seatbeltRegexLiteral(cwd)}/[.]env[^/]*$`);
+  const envFiles = sbplString(`^${seatbeltRegexLiteral(cwd)}/[.]env[^/]*$`);
   return (
     `(deny file-write* ${pathFilters("subpath", [join(cwd, ".git"), join(cwd, ".keiko")])} ` +
     `(regex ${envFiles}))`
@@ -598,7 +599,7 @@ export function executionRootSeatbeltProfile(
   plan: IsolatedRunPlan,
   systemReadRoots: readonly string[],
 ): string {
-  if (!isAbsolute(plan.cwd) || /[\0\r\n]/u.test(plan.cwd)) {
+  if (!isAbsolute(plan.cwd) || !isSbplSafe(plan.cwd)) {
     throw new TypeError("seatbelt-execution-root-invalid");
   }
   const reads = [
@@ -614,7 +615,7 @@ export function executionRootSeatbeltProfile(
     installedLibraryReads(systemReadRoots) +
     `(allow file-read* ${pathFilters("subpath", reads)} ${pathFilters("literal", READ_LITERALS)})` +
     `(allow file-read-metadata ${pathFilters("literal", reads.flatMap(ancestors))})` +
-    `(allow file-write* (subpath ${JSON.stringify(plan.cwd)}) (literal "/dev/null"))` +
+    `(allow file-write* (subpath ${sbplString(plan.cwd)}) (literal "/dev/null"))` +
     hostEscapeSeatbeltRules([plan.cwd]) +
     stepProtectedWriteRules(plan.cwd)
   );

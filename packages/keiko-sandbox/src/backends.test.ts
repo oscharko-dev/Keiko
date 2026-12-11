@@ -238,7 +238,7 @@ describe("buildWrappedCommand", () => {
 
   it("seatbelt denies outbound egress via the deny profile", () => {
     const wrapped = expectWrapped(buildWrappedCommand("seatbelt", plan));
-    expect(wrapped.command).toBe("sandbox-exec");
+    expect(wrapped.command).toBe("/usr/bin/sandbox-exec");
     expect(wrapped.args[0]).toBe("-p");
     expect(wrapped.args[1]).toBe(SEATBELT_DENY_EGRESS_PROFILE);
     expect(wrapped.args.slice(2)).toEqual(["node", "-e", "process.exit(0)"]);
@@ -315,7 +315,7 @@ describe("buildWrappedCommand", () => {
     expect(wrapped.args[1]).not.toContain('(subpath "/trusted/node")');
   });
 
-  it.each(["relative/root", "/work/root\nother", "/work/root\0other"])(
+  it.each(["relative/root", "/work/root\nother", "/work/root\0other", "/work/root\tother"])(
     "refuses an unsafe execution root before building the profile: %j",
     (cwd) => {
       expect(() =>
@@ -324,10 +324,23 @@ describe("buildWrappedCommand", () => {
     },
   );
 
-  it("the seatbelt profile denies remote egress but keeps loopback and unix sockets", () => {
+  it("the seatbelt profile denies remote egress and local services but keeps loopback", () => {
     expect(SEATBELT_DENY_EGRESS_PROFILE).toContain("(deny network-outbound)");
-    expect(SEATBELT_DENY_EGRESS_PROFILE).toContain("(allow network-outbound (remote unix-socket))");
+    expect(SEATBELT_DENY_EGRESS_PROFILE).not.toContain("(remote unix-socket)");
     expect(SEATBELT_DENY_EGRESS_PROFILE).toContain('(remote ip "localhost:*")');
+    expect(SEATBELT_DENY_EGRESS_PROFILE).toContain(
+      '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
+    );
+    for (const rule of [
+      "(deny appleevent-send)",
+      "(deny lsopen)",
+      "(deny job-creation)",
+      '(global-name "com.apple.pasteboard.1")',
+      '(global-name "com.apple.SecurityServer")',
+      OWN_PROCESS_TARGETS_SEATBELT_RULE,
+    ]) {
+      expect(SEATBELT_DENY_EGRESS_PROFILE).toContain(rule);
+    }
   });
 
   it("container backends run with no network and bind-mount the execution root", () => {

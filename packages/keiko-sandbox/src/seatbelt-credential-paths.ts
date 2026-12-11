@@ -2,6 +2,7 @@ import {
   CREDENTIAL_PATH_DENY_PATTERNS,
   ENV_EXAMPLE_BASENAME,
 } from "@oscharko-dev/keiko-contracts/sensitive-path-patterns";
+import { sbplString } from "./seatbelt-string.js";
 
 // The kernel half of the shared sensitive-path exclusion (#3897). keiko-contracts owns the names;
 // `isDenied` in keiko-workspace reads the same list for the native read tool. This module only
@@ -43,7 +44,7 @@ function pathRegexArguments(segments: readonly string[], tail = "(/|$)"): string
   }
   return chunks
     .filter((chunk) => chunk.length > 0)
-    .map((chunk) => JSON.stringify(`(^|/)(${chunk.join("|")})${tail}`))
+    .map((chunk) => sbplString(`(^|/)(${chunk.join("|")})${tail}`))
     .join(" ");
 }
 
@@ -71,7 +72,7 @@ function matchesLeaf(segment: string, name: string): boolean {
 }
 
 function literalFilters(paths: readonly string[]): string {
-  return [...new Set(paths)].map((path) => `(literal ${JSON.stringify(path)})`).join(" ");
+  return [...new Set(paths)].map((path) => `(literal ${sbplString(path)})`).join(" ");
 }
 
 /**
@@ -84,7 +85,7 @@ function literalFilters(paths: readonly string[]): string {
  */
 function trustBundleRule(segments: readonly string[], certificateFiles: readonly string[]): string {
   if (segments.length === 0) return "";
-  const bundles = PUBLIC_TRUST_BUNDLE_PATHS.map((path) => JSON.stringify(path)).join(" ");
+  const bundles = PUBLIC_TRUST_BUNDLE_PATHS.map((path) => sbplString(path)).join(" ");
   const named = certificateFiles.length === 0 ? "" : ` ${literalFilters(certificateFiles)}`;
   return (
     `(deny file-read* file-write* (regex ${pathRegexArguments(segments, "/")}))` +
@@ -116,7 +117,7 @@ function buildCredentialPathRule(certificateFiles: readonly string[]): string {
     `(deny file-read* file-write* file-link file-clone (regex ${pathRegexArguments(plain)}))` +
     "(deny file-read* file-write* file-link file-clone (require-all " +
     `(regex ${pathRegexArguments(exemptable)}) ` +
-    `(require-not (regex ${JSON.stringify("/" + exemptSegment + "$")}))))` +
+    `(require-not (regex ${sbplString("/" + exemptSegment + "$")}))))` +
     trustBundleRule(trust, certificateFiles)
   );
 }

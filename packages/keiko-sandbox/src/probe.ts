@@ -82,7 +82,9 @@ export function probeBackends(
   return {
     bubblewrap: isExecutableOnPath("bwrap", env, platform),
     unshare: isExecutableOnPath("unshare", env, platform),
-    seatbelt: isExecutableOnPath("sandbox-exec", env, platform),
+    // Seatbelt runs only as the OS's own /usr/bin/sandbox-exec, so only that file counts (#4673 L-3).
+    seatbelt:
+      platform === "darwin" && isExecutableOnPath("sandbox-exec", { PATH: "/usr/bin" }, platform),
     docker: isExecutableOnPath("docker", env, platform),
     podman: isExecutableOnPath("podman", env, platform),
     // The Windows backend is the pinned supervisor, which no PATH lookup can prove (#4496).

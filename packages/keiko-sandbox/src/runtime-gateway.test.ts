@@ -23,6 +23,7 @@ import {
   type RuntimeGatewayConfinement,
   type RuntimeGatewayConfinementInput,
 } from "./runtime-gateway.js";
+import { SEATBELT_DENY_EGRESS_PROFILE } from "./backends.js";
 import { resolveDarwinGitExecutable } from "./darwin-git.js";
 import { scanNativeLinkedFiles } from "./native-linked-files.js";
 import { nativeToolchainReadRoots } from "./native-toolchain-roots.js";
@@ -1715,6 +1716,51 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
         expect(result.stdout).toBe("NPM_OK");
       } finally {
         tree.cleanup();
+      }
+    },
+    20_000,
+  );
+
+  // #4673 M-10: the profile for language servers and loopback runtimes keeps loopback but closes
+  // the host's local unix sockets (a container daemon, ssh-agent) and launchd jobs.
+  it.skipIf(!canProveOnThisHost)(
+    "no-network profile: reaches loopback, not a local unix socket or launchd",
+    async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-lsp-proof-")));
+      const socketPath = join(root, "daemon.sock");
+      const unix = createServer((socket) => socket.end());
+      await new Promise<void>((resolve) => unix.listen(socketPath, resolve));
+      const tcp = await listenEphemeral();
+      const label = `dev.keiko.lsp.${String(process.pid)}`;
+      const script = [
+        "const net = require('net'); const cp = require('child_process');",
+        "const reach = (o) => new Promise((r) => { const s = net.connect(o);",
+        "s.on('connect', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });",
+        `const launch = cp.spawnSync('/bin/launchctl', ['submit', '-l', '${label}', '--', '/usr/bin/true']).status === 0;`,
+        `Promise.all([reach({ path: ${JSON.stringify(socketPath)} }), reach({ host: '127.0.0.1', port: ${String(tcp.port)} })])`,
+        ".then(([unixSocket, loopback]) => process.stdout.write(JSON.stringify({ unixSocket, loopback, launch })));",
+      ].join("");
+      try {
+        const control = run(process.execPath, ["-e", script]);
+        spawnSync("/bin/launchctl", ["remove", label]);
+        expect(JSON.parse(control.stdout)).toMatchObject({ unixSocket: true, loopback: true });
+        const confined = run("/usr/bin/sandbox-exec", [
+          "-p",
+          SEATBELT_DENY_EGRESS_PROFILE,
+          process.execPath,
+          "-e",
+          script,
+        ]);
+        expect(JSON.parse(confined.stdout)).toEqual({
+          unixSocket: false,
+          loopback: true,
+          launch: false,
+        });
+      } finally {
+        spawnSync("/bin/launchctl", ["remove", label]);
+        unix.close();
+        tcp.server.close();
+        rmSync(root, { recursive: true, force: true });
       }
     },
     20_000,
