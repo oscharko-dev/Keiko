@@ -168,7 +168,10 @@ import {
   handleCodingCodexSubscriptionSetup,
 } from "./coding-codex-subscription.js";
 import { CODING_CONTEXT_ROUTE_GROUP } from "./coding-context/codingContextRoutes.js";
-import { CODING_RUNTIME_ROUTE_GROUP } from "./coding-runtime/codingRuntimeRoutes.js";
+import {
+  CODING_RUNTIME_ROUTE_GROUP,
+  codingRuntimeAvailability,
+} from "./coding-runtime/codingRuntimeRoutes.js";
 import { handleLauncherBrowserOpen } from "./coding-app-session/launcherBrowserRoutes.js";
 import { CODING_APP_SESSION_ROUTE_GROUP } from "./coding-app-session/codingAppSessionRoutes.js";
 import { BROWSER_APPROVAL_ROUTES } from "./coding-app-session/browserApprovalRoutes.js";
@@ -515,6 +518,9 @@ function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
     ...(deps.memoryReadiness === undefined ? {} : { memory: deps.memoryReadiness }),
     ...(isKeikoUiLaunchId(launchId) ? { launchId } : {}),
     instanceId: SERVER_INSTANCE_ID,
+    ...(deps.env.KEIKO_CODING_RUNTIME_DEV_LANE === "1"
+      ? { codingRuntime: codingRuntimeAvailability(deps) }
+      : {}),
     ...(credentialCustody === undefined ? {} : { credentialCustody }),
   };
   return { status: 200, body };

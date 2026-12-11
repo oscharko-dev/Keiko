@@ -401,8 +401,15 @@ async function repairAndReplay<T>(
   }
 }
 
+function canRepairSession(error: unknown): error is ApiError {
+  return (
+    isDeniedError(error) ||
+    (error instanceof ApiError && error.status === 401 && error.code === "BROWSER_SESSION_REQUIRED")
+  );
+}
+
 /**
- * `performBffFetch`, self-healing a stale app session: on a 403 `DENIED` it runs the shared
+ * `performBffFetch`, self-healing a stale app session: on an authority refusal it runs the shared
  * `repairLocalCodingAppSession` (one local-session request per denial burst, a no-op on a valid
  * cookie) and replays a safe read exactly once, under the denied request's own correlation id. A
  * write is never replayed; the repair still runs, so the user's next attempt carries the session.
@@ -417,9 +424,9 @@ export async function bffFetchJson<T>(
   try {
     return await performBffFetch(path, init, opts);
   } catch (error) {
-    if (error instanceof ApiError && opts?.repairSession !== false && !isDeniedError(error))
+    if (error instanceof ApiError && opts?.repairSession !== false && !canRepairSession(error))
       await reinspectSessionAfterMutationRefusal(error, init?.method, path);
-    if (!isDeniedError(error) || opts?.repairSession === false) throw error;
+    if (!canRepairSession(error) || opts?.repairSession === false) throw error;
     return repairAndReplay(error, path, init, opts);
   }
 }

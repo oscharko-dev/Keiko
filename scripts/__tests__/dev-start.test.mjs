@@ -145,14 +145,19 @@ describe("dev-start runtime health gate", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
-        runtimeAvailable: true,
-        runtimeEvidenceClass: "functional-not-platform-qualified",
+        codingRuntime: {
+          runtimeAvailable: true,
+          runtimeEvidenceClass: "functional-not-platform-qualified",
+        },
       }),
     });
 
     const health = await requiredRuntimeHealth("http://127.0.0.1:1", true);
 
     expect(health.startsWith("ok")).toBe(true);
+    expect(globalThis.fetch).toHaveBeenCalledWith("http://127.0.0.1:1/api/health", {
+      cache: "no-store",
+    });
     expect(health).not.toContain("runtime:");
   });
 
@@ -174,8 +179,10 @@ describe("dev-start runtime health gate", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
-        runtimeAvailable: false,
-        runtimeUnavailableReason: "runtime-unqualified",
+        codingRuntime: {
+          runtimeAvailable: false,
+          runtimeUnavailableReason: "runtime-unqualified",
+        },
       }),
     });
 
@@ -190,8 +197,10 @@ describe("dev-start runtime health gate", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
-        runtimeAvailable: false,
-        runtimeUnavailableReason: "gateway-service-unqualified",
+        codingRuntime: {
+          runtimeAvailable: false,
+          runtimeUnavailableReason: "gateway-service-unqualified",
+        },
       }),
     });
 
@@ -221,18 +230,17 @@ describe("dev-start coding runtime lifecycle", () => {
       ok: true,
       json: () =>
         Promise.resolve({
-          runtimeAvailable: false,
-          runtimeUnavailableReason: "secure-read-unavailable",
+          codingRuntime: {
+            runtimeAvailable: false,
+            runtimeUnavailableReason: "secure-read-unavailable",
+          },
         }),
     });
 
     await expect(codingRuntimeHealth("http://localhost:1983", fetchFn)).resolves.toBe(
       "unavailable (secure-read-unavailable)",
     );
-    expect(fetchFn).toHaveBeenCalledWith(
-      "http://localhost:1983/api/coding-workbench/runtime/readiness?requestedMode=governed-assist",
-      { cache: "no-store" },
-    );
+    expect(fetchFn).toHaveBeenCalledWith("http://localhost:1983/api/health", { cache: "no-store" });
   });
 
   it.each([
@@ -247,8 +255,10 @@ describe("dev-start coding runtime lifecycle", () => {
         ok: true,
         json: () =>
           Promise.resolve({
-            runtimeAvailable: true,
-            runtimeEvidenceClass: "platform-qualified",
+            codingRuntime: {
+              runtimeAvailable: true,
+              runtimeEvidenceClass: "platform-qualified",
+            },
           }),
       },
       expected: "ok",
@@ -258,8 +268,10 @@ describe("dev-start coding runtime lifecycle", () => {
         ok: true,
         json: () =>
           Promise.resolve({
-            runtimeAvailable: true,
-            runtimeEvidenceClass: "functional-not-platform-qualified",
+            codingRuntime: {
+              runtimeAvailable: true,
+              runtimeEvidenceClass: "functional-not-platform-qualified",
+            },
           }),
       },
       expected: "ok · local runtime integrity verified (no platform signature)",
@@ -267,14 +279,14 @@ describe("dev-start coding runtime lifecycle", () => {
     {
       response: {
         ok: true,
-        json: () => Promise.resolve({ runtimeAvailable: true }),
+        json: () => Promise.resolve({ codingRuntime: { runtimeAvailable: true } }),
       },
       expected: "ok · local runtime integrity verified (no platform signature)",
     },
     {
       response: {
         ok: true,
-        json: () => Promise.resolve({ runtimeAvailable: false }),
+        json: () => Promise.resolve({ codingRuntime: { runtimeAvailable: false } }),
       },
       expected: "unavailable (invalid-readiness)",
     },
@@ -706,7 +718,11 @@ describe("dev-start concurrency lock (KEIKO-0719)", () => {
       ok: true,
       headers: { get: () => "text/html, image/svg+xml" },
       text: async () => "Keiko <svg>",
-      json: async () => ({ status: "ok", state: "opened", runtimeAvailable: true }),
+      json: async () => ({
+        status: "ok",
+        state: "opened",
+        codingRuntime: { runtimeAvailable: true },
+      }),
     });
     try {
       await expect(withDevStartLock(prepareRunnerCriticalSection)).resolves.toBe(true);

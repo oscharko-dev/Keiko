@@ -6,6 +6,7 @@ import { CODING_APP_SESSION_PAIRING_FRAGMENT_PREFIX } from "@oscharko-dev/keiko-
 import {
   redeemCodingAppSessionPairingNavigation,
   redeemCodingAppSessionPairingOnBoot,
+  waitForSharedSessionWork,
 } from "@/lib/coding-app-session-client";
 import { reloadIfServerVersionChanged } from "@/lib/server-version-reload";
 import { AppShell } from "./AppShell";
@@ -13,6 +14,13 @@ import { WorkspacePersistenceBoundary } from "./WorkspacePersistenceBoundary";
 
 function pairingFragmentPresent(): boolean {
   return window.location.hash.startsWith(CODING_APP_SESSION_PAIRING_FRAGMENT_PREFIX);
+}
+
+function waitForBrowserBoot(signal: AbortSignal): Promise<boolean> {
+  // Let the desktop effect capture the launch fragment before the shared boot consumes it.
+  return Promise.resolve().then(() =>
+    waitForSharedSessionWork(redeemCodingAppSessionPairingOnBoot(), signal),
+  );
 }
 
 export function KeikoDesktop(): ReactNode {
@@ -54,7 +62,7 @@ export function KeikoDesktop(): ReactNode {
     };
   }, [router]);
   return (
-    <WorkspacePersistenceBoundary>
+    <WorkspacePersistenceBoundary waitForBrowser={waitForBrowserBoot}>
       <AppShell />
     </WorkspacePersistenceBoundary>
   );

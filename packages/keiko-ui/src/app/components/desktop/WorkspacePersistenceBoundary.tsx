@@ -10,21 +10,34 @@ import {
   WorkspaceStorageScopeContext,
 } from "./hooks/workspace-storage";
 import { AppBootPlaceholder, APP_BOOT_RECOVERY_HANDOFF_EVENT } from "./AppBootPlaceholder";
+import { BrowserApprovalNotice } from "./browser/BrowserApprovalNotice";
 import styles from "./AppShellBoundary.module.css";
 
 type RestoreState =
   | { readonly kind: "booting" | "loading" }
-  | { readonly kind: "failed" }
+  | { readonly kind: "failed" | "unpaired" }
   | { readonly kind: "ready"; readonly storageId: string };
 
-async function readWorkspaceStorageId(signal: AbortSignal): Promise<string> {
+type WaitForBrowser = (signal: AbortSignal) => Promise<unknown>;
+
+async function readWorkspaceStorageId(
+  signal: AbortSignal,
+  waitForBrowser: WaitForBrowser | undefined,
+): Promise<string | undefined> {
+  if (waitForBrowser !== undefined) await waitForBrowser(signal);
+  signal.throwIfAborted();
   const response = await fetch("/api/workspace/state", {
     cache: "no-store",
+    credentials: "same-origin",
     headers: { Accept: "application/json" },
     signal,
   });
+  if (response.status === 401) return undefined;
   if (!response.ok) throw new Error("Workspace layout ownership is unavailable.");
-  const body: unknown = await response.json();
+  return workspaceStorageId(await response.json());
+}
+
+function workspaceStorageId(body: unknown): string {
   if (typeof body !== "object" || body === null || !("workspace" in body)) {
     throw new TypeError("Invalid workspace layout ownership.");
   }
@@ -38,7 +51,10 @@ async function readWorkspaceStorageId(signal: AbortSignal): Promise<string> {
   return workspace.storageId;
 }
 
-function useWorkspaceRestoration(): { readonly state: RestoreState; readonly retry: () => void } {
+function useWorkspaceRestoration(waitForBrowser: WaitForBrowser | undefined): {
+  readonly state: RestoreState;
+  readonly retry: () => void;
+} {
   const [state, setState] = useState<RestoreState>({ kind: "booting" });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -47,17 +63,17 @@ function useWorkspaceRestoration(): { readonly state: RestoreState; readonly ret
     let stopped = false;
     const timer = setTimeout(() => controller.abort(), 10_000);
     const correlationId = newClientCorrelationId();
-    // This effect owns the real, bounded read now. Its loading state has not necessarily
-    // committed, so the pre-hydration watchdog must stop inspecting the old placeholder.
+    // Stop the pre-hydration watchdog while the bounded read owns startup.
     window.dispatchEvent(new Event(APP_BOOT_RECOVERY_HANDOFF_EVENT));
     reportClientDiagnostic("Workspace layout ownership lifecycle started.", {
       correlationId,
       composerActivity: "workspace-ownership-started",
     });
-    void readWorkspaceStorageId(controller.signal).then(
+    void readWorkspaceStorageId(controller.signal, waitForBrowser).then(
       (storageId) => {
-        if (!stopped) setState({ kind: "ready", storageId });
         clearTimeout(timer);
+        if (!stopped)
+          setState(storageId === undefined ? { kind: "unpaired" } : { kind: "ready", storageId });
       },
       (error: unknown) => {
         clearTimeout(timer);
@@ -76,7 +92,7 @@ function useWorkspaceRestoration(): { readonly state: RestoreState; readonly ret
       clearTimeout(timer);
       controller.abort();
     };
-  }, [attempt]);
+  }, [attempt, waitForBrowser]);
   const retry = useCallback((): void => {
     setState({ kind: "loading" });
     setAttempt((current) => current + 1);
@@ -112,10 +128,12 @@ function useWorkspaceStorageChange(state: RestoreState, retry: () => void): void
 
 export function WorkspacePersistenceBoundary({
   children,
+  waitForBrowser,
 }: {
   readonly children: ReactNode;
+  readonly waitForBrowser?: WaitForBrowser | undefined;
 }): ReactNode {
-  const { state, retry } = useWorkspaceRestoration();
+  const { state, retry } = useWorkspaceRestoration(waitForBrowser);
   // Before hydration, only the inline watchdog can recover a missing client bundle. Keep its
   // existing static target until this boundary mounts; store ownership still gates every child.
   if (state.kind === "booting") return <AppBootPlaceholder />;
@@ -124,6 +142,17 @@ export function WorkspacePersistenceBoundary({
       <WorkspaceStorageScopeContext value={state.storageId}>
         {children}
       </WorkspaceStorageScopeContext>
+    );
+  }
+  if (state.kind === "unpaired") {
+    return (
+      <I18nProvider>
+        <div className={styles.surface}>
+          <div className={styles.panel}>
+            <BrowserApprovalNotice onConnected={retry} />
+          </div>
+        </div>
+      </I18nProvider>
     );
   }
   return (

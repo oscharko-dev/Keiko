@@ -45,8 +45,7 @@ const devLaneModule = join(
   "devLanePortableCodingRuntime.js",
 );
 const CODING_RUNTIME_DEV_LANE_ENV = "KEIKO_CODING_RUNTIME_DEV_LANE";
-const CODING_RUNTIME_READINESS_PATH =
-  "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist";
+const BFF_HEALTH_PATH = "/api/health";
 const RUNNER_STOP_TIMEOUT_MS = 40_000;
 const gatewayConfigSeedCandidates = [
   join(repoRoot, ".keiko", "ui", "keiko.config.json"),
@@ -352,11 +351,14 @@ function windowsGatewayHealth(reason) {
 }
 
 export async function codingRuntimeHealth(baseUrl, fetchFn = globalThis.fetch) {
-  const response = await fetchFn(`${baseUrl}${CODING_RUNTIME_READINESS_PATH}`, {
+  const response = await fetchFn(`${baseUrl}${BFF_HEALTH_PATH}`, {
     cache: "no-store",
   });
   if (!response.ok) return `HTTP ${String(response.status)}`;
-  const body = await response.json();
+  return formatCodingRuntimeAvailability((await response.json())?.codingRuntime);
+}
+
+function formatCodingRuntimeAvailability(body) {
   // The launcher's success line must not imply platform qualification either (ADR-0163 D9). An
   // available runtime always declares how strong its evidence is; an absent or weak class reports
   // the honest posture instead of a bare "ok".
@@ -416,7 +418,7 @@ async function devServerHealth(port) {
   const checks = [
     {
       name: "api",
-      url: `${baseUrl}/api/health`,
+      url: `${baseUrl}${BFF_HEALTH_PATH}`,
       validate: async (response) => {
         const body = await response.json();
         return body?.status === "ok";

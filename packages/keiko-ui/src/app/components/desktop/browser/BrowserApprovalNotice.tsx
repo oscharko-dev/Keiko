@@ -113,13 +113,18 @@ function useServerRestarted(
 
 export function BrowserApprovalNotice({
   compact = false,
+  onConnected,
 }: {
   readonly compact?: boolean;
+  readonly onConnected?: (() => void) | undefined;
 }): ReactNode {
   const { inventory, working, launchFailed, launchOpened, connect } = useBrowserConnection();
   useSessionAvailabilityChange(inventory.result?.state);
   const restarted = useServerRestarted(inventory.result);
   const unavailable = inventory.result?.state === "unavailable";
+  useEffect(() => {
+    if (inventory.result?.state === "active") onConnected?.();
+  }, [inventory.result?.state, onConnected]);
   return (
     <>
       {unavailable || inventory.failed ? (

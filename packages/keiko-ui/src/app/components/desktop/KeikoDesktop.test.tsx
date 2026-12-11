@@ -80,6 +80,27 @@ describe("KeikoDesktop", () => {
     expect(await screen.findByRole("region", { name: "Mock app shell" })).toBeInTheDocument();
   });
 
+  it("waits for browser pairing before requesting workspace ownership", async () => {
+    const boot = vi.mocked(redeemCodingAppSessionPairingOnBoot);
+    const pairing = Promise.withResolvers<boolean>();
+    boot.mockReturnValue(pairing.promise);
+    try {
+      render(<KeikoDesktop />);
+      await Promise.resolve();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(screen.queryByRole("region", { name: "Mock app shell" })).not.toBeInTheDocument();
+
+      pairing.resolve(true);
+      expect(await screen.findByRole("region", { name: "Mock app shell" })).toBeInTheDocument();
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        "/api/workspace/state",
+        expect.objectContaining({ credentials: "same-origin" }),
+      );
+    } finally {
+      boot.mockResolvedValue(false);
+    }
+  });
+
   it("redeems a launcher pairing fragment on boot (#2478)", () => {
     render(<KeikoDesktop />);
 
