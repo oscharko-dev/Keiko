@@ -18,6 +18,8 @@ import { PassThrough } from "node:stream";
 import { URL } from "node:url";
 import { clearTimeout, setTimeout } from "node:timers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bffInternalDispatchFetch } from "../../packages/keiko-server/dist/bff-internal-dispatch.js";
+import { productionOpenCodeLoopbackEndpoints } from "../../packages/keiko-server/dist/coding-runtime/productionOpenCodeActivation.js";
 
 import {
   DEV_RUNNER_SHUTDOWN_GRACE_MS,
@@ -839,8 +841,9 @@ describe("static UI export mode", () => {
 });
 
 describe("bffChildEnv", () => {
-  // #2475: the dev lane mirrors the packaged CLI's KEIKO_UI_PORT export so coding-runtime
-  // activation can compose its loopback gateway URL against the public proxy port.
+  // #2475: the dev lane mirrors the packaged CLI's KEIKO_UI_PORT export (the public proxy port);
+  // KEIKO_DEV_BFF_PORT names the BFF's own listener, which coding-runtime activation addresses for
+  // internal Editor dispatch so that it never crosses the proxy.
   it("exports the public UI port alongside the BFF listen port and state dir", () => {
     expect(bffChildEnv(1984, 1983, "/state/dir")).toEqual({
       KEIKO_CODING_RUNTIME_DEV_LANE: "1",
@@ -848,6 +851,22 @@ describe("bffChildEnv", () => {
       KEIKO_UI_PORT: "1983",
       KEIKO_STATE_DIR: "/state/dir",
     });
+  });
+
+  it("sends internal Editor dispatch to the BFF listener, never the public proxy", async () => {
+    const env = { ...bffChildEnv(1985, 1983, "/state/dir"), KEIKO_RUNTIME_PORT: "1987" };
+    const endpoints = productionOpenCodeLoopbackEndpoints(env);
+    expect(endpoints?.bffOrigin).toBe("http://127.0.0.1:1985");
+    const destinations = [];
+    const dispatch = bffInternalDispatchFetch(endpoints.bffOrigin, (input) => {
+      destinations.push(new URL(String(input)).port);
+      return Promise.resolve(new globalThis.Response(null, { status: 204 }));
+    });
+    await dispatch(`${endpoints.bffOrigin}/api/editor/agent/sessions`, { method: "GET" });
+    await expect(
+      dispatch("http://127.0.0.1:1983/api/editor/agent/sessions", { method: "GET" }),
+    ).rejects.toThrow("bff-internal-dispatch-target-refused");
+    expect(destinations).toEqual(["1985"]);
   });
 
   it("gives runtime disposal its complete bounded shutdown window", () => {

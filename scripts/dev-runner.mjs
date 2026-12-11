@@ -737,8 +737,9 @@ function restartBffForCodeChange(changed) {
   );
 }
 
-// The packaged CLI exports the public loopback port to the server; the dev lane mirrors it so
-// coding-runtime activation can compose gateway and editor-agent loopback URLs (#2475).
+// The packaged CLI exports the public loopback port to the server; the dev lane mirrors it and also
+// names the BFF's own listener, which coding-runtime activation addresses for internal Editor
+// dispatch so that it never crosses the proxy (#2475).
 export function bffChildEnv(bffListenPort, publicUiPort, keikoStateDir) {
   return {
     KEIKO_CODING_RUNTIME_DEV_LANE: "1",

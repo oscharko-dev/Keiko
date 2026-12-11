@@ -126,6 +126,24 @@ describe("production OpenCode activation", () => {
     expect(new URL(endpoints.gatewayUrl).origin).toBe(new URL(endpoints.toolFacadeUrl).origin);
   });
 
+  it("addresses the BFF's own listener, not the dev runner's public proxy", () => {
+    const endpoints = productionOpenCodeLoopbackEndpoints({
+      KEIKO_CODING_RUNTIME_DEV_LANE: "1",
+      KEIKO_UI_PORT: "1983",
+      KEIKO_DEV_BFF_PORT: "1985",
+      KEIKO_RUNTIME_PORT: "1987",
+    });
+    expect(endpoints?.bffOrigin).toBe("http://127.0.0.1:1985");
+    expect(endpoints?.gatewayUrl).toBe("http://127.0.0.1:1987/api/coding-sidecar/gateway");
+    expect(
+      productionOpenCodeLoopbackEndpoints({
+        KEIKO_UI_PORT: "1983",
+        KEIKO_DEV_BFF_PORT: "0",
+        KEIKO_RUNTIME_PORT: "1987",
+      })?.bffOrigin,
+    ).toBe("http://127.0.0.1:1983");
+  });
+
   it("refuses to name runtime endpoints without both loopback ports", () => {
     expect(productionOpenCodeLoopbackEndpoints({ KEIKO_UI_PORT: "1983" })).toBeUndefined();
     expect(productionOpenCodeLoopbackEndpoints({ KEIKO_RUNTIME_PORT: "1984" })).toBeUndefined();
