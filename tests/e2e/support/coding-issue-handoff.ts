@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { fixtureModeFile } from "./atomic-json-file.js";
 import { e2eStateDir } from "./e2e-state-dir.js";
 
 // #3389 — read-only journey observation/reconciliation. Reuses the #3387 draft-delivery fixture's
@@ -37,8 +38,12 @@ export const HANDOFF_MODES = [
 ] as const;
 export type HandoffFixtureMode = (typeof HANDOFF_MODES)[number];
 
+/** The provider's counters; only the e2e server writes them. */
 export interface HandoffProviderState {
-  readonly mode: HandoffFixtureMode;
   readonly reads: number;
   readonly deniedCalls: number;
 }
+
+const handoffModeFile = fixtureModeFile<HandoffFixtureMode>("handoff-mode.json");
+export const readHandoffMode = handoffModeFile.read;
+export const writeHandoffMode = handoffModeFile.write;

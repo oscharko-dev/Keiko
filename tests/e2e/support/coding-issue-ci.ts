@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { fixtureModeFile } from "./atomic-json-file.js";
 import { e2eStateDir } from "./e2e-state-dir.js";
 
 export const CI_PORT = 32588;
@@ -25,8 +26,12 @@ export function ciStateDir(): string {
 export function ciProviderPath(stateDir: string): string {
   return join(stateDir, "ci-provider.json");
 }
+/** The provider's counters; only the e2e server writes them. */
 export interface CiProviderState {
-  readonly mode: CiFixtureMode;
   readonly reads: number;
   readonly rejectedTargets: number;
 }
+const ciModeFile = fixtureModeFile<CiFixtureMode>("ci-mode.json");
+export const readCiMode = ciModeFile.read;
+export const writeCiMode = ciModeFile.write;
+export const ciModePath = ciModeFile.path;

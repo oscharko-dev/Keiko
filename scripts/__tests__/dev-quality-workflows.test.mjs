@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -989,6 +989,61 @@ describe("dev quality workflows", () => {
     );
     expect(compositeAction).toContain("sudo apt-get install -y bubblewrap");
     expect(compositeAction).toContain("kernel.apparmor_restrict_unprivileged_userns=0");
+  });
+
+  it("removes only dedicated one-line Google and Microsoft apt files before any Linux apt refresh", () => {
+    const action = parse(
+      readFileSync(resolve(root, ".github/actions/setup-sandbox-isolation/action.yml"), "utf8"),
+    );
+    const removal = action.runs.steps[0];
+    expect(removal.name).toBe("Remove unused third-party apt sources");
+    const sources = mkdtempSync(join(tmpdir(), "keiko-apt-sources-"));
+    try {
+      const files = {
+        "google-chrome.list":
+          "deb [arch=amd64] https://dl.google.com/linux/chrome/deb/ stable main\n",
+        "microsoft-prod.list":
+          "deb [arch=amd64] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "microsoft-prod.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "ubuntu.sources": "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSigned-By: x.gpg\n",
+        "ppa.list": "deb https://ppa.launchpadcontent.net/git-core/ppa/ubuntu resolute main\n",
+        "mixed.sources":
+          "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\n\nTypes: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "commented.list":
+          "# mirrors once pointed at https://packages.microsoft.com\ndeb http://archive.ubuntu.com/ubuntu resolute main\n",
+        "comment-only.list":
+          "# deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "folded.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n http://archive.ubuntu.com/ubuntu/\nSuites: resolute\n",
+        "lowercase-field.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n\nTypes: deb\nUris: http://archive.ubuntu.com/ubuntu/\n",
+        "file-mirror.list":
+          "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\ndeb file:/srv/mirror resolute main\n",
+        "uppercase-scheme.list":
+          "deb HTTPS://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "vendor-unspaced.sources":
+          "Types: deb\nURIs:https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "vendor-inline-comment.list":
+          "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main # see https://learn.microsoft.com/linux\n",
+        "fragment-mixed.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod#x http://archive.ubuntu.com/ubuntu/\n",
+        "cdrom.list":
+          "deb cdrom:[Ubuntu 26.04 LTS]/ resolute main\ndeb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        // The official entry first and enough vendor entries to outgrow a pipe buffer.
+        "large-mixed.list": `deb http://archive.ubuntu.com/ubuntu resolute main\n${"deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n".repeat(4000)}`,
+      };
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(sources, name), body);
+      const script = removal.run
+        .replaceAll("/etc/apt/sources.list.d", sources)
+        .replaceAll("sudo ", "");
+      const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], { encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      const removed = Object.keys(files).filter((name) => !existsSync(join(sources, name)));
+      expect(removed).toEqual(["google-chrome.list", "microsoft-prod.list"]);
+    } finally {
+      rmSync(sources, { recursive: true, force: true });
+    }
   });
 
   it("reuses the successful prepack only for the immediately following optional install smoke", () => {
