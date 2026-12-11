@@ -9,20 +9,25 @@ import type { IncomingMessage } from "node:http";
 /** The request header that carries the in-memory dispatch credential. */
 export const BFF_INTERNAL_DISPATCH_HEADER = "x-keiko-bff-internal-dispatch";
 
-/** The human routes the BFF's own Editor agent client calls; nothing else accepts the credential. */
+/**
+ * The human routes the BFF's own Editor agent client calls, each with the one method it uses
+ * (#4673); no other method or route accepts the credential.
+ */
 export const BFF_INTERNAL_DISPATCH_ROUTES: ReadonlySet<string> = new Set([
-  "/api/editor/agent/sessions",
-  "/api/editor/agent/snapshot",
-  "/api/editor/agent/actions",
-  "/api/editor/verification/agent-runs",
+  "GET /api/editor/agent/sessions",
+  "POST /api/editor/agent/sessions",
+  "POST /api/editor/agent/snapshot",
+  "POST /api/editor/agent/actions",
+  "POST /api/editor/verification/agent-runs",
 ]);
 
 const credential = randomBytes(32).toString("base64url");
 const credentialBytes = Buffer.from(credential);
 
-/** True when `req` targets an allowed route and presents this process's dispatch credential. */
+/** True when `req` targets an allowed method and route and presents this process's credential. */
 export function isBffInternalDispatch(req: IncomingMessage, routePattern: string): boolean {
-  if (!BFF_INTERNAL_DISPATCH_ROUTES.has(routePattern)) return false;
+  const method = (req.method ?? "GET").toUpperCase();
+  if (!BFF_INTERNAL_DISPATCH_ROUTES.has(`${method} ${routePattern}`)) return false;
   const presented = req.headers[BFF_INTERNAL_DISPATCH_HEADER];
   if (typeof presented !== "string") return false;
   const presentedBytes = Buffer.from(presented);

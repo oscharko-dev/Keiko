@@ -24,9 +24,10 @@ async function presentedCredential(): Promise<string> {
   return seen?.get(BFF_INTERNAL_DISPATCH_HEADER) ?? "";
 }
 
-function request(headers: IncomingMessage["headers"]): IncomingMessage {
+function request(headers: IncomingMessage["headers"], method = "POST"): IncomingMessage {
   const req = new IncomingMessage(new Socket());
   req.headers = headers;
+  req.method = method;
   return req;
 }
 
@@ -39,12 +40,27 @@ describe("BFF internal dispatch", () => {
   it("opens exactly the BFF's own Editor agent routes without a browser", async () => {
     const credential = await presentedCredential();
     expect(credential.length).toBeGreaterThanOrEqual(43);
-    for (const pattern of BFF_INTERNAL_DISPATCH_ROUTES) {
-      const req = request({ [BFF_INTERNAL_DISPATCH_HEADER]: credential });
+    for (const route of BFF_INTERNAL_DISPATCH_ROUTES) {
+      const [method = "", pattern = ""] = route.split(" ");
+      const req = request({ [BFF_INTERNAL_DISPATCH_HEADER]: credential }, method);
       expect(checkBffRouteAuthority(unpairedDeps(), req, { authority: "human", pattern })).toBe(
         true,
       );
     }
+  });
+
+  it("refuses the credential for a method the BFF's own client does not use", async () => {
+    const credential = await presentedCredential();
+    for (const [method, pattern] of [
+      ["GET", "/api/editor/agent/actions"],
+      ["DELETE", "/api/editor/agent/sessions"],
+      ["PUT", "/api/editor/verification/agent-runs"],
+    ] as const) {
+      const req = request({ [BFF_INTERNAL_DISPATCH_HEADER]: credential }, method);
+      expect(isBffInternalDispatch(req, pattern)).toBe(false);
+    }
+    const allowed = request({ [BFF_INTERNAL_DISPATCH_HEADER]: credential }, "post");
+    expect(isBffInternalDispatch(allowed, "/api/editor/agent/actions")).toBe(true);
   });
 
   it("refuses the credential on any other human route", async () => {
