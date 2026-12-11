@@ -19,7 +19,13 @@ async function underControlledTime<T>(run: () => Promise<T>): Promise<T> {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     const progress = { settled: false };
-    const pending = run().finally(() => {
+    // Settlement handlers attach before the first yield, so a rejecting run reaches the caller
+    // through the returned promise and never surfaces as an unhandled rejection meanwhile.
+    const outcome = run().then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    void outcome.finally(() => {
       progress.settled = true;
     });
     while (!progress.settled) {
@@ -28,13 +34,21 @@ async function underControlledTime<T>(run: () => Promise<T>): Promise<T> {
       });
       await vi.advanceTimersToNextTimerAsync();
     }
-    return await pending;
+    const result = await outcome;
+    if (!result.ok) throw result.error;
+    return result.value;
   } finally {
     vi.useRealTimers();
   }
 }
 
 describe("runGroundedRetrievalLatencyEval", () => {
+  it("returns a rejecting run's error through controlled time without an unhandled rejection", async () => {
+    await expect(
+      underControlledTime(() => Promise.reject(new Error("controlled-time-rejection"))),
+    ).rejects.toThrow("controlled-time-rejection");
+  });
+
   it("measures both stages and reports their sum", async () => {
     const sample = await runGroundedRetrievalLatencyEval();
 
