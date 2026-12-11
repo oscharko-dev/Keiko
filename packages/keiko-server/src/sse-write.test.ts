@@ -567,3 +567,30 @@ describe("whenSseWritable", () => {
     expect(res.listenerCount("drain")).toBe(0);
   });
 });
+
+describe("writeSseFrame on a stream bound to a browser session (ADR-0141)", () => {
+  it("writes while the session lives and never after it ended", async () => {
+    const { IncomingMessage } = await import("node:http");
+    const { Socket } = await import("node:net");
+    const { bindRequestStreamAuthority } = await import("./sse-write.js");
+    let live = true;
+    const req = new IncomingMessage(new Socket());
+    bindRequestStreamAuthority(req, () => live);
+    const write = vi.fn().mockReturnValue(true);
+    const destroy = vi.fn();
+    const res = {
+      req,
+      destroyed: false,
+      writableEnded: false,
+      write,
+      destroy,
+      on: vi.fn(),
+    } as unknown as ServerResponse;
+
+    expect(writeSseFrame(res, "event: a\ndata: {}\n\n", null)).toBe(true);
+    live = false;
+    expect(writeSseFrame(res, "event: b\ndata: {}\n\n", null)).toBe(false);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+});

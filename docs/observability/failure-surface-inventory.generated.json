@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "aaee2f7a18cc272a0a4647800dd5165868bf36f04794d71133191621885ff31f"
+    "catalogDigest": "298885fb025ed27a319f15ca8a2e04da58bd7c514f61139394ce316a771a9b1d"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 812,
-    "proofCount": 838,
-    "resolvedProofCount": 838,
+    "operationCount": 813,
+    "proofCount": 839,
+    "resolvedProofCount": 839,
     "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -415,7 +415,8 @@
         "voice.realtime.policy-decision",
         "voice.realtime.session-ended",
         "voice.realtime.session-started",
-        "voice.transport.opening-refused"
+        "voice.transport.opening-refused",
+        "voice.transport.session-authority-ended"
       ],
       "scenarios": [
         "model-gateway.crash",
@@ -3896,6 +3897,9 @@
     "voice.transport.opening-refused.reason": [
       "packages/keiko-server/src/voice-live-dictation.test.ts",
       "packages/keiko-server/src/voice-realtime.admission.test.ts"
+    ],
+    "voice.transport.session-authority-ended.close": [
+      "packages/keiko-server/src/voice-session-authority.test.ts"
     ],
     "workspace-script-trust.granted.line": [
       "packages/keiko-server/src/workspace-script-trust.test.ts"

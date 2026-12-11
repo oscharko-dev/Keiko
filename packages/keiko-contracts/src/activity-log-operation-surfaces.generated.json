@@ -805,6 +805,7 @@
   "voice.realtime.session-ended": "model-gateway",
   "voice.realtime.session-started": "model-gateway",
   "voice.transport.opening-refused": "model-gateway",
+  "voice.transport.session-authority-ended": "model-gateway",
   "workspace-script-trust.granted": "tools-workflows",
   "workspace-script-trust.revoked": "tools-workflows",
   "workspace-script-trust.run-manifest-admitted": "tools-workflows",

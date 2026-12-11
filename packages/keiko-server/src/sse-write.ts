@@ -15,7 +15,7 @@
 // res.on("close", …) listener picks up for any additional cleanup (e.g. registry deregistration).
 
 import { randomUUID } from "node:crypto";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -41,7 +41,12 @@ export interface SseBackpressureSignal {
 }
 
 type SseStreamCloseReason =
-  "completed" | "client-disconnected" | "backpressure-killed" | "server-error" | "server-shutdown";
+  | "completed"
+  | "client-disconnected"
+  | "backpressure-killed"
+  | "server-error"
+  | "server-shutdown"
+  | "authority-ended";
 
 const SSE_STREAM_CLOSED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -66,6 +71,7 @@ const SSE_STREAM_CLOSED_OPERATION = defineActivityLogOperation({
         "backpressure-killed",
         "server-error",
         "server-shutdown",
+        "authority-ended",
       ],
     },
   },
@@ -112,6 +118,7 @@ interface SseStreamCounterState {
   readonly startedAt: number;
   backpressureKilled: boolean;
   serverErrored: boolean;
+  authorityEnded: boolean;
   drainWaitCount: number;
   emitted: boolean;
   correlationId: string | undefined;
@@ -130,6 +137,7 @@ function sseStreamReason(res: ServerResponse, state: SseStreamCounterState): Sse
   // backpressure because the socket went away mid-write. It therefore wins over the socket-shaped
   // diagnoses below; a stream the producer had already ended still reports "completed".
   if (serverShuttingDown && !res.writableEnded) return "server-shutdown";
+  if (state.authorityEnded) return "authority-ended";
   if (state.backpressureKilled) return "backpressure-killed";
   if (state.serverErrored) return "server-error";
   // A stream whose producer called `res.end()` and had it fully flush is "completed"; one whose
@@ -178,6 +186,7 @@ function sseStreamState(res: ServerResponse): SseStreamCounterState | undefined 
     startedAt: Date.now(),
     backpressureKilled: false,
     serverErrored: false,
+    authorityEnded: false,
     drainWaitCount: 0,
     emitted: false,
     correlationId: undefined,
@@ -228,6 +237,58 @@ export function markSseStreamBackpressureKilled(res: ServerResponse): void {
 export function markSseStreamServerErrored(res: ServerResponse): void {
   const state = sseStreamCounters.get(res);
   if (state !== undefined) state.serverErrored = true;
+}
+
+// ADR-0141: a stream a paired browser opened carries that session's authority for as long as it
+// lives, not only at admission. Ingress binds the admitted request to a non-touching liveness check
+// of its exact session; every frame and a one-second watch end the stream once the session is
+// revoked or expired, so no later frame reaches it and the route's own `close` cleanup releases its
+// subscription. A request that ingress did not bind (runtime, public, a test double) is unaffected.
+const streamAuthorities = new WeakMap<IncomingMessage, () => boolean>();
+
+/** The interval at which an open stream re-checks its admitted browser session. */
+export const SSE_AUTHORITY_WATCH_INTERVAL_MS = 1_000;
+
+/** Binds a request admitted on a paired browser session to that session's liveness. */
+export function bindRequestStreamAuthority(req: IncomingMessage, live: () => boolean): void {
+  streamAuthorities.set(req, live);
+}
+
+/** The liveness check ingress bound to `req`, or `undefined` for a request it did not bind. */
+export function requestStreamAuthority(req: IncomingMessage): (() => boolean) | undefined {
+  return streamAuthorities.get(req);
+}
+
+function streamAuthority(res: ServerResponse): (() => boolean) | undefined {
+  const req = (res as { readonly req?: IncomingMessage }).req;
+  return req === undefined ? undefined : streamAuthorities.get(req);
+}
+
+/**
+ * Ends `res` when the browser session that opened it is no longer live; returns whether it did.
+ * The terminal `sse.stream.closed` line names `authority-ended`.
+ */
+export function endSseStreamIfAuthorityEnded(res: ServerResponse): boolean {
+  const live = streamAuthority(res);
+  if (live === undefined || live()) return false;
+  const state = sseStreamState(res);
+  if (state !== undefined) state.authorityEnded = true;
+  res.destroy();
+  return true;
+}
+
+/** Ends an open bound stream within one watch interval of its session's end, without a frame. */
+export function watchSseStreamAuthority(res: ServerResponse): void {
+  if (streamAuthority(res) === undefined || typeof res.on !== "function") return;
+  const timer = setInterval(() => {
+    if (res.destroyed || res.writableEnded || endSseStreamIfAuthorityEnded(res)) {
+      clearInterval(timer);
+    }
+  }, SSE_AUTHORITY_WATCH_INTERVAL_MS);
+  timer.unref();
+  res.on("close", () => {
+    clearInterval(timer);
+  });
 }
 
 /**
@@ -355,6 +416,7 @@ export function writeSseFrame(
   correlationId?: string,
 ): boolean {
   if (res.destroyed || res.writableEnded) return false;
+  if (endSseStreamIfAuthorityEnded(res)) return false;
   recordSseStreamFrame(res, frame, correlationId);
   if (!res.write(frame)) {
     awaitSseDrain(res, Buffer.byteLength(frame, "utf8"), controller, onBackpressure);

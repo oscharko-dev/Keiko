@@ -95,6 +95,12 @@ system that exists, never beside it:
   from a model await `whenSseWritable` so a slow reader slows the provider instead of growing a
   backlog. `sse.stream.closed` records the `drainWaitCount`. Never reintroduce a destroy-on-false
   write or a frame-size limit on a stream.
+- **Streams live only as long as their browser session (ADR-0141, 2026-12-11).** A human-route
+  request that opens a stream is bound to the exact paired session that admitted it. Once that
+  session is signed out, revoked or expired, `writeSseFrame` writes nothing more and the stream is
+  ended within `SSE_AUTHORITY_WATCH_INTERVAL_MS` (1 s); `sse.stream.closed` records
+  `reason: "authority-ended"`. The liveness check never renews the session's inactivity, so an open
+  stream cannot keep an idle session alive.
 - **Errors and loss take the structured path.** §7's no-silent-failures rule, made concrete for the
   log line: `errorKind`, completeness, loss, compatibility, and writer capability come from their
   closed versioned vocabularies; the dist-anchored Keiko-code stack (`extra.frames` /
@@ -1870,6 +1876,10 @@ refused records no second outcome when that deadline passes. A refused opening f
 `unknown-chat-context`, `idempotency-mismatch`, `session-already-attached`); it carries nothing from
 the frame. A refused socket that cannot be terminated after the grace is recorded as the
 `voice.transport.terminate-rejected-socket` diagnostic under the socket's own correlation id.
+Both voice planes stay bound to the browser session that opened the socket (ADR-0141): once it is
+signed out, revoked or expired, no further frame reaches the transport, the socket closes with
+1008 within one second, and `voice.transport.session-authority-ended` records the transport with
+`errorKind: "authority-denied"`. Frames and heartbeats never renew the session.
 
 ## Attachment text
 

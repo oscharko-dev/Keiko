@@ -17,6 +17,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { getServerLogger } from "./observability/index.js";
 import { checkBffRouteAuthority } from "./bff-route-authority.js";
+import { requestStreamAuthority, SSE_AUTHORITY_WATCH_INTERVAL_MS } from "./sse-write.js";
 
 export function rawDataToString(data: RawData, isBinary: boolean): string | undefined {
   if (isBinary) {
@@ -108,9 +109,55 @@ export function acceptVoiceUpgrade(
     return true;
   }
   server.handleUpgrade(req, socket, head, (ws) => {
+    bindVoiceSocketToSession(ws, req, spec.transport, correlationId);
     onConnection(ws, deps, correlationId);
   });
   return true;
+}
+
+/** The close code a voice socket ends with once the browser session that opened it has ended. */
+export const VOICE_SESSION_ENDED_CLOSE_CODE = 1008;
+
+/**
+ * ADR-0141: a voice socket carries the browser session that opened it for its whole life. Once that
+ * session is revoked or expired, no further frame reaches the transport and the socket closes within
+ * one watch interval, which also ends its pending negotiation; heartbeats never renew the session.
+ */
+function bindVoiceSocketToSession(
+  ws: WebSocket,
+  req: IncomingMessage,
+  transport: VoiceSocketTransport,
+  correlationId: string,
+): void {
+  const live = requestStreamAuthority(req);
+  if (live === undefined) return;
+  const end = (): void => {
+    clearInterval(timer);
+    if (isRejectedVoiceSocket(ws)) return;
+    getServerLogger().info(
+      activityLogEvent(
+        VOICE_SESSION_AUTHORITY_ENDED_OPERATION,
+        { correlationId, errorKind: "authority-denied" },
+        { transport },
+      ),
+    );
+    closeRejectedSocket(ws, VOICE_SESSION_ENDED_CLOSE_CODE, "browser session ended", correlationId);
+  };
+  const timer = setInterval(() => {
+    if (!live()) end();
+  }, SSE_AUTHORITY_WATCH_INTERVAL_MS);
+  timer.unref();
+  ws.once("close", () => {
+    clearInterval(timer);
+  });
+  const emit = ws.emit.bind(ws);
+  ws.emit = (event: string | symbol, ...args: unknown[]): boolean => {
+    if (event === "message" && !live()) {
+      end();
+      return false;
+    }
+    return emit(event, ...args);
+  };
 }
 
 export type VoiceUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean;
@@ -327,6 +374,22 @@ const VOICE_OPENING_REFUSED_OPERATION = defineActivityLogOperation({
   analyzerProjection: "failure-cluster",
   failureClasses: ["voice-live-dictation-admission"],
   proofIds: ["voice.transport.opening-refused.reason"],
+  releaseImpact: "patch",
+});
+
+const VOICE_SESSION_AUTHORITY_ENDED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "voice.transport.session-authority-ended",
+  category: "http",
+  owner: "keiko-server",
+  emitter: "voice-transport.bindVoiceSocketToSession",
+  fields: { transport: TRANSPORT_FIELD },
+  causal: "correlation",
+  lifecycle: "failure",
+  analyzerProjection: "failure-cluster",
+  failureClasses: ["voice-live-dictation-admission"],
+  proofIds: ["voice.transport.session-authority-ended.close"],
   releaseImpact: "patch",
 });
 

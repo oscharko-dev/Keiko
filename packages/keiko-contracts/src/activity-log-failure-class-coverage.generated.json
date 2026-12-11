@@ -60526,7 +60526,8 @@
         "failure": [
           "voice.live-dictation.capacity-rejected",
           "voice.live-dictation.initial-frame-timeout",
-          "voice.transport.opening-refused"
+          "voice.transport.opening-refused",
+          "voice.transport.session-authority-ended"
         ],
         "loss": []
       },
@@ -60541,6 +60542,10 @@
         },
         {
           "op": "voice.transport.opening-refused",
+          "mode": "correlation"
+        },
+        {
+          "op": "voice.transport.session-authority-ended",
           "mode": "correlation"
         }
       ],
@@ -60635,6 +60640,30 @@
             "causeChain": false
           },
           "proofIds": ["voice.transport.opening-refused.reason"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "voice.transport.session-authority-ended",
+          "owner": "keiko-server",
+          "category": "http",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "transport",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["voice.transport.session-authority-ended.close"],
           "replayReferences": [],
           "missingObligations": []
         }
