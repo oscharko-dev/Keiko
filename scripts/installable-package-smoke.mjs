@@ -96,8 +96,8 @@ function fail(message) {
 }
 
 export class SmokeGateFailure extends Error {
-  constructor(message) {
-    super(message);
+  constructor(message, options) {
+    super(message, options);
     this.name = "SmokeGateFailure";
   }
 }
@@ -106,8 +106,8 @@ export function isSmokeGateFailure(error) {
   return error instanceof SmokeGateFailure;
 }
 
-function smokeGateFailure(message) {
-  return new SmokeGateFailure(message);
+function smokeGateFailure(message, options) {
+  return new SmokeGateFailure(message, options);
 }
 
 function initialNpmInstallTimeoutMs() {
@@ -2708,17 +2708,32 @@ async function waitForHealth(
   return waitForHealth(baseUrl, child, stdoutChunks, stderrChunks, deadline, nextError);
 }
 
-async function stopChild(child) {
-  if (child.exitCode !== null) return;
+const CHILD_TERM_GRACE_MS = 5_000;
+const CHILD_REAP_LIMIT_MS = 15_000;
+
+function reapLimit(closed) {
+  return new Promise((resolvePromise) => {
+    const limit = globalThis.setTimeout(() => resolvePromise(false), CHILD_REAP_LIMIT_MS);
+    void closed.then(() => globalThis.clearTimeout(limit));
+  });
+}
+
+// Stops the UI child and resolves only once it exited and its stdio closed, so the caller never
+// removes the fixture under a live process; a child that cannot be reaped fails the smoke.
+export async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const closed = new Promise((resolvePromise) => {
+    child.once("close", () => resolvePromise(true));
+  });
   child.kill("SIGTERM");
-  await Promise.race([
-    new Promise((resolvePromise) => child.once("exit", () => resolvePromise())),
-    sleep(5_000).then(() => {
-      if (child.exitCode === null) {
-        child.kill("SIGKILL");
-      }
-    }),
-  ]);
+  const escalate = globalThis.setTimeout(() => child.kill("SIGKILL"), CHILD_TERM_GRACE_MS);
+  try {
+    if (!(await Promise.race([closed, reapLimit(closed)]))) {
+      throw smokeGateFailure("keiko ui child could not be reaped after SIGKILL");
+    }
+  } finally {
+    globalThis.clearTimeout(escalate);
+  }
 }
 
 async function assertQiRouteReachable(baseUrl, uiFetch) {
@@ -2765,20 +2780,22 @@ function seedNestedRepositoryPickerFixture(tmp) {
 
 function assertNestedRepositoryFirstSearchResult(first, expectedRepoRoot) {
   if (!samePath(first?.root, expectedRepoRoot)) {
-    fail(
+    throw smokeGateFailure(
       "repository picker search did not rebase the first nested repo result " +
         `to ${expectedRepoRoot}: ${JSON.stringify(first).slice(0, 240)}`,
     );
   }
   if (first.path !== "packages/keiko-editor/src/range.ts") {
-    fail(`repository picker search returned non-canonical first path: ${String(first.path)}`);
+    throw smokeGateFailure(
+      `repository picker search returned non-canonical first path: ${String(first.path)}`,
+    );
   }
   if (
     first.fileRole !== "source" ||
     first.matchQuality !== "exact" ||
     first.rootKind !== "nested-git-root"
   ) {
-    fail(
+    throw smokeGateFailure(
       "repository picker search first result metadata was not source/exact/nested-git-root: " +
         JSON.stringify(first).slice(0, 240),
     );
@@ -2790,7 +2807,7 @@ function assertGeneratedRepositorySearchFixture(payload) {
     (entry) => entry.path === "StorybookStatic/assets/range.ts",
   );
   if (generated?.fileRole !== "generated" || generated.rootKind !== "selected-root") {
-    fail(
+    throw smokeGateFailure(
       "repository picker search generated fixture metadata was not generated/selected-root: " +
         JSON.stringify(generated).slice(0, 240),
     );
@@ -2883,7 +2900,10 @@ async function pairedSmokeFetch(baseUrl, pairingSecret) {
   try {
     return await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot);
   } catch (error) {
-    throw smokeGateFailure(error instanceof Error ? error.message : String(error));
+    // The phase and the transport cause stay attached for the report after cleanup.
+    throw smokeGateFailure(error instanceof Error ? error.message : String(error), {
+      cause: error,
+    });
   }
 }
 

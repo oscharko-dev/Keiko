@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { activityLogSegmentFileName } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { logHasGracefulProcessExit } from "../installable-package-smoke.mjs";
+import { spawn } from "node:child_process";
+import { logHasGracefulProcessExit, stopChild } from "../installable-package-smoke.mjs";
 import { activityLogSnapshot, readActivityLogSince } from "../lib/activity-log-files.mjs";
 
 function line(event) {
@@ -92,4 +93,22 @@ describe("logHasGracefulProcessExit", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("stopChild", () => {
+  it("resolves only after a SIGTERM-ignoring child was killed and its stdio closed", async () => {
+    const child = spawn(
+      process.execPath,
+      ["-e", "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000);"],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let stdoutClosed = false;
+    child.stdout.on("close", () => {
+      stdoutClosed = true;
+    });
+    await new Promise((ready) => child.stdout.once("data", ready));
+    await stopChild(child);
+    expect(child.signalCode).toBe("SIGKILL");
+    expect(stdoutClosed).toBe(true);
+  }, 20_000);
 });

@@ -14,28 +14,55 @@ export async function pairSmokeBrowser(baseUrl, secret, repoRoot) {
   const { mintLauncherPairingAttestation } = await import(
     pathToFileURL(join(repoRoot, "packages", "keiko-server", "dist", "index.js")).href
   );
-  const paired = await globalThis.fetch(`${baseUrl}/api/coding-workbench/app-session/pair`, {
-    method: "POST",
-    headers: { Origin: baseUrl, "X-Keiko-CSRF": "1", "Content-Type": "application/json" },
-    body: JSON.stringify(
-      mintLauncherPairingAttestation({
-        secret,
-        requestId: `installable-smoke-${randomBytes(8).toString("hex")}`,
-        issuedAtMs: Date.now(),
-      }),
-    ),
-  });
+  const paired = await globalThis
+    .fetch(`${baseUrl}/api/coding-workbench/app-session/pair`, {
+      method: "POST",
+      redirect: "error",
+      headers: { Origin: baseUrl, "X-Keiko-CSRF": "1", "Content-Type": "application/json" },
+      body: JSON.stringify(
+        mintLauncherPairingAttestation({
+          secret,
+          requestId: `installable-smoke-${randomBytes(8).toString("hex")}`,
+          issuedAtMs: Date.now(),
+        }),
+      ),
+    })
+    .catch((cause) => {
+      throw new Error("keiko ui pairing request failed (phase: pair, transport)", { cause });
+    });
   const scoped = liveSessionCookies(paired.headers.getSetCookie());
   if (!paired.ok || scoped.length === 0) {
-    throw new Error(`keiko ui did not pair the smoke browser (HTTP ${String(paired.status)})`);
+    throw new Error(
+      `keiko ui did not pair the smoke browser (phase: pair, HTTP ${String(paired.status)})`,
+    );
   }
+  return pairedSmokeFetch(scoped, baseUrl);
+}
+
+/**
+ * A fetch that presents the paired session only to the exact origin it was paired with, only where
+ * an issued cookie's Path covers the request, and never across a redirect.
+ */
+export function pairedSmokeFetch(scoped, baseUrl) {
+  const pairedOrigin = new URL(baseUrl).origin;
   return (input, init = {}) => {
-    const { pathname } = new URL(String(input), baseUrl);
-    const cookie = cookieForPath(scoped, pathname);
-    if (cookie === undefined) {
-      return Promise.reject(new Error(`keiko ui issued no session cookie covering ${pathname}`));
+    const url = new URL(String(input), baseUrl);
+    if (url.origin !== pairedOrigin) {
+      return Promise.reject(
+        new Error(`smoke session is bound to ${pairedOrigin}, not ${url.origin}`),
+      );
     }
-    return globalThis.fetch(input, { ...init, headers: { ...init.headers, Cookie: cookie } });
+    const cookie = cookieForPath(scoped, url.pathname);
+    if (cookie === undefined) {
+      return Promise.reject(
+        new Error(`keiko ui issued no session cookie covering ${url.pathname}`),
+      );
+    }
+    return globalThis.fetch(url, {
+      ...init,
+      redirect: "error",
+      headers: { ...init.headers, Cookie: cookie },
+    });
   };
 }
 

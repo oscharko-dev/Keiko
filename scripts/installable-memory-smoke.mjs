@@ -36,9 +36,13 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const rootPackageJson = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
 const rootVersion = rootPackageJson.version;
 
-function fail(message) {
-  console.error(`installable-memory-smoke failed: ${message}`);
-  process.exit(1);
+class MemorySmokeFailure extends Error {
+  name = "MemorySmokeFailure";
+}
+
+// Every failure unwinds through main()'s cleanup; the entry point reports it afterwards.
+function fail(message, options) {
+  throw new MemorySmokeFailure(message, options);
 }
 
 function assert(condition, message) {
@@ -244,7 +248,9 @@ async function abortStartedUi(child, exitPromise, cause) {
   const escalation = globalThis.setTimeout(() => child.kill("SIGKILL"), UI_STOP_GRACE_MS);
   const exited = await exitPromise;
   globalThis.clearTimeout(escalation);
-  fail(`${cause}\nstdout:\n${exited.stdout}\nstderr:\n${exited.stderr}`);
+  fail(`${cause}\nstdout:\n${exited.stdout}\nstderr:\n${exited.stderr}`, {
+    cause: exited.spawnError,
+  });
 }
 
 // eslint-disable-next-line max-lines-per-function
@@ -290,20 +296,27 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
     child.stdout.on("data", (chunk) => stdout.push(chunk));
     child.stderr.on("data", (chunk) => stderr.push(chunk));
     const baseUrl = `http://127.0.0.1:${String(port)}`;
-    const exitPromise = new Promise((resolvePromise) =>
-      child.once("exit", (code, signal) =>
+    // "close" follows the exit and the end of the child's stdio; a spawn "error" ends it too.
+    const exitPromise = new Promise((resolvePromise) => {
+      const settle = (code, signal, spawnError) =>
         resolvePromise({
           code,
           signal,
+          spawnError,
           stdout: Buffer.concat(stdout).toString("utf8"),
           stderr: Buffer.concat(stderr).toString("utf8"),
-        }),
-      ),
-    );
+        });
+      child.once("close", (code, signal) => settle(code, signal, undefined));
+      child.once("error", (error) => settle(null, null, error));
+    });
     const healthPromise = waitForHealth(baseUrl);
-    const timeoutPromise = new Promise((_, reject) =>
-      globalThis.setTimeout(() => reject(new Error("UI start timed out")), UI_START_TIMEOUT_MS),
-    );
+    let startTimer;
+    const timeoutPromise = new Promise((_, reject) => {
+      startTimer = globalThis.setTimeout(
+        () => reject(new Error("UI start timed out")),
+        UI_START_TIMEOUT_MS,
+      );
+    });
     try {
       await Promise.race([healthPromise, timeoutPromise]);
     } catch (error) {
@@ -312,6 +325,8 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
         exitPromise,
         `installed UI did not become healthy: ${errorText(error)}`,
       );
+    } finally {
+      globalThis.clearTimeout(startTimer);
     }
     try {
       const unpaired = await unpairedRefusalProblem(baseUrl, "/api/memory?limit=10");
@@ -700,4 +715,9 @@ async function main() {
   }
 }
 
-await main();
+try {
+  await main();
+} catch (error) {
+  console.error(`installable-memory-smoke failed: ${errorText(error)}`);
+  process.exitCode = 1;
+}
