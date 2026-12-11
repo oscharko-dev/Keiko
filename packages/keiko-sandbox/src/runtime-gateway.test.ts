@@ -2080,7 +2080,7 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
 
   // ADR-0141, #4673: the BFF's human port refuses the run in every network disposition, while
   // another loopback listener stays reachable. Measured in the kernel, not only in the profile text:
-  // below Full access a later deny did not override the loopback allow.
+  // a deny that competed with a matching loopback allow admitted the port on some runs.
   it.skipIf(!canProveOnThisHost)(
     "native profile: the BFF's human port is refused in every disposition and other loopback stays open",
     async () => {

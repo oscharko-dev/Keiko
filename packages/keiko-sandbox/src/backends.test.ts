@@ -568,10 +568,11 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
 
   it("confines network to loopback below Full access and fails closed without a disposition", () => {
     const loopback =
-      '(deny network*)(allow network-outbound (remote ip "localhost:*"))' +
-      '(allow network-inbound (local ip "localhost:*"))' +
-      '(allow network-bind (local ip "localhost:*"))';
+      '(deny network-outbound (require-not (remote ip "localhost:*")))' +
+      '(deny network-inbound (require-not (local ip "localhost:*")))' +
+      '(deny network-bind (require-not (local ip "localhost:*")))';
     expect(nativeProfile("loopback-only").endsWith(loopback)).toBe(true);
+    expect(nativeProfile("loopback-only")).not.toContain("(allow network");
     // An absent disposition is the restrictive one; only an explicit `inherited` opens egress.
     expect(nativeProfile()).toBe(nativeProfile("loopback-only"));
     expect(nativeProfile("inherited")).not.toContain("(deny network*)");
@@ -599,23 +600,21 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
         profile.lastIndexOf("(allow network"),
       );
     }
-    // #4673: below Full access the loopback allow carries the exclusion itself; a later deny does
-    // not override an explicit allow on macOS.
-    const restricted =
-      buildGatewaySeatbeltCommand(
-        gateway,
-        "/trusted/opencode",
-        ["serve"],
-        "/qualified/apple/git",
-        { ...nativeFilesystem, deniedLoopbackPorts: [1983, 61_234] },
-        "keiko-native",
-        "loopback-only",
-      ).args[1] ?? "";
-    expect(restricted).toContain(
-      '(allow network-outbound (require-all (remote ip "localhost:*")' +
-        '(require-not (remote ip "localhost:1983"))(require-not (remote ip "localhost:61234"))))',
-    );
-    expect(restricted).not.toContain('(allow network-outbound (remote ip "localhost:*"))');
+    // #4673: no explicit network allow matches a human port in either disposition, so its deny
+    // never competes with an allow; macOS admitted the port in restricted modes when one did.
+    for (const egress of ["inherited", "loopback-only"] as const) {
+      const profile =
+        buildGatewaySeatbeltCommand(
+          gateway,
+          "/trusted/opencode",
+          ["serve"],
+          "/qualified/apple/git",
+          { ...nativeFilesystem, deniedLoopbackPorts: [1983] },
+          "keiko-native",
+          egress,
+        ).args[1] ?? "";
+      expect(profile).not.toMatch(/\(allow network[^()]*\((?:require-all )?\(?remote ip/u);
+    }
     expect(nativeProfile("inherited")).not.toContain("(deny network-outbound (remote ip");
   });
 

@@ -126,8 +126,14 @@ describe("native profile egress disposition (#3897)", () => {
   ] as const)("wraps a run with %s egress; kernel network deny is %s", (egress, denied) => {
     const paths = fixture();
     const profile = wrapperProfile(paths, native(paths, egress));
-    expect(profile.includes("(deny network*)")).toBe(denied);
-    expect(profile.includes('(allow network-outbound (remote ip "localhost:*"))')).toBe(denied);
+    expect(
+      profile.includes('(deny network-outbound (require-not (remote ip "localhost:*")))'),
+    ).toBe(denied);
+    expect(profile.includes('(deny network-bind (require-not (local ip "localhost:*")))')).toBe(
+      denied,
+    );
+    // #4673: no explicit loopback allow, so a human-port deny never competes with one.
+    expect(profile).not.toContain("(allow network-outbound (remote ip");
   });
 
   itWithPosixNativeRoots.each(["loopback-only", "inherited"] as const)(
