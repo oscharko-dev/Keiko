@@ -481,12 +481,13 @@ jobs:
       # ADR-0131 amendment (2026-11-21): the full SonarCloud analysis left the pull-request path, so
       # the SonarJS rule engine runs here over the files this pull request changed. Unlike the
       # pre-push hook, a pull request cannot skip this step. It answers within minutes; SonarCloud's
-      # own analysis of the changed files follows in `coverage-sonar` (amendment 2026-12-05).
+      # own analysis of the changed files follows in `coverage-sonar` (amendment 2026-12-05). The
+      # whole-tree check after a rule engine change runs in `sonar-rules-engine` (#4667).
       - name: SonarJS rules on the changed files
         if: ${{ github.event_name == 'pull_request' }}
         env:
           KEIKO_NEW_CODE_BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: npm run check:sonar-rules
+        run: npm run check:sonar-rules -- --scope=changed
       - name: UI i18n guard
         env:
           KEIKO_I18N_GUARD_BASE_REF: ${{ github.base_ref }}
@@ -606,6 +607,41 @@ jobs:
           npm run prune:package-native-optionals
           npm run check:package-surface
           KEIKO_SMOKE_PACK_IGNORE_SCRIPTS=1 npm run smoke:install
+
+  # A change to the SonarJS rule engine (its packages, the quality profile or the gate itself) can
+  # turn untouched code into findings, so such a pull request is checked over every source file
+  # (#4667). That analysis outlasted Core quality's bound behind lint (27 minutes when cancelled at
+  # 60), so it runs here, beside it. Without an engine change it answers within the setup minute.
+  # The groups run one after another: one group's analysis peaked at 7.8 GB, so two at once would
+  # exhaust a 16 GB runner. The whole tree took 13 minutes on a workstation, about 40 expected
+  # here, and the bound leaves close to twice that.
+  sonar-rules-engine:
+    name: SonarJS rules after a rule engine change
+    needs: verified-tree
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && needs.verified-tree.outputs.tree-verified != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+        if: ${{ github.event_name == 'pull_request' }}
+      - name: SonarJS rules over every source file after a rule engine change
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_NEW_CODE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: npm run check:sonar-rules -- --scope=engine
 
   # Issue #2704: the three coverage suites used to run serially inside `coverage-sonar`, and that one
   # step was the whole clean-pull-request critical path (1649 s of a 1936 s job on run 30156130977:
@@ -1316,6 +1352,7 @@ jobs:
       - verified-tree
       - build-scan-sbom-smoke
       - core-quality
+      - sonar-rules-engine
       - coverage-sonar
       - cross-platform-smoke
       - firefox-smoke
@@ -1344,6 +1381,7 @@ jobs:
           PROTECTED_BRANCH_RESULT: ${{ needs.protected-branch-gate.result }}
           SECRET_SCAN_RESULT: ${{ needs.secret-scan.result }}
           SEMANTIC_DUPLICATION_RESULT: ${{ needs.semantic-duplication.result }}
+          SONAR_RULES_ENGINE_RESULT: ${{ needs.sonar-rules-engine.result }}
           UI_RESULT: ${{ needs.ui.result }}
           SBOM_PROVENANCE_RESULT: ${{ needs.sbom-provenance.result }}
           CI_EVENT_NAME: ${{ github.event_name }}
@@ -1378,6 +1416,7 @@ jobs:
             for named in "CHANGE_SCOPE:${CHANGE_SCOPE_RESULT:-}" "PROTECTED_BRANCH:${PROTECTED_BRANCH_RESULT:-}" \
                          "CORE_QUALITY:${CORE_QUALITY_RESULT:-}" "COVERAGE_SONAR:${COVERAGE_SONAR_RESULT:-}" \
                          "SECRET_SCAN:${SECRET_SCAN_RESULT:-}" "SEMANTIC_DUPLICATION:${SEMANTIC_DUPLICATION_RESULT:-}" \
+                         "SONAR_RULES_ENGINE:${SONAR_RULES_ENGINE_RESULT:-}" \
                          "UI:${UI_RESULT:-}" "BUILD_SCAN_SBOM_SMOKE:${BUILD_SCAN_SBOM_SMOKE_RESULT:-}" \
                          "CROSS_PLATFORM:${CROSS_PLATFORM_RESULT:-}" \
                          "FIREFOX:${FIREFOX_RESULT:-}" "WEBKIT:${WEBKIT_RESULT:-}" \
@@ -1397,7 +1436,7 @@ jobs:
             echo "Trusted push SBOM provenance did not succeed (${SBOM_PROVENANCE_RESULT:-unset})."
             exit 1
           fi
-          for result in "$CHANGE_SCOPE_RESULT" "$PROTECTED_BRANCH_RESULT" "$CORE_QUALITY_RESULT" "$COVERAGE_SONAR_RESULT" "$SECRET_SCAN_RESULT" "$SEMANTIC_DUPLICATION_RESULT" "$UI_RESULT"; do
+          for result in "$CHANGE_SCOPE_RESULT" "$PROTECTED_BRANCH_RESULT" "$CORE_QUALITY_RESULT" "$COVERAGE_SONAR_RESULT" "$SECRET_SCAN_RESULT" "$SEMANTIC_DUPLICATION_RESULT" "$SONAR_RULES_ENGINE_RESULT" "$UI_RESULT"; do
             if [ "$result" != "$SUCCESS" ]; then
               echo "Required CI dependency did not succeed: $result"
               exit 1

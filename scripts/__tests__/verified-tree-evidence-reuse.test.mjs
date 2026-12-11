@@ -30,6 +30,7 @@ const jobs = workflow.jobs;
 const GATED_JOBS = Object.freeze([
   "semantic-duplication",
   "core-quality",
+  "sonar-rules-engine",
   "coverage-packages",
   "coverage-ui",
   "coverage-scripts",
@@ -52,6 +53,7 @@ const AGGREGATOR_DEFAULTS = Object.freeze({
   COVERAGE_SONAR_RESULT: "success",
   SECRET_SCAN_RESULT: "success",
   SEMANTIC_DUPLICATION_RESULT: "success",
+  SONAR_RULES_ENGINE_RESULT: "success",
   UI_RESULT: "success",
   BUILD_SCAN_SBOM_SMOKE_RESULT: "success",
   CROSS_PLATFORM_RESULT: "success",
@@ -77,6 +79,7 @@ const REUSING = Object.freeze({
   CORE_QUALITY_RESULT: "skipped",
   COVERAGE_SONAR_RESULT: "skipped",
   SEMANTIC_DUPLICATION_RESULT: "skipped",
+  SONAR_RULES_ENGINE_RESULT: "skipped",
   UI_RESULT: "skipped",
   BUILD_SCAN_SBOM_SMOKE_RESULT: "skipped",
   CROSS_PLATFORM_RESULT: "skipped",
@@ -150,6 +153,7 @@ const COND_OR_DEV_PUSH = () =>
 const EXPECTED_CONDITIONS = Object.freeze({
   "semantic-duplication": COND(),
   "core-quality": COND(),
+  "sonar-rules-engine": COND(),
   "coverage-packages": COND_OR_DEV_PUSH(),
   "coverage-ui": COND_OR_DEV_PUSH(),
   "coverage-scripts": COND_OR_DEV_PUSH(),

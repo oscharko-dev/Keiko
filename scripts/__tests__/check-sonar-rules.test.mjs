@@ -28,6 +28,8 @@ import {
   SONAR_RULES_HEAP_RERUN_ENV,
   shouldRerunWithLargerHeap,
   resolveBaseRef,
+  resolveScope,
+  SONAR_RULES_SCOPES,
   RULE_ENGINE_FILES,
   ruleEngineChanged,
   ruleEngineVersions,
@@ -457,6 +459,82 @@ describe("a rule engine change", () => {
     expect(verdict.ok).toBe(false);
     expect(verdict.failures[0]).toContain("src/untouched.ts:2 sonarjs/no-redundant-optional");
     expect(verdict.failures[1]).toContain("repair them in this change");
+  });
+});
+
+describe("the scope a run answers for (#4667)", () => {
+  // Core quality answers for the diff, its own job for the whole tree after an engine change: the
+  // whole-tree analysis outlasted Core quality's 60-minute bound behind lint.
+  const engineChange = (args) => {
+    if (args[0] === "merge-base") return "base\n";
+    if (args[0] === "ls-tree") return "src/untouched.ts\nsrc/changed.ts\n";
+    return "src/changed.ts\nscripts/sonar-quality-profile.json\n";
+  };
+  const plainChange = (args) => {
+    if (args[0] === "merge-base") return "base\n";
+    if (args[0] === "ls-tree") throw new Error("the tree must not be listed");
+    return "src/changed.ts\n";
+  };
+  const recordingLint = (seen) => async (files) => {
+    seen.push(...files);
+    return files.map((filePath) => ({ filePath, messages: [] }));
+  };
+
+  it("reads full by default, each named scope, and nothing for an unknown name", () => {
+    expect(resolveScope([])).toBe("full");
+    for (const scope of SONAR_RULES_SCOPES) expect(resolveScope([`--scope=${scope}`])).toBe(scope);
+    expect(resolveScope(["--scope=tree"])).toBeUndefined();
+  });
+
+  it("fails closed on an unknown scope before it reads the diff", async () => {
+    const verdict = await evaluate({
+      argv: ["--scope=tree"],
+      run: () => {
+        throw new Error("git must not run");
+      },
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures[0]).toContain("unknown scope");
+  });
+
+  it("keeps the changed scope to the diff even when the rule engine changed", async () => {
+    const seen = [];
+    const verdict = await evaluate({
+      argv: ["--scope=changed"],
+      exists: () => true,
+      lint: recordingLint(seen),
+      run: (args) => {
+        if (args[0] === "show") throw new Error("the lockfile must not be read");
+        return engineChange(args);
+      },
+    });
+    expect(seen).toEqual(["src/changed.ts"]);
+    expect(verdict.summary).toContain("1 changed file(s)");
+  });
+
+  it("checks every source file in the engine scope when the rule engine changed", async () => {
+    const seen = [];
+    const verdict = await evaluate({
+      argv: ["--scope=engine"],
+      exists: () => true,
+      lint: recordingLint(seen),
+      run: engineChange,
+    });
+    expect(seen).toEqual(["src/untouched.ts", "src/changed.ts"]);
+    expect(verdict.summary).toContain("the rule engine changed, so all 2 source file(s)");
+  });
+
+  it("lints nothing in the engine scope while the rule engine stands", async () => {
+    const verdict = await evaluate({
+      argv: ["--scope=engine"],
+      exists: () => true,
+      lint: async () => {
+        throw new Error("nothing may be linted");
+      },
+      run: plainChange,
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.summary).toContain("the rule engine did not change");
   });
 });
 

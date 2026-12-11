@@ -113,7 +113,10 @@ and the locked versions of `eslint`, `eslint-plugin-sonarjs` and `typescript-esl
 `package-lock.json`. A new rule or a sharper old one reports findings in files the change never
 touched; a changed-files run passes them, and the full analysis on `dev` then turns red after the
 merge, to be repaired by the next, unrelated pull request. The pull request that moves the engine
-repairs every finding it reports instead. Each lint group is split into parts of at most
+repairs every finding it reports instead. A local run gives both answers at once; CI splits them
+with `--scope`: Core quality runs `--scope=changed` (the diff alone), and the required
+`sonar-rules-engine` job runs `--scope=engine` (the whole tree, only after an engine change), since
+the whole-tree analysis behind lint outlasted Core quality's 60-minute bound. Each lint group is split into parts of at most
 `SONAR_RULES_GROUP_MAX_FILES` (400) files, so the whole tree stays inside the 8 GB heap: one
 type-aware program over the server package's files alone ran out of memory.
 

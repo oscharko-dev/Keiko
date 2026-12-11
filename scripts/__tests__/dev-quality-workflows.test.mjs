@@ -51,6 +51,7 @@ function runCiAggregate(overrides = {}) {
       PROTECTED_BRANCH_RESULT: "success",
       SECRET_SCAN_RESULT: "success",
       SEMANTIC_DUPLICATION_RESULT: "success",
+      SONAR_RULES_ENGINE_RESULT: "success",
       UI_RESULT: "success",
       VERIFIED_TREE_RESULT: "success",
       ...overrides,
@@ -237,8 +238,21 @@ describe("dev quality workflows", () => {
       name: "SonarJS rules on the changed files",
       if: "${{ github.event_name == 'pull_request' }}",
       env: { KEIKO_NEW_CODE_BASE_REF: "${{ github.event.pull_request.base.sha }}" },
-      run: "npm run check:sonar-rules",
+      run: "npm run check:sonar-rules -- --scope=changed",
     });
+
+    // A rule engine change is checked over every source file in its own job, beside Core quality,
+    // whose bound the whole-tree analysis outlasted (#4667); the aggregate requires its success.
+    const engine = ciWorkflow.jobs["sonar-rules-engine"];
+    expect(engine.needs).toBe("verified-tree");
+    expect(engine["timeout-minutes"]).toBe(75);
+    expect(engine.steps.at(-1)).toEqual({
+      name: "SonarJS rules over every source file after a rule engine change",
+      if: "${{ github.event_name == 'pull_request' }}",
+      env: { KEIKO_NEW_CODE_BASE_REF: "${{ github.event.pull_request.base.sha }}" },
+      run: "npm run check:sonar-rules -- --scope=engine",
+    });
+    expect(ciWorkflow.jobs.ci.needs).toContain("sonar-rules-engine");
   });
 
   it("runs full mutation on a daily or explicit bounded lane, never on the PR critical path", () => {

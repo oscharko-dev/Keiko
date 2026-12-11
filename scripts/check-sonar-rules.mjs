@@ -40,6 +40,20 @@ function git(args) {
   });
 }
 
+// Which files a run answers for (#4667). A whole-tree analysis after a rule engine change takes far
+// longer than Core quality's bound leaves once lint has run, so CI splits the two answers: `changed`
+// is the diff alone (Core quality), `engine` is every source file and only when the rule engine
+// changed (its own job). A local run, with neither, gives both answers at once.
+export const SONAR_RULES_SCOPES = Object.freeze(["changed", "engine", "full"]);
+
+/** The requested scope, `full` when none is named, or undefined for a name this gate does not know. */
+export function resolveScope(argv) {
+  const explicit = argv.find((entry) => entry.startsWith("--scope="));
+  if (explicit === undefined) return "full";
+  const scope = explicit.slice("--scope=".length);
+  return SONAR_RULES_SCOPES.includes(scope) ? scope : undefined;
+}
+
 export function resolveBaseRef(argv, env) {
   const explicit = argv.find((entry) => entry.startsWith("--base="));
   if (explicit !== undefined) return explicit.slice("--base=".length);
@@ -421,27 +435,33 @@ export async function evaluate({
   analysed = analysedBySonar,
   ignored = ignoredBySonarProperties,
 }) {
+  const input = readRunInput(argv, env, run);
+  if (input.failure !== undefined) return { failures: [input.failure], ok: false };
+  const { scope, base } = input;
+  const { files, whole } = filesToLint({ run, base, exists, analysed, scope });
+  if (files.length === 0) return { failures: [], ok: true, summary: emptySummary(scope) };
+  const findings = summarise(await lint(files)).filter((finding) => !ignored(finding));
+  return verdictFor(findings, files.length, whole);
+}
+
+// The scope and the merge base a run answers for, or the one line that says why it cannot run.
+function readRunInput(argv, env, run) {
+  const scope = resolveScope(argv);
+  if (scope === undefined) {
+    return {
+      failure: `sonar-rules: FAIL - unknown scope; name one of ${SONAR_RULES_SCOPES.join(", ")}.`,
+    };
+  }
   const baseRef = resolveBaseRef(argv, env);
   const base = mergeBase(run, baseRef);
   if (base === undefined) {
     return {
-      failures: [
+      failure:
         `sonar-rules: FAIL - cannot resolve "${baseRef}" against HEAD. Fetch the base ` +
-          "(`git fetch origin dev`) or name another one with `--base=<ref>`.",
-      ],
-      ok: false,
+        "(`git fetch origin dev`) or name another one with `--base=<ref>`.",
     };
   }
-  const { files, whole } = filesToLint(run, base, exists, analysed);
-  if (files.length === 0) {
-    return {
-      failures: [],
-      ok: true,
-      summary: "sonar-rules: PASS — no changed source files in Sonar's main scope.",
-    };
-  }
-  const findings = summarise(await lint(files)).filter((finding) => !ignored(finding));
-  return verdictFor(findings, files.length, whole);
+  return { scope, base };
 }
 
 function mergeBase(run, baseRef) {
@@ -452,14 +472,22 @@ function mergeBase(run, baseRef) {
   }
 }
 
-/** The files to lint: the changed ones, or every tracked one when the rule engine changed. */
-function filesToLint(run, base, exists, analysed) {
+function emptySummary(scope) {
+  return scope === "engine"
+    ? "sonar-rules: PASS — the rule engine did not change, so no file needs the whole-tree check."
+    : "sonar-rules: PASS — no changed source files in Sonar's main scope.";
+}
+
+/**
+ * The files to lint for a scope: the changed ones, or every tracked one when the rule engine
+ * changed; `changed` never widens to the tree, and `engine` lints nothing while the engine stands.
+ */
+function filesToLint({ run, base, exists, analysed, scope }) {
   const changedNames = run(["diff", "--name-only", `${base}..HEAD`, "--"]);
-  const whole = ruleEngineChanged(
-    changedNames,
-    (ref, path) => run(["show", `${ref}:${path}`]),
-    base,
-  );
+  const whole =
+    scope !== "changed" &&
+    ruleEngineChanged(changedNames, (ref, path) => run(["show", `${ref}:${path}`]), base);
+  if (scope === "engine" && !whole) return { files: [], whole };
   // Every file HEAD tracks exists in it, so the whole tree skips the per-file existence check.
   const candidates = whole
     ? changedLintableFiles(run(["ls-tree", "-r", "--name-only", "HEAD"]), () => true)
