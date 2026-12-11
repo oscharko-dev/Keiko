@@ -398,6 +398,10 @@ describe("long-lived gateway network confinement", () => {
     // A shell's `> /dev/stderr` resolves to `/dev/fd/2`; the run's own descriptors stay writable.
     const writes = rules.slice(rules.indexOf("(allow file-write*"));
     expect(writes.slice(0, writes.indexOf("))") + 2)).toContain('(regex #"^/dev/fd/[0-9]+$")');
+    // The kernel reads the stream links' own metadata before it follows them to `/dev/fd/N`.
+    expect(rules).toContain(
+      '(allow file-read-metadata (literal "/dev/stdout") (literal "/dev/stderr"))',
+    );
     expect(rules).not.toMatch(/ttys/u);
     expect(rules).not.toContain('(regex #"^/dev/tty")');
     expect(rules).not.toContain("/dev/ptmx");
@@ -1635,6 +1639,38 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
       } finally {
         spawnSync("/bin/launchctl", ["remove", label]);
         spawnSync("/bin/launchctl", ["unsetenv", `KEIKO_PROOF_${String(process.pid)}`]);
+        tree.cleanup();
+      }
+    },
+    20_000,
+  );
+
+  // #4673: `/dev/stdout` and `/dev/stderr` are links the kernel resolves to the run's own
+  // descriptors; a shell writing to them by name must work in every mode.
+  it.skipIf(!canProveOnThisHost).each(["loopback-only", "inherited"] as const)(
+    "native profile (%s): a shell writes its own standard streams by name",
+    (egress) => {
+      const tree = createNativeProofTree();
+      try {
+        const stream = (path: string): string =>
+          `cp.execFileSync('/bin/sh', ['-c', 'echo x > ${path}'], { stdio: 'pipe' })`;
+        const confined = runNative(
+          tree,
+          nativeConfinement(tree, egress),
+          factScript({
+            stdout: stream("/dev/stdout"),
+            stderr: stream("/dev/stderr"),
+            fd: stream("/dev/fd/1"),
+            foreignTty: stream("/dev/ttys000"),
+          }),
+        );
+        expect(JSON.parse(confined.stdout)).toEqual({
+          stdout: true,
+          stderr: true,
+          fd: true,
+          foreignTty: false,
+        });
+      } finally {
         tree.cleanup();
       }
     },

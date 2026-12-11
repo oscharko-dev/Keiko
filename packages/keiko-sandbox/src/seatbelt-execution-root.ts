@@ -422,7 +422,9 @@ export function nativeWorkspaceSeatbeltRules(filesystem: RuntimeGatewayFilesyste
     // discovery); the ancestors expose their metadata only, never their entries or siblings.
     `(allow file-read-metadata ${pathFilters("literal", [...reads, ...own, "/System/Volumes/Data"].flatMap(ancestors))})` +
     // `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` reopen a descriptor the run already holds, so
-    // they grant nothing the run could not already write.
+    // they grant nothing the run could not already write. The first two are links to `/dev/fd/N`,
+    // which the kernel resolves only after it may read the link's own metadata.
+    '(allow file-read-metadata (literal "/dev/stdout") (literal "/dev/stderr"))' +
     `(allow file-write* ${pathFilters("subpath", own)} ` +
     '(literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr") ' +
     '(regex #"^/dev/fd/[0-9]+$"))' +
