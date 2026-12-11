@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -989,6 +989,37 @@ describe("dev quality workflows", () => {
     );
     expect(compositeAction).toContain("sudo apt-get install -y bubblewrap");
     expect(compositeAction).toContain("kernel.apparmor_restrict_unprivileged_userns=0");
+  });
+
+  it("removes only the unused Google and Microsoft apt sources before any Linux apt refresh", () => {
+    const action = parse(
+      readFileSync(resolve(root, ".github/actions/setup-sandbox-isolation/action.yml"), "utf8"),
+    );
+    const removal = action.runs.steps[0];
+    expect(removal.name).toBe("Remove unused third-party apt sources");
+    const sources = mkdtempSync(join(tmpdir(), "keiko-apt-sources-"));
+    try {
+      const files = {
+        "google-chrome.list":
+          "deb [arch=amd64] https://dl.google.com/linux/chrome/deb/ stable main\n",
+        "microsoft-prod.list":
+          "deb [arch=amd64] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "microsoft-prod.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "ubuntu.sources": "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSigned-By: x.gpg\n",
+        "ppa.list": "deb https://ppa.launchpadcontent.net/git-core/ppa/ubuntu resolute main\n",
+      };
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(sources, name), body);
+      const script = removal.run
+        .replaceAll("/etc/apt/sources.list.d", sources)
+        .replaceAll("sudo ", "");
+      const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], { encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      const remaining = Object.keys(files).filter((name) => existsSync(join(sources, name)));
+      expect(remaining).toEqual(["ubuntu.sources", "ppa.list"]);
+    } finally {
+      rmSync(sources, { recursive: true, force: true });
+    }
   });
 
   it("reuses the successful prepack only for the immediately following optional install smoke", () => {
