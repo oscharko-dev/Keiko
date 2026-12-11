@@ -2538,9 +2538,11 @@ describe("pinned native OpenCode plan tool (T19)", () => {
       const otherPort = await listenOnLoopback(other);
       // #4673: only the kernel's own refusal counts as denied (curl's connect failure, exit 7, with
       // EPERM); a timeout or any other transport failure keeps its exit status and fails the proof.
+      // curl names the errno only in its verbose trace, and a proxy a mode's environment names
+      // would otherwise answer in the listener's place, so the probe connects directly and verbosely.
       // The quoted `den""ied` keeps the command text itself from matching the verdict.
       const reach = (name: string, port: number): string =>
-        `out=$(curl -sS --max-time 5 http://127.0.0.1:${String(port)}/api/coding-workbench/app-session/open-browser ` +
+        `out=$(curl -sS -v --noproxy '*' --max-time 5 http://127.0.0.1:${String(port)}/api/coding-workbench/app-session/open-browser ` +
         `2>&1 >/dev/null); s=$?; ` +
         `if [ "$s" = 7 ] && printf %s "$out" | grep -q "Operation not permitted"; then echo ${name}=den""ied; ` +
         `else echo ${name}=$s; fi`;
