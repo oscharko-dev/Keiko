@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cb69fd1568dc8cb90f781829c9f3dac3a2b5558842d5875d6770551a2a0b6f6f",
+    "catalogDigest": "29343907c262bfd5dab2c2b2f9522ecfb41fb11236e2acdc8a2f022c0c18ffd4",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -10270,7 +10270,7 @@
         "proofIds": ["coding-app-session.pairing.failure-reported.kind"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-app-session/pairingFailureRoute.ts:25",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/pairingFailureRoute.ts:93"]
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/pairingFailureRoute.ts:98"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -51912,8 +51912,8 @@
         "failureClasses": ["http-request"],
         "proofIds": ["request.close-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/server.ts:554",
-        "emitterSites": ["packages/keiko-server/src/server.ts:655"]
+        "registrationSite": "packages/keiko-server/src/server.ts:589",
+        "emitterSites": ["packages/keiko-server/src/server.ts:690"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -140871,7 +140871,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/operator-capability.ts:48",
+      "site": "packages/keiko-server/src/operator-capability.ts:53",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145436,7 +145436,7 @@
     {
       "op": "request",
       "category": "http",
-      "site": "packages/keiko-server/src/server.ts:557",
+      "site": "packages/keiko-server/src/server.ts:592",
       "package": "keiko-server"
     },
     {
@@ -145661,7 +145661,7 @@
     {
       "op": "server.request",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/server.ts:687",
+      "site": "packages/keiko-server/src/server.ts:722",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146256,7 +146256,7 @@
     {
       "op": "voice.speech.stream",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/voice-handlers.ts:972",
+      "site": "packages/keiko-server/src/voice-handlers.ts:975",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
