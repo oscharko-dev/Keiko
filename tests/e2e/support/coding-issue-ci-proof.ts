@@ -19,8 +19,7 @@ export interface CiReadinessProof {
   readonly displayed: number;
 }
 
-/** Parses every record strictly: a final read accepts no partial or malformed line. */
-export function parseActivityLogRecords(text: string): readonly ActivityLogLine[] {
+function parseActivityLogRecords(text: string): readonly ActivityLogLine[] {
   return text
     .split("\n")
     .filter((row) => row.trim() !== "")
@@ -35,6 +34,16 @@ export function completeSegmentRecords(segments: readonly string[]): readonly Ac
   return segments.flatMap((segment) =>
     parseActivityLogRecords(segment.slice(0, segment.lastIndexOf("\n") + 1)),
   );
+}
+/**
+ * Parses a final evidence window strictly: every record must be complete and newline-terminated,
+ * because the writer can leave valid JSON bytes whose terminator a short write has not yet added.
+ */
+export function terminatedSegmentRecords(segments: readonly string[]): readonly ActivityLogLine[] {
+  for (const segment of segments)
+    if (segment !== "" && !segment.endsWith("\n"))
+      throw new Error("Activity Log evidence window ends in an unterminated record");
+  return segments.flatMap(parseActivityLogRecords);
 }
 
 function isSubjectObservation(line: ActivityLogLine, display: CiReadinessDisplay): boolean {
@@ -58,15 +67,27 @@ function isSubjectDisplay(line: ActivityLogLine, display: CiReadinessDisplay): b
     line.correlationId === display.runId
   );
 }
+function isRunObservation(line: ActivityLogLine, display: CiReadinessDisplay): boolean {
+  return (
+    line.op === "git.ci-observation" && line.runId === display.runId && line.phase === "observed"
+  );
+}
+/**
+ * A report counts only while the run's latest completed observation is the subject's head and
+ * state: a later observation of another head or state ends that eligibility.
+ */
 export function ciReadinessProof(
   lines: readonly ActivityLogLine[],
   display: CiReadinessDisplay,
 ): CiReadinessProof {
-  const first = lines.findIndex((line) => isSubjectObservation(line, display));
-  if (first < 0) return { observations: 0, displayed: 0 };
-  const after = lines.slice(first);
-  return {
-    observations: after.filter((line) => isSubjectObservation(line, display)).length,
-    displayed: after.filter((line) => isSubjectDisplay(line, display)).length,
-  };
+  let eligible = false;
+  let observations = 0;
+  let displayed = 0;
+  for (const line of lines) {
+    if (isRunObservation(line, display)) {
+      eligible = isSubjectObservation(line, display);
+      if (eligible) observations += 1;
+    } else if (eligible && isSubjectDisplay(line, display)) displayed += 1;
+  }
+  return { observations, displayed };
 }

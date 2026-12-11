@@ -23,6 +23,20 @@ export function readActivityLogSince(
   snapshot: ReadonlyMap<string, number>,
 ): string;
 
+export interface ActivityLogSegmentBytes {
+  readonly key: string;
+  readonly bytes: Uint8Array;
+}
+
+export function readActivityLogSegments(logsDir: string): readonly ActivityLogSegmentBytes[];
+
+export function activityLogSegmentTextsSince(
+  segments: readonly ActivityLogSegmentBytes[],
+  snapshot: ReadonlyMap<string, number>,
+): readonly string[];
+
+export function activityLogRecordSnapshot(logsDir: string): ReadonlyMap<string, number>;
+
 export function readActivityLogSegmentsSince(
   logsDir: string,
   snapshot: ReadonlyMap<string, number>,

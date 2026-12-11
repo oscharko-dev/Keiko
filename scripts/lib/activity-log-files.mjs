@@ -99,13 +99,34 @@ export function readActivityLogSince(logsDir, snapshot) {
  * in progress) from a complete record.
  */
 export function readActivityLogSegmentsSince(logsDir, snapshot) {
+  return activityLogSegmentTextsSince(readActivityLogSegments(logsDir), snapshot);
+}
+
+/** One read of every file's bytes with its stable key, oldest first. */
+export function readActivityLogSegments(logsDir) {
   const segments = [];
   for (const file of activityLogFiles(logsDir)) {
     const bytes = readBytesOrUndefined(file.path);
-    if (bytes === undefined) continue;
-    const seen = snapshot.get(file.key) ?? 0;
-    const offset = seen <= bytes.length ? seen : 0;
-    segments.push(bytes.subarray(offset).toString("utf8"));
+    if (bytes !== undefined) segments.push({ key: file.key, bytes });
   }
   return segments;
+}
+
+/** The texts of `segments` after `snapshot`, from bytes already read, one per file. */
+export function activityLogSegmentTextsSince(segments, snapshot) {
+  return segments.map(({ key, bytes }) => {
+    const seen = snapshot.get(key) ?? 0;
+    const offset = seen <= bytes.length ? seen : 0;
+    return bytes.subarray(offset).toString("utf8");
+  });
+}
+
+/**
+ * A snapshot at each file's last record boundary: a record still being written when it is taken
+ * lies wholly after it, so a later read never starts in the middle of a record.
+ */
+export function activityLogRecordSnapshot(logsDir) {
+  return new Map(
+    readActivityLogSegments(logsDir).map(({ key, bytes }) => [key, bytes.lastIndexOf(0x0a) + 1]),
+  );
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ciReadinessProof,
   completeSegmentRecords,
-  parseActivityLogRecords,
+  terminatedSegmentRecords,
   type ActivityLogLine,
   type CiReadinessDisplay,
 } from "./coding-issue-ci-proof.js";
@@ -68,6 +68,16 @@ describe("ciReadinessProof", () => {
     expect(ciReadinessProof(lines, SUBJECT)).toEqual({ observations: 1, displayed: 0 });
   });
 
+  it("ends eligibility when the run later observes another head", () => {
+    const lines = [observation(), observation({ headSha: "b".repeat(40) }), display()];
+    expect(ciReadinessProof(lines, SUBJECT)).toEqual({ observations: 1, displayed: 0 });
+  });
+
+  it("ends eligibility when the run later observes another state", () => {
+    const lines = [observation(), observation({ state: "pending" }), display()];
+    expect(ciReadinessProof(lines, SUBJECT).displayed).toBe(0);
+  });
+
   it("does not count another readiness state as the technical-ready display", () => {
     expect(ciReadinessProof([display({ deliveryState: "stale" })], SUBJECT).displayed).toBe(0);
   });
@@ -92,10 +102,20 @@ describe("completeSegmentRecords", () => {
   });
 });
 
-describe("parseActivityLogRecords", () => {
-  it("rejects an unfinished record when the log is read as final", () => {
-    expect(() =>
-      parseActivityLogRecords(`${JSON.stringify(display())}\n{"op":"client.co\n`),
-    ).toThrow(SyntaxError);
+describe("terminatedSegmentRecords", () => {
+  const complete = `${JSON.stringify(observation())}\n`;
+
+  it("parses a final window of terminated records", () => {
+    expect(terminatedSegmentRecords([complete, ""])).toEqual([observation()]);
+  });
+
+  it("rejects valid JSON whose terminator a short write has not added yet", () => {
+    expect(() => terminatedSegmentRecords([`${complete}${JSON.stringify(display())}`])).toThrow(
+      "unterminated record",
+    );
+  });
+
+  it("rejects a terminated malformed record", () => {
+    expect(() => terminatedSegmentRecords([`{"op":\n`])).toThrow(SyntaxError);
   });
 });

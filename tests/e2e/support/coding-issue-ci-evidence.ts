@@ -12,14 +12,14 @@ import { CI_WINDOW_ID, ciControl, ciSnapshot } from "./coding-issue-ci-journey.j
 import {
   ciReadinessProof,
   completeSegmentRecords,
-  parseActivityLogRecords,
+  terminatedSegmentRecords,
   type CiReadinessDisplay,
 } from "./coding-issue-ci-proof.js";
 import {
-  activityLogSnapshot,
+  activityLogRecordSnapshot,
+  activityLogSegmentTextsSince,
+  readActivityLogSegments,
   readActivityLogSegmentsSince,
-  readActivityLogSince,
-  readActivityLogText,
 } from "../../../scripts/lib/activity-log-files.mjs";
 
 function sourceHashes(): Readonly<Record<string, string>> {
@@ -95,7 +95,7 @@ function logsDir(stateDir: string): string {
 }
 /** Taken before the journey observes the head it will prove, so older renders never count. */
 export function ciActivityLogCursor(stateDir: string): ReadonlyMap<string, number> {
-  return activityLogSnapshot(logsDir(stateDir));
+  return activityLogRecordSnapshot(logsDir(stateDir));
 }
 // Long enough for a just-rendered report to reach the log, short enough that several fresh
 // renders fit inside one 60-second diagnostic window.
@@ -105,6 +105,12 @@ const RENDER_AGAIN_AFTER_MS = 15_000;
  * 60-second expiry) and a reload (so the component reports again and the page's own diagnostic
  * limiter starts over).
  */
+/** The CI card itself shows the subject's readiness and the exact revision it observed. */
+export async function expectCiCardShows(page: Page, display: CiReadinessDisplay): Promise<void> {
+  const card = page.getByRole("region", { name: "CI readiness", exact: true });
+  await expect(card.getByText("Technical checks ready", { exact: true })).toBeVisible();
+  await expect(card.getByText(display.headSha, { exact: true })).toBeVisible();
+}
 async function renderFreshReadiness(page: Page, display: CiReadinessDisplay): Promise<void> {
   expect((await ciSnapshot(page)).runId).toBe(display.runId);
   const forced = await ciControl("ci-force-fresh");
@@ -112,11 +118,7 @@ async function renderFreshReadiness(page: Page, display: CiReadinessDisplay): Pr
   expect(forced).toHaveProperty("ci.snapshot.state", display.state);
   expect(forced).toHaveProperty("ci.snapshot.headSha", display.headSha);
   await page.reload();
-  await expect(
-    page
-      .getByRole("region", { name: "CI readiness", exact: true })
-      .getByText("Technical checks ready", { exact: true }),
-  ).toBeVisible();
+  await expectCiCardShows(page, display);
 }
 /**
  * Waits until the browser's `delivery-step-shown` report for the subject run is persisted, not
@@ -154,10 +156,12 @@ export function writeCiJourneyReceipt(
   cases: readonly string[],
   display: CiReadinessDisplay,
 ): void {
-  const log = readActivityLogText(logsDir(stateDir));
+  // One read: the content check and the counted window come from the same bytes.
+  const segments = readActivityLogSegments(logsDir(stateDir));
+  const log = activityLogSegmentTextsSince(segments, new Map()).join("");
   expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
   const { observations, displayed } = ciReadinessProof(
-    parseActivityLogRecords(readActivityLogSince(logsDir(stateDir), display.logCursor)),
+    terminatedSegmentRecords(activityLogSegmentTextsSince(segments, display.logCursor)),
     display,
   );
   expect(observations).toBeGreaterThan(0);

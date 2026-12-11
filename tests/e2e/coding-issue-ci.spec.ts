@@ -2,6 +2,7 @@ import {
   awaitPersistedCiReadinessShown,
   captureCiModes,
   ciActivityLogCursor,
+  expectCiCardShows,
   writeCiJourneyReceipt,
   type CiReadinessDisplay,
 } from "./support/coding-issue-ci-evidence.js";
@@ -122,10 +123,11 @@ test("#3388 @coding-issue-ci pending failure approved repair new head and techni
     headSha: ready.headSha,
     logCursor,
   };
+  await expectCiCardShows(page, display);
   await awaitPersistedCiReadinessShown(page, stateDir, display);
   // A reload can also bring back the journey outcome card, which names the same state.
+  await expectCiCardShows(page, display);
   const ci = page.getByRole("region", { name: "CI readiness", exact: true });
-  await expect(ci.getByText("Technical checks ready", { exact: true })).toBeVisible();
   technicalReadyDisplay = display;
   await expect(ci).toContainText("Draft pull request");
   await expect(ci.getByRole("button")).toHaveCount(0);

@@ -20,6 +20,7 @@ import {
   activityLogDirectory,
   activityLogFiles,
   activityLogSnapshot,
+  activityLogRecordSnapshot,
   readActivityLogSegmentsSince,
   readActivityLogSince,
   readActivityLogText,
@@ -121,6 +122,17 @@ describe("activity-log-files (repository tooling reader)", () => {
     expect(readActivityLogSegmentsSince(dir, new Map())).toEqual([
       `${line("first")}{"op":"unfinished`,
       line("second"),
+    ]);
+  });
+
+  it("takes a record snapshot before a record still being written", () => {
+    const active = join(dir, segment({}, "active"));
+    writeFileSync(active, `${line("prior")}{"op":"unfin`);
+    const snapshot = activityLogRecordSnapshot(dir);
+    appendFileSync(active, `ished"}\n${line("next")}`);
+
+    expect(readActivityLogSegmentsSince(dir, snapshot)).toEqual([
+      `{"op":"unfinished"}\n${line("next")}`,
     ]);
   });
 
