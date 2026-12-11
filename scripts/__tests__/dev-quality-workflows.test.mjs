@@ -1014,6 +1014,14 @@ describe("dev quality workflows", () => {
           "# mirrors once pointed at https://packages.microsoft.com\ndeb http://archive.ubuntu.com/ubuntu resolute main\n",
         "comment-only.list":
           "# deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "folded.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n http://archive.ubuntu.com/ubuntu/\nSuites: resolute\n",
+        "lowercase-field.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n\nTypes: deb\nUris: http://archive.ubuntu.com/ubuntu/\n",
+        "file-mirror.list":
+          "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\ndeb file:/srv/mirror resolute main\n",
+        "uppercase-scheme.list":
+          "deb HTTPS://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
       };
       for (const [name, body] of Object.entries(files)) writeFileSync(join(sources, name), body);
       const script = removal.run
@@ -1028,6 +1036,10 @@ describe("dev quality workflows", () => {
         "mixed.sources",
         "commented.list",
         "comment-only.list",
+        "folded.sources",
+        "lowercase-field.sources",
+        "file-mirror.list",
+        "uppercase-scheme.list",
       ]);
     } finally {
       rmSync(sources, { recursive: true, force: true });
