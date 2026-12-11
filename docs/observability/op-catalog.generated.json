@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "8001039f958a12814d43dc13ce515d7e694cb9b63619a34000f998e7bd739a61",
+    "catalogDigest": "f4c2b29a62c1fc22ddfc71b3ad02a225940904329540cbab8aad8f7d497c66dd",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12333,7 +12333,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:86",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:617"
+          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:621"
         ]
       },
       {
@@ -12386,7 +12386,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:133",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:636"
+          "packages/keiko-server/src/coding-runtime/productionOpenCodeActivation.ts:640"
         ]
       },
       {

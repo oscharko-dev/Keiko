@@ -294,15 +294,16 @@ export interface ProductionOpenCodeLoopbackEndpoints {
 /**
  * Derives both sidecar endpoints from the runtime loopback origin, which serves the runtime routes
  * only, and keeps the BFF's own origin apart for the Editor client. Both ports are required. In the
- * dev lane `KEIKO_UI_PORT` names the runner's public proxy, so the BFF's own listener
- * (`KEIKO_DEV_BFF_PORT`) wins when it is set: internal dispatch never crosses the proxy.
+ * dev runner's lane `KEIKO_UI_PORT` names the public proxy, so where the runner names the BFF's own
+ * listener (`KEIKO_DEV_BFF_PORT`) only that port is used, and an invalid one names no origin: the
+ * internal dispatch never falls back to the proxy. Outside the dev lane a leftover dev variable is
+ * ignored and the BFF's own `KEIKO_UI_PORT` is used.
  */
 export function productionOpenCodeLoopbackEndpoints(
   env: NodeJS.ProcessEnv,
 ): ProductionOpenCodeLoopbackEndpoints | undefined {
   const runtime = loopbackBaseUrl(env, KEIKO_RUNTIME_PORT_ENV);
-  const bffOrigin =
-    loopbackBaseUrl(env, "KEIKO_DEV_BFF_PORT") ?? loopbackBaseUrl(env, "KEIKO_UI_PORT");
+  const bffOrigin = loopbackBaseUrl(env, bffListenerPortVariable(env));
   return runtime === undefined || bffOrigin === undefined
     ? undefined
     : {
@@ -730,6 +731,13 @@ function humanLoopbackPorts(env: NodeJS.ProcessEnv): readonly number[] {
 
 function isLoopbackPort(port: number): boolean {
   return Number.isSafeInteger(port) && port > 0 && port <= 65_535;
+}
+
+// Only the dev runner names KEIKO_DEV_BFF_PORT, and only in the dev lane does it mean anything.
+function bffListenerPortVariable(env: NodeJS.ProcessEnv): "KEIKO_UI_PORT" | "KEIKO_DEV_BFF_PORT" {
+  return env.KEIKO_CODING_RUNTIME_DEV_LANE === "1" && env.KEIKO_DEV_BFF_PORT !== undefined
+    ? "KEIKO_DEV_BFF_PORT"
+    : "KEIKO_UI_PORT";
 }
 
 function loopbackBaseUrl(
