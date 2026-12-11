@@ -282,6 +282,23 @@ function requestedManagedRoot(deps: UiHandlerDeps, rootInput: string | null): st
 }
 
 /**
+ * Managed-root read authority for one request: a live launcher-paired browser session, or a
+ * server-built delegation context that names the one managed root its caller already admitted.
+ * The delegated root must then match the canonical root exactly ({@link delegationAdmitsRoot}).
+ */
+export function hasManagedRootReadAuthority(deps: UiHandlerDeps, ctx: RouteContext): boolean {
+  return (
+    ctx.delegatedManagedRoot !== undefined ||
+    resolveAppSessionReadAuthority(deps, ctx.req) !== undefined
+  );
+}
+
+/** True unless a delegation context names a different managed root than `canonicalRoot`. */
+export function delegationAdmitsRoot(ctx: RouteContext, canonicalRoot: string): boolean {
+  return ctx.delegatedManagedRoot === undefined || ctx.delegatedManagedRoot === canonicalRoot;
+}
+
+/**
  * Resolves a request-bound workspace root. Ordinary roots retain the Files surface's established
  * project/arbitrary-folder rules. A path inside Keiko's private managed-task-workspace root is
  * admitted only when a live launcher-paired app session is present and the persisted workspace
@@ -298,7 +315,7 @@ export async function resolveRequestRoot(
   if (managedRootInput === undefined || deferManagedAuthority) {
     return resolveRoot(deps.store, rootInput, deps.redactor, ctx.correlationId);
   }
-  if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) {
+  if (!hasManagedRootReadAuthority(deps, ctx)) {
     recordManagedRootRequestDenial("managed-root-session-authority-missing", {
       correlationId: ctx.correlationId,
     });
@@ -309,7 +326,7 @@ export async function resolveRequestRoot(
   const access = resolveManagedWorkspaceRootAccess(deps, managedRootInput, {
     correlationId: ctx.correlationId,
   });
-  if (access === undefined) {
+  if (access === undefined || !delegationAdmitsRoot(ctx, access.canonicalRoot)) {
     throw new FilesError(403, "DENIED", DENIED_MESSAGE);
   }
   assertMetadataSafe(managedRootInput, deps.redactor);
@@ -331,7 +348,8 @@ export function requestRootAccessResolver(
     try {
       if (
         expected.access.kind === "managed-task" &&
-        resolveAppSessionReadAuthority(deps, ctx.req) === undefined
+        (!hasManagedRootReadAuthority(deps, ctx) ||
+          !delegationAdmitsRoot(ctx, expected.access.canonicalRoot))
       ) {
         return undefined;
       }

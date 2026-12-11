@@ -486,6 +486,13 @@ export interface RouteContext {
   // request says so explicitly); what no longer compiles is a construction that never considered
   // it. That turns an open-ended class of defect into a closed one (AGENTS.md §7, §8 Rule 1).
   readonly correlationId: string | undefined;
+  /**
+   * The canonical managed task-worktree root an in-process delegation already admitted for this one
+   * operation (the Editor action reading its own worktree through Git or search, #4673). Only a
+   * server-built context sets it, never a request; it stands in for the paired browser session for
+   * exactly that root, and the managed-root identity, containment and presence checks still run.
+   */
+  readonly delegatedManagedRoot?: string | undefined;
 }
 
 export type RouteHandler = (

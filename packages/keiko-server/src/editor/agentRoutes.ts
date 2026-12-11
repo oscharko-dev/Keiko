@@ -1626,7 +1626,25 @@ function serverResolvedPathIssues(
 // an editor-agent action's server-resolved step in-process, and the action is the operation an
 // operator reconstructs. `executeServerResolvedAction` already keys its diagnostics on the same
 // value, so a delegated route's activity-log lines now join to the identical id (AGENTS.md §8).
-function serverActionContext(body: unknown, path: string, actionId: string): RouteContext {
+/**
+ * The managed task worktree the Editor action's own admission resolved for `root`, or `undefined`
+ * for an ordinary root. Delegated Git, search and language reads carry it so the managed-root gates
+ * admit exactly this root for this one operation; their identity checks still run (#4673).
+ */
+function editorDelegatedManagedRoot(
+  root: string,
+  deps: EditorAgentActionRouteDeps,
+): string | undefined {
+  const access = workspaceRootAccessOrUndefined(deps.workspaceRootAccessResolver?.(root));
+  return access?.kind === "managed-task" && access.canonicalRoot === root ? root : undefined;
+}
+
+function serverActionContext(
+  body: unknown,
+  path: string,
+  actionId: string,
+  delegatedManagedRoot?: string,
+): RouteContext {
   const req = Readable.from([
     Buffer.from(JSON.stringify(body), "utf8"),
   ]) as unknown as IncomingMessage;
@@ -1643,6 +1661,7 @@ function serverActionContext(body: unknown, path: string, actionId: string): Rou
     params: {},
     url: new URL(`http://127.0.0.1${path}`),
     correlationId: actionId,
+    delegatedManagedRoot,
   };
 }
 
@@ -2809,6 +2828,7 @@ async function runNavigateSymbolAction(
       },
       "/api/editor/language",
       action.actionId,
+      editorDelegatedManagedRoot(snapshot.workspaceRoot, deps),
     ),
     deps,
     deps.editorLanguageRouteOptions,
@@ -2820,6 +2840,7 @@ function symbolSearchContext(
   root: string,
   request: NonNullable<EditorAgentAction["searchWorkspace"]>,
   actionId: string,
+  deps: EditorAgentActionRouteDeps,
 ): RouteContext {
   return serverActionContext(
     {
@@ -2830,6 +2851,7 @@ function symbolSearchContext(
     },
     "/api/editor/workspace-symbols",
     actionId,
+    editorDelegatedManagedRoot(root, deps),
   );
 }
 
@@ -2839,6 +2861,7 @@ function textSearchContext(
   root: string,
   request: NonNullable<EditorAgentAction["searchWorkspace"]>,
   actionId: string,
+  deps: EditorAgentActionRouteDeps,
 ): RouteContext {
   return serverActionContext(
     {
@@ -2854,6 +2877,7 @@ function textSearchContext(
     },
     "/api/editor/workspace-search",
     actionId,
+    editorDelegatedManagedRoot(root, deps),
   );
 }
 
@@ -2866,12 +2890,12 @@ async function runSearchWorkspaceAction(
   if (request === undefined) throw new Error("searchWorkspace payload is missing");
   if (request.mode === "symbol") {
     return handleEditorWorkspaceSymbols(
-      symbolSearchContext(snapshot.workspaceRoot, request, action.actionId),
+      symbolSearchContext(snapshot.workspaceRoot, request, action.actionId, deps),
       deps,
     );
   }
   return handleEditorWorkspaceSearch(
-    textSearchContext(snapshot.workspaceRoot, request, action.actionId),
+    textSearchContext(snapshot.workspaceRoot, request, action.actionId, deps),
     deps,
   );
 }
@@ -2883,6 +2907,7 @@ function gitReadContext(
   path: string,
   entries: readonly (readonly [string, string])[],
   actionId: string,
+  delegatedManagedRoot: string | undefined,
 ): RouteContext {
   const url = new URL(`http://127.0.0.1${path}`);
   for (const [key, value] of entries) url.searchParams.set(key, value);
@@ -2896,7 +2921,7 @@ function gitReadContext(
     writableEnded: false,
     on: (): typeof res => res,
   } as unknown as ServerResponse;
-  return { req, res, params: {}, url, correlationId: actionId };
+  return { req, res, params: {}, url, correlationId: actionId, delegatedManagedRoot };
 }
 
 function runGitStatusResult(
@@ -2913,6 +2938,7 @@ function runGitStatusResult(
         ["path", path],
       ],
       actionId,
+      editorDelegatedManagedRoot(root, deps),
     ),
     deps,
   );
@@ -2934,6 +2960,7 @@ function runGitDiffResult(
         ["scope", scope],
       ],
       actionId,
+      editorDelegatedManagedRoot(root, deps),
     ),
     deps,
   );
@@ -2955,6 +2982,7 @@ function runGitBlameResult(
         ["maxLines", String(GIT_AGENT_CONTEXT_MAX_BLAME_LINES + 1)],
       ],
       actionId,
+      editorDelegatedManagedRoot(root, deps),
     ),
     deps,
   );
