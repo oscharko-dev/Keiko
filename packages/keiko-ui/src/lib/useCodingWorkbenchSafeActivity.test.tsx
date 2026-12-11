@@ -659,6 +659,43 @@ describe("useCodingWorkbenchSafeActivity", () => {
     expect(view.result.current.errorCode).toBe("BROWSER_SESSION_REQUIRED");
   });
 
+  it("drops the held feed when the live stream itself is refused by the ingress 401", async () => {
+    const { streamCodingAppSessionChannelSnapshots: realStream } = await vi.importActual<
+      typeof import("./coding-app-session-channel-api")
+    >("./coding-app-session-channel-api");
+    const view = renderHook(() =>
+      useCodingWorkbenchSafeActivity({
+        runId: "run-1",
+        runState: "running",
+        runtimeEventSignal: 0,
+      }),
+    );
+    await waitFor(() => expect(view.result.current.status).toBe("live"));
+    expect(view.result.current.feed).not.toBeNull();
+
+    // The production stream reads the BFF's real refusal; only its transport is substituted.
+    streamSnapshotsMock.mockImplementation(
+      (input: Parameters<typeof realStream>[0]): Promise<void> =>
+        realStream({
+          ...input,
+          fetchImpl: () =>
+            Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  error: { code: "BROWSER_SESSION_REQUIRED", message: "Pair this browser." },
+                }),
+                { status: 401, headers: { "Content-Type": "application/json" } },
+              ),
+            ),
+        }),
+    );
+    act(() => view.result.current.retry());
+
+    await waitFor(() => expect(view.result.current.status).toBe("unavailable"));
+    expect(view.result.current.feed).toBeNull();
+    expect(view.result.current.errorCode).toBe("BROWSER_SESSION_REQUIRED");
+  });
+
   it("does not relabel a held feed as live while its reconnect is still reading", async () => {
     const view = renderHook(
       ({ runState }: { readonly runState: "running" | "paused" }) =>

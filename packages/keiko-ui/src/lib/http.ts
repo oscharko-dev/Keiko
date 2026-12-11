@@ -155,7 +155,7 @@ interface BffErrorBody {
 // the body is not one. A body that is JSON but not the envelope (an empty object, a bare string) is
 // a parse failure too: it must never be read as one, or the read itself throws a TypeError that
 // replaces the classified error the caller is about to render. The body itself never leaves here.
-async function parseBffErrorBody<T>(
+export async function parseBffErrorBody<T>(
   res: Response,
   opts: BffFetchOptions<T> | undefined,
 ): Promise<BffErrorBody> {
