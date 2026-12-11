@@ -2683,14 +2683,14 @@ async function waitForHealth(
   lastError = "health endpoint did not respond",
 ) {
   if (Date.now() >= deadline) {
-    fail(
+    throw smokeGateFailure(
       `keiko ui did not become healthy within ${String(UI_HEALTH_TIMEOUT_MS)}ms: ${lastError}\n` +
         `stdout:\n${stdoutChunks.join("")}\n` +
         `stderr:\n${stderrChunks.join("")}`,
     );
   }
   if (child.exitCode !== null) {
-    fail(
+    throw smokeGateFailure(
       `keiko ui exited ${String(child.exitCode)} before /api/health was reachable.\n` +
         `stdout:\n${stdoutChunks.join("")}\n` +
         `stderr:\n${stderrChunks.join("")}`,
@@ -2737,11 +2737,13 @@ async function assertQiRouteReachable(baseUrl, uiFetch) {
   // null / malformed `runs` shape, so the empty and the malformed cases both surface clearly.
   const res = await uiFetch(`${baseUrl}/api/quality-intelligence/runs`);
   if (!res.ok) {
-    fail(`keiko ui GET /api/quality-intelligence/runs exited with HTTP ${String(res.status)}`);
+    throw smokeGateFailure(
+      `keiko ui GET /api/quality-intelligence/runs exited with HTTP ${String(res.status)}`,
+    );
   }
   const payload = await res.json();
   if (!Array.isArray(payload.runs)) {
-    fail(
+    throw smokeGateFailure(
       `keiko ui QI runs response did not contain runs[]: ${JSON.stringify(payload).slice(0, 200)}`,
     );
   }
@@ -2801,7 +2803,7 @@ async function assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFet
     `${baseUrl}/api/files/search?root=${encodeURIComponent(tmp)}&query=range&limit=10`,
   );
   if (!res.ok) {
-    fail(
+    throw smokeGateFailure(
       `keiko ui GET /api/files/search for repository picker exited with HTTP ${String(res.status)}`,
     );
   }
@@ -2810,7 +2812,9 @@ async function assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFet
   assertNestedRepositoryFirstSearchResult(first, expectedRepoRoot);
   assertGeneratedRepositorySearchFixture(payload);
   if (payload.results?.some((entry) => entry.path === "Keiko/packages/keiko-editor/src/range.ts")) {
-    fail("repository picker search leaked the parent-folder label into a result path");
+    throw smokeGateFailure(
+      "repository picker search leaked the parent-folder label into a result path",
+    );
   }
 }
 
@@ -2856,26 +2860,30 @@ async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
   const expectedProjectPath = realpathSync(tmp);
   const projectsRes = await uiFetch(`${baseUrl}/api/projects`);
   if (!projectsRes.ok) {
-    fail(`keiko ui GET /api/projects exited with HTTP ${String(projectsRes.status)}`);
+    throw smokeGateFailure(
+      `keiko ui GET /api/projects exited with HTTP ${String(projectsRes.status)}`,
+    );
   }
   const projectsPayload = await projectsRes.json();
   const launchProject = projectsPayload.projects?.[0];
   if (!samePath(launchProject?.path, expectedProjectPath)) {
-    fail(`keiko ui did not select launch cwd; first project was ${String(launchProject?.path)}`);
+    throw smokeGateFailure(
+      `keiko ui did not select launch cwd; first project was ${String(launchProject?.path)}`,
+    );
   }
   if (launchProject.available !== true) {
-    fail("keiko ui launch cwd project is not available");
+    throw smokeGateFailure("keiko ui launch cwd project is not available");
   }
 }
 
 /** Proves the product API refuses an unpaired request, then pairs like the launcher. */
 async function pairedSmokeFetch(baseUrl, pairingSecret) {
   const unpaired = await unpairedRefusalProblem(baseUrl, "/api/projects");
-  if (unpaired !== undefined) fail(`keiko ui ${unpaired}`);
+  if (unpaired !== undefined) throw smokeGateFailure(`keiko ui ${unpaired}`);
   try {
     return await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot);
   } catch (error) {
-    return fail(error instanceof Error ? error.message : String(error));
+    throw smokeGateFailure(error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -2884,13 +2892,13 @@ export async function assertPackagedUi(tmp) {
   const staticRoot = join(packageRoot, "dist", "ui", "static");
   const hashesFile = join(packageRoot, "dist", "ui", "csp-hashes.json");
   if (!existsSync(staticRoot)) {
-    fail(`installed tarball missing packaged UI static root at ${staticRoot}`);
+    throw smokeGateFailure(`installed tarball missing packaged UI static root at ${staticRoot}`);
   }
   if (readdirSync(staticRoot).length === 0) {
-    fail(`installed packaged UI static root is empty: ${staticRoot}`);
+    throw smokeGateFailure(`installed packaged UI static root is empty: ${staticRoot}`);
   }
   if (!existsSync(hashesFile)) {
-    fail(`installed tarball missing packaged UI CSP hashes at ${hashesFile}`);
+    throw smokeGateFailure(`installed tarball missing packaged UI CSP hashes at ${hashesFile}`);
   }
   const bin = join(packageRoot, "dist", "cli", "index.js");
   const port = await reserveUiPort();
@@ -2920,11 +2928,11 @@ export async function assertPackagedUi(tmp) {
     await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
     const home = await globalThis.fetch(`${baseUrl}/`);
     if (!home.ok) {
-      fail(`keiko ui GET / exited with HTTP ${String(home.status)}`);
+      throw smokeGateFailure(`keiko ui GET / exited with HTTP ${String(home.status)}`);
     }
     const html = await home.text();
     if (!html.includes("Keiko")) {
-      fail("keiko ui home page did not contain the Keiko shell marker");
+      throw smokeGateFailure("keiko ui home page did not contain the Keiko shell marker");
     }
   } finally {
     await stopChild(child);
@@ -3223,5 +3231,12 @@ async function main() {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main();
+  try {
+    await main();
+  } catch (error) {
+    // A gate failure raised inside the installed UI or artifact scope is reported only after that
+    // scope has stopped the UI and removed its directories.
+    if (!isSmokeGateFailure(error)) throw error;
+    fail(error.message);
+  }
 }
