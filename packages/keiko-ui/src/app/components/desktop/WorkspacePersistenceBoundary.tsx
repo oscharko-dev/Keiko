@@ -1,12 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { I18nProvider, useTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
-import { LOCAL_SESSION_TIMEOUT_MS } from "@/lib/coding-app-session-client";
+import {
+  LOCAL_SESSION_TIMEOUT_MS,
+  useCodingAppSessionRedemptions,
+} from "@/lib/coding-app-session-client";
 import {
   WORKSPACE_STORAGE_CHANGED_EVENT,
   WorkspaceStorageScopeContext,
@@ -192,7 +195,21 @@ function useWorkspaceRestoration(boot: BrowserBoot | undefined): {
     setAttempt((current) => current + 1);
   }, []);
   useWorkspaceStorageChange(state, retry);
+  useRetryWhenPaired(state, retry);
   return { state, retry };
+}
+
+// An unpaired page re-reads its workspace once a pairing lands without a page load, for example a
+// launcher fragment opened in this tab by same-document navigation.
+function useRetryWhenPaired(state: RestoreState, retry: () => void): void {
+  const redemptions = useCodingAppSessionRedemptions();
+  const seen = useRef(redemptions);
+  const unpaired = state.kind === "unpaired";
+  useEffect(() => {
+    if (seen.current === redemptions) return;
+    seen.current = redemptions;
+    if (unpaired) retry();
+  }, [redemptions, unpaired, retry]);
 }
 
 // A ready workspace whose server now serves another data store re-reads the ownership: the restart

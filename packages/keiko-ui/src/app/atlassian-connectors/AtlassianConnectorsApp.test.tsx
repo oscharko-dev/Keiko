@@ -3,7 +3,8 @@
 // default-client path the injected-client component tests do not exercise.
 
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AtlassianConnectorsApp from "./AtlassianConnectorsApp";
 import AtlassianConnectorsPage from "./page";
@@ -11,6 +12,11 @@ import AtlassianConnectorsPage from "./page";
 // The connection flow itself is covered by its own tests; here only its presence matters.
 vi.mock("@/app/components/desktop/browser/BrowserApprovalNotice", () => ({
   BrowserApprovalNotice: (): ReactNode => <button type="button">Connect browser</button>,
+}));
+
+// The page's pairing boot strips a redeemed fragment through the router.
+vi.mock("next/navigation", () => ({
+  useRouter: (): { replace: () => void } => ({ replace: vi.fn() }),
 }));
 
 function stubEmptyFetch(): void {
@@ -57,6 +63,25 @@ describe("AtlassianConnectorsApp route", () => {
     const urls = fetchMock.mock.calls.map((call: unknown[]) => String(call[0]));
     expect(urls).toContain("/api/workspace/state");
     expect(urls.filter((url) => url.includes("atlassian"))).toEqual([]);
+  });
+
+  // #4673: once the browser pairs without a page load (a launcher fragment opened in this tab),
+  // the same visit re-reads its workspace and mounts the panel instead of staying on the notice.
+  it("mounts the panel once the browser pairs during a direct visit", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response("{}", { status: 401 }))),
+    );
+    render(<AtlassianConnectorsApp />);
+    expect(await screen.findByRole("button", { name: "Connect browser" })).toBeInTheDocument();
+
+    stubEmptyFetch();
+    act(() => {
+      notifyCodingAppSessionChanged();
+    });
+
+    expect(await screen.findByTestId("acx-panel")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect browser" })).not.toBeInTheDocument();
   });
 
   it("renders through the route page entry", async () => {

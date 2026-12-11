@@ -6,7 +6,7 @@
 
 import type { ReactNode } from "react";
 
-import { WorkspacePersistenceBoundary } from "@/app/components/desktop/WorkspacePersistenceBoundary";
+import { PairedBrowserBoundary } from "@/app/components/desktop/PairedBrowserBoundary";
 import { CapsuleDetailPageBody } from "./capsule-detail-page-body";
 
 export const metadata = {
@@ -15,8 +15,8 @@ export const metadata = {
 
 export default function CapsuleDetailPage(): ReactNode {
   return (
-    <WorkspacePersistenceBoundary>
+    <PairedBrowserBoundary>
       <CapsuleDetailPageBody />
-    </WorkspacePersistenceBoundary>
+    </PairedBrowserBoundary>
   );
 }

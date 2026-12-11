@@ -8,6 +8,11 @@ vi.mock("@/app/components/desktop/browser/BrowserApprovalNotice", () => ({
   BrowserApprovalNotice: (): ReactNode => <button type="button">Connect browser</button>,
 }));
 
+// The page's pairing boot strips a redeemed fragment through the router.
+vi.mock("next/navigation", () => ({
+  useRouter: (): { replace: () => void } => ({ replace: vi.fn() }),
+}));
+
 vi.mock("../[capsuleId]/capsule-detail", () => ({
   CapsuleDetail: (): ReactNode => <section aria-label="Knowledge Pod detail client" />,
 }));

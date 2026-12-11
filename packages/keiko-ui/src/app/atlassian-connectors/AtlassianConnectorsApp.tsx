@@ -11,16 +11,16 @@
 import type { ReactNode } from "react";
 import { I18nProvider } from "@/lib/i18n";
 import { AtlassianConnectorsPanel } from "@/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel";
-import { WorkspacePersistenceBoundary } from "@/app/components/desktop/WorkspacePersistenceBoundary";
+import { PairedBrowserBoundary } from "@/app/components/desktop/PairedBrowserBoundary";
 
 export default function AtlassianConnectorsApp(): ReactNode {
   return (
-    <WorkspacePersistenceBoundary>
+    <PairedBrowserBoundary>
       <I18nProvider>
         <main style={{ height: "100vh" }}>
           <AtlassianConnectorsPanel />
         </main>
       </I18nProvider>
-    </WorkspacePersistenceBoundary>
+    </PairedBrowserBoundary>
   );
 }
