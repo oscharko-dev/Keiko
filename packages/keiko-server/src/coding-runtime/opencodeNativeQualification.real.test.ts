@@ -2,11 +2,13 @@ import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from "node:c
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   cpSync,
   existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -2394,6 +2396,84 @@ describe("pinned native OpenCode plan tool (T19)", () => {
       } finally {
         if (keikoStandIn.pid !== undefined) killProcess(keikoStandIn.pid);
       }
+    },
+    240_000,
+  );
+
+  // A run has no pseudo-terminal of its own. Another terminal session of the person is a
+  // `/dev/ttysN` device the run must neither read (typed input) nor write (injected output). The
+  // stand-in session is a pseudo-terminal this test opens outside the sandbox; the test process
+  // opening the same device read-write is the positive control.
+  it.skipIf(skip)(
+    "refuses another terminal session's device to a run's shell, in every mode",
+    async () => {
+      const holder = spawn(
+        "/usr/bin/python3",
+        [
+          "-c",
+          "import os,pty,time; m,s=pty.openpty(); print(os.ttyname(s), flush=True); time.sleep(240)",
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      try {
+        const device = await new Promise<string>((resolve, reject) => {
+          holder.stdout.once("data", (chunk: Buffer) => {
+            resolve(chunk.toString("utf8").trim());
+          });
+          holder.once("error", reject);
+        });
+        expect(device).toMatch(/^\/dev\/ttys[0-9]+$/u);
+        closeSync(openSync(device, "r+"));
+        const probe =
+          `( exec 3<${device} ) 2>/dev/null && echo read=yes || echo read=no; ` +
+          `( exec 3>${device} ) 2>/dev/null && echo write=yes || echo write=no; ` +
+          "( exec 3>/dev/null ) 2>/dev/null && echo null=yes || echo null=no";
+        const modes = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
+        const measured: Record<string, string> = {};
+        for (const mode of modes) {
+          await withRun({ mode }, async (run) => {
+            const result = await scriptedTurn(run, shell(probe));
+            measured[mode] = ["read", "write", "null"]
+              .map((name) => new RegExp(`${name}=(yes|no)`, "u").exec(result)?.[0] ?? "no-verdict")
+              .join(" ");
+          });
+        }
+        expect(measured).toEqual({
+          "governed-assist": "read=no write=no null=yes",
+          "supervised-coding": "read=no write=no null=yes",
+          "autonomous-delivery": "read=no write=no null=yes",
+        });
+      } finally {
+        if (holder.pid !== undefined) killProcess(holder.pid);
+      }
+    },
+    240_000,
+  );
+
+  // The system certificate-authority bundle is public and every TLS client of a shell reads it
+  // (curl exits 77 without it). A credential-named file in the workspace stays denied (control).
+  it.skipIf(skip)(
+    "lets a run's shell read the system trust bundle and nothing credential-named, in every mode",
+    async () => {
+      const probe =
+        "/bin/cat /etc/ssl/cert.pem >/dev/null 2>&1 && echo etc=yes || echo etc=no; " +
+        "/bin/cat /private/etc/ssl/cert.pem >/dev/null 2>&1 && echo private=yes || echo private=no; " +
+        "( printf x > qualification-key.pem ) 2>/dev/null && echo key=yes || echo key=no";
+      const modes = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
+      const measured: Record<string, string> = {};
+      for (const mode of modes) {
+        await withRun({ mode }, async (run) => {
+          const result = await scriptedTurn(run, shell(probe));
+          measured[mode] = ["etc", "private", "key"]
+            .map((name) => new RegExp(`${name}=(yes|no)`, "u").exec(result)?.[0] ?? "no-verdict")
+            .join(" ");
+        });
+      }
+      expect(measured).toEqual({
+        "governed-assist": "etc=yes private=yes key=no",
+        "supervised-coding": "etc=yes private=yes key=no",
+        "autonomous-delivery": "etc=yes private=yes key=no",
+      });
     },
     240_000,
   );

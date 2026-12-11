@@ -58,6 +58,8 @@ function pathRegexArguments(segments: readonly string[], tail = "(/|$)"): string
  */
 const PUBLIC_TRUST_BUNDLE_PATHS: readonly string[] = Object.freeze([
   "^/private/etc/ssl/cert[.]pem$",
+  // The same system bundle under the `/etc` link it is opened through.
+  "^/etc/ssl/cert[.]pem$",
   "^/(opt/homebrew|usr/local)/etc/(ca-certificates|openssl(@[0-9.]+)?)/cert[.]pem$",
   // certifi as an installed package, or as pip's vendored copy of it.
   "/(site|dist)-packages/(pip/_vendor/)?certifi/cacert[.]pem$",

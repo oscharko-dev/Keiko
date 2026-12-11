@@ -82,8 +82,14 @@ read-only to the shell (F, #3902).
   none is left, it records that instead of reporting a clean end. No test shows that a detached
   process of a run ends when the Keiko server itself ends abruptly.
 - **The preferences service stays reachable.** Foundation tools need macOS's preferences service,
-  so the profile leaves it open. Through it (`defaults write`) the shell can change the account's
-  app settings outside the folder; no file rule sees that write, because the service writes it.
+  so the profile leaves it open. Through it (`defaults read`) the shell can read other apps'
+  settings of the account; no file rule sees that read, because the service answers it. A platform
+  test of `defaults write` to a new domain under the native profile found the write discarded, but
+  only that one case was measured, so a write to an existing app's settings is not ruled out.
+- **Other terminal sessions are closed.** A run has no pseudo-terminal of its own; the profile
+  admits `/dev/tty` and the run's own descriptors only, so another terminal window of the person
+  (`/dev/ttysN`) can be neither read nor written (Q: "refuses another terminal session's device to a
+  run's shell, in every mode").
 - **Credential files are refused by name.** The kernel denies the names of the shared list
   (`.ssh`, `.aws`, `.azure`, `.kube`, `.env*`, `.npmrc`, `.netrc` and others) wherever they sit.
   A credential file whose name is not on the list is readable when it lies inside the opened

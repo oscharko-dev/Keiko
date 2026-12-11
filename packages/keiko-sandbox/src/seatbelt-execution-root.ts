@@ -396,12 +396,14 @@ export function nativeWorkspaceSeatbeltRules(filesystem: RuntimeGatewayFilesyste
     "(deny file-read* file-write*)" +
     `(allow file-read* ${pathFilters("subpath", [...reads, ...own])} ` +
     `${pathFilters("literal", NATIVE_READ_LITERALS)} ` +
-    '(regex #"^/dev/(ttys[0-9]+|fd/[0-9]+)$"))' +
+    // The run's own descriptors only. A run has no pseudo-terminal of its own (it cannot open
+    // `/dev/ptmx`), so a `/dev/ttysN` path names another session of the person, never the run's.
+    '(regex #"^/dev/fd/[0-9]+$"))' +
     // Path resolution stats every ancestor of every admitted root (realpath, Git's repository
     // discovery); the ancestors expose their metadata only, never their entries or siblings.
     `(allow file-read-metadata ${pathFilters("literal", [...reads, ...own, "/System/Volumes/Data"].flatMap(ancestors))})` +
     `(allow file-write* ${pathFilters("subpath", own)} ` +
-    '(literal "/dev/null") (regex #"^/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr"))' +
+    '(literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr"))' +
     (denied.length === 0 ? "" : `(deny file-read* file-write* ${pathFilters("subpath", denied)})`) +
     `(deny file-read* file-write* ${pathFilters("subpath", nativeServiceStateRoots(closed))})` +
     // Keiko's managed task workspaces live inside its own state directory, which is a denied

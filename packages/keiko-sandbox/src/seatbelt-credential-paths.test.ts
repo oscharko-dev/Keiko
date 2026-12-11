@@ -94,6 +94,7 @@ describe("native credential path rule", () => {
   // `*.pem` rule denied every one of them, so no HTTPS client of a native shell verified a server.
   it.each([
     "/private/etc/ssl/cert.pem",
+    "/etc/ssl/cert.pem",
     "/opt/homebrew/etc/ca-certificates/cert.pem",
     "/opt/homebrew/etc/openssl@3/cert.pem",
     "/opt/homebrew/etc/openssl@4/cert.pem",
@@ -121,6 +122,8 @@ describe("native credential path rule", () => {
     "/work/ws/bad.pem/certifi/cacert.pem",
     "/work/ws/.ssh/certifi/cacert.pem",
     "/private/etc/ssl/cert.pem/child",
+    "/etc/ssl/private/cert.pem",
+    "/etc/ssl/server.pem",
   ])("keeps denying %s", (path) => {
     expect(denied(path)).toBe(true);
   });

@@ -382,6 +382,22 @@ describe("long-lived gateway network confinement", () => {
     ).toThrow("runtime-gateway-policy-invalid");
   });
 
+  // A run has no pseudo-terminal of its own; a `/dev/ttysN` path names another terminal session of
+  // the person, which the native profile must neither read nor write.
+  it("admits the run's own descriptors and the controlling-terminal alias, never another terminal", () => {
+    const rules = nativeWorkspaceSeatbeltRules({
+      workspaceRoot: "/accepted/workspace",
+      workspaceAccess: "read-write",
+      privateStateRoot: "/private/state",
+      runtimeReadRoot: "/immutable/runtime",
+    });
+    expect(rules).toContain('(regex #"^/dev/fd/[0-9]+$")');
+    expect(rules).toContain('(literal "/dev/tty")');
+    expect(rules).not.toMatch(/ttys/u);
+    expect(rules).not.toContain('(regex #"^/dev/tty")');
+    expect(rules).not.toContain("/dev/ptmx");
+  });
+
   it("binds the operator-named certificate files into the policy digest and the native profile's last rule", () => {
     const filesystem = {
       workspaceRoot: "/accepted/workspace",

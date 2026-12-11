@@ -594,7 +594,8 @@ function spawnDevelopmentRunner(bffPort, nextPort, pairingSecret) {
     // First run in this state dir — nothing to rotate.
   }
   const logFd = openSync(logFile, "w", 0o600);
-  const { [APP_SESSION_SECRET_ENV]: _withheld, ...inherited } = process.env;
+  const inherited = { ...process.env };
+  Reflect.deleteProperty(inherited, APP_SESSION_SECRET_ENV);
   // ADR-0141 D2: the secret goes to the runner on standard input, never in its exec environment.
   const child = spawn(process.execPath, [runnerScript], {
     cwd: repoRoot,
