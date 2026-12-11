@@ -63,8 +63,12 @@ async function proxyWith(
 }
 
 // Sends a raw CONNECT and resolves with the status line the proxy answered and the open socket.
+function basicCredential(proxy: RegistryEgressProxy): string {
+  return `Basic ${Buffer.from(`keiko:${proxy.credential}`).toString("base64")}`;
+}
+
 function proxyAuthorization(proxy: RegistryEgressProxy): string {
-  return `Proxy-Authorization: Basic ${Buffer.from(`keiko:${proxy.credential}`).toString("base64")}\r\n`;
+  return `Proxy-Authorization: ${basicCredential(proxy)}\r\n`;
 }
 
 async function connectThrough(
@@ -176,7 +180,10 @@ describe("startRegistryEgressProxy", () => {
     expect(status).toBe("HTTP/1.1 200 Connection Established");
   });
 
-  it("refuses a plain-HTTP request without forwarding it", async () => {
+  it.each([
+    { name: "the install's", authenticated: true },
+    { name: "another process's", authenticated: false },
+  ])("refuses $name plain-HTTP request without forwarding it", async ({ authenticated }) => {
     const listener = await recordingListener();
     const proxy = await proxyWith();
 
@@ -186,6 +193,7 @@ describe("startRegistryEgressProxy", () => {
         port: Number(new URL(proxy.url).port),
         method: "GET",
         path: `http://127.0.0.1:${String(listener.port)}/dependency.tgz`,
+        headers: authenticated ? { "proxy-authorization": basicCredential(proxy) } : {},
       });
       request.once("response", (response) => {
         response.resume();
@@ -197,7 +205,9 @@ describe("startRegistryEgressProxy", () => {
 
     expect(status).toBe(403);
     expect(listener.connections()).toBe(0);
-    expect(proxy.counts()).toEqual({ allowed: 0, refused: 1 });
+    // Only the install's own request is the install's refused egress.
+    expect(proxy.counts()).toEqual({ allowed: 0, refused: authenticated ? 1 : 0 });
+    expect(proxy.unauthenticated()).toBe(authenticated ? 0 : 1);
   });
 
   it("answers 502 when the registry cannot be reached", async () => {
@@ -234,7 +244,18 @@ describe("startRegistryEgressProxy", () => {
       expect(status).toBe("HTTP/1.1 403 Forbidden");
     }
     expect(dialled).toEqual([]);
-    expect(proxy.counts()).toEqual({ allowed: 0, refused: 4 });
+    // Another process's request is refused but is not the install's egress (#4673).
+    expect(proxy.counts()).toEqual({ allowed: 0, refused: 0 });
+    expect(proxy.unauthenticated()).toBe(4);
+  });
+
+  it("keeps the install's tunnel and counts while another process is refused", async () => {
+    const proxy = await proxyWith(() => connect({ host: "127.0.0.1", port: 9 }));
+    await connectThrough(proxy, "registry.npmjs.org:443");
+    const stranger = await connectThrough(proxy, "registry.npmjs.org:443", "");
+    expect(stranger.status).toBe("HTTP/1.1 403 Forbidden");
+    expect(proxy.counts()).toEqual({ allowed: 1, refused: 0 });
+    expect(proxy.unauthenticated()).toBe(1);
   });
 
   it("hands npm its credential in an owner-only user configuration, never its environment", () => {

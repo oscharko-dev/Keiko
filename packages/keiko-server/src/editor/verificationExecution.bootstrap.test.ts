@@ -121,6 +121,7 @@ function proxy(): RegistryEgressProxy {
     url: "http://127.0.0.1:4873",
     credential: "f".repeat(64),
     counts: () => ({ allowed: 0, refused: 0 }),
+    unauthenticated: () => 0,
     fault: () => undefined,
     close: () => Promise.resolve(),
   };

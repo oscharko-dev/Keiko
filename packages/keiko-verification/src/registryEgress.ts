@@ -41,6 +41,11 @@ export interface RegistryEgressProxy {
   // The install's proxy credential, required on every CONNECT.
   readonly credential: string;
   readonly counts: () => RegistryEgressCounts;
+  /**
+   * Requests refused because they carried no credential of this install: another local process,
+   * not the install. They never count as the install's refused egress (#4673).
+   */
+  readonly unauthenticated: () => number;
   // The code of a server-level fault (for example EMFILE on accept) that closed the proxy while the
   // install ran, or undefined. The install then fails: its egress was cut, not confined.
   readonly fault: () => string | undefined;
@@ -136,6 +141,7 @@ function approvedDestination(registry: string): Destination {
 interface ProxyState {
   allowed: number;
   refused: number;
+  unauthenticated: number;
   fault?: string;
   readonly sockets: Set<Socket>;
 }
@@ -152,8 +158,9 @@ function track(state: ProxyState, socket: Socket): void {
   });
 }
 
-function refuse(state: ProxyState, client: Socket): void {
-  state.refused += 1;
+function refuse(state: ProxyState, client: Socket, authenticated: boolean): void {
+  if (authenticated) state.refused += 1;
+  else state.unauthenticated += 1;
   client.end(REFUSED_RESPONSE, () => {
     client.destroy();
   });
@@ -225,13 +232,15 @@ export async function startRegistryEgressProxy(
   const destination = approvedDestination(options.registry);
   const connectUpstream =
     options.connectUpstream ?? ((host: string, port: number): Socket => connect({ host, port }));
-  const state: ProxyState = { allowed: 0, refused: 0, sockets: new Set() };
+  const state: ProxyState = { allowed: 0, refused: 0, unauthenticated: 0, sockets: new Set() };
   const credential = randomBytes(32).toString("hex");
   const basic = Buffer.from(`${PROXY_USER}:${credential}`).toString("base64");
   const expected = Buffer.from(`Basic ${basic}`, "utf8");
-  const server = createServer((_request, response) => {
-    // A plain-HTTP request names its destination in the request line; none is approved.
-    state.refused += 1;
+  const server = createServer((request, response) => {
+    // A plain-HTTP request names its destination in the request line; none is approved. Only the
+    // install's own request is the install's refused egress.
+    if (proxyAuthorized(request, expected)) state.refused += 1;
+    else state.unauthenticated += 1;
     response.writeHead(403, { connection: "close" }).end();
   });
   server.maxConnections = MAX_PROXY_CONNECTIONS;
@@ -240,11 +249,9 @@ export async function startRegistryEgressProxy(
   });
   server.on("connect", (request: IncomingMessage, client: Socket, head: Buffer) => {
     track(state, client);
-    if (
-      !proxyAuthorized(request, expected) ||
-      (request.url ?? "").toLowerCase() !== destination.authority
-    ) {
-      refuse(state, client);
+    const authenticated = proxyAuthorized(request, expected);
+    if (!authenticated || (request.url ?? "").toLowerCase() !== destination.authority) {
+      refuse(state, client, authenticated);
       return;
     }
     state.allowed += 1;
@@ -263,6 +270,7 @@ export async function startRegistryEgressProxy(
     url: `http://127.0.0.1:${String(port)}`,
     credential,
     counts: () => ({ allowed: state.allowed, refused: state.refused }),
+    unauthenticated: () => state.unauthenticated,
     fault: () => state.fault,
     close: () => closeProxy(server, state),
   };

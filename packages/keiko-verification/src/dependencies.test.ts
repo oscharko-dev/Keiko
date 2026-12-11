@@ -1021,6 +1021,8 @@ describe("runDependencyBootstrap — registry egress", () => {
       url: "http://127.0.0.1:4873",
       credential: "f".repeat(64),
       counts: () => counts,
+      // Other local processes knocked and were refused: never the install's egress (#4673).
+      unauthenticated: () => 2,
       fault: () => fault,
       close: (): Promise<void> => {
         closed += 1;
@@ -1963,6 +1965,7 @@ describe("dependency bootstrap execution target", () => {
           return Promise.resolve({
             url: "http://127.0.0.1:19999",
             credential: "e".repeat(64),
+            unauthenticated: (): number => 0,
             counts: (): { allowed: number; refused: number } => ({ allowed: 0, refused: 0 }),
             fault: (): undefined => undefined,
             close: (): Promise<void> => Promise.resolve(),
