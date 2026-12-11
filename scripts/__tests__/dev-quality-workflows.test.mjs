@@ -991,7 +991,7 @@ describe("dev quality workflows", () => {
     expect(compositeAction).toContain("kernel.apparmor_restrict_unprivileged_userns=0");
   });
 
-  it("removes only the unused Google and Microsoft apt sources before any Linux apt refresh", () => {
+  it("removes only dedicated one-line Google and Microsoft apt files before any Linux apt refresh", () => {
     const action = parse(
       readFileSync(resolve(root, ".github/actions/setup-sandbox-isolation/action.yml"), "utf8"),
     );
@@ -1026,6 +1026,8 @@ describe("dev quality workflows", () => {
           "Types: deb\nURIs:https://packages.microsoft.com/ubuntu/26.04/prod\n",
         "vendor-inline-comment.list":
           "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main # see https://learn.microsoft.com/linux\n",
+        "fragment-mixed.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod#x http://archive.ubuntu.com/ubuntu/\n",
         "cdrom.list":
           "deb cdrom:[Ubuntu 26.04 LTS]/ resolute main\ndeb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
         // The official entry first and enough vendor entries to outgrow a pipe buffer.
@@ -1037,20 +1039,8 @@ describe("dev quality workflows", () => {
         .replaceAll("sudo ", "");
       const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], { encoding: "utf8" });
       expect(result.status, result.stderr).toBe(0);
-      const remaining = Object.keys(files).filter((name) => existsSync(join(sources, name)));
-      expect(remaining).toEqual([
-        "ubuntu.sources",
-        "ppa.list",
-        "mixed.sources",
-        "commented.list",
-        "comment-only.list",
-        "folded.sources",
-        "lowercase-field.sources",
-        "file-mirror.list",
-        "uppercase-scheme.list",
-        "cdrom.list",
-        "large-mixed.list",
-      ]);
+      const removed = Object.keys(files).filter((name) => !existsSync(join(sources, name)));
+      expect(removed).toEqual(["google-chrome.list", "microsoft-prod.list"]);
     } finally {
       rmSync(sources, { recursive: true, force: true });
     }
