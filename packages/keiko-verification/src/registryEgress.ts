@@ -227,10 +227,8 @@ export async function startRegistryEgressProxy(
     options.connectUpstream ?? ((host: string, port: number): Socket => connect({ host, port }));
   const state: ProxyState = { allowed: 0, refused: 0, sockets: new Set() };
   const credential = randomBytes(32).toString("hex");
-  const expected = Buffer.from(
-    `Basic ${Buffer.from(`${PROXY_USER}:${credential}`).toString("base64")}`,
-    "utf8",
-  );
+  const basic = Buffer.from(`${PROXY_USER}:${credential}`).toString("base64");
+  const expected = Buffer.from(`Basic ${basic}`, "utf8");
   const server = createServer((_request, response) => {
     // A plain-HTTP request names its destination in the request line; none is approved.
     state.refused += 1;

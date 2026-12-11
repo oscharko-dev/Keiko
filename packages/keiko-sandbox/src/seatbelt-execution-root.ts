@@ -578,9 +578,10 @@ export function hostEscapeSeatbeltRules(writable: readonly string[]): string {
 
 /** What a verification step may never write inside its execution root (#4673 M-3). */
 function stepProtectedWriteRules(cwd: string): string {
+  const envFiles = JSON.stringify(`^${seatbeltRegexLiteral(cwd)}/[.]env[^/]*$`);
   return (
     `(deny file-write* ${pathFilters("subpath", [join(cwd, ".git"), join(cwd, ".keiko")])} ` +
-    `(regex ${JSON.stringify(`^${seatbeltRegexLiteral(cwd)}/[.]env[^/]*$`)}))`
+    `(regex ${envFiles}))`
   );
 }
 

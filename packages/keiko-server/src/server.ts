@@ -281,16 +281,21 @@ function matchListenerRoute(
   return typeof match === "object" && match.definition.authority === "runtime" ? match : undefined;
 }
 
+interface ApiRequest {
+  readonly method: string;
+  readonly url: URL;
+  readonly correlationId: string;
+  readonly context: RequestLogContext;
+  readonly runtimeOnly: boolean;
+}
+
 async function dispatchApi(
   handlerDeps: UiHandlerDeps,
   req: IncomingMessage,
   res: ServerResponse,
-  method: string,
-  url: URL,
-  correlationId: string,
-  context: RequestLogContext,
-  runtimeOnly: boolean,
+  request: ApiRequest,
 ): Promise<void> {
+  const { method, url, correlationId, context, runtimeOnly } = request;
   const match = matchListenerRoute(method, url.pathname, runtimeOnly);
   if (match === undefined) {
     setFallbackRouteTemplate(context, url.pathname);
@@ -486,16 +491,13 @@ async function handle(
   computeQueryParamFields(url, context);
   const method = (req.method ?? "GET").toUpperCase();
   if (apiPath) {
-    await dispatchApi(
-      handlerDeps,
-      req,
-      res,
+    await dispatchApi(handlerDeps, req, res, {
       method,
       url,
       correlationId,
       context,
-      surface.runtimeOnly,
-    );
+      runtimeOnly: surface.runtimeOnly,
+    });
     return;
   }
   if (surface.runtimeOnly) {
