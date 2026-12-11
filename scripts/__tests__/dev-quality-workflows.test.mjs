@@ -502,7 +502,10 @@ describe("dev quality workflows", () => {
         `--runner-swap-mb "$(awk '/^SwapTotal:/ { print int($2 / 1024) }' /proc/meminfo)"`,
     });
     expect(ci).not.toContain("oscharko-dev/Keiko/.github/actions/verify-");
-    expect(ciWorkflow.jobs["coverage-sonar"]["timeout-minutes"]).toBe(50);
+    // Strengthened 2026-12-11: three 45-minute attempts plus backoff and setup must fit the job.
+    expect(ciWorkflow.jobs["coverage-sonar"]["timeout-minutes"]).toBe(150);
+    expect(ci).toContain('timeout --kill-after=60s 45m "$SONAR_SCANNER_HOME/bin/sonar-scanner"');
+    expect(ci).toContain('if [ "$scanner_status" -eq 124 ]; then');
   });
 
   it("isolates local rule analysis from mutable coverage while retaining CI coverage inputs", () => {
