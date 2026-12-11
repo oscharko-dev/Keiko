@@ -90,13 +90,22 @@ export function activityLogSnapshot(logsDir) {
  * smaller than its snapshot was replaced and is read whole.
  */
 export function readActivityLogSince(logsDir, snapshot) {
-  let text = "";
+  return readActivityLogSegmentsSince(logsDir, snapshot).map(terminated).join("");
+}
+
+/**
+ * The same appended bytes as {@link readActivityLogSince}, one text per file and exactly as
+ * persisted, so a reader polling a live log can tell each file's unterminated tail (a write still
+ * in progress) from a complete record.
+ */
+export function readActivityLogSegmentsSince(logsDir, snapshot) {
+  const segments = [];
   for (const file of activityLogFiles(logsDir)) {
     const bytes = readBytesOrUndefined(file.path);
     if (bytes === undefined) continue;
     const seen = snapshot.get(file.key) ?? 0;
     const offset = seen <= bytes.length ? seen : 0;
-    text += terminated(bytes.subarray(offset).toString("utf8"));
+    segments.push(bytes.subarray(offset).toString("utf8"));
   }
-  return text;
+  return segments;
 }

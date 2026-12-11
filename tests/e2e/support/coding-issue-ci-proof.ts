@@ -10,6 +10,8 @@ export interface CiReadinessDisplay {
   readonly state: "technical-ready";
   readonly runId: string;
   readonly headSha: string;
+  /** Activity Log sizes taken before the journey observed `headSha`; only later records count. */
+  readonly logCursor: ReadonlyMap<string, number>;
 }
 
 export interface CiReadinessProof {
@@ -17,47 +19,54 @@ export interface CiReadinessProof {
   readonly displayed: number;
 }
 
+/** Parses every record strictly: a final read accepts no partial or malformed line. */
+export function parseActivityLogRecords(text: string): readonly ActivityLogLine[] {
+  return text
+    .split("\n")
+    .filter((row) => row.trim() !== "")
+    .map((row) => JSON.parse(row) as ActivityLogLine);
+}
 /**
- * Parses complete records strictly. With `deferTail`, an unparsable last record is the active
- * segment's unfinished write and is left for the next sample; any other malformed record throws.
+ * Parses each segment's complete records while the log is live. A segment's unterminated tail is
+ * a write still in progress and waits for the next sample; every newline-terminated record is
+ * parsed strictly.
  */
-export function parseActivityLogLines(
-  log: string,
-  options: { readonly deferTail: boolean },
-): readonly ActivityLogLine[] {
-  const rows = log.split("\n").filter((row) => row.trim() !== "");
-  return rows.flatMap((row, index) => {
-    try {
-      return [JSON.parse(row) as ActivityLogLine];
-    } catch (error) {
-      if (options.deferTail && index === rows.length - 1) return [];
-      throw error;
-    }
-  });
+export function completeSegmentRecords(segments: readonly string[]): readonly ActivityLogLine[] {
+  return segments.flatMap((segment) =>
+    parseActivityLogRecords(segment.slice(0, segment.lastIndexOf("\n") + 1)),
+  );
 }
 
+function isSubjectObservation(line: ActivityLogLine, display: CiReadinessDisplay): boolean {
+  return (
+    line.op === "git.ci-observation" &&
+    line.runId === display.runId &&
+    line.correlationId === display.runId &&
+    line.phase === "observed" &&
+    line.state === display.state &&
+    line.headSha === display.headSha
+  );
+}
+// The card reports with its snapshot's run id as the correlation id (#4271) and carries no head;
+// a report counts only after the subject head's observation, so it renders that head.
+function isSubjectDisplay(line: ActivityLogLine, display: CiReadinessDisplay): boolean {
+  return (
+    line.op === "client.coding-workbench.interaction" &&
+    line.interaction === "delivery-step-shown" &&
+    line.deliveryStep === "ci-readiness" &&
+    line.deliveryState === display.state &&
+    line.correlationId === display.runId
+  );
+}
 export function ciReadinessProof(
   lines: readonly ActivityLogLine[],
   display: CiReadinessDisplay,
 ): CiReadinessProof {
-  const observations = lines.filter(
-    (line) =>
-      line.op === "git.ci-observation" &&
-      line.runId === display.runId &&
-      line.correlationId === display.runId &&
-      line.phase === "observed" &&
-      line.state === display.state &&
-      line.headSha === display.headSha,
-  ).length;
-  // The card reports with its snapshot's run id as the correlation id (#4271); the head is proven
-  // by the paired observation above.
-  const displayed = lines.filter(
-    (line) =>
-      line.op === "client.coding-workbench.interaction" &&
-      line.interaction === "delivery-step-shown" &&
-      line.deliveryStep === "ci-readiness" &&
-      line.deliveryState === display.state &&
-      line.correlationId === display.runId,
-  ).length;
-  return { observations, displayed };
+  const first = lines.findIndex((line) => isSubjectObservation(line, display));
+  if (first < 0) return { observations: 0, displayed: 0 };
+  const after = lines.slice(first);
+  return {
+    observations: after.filter((line) => isSubjectObservation(line, display)).length,
+    displayed: after.filter((line) => isSubjectDisplay(line, display)).length,
+  };
 }

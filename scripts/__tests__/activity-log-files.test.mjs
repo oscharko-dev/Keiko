@@ -20,6 +20,7 @@ import {
   activityLogDirectory,
   activityLogFiles,
   activityLogSnapshot,
+  readActivityLogSegmentsSince,
   readActivityLogSince,
   readActivityLogText,
 } from "../lib/activity-log-files.mjs";
@@ -111,6 +112,16 @@ describe("activity-log-files (repository tooling reader)", () => {
 
     expect(readActivityLogSince(dir, snapshot)).toBe(`${line("appended")}${line("next-segment")}`);
     expect(readActivityLogText(dir)).toBe(`${prefix}${line("appended")}${line("next-segment")}`);
+  });
+
+  it("keeps each segment's own termination when read as segments", () => {
+    writeFileSync(join(dir, segment({}, "sealed")), `${line("first")}{"op":"unfinished`);
+    writeFileSync(join(dir, segment({ index: 2 }, "active")), line("second"));
+
+    expect(readActivityLogSegmentsSince(dir, new Map())).toEqual([
+      `${line("first")}{"op":"unfinished`,
+      line("second"),
+    ]);
   });
 
   it("reads a file smaller than its snapshot whole, as a replaced file", () => {

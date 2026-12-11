@@ -22,3 +22,8 @@ export function readActivityLogSince(
   logsDir: string,
   snapshot: ReadonlyMap<string, number>,
 ): string;
+
+export function readActivityLogSegmentsSince(
+  logsDir: string,
+  snapshot: ReadonlyMap<string, number>,
+): readonly string[];

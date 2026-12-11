@@ -294,12 +294,11 @@ async function runSnapshot(page: Page, runId: string): Promise<CodingWorkbenchRu
 // A Full access run whose commit the journey refused must settle by itself, without an operator
 // stop, as `failed` with `delivery-not-evidenced` (ADR-0137): it never reports a success it did not
 // deliver. Only when that assertion did not hold does teardown cancel a run that is still live, so
-// the cleanup can never satisfy the behaviour the journey proves nor mask its verdict.
+// the cleanup can never satisfy the behaviour the journey proves nor replace its failure.
 async function finishUndelivered(page: Page): Promise<void> {
   const { runId } = await snapshot(page);
   if (runId === undefined) throw new Error("Expected the journey's run id");
   await control("finish");
-  const outcome = { settled: false };
   try {
     await expect
       .poll(async () => {
@@ -307,10 +306,20 @@ async function finishUndelivered(page: Page): Promise<void> {
         return `${current.state}:${current.failureCode ?? "none"}`;
       })
       .toBe("failed:delivery-not-evidenced");
-    outcome.settled = true;
-  } finally {
-    if (!outcome.settled) await stopIfLive(page, runId);
+  } catch (primary) {
+    await stopIfLive(page, runId).catch((cleanup: unknown) => {
+      // The settlement failure stays the reported cause; the cleanup failure is added context.
+      throw new AggregateError(
+        [primary, cleanup],
+        `${errorMessage(primary)} (cleanup also failed: ${errorMessage(cleanup)})`,
+        { cause: primary },
+      );
+    });
+    throw primary;
   }
+}
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 async function stopIfLive(page: Page, runId: string): Promise<void> {
   const current = await runSnapshot(page, runId);

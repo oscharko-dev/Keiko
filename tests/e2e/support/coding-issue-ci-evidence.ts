@@ -8,13 +8,19 @@ import {
 } from "./coding-issue-commit-evidence.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./evidence.js";
 import { runAxe, seriousOrCritical, formatViolations } from "./axe.js";
-import { CI_WINDOW_ID, ciControl } from "./coding-issue-ci-journey.js";
+import { CI_WINDOW_ID, ciControl, ciSnapshot } from "./coding-issue-ci-journey.js";
 import {
   ciReadinessProof,
-  parseActivityLogLines,
+  completeSegmentRecords,
+  parseActivityLogRecords,
   type CiReadinessDisplay,
 } from "./coding-issue-ci-proof.js";
-import { readActivityLogText } from "../../../scripts/lib/activity-log-files.mjs";
+import {
+  activityLogSnapshot,
+  readActivityLogSegmentsSince,
+  readActivityLogSince,
+  readActivityLogText,
+} from "../../../scripts/lib/activity-log-files.mjs";
 
 function sourceHashes(): Readonly<Record<string, string>> {
   const paths = [
@@ -23,6 +29,8 @@ function sourceHashes(): Readonly<Record<string, string>> {
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.en.ts",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.de.ts",
     "tests/e2e/coding-issue-ci.spec.ts",
+    "tests/e2e/support/coding-issue-ci-evidence.ts",
+    "tests/e2e/support/coding-issue-ci-proof.ts",
     "tests/e2e/servers/coding-issue-ci-fixture.mts",
     "tests/e2e/servers/coding-issue-ci-driver.mts",
     "packages/keiko-server/src/coding-runtime/productionCiObservationRuntime.ts",
@@ -82,8 +90,12 @@ export async function captureCiModes(page: Page): Promise<void> {
 }
 export type { CiReadinessDisplay } from "./coding-issue-ci-proof.js";
 
-function activityLogText(stateDir: string): string {
-  return readActivityLogText(join(stateDir, "bff-state", "state", "logs"));
+function logsDir(stateDir: string): string {
+  return join(stateDir, "bff-state", "state", "logs");
+}
+/** Taken before the journey observes the head it will prove, so older renders never count. */
+export function ciActivityLogCursor(stateDir: string): ReadonlyMap<string, number> {
+  return activityLogSnapshot(logsDir(stateDir));
 }
 // Long enough for a just-rendered report to reach the log, short enough that several fresh
 // renders fit inside one 60-second diagnostic window.
@@ -93,10 +105,12 @@ const RENDER_AGAIN_AFTER_MS = 15_000;
  * 60-second expiry) and a reload (so the component reports again and the page's own diagnostic
  * limiter starts over).
  */
-async function renderFreshReadiness(page: Page): Promise<void> {
+async function renderFreshReadiness(page: Page, display: CiReadinessDisplay): Promise<void> {
+  expect((await ciSnapshot(page)).runId).toBe(display.runId);
   const forced = await ciControl("ci-force-fresh");
   expect(forced).toHaveProperty("ci.status", "observed");
-  expect(forced).toHaveProperty("ci.snapshot.state", "technical-ready");
+  expect(forced).toHaveProperty("ci.snapshot.state", display.state);
+  expect(forced).toHaveProperty("ci.snapshot.headSha", display.headSha);
   await page.reload();
   await expect(
     page
@@ -120,10 +134,12 @@ export async function awaitPersistedCiReadinessShown(
   await expect
     .poll(
       async () => {
-        const lines = parseActivityLogLines(activityLogText(stateDir), { deferTail: true });
+        const lines = completeSegmentRecords(
+          readActivityLogSegmentsSince(logsDir(stateDir), display.logCursor),
+        );
         if (ciReadinessProof(lines, display).displayed > 0) return "persisted";
         if (Date.now() - renderedAt >= RENDER_AGAIN_AFTER_MS) {
-          await renderFreshReadiness(page);
+          await renderFreshReadiness(page, display);
           renderedAt = Date.now();
         }
         return "pending";
@@ -138,10 +154,10 @@ export function writeCiJourneyReceipt(
   cases: readonly string[],
   display: CiReadinessDisplay,
 ): void {
-  const log = activityLogText(stateDir);
+  const log = readActivityLogText(logsDir(stateDir));
   expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
   const { observations, displayed } = ciReadinessProof(
-    parseActivityLogLines(log, { deferTail: false }),
+    parseActivityLogRecords(readActivityLogSince(logsDir(stateDir), display.logCursor)),
     display,
   );
   expect(observations).toBeGreaterThan(0);

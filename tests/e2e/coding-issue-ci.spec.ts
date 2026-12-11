@@ -1,6 +1,7 @@
 import {
   awaitPersistedCiReadinessShown,
   captureCiModes,
+  ciActivityLogCursor,
   writeCiJourneyReceipt,
   type CiReadinessDisplay,
 } from "./support/coding-issue-ci-evidence.js";
@@ -107,6 +108,7 @@ test("#3388 @coding-issue-ci pending failure approved repair new head and techni
   );
   expect((await ciSnapshot(page)).draftDelivery?.binding.headSha).not.toBe(initial.headSha);
   mode("ready");
+  const logCursor = ciActivityLogCursor(stateDir);
   const ready = await observe(page, "technical-ready");
   expect(ready.requiredChecks).toMatchObject({ total: 1, passed: 1, failed: 0 });
   expect(ready.advisoryChecks.failed).toBe(1);
@@ -114,7 +116,12 @@ test("#3388 @coding-issue-ci pending failure approved repair new head and techni
   await expect(page.getByText("Technical checks ready", { exact: true })).toBeVisible();
   const { runId } = await ciSnapshot(page);
   if (runId === undefined) throw new Error("Expected the subject run in the runtime snapshot");
-  const display: CiReadinessDisplay = { state: "technical-ready", runId, headSha: ready.headSha };
+  const display: CiReadinessDisplay = {
+    state: "technical-ready",
+    runId,
+    headSha: ready.headSha,
+    logCursor,
+  };
   await awaitPersistedCiReadinessShown(page, stateDir, display);
   // A reload can also bring back the journey outcome card, which names the same state.
   const ci = page.getByRole("region", { name: "CI readiness", exact: true });
