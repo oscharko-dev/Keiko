@@ -822,12 +822,18 @@ export async function defaultOpenExternal(
   platform: NodeJS.Platform,
   env: EnvSource,
   handoffDirectory?: string,
+  securityLogSink?: SecurityLogSink,
 ): Promise<void> {
   const { buildSandboxEnv } = await import("@oscharko-dev/keiko-tools");
   // A process's argument list is readable by every process of the same user: a pairing URL never
   // goes there, only the `file:` URL of a one-shot page that forwards to it (ADR-0141).
   const opened =
-    handoffDirectory === undefined ? url : writeBrowserHandoffPage(handoffDirectory, url);
+    handoffDirectory === undefined
+      ? url
+      : writeBrowserHandoffPage(handoffDirectory, url, {
+          platform,
+          securityLogSink: securityLogSink ?? unwiredSecurityLogSink(),
+        });
   const opener = resolveExternalOpener(opened, platform, env);
   const child = spawn(
     opener.command,
@@ -2047,7 +2053,7 @@ function runtimeDeps(
     openExternal:
       deps.openExternal ??
       ((url: string, handoffDirectory?: string): Promise<void> =>
-        defaultOpenExternal(url, platform, env, handoffDirectory)),
+        defaultOpenExternal(url, platform, env, handoffDirectory, securityLogSink)),
     platform,
     killWindowsTree: deps.killWindowsTree,
     processEnv: deps.processEnv,

@@ -105,7 +105,7 @@ async function openRequestedBrowser(
     const open =
       input.openExternal ??
       ((url: string, handoffDirectory?: string): Promise<void> =>
-        defaultOpenExternal(url, process.platform, input.env, handoffDirectory));
+        defaultOpenExternal(url, process.platform, input.env, handoffDirectory, sink));
     const baseUrl = new URL(input.baseUrl);
     if (request.host !== undefined) baseUrl.hostname = request.host;
     await performBrowserHandoff(baseUrl.origin, input.io, open, sink, {

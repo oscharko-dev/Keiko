@@ -5,6 +5,7 @@ import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { join } from "node:path";
 import {
   resolveWindowsUrlOpener,
+  startBrowserHandoffSweeper,
   writeBrowserHandoffPage,
   type WindowsBrowserApp,
 } from "@oscharko-dev/keiko-security";
@@ -13,6 +14,7 @@ import {
   mintLauncherPairingAttestation,
   SESSION_PAIRING_LAUNCHER_SECRET_ENV,
 } from "./launcherSessionPairingPort.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
 const BROWSERS = new Set(["default", "chrome", "firefox", "edge", "safari"] as const);
 export type LauncherBrowserTarget = "default" | "chrome" | "firefox" | "edge" | "safari";
@@ -199,10 +201,21 @@ export function resolveLauncherBrowser(
     port > 65535
   )
     return undefined;
+  const handoffDirectory = join(stateRoot, "browser-handoff");
+  // This process outlives the launcher that wrote a page into Keiko's state; it removes what is left.
+  const launcherState = env.KEIKO_STATE_DIR;
+  startBrowserHandoffSweeper(
+    launcherState === undefined || launcherState === ""
+      ? [handoffDirectory]
+      : [handoffDirectory, join(launcherState, "browser-handoff")],
+  );
   return createLauncherBrowser({
     secret,
     port,
     open: (target, url) =>
-      openNativeBrowser(target, writeBrowserHandoffPage(join(stateRoot, "browser-handoff"), url)),
+      openNativeBrowser(
+        target,
+        writeBrowserHandoffPage(handoffDirectory, url, { securityLogSink: processServerLogSink() }),
+      ),
   });
 }

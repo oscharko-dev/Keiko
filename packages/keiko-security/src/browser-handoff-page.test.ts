@@ -1,17 +1,40 @@
 import {
+  existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BROWSER_HANDOFF_PAGE_TTL_MS, writeBrowserHandoffPage } from "./browser-handoff-page.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  BROWSER_HANDOFF_PAGE_TTL_MS,
+  startBrowserHandoffSweeper,
+  writeBrowserHandoffPage as writePage,
+  type BrowserHandoffPageOptions,
+} from "./browser-handoff-page.js";
+import { nullSecurityLogSink } from "./log-port.js";
+
+// Every production caller passes its security sink; Windows requires it for the DACL tool.
+function writeBrowserHandoffPage(
+  directory: string,
+  url: string,
+  options: BrowserHandoffPageOptions = {},
+): string {
+  return writePage(directory, url, { securityLogSink: nullSecurityLogSink(), ...options });
+}
+
+function expirePage(path: string): void {
+  const past = (Date.now() - BROWSER_HANDOFF_PAGE_TTL_MS - 1_000) / 1_000;
+  utimesSync(path, past, past);
+}
 
 const PAIRING_URL = "http://127.0.0.1:1983/#keiko-pairing=abc_DEF-123";
 
@@ -68,11 +91,80 @@ describe("browser handoff page", () => {
     const first = fileURLToPath(writeBrowserHandoffPage(directory, PAIRING_URL));
     const foreign = join(directory, "keep.txt");
     writeFileSync(foreign, "x");
-    const past = (Date.now() - BROWSER_HANDOFF_PAGE_TTL_MS - 1_000) / 1_000;
-    utimesSync(first, past, past);
+    expirePage(first);
     const second = fileURLToPath(writeBrowserHandoffPage(directory, PAIRING_URL));
     expect(readdirSync(directory).sort()).toEqual(
       [second.slice(directory.length + 1), "keep.txt"].sort(),
     );
+  });
+
+  it("gives the directory Keiko's owner-private DACL on Windows before any page is written", () => {
+    const protect = vi.fn(
+      (path: string, _options: { inheritToChildren?: boolean; securityLogSink?: unknown }) => {
+        expect(readdirSync(path)).toEqual([]);
+      },
+    );
+    const page = fileURLToPath(
+      writeBrowserHandoffPage(directory, PAIRING_URL, {
+        platform: "win32",
+        protectDirectory: protect,
+      }),
+    );
+    const [protectedPath, protectOptions] = protect.mock.calls[0] ?? [];
+    expect(protectedPath).toBe(directory);
+    expect(protectOptions?.inheritToChildren).toBe(true);
+    expect(protectOptions?.securityLogSink).toBeDefined();
+    expect(existsSync(page)).toBe(true);
+  });
+
+  it("writes nothing when Windows cannot protect the directory", () => {
+    const protect = vi.fn(() => {
+      throw new Error("synthetic-dacl-refusal");
+    });
+    expect(() =>
+      writeBrowserHandoffPage(directory, PAIRING_URL, {
+        platform: "win32",
+        protectDirectory: protect,
+      }),
+    ).toThrow("synthetic-dacl-refusal");
+    expect(readdirSync(directory)).toEqual([]);
+    expect(() =>
+      writePage(directory, PAIRING_URL, { platform: "win32", protectDirectory: vi.fn() }),
+    ).toThrow("browser-handoff-sink-required");
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a handoff directory that is a link", () => {
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, directory);
+    expect(() => writeBrowserHandoffPage(directory, PAIRING_URL)).toThrow(
+      "browser-handoff-directory-invalid",
+    );
+    expect(readdirSync(elsewhere)).toEqual([]);
+  });
+
+  it("lets a long-lived owner remove a page whose writer exited before its deadline", () => {
+    const page = fileURLToPath(writeBrowserHandoffPage(directory, PAIRING_URL));
+    const fresh = fileURLToPath(writeBrowserHandoffPage(directory, PAIRING_URL));
+    expirePage(page);
+    // The writer's own timer is gone with its process; the owner's sweep at start removes the page.
+    const stop = startBrowserHandoffSweeper([directory, directory, join(root, "never-created")]);
+    stop();
+    expect(existsSync(page)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
+  });
+
+  it("sweeps on its interval, not only when it starts", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const stop = startBrowserHandoffSweeper([directory]);
+      const page = fileURLToPath(writeBrowserHandoffPage(directory, PAIRING_URL));
+      expirePage(page);
+      vi.advanceTimersByTime(BROWSER_HANDOFF_PAGE_TTL_MS);
+      expect(existsSync(page)).toBe(false);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
