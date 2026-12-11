@@ -1424,7 +1424,10 @@ describe("DELETE /api/projects", () => {
 
   // #4667: a folder of a workspace with several folders answered a bare 400 the UI could only show
   // as "try again"; it is a closed refusal the person can act on, and nothing is read or ended.
-  it("refuses removing one folder of a workspace with several folders as its own conflict", async () => {
+  it.each([
+    ["before the request", false],
+    ["between the route's check and the write", true],
+  ])("refuses removing one folder of a workspace that gained another %s", async (_, raced) => {
     const otherDir = join(tmp, "other-root");
     mkdirSync(otherDir);
     store.createProject(projDir);
@@ -1449,6 +1452,9 @@ describe("DELETE /api/projects", () => {
       otherDir,
     );
     const chat = store.createChat(projDir, "kept", "m");
+    if (raced) {
+      vi.spyOn(store, "findWorkspaceManifestRecordByProject").mockReturnValueOnce(undefined);
+    }
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     try {
