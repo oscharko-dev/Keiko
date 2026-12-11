@@ -401,11 +401,14 @@ async function repairAndReplay<T>(
   }
 }
 
-function canRepairSession(error: unknown): error is ApiError {
+export function isBrowserSessionRequired(error: unknown): error is ApiError {
   return (
-    isDeniedError(error) ||
-    (error instanceof ApiError && error.status === 401 && error.code === "BROWSER_SESSION_REQUIRED")
+    error instanceof ApiError && error.status === 401 && error.code === "BROWSER_SESSION_REQUIRED"
   );
+}
+
+function canRepairSession(error: unknown): error is ApiError {
+  return isDeniedError(error) || isBrowserSessionRequired(error);
 }
 
 /**

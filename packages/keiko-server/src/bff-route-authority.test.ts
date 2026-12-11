@@ -1,6 +1,9 @@
+import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { IncomingMessage } from "node:http";
+import { IncomingMessage } from "node:http";
+import { Socket } from "node:net";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -18,80 +21,96 @@ const CORRELATION_ID = "bff-session-refusal";
 
 describe("BFF route authority", () => {
   it.each([
-    { method: "GET", path: "/api/files/tree" },
-    { method: "POST", path: "/api/files/create" },
-    { method: "GET", path: "/api/chats" },
-  ])("requires a paired browser before dispatching $method $path", async ({ method, path }) => {
-    const { channel, cookie } = createPairedBrowserFixture();
-    const activityLog = createBufferedServerLogSink();
-    const handlerDeps: UiHandlerDeps = {
-      config: undefined,
-      configPresent: false,
-      evidenceStore: {
-        put: () => "",
-        list: () => [],
-        get: () => undefined,
-        delete: () => undefined,
-      },
-      env: {},
-      redactor: buildRedactor({}),
-      registry: createRunRegistry(),
-      modelPortFactory: () => undefined,
-      store: createInMemoryUiStore(),
-      codingAppSessionChannel: channel,
-      activityLog,
-    };
-    const { server, port } = await startUiTestServer({
-      staticRoot: tmpdir(),
-      csp: "default-src 'none'",
-      handlerDeps,
-    });
-    try {
-      const base = `http://${UI_HOST}:${String(port)}`;
-      const headers = {
-        Origin: base,
-        "X-Keiko-CSRF": "1",
-        "Content-Type": "application/json",
-        "X-Keiko-Correlation-Id": CORRELATION_ID,
+    { method: "GET", path: "/api/files/tree", status: 200 },
+    { method: "POST", path: "/api/files/create", status: 201 },
+    { method: "GET", path: "/api/chats", status: 200 },
+  ])(
+    "requires a paired browser before dispatching $method $path",
+    async ({ method, path, status }) => {
+      const { channel, cookie } = createPairedBrowserFixture();
+      const activityLog = createBufferedServerLogSink();
+      const handlerDeps: UiHandlerDeps = {
+        config: undefined,
+        configPresent: false,
+        evidenceStore: {
+          put: () => "",
+          list: () => [],
+          get: () => undefined,
+          delete: () => undefined,
+        },
+        env: {},
+        redactor: buildRedactor({}),
+        registry: createRunRegistry(),
+        modelPortFactory: () => undefined,
+        store: createInMemoryUiStore(),
+        codingAppSessionChannel: channel,
+        activityLog,
       };
-      const request = { method, ...(method === "POST" ? { body: "{}" } : {}) };
-      const refused = await fetch(`${base}${path}`, { ...request, headers });
-      expect(refused.status).toBe(401);
-      expect(await refused.json()).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
-      const refusal = activityLog.events.find(
-        (event) => event.op === "bff.route-authority.refused",
-      );
-      expect(refusal).toBeDefined();
-      if (refusal !== undefined) {
-        expect(
-          expectActivityLogProof(
-            "bff.route-authority.refused.line",
-            formatActivityLogProofLine(refusal),
-          ),
-        ).toMatchObject({
-          op: "bff.route-authority.refused",
-          correlationId: CORRELATION_ID,
-          errorKind: "authority-denied",
-          routeTemplate: path,
-          reason: "missing-human-authority",
-        });
-      }
-      const paired = await fetch(`${base}${path}`, {
-        ...request,
-        headers: { ...headers, Cookie: cookie },
+      const root = await realpath(await mkdtemp(join(tmpdir(), "keiko-bff-session-")));
+      const { server, port } = await startUiTestServer({
+        staticRoot: root,
+        csp: "default-src 'none'",
+        handlerDeps,
       });
-      expect(paired.status).not.toBe(401);
-      await paired.arrayBuffer();
-    } finally {
-      await closeUiTestServer(server);
-    }
-  });
+      try {
+        const base = `http://${UI_HOST}:${String(port)}`;
+        const headers = {
+          Origin: base,
+          "X-Keiko-CSRF": "1",
+          "Content-Type": "application/json",
+          "X-Keiko-Correlation-Id": CORRELATION_ID,
+        };
+        const url = new URL(path, base);
+        if (path === "/api/files/tree") url.searchParams.set("root", root);
+        if (path === "/api/chats") url.searchParams.set("projectPath", root);
+        const entry = join(root, "fixture.txt");
+        const body =
+          method === "POST"
+            ? JSON.stringify({ root, path: "fixture.txt", kind: "file" })
+            : undefined;
+        const request = { method, ...(body === undefined ? {} : { body }) };
+        const refused = await fetch(url, { ...request, headers });
+        expect(refused.status).toBe(401);
+        expect(await refused.json()).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
+        const refusal = activityLog.events.find(
+          (event) => event.op === "bff.route-authority.refused",
+        );
+        expect(refusal).toBeDefined();
+        if (refusal !== undefined) {
+          expect(
+            expectActivityLogProof(
+              "bff.route-authority.refused.line",
+              formatActivityLogProofLine(refusal),
+            ),
+          ).toMatchObject({
+            op: "bff.route-authority.refused",
+            correlationId: CORRELATION_ID,
+            errorKind: "authority-denied",
+            routeTemplate: path,
+            reason: "missing-human-authority",
+          });
+        }
+        if (method === "POST") await expect(stat(entry)).rejects.toMatchObject({ code: "ENOENT" });
+        const paired = await fetch(url, {
+          ...request,
+          headers: { ...headers, Cookie: cookie },
+        });
+        expect(paired.status).toBe(status);
+        await paired.arrayBuffer();
+        if (method === "POST") expect((await stat(entry)).isFile()).toBe(true);
+      } finally {
+        await closeUiTestServer(server);
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("observes browser authority without renewing idle expiry", () => {
     let now = 1_000;
     const { channel, cookie } = createPairedBrowserFixture({ now: () => now, idleTtlMs: 1_000 });
     const deps = { codingAppSessionChannel: channel, activityLog: createBufferedServerLogSink() };
-    const req = { headers: { cookie } } as IncomingMessage;
+    const req = new IncomingMessage(new Socket());
+    req.headers = { cookie };
     const route = { authority: "human", pattern: "/api/test" } as const;
 
     now = 1_999;
@@ -106,13 +125,12 @@ describe("BFF route authority", () => {
   ] as const)("refuses $reason even with a paired session", ({ authority, reason }) => {
     const { channel, cookie } = createPairedBrowserFixture();
     const activityLog = createBufferedServerLogSink();
-    const req = {
-      headers: {
-        cookie,
-        authorization: "Bearer fixture",
-        "x-keiko-correlation-id": CORRELATION_ID,
-      },
-    } as IncomingMessage;
+    const req = new IncomingMessage(new Socket());
+    req.headers = {
+      cookie,
+      authorization: "Bearer fixture",
+      "x-keiko-correlation-id": CORRELATION_ID,
+    };
     const pattern = "/api/test";
     expect(
       checkBffRouteAuthority({ codingAppSessionChannel: channel, activityLog }, req, {

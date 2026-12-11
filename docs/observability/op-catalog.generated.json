@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "118b16217e4c4877a0832641ce18caaedccf137b3d9ae4fcf8892fa6ecaba315",
+    "catalogDigest": "cf49b6b9ecda2b5a90860032481300242229659d807426a0d8af794be274e223",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2183,8 +2183,8 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["bff.route-authority.refused.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:20",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:69"]
+        "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:25",
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:75"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -10004,9 +10004,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.operation.state.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/appSessionReadAuthority.ts:40",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/appSessionReadAuthority.ts:42",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/appSessionReadAuthority.ts:118"
+          "packages/keiko-server/src/coding-app-session/appSessionReadAuthority.ts:120"
         ]
       },
       {
@@ -51662,8 +51662,8 @@
         "failureClasses": ["http-request"],
         "proofIds": ["request.close-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/server.ts:512",
-        "emitterSites": ["packages/keiko-server/src/server.ts:613"]
+        "registrationSite": "packages/keiko-server/src/server.ts:510",
+        "emitterSites": ["packages/keiko-server/src/server.ts:611"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -137640,7 +137640,7 @@
     ]
   },
   "legacyDiscovery": {
-    "dynamicCount": 110,
+    "dynamicCount": 111,
     "unknownCategoryCount": 89,
     "authoritative": false
   },
@@ -139881,6 +139881,13 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:93",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
       "site": "packages/keiko-server/src/chat-approval-continuation-state.ts:134",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
@@ -140661,7 +140668,7 @@
     {
       "op": "bff.route-authority.refused",
       "category": "http",
-      "site": "packages/keiko-server/src/bff-route-authority.ts:23",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:28",
       "package": "keiko-server"
     },
     {
@@ -141219,7 +141226,7 @@
     {
       "op": "coding-app-session.channel.subscribe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/sessionChannel.ts:350",
+      "site": "packages/keiko-server/src/coding-app-session/sessionChannel.ts:351",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141264,7 +141271,7 @@
     {
       "op": "coding-app-session.operation.state",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/appSessionReadAuthority.ts:43",
+      "site": "packages/keiko-server/src/coding-app-session/appSessionReadAuthority.ts:45",
       "package": "keiko-server"
     },
     {
@@ -144782,7 +144789,7 @@
     {
       "op": "request",
       "category": "http",
-      "site": "packages/keiko-server/src/server.ts:515",
+      "site": "packages/keiko-server/src/server.ts:513",
       "package": "keiko-server"
     },
     {
@@ -145007,7 +145014,7 @@
     {
       "op": "server.request",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/server.ts:645",
+      "site": "packages/keiko-server/src/server.ts:643",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

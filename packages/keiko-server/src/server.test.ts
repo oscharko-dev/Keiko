@@ -890,7 +890,8 @@ describe("unknown API routes", () => {
     expect(response.text).toContain("FORBIDDEN_HOST");
   });
 
-  it("allows POST /api/coding-sidecar/gateway/chat/completions without X-Keiko-CSRF when JSON is used", async () => {
+  it("admits a run capability on the JSON gateway route and refuses it on a browser route", async () => {
+    const capability = "runtime-gateway-capability";
     const store = createInMemoryUiStore();
     const handlerDeps: UiHandlerDeps = {
       config: {
@@ -968,8 +969,8 @@ describe("unknown API routes", () => {
         };
       },
       runtimeCapabilityAuthenticator: {
-        authenticate: (capability, audience) =>
-          capability === "runtime-gateway-capability" && audience === "model-gateway"
+        authenticate: (presented, audience) =>
+          presented === capability && audience === "model-gateway"
             ? { ok: true, binding: { runId: "run-server-test" } }
             : { ok: false },
         admitModelCall: () => ({ ok: true, runId: "run-server-test" }),
@@ -992,7 +993,7 @@ describe("unknown API routes", () => {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: "Bearer runtime-gateway-capability",
+            Authorization: `Bearer ${capability}`,
           },
           body: JSON.stringify({
             messages: [{ role: "user", content: "continue" }],
@@ -1003,6 +1004,13 @@ describe("unknown API routes", () => {
       expect(await response.json()).toMatchObject({
         model: "azure-coding-model",
         choices: [{ message: { role: "assistant", content: "assistant-content" } }],
+      });
+      const browserRoute = await fetch(`${baseUrl()}/api/chats`, {
+        headers: { Authorization: `Bearer ${capability}` },
+      });
+      expect(browserRoute.status).toBe(401);
+      expect(await browserRoute.json()).toMatchObject({
+        error: { code: "BROWSER_SESSION_REQUIRED" },
       });
     } finally {
       store.close();

@@ -19,7 +19,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { selectedSupportReportCorrelationId } from "./support-report-errors";
 import { ApiError } from "./api";
-import { bffFetchJson } from "./http";
+import { bffFetchJson, isBrowserSessionRequired } from "./http";
 import {
   ensureClientDiagnosticDelivery,
   CLIENT_DIAGNOSTIC_ACK_TIMEOUT_MS,
@@ -45,6 +45,7 @@ export class SupportReportResponseInvalid extends ApiError {
 export function supportReportAvailabilityReason(
   error: unknown,
 ): ClientOnlySupportReportInput["availabilityReason"] {
+  if (isBrowserSessionRequired(error)) return "session-unavailable";
   return error instanceof SupportReportEvidenceUnavailable ||
     (error instanceof ApiError && error.code === "SUPPORT_REPORT_SELECTION_UNAVAILABLE")
     ? "diagnostic-delivery-unavailable"

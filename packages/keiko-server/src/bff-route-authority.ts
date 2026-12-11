@@ -6,6 +6,11 @@ import {
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import { resolveCorrelationId } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
+import {
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+} from "./diagnostics-log.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import type { RouteAuthority } from "./routes.js";
 
@@ -36,7 +41,7 @@ const ROUTE_AUTHORITY_REFUSED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-type AuthorityDeps = Pick<UiHandlerDeps, "codingAppSessionChannel" | "activityLog">;
+type AuthorityDeps = Pick<UiHandlerDeps, "codingAppSessionChannel" | "activityLog" | "diagnostics">;
 
 function refusalReason(
   deps: AuthorityDeps,
@@ -66,10 +71,11 @@ export function checkBffRouteAuthority(
 ): boolean {
   const reason = refusalReason(deps, req, route.authority);
   if (reason === undefined) return true;
+  const correlationId = resolveCorrelationId(req);
   const event = activityLogEvent(
     ROUTE_AUTHORITY_REFUSED,
     {
-      correlationId: resolveCorrelationId(req),
+      correlationId,
       level: "warn",
       status: 401,
       errorKind: "authority-denied",
@@ -79,7 +85,17 @@ export function checkBffRouteAuthority(
   const fallback = processServerLogSink();
   try {
     (deps.activityLog ?? fallback).write(event);
-  } catch {
+  } catch (error) {
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId,
+        operation: ROUTE_AUTHORITY_REFUSED.op,
+        source: "bff-route-authority.activity-log",
+        error,
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
     fallback.write(event);
   }
   return false;

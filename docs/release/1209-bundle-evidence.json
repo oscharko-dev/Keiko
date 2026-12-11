@@ -2,26 +2,26 @@
   "releaseEvidenceVersion": 1,
   "staticExport": {
     "root": "dist/ui/static",
-    "fileCount": 432
+    "fileCount": 426
   },
   "b1": {
-    "firstLoadScriptCount": 21,
+    "firstLoadScriptCount": 23,
     "monacoMarkersInFirstLoad": 0,
     "ok": true
   },
   "b2": {
     "budgetBytes": 2621440,
-    "shipsTotalBytes": 1067333,
-    "loadedTotalBytes": 1067333,
+    "shipsTotalBytes": 1064354,
+    "loadedTotalBytes": 1064354,
     "ok": true,
     "shipsOk": true,
     "loadedOk": true
   },
   "b3": {
     "budgetBytes": 768000,
-    "largestWorkerBytes": 118870,
+    "largestWorkerBytes": 118198,
     "largestWorkerLabel": "editor",
-    "largestLoadedWorkerBytes": 118870,
+    "largestLoadedWorkerBytes": 118198,
     "largestLoadedWorkerLabel": "editor",
     "ok": true,
     "shipsOk": true,
@@ -30,12 +30,12 @@
   "workers": [
     {
       "label": "editor",
-      "gzipBytes": 118870,
+      "gzipBytes": 118198,
       "path": "dist/ui/static/_next/static/chunks/2qaa27_kkdmp_.js"
     },
     {
       "label": "editor",
-      "gzipBytes": 151,
+      "gzipBytes": 152,
       "path": "dist/ui/static/_next/static/media/editor.worker.1duyl2hr9iop5.js"
     },
     {
@@ -49,25 +49,25 @@
   "editorRuntimeChunks": [
     {
       "path": "dist/ui/static/_next/static/chunks/0n__fvh62ip2h.js",
-      "gzipBytes": 656408,
+      "gzipBytes": 654934,
       "rawBytes": 2639335,
       "workerLabel": null
     },
     {
       "path": "dist/ui/static/_next/static/chunks/158jej-6l8ddh.js",
-      "gzipBytes": 291781,
+      "gzipBytes": 290947,
       "rawBytes": 1230320,
       "workerLabel": null
     },
     {
       "path": "dist/ui/static/_next/static/chunks/2qaa27_kkdmp_.js",
-      "gzipBytes": 118870,
+      "gzipBytes": 118198,
       "rawBytes": 405243,
       "workerLabel": "editor"
     },
     {
       "path": "dist/ui/static/_next/static/media/editor.worker.1duyl2hr9iop5.js",
-      "gzipBytes": 151,
+      "gzipBytes": 152,
       "rawBytes": 240,
       "workerLabel": "editor"
     },
@@ -78,5 +78,5 @@
       "workerLabel": "editor"
     }
   ],
-  "measurementSha256": "b7fdbf0e863b07ee3c011d11fe87e31f64ef4e9108acf176c9e341c04c7fef6c"
+  "measurementSha256": "f77a1641e46bff502b464bddafceb80869d21304c757a488f3d90cb5542f5501"
 }

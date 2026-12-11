@@ -26,7 +26,8 @@ vi.mock("./coding-app-session-client", () => ({
   codingAppSessionPairingSettled: (): Promise<boolean> => pairing.settled,
   repairLocalCodingAppSessionWithEvidence: pairing.repair,
 }));
-vi.mock("./http", () => ({
+vi.mock("./http", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./http")>()),
   bffFetchJson: vi.fn(
     async (
       path: string,
@@ -438,6 +439,7 @@ it("preserves the actual malformed-response request correlation using the shared
 describe("closed support report availability causes", () => {
   it.each([
     [new SupportReportEvidenceUnavailable(), "diagnostic-delivery-unavailable"],
+    [new ApiError("BROWSER_SESSION_REQUIRED", "Unavailable", 401), "session-unavailable"],
     [
       new ApiError("SUPPORT_REPORT_SELECTION_UNAVAILABLE", "Unavailable", 503),
       "diagnostic-delivery-unavailable",
