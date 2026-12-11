@@ -13,11 +13,12 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 import { buildUiHandlerDeps } from "./deps.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import {
+  createOperatorCapability,
   operatorCapabilityFilePath,
   publishOperatorCapability,
   resolveOperatorCapability,
 } from "./operator-capability.js";
-import { UI_HOST } from "./server.js";
+import { createUiServer, UI_HOST } from "./server.js";
 import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
 
 const roots: string[] = [];
@@ -108,5 +109,93 @@ describe("operator capability (#4673)", () => {
       await deps.dispose?.();
       capability.dispose();
     }
+  });
+
+  it("never replaces or removes the publication of the instance that holds the port", async () => {
+    const root = await tempRoot();
+    const holderDeps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: join(root, "evidence"),
+      uiDbPath: join(root, "ui.db"),
+      env: {},
+      modelPortFactory: () => undefined,
+    });
+    const { server, port } = await startUiTestServer({
+      staticRoot: root,
+      csp: "default-src 'none'",
+      handlerDeps: holderDeps,
+    });
+    const holder = createOperatorCapability(root, port);
+    holder.publish();
+    const path = operatorCapabilityFilePath(root, port);
+    const published = await readFile(path, "utf8");
+    const loserDeps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: join(root, "evidence-2"),
+      uiDbPath: join(root, "ui-2.db"),
+      env: {},
+      modelPortFactory: () => undefined,
+      operatorCapability: createOperatorCapability(root, port),
+    });
+    const loser = createUiServer({
+      staticRoot: root,
+      csp: "default-src 'none'",
+      handlerDeps: loserDeps,
+      port,
+    });
+    try {
+      const failure = await new Promise<NodeJS.ErrnoException>((settle) => {
+        loser.once("error", settle);
+        loser.listen(port, UI_HOST);
+      });
+      expect(failure.code).toBe("EADDRINUSE");
+      await loserDeps.dispose?.();
+      expect(await readFile(path, "utf8")).toBe(published);
+      const { token } = JSON.parse(published) as { token: string };
+      expect(holder.verify(token)).toBe(true);
+    } finally {
+      await closeUiTestServer(server);
+      await holderDeps.dispose?.();
+      holder.dispose();
+    }
+    await expect(stat(path)).rejects.toThrow();
+  });
+
+  it("removes only a file that still carries its own token", async () => {
+    const root = await tempRoot();
+    const first = publishOperatorCapability(root, 41_236);
+    const successor = publishOperatorCapability(root, 41_236);
+    const path = operatorCapabilityFilePath(root, 41_236);
+    first.dispose();
+    const { token } = JSON.parse(await readFile(path, "utf8")) as { token: string };
+    expect(successor.verify(token)).toBe(true);
+    successor.dispose();
+    await expect(stat(path)).rejects.toThrow();
+  });
+
+  it("publishes once its own listener is bound and withdraws on close", async () => {
+    const root = await tempRoot();
+    const path = operatorCapabilityFilePath(root, 41_237);
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: join(root, "evidence"),
+      uiDbPath: join(root, "ui.db"),
+      env: {},
+      modelPortFactory: () => undefined,
+      operatorCapability: createOperatorCapability(root, 41_237),
+    });
+    await expect(stat(path)).rejects.toThrow();
+    const { server } = await startUiTestServer({
+      staticRoot: root,
+      csp: "default-src 'none'",
+      handlerDeps: deps,
+    });
+    try {
+      expect((await stat(path)).isFile()).toBe(true);
+    } finally {
+      await closeUiTestServer(server);
+      await deps.dispose?.();
+    }
+    await expect(stat(path)).rejects.toThrow();
   });
 });

@@ -8,14 +8,13 @@ import {
   isWorkspaceCleanupMode,
   isWorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import {
-  OPERATOR_CAPABILITY_HEADER,
-  operatorCapabilityFileName,
-} from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import { OPERATOR_CAPABILITY_HEADER } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { resolveLoopbackEndpoint, type LoopbackEndpointOptions } from "./loopback-endpoint.js";
 import { resolveStateDir } from "./state-paths.js";
+import {
+  OperatorCapabilityCustodyError,
+  readOperatorCapability,
+} from "./operator-capability-file.js";
 import type { CliIo } from "./runner.js";
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
@@ -30,8 +29,6 @@ const VALUE_OPTIONS: ReadonlySet<string> = new Set<ValueOption>([
   "--state-dir",
 ]);
 const ENDPOINT_OPTIONS: ReadonlySet<string> = new Set(["--host", "--port", "--state-dir"]);
-const OPERATOR_CAPABILITY_MAX_BYTES = 1024;
-const OPERATOR_CAPABILITY_TOKEN = /^[A-Za-z0-9_-]{43}$/u;
 const RESPONSE_MAX_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 const REQUESTED_BY = "keiko-cli";
@@ -265,24 +262,6 @@ function responseErrorCode(payload: unknown): string | undefined {
     : undefined;
 }
 
-/**
- * The operator capability the UI on `port` published in `stateDir`, or none when that UI published
- * none. A file that is not the expected small JSON document fails the command instead.
- */
-function readOperatorCapability(stateDir: string, port: number): string | undefined {
-  const path = join(stateDir, operatorCapabilityFileName(port));
-  if (!existsSync(path)) return undefined;
-  const raw = readFileSync(path, "utf8");
-  if (Buffer.byteLength(raw) > OPERATOR_CAPABILITY_MAX_BYTES)
-    throw new RangeError("operator capability file exceeds the size limit");
-  const parsed = JSON.parse(raw) as unknown;
-  const token =
-    typeof parsed === "object" && parsed !== null && "token" in parsed ? parsed.token : undefined;
-  if (typeof token !== "string" || !OPERATOR_CAPABILITY_TOKEN.test(token))
-    throw new TypeError("operator capability file is malformed");
-  return token;
-}
-
 async function executeRequest(
   request: TaskWorkspaceRequest,
   io: CliIo,
@@ -325,10 +304,15 @@ async function executeRequest(
     io.out(`${JSON.stringify(parsed.value, null, 2)}\n`);
     return 0;
   } catch (error: unknown) {
-    const kind = error instanceof Error ? error.name : "UnknownError";
-    io.err(`keiko task-workspace: request failed (${kind}).\n`);
+    io.err(`keiko task-workspace: ${requestFailureText(error)}.\n`);
     return 1;
   }
+}
+
+// A capability file the CLI refused is a local custody fault, not a failed request.
+function requestFailureText(error: unknown): string {
+  if (error instanceof OperatorCapabilityCustodyError) return error.message;
+  return `request failed (${error instanceof Error ? error.name : "UnknownError"})`;
 }
 
 export async function runTaskWorkspaceCli(

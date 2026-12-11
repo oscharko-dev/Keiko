@@ -5,10 +5,11 @@
 // the task-workspace report and recovery routes listed here and nothing else.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   OPERATOR_CAPABILITY_HEADER,
+  OPERATOR_CAPABILITY_SCHEMA_VERSION,
   operatorCapabilityFileName,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
@@ -35,6 +36,9 @@ export function operatorCapabilityFilePath(stateDir: string, port: number): stri
 
 export interface OperatorCapability {
   readonly verify: (presented: string) => boolean;
+  /** Writes the file; the server calls it only once its own listener is bound. */
+  readonly publish: () => void;
+  /** Removes the file only while it still carries this instance's token. */
   readonly dispose: () => void;
 }
 
@@ -51,12 +55,25 @@ function reportFailure(operation: string, error: unknown): void {
   );
 }
 
-/** Publishes a fresh capability for the UI on `port`; the file is removed again on dispose. */
-export function publishOperatorCapability(stateDir: string, port: number): OperatorCapability {
+function holdsToken(path: string, token: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as { readonly token?: unknown };
+    return raw.token === token;
+  } catch {
+    // Absent or unreadable: nothing of this instance's is left to remove.
+    return false;
+  }
+}
+
+/**
+ * A fresh capability for the UI on `port`. Nothing is written until `publish`, so a start that
+ * loses its port never replaces or removes the publication of the instance that holds it.
+ */
+export function createOperatorCapability(stateDir: string, port: number): OperatorCapability {
   const token = randomBytes(32).toString("base64url");
   const tokenBytes = Buffer.from(token);
   const path = operatorCapabilityFilePath(stateDir, port);
-  savePrivateJson(path, { schemaVersion: 1, token });
+  let published = false;
   return {
     verify: (presented): boolean => {
       const presentedBytes = Buffer.from(presented);
@@ -64,7 +81,18 @@ export function publishOperatorCapability(stateDir: string, port: number): Opera
         presentedBytes.length === tokenBytes.length && timingSafeEqual(presentedBytes, tokenBytes)
       );
     },
+    publish: (): void => {
+      try {
+        savePrivateJson(path, { schemaVersion: OPERATOR_CAPABILITY_SCHEMA_VERSION, token });
+        published = true;
+      } catch (error) {
+        // Without the file the recovery commands meet the ordinary browser-session refusal.
+        reportFailure("operator-capability.publish", error);
+      }
+    },
     dispose: (): void => {
+      if (!published || !holdsToken(path, token)) return;
+      published = false;
       try {
         rmSync(path, { force: true });
       } catch (error) {
@@ -72,6 +100,13 @@ export function publishOperatorCapability(stateDir: string, port: number): Opera
       }
     },
   };
+}
+
+/** Creates and publishes a capability at once (tests and callers that already own the port). */
+export function publishOperatorCapability(stateDir: string, port: number): OperatorCapability {
+  const capability = createOperatorCapability(stateDir, port);
+  capability.publish();
+  return capability;
 }
 
 /** The capability of a launched UI that names its state directory and port; none otherwise. */
@@ -82,13 +117,7 @@ export function resolveOperatorCapability(
   const port = Number(env.KEIKO_UI_PORT);
   if (env.NODE_ENV === "test" || stateDir === undefined || stateDir === "") return undefined;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-  try {
-    return publishOperatorCapability(stateDir, port);
-  } catch (error) {
-    // Without the file the recovery commands meet the ordinary browser-session refusal.
-    reportFailure("operator-capability.publish", error);
-    return undefined;
-  }
+  return createOperatorCapability(stateDir, port);
 }
 
 /** True when `req` targets an allowed method and route and presents the published capability. */

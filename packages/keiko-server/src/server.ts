@@ -772,6 +772,8 @@ export function createUiServer(deps: UiServerDeps): Server {
     liveDictation.closeAll();
   });
   server.on("listening", () => {
+    handlerDeps.operatorCapability?.publish(); // #4673: only the port's holder publishes
+
     // #4213: what was left unlearned before the last stop is learned once this server is idle.
     memoryLearningRuntime(handlerDeps).start();
     const address = server.address();

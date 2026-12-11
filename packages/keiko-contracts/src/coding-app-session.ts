@@ -122,6 +122,10 @@ export const CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV =
  * and the name of the owner-only file in the UI's state directory that holds it for one port.
  */
 export const OPERATOR_CAPABILITY_HEADER = "x-keiko-operator-capability";
+/** The one file schema both the BFF writer and the CLI reader accept. */
+export const OPERATOR_CAPABILITY_SCHEMA_VERSION = 1;
+/** The largest capability file the CLI reads; a real one is well under 100 bytes. */
+export const OPERATOR_CAPABILITY_FILE_MAX_BYTES = 1024;
 export function operatorCapabilityFileName(port: number): string {
   return `operator-capability-${String(port)}.json`;
 }
