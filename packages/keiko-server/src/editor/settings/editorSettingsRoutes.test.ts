@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../../coding-app-session/_support.js";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -22,6 +23,7 @@ let staticRoot: string;
 let workspaceRoot: string;
 let stateDir: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 
 async function listen(srv: Server): Promise<number> {
   await new Promise<void>((resolve) => srv.listen(0, UI_HOST, resolve));
@@ -37,14 +39,20 @@ async function closeServer(srv: Server = server): Promise<void> {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server; port: number }> {
-  const probe = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0, handlerDeps });
+  const pairedDeps = { ...handlerDeps, codingAppSessionChannel: browser.channel };
+  const probe = createUiServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    port: 0,
+    handlerDeps: pairedDeps,
+  });
   const chosenPort = await listen(probe);
   await closeServer(probe);
   const next = createUiServer({
     staticRoot,
     csp: buildCspHeader([]),
     port: chosenPort,
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
   await new Promise<void>((resolve) => next.listen(chosenPort, UI_HOST, resolve));
   return { server: next, port: chosenPort };
@@ -80,6 +88,7 @@ function baseDeps(): UiHandlerDeps {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-editor-settings-static-")));
   workspaceRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-editor-settings-root-")));
   stateDir = await realpath(await mkdtemp(join(tmpdir(), "keiko-editor-settings-state-")));
@@ -96,14 +105,14 @@ afterEach(async () => {
 });
 
 async function snapshot(root = workspaceRoot): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/settings?root=${encodeURIComponent(root)}`);
+  return browser.fetch(`${baseUrl()}/api/editor/settings?root=${encodeURIComponent(root)}`);
 }
 
 async function mutation(
   body: Record<string, unknown>,
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/settings`, {
+  return browser.fetch(`${baseUrl()}/api/editor/settings`, {
     method: "PATCH",
     headers: {
       "Content-Type": "application/json",
@@ -227,7 +236,7 @@ describe("editor settings control routes", () => {
 
   it("streams a content-free settings event after an accepted mutation", async () => {
     const controller = new AbortController();
-    const events = await fetch(
+    const events = await browser.fetch(
       `${baseUrl()}/api/editor/settings/events?root=${encodeURIComponent(workspaceRoot)}`,
       { signal: controller.signal },
     );
@@ -345,7 +354,7 @@ describe("editor settings control routes", () => {
   it("inherits the central CSRF and same-origin gates for writes", async () => {
     const initial = await snapshot();
     const etag = initial.headers.get("etag") ?? "";
-    const missingCsrf = await fetch(`${baseUrl()}/api/editor/settings`, {
+    const missingCsrf = await browser.fetch(`${baseUrl()}/api/editor/settings`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",
@@ -442,7 +451,7 @@ describe("editor settings routes — degraded control plane", () => {
 
   it("returns 503 on events when the settings event bus is unavailable", async () => {
     await rebuildWithDeps({ editorSettingsEvents: undefined });
-    const response = await fetch(
+    const response = await browser.fetch(
       `${baseUrl()}/api/editor/settings/events?root=${encodeURIComponent(workspaceRoot)}`,
     );
 
@@ -482,7 +491,7 @@ describe("editor settings routes — malformed patch requests", () => {
 
   it("returns 400 INVALID_REQUEST when the Idempotency-Key header is missing", async () => {
     const initial = await snapshot();
-    const response = await fetch(`${baseUrl()}/api/editor/settings`, {
+    const response = await browser.fetch(`${baseUrl()}/api/editor/settings`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json",

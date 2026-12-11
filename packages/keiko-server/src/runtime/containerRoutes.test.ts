@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../coding-app-session/_support.js";
 // Issue #1388 — /api/containers/* route integration tests. A FakeContainerRunnerManager replaces the
 // real spawn-backed manager so these tests never run a real container. The createUiServer fixture
 // mirrors command-runner-routes.test.ts so the CSRF guard, host-check, and SSE framer run live.
@@ -136,6 +137,7 @@ let server: Server;
 let staticRoot: string;
 let workspaceRoot: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let deps: UiHandlerDeps;
 let containerRunner: FakeContainerRunnerManager;
 let store: ReturnType<typeof createInMemoryUiStore>;
@@ -154,11 +156,12 @@ async function closeServer(srv: Server = server): Promise<void> {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server; port: number }> {
+  const pairedDeps = { ...handlerDeps, codingAppSessionChannel: browser.channel };
   const probe = createUiServer({
     staticRoot,
     csp: buildCspHeader([]),
     port: 0,
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
   const chosenPort = await listen(probe);
   await closeServer(probe);
@@ -166,7 +169,7 @@ async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server
     staticRoot,
     csp: buildCspHeader([]),
     port: chosenPort,
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
   await new Promise<void>((resolve) => next.listen(chosenPort, UI_HOST, resolve));
   return { server: next, port: chosenPort };
@@ -208,6 +211,7 @@ async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-ctr-routes-"));
   workspaceRoot = await mkdtemp(join(tmpdir(), "keiko-ctr-ws-"));
   store = createInMemoryUiStore();
@@ -228,7 +232,7 @@ afterEach(async () => {
 
 describe("GET /api/containers/capability", () => {
   it("returns the probe response for a registered root", async () => {
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/containers/capability?root=${encodeURIComponent(workspaceRoot)}`,
     );
     expect(res.status).toBe(200);
@@ -237,27 +241,27 @@ describe("GET /api/containers/capability", () => {
   });
 
   it("returns 403 WORKSPACE_NOT_REGISTERED for an unregistered root", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/capability?root=/not/registered`);
+    const res = await browser.fetch(`${baseUrl()}/api/containers/capability?root=/not/registered`);
     expect(res.status).toBe(403);
     const body = (await res.json()) as { error: { code: string } };
     expect(body.error.code).toBe("WORKSPACE_NOT_REGISTERED");
   });
 
   it("allows a host-level probe with no root (capability is host-level)", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/capability`);
+    const res = await browser.fetch(`${baseUrl()}/api/containers/capability`);
     expect(res.status).toBe(200);
   });
 
   it("returns 503 when the container runner is not configured", async () => {
     await rebuild({ containerRunner: undefined });
-    const res = await fetch(`${baseUrl()}/api/containers/capability`);
+    const res = await browser.fetch(`${baseUrl()}/api/containers/capability`);
     expect(res.status).toBe(503);
   });
 });
 
 describe("GET /api/containers/catalog", () => {
   it("lists tasks when an engine is available", async () => {
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/containers/catalog?projectId=${encodeURIComponent(workspaceRoot)}`,
     );
     expect(res.status).toBe(200);
@@ -268,7 +272,7 @@ describe("GET /api/containers/catalog", () => {
   it("returns 503 CONTAINER_ENGINE_UNAVAILABLE when no engine is available", async () => {
     containerRunner = new FakeContainerRunnerManager({ anyAvailable: false });
     await rebuild({ containerRunner });
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/containers/catalog?projectId=${encodeURIComponent(workspaceRoot)}`,
     );
     expect(res.status).toBe(503);
@@ -277,14 +281,14 @@ describe("GET /api/containers/catalog", () => {
   });
 
   it("requires a projectId query parameter", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/catalog`);
+    const res = await browser.fetch(`${baseUrl()}/api/containers/catalog`);
     expect(res.status).toBe(400);
   });
 
   it("KEIKO-0783: returns 403 WORKSPACE_NOT_REGISTERED for an unregistered projectId", async () => {
     // Mirror handleContainerCapability's registered-project check: an unregistered path must not
     // reach guard.listCatalog.
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/containers/catalog?projectId=${encodeURIComponent("/not/a/registered/project")}`,
     );
     expect(res.status).toBe(403);
@@ -295,7 +299,7 @@ describe("GET /api/containers/catalog", () => {
 
 describe("POST /api/containers/runs", () => {
   it("runs a task and returns the structured result", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: PILOT_ID }),
@@ -313,7 +317,7 @@ describe("POST /api/containers/runs", () => {
       redactor: (value: unknown): unknown =>
         typeof value === "string" ? value.replace("SECRET-VALUE", "[REDACTED]") : value,
     });
-    const res = await fetch(`${baseUrl()}/api/containers/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: PILOT_ID }),
@@ -323,7 +327,7 @@ describe("POST /api/containers/runs", () => {
   });
 
   it("rejects without the CSRF header", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ projectId: workspaceRoot, taskId: PILOT_ID }),
@@ -332,7 +336,7 @@ describe("POST /api/containers/runs", () => {
   });
 
   it("rejects an invalid request body with 400", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot }),
@@ -346,7 +350,7 @@ describe("POST /api/containers/runs", () => {
         Promise.reject(new ContainerRunnerError("TASK_NOT_FOUND", "unknown"));
     })();
     await rebuild({ containerRunner });
-    const res = await fetch(`${baseUrl()}/api/containers/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: "nope" }),
@@ -355,7 +359,7 @@ describe("POST /api/containers/runs", () => {
   });
 
   it("rejects an oversized body with 413", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: "x".repeat(20_000) }),
@@ -368,7 +372,7 @@ describe("POST /api/containers/runs", () => {
   it("returns 503 on an engine-unavailable governance failure", async () => {
     containerRunner = new FakeContainerRunnerManager({ anyAvailable: false });
     await rebuild({ containerRunner });
-    const res = await fetch(`${baseUrl()}/api/containers/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: PILOT_ID }),
@@ -379,7 +383,7 @@ describe("POST /api/containers/runs", () => {
 
 describe("DELETE /api/containers/runs/:runId", () => {
   it("cancels a known in-flight run", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/runs/run-1`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs/run-1`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
@@ -390,7 +394,7 @@ describe("DELETE /api/containers/runs/:runId", () => {
   it("returns 404 for an unknown run", async () => {
     containerRunner = new FakeContainerRunnerManager({ abortReturns: false });
     await rebuild({ containerRunner });
-    const res = await fetch(`${baseUrl()}/api/containers/runs/run-x`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/runs/run-x`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
@@ -402,7 +406,7 @@ describe("DELETE /api/containers/runs/:runId", () => {
 
 describe("GET /api/containers/events", () => {
   it("opens an SSE stream and frames events as container:<kind>, redacted", async () => {
-    const res = await fetch(`${baseUrl()}/api/containers/events`, {
+    const res = await browser.fetch(`${baseUrl()}/api/containers/events`, {
       headers: { Accept: "text/event-stream" },
     });
     expect(res.status).toBe(200);

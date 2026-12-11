@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
 // Issue #1387 — /api/commands/* route integration tests. A FakeCommandRunnerManager replaces the
 // real spawn-backed manager so these tests never spawn a real child. The createUiServer fixture
 // mirrors terminal-routes.test.ts so the CSRF guard, host-check, and SSE framer run live.
@@ -124,6 +125,7 @@ let server: Server;
 let staticRoot: string;
 let workspaceRoot: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let deps: UiHandlerDeps;
 let commandRunner: FakeCommandRunnerManager;
 
@@ -169,6 +171,7 @@ function csrfHeaders(): Record<string, string> {
 
 function baseDeps(): UiHandlerDeps {
   return {
+    codingAppSessionChannel: browser.channel,
     config: undefined,
     configPresent: false,
     evidenceStore: {
@@ -195,6 +198,7 @@ async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-cmd-routes-"));
   workspaceRoot = await mkdtemp(join(tmpdir(), "keiko-cmd-ws-"));
   commandRunner = new FakeCommandRunnerManager();
@@ -212,7 +216,7 @@ afterEach(async () => {
 
 describe("GET /api/commands/catalog", () => {
   it("returns the discovered task catalog for a projectId", async () => {
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/commands/catalog?projectId=${encodeURIComponent(workspaceRoot)}`,
     );
     expect(res.status).toBe(200);
@@ -221,13 +225,13 @@ describe("GET /api/commands/catalog", () => {
   });
 
   it("requires a projectId query parameter", async () => {
-    const res = await fetch(`${baseUrl()}/api/commands/catalog`);
+    const res = await browser.fetch(`${baseUrl()}/api/commands/catalog`);
     expect(res.status).toBe(400);
   });
 
   it("returns 503 when the command runner is not configured", async () => {
     await rebuild({ commandRunner: undefined });
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/commands/catalog?projectId=${encodeURIComponent(workspaceRoot)}`,
     );
     expect(res.status).toBe(503);
@@ -238,7 +242,7 @@ describe("GET /api/commands/catalog", () => {
 
 describe("POST /api/commands/runs", () => {
   it("runs a task and returns the structured result", async () => {
-    const res = await fetch(`${baseUrl()}/api/commands/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: "npm-script:test" }),
@@ -257,7 +261,7 @@ describe("POST /api/commands/runs", () => {
       redactor: (value: unknown): unknown =>
         typeof value === "string" ? value.replace("SECRET-VALUE", "[REDACTED]") : value,
     });
-    const res = await fetch(`${baseUrl()}/api/commands/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: "npm-script:test" }),
@@ -267,7 +271,7 @@ describe("POST /api/commands/runs", () => {
   });
 
   it("rejects without the CSRF header", async () => {
-    const res = await fetch(`${baseUrl()}/api/commands/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ projectId: workspaceRoot, taskId: "npm-script:test" }),
@@ -276,7 +280,7 @@ describe("POST /api/commands/runs", () => {
   });
 
   it("rejects an invalid request body", async () => {
-    const res = await fetch(`${baseUrl()}/api/commands/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot }),
@@ -292,7 +296,7 @@ describe("POST /api/commands/runs", () => {
       ),
     });
     await rebuild({ commandRunner });
-    const res = await fetch(`${baseUrl()}/api/commands/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: "npm-script:test" }),
@@ -303,7 +307,7 @@ describe("POST /api/commands/runs", () => {
   });
 
   it("rejects a non-JSON body", async () => {
-    const res = await fetch(`${baseUrl()}/api/commands/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: "not json",
@@ -312,7 +316,7 @@ describe("POST /api/commands/runs", () => {
   });
 
   it("rejects an oversized body with 413", async () => {
-    const res = await fetch(`${baseUrl()}/api/commands/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: "x".repeat(20_000) }),
@@ -324,7 +328,7 @@ describe("POST /api/commands/runs", () => {
 
   it("returns 503 when the command runner is not configured", async () => {
     await rebuild({ commandRunner: undefined });
-    const res = await fetch(`${baseUrl()}/api/commands/runs`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, taskId: "npm-script:test" }),
@@ -335,7 +339,7 @@ describe("POST /api/commands/runs", () => {
 
 describe("DELETE /api/commands/runs/:runId", () => {
   it("cancels a known in-flight run", async () => {
-    const res = await fetch(`${baseUrl()}/api/commands/runs/run-1`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs/run-1`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
@@ -346,7 +350,7 @@ describe("DELETE /api/commands/runs/:runId", () => {
   it("returns 404 for an unknown run", async () => {
     commandRunner = new FakeCommandRunnerManager({ abortReturns: false });
     await rebuild({ commandRunner });
-    const res = await fetch(`${baseUrl()}/api/commands/runs/run-x`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/runs/run-x`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
@@ -358,7 +362,7 @@ describe("DELETE /api/commands/runs/:runId", () => {
 
 describe("GET /api/commands/events", () => {
   it("opens an SSE stream and frames emitted events as command:<kind> messages", async () => {
-    const res = await fetch(`${baseUrl()}/api/commands/events`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/events`, {
       headers: { Accept: "text/event-stream" },
     });
     expect(res.status).toBe(200);
@@ -388,7 +392,7 @@ describe("GET /api/commands/events", () => {
       redactor: (value: unknown): unknown =>
         JSON.parse(JSON.stringify(value).replace(/SECRET-VALUE/g, "[REDACTED]")) as unknown,
     });
-    const res = await fetch(`${baseUrl()}/api/commands/events`, {
+    const res = await browser.fetch(`${baseUrl()}/api/commands/events`, {
       headers: { Accept: "text/event-stream" },
     });
     const reader = res.body?.getReader();

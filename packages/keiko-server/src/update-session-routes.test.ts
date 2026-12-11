@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -168,6 +169,7 @@ function remediationReport(
 let server: Server;
 let staticRoot: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let updateSession: FakeUpdateSessionManager;
 
 async function listen(srv: Server): Promise<number> {
@@ -207,14 +209,20 @@ function baseDeps(): UiHandlerDeps {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server; port: number }> {
-  const probe = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0, handlerDeps });
+  const pairedDeps = { ...handlerDeps, codingAppSessionChannel: browser.channel };
+  const probe = createUiServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    port: 0,
+    handlerDeps: pairedDeps,
+  });
   const chosenPort = await listen(probe);
   await closeServer(probe);
   const next = createUiServer({
     staticRoot,
     csp: buildCspHeader([]),
     port: chosenPort,
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
   await new Promise<void>((resolve) => next.listen(chosenPort, UI_HOST, resolve));
   return { server: next, port: chosenPort };
@@ -244,6 +252,7 @@ function expectServerBoundStart(response: Response): string {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-update-session-routes-"));
   updateSession = new FakeUpdateSessionManager();
   const built = await buildServer(baseDeps());
@@ -266,7 +275,7 @@ describe("update session routes", () => {
         },
       },
     });
-    const response = await fetch(`${baseUrl()}/api/update/session`, {
+    const response = await browser.fetch(`${baseUrl()}/api/update/session`, {
       headers: { "x-keiko-correlation-id": "mode-owner-session" },
     });
     expect(response.status).toBe(200);
@@ -279,7 +288,7 @@ describe("update session routes", () => {
   });
 
   it("returns install mode and policy status", async () => {
-    const res = await fetch(`${baseUrl()}/api/update/session`);
+    const res = await browser.fetch(`${baseUrl()}/api/update/session`);
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as UpdateSessionStatus;
@@ -290,7 +299,7 @@ describe("update session routes", () => {
   it("returns 503 when the update session manager is not configured", async () => {
     await rebuild({ updateSession: undefined });
 
-    const res = await fetch(`${baseUrl()}/api/update/session`);
+    const res = await browser.fetch(`${baseUrl()}/api/update/session`);
     const body = (await res.json()) as { error: { code: string } };
 
     expect(res.status).toBe(503);
@@ -298,7 +307,7 @@ describe("update session routes", () => {
   });
 
   it("requires CSRF for state-changing update session routes", async () => {
-    const res = await fetch(`${baseUrl()}/api/update/session`, {
+    const res = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(CLAIM),
@@ -308,12 +317,12 @@ describe("update session routes", () => {
   });
 
   it("validates start request bodies and starts a session", async () => {
-    const invalid = await fetch(`${baseUrl()}/api/update/session`, {
+    const invalid = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ ...CLAIM, candidateId: "candidate id with spaces" }),
     });
-    const injected = await fetch(`${baseUrl()}/api/update/session`, {
+    const injected = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ ...CLAIM, executionToken: "not-a-token" }),
@@ -321,7 +330,7 @@ describe("update session routes", () => {
     expect(invalid.status).toBe(400);
     expect(injected.status).toBe(400);
 
-    const valid = await fetch(`${baseUrl()}/api/update/session`, {
+    const valid = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ ...CLAIM, requestId: "req-1" }),
@@ -338,7 +347,7 @@ describe("update session routes", () => {
       updateRemediation: new FakeUpdateRemediationManager(remediationReport(false)),
     });
 
-    const res = await fetch(`${baseUrl()}/api/update/session`, {
+    const res = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify(CLAIM),
@@ -355,7 +364,7 @@ describe("update session routes", () => {
       409,
     );
 
-    const res = await fetch(`${baseUrl()}/api/update/session`, {
+    const res = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify(CLAIM),
@@ -368,12 +377,12 @@ describe("update session routes", () => {
   });
 
   it("rejects bad JSON and oversized update start bodies", async () => {
-    const badJson = await fetch(`${baseUrl()}/api/update/session`, {
+    const badJson = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: "{",
     });
-    const tooLarge = await fetch(`${baseUrl()}/api/update/session`, {
+    const tooLarge = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ ...CLAIM, padding: "x".repeat(20_000) }),
@@ -384,16 +393,16 @@ describe("update session routes", () => {
   });
 
   it("supports retry, cancel, and restart verification routes", async () => {
-    const retry = await fetch(`${baseUrl()}/api/update/session/retry`, {
+    const retry = await browser.fetch(`${baseUrl()}/api/update/session/retry`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({}),
     });
-    const cancel = await fetch(`${baseUrl()}/api/update/session`, {
+    const cancel = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
-    const verify = await fetch(`${baseUrl()}/api/update/session/verify-restart`, {
+    const verify = await browser.fetch(`${baseUrl()}/api/update/session/verify-restart`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ targetVersion: "0.2.12" }),
@@ -408,7 +417,7 @@ describe("update session routes", () => {
     const updateRemediation = new FakeUpdateRemediationManager(remediationReport(true));
     await rebuild({ updateRemediation });
 
-    const res = await fetch(`${baseUrl()}/api/update/session/verify-restart`, {
+    const res = await browser.fetch(`${baseUrl()}/api/update/session/verify-restart`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ targetVersion: "0.2.12" }),
@@ -425,7 +434,7 @@ describe("update session routes", () => {
       updateRemediation: new FakeUpdateRemediationManager(remediationReport(false)),
     });
 
-    const res = await fetch(`${baseUrl()}/api/update/session/verify-restart`, {
+    const res = await browser.fetch(`${baseUrl()}/api/update/session/verify-restart`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ targetVersion: "0.2.12" }),
@@ -454,16 +463,16 @@ describe("update session routes", () => {
       409,
     );
 
-    const retry = await fetch(`${baseUrl()}/api/update/session/retry`, {
+    const retry = await browser.fetch(`${baseUrl()}/api/update/session/retry`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({}),
     });
-    const cancel = await fetch(`${baseUrl()}/api/update/session`, {
+    const cancel = await browser.fetch(`${baseUrl()}/api/update/session`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
-    const verify = await fetch(`${baseUrl()}/api/update/session/verify-restart`, {
+    const verify = await browser.fetch(`${baseUrl()}/api/update/session/verify-restart`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ targetVersion: "0.2.12" }),

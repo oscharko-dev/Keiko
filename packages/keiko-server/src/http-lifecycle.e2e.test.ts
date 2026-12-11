@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "./coding-app-session/_support.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import {
   createBufferedServerLogSink,
@@ -81,6 +82,7 @@ function minimalHandlerDeps(diagnostics?: ServerDiagnosticSink): UiHandlerDeps {
 }
 
 interface TestServerHandle {
+  readonly browser: ReturnType<typeof createPairedBrowserFixture>;
   readonly server: Server;
   readonly port: number;
   readonly sink: BufferedServerLogSink;
@@ -92,15 +94,21 @@ interface TestServerHandle {
 // `client.diagnostic` go through via `getServerLogger()`) — the SAME underlying array, so one sink
 // observes every line this wave's mechanisms produce, regardless of which of the two paths wrote it.
 async function startTestServer(handlerDeps: UiHandlerDeps): Promise<TestServerHandle> {
+  const browser = createPairedBrowserFixture();
   const sink = createBufferedServerLogSink();
   setServerLogger(createServerLogger({ sink, level: "debug" }));
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
     activityLog: sink,
   });
-  return { server: started.server, port: started.port, sink };
+  return {
+    browser,
+    server: started.server,
+    port: started.port,
+    sink,
+  };
 }
 
 // Polls the buffered sink for the first RAW event matching `predicate`. Real-socket teardown and
@@ -154,7 +162,7 @@ describe("(a) client disconnect mid-response — real socket abort", () => {
     try {
       started = await startTestServer(handlerDeps);
       const controller = new AbortController();
-      const response = await fetch(
+      const response = await started.browser.fetch(
         `${baseUrl(started.port)}/api/runs/${runId}/events?foo=1&bar=2`,
         { signal: controller.signal },
       );
@@ -213,7 +221,9 @@ describe("(b) SSE terminal line — real frame/byte counters", () => {
     let started: TestServerHandle | undefined;
     try {
       started = await startTestServer(handlerDeps);
-      const response = await fetch(`${baseUrl(started.port)}/api/runs/${runId}/events`);
+      const response = await started.browser.fetch(
+        `${baseUrl(started.port)}/api/runs/${runId}/events`,
+      );
       const text = await response.text();
 
       const event = await waitForEvent(
@@ -247,17 +257,20 @@ describe("(c) POST /api/diagnostics/client — real ingest route", () => {
     let started: TestServerHandle | undefined;
     try {
       started = await startTestServer(handlerDeps);
-      const response = await fetch(`${baseUrl(started.port)}/api/diagnostics/client`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-        body: JSON.stringify({
-          message,
-          clientTs: new Date().toISOString(),
-          readyState: 2,
-          correlationId,
-          kind: "sse-error",
-        }),
-      });
+      const response = await started.browser.fetch(
+        `${baseUrl(started.port)}/api/diagnostics/client`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+          body: JSON.stringify({
+            message,
+            clientTs: new Date().toISOString(),
+            readyState: 2,
+            correlationId,
+            kind: "sse-error",
+          }),
+        },
+      );
       expect(response.status).toBe(204);
 
       const rawEvent = await waitForEvent(
@@ -291,13 +304,16 @@ describe("(c) POST /api/diagnostics/client — real ingest route", () => {
     let started: TestServerHandle | undefined;
     try {
       started = await startTestServer(handlerDeps);
-      const response = await fetch(`${baseUrl(started.port)}/api/diagnostics/client`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-        // Content need not be valid JSON: the bounded-body reader rejects on byte count while
-        // streaming, before any JSON parsing is attempted.
-        body: "a".repeat(10_000),
-      });
+      const response = await started.browser.fetch(
+        `${baseUrl(started.port)}/api/diagnostics/client`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+          // Content need not be valid JSON: the bounded-body reader rejects on byte count while
+          // streaming, before any JSON parsing is attempted.
+          body: "a".repeat(10_000),
+        },
+      );
       expect(response.status).toBe(413);
     } finally {
       if (started !== undefined) await closeUiTestServer(started.server);
@@ -310,13 +326,16 @@ describe("(c) POST /api/diagnostics/client — real ingest route", () => {
     let started: TestServerHandle | undefined;
     try {
       started = await startTestServer(handlerDeps);
-      const response = await fetch(`${baseUrl(started.port)}/api/diagnostics/client`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-        // Valid JSON, but missing the required `clientTs` field — fails
-        // `isClientDiagnosticIngestRequest`, not JSON.parse.
-        body: JSON.stringify({ message: "missing clientTs" }),
-      });
+      const response = await started.browser.fetch(
+        `${baseUrl(started.port)}/api/diagnostics/client`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+          // Valid JSON, but missing the required `clientTs` field — fails
+          // `isClientDiagnosticIngestRequest`, not JSON.parse.
+          body: JSON.stringify({ message: "missing clientTs" }),
+        },
+      );
       expect(response.status).toBe(400);
     } finally {
       if (started !== undefined) await closeUiTestServer(started.server);
@@ -350,7 +369,7 @@ describe("(d) git route diagnostic — declared template, never the raw query va
     let started: TestServerHandle | undefined;
     try {
       started = await startTestServer(handlerDeps);
-      const response = await fetch(
+      const response = await started.browser.fetch(
         `${baseUrl(started.port)}/api/git/diff?path=${encodeURIComponent(`/${customerSegment}/config.json`)}`,
       );
       expect(response.status).toBe(400);

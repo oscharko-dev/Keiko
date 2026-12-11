@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../../coding-app-session/_support.js";
 import { resetServerLogger } from "../../../../../tests/support/activity-log-test-support.js";
 import {
   createBufferedServerLogSink,
@@ -58,6 +59,7 @@ let server: Server;
 let staticRoot = "";
 let workspaceRoot = "";
 let port = 0;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let adapter: FakeAdapter;
 let watchService: WorkspaceWatchService;
 
@@ -75,14 +77,20 @@ async function closeServer(srv: Server = server): Promise<void> {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server; port: number }> {
-  const probe = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0, handlerDeps });
+  const pairedDeps = { ...handlerDeps, codingAppSessionChannel: browser.channel };
+  const probe = createUiServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    port: 0,
+    handlerDeps: pairedDeps,
+  });
   const chosenPort = await listen(probe);
   await closeServer(probe);
   const next = createUiServer({
     staticRoot,
     csp: buildCspHeader([]),
     port: chosenPort,
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
   await new Promise<void>((resolve) => next.listen(chosenPort, UI_HOST, resolve));
   return { server: next, port: chosenPort };
@@ -121,6 +129,7 @@ function baseDeps(): UiHandlerDeps {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-watch-static-")));
   workspaceRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-watch-route-root-")));
   const built = await buildServer(baseDeps());
@@ -234,7 +243,7 @@ describe("workspace watch authority revocation logging (#3347)", () => {
     const built = await buildServer(deps);
     try {
       const controller = new AbortController();
-      const stream = await fetch(
+      const stream = await browser.fetch(
         `http://${UI_HOST}:${String(built.port)}/api/editor/workspace-watch/events?root=${encodeURIComponent(
           revocableRoot,
         )}`,
@@ -291,7 +300,7 @@ describe("workspace watch authority revocation logging (#3347)", () => {
     revoke();
     const built = await buildServer(deps);
     try {
-      const response = await fetch(
+      const response = await browser.fetch(
         `http://${UI_HOST}:${String(built.port)}/api/editor/workspace-watch/events?root=${encodeURIComponent(
           deniedRoot,
         )}`,
@@ -317,7 +326,7 @@ describe("workspace watch authority revocation logging (#3347)", () => {
 
 describe("workspace watch routes", () => {
   it("returns content-free health snapshots without absolute workspace roots", async () => {
-    const response = await fetch(
+    const response = await browser.fetch(
       `${baseUrl()}/api/editor/workspace-watch/snapshot?root=${encodeURIComponent(workspaceRoot)}`,
     );
     const text = await response.text();
@@ -329,7 +338,7 @@ describe("workspace watch routes", () => {
 
   it("streams snapshot, replayable deltas, and explicit snapshot-required gaps", async () => {
     const controller = new AbortController();
-    const stream = await fetch(
+    const stream = await browser.fetch(
       `${baseUrl()}/api/editor/workspace-watch/events?root=${encodeURIComponent(workspaceRoot)}`,
       { signal: controller.signal },
     );
@@ -351,7 +360,7 @@ describe("workspace watch routes", () => {
       await writeFile(join(workspaceRoot, "route-second.txt"), "second", "utf8");
       adapter.emit({ eventType: "rename", filename: "route-second.txt" });
       await readUntil(stream, "route-second.txt");
-      stale = await fetch(
+      stale = await browser.fetch(
         `${baseUrl()}/api/editor/workspace-watch/events?root=${encodeURIComponent(
           workspaceRoot,
         )}&lastEventId=0`,

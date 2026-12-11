@@ -82,6 +82,7 @@ export function fakePairingRequestBody(
 export function createPairedBrowserFixture(registryDeps?: SessionRegistryDeps): {
   readonly channel: CodingAppSessionChannel;
   readonly cookie: string;
+  readonly fetch: (input: string | URL, init?: RequestInit) => Promise<Response>;
 } {
   const channel = createCodingAppSessionChannel({
     registry: createSessionRegistry(registryDeps),
@@ -89,7 +90,20 @@ export function createPairedBrowserFixture(registryDeps?: SessionRegistryDeps): 
   });
   const pairing = channel.pair(fakePairingRequestBody());
   if (!pairing.paired) throw new Error("Could not pair test browser");
-  return { channel, cookie: `${APP_SESSION_COOKIE_NAME}=${pairing.cookieToken}` };
+  const cookie = `${APP_SESSION_COOKIE_NAME}=${pairing.cookieToken}`;
+  const platformFetch = globalThis.fetch;
+  return {
+    channel,
+    cookie,
+    fetch: (input, init): Promise<Response> => {
+      const url = new URL(input);
+      if (url.protocol !== "http:" || url.hostname !== UI_HOST)
+        throw new Error("The paired browser fixture only sends cookies to the local UI server.");
+      const headers = new Headers(init?.headers);
+      if (!headers.has("Cookie")) headers.set("Cookie", cookie);
+      return platformFetch(url, { ...init, headers });
+    },
+  };
 }
 
 /** A content source returning a fixed bounded payload to any paired session (journey canary). */
