@@ -148,11 +148,15 @@ export interface SupportReportDownload {
 // projection. Weak ownership follows the response through the report cache without retaining it.
 const browserDownloadExpiries = new WeakMap<DesktopSupportReportResponse, number>();
 
-/** A stable download target until the report action is dismissed or its cache is evicted. */
+/**
+ * A stable download target until the report action is dismissed or its cache is evicted. A
+ * client-only report already carries its canonical JSON, so it stays a browser download and never
+ * depends on the session that the server attachment requires (#4673).
+ */
 export function createSupportReportDownload(
   report: DesktopSupportReportResponse,
 ): SupportReportDownload {
-  if (report.downloadPath !== undefined)
+  if (report.downloadPath !== undefined && report.evidenceScope !== "client-only")
     return {
       href: report.downloadPath,
       fileName: `${report.fileName}.gz`,

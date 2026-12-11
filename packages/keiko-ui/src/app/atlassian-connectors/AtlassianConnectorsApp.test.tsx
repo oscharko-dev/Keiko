@@ -7,19 +7,28 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import AtlassianConnectorsApp from "./AtlassianConnectorsApp";
 import AtlassianConnectorsPage from "./page";
 
+// The connection flow itself is covered by its own tests; here only its presence matters.
+vi.mock("@/app/components/desktop/browser/BrowserApprovalNotice", () => ({
+  BrowserApprovalNotice: () => <button type="button">Connect browser</button>,
+}));
+
 function stubEmptyFetch(): void {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string): Promise<Response> =>
-      Promise.resolve({
-        ok: true,
-        status: 200,
-        headers: { get: (): string | null => null },
-        json: (): Promise<unknown> =>
-          Promise.resolve(
-            url.includes("action-approvals") ? { approvals: [] } : { credentials: [] },
-          ),
-      } as unknown as Response),
+      url === "/api/workspace/state"
+        ? Promise.resolve(
+            new Response(JSON.stringify({ workspace: { storageId: "c".repeat(64) } })),
+          )
+        : Promise.resolve({
+            ok: true,
+            status: 200,
+            headers: { get: (): string | null => null },
+            json: (): Promise<unknown> =>
+              Promise.resolve(
+                url.includes("action-approvals") ? { approvals: [] } : { credentials: [] },
+              ),
+          } as unknown as Response),
     ),
   );
 }
@@ -34,6 +43,19 @@ describe("AtlassianConnectorsApp route", () => {
     render(<AtlassianConnectorsApp />);
     expect(await screen.findByText("Atlassian connectors")).toBeInTheDocument();
     expect(await screen.findByText(/No connectors yet/i)).toBeInTheDocument();
+  });
+
+  // #4673: a direct cold visit without a browser session gets the connection flow, not the panel's
+  // ordinary data error, and the panel issues no connector request before the browser is paired.
+  it("offers the browser connection on a direct visit without a session", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response("{}", { status: 401 })));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<AtlassianConnectorsApp />);
+    expect(await screen.findByRole("button", { name: "Connect browser" })).toBeInTheDocument();
+    expect(screen.queryByTestId("acx-panel")).not.toBeInTheDocument();
+    const urls = fetchMock.mock.calls.map((call: unknown[]) => String(call[0]));
+    expect(urls).toContain("/api/workspace/state");
+    expect(urls.filter((url) => url.includes("atlassian"))).toEqual([]);
   });
 
   it("renders through the route page entry", async () => {
