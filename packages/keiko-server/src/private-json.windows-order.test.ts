@@ -1,15 +1,28 @@
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const protectedContents: string[] = [];
-const protectedDirectories: { readonly entries: string[]; readonly inherit: boolean }[] = [];
+const protectedDirectories: {
+  readonly path: string;
+  readonly entries: string[];
+  readonly inherit: boolean;
+}[] = [];
 vi.mock("@oscharko-dev/keiko-security/windows-owner-private", () => ({
   protectWindowsOwnerPrivateFile: vi.fn(
     (path: string, options: { readonly inheritToChildren?: boolean }): void => {
       if (statSync(path).isDirectory()) {
         protectedDirectories.push({
+          path,
           entries: readdirSync(path),
           inherit: options.inheritToChildren === true,
         });
@@ -47,17 +60,40 @@ describe("savePrivateJson DACL order", () => {
 
   // A staging file is owner-only from its creation: its own directory carries an inheritable
   // owner-only DACL before any staging file exists in it, so no handle opened before the file's own
-  // DACL step ever held inherited access.
-  it("protects a staging directory, inheritably, before any staging file exists in it", () => {
+  // DACL step ever held inherited access. Each publication creates its own directory exclusively,
+  // so a concurrent publisher never re-protects (and so never resets) a directory in use.
+  it("protects each publication's own staging directory, inheritably, while it is empty", () => {
     vi.spyOn(process, "platform", "get").mockReturnValue("win32");
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-private-json-order-")));
     try {
-      const target = join(dir, "capability.json");
-      savePrivateJson(target, { synthetic: "marker" }, (stem) => join("staging", `${stem}.json`));
-      expect(protectedDirectories).toEqual([{ entries: [], inherit: true }]);
-      expect(protectedContents).toEqual([""]);
-      expect(JSON.parse(readFileSync(target, "utf8"))).toEqual({ synthetic: "marker" });
+      const staged = (stem: string): string => join(`staging-${stem}`, `${stem}.json`);
+      savePrivateJson(join(dir, "capability-1983.json"), { synthetic: "first" }, staged);
+      savePrivateJson(join(dir, "capability-1984.json"), { synthetic: "second" }, staged);
+      expect(protectedDirectories.map(({ entries, inherit }) => ({ entries, inherit }))).toEqual([
+        { entries: [], inherit: true },
+        { entries: [], inherit: true },
+      ]);
+      expect(new Set(protectedDirectories.map(({ path }) => path)).size).toBe(2);
+      expect(protectedContents).toEqual(["", ""]);
+      expect(JSON.parse(readFileSync(join(dir, "capability-1984.json"), "utf8"))).toEqual({
+        synthetic: "second",
+      });
+      // Each publication removes its own staging directory after the rename.
+      expect(readdirSync(dir).sort()).toEqual(["capability-1983.json", "capability-1984.json"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("never stages into a directory it did not create itself", () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-private-json-order-")));
+    try {
+      mkdirSync(join(dir, "staging"));
+      expect(() => {
+        savePrivateJson(join(dir, "capability.json"), {}, (stem) => join("staging", stem));
+      }).toThrow(/EEXIST/u);
       expect(readdirSync(join(dir, "staging"))).toEqual([]);
+      expect(protectedDirectories).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

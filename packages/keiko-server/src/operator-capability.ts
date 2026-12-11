@@ -11,7 +11,7 @@ import {
   OPERATOR_CAPABILITY_HEADER,
   OPERATOR_CAPABILITY_FILE_MAX_BYTES,
   OPERATOR_CAPABILITY_SCHEMA_VERSION,
-  OPERATOR_CAPABILITY_STAGING_DIRECTORY,
+  operatorCapabilityStagingDirectoryName,
   operatorCapabilityStagingFileName,
   operatorCapabilityFileName,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -93,12 +93,15 @@ export function createOperatorCapability(stateDir: string, port: number): Operat
     publish: (): void => {
       try {
         // Staged under the capability's own name pattern, which every subprocess profile denies,
-        // in an owner-only directory whose protection each new staging file inherits.
+        // in this publication's own owner-only directory, whose protection the file inherits.
         savePrivateJson(
           path,
           { schemaVersion: OPERATOR_CAPABILITY_SCHEMA_VERSION, token },
           (stem) =>
-            join(OPERATOR_CAPABILITY_STAGING_DIRECTORY, operatorCapabilityStagingFileName(stem)),
+            join(
+              operatorCapabilityStagingDirectoryName(stem),
+              operatorCapabilityStagingFileName(stem),
+            ),
         );
         published = true;
       } catch (error) {

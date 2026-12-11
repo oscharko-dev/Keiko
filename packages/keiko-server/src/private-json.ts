@@ -17,6 +17,7 @@ import {
   mkdirSync,
   openSync,
   renameSync,
+  rmdirSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
@@ -105,43 +106,45 @@ export function savePrivateJson(
   }
   const tempPath = join(dir, tempName(privateJsonStagingStem()));
   const stagingDir = dirname(tempPath);
-  if (stagingDir !== dir) ensurePrivateStagingDirectory(stagingDir, resolvedPath);
+  const ownStagingDir = stagingDir !== dir;
+  if (ownStagingDir) createPrivateStagingDirectory(stagingDir, resolvedPath);
   try {
     writeDurableTextFile(tempPath, serializePrivateJson(raw), 0o600, protectOwnerPrivate);
     atomicPublishRename(tempPath, resolvedPath, { rename: renameSync });
     fsyncDirectory(dir);
   } finally {
-    if (existsSync(tempPath)) {
-      try {
-        unlinkSync(tempPath);
-      } catch {
-        // Best-effort cleanup only.
-      }
+    try {
+      if (existsSync(tempPath)) unlinkSync(tempPath);
+      if (ownStagingDir) rmdirSync(stagingDir);
+    } catch {
+      // Best-effort cleanup only; repair and uninstall own what an interrupted publication leaves.
     }
   }
 }
 
 /**
- * A staging directory of its own, below the target's directory, made owner-only before any staging
- * file exists in it: on Windows its protected DACL is inherited by every file created inside, so a
- * staging file is owner-only from the moment it is created, not only once `protect` has run (#4673).
+ * A staging directory that this one publication creates exclusively beside the target and makes
+ * owner-only while it is still empty: on Windows its protected DACL is inherited by the staging
+ * file created inside, so that file is owner-only from its creation. No other publisher shares or
+ * re-protects it, so its protection never passes through a reset while a file is created (#4673).
  */
-function ensurePrivateStagingDirectory(stagingDir: string, resolvedPath: string): void {
+function createPrivateStagingDirectory(stagingDir: string, resolvedPath: string): void {
   if (dirname(stagingDir) !== dirname(resolvedPath)) {
     throw new Error("refusing a staging directory outside the target's directory");
   }
-  mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
-  assertNoSymlinkedPathSegments(stagingDir);
-  if (!lstatSync(stagingDir).isDirectory()) {
-    throw new Error("refusing a staging path that is not a directory");
-  }
-  if (process.platform === "win32") {
-    protectWindowsOwnerPrivateFile(stagingDir, {
-      inheritToChildren: true,
-      securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID),
-    });
-  } else {
-    chmodSync(stagingDir, 0o700);
+  mkdirSync(stagingDir, { mode: 0o700 });
+  try {
+    if (process.platform === "win32") {
+      protectWindowsOwnerPrivateFile(stagingDir, {
+        inheritToChildren: true,
+        securityLogSink: processServerLogSinkFor(UNKNOWN_CORRELATION_ID),
+      });
+    } else {
+      chmodSync(stagingDir, 0o700);
+    }
+  } catch (error) {
+    rmdirSync(stagingDir);
+    throw error;
   }
 }
 

@@ -16,8 +16,8 @@ import { isProcessAlive, isProcessId } from "@oscharko-dev/keiko-security/proces
 import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
 import {
   isOperatorCapabilityFileName,
+  isOperatorCapabilityStagingDirectoryName,
   isOperatorCapabilityStagingFileName,
-  OPERATOR_CAPABILITY_STAGING_DIRECTORY,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 export {
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -1318,8 +1318,8 @@ function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
 // already at the cyclomatic-complexity ceiling before `logs/` (#2902); adding a ninth top-level
 // child directory here would keep pushing straight-line lookups over that budget instead of
 // growing this data table by one row.
-// #4673: the operator capability's owner-only staging directory owns exactly the staging files a
-// publication interrupted before its rename leaves behind, never a look-alike.
+// #4673: an operator capability publication's own staging directory owns exactly the staging file
+// a publication interrupted before its rename leaves behind, never a look-alike.
 const operatorCapabilityStagingSubtree: OwnedSubtree = {
   category: "lifecycle",
   whole: false,
@@ -1339,12 +1339,12 @@ const TOP_LEVEL_CHILD_SUBTREES: ReadonlyMap<string, OwnedSubtree> = new Map([
   [SUPPORT_INCIDENT_DIRECTORY_NAME, supportIncidentsSubtree],
   [SUPPORT_REPORT_DIRECTORY_NAME, supportReportsSubtree],
   [ACTIVITY_LOG_MANIFEST_DIRECTORY_NAME, activityLogManifestsSubtree],
-  [OPERATOR_CAPABILITY_STAGING_DIRECTORY, operatorCapabilityStagingSubtree],
 ]);
 
 function topLevelChildSubtree(name: string, absPath: string): OwnedSubtree | undefined {
   const direct = TOP_LEVEL_CHILD_SUBTREES.get(name);
   if (direct !== undefined) return direct;
+  if (isOperatorCapabilityStagingDirectoryName(name)) return operatorCapabilityStagingSubtree;
   if (isMkdtempOwnedDir(absPath, name, LAUNCHER_STATE_TMP_PREFIX)) return launcherTmpSubtree;
   if (isMkdtempOwnedDir(absPath, name, PORTABLE_REGISTRATION_TMP_PREFIX)) {
     return launcherTmpSubtree;

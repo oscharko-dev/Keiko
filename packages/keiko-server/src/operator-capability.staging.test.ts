@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { LOCAL_AUTHORITY_PATH_DENY_PATTERNS } from "@oscharko-dev/keiko-contracts/sensitive-path-patterns";
 import {
   isOperatorCapabilityStagingFileName,
-  OPERATOR_CAPABILITY_STAGING_DIRECTORY,
+  isOperatorCapabilityStagingDirectoryName,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { basename, dirname } from "node:path";
 import { createOperatorCapability } from "./operator-capability.js";
@@ -30,8 +30,8 @@ describe("operator capability staging (#4673)", () => {
     const tempName = vi.mocked(savePrivateJson).mock.calls[0]?.[2];
     expect(tempName).toBeDefined();
     const stagedPath = tempName?.(privateJsonStagingStem()) ?? "";
-    // In the owner-only staging directory, whose protection each new staging file inherits.
-    expect(dirname(stagedPath)).toBe(OPERATOR_CAPABILITY_STAGING_DIRECTORY);
+    // In this publication's own owner-only staging directory, whose protection the file inherits.
+    expect(isOperatorCapabilityStagingDirectoryName(dirname(stagedPath))).toBe(true);
     const staged = basename(stagedPath);
     expect(staged).not.toBe("operator-capability-41234.json");
     expect(LOCAL_AUTHORITY_PATH_DENY_PATTERNS.some((pattern) => globMatches(pattern, staged))).toBe(
