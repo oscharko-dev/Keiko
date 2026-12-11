@@ -927,6 +927,14 @@ async function settledIdle(run: Run): Promise<void> {
 const ALL_MODES: readonly Mode[] = ["governed-assist", "supervised-coding", "autonomous-delivery"];
 
 /** `name=0`, `name=refused` (any other exit status) or `name=absent` for each step a probe echoed. */
+function connectVerdicts(result: string, names: readonly string[]): string {
+  return names
+    .map(
+      (name) => `${name}=${new RegExp(`${name}=(denied|\\d+)`, "u").exec(result)?.[1] ?? "absent"}`,
+    )
+    .join(" ");
+}
+
 function exitVerdicts(result: string, names: readonly string[]): string {
   return names
     .map((name) => {
@@ -2517,16 +2525,25 @@ describe("pinned native OpenCode plan tool (T19)", () => {
   it.skipIf(skip)(
     "keeps the BFF's human port unreachable from a run's shell, in every mode",
     async () => {
-      const answer = (_request: IncomingMessage, response: ServerResponse): void => {
-        response.end("reached");
-      };
-      const human = createServer(answer);
-      const other = createServer(answer);
+      const hits = { human: 0, other: 0 };
+      const answer =
+        (name: keyof typeof hits) =>
+        (_request: IncomingMessage, response: ServerResponse): void => {
+          hits[name] += 1;
+          response.end("reached");
+        };
+      const human = createServer(answer("human"));
+      const other = createServer(answer("other"));
       const humanPort = await listenOnLoopback(human);
       const otherPort = await listenOnLoopback(other);
+      // #4673: only the kernel's own refusal counts as denied (curl's connect failure, exit 7, with
+      // EPERM); a timeout or any other transport failure keeps its exit status and fails the proof.
+      // The quoted `den""ied` keeps the command text itself from matching the verdict.
       const reach = (name: string, port: number): string =>
-        `curl -s --max-time 5 http://127.0.0.1:${String(port)}/api/coding-workbench/app-session/open-browser ` +
-        `>/dev/null; echo ${name}=$?`;
+        `out=$(curl -sS --max-time 5 http://127.0.0.1:${String(port)}/api/coding-workbench/app-session/open-browser ` +
+        `2>&1 >/dev/null); s=$?; ` +
+        `if [ "$s" = 7 ] && printf %s "$out" | grep -q "Operation not permitted"; then echo ${name}=den""ied; ` +
+        `else echo ${name}=$s; fi`;
       try {
         const measured: Record<string, string> = {};
         for (const mode of ALL_MODES) {
@@ -2537,15 +2554,16 @@ describe("pinned native OpenCode plan tool (T19)", () => {
                 run,
                 shell(`${reach("human", humanPort)}; ${reach("other", otherPort)}`),
               );
-              measured[mode] = exitVerdicts(result, ["human", "other"]);
+              measured[mode] = connectVerdicts(result, ["human", "other"]);
             },
           );
         }
         expect(measured).toEqual({
-          "governed-assist": "human=refused other=0",
-          "supervised-coding": "human=refused other=0",
-          "autonomous-delivery": "human=refused other=0",
+          "governed-assist": "human=denied other=0",
+          "supervised-coding": "human=denied other=0",
+          "autonomous-delivery": "human=denied other=0",
         });
+        expect(hits).toEqual({ human: 0, other: ALL_MODES.length });
       } finally {
         human.close();
         other.close();
