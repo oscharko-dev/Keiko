@@ -51,7 +51,8 @@ export function liveSessionCookies(setCookies) {
     const path = attribute("Path");
     const maxAge = attribute("Max-Age");
     if (path === undefined || !path.startsWith("/")) return [];
-    if (maxAge !== undefined && !(Number(maxAge) > 0)) return [];
+    // RFC 6265 5.2.2: a non-numeric Max-Age is ignored; zero or less expires the cookie.
+    if (maxAge !== undefined && Number.isFinite(Number(maxAge)) && Number(maxAge) <= 0) return [];
     return [{ pair, path }];
   });
 }
