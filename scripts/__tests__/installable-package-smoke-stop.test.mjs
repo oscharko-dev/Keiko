@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { activityLogSegmentFileName } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { spawn } from "node:child_process";
-import { logHasGracefulProcessExit, stopChild } from "../installable-package-smoke.mjs";
+import {
+  logHasGracefulProcessExit,
+  stopChild,
+  trackChildClose,
+} from "../installable-package-smoke.mjs";
 import { activityLogSnapshot, readActivityLogSince } from "../lib/activity-log-files.mjs";
 
 function line(event) {
@@ -109,6 +113,29 @@ describe("stopChild", () => {
     await new Promise((ready) => child.stdout.once("data", ready));
     await stopChild(child);
     expect(child.signalCode).toBe("SIGKILL");
+    expect(stdoutClosed).toBe(true);
+  }, 20_000);
+
+  // #4673: a child that already exited while a descendant still holds its output is awaited until
+  // that output closes.
+  it("waits for the output of an already-exited child to close", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 800)'], { stdio: ['ignore', 'inherit', 'inherit'] }); process.exit(0);",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    trackChildClose(child);
+    let stdoutClosed = false;
+    child.stdout.on("close", () => {
+      stdoutClosed = true;
+    });
+    child.stdout.resume();
+    await new Promise((exited) => child.once("exit", exited));
+    expect(stdoutClosed).toBe(false);
+    await stopChild(child);
     expect(stdoutClosed).toBe(true);
   }, 20_000);
 });

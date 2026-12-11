@@ -2718,13 +2718,30 @@ function reapLimit(closed) {
   });
 }
 
+// The child's close (exit plus closed stdio), captured when it is spawned, so a child that already
+// exited while a descendant still holds its output is awaited too.
+const childCloses = new WeakMap();
+
+export function trackChildClose(child) {
+  let closed = childCloses.get(child);
+  if (closed === undefined) {
+    closed = new Promise((resolvePromise) => {
+      child.once("close", () => resolvePromise(true));
+    });
+    childCloses.set(child, closed);
+  }
+  return closed;
+}
+
 // Stops the UI child and resolves only once it exited and its stdio closed, so the caller never
 // removes the fixture under a live process; a child that cannot be reaped fails the smoke.
 export async function stopChild(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const closed = new Promise((resolvePromise) => {
-    child.once("close", () => resolvePromise(true));
-  });
+  const closed = trackChildClose(child);
+  if (child.exitCode !== null || child.signalCode !== null) {
+    if (!(await Promise.race([closed, reapLimit(closed)])))
+      throw smokeGateFailure("keiko ui child output did not close after it exited");
+    return;
+  }
   child.kill("SIGTERM");
   const escalate = globalThis.setTimeout(() => child.kill("SIGKILL"), CHILD_TERM_GRACE_MS);
   try {
@@ -2937,6 +2954,7 @@ export async function assertPackagedUi(tmp) {
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  trackChildClose(child);
   writeLauncherSecret(child, pairingSecret);
   child.stdout?.on("data", (chunk) => stdoutChunks.push(String(chunk)));
   child.stderr?.on("data", (chunk) => stderrChunks.push(String(chunk)));
