@@ -277,24 +277,34 @@ async function stopRun(page: Page, runId: string | undefined): Promise<void> {
   expect(stopped.ok(), await stopped.text()).toBe(true);
 }
 
-// The terminal outcome a finished journey may settle in. A Full access run whose commit the journey
-// refused never succeeds: ADR-0137 fails it truthfully as `delivery-not-evidenced` when it settles
-// by itself, and the operator stop cancels it otherwise -- in whichever order the two land.
-function settledOutcome(
-  expected: "succeeded" | "undelivered",
-  current: CodingWorkbenchRuntimeSnapshot,
-): string {
-  if (current.state === "cancelled") return "cancelled";
-  if (expected === "succeeded") return current.state === "succeeded" ? "succeeded" : "pending";
-  return current.state === "failed" && current.failureCode === "delivery-not-evidenced"
-    ? "undelivered"
-    : "pending";
+async function runSnapshot(page: Page, runId: string): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const response = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`);
+  expect(response.ok()).toBe(true);
+  return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
 }
 
-async function finish(
-  page: Page,
-  expected: "succeeded" | "revoked" | "undelivered" = "succeeded",
-): Promise<void> {
+// A Full access run whose commit the journey refused must settle by itself, without an operator
+// stop, as `failed` with `delivery-not-evidenced` (ADR-0137): it never reports a success it did not
+// deliver. Only after that assertion does teardown cancel a run that is somehow still live, so the
+// cleanup can never satisfy the behaviour the journey proves.
+async function finishUndelivered(page: Page): Promise<void> {
+  const runId = (await snapshot(page)).runId;
+  expect(runId, "the journey's run id").toBeTruthy();
+  await control("finish");
+  try {
+    await expect
+      .poll(async () => {
+        const current = await runSnapshot(page, runId ?? "");
+        return `${current.state}:${current.failureCode ?? "none"}`;
+      })
+      .toBe("failed:delivery-not-evidenced");
+  } finally {
+    const current = await runSnapshot(page, runId ?? "");
+    if (!/^(?:succeeded|failed|cancelled)$/u.test(current.state)) await stopRun(page, runId);
+  }
+}
+
+async function finish(page: Page, expected: "succeeded" | "revoked" = "succeeded"): Promise<void> {
   await control("finish");
   const current = await snapshot(page);
   if (expected === "revoked") {
@@ -304,9 +314,7 @@ async function finish(
   // Same terminal cleanup as the existing functional harness: a scripted child can settle its
   // stop before the operator request lands. Neither outcome establishes live-model qualification.
   if (current.state !== "succeeded") await stopRun(page, current.runId);
-  const accepted =
-    expected === "succeeded" ? /^(?:succeeded|cancelled)$/u : /^(?:undelivered|cancelled)$/u;
-  await expect.poll(async () => settledOutcome(expected, await snapshot(page))).toMatch(accepted);
+  await expect.poll(async () => (await snapshot(page)).state).toMatch(/^(?:succeeded|cancelled)$/u);
 }
 
 for (const mode of ["autonomous-delivery", "supervised-coding", "governed-assist"] as const) {
@@ -374,7 +382,7 @@ test("#3386 @coding-issue-commit dirty worktree cannot become an approvable prop
   );
   await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
   expect(git(root, ["rev-parse", "HEAD"])).toBe(before);
-  await finish(page, "undelivered");
+  await finishUndelivered(page);
   completedCases.push("dirty-worktree-refused");
 });
 
@@ -402,7 +410,7 @@ test("#3386 @coding-issue-commit staged drift after review cannot execute", asyn
     "Commit proposal changed",
   );
   await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  await finish(page, "undelivered");
+  await finishUndelivered(page);
   completedCases.push("staged-drift-refused");
 });
 

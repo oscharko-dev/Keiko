@@ -440,12 +440,15 @@ async function proveRevocationSurfacesRepairState(page: Page, runId: string): Pr
   });
   expect(signedOut.ok()).toBe(true);
   await page.getByRole("button", { name: "Pause run" }).click();
-  await expect(runtimeQuestions(page)).toHaveAttribute("data-question-state", "unpaired", {
-    timeout: 15_000,
-  });
+  // The question was answered before this step, and since #4586 the questions surface renders
+  // inline only while a question is pending. The unpaired state is now named in the live run
+  // status narration (release-audit F-08), and no question surface or question content remains.
   await expect(
-    runtimeQuestions(page).getByText("not paired for question content", { exact: false }),
-  ).toBeVisible();
+    workbench(page)
+      .getByRole("status")
+      .filter({ hasText: "Workbench is not paired. Open Keiko from the launcher." }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(runtimeQuestions(page)).toHaveCount(0);
   // The refused Pause makes the window inspect its pairing again, so it is now confirmed unpaired
   // and the Changes panel names that cause (release-audit F-08) instead of the generic refusal it
   // showed while the browser still believed itself paired. The disclosure stays open throughout.
