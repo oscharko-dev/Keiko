@@ -77,8 +77,38 @@ function packument(tarball: Buffer): string {
   });
 }
 
-async function startFixture(): Promise<Fixture> {
+type Release = () => Promise<void> | void;
+
+/** Releases every acquired resource in reverse order, also after a partial setup. */
+async function releaseAll(releases: Release[]): Promise<void> {
+  const results = await Promise.allSettled(
+    releases
+      .splice(0)
+      .reverse()
+      .map(async (release): Promise<void> => {
+        await release();
+      }),
+  );
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure !== undefined) throw failure.reason;
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.close((error) => {
+      if (error === undefined) resolve();
+      else reject(error);
+    });
+  });
+}
+
+// Each resource is owned by `releases` as soon as it is acquired, so a setup that fails part-way
+// still releases what it already holds.
+async function startFixture(releases: Release[]): Promise<Fixture> {
   const root = mkdtempSync(join(tmpdir(), "keiko-registry-positive-"));
+  releases.push(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
   const home = join(root, "home");
   mkdirSync(home);
   const tls = registryCertificate(root);
@@ -101,6 +131,7 @@ async function startFixture(): Promise<Fixture> {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
+  releases.push(() => closeServer(server));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("no TCP address");
   let dialled = 0;
@@ -111,6 +142,7 @@ async function startFixture(): Promise<Fixture> {
       return connect({ host: "127.0.0.1", port: address.port });
     },
   });
+  releases.push(() => proxy.close());
   const cafile = join(root, "registry-ca.crt");
   writeFileSync(cafile, tls.cert);
   const env: NodeJS.ProcessEnv = {
@@ -148,20 +180,15 @@ async function npmInstall(fixture: Fixture, env: NodeJS.ProcessEnv): Promise<num
 describe.skipIf(process.platform === "win32")(
   "npm installs a registry package through the proxy",
   () => {
+    const releases: Release[] = [];
     let fixture: Fixture;
 
     beforeAll(async () => {
-      fixture = await startFixture();
+      fixture = await startFixture(releases);
     }, 60_000);
 
     afterAll(async () => {
-      await fixture.proxy.close();
-      await new Promise<void>((resolve) => {
-        fixture.server.close(() => {
-          resolve();
-        });
-      });
-      rmSync(fixture.root, { recursive: true, force: true });
+      await releaseAll(releases);
     });
 
     it("fetches the manifest and the tarball through accepted tunnels and installs the package", async () => {
@@ -194,3 +221,26 @@ describe.skipIf(process.platform === "win32")(
     }, 120_000);
   },
 );
+
+describe("registry fixture release", () => {
+  it("releases every acquired resource in reverse order even when one release fails", async () => {
+    const order: string[] = [];
+    const releases: Release[] = [
+      (): void => {
+        order.push("root");
+      },
+      (): void => {
+        order.push("server");
+        throw new Error("close failed");
+      },
+      (): void => {
+        order.push("proxy");
+      },
+    ];
+
+    await expect(releaseAll(releases)).rejects.toThrow("close failed");
+
+    expect(order).toEqual(["proxy", "server", "root"]);
+    expect(releases).toHaveLength(0);
+  });
+});
