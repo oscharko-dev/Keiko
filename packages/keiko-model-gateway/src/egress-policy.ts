@@ -175,10 +175,25 @@ function nat64EmbeddedIpv4(
   return isNat64Prefix ? hextetPairToIpv4(hextets[6], hextets[7]) : undefined;
 }
 
+// RFC 3056 6to4 (2002::/16) carries an IPv4 address in hextets 1 and 2, and the deprecated RFC 4291
+// IPv4-compatible form (::a.b.c.d) in the low 32 bits; both classify as the address they embed
+// (#4673). `::` and `::1` are decided before this, as unspecified and loopback.
+function sixToFourOrCompatibleIpv4(
+  hextets: readonly number[],
+): readonly [number, number, number, number] | undefined {
+  if (hextets[0] === 0x2002) return hextetPairToIpv4(hextets[1], hextets[2]);
+  const isCompatible = hextets.slice(0, 6).every((value) => value === 0);
+  return isCompatible ? hextetPairToIpv4(hextets[6], hextets[7]) : undefined;
+}
+
 function embeddedIpv4FromHextets(
   hextets: readonly number[],
 ): readonly [number, number, number, number] | undefined {
-  return mappedIpv4FromHextets(hextets) ?? nat64EmbeddedIpv4(hextets);
+  return (
+    mappedIpv4FromHextets(hextets) ??
+    nat64EmbeddedIpv4(hextets) ??
+    sixToFourOrCompatibleIpv4(hextets)
+  );
 }
 
 function isIpv6Multicast(hextets: readonly number[]): boolean {
