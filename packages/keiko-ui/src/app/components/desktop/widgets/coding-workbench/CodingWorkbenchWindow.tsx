@@ -154,7 +154,12 @@ import {
   type ChatSessionCatalog,
 } from "../../context/ChatSessionContext";
 import { useGatewayModelCatalogSettled } from "../../hooks/useChatSession";
-import { usePrivateDraft, useChatDraftUnloadGuard } from "../../hooks/useChatDraft";
+import {
+  usePrivateDraft,
+  useChatDraftUnloadGuard,
+  type ChatDraftPersistence,
+} from "../../hooks/useChatDraft";
+import { ChatDraftStatus } from "../../ChatDraftStatus";
 import {
   useRepositoryBranchState,
   type RepositoryBranchState,
@@ -1270,12 +1275,13 @@ const RUN_STARTING_MUTATIONS: ReadonlySet<CodingWorkbenchMutationKind | null> = 
  */
 function useWorkbenchComposerDraft(
   draftKey: string | undefined,
-): readonly [string, (value: string) => void] {
+): readonly [string, (value: string) => void, ChatDraftPersistence | undefined] {
   const key =
     draftKey !== undefined && isCodingWorkbenchDraftWindowId(draftKey) ? draftKey : undefined;
   const draft = usePrivateDraft(key, "coding-workbench");
   useChatDraftUnloadGuard(draft.controller, 0);
-  return [draft.text, draft.setText];
+  // A refused or failed save keeps the typed task and is shown with a retry, as in Chat.
+  return [draft.text, draft.setText, key === undefined ? undefined : draft.persistence];
 }
 
 export function CodingWorkbenchWindow({
@@ -1326,7 +1332,7 @@ export function CodingWorkbenchWindow({
     workspace: activeWorkspace,
   });
   useCodingWorkbenchIdentityEvidence(runtimeState);
-  const [draftIntent, setDraftIntent] = useWorkbenchComposerDraft(draftKey);
+  const [draftIntent, setDraftIntent, draftPersistence] = useWorkbenchComposerDraft(draftKey);
   const activeRunConflict = useActiveRunConflictNotice({
     state: runtimeState,
     taskIntent: draftIntent,
@@ -1498,6 +1504,7 @@ export function CodingWorkbenchWindow({
         selectedBranch={selectedBranch}
         taskIntent={taskIntent}
         draftOwner={draftOwner}
+        draftPersistence={draftPersistence}
         onTaskIntentChange={activeRunConflict.onTaskIntentChange}
         activeRunElsewhere={activeRunConflict.visible}
         focusRef={focusRef}
@@ -1799,6 +1806,8 @@ interface WorkbenchContentProps {
   readonly taskIntent: string;
   /** Who the draft belongs to; counted up each time the task is left and the draft reset. */
   readonly draftOwner: number;
+  /** The private draft's save state; a refused or failed save is shown above the composer. */
+  readonly draftPersistence: ChatDraftPersistence | undefined;
   readonly onTaskIntentChange: (taskIntent: string) => void;
   /** Another window of this installation holds the active run; the typed task was kept (U-14). */
   readonly activeRunElsewhere: boolean;
@@ -2117,6 +2126,7 @@ function WorkbenchColumns(
     locationState,
     taskIntent,
     draftOwner,
+    draftPersistence,
     onTaskIntentChange,
     activeRunElsewhere,
     focusRef,
@@ -2614,6 +2624,7 @@ function WorkbenchColumns(
             the repository control, its growth (readiness, a wrapped announcement) never moves that
             control while a gesture on it is under way, also when a small window overflows the dock. */}
         {runStatus}
+        <ChatDraftStatus persistence={draftPersistence} />
         {taskComposer}
       </div>
     </div>
