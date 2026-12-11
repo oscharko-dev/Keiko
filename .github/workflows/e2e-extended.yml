@@ -129,16 +129,6 @@ jobs:
           name: extended-e2e-failure-${{ env.SUITE_SLUG }}
           path: test-results/
           retention-days: 14
-      # The server's body-free Activity Log (ADR-0173) is what locates a server-side failure; the
-      # trace only shows the browser's side of it.
-      - name: Upload failure Activity Log
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: extended-e2e-activity-log-${{ env.SUITE_SLUG }}
-          path: /tmp/keiko-e2e/**/logs/activity-*.jsonl
-          if-no-files-found: ignore
-          retention-days: 14
 
   # Issue #2474 — the Code-task journeys (#2385 tracer, #2386 authority, #2387 research/skills/
   # subagents) boot dedicated TEST-ONLY server entries through owned Playwright configs and are
@@ -194,14 +184,6 @@ jobs:
         with:
           name: code-task-e2e-failure
           path: test-results/
-          retention-days: 14
-      - name: Upload failure Activity Log
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: code-task-e2e-activity-log
-          path: /tmp/keiko-e2e/**/logs/activity-*.jsonl
-          if-no-files-found: ignore
           retention-days: 14
 
   code-task-real-binary:
