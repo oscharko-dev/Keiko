@@ -9,6 +9,7 @@ import type {
   CodingWorkbenchRuntimeUnavailableReason,
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts";
+import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
 import {
   createFetchEditorAgentHttpTransport,
   EditorAgentHttpClient,
@@ -444,7 +445,10 @@ function activatedPorts(
       input.editorAgentClient ??
       new EditorAgentHttpClient({
         baseUrl: new URL(endpoints.gatewayUrl).origin,
-        transport: createFetchEditorAgentHttpTransport(input.fetch ?? fetch),
+        // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
+        transport: createFetchEditorAgentHttpTransport(
+          bffInternalDispatchFetch(input.fetch ?? fetch),
+        ),
       }),
   };
 }

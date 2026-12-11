@@ -4,6 +4,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
+import { isBffInternalDispatch } from "./bff-internal-dispatch.js";
 import { resolveCorrelationId } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
 import {
@@ -41,20 +42,26 @@ const ROUTE_AUTHORITY_REFUSED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+interface RouteIdentity {
+  readonly authority?: RouteAuthority | undefined;
+  readonly pattern: string;
+}
+
 type AuthorityDeps = Pick<UiHandlerDeps, "codingAppSessionChannel" | "activityLog" | "diagnostics">;
 
 function refusalReason(
   deps: AuthorityDeps,
   req: IncomingMessage,
-  authority: RouteAuthority | undefined,
+  route: RouteIdentity,
 ): RefusalReason | undefined {
-  switch (authority) {
+  switch (route.authority) {
     // Bootstrap routes have their own proof protocol. Runtime handlers verify a run capability.
     case "public":
     case "runtime":
       return undefined;
     case "human":
       if (req.headers.authorization !== undefined) return "authorization-header-on-human-route";
+      if (isBffInternalDispatch(req, route.pattern)) return undefined;
       return resolveAppSessionReadAuthority(deps, req, { refreshInactivity: false }) === undefined
         ? "missing-human-authority"
         : undefined;
@@ -67,9 +74,9 @@ function refusalReason(
 export function checkBffRouteAuthority(
   deps: AuthorityDeps,
   req: IncomingMessage,
-  route: { readonly authority?: RouteAuthority | undefined; readonly pattern: string },
+  route: RouteIdentity,
 ): boolean {
-  const reason = refusalReason(deps, req, route.authority);
+  const reason = refusalReason(deps, req, route);
   if (reason === undefined) return true;
   const correlationId = resolveCorrelationId(req);
   const event = activityLogEvent(

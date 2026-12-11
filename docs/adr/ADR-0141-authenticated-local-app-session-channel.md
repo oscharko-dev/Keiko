@@ -117,6 +117,13 @@ a WebSocket. The check observes the session without renewing inactivity. An HTTP
 a constant `401 BROWSER_SESSION_REQUIRED`, independent of the requested object. The Activity Log
 records the request correlation, route template, and a closed refusal reason.
 
+The BFF's own server-side Editor agent client (the Editor producer turn and the OpenCode Editor
+bridge) reaches four human Editor routes over loopback without a browser: agent sessions,
+snapshot, actions and verification agent runs. It presents a per-process dispatch credential that
+the BFF draws at start and keeps only in memory, never in an environment, file, argument or log.
+The check compares it in constant time and accepts it on those four routes only; every other human
+route still requires a paired session, and an Authorization header is refused on all of them.
+
 The gateway, tool facade, repository relay, and MCP relay continue to verify their own run-bound
 credentials. The browser's session travels only on browser route scopes. Health, static assets,
 and the pairing and recovery exchanges remain available before pairing. The bootstrap exchanges

@@ -20,6 +20,7 @@ import {
   type ToolCallResult,
   type ToolPort,
 } from "@oscharko-dev/keiko-harness";
+import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
 import {
   createFetchEditorAgentHttpTransport,
   EditorAgentHttpClient,
@@ -387,7 +388,8 @@ function buildProducerToolHost(
       host: new EditorAgentToolHost({
         client: new EditorAgentHttpClient({
           baseUrl: origin,
-          transport: createFetchEditorAgentHttpTransport(),
+          // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
+          transport: createFetchEditorAgentHttpTransport(bffInternalDispatchFetch()),
         }),
         authorityRef,
         rootBinding,
