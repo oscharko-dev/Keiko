@@ -16,13 +16,7 @@ import { probeGatewayToolCalling } from "../../../packages/keiko-server/dist/gat
 import { openBrowser } from "../jira-chat-lab/browser-read.mjs";
 import { redeemWorkflowBrowserSession } from "../jira-chat-lab/browser-workflow-turn.mjs";
 import { LabError, labFailure, privateLabRoot, requireLab } from "./lab-session.mjs";
-import {
-  composeWithRuntimeListener,
-  labActivityLog,
-  selectPort,
-  serveProduct,
-  systemProgramPaths,
-} from "./settings-browser.mjs";
+import { selectPort, startLabProduct, systemProgramPaths } from "./settings-browser.mjs";
 
 /**
  * Shared machinery of the Release 2 and Milestone 2 lab walks: argument parsing, the verified local
@@ -290,20 +284,23 @@ function productEnvironment(directory, port, secret, { devLane, hostEnvironment,
  */
 async function startWalkProduct(directory, port, secret, projectPath, options = {}) {
   const { devLane = false, fileDialog, hostEnvironment = true } = options;
-  const { activityLog, closeLog } = labActivityLog(directory);
-  const { deps, runtimeLoopback } = await composeWithRuntimeListener(devLane, (runtimeEnv) => {
-    const composed = buildUiHandlerDeps({
-      configPath: join(directory, "keiko.config.json"),
-      evidenceDir: join(directory, "evidence"),
-      uiDbPath: join(directory, "ui.db"),
-      env: productEnvironment(directory, port, secret, { devLane, hostEnvironment, runtimeEnv }),
-      activityLog,
-    });
-    if (fileDialog !== undefined) composed.nativeFileDialog = { adapter: fileDialog };
-    composed.store.createProject(projectPath);
-    return composed;
+  return await startLabProduct(directory, port, {
+    nativeCoding: devLane,
+    compose: (runtimeEnv, activityLog) => {
+      const composed = buildUiHandlerDeps({
+        configPath: join(directory, "keiko.config.json"),
+        evidenceDir: join(directory, "evidence"),
+        uiDbPath: join(directory, "ui.db"),
+        env: productEnvironment(directory, port, secret, { devLane, hostEnvironment, runtimeEnv }),
+        activityLog,
+      });
+      if (fileDialog !== undefined) composed.nativeFileDialog = { adapter: fileDialog };
+      return composed;
+    },
+    prepare: (deps) => {
+      deps.store.createProject(projectPath);
+    },
   });
-  return await serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback });
 }
 
 /**

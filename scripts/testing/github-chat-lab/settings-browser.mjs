@@ -72,29 +72,39 @@ export function labActivityLog(directory) {
 }
 
 /**
- * The product's native Coding runtime reaches only its own runtime listener (ADR-0141), reserved
- * before the handler dependencies are composed because they name its port. `compose` receives the
- * environment entry for that port; the listener is closed if composition fails.
+ * The one owner of a lab product start, from the log binding through both listener binds. The
+ * native Coding runtime reaches only its own runtime listener (ADR-0141), reserved before the
+ * handler dependencies are composed because they name its port; `compose` receives that
+ * environment entry and the log sink, and `prepare` seeds the composed product. Any failure on the
+ * way closes the runtime listener, disposes what was composed and releases the process logger.
  */
-export async function composeWithRuntimeListener(nativeCoding, compose) {
-  const runtimeLoopback = nativeCoding ? await listenRuntimeLoopback() : undefined;
+export async function startLabProduct(directory, port, { nativeCoding, compose, prepare }) {
+  const { activityLog, closeLog } = labActivityLog(directory);
+  let runtimeLoopback;
+  let deps;
   try {
+    runtimeLoopback = nativeCoding ? await listenRuntimeLoopback() : undefined;
     const runtimeEnv =
       runtimeLoopback === undefined
         ? {}
         : { [KEIKO_RUNTIME_PORT_ENV]: String(runtimeLoopback.port) };
-    return { deps: compose(runtimeEnv), runtimeLoopback };
+    deps = compose(runtimeEnv, activityLog);
+    await prepare?.(deps);
+    return await serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback });
   } catch (error) {
     await runtimeLoopback?.close();
+    await deps?.dispose?.();
+    closeLog();
     throw error;
   }
 }
 
 /**
  * Serves the built UI and the product's handlers on one loopback port, and the runtime routes on
- * the runtime listener when one is given; returns the function that stops them.
+ * the runtime listener when one is given; returns the function that stops them. A failed start is
+ * cleaned up by its owner, `startLabProduct`.
  */
-export async function serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback }) {
+async function serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback }) {
   const csp = buildCspHeader(JSON.parse(readFileSync(HASHES, "utf8")));
   const server = createUiServer({
     port,
@@ -104,14 +114,7 @@ export async function serveProduct(deps, port, { activityLog, closeLog, runtimeL
     activityLog,
     runtimeLoopback,
   });
-  try {
-    await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
-  } catch (error) {
-    await runtimeLoopback?.close();
-    await deps.dispose?.();
-    closeLog();
-    throw error;
-  }
+  await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
   return async () => {
     try {
       server.closeAllConnections();
@@ -124,37 +127,39 @@ export async function serveProduct(deps, port, { activityLog, closeLog, runtimeL
 }
 
 export async function startProduct(directory, port, secret, { nativeCoding = false } = {}) {
-  const { activityLog, closeLog } = labActivityLog(directory);
-  const { deps, runtimeLoopback } = await composeWithRuntimeListener(nativeCoding, (runtimeEnv) =>
-    buildUiHandlerDeps({
-      configPath: join(directory, "keiko.config.json"),
-      evidenceDir: join(directory, "evidence"),
-      uiDbPath: join(directory, "ui.db"),
-      env: {
-        ...(nativeCoding
-          ? {
-              PATH: [dirname(process.execPath), ...systemProgramPaths()].join(delimiter),
-              KEIKO_CODING_RUNTIME_DEV_LANE: "1",
-              KEIKO_CLI_BIN_PATH: fileURLToPath(
-                new URL("../../../dist/cli/index.js", import.meta.url),
-              ),
-              KEIKO_UI_PORT: String(port),
-              ...runtimeEnv,
-            }
-          : {}),
-        KEIKO_STATE_DIR: directory,
-        KEIKO_MEMORY_DIR: join(directory, "memory"),
-        KEIKO_OS_KEYCHAIN: "off",
-        [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret,
-      },
-      activityLog,
-    }),
-  );
-  const projectPath = join(directory, "workspace");
-  mkdirSync(projectPath, { recursive: true, mode: 0o700 });
-  if (!deps.store.listProjects().some(({ path }) => path === projectPath))
-    deps.store.createProject(projectPath);
-  return await serveProduct(deps, port, { activityLog, closeLog, runtimeLoopback });
+  return await startLabProduct(directory, port, {
+    nativeCoding,
+    compose: (runtimeEnv, activityLog) =>
+      buildUiHandlerDeps({
+        configPath: join(directory, "keiko.config.json"),
+        evidenceDir: join(directory, "evidence"),
+        uiDbPath: join(directory, "ui.db"),
+        env: {
+          ...(nativeCoding
+            ? {
+                PATH: [dirname(process.execPath), ...systemProgramPaths()].join(delimiter),
+                KEIKO_CODING_RUNTIME_DEV_LANE: "1",
+                KEIKO_CLI_BIN_PATH: fileURLToPath(
+                  new URL("../../../dist/cli/index.js", import.meta.url),
+                ),
+                KEIKO_UI_PORT: String(port),
+                ...runtimeEnv,
+              }
+            : {}),
+          KEIKO_STATE_DIR: directory,
+          KEIKO_MEMORY_DIR: join(directory, "memory"),
+          KEIKO_OS_KEYCHAIN: "off",
+          [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret,
+        },
+        activityLog,
+      }),
+    prepare: (deps) => {
+      const projectPath = join(directory, "workspace");
+      mkdirSync(projectPath, { recursive: true, mode: 0o700 });
+      if (!deps.store.listProjects().some(({ path }) => path === projectPath))
+        deps.store.createProject(projectPath);
+    },
+  });
 }
 
 export async function openPodHub(page) {

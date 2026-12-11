@@ -1,10 +1,26 @@
 // The labs that start native Coding compose the product the way `keiko ui` does (ADR-0141): the
-// runtime routes get their own loopback listener, named in the composition environment, and a
-// failed composition does not leave that listener open.
-import { connect } from "node:net";
-import { describe, expect, it } from "vitest";
+// runtime routes get their own loopback listener, named in the composition environment, and one
+// owner releases that listener, the composed product and the process logger on every failed start.
+import { mkdtempSync, rmSync } from "node:fs";
+import { connect, createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getServerLogger } from "@oscharko-dev/keiko-activity-log";
 
-import { composeWithRuntimeListener } from "../testing/github-chat-lab/settings-browser.mjs";
+import { startLabProduct } from "../testing/github-chat-lab/settings-browser.mjs";
+
+const roots = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function labDirectory() {
+  const root = mkdtempSync(join(tmpdir(), "keiko-lab-start-"));
+  roots.push(root);
+  return root;
+}
 
 function accepts(port) {
   return new Promise((resolve) => {
@@ -17,31 +33,61 @@ function accepts(port) {
   });
 }
 
-describe("lab runtime listener composition", () => {
-  it("names a listening runtime port in the composition environment", async () => {
-    const { deps, runtimeLoopback } = await composeWithRuntimeListener(true, (env) => env);
+async function failedStart(options, port = 1) {
+  const logger = getServerLogger();
+  const dispose = vi.fn();
+  let runtimePort;
+  const failure = await startLabProduct(labDirectory(), port, {
+    ...options,
+    compose: (env, activityLog) => {
+      expect(activityLog).toBeDefined();
+      runtimePort = Number(env.KEIKO_RUNTIME_PORT);
+      return { dispose, store: {} };
+    },
+  }).catch((error) => error);
+  return { failure, dispose, runtimePort, loggerRestored: getServerLogger() === logger };
+}
+
+describe("lab product start", () => {
+  it("releases the runtime listener, the product and the logger when preparation fails", async () => {
+    const { failure, dispose, runtimePort, loggerRestored } = await failedStart({
+      nativeCoding: true,
+      prepare: () => {
+        throw Object.assign(new Error("workspace is a file"), { code: "EEXIST" });
+      },
+    });
+    expect(failure.code).toBe("EEXIST");
+    expect(Number.isInteger(runtimePort)).toBe(true);
+    await expect(accepts(runtimePort)).resolves.toBe(false);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(loggerRestored).toBe(true);
+  });
+
+  it("releases everything when the product's own port is taken", async () => {
+    const blocker = createServer();
+    await new Promise((ready) => blocker.listen(0, "127.0.0.1", ready));
     try {
-      expect(deps).toEqual({ KEIKO_RUNTIME_PORT: String(runtimeLoopback.port) });
-      await expect(accepts(runtimeLoopback.port)).resolves.toBe(true);
+      const { failure, dispose, runtimePort, loggerRestored } = await failedStart(
+        { nativeCoding: true },
+        blocker.address().port,
+      );
+      expect(failure).toBeInstanceOf(Error);
+      await expect(accepts(runtimePort)).resolves.toBe(false);
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(loggerRestored).toBe(true);
     } finally {
-      await runtimeLoopback.close();
+      blocker.close();
     }
   });
 
-  it("closes the runtime listener when composition fails", async () => {
-    let port;
-    await expect(
-      composeWithRuntimeListener(true, (env) => {
-        port = Number(env.KEIKO_RUNTIME_PORT);
-        throw new Error("composition failed");
-      }),
-    ).rejects.toThrow("composition failed");
-    await expect(accepts(port)).resolves.toBe(false);
-  });
-
-  it("opens no listener without native Coding", async () => {
-    const { deps, runtimeLoopback } = await composeWithRuntimeListener(false, (env) => env);
-    expect(deps).toEqual({});
-    expect(runtimeLoopback).toBeUndefined();
+  it("opens no runtime listener without native Coding", async () => {
+    const { runtimePort, dispose } = await failedStart({
+      nativeCoding: false,
+      prepare: () => {
+        throw new Error("stop");
+      },
+    });
+    expect(Number.isNaN(runtimePort)).toBe(true);
+    expect(dispose).toHaveBeenCalledOnce();
   });
 });
