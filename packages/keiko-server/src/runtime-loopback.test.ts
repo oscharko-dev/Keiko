@@ -17,9 +17,11 @@ function at(port: number, path: string): string {
   return `http://${UI_HOST}:${String(port)}${path}`;
 }
 
-function post(port: number, path: string): Promise<Response> {
+// Sends `method` with the guards a state-changing request needs, so only the listener decides.
+function send(port: number, method: string, path: string): Promise<Response> {
+  if (method === "GET" || method === "HEAD") return fetch(at(port, path), { method });
   return fetch(at(port, path), {
-    method: "POST",
+    method,
     headers: {
       "Content-Type": "application/json",
       "X-Keiko-CSRF": "1",
@@ -27,6 +29,10 @@ function post(port: number, path: string): Promise<Response> {
     },
     body: "{}",
   });
+}
+
+function post(port: number, path: string): Promise<Response> {
+  return send(port, "POST", path);
 }
 
 async function freePort(): Promise<number> {
@@ -91,10 +97,7 @@ describe("runtime loopback listener", () => {
     expect((await fetch(at(runtime.port, "/api/health"))).status).toBe(404);
     for (const route of API_ROUTES.filter((entry) => entry.authority !== "runtime")) {
       const path = route.pattern.replaceAll(/:[A-Za-z]+/gu, "x");
-      const response =
-        route.method === "GET"
-          ? await fetch(at(runtime.port, path))
-          : await post(runtime.port, path);
+      const response = await send(runtime.port, route.method, path);
       expect([route.method, route.pattern, response.status]).toEqual([
         route.method,
         route.pattern,

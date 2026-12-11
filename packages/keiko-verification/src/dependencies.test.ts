@@ -1962,6 +1962,7 @@ describe("dependency bootstrap execution target", () => {
           target.libc = "none";
           return Promise.resolve({
             url: "http://127.0.0.1:19999",
+            credential: "e".repeat(64),
             counts: (): { allowed: number; refused: number } => ({ allowed: 0, refused: 0 }),
             fault: (): undefined => undefined,
             close: (): Promise<void> => Promise.resolve(),

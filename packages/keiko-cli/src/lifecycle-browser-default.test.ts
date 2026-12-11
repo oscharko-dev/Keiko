@@ -202,7 +202,7 @@ function launchFixture(): {
   /** What each spawned BFF received on standard input: the launcher's pairing secret. */
   readonly secrets: string[];
   readonly events: SecurityLogEvent[];
-  readonly openExternal: ReturnType<typeof vi.fn<(url: string) => void>>;
+  readonly openExternal: ReturnType<typeof vi.fn<(url: string, handoffDirectory?: string) => void>>;
 } {
   const root = mkdtempSync(join(tmpdir(), "keiko-browser-default-"));
   directories.push(root);
