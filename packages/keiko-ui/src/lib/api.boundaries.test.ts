@@ -562,9 +562,50 @@ describe("a streaming Chat turn and the browser connection pool", () => {
     expect(handlers.onConnectionWaiting).toHaveBeenLastCalledWith(false);
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(handlers.onCancelled).toHaveBeenCalledOnce();
-    // The turn's slot is free again: a further stream is admitted at once.
-    const next = admitDirectBrowserStream(() => undefined);
-    expect(next.active).toBe(true);
+    // The turn's slot is free again: a further stream is admitted.
+    const admitted = vi.fn();
+    const next = admitDirectBrowserStream(admitted);
+    await vi.waitFor(() => {
+      expect(admitted).toHaveBeenCalledOnce();
+    });
+    for (const admission of [...held, next]) admission.release();
+  });
+
+  // Codex review of #4681: a turn cancelled just as it received its slot threw before it could give
+  // the slot back, so every later stream stayed queued. The cancellation lands exactly at the grant:
+  // when the admission stops listening for it.
+  it("gives its slot back when it is cancelled at the moment it receives it", async () => {
+    vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+    const held = Array.from({ length: PERSISTENT_STREAM_CONNECTION_CEILING }, () =>
+      admitDirectBrowserStream(() => undefined),
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const stopListening = signal.removeEventListener.bind(signal);
+    signal.removeEventListener = (
+      ...args: Parameters<AbortSignal["removeEventListener"]>
+    ): void => {
+      stopListening(...args);
+      if (args[0] === "abort") controller.abort();
+    };
+
+    const turn = sendDesktopChatStream(
+      { chatId: "chat-1", projectPath: "/repo", content: "hi", modelId: "model-a" },
+      signal,
+      { onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(), onCancelled: vi.fn() },
+    );
+    held[0]?.release();
+
+    await expect(turn).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    // The slot it was given is free again: a further stream is admitted, not left waiting.
+    const admitted = vi.fn();
+    const next = admitDirectBrowserStream(admitted);
+    await vi.waitFor(() => {
+      expect(admitted).toHaveBeenCalledOnce();
+    });
     for (const admission of [...held, next]) admission.release();
   });
 
