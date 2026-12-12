@@ -16,7 +16,7 @@ import {
 import { useModelSpeedThresholds } from "./ModelSpeedThresholdsContext";
 
 /** The indicator and the wait notice refresh once a second: calm, and enough for a clock. */
-export const MODEL_SPEED_TICK_MS = 1_000;
+const MODEL_SPEED_TICK_MS = 1_000;
 
 export interface ModelSpeedView {
   /** Since the model was asked; the wait notice shows it while nothing has arrived. */

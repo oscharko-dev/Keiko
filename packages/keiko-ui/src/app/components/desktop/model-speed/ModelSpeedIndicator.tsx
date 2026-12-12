@@ -17,7 +17,7 @@ import type { ModelSpeedView } from "./useModelSpeed";
 import styles from "./ModelSpeed.module.css";
 
 /** After this long without the first answer text, the wait notice says the model is slow. */
-export const SLOW_MODEL_WAIT_MS = 10_000;
+const SLOW_MODEL_WAIT_MS = 10_000;
 
 // The needle points right for a brisk model, up for a moderate one and left for a slow one, so the
 // level reads without its colour too.
@@ -174,7 +174,7 @@ export function ChatModelProgressNotice({
 }
 
 /** A tool call that has run this long says so on the waiting row, with the time it has taken. */
-export const SLOW_TOOL_WAIT_MS = 3_000;
+const SLOW_TOOL_WAIT_MS = 3_000;
 
 /**
  * The calm sentence while a tool call (an MCP server, a connector) is still answering: the person

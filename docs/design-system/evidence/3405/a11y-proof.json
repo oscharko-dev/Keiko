@@ -3,7 +3,7 @@
   "epic": 3403,
   "verdict": "PASS",
   "tool": "axe-core 4.14.0",
-  "cssSha256": "1f40f2b68c3818a16368196af133baf29d1bc48021c45ef65fc7c9554842aa60",
+  "cssSha256": "f712a680dae2bcc855d7514e8e893e7e77baf1f38fc9dc140181fcd0469d7a17",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "1f40f2b68c3818a16368196af133baf29d1bc48021c45ef65fc7c9554842aa60"
+      "sha256": "f712a680dae2bcc855d7514e8e893e7e77baf1f38fc9dc140181fcd0469d7a17"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",

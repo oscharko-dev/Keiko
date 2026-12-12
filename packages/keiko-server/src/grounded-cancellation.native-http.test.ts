@@ -325,7 +325,11 @@ describe("native grounded turn cancellation persistence", () => {
         const result = await pending;
         if (surface === "streamed") {
           expect(result.status).toBe(200);
-          expect(result.body).toBe("event: cancelled\ndata: {}\n\n");
+          // The step's start announces 0 characters for the speed indicator (#4689); nothing the
+          // model produced reaches the stream before it is cancelled.
+          expect(result.body).toBe(
+            'event: model-progress\ndata: {"step":1,"chars":0}\n\nevent: cancelled\ndata: {}\n\n',
+          );
         } else expect(result.status).toBe(499);
         await vi.waitFor(() => {
           expect(upstream.state.closes).toBe(1);
