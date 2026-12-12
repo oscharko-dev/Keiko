@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -344,6 +344,59 @@ describe("production OpenCode backend functional pipeline", () => {
   );
 
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] holds a native start under simulated host pressure while a peer completes",
+    async () => {
+      const roomy = totalmem();
+      const availableMemory = vi.spyOn(process, "availableMemory").mockReturnValue(roomy);
+      const root = parallelTestRoot();
+      const firstCheckout = parallelCheckout(root, 0);
+      const peerCheckout = parallelCheckout(root, 1);
+      const pendingResponse = new AbortController();
+      try {
+        const { base, log, observedReads } = await setupParallelNativeRuns(root, [
+          firstCheckout,
+          peerCheckout,
+        ]);
+        await selectParallelLocalCheckout(base, firstCheckout);
+        await selectParallelLocalCheckout(base, peerCheckout);
+        const first = await startParallelRun(base, firstCheckout);
+        await vi.waitFor(() => parallelQuestion(base, first), { timeout: 60_000 });
+        availableMemory.mockReturnValue(1);
+        const starting = startParallelRun(base, peerCheckout, pendingResponse.signal);
+        void starting.catch(() => undefined);
+        try {
+          const queued = await queuedParallelMemoryAdmission(log);
+          expect(await parallelSnapshot(base, queued)).toMatchObject({ state: "starting" });
+          await answerParallelQuestion(base, first);
+          await waitForParallelSuccess(base, [first]);
+          expect(await parallelSnapshot(base, queued)).toMatchObject({ state: "starting" });
+          expect(observedReads.has(peerCheckout.slot)).toBe(false);
+          expect(readinessPhases(log, queued)).toEqual([]);
+
+          availableMemory.mockReturnValue(roomy);
+          await expect(starting).resolves.toBe(queued);
+          await vi.waitFor(() => parallelQuestion(base, queued), { timeout: 60_000 });
+          await answerParallelQuestion(base, queued);
+          await waitForParallelSuccess(base, [first, queued]);
+          expect([...observedReads.values()]).toEqual([
+            [firstCheckout.marker],
+            [peerCheckout.marker],
+          ]);
+          expect(
+            readinessPhases(log, queued).filter((phase) => phase === "target-attestation"),
+          ).toHaveLength(1);
+        } finally {
+          pendingResponse.abort();
+          await starting.catch(() => undefined);
+        }
+      } finally {
+        availableMemory.mockRestore();
+      }
+    },
+    180_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] guards the shared Local branch during gateway readiness and releases it after refusal",
     async () => {
       const root = parallelTestRoot();
@@ -573,6 +626,22 @@ async function expectStartAbandonedOnServer(log: BufferedServerLogSink): Promise
       extra: { operation: "start", reason: "start-abandoned" },
     });
   });
+}
+
+async function queuedParallelMemoryAdmission(log: BufferedServerLogSink): Promise<string> {
+  return vi.waitFor(
+    () => {
+      const queued = log.events.find(
+        ({ op, extra }) =>
+          op === "coding-runtime.host-memory-admission" &&
+          extra?.state === "queued" &&
+          extra.reason === "memory-pressure",
+      );
+      if (queued?.correlationId === undefined) throw new Error("Missing queued native start");
+      return queued.correlationId;
+    },
+    { timeout: 30_000 },
+  );
 }
 
 async function proveParallelNativeRuns(

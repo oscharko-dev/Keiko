@@ -54,7 +54,10 @@ describe("native startup memory admission", () => {
     async (concurrent, available) => {
       vi.useFakeTimers();
       const { admission, lines } = fixture(available);
-      const runIds = Array.from({ length: concurrent }, (_, index) => `run-${String(index + 1)}`);
+      const runIds = Array.from(
+        { length: concurrent },
+        (_, index) => `coding-run-${String(index + 1)}`,
+      );
       const signal = new AbortController().signal;
       const starts = runIds.map((runId) => admission.acquire(runId, signal));
       expect(admittedRuns(lines)).toEqual(runIds);
