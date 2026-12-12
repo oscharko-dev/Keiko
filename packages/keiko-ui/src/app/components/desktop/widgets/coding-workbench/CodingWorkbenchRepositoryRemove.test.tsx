@@ -200,6 +200,9 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     expect(dialog).toHaveTextContent("permanently deletes its chats");
     expect(dialog).toHaveTextContent("cannot be undone");
     expect(dialog).not.toHaveTextContent("cannot find this folder");
+    // Removal never touches memory; the dialog says so calmly, so nobody removes in fear.
+    expect(dialog).toHaveTextContent("What Keiko remembers about this repository stays stored.");
+    expect(dialog).toHaveTextContent("Add the folder again from the same place");
     // A screen reader names the folder with the question, not only the question (#4667).
     expect(dialog).toHaveAccessibleDescription(expect.stringContaining("/work/app"));
     expect(
@@ -631,6 +634,8 @@ describe("a removal that cannot be completed", () => {
     expect(await dialogAlert()).toHaveTextContent("workspace with several folders");
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
     expect(screen.queryByText("Try again", { exact: false })).not.toBeInTheDocument();
+    // Nothing is removed, so the memory reassurance gives way to the refusal.
+    expect(screen.queryByText(/stays stored/u)).not.toBeInTheDocument();
     // The refusal took the button that had focus; focus stays in the dialog, on Close (#4667).
     expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
     await user.click(screen.getByRole("button", { name: "Close" }));

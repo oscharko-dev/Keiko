@@ -268,6 +268,13 @@ const NOTE_STYLE: CSSProperties = {
   color: "var(--fg-muted)",
 };
 
+// A quiet, reassuring line: the caption size and muted colour of a hint, never a warning colour.
+const MEMORY_NOTE_STYLE: CSSProperties = {
+  margin: 0,
+  font: "var(--text-caption) / 1.5 var(--font-ui)",
+  color: "var(--fg-muted)",
+};
+
 // Only the box and its words take a click, and they stay out of the right-hand column where the
 // first question's "Remove" sat (the buttons are right-aligned, the box left-aligned): a second
 // click there never ticks it, in any language. Ticking and deleting are never one spot either.
@@ -325,6 +332,11 @@ function RemoveDialogDetails({
       {unavailable ? (
         <p style={NOTE_STYLE}>{t("codingWorkbench.repository.removeUnavailableNote")}</p>
       ) : null}
+      {/* Removal never touches memory: project memories are keyed by the folder's path and come
+          back when the same folder is added again. Said calmly, so nobody removes in fear. */}
+      {permanent ? null : (
+        <p style={MEMORY_NOTE_STYLE}>{t("codingWorkbench.repository.removeMemoryNote")}</p>
+      )}
       {state.stage === "confirm-with-tasks" && !permanent ? (
         <TasksConfirmation removal={removal} t={t} />
       ) : null}

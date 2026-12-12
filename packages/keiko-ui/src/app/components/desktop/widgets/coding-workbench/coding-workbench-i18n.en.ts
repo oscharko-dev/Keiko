@@ -563,11 +563,13 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.removeAction": "Remove repository…",
   "codingWorkbench.repository.removeTitle": "Remove {name} from Keiko?",
   "codingWorkbench.repository.removeBody":
-    "Keiko forgets this repository and permanently deletes its chats. This cannot be undone. The folder and its files stay on your disk.",
+    "Keiko takes this repository off its list and permanently deletes its chats. This cannot be undone. The folder and its files stay on your disk.",
   "codingWorkbench.repository.removeWithTasksBody":
     "This repository still has Coding tasks. Removing it also permanently deletes them from Coding History, together with its chats. This cannot be undone. The folder and its files stay on your disk.",
   "codingWorkbench.repository.removeUnavailableNote":
     "Keiko cannot find this folder right now. If it is on a drive that is not connected, connect it first. If you moved the folder, add it from its new place with “Open folder…”: its chats stay with this entry, and removing the entry deletes them for good.",
+  "codingWorkbench.repository.removeMemoryNote":
+    "What Keiko remembers about this repository stays stored. Add the folder again from the same place, and Keiko uses it again.",
   "codingWorkbench.repository.removeConfirm": "Remove",
   "codingWorkbench.repository.removeWithTasksConfirm": "Remove with Coding tasks",
   "codingWorkbench.repository.removeWithTasksCheck": "Also delete its Coding tasks for good",
