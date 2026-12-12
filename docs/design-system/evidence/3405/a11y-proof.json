@@ -100,7 +100,7 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "551b4fa4aa2aff83144a50da27149d2e28759bcf94cd286b9d3f91a2497716af"
+      "sha256": "da8a84f4ee8dd94b46a4740f80957292ca91c5ad95f5ff5ef96b7dbe4599ce5a"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
