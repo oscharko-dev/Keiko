@@ -29,7 +29,7 @@ import {
   namesOtherPerson,
   reasonNamesOtherPerson,
 } from "./fact-admission.js";
-import { ruleAnnouncementTopic } from "./fact-admission-guards.js";
+import { ruleSubjectTopic } from "./fact-admission-guards.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -470,6 +470,22 @@ interface AdmittedFact {
   readonly confidence: number;
 }
 
+// When an admitted fact stops holding: null for no stated end, "ended" for one already over. A
+// choice for this one occasion ("this time", "nur heute") ends as it is made, whichever path proposed
+// it: a model item, a choice beside another, or one stated against an alternative.
+function admittedEnd(
+  type: MemoryType,
+  admission: { readonly evidence: string; readonly validityClause: string },
+  turn: LearningTurn,
+): number | null | "ended" {
+  if (type === "decision" && isOneOffChoice(claimClause(admission.evidence))) return "ended";
+  const validUntil = statedDateEnd(
+    admission.validityClause,
+    turn.input.sourceTimestampMs ?? turn.context.nowMs,
+  );
+  return validUntil !== null && validUntil <= turn.context.nowMs ? "ended" : validUntil;
+}
+
 function admitItem(
   item: RawSalienceItem,
   turn: LearningTurn,
@@ -491,11 +507,8 @@ function admitItem(
     turn.drop(admission.reason);
     return null;
   }
-  const validUntil = statedDateEnd(
-    admission.validityClause,
-    turn.input.sourceTimestampMs ?? turn.context.nowMs,
-  );
-  if (validUntil !== null && validUntil <= turn.context.nowMs) {
+  const validUntil = admittedEnd(type, admission, turn);
+  if (validUntil === "ended") {
     turn.drop("past-statement");
     return null;
   }
@@ -929,7 +942,7 @@ function ownedRuleTopic(turn: LearningTurn): readonly string[] | undefined {
   const earlier = turn.input.previousUserText?.trim();
   if (earlier === undefined || earlier.endsWith("?") || isDeniedContent([earlier], turn.policy))
     return;
-  const topic = ruleAnnouncementTopic(earlier);
+  const topic = ruleSubjectTopic(earlier);
   return topic !== undefined && topic.length >= 2 ? topic : undefined;
 }
 
@@ -996,10 +1009,17 @@ function draftedStatedFacts(
 ): readonly SalienceOutcome[] | undefined {
   const drafted = stated.filter((outcome) => finishesStatedFact(item, outcome));
   if (drafted.length === 0) return drafted;
-  const span = item.evidence.normalize("NFC").trim().toLowerCase();
+  const span = spanKey(item.evidence);
   if (draftedSpans.has(span)) return undefined;
   draftedSpans.add(span);
-  return drafted;
+  // A complete clause ("I chose cork") that another stated fact happens to contain ("I chose cork
+  // tiles for the entry") names its own fact, not both.
+  const exact = drafted.filter((outcome) => spanKey(evidenceOf(outcome) ?? "") === span);
+  return exact.length === 1 ? exact : drafted;
+}
+
+function spanKey(evidence: string): string {
+  return withoutClosingStop(evidence.normalize("NFC").trim()).toLowerCase();
 }
 
 function selectOutcomes(

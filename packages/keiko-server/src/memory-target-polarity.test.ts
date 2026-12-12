@@ -49,6 +49,25 @@ describe("agreesOnPolarity", () => {
     [["wähle", "schiefer"], "ich Schiefer wähle", "Ich wähle Kork statt Filz oder Schiefer", false],
     [["eiche", "esche"], "Eiche statt Esche", "Esche statt Eiche", false],
     [["chose", "wool"], "I chose wool", "I chose cork over felt for the walls or wool", false],
+    [["chose", "wool"], "I chose wool", "I chose cork over felt for the walls, wool", false],
+    [
+      ["chose", "wool"],
+      "I chose wool",
+      "I chose cork over felt for the walls, wool for the floor",
+      false,
+    ],
+    [
+      ["wähle", "wolle"],
+      "ich Wolle wähle",
+      "Ich wähle Kork statt Filz für die Wände, Wolle",
+      false,
+    ],
+    [
+      ["chose", "slate"],
+      "I chose slate",
+      "I chose cork over felt for the walls, and I chose slate",
+      true,
+    ],
     [
       ["chose", "cork", "walls"],
       "I chose cork for the walls",

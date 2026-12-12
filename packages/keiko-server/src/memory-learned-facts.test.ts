@@ -1628,6 +1628,28 @@ describe("learning leaves body-free evidence", () => {
     },
   );
 
+  it.each([
+    [
+      "I chose the blue mug this time. I chose cork for the walls.",
+      [],
+      ["I chose cork for the walls"],
+    ],
+    ["Ich wähle diesmal die blaue Tasse statt der roten Tasse.", [], []],
+    [
+      "Nur dieses eine Mal wähle ich die blaue Tasse.",
+      [{ ...stated("Nur dieses eine Mal wähle ich die blaue Tasse"), type: "decision" }],
+      [],
+    ],
+  ] as const)(
+    "stores no one-time choice in the Vault on any path (%s)",
+    async (text, items, kept) => {
+      const vault = makeVault();
+      const ctx = context();
+      await say(vault, ctx, text, items);
+      expect(recordsWith(vault, ctx, "accepted").map((record) => record.body)).toEqual(kept);
+    },
+  );
+
   it("carries the first and the newest source messages the contract admits and the end only with details", async () => {
     const vault = makeVault();
     const ctx = context();

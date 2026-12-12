@@ -519,8 +519,33 @@ describe("extractSalientMemories", () => {
     "Diesmal wähle ich die blaue Tasse für meinen Kaffee",
     "Ich wähle heute die blaue Tasse für meinen Kaffee",
     "Ich habe mich entschieden, ausnahmsweise den Zug zu nehmen",
+    "Ich wähle nur dieses eine Mal die blaue Tasse",
+    "Heute wähle ich die blaue Tasse",
   ])("keeps no lasting decision for a one-time choice (%s)", async (sentence) => {
     expect(await learn(`${sentence}.`, [])).toEqual([]);
+  });
+
+  it.each([
+    ["I chose the blue mug this time. I chose cork for the walls.", ["I chose cork for the walls"]],
+    [
+      "Ich wähle nur dieses eine Mal die blaue Tasse. Ich wähle Kork für die Wände.",
+      ["Ich wähle Kork für die Wände"],
+    ],
+    ["I chose the blue mug over the red mug this time.", []],
+    ["Ich wähle diesmal die blaue Tasse statt der roten Tasse.", []],
+  ])(
+    "keeps a one-time choice out beside other choices and alternatives (%s)",
+    async (text, kept) => {
+      expect(bodies(await learn(text, []))).toEqual(kept);
+    },
+  );
+
+  it.each([
+    "This time I chose the blue mug for my coffee",
+    "Nur dieses eine Mal wähle ich die blaue Tasse",
+  ])("keeps a one-time choice the model proposes out (%s)", async (sentence) => {
+    const item = fact(sentence, sentence, { type: "decision" });
+    expect(await learn(`${sentence}.`, [item])).toEqual([]);
   });
 
   it.each([
@@ -538,6 +563,7 @@ describe("extractSalientMemories", () => {
     "I decided to keep the weekly report format, since today it works well",
     "I decided to use the Today view for planning",
     "I decided to keep Redis right now",
+    "Ich wähle Kork für das Heute Restaurant",
   ])("keeps a lasting decision that only mentions a day (%s)", async (sentence) => {
     expect(bodies(await learn(`${sentence}.`, []))).toHaveLength(1);
   });
@@ -576,6 +602,9 @@ describe("extractSalientMemories", () => {
   it.each([
     ["I compared cork, which is cheap, and felt", "I chose felt"],
     ["Ich habe Kork, der billig ist, und Filz verglichen", "Ich wähle Filz"],
+    ["I compared cork with felt, which is cheap", "I chose felt"],
+    ["Ich habe Kork mit Filz, der billig ist, verglichen", "Ich wähle Filz"],
+    ["I compared cork, which is cheap, with felt", "I chose cork"],
   ])("reads an aside after a compared option as no list (%s)", async (comparison, choice) => {
     const [selected] = candidates(await learn(`${comparison}. ${choice}.`, []));
     expect(selected?.proposal.payload).toMatchObject({
@@ -630,6 +659,70 @@ describe("extractSalientMemories", () => {
       const evidence = text.slice(0, -1);
       for (const items of [[], [fact(evidence, evidence, { type: "procedural" })]]) {
         expect(await learn(text, items, { previousUserText })).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my cacti.",
+      "They must be watered weekly.",
+      "My cacti must be watered weekly",
+    ],
+    [
+      "Ich habe eine Regel zu meinen Rechnungen.",
+      "Sie müssen immer datiert sein.",
+      "Meine Rechnungen müssen immer datiert sein",
+    ],
+  ])("binds a rule to a plural the words determine (%s)", async (previousUserText, text, body) => {
+    expect(bodies(await learn(text, [], { previousUserText }))).toEqual([body]);
+  });
+
+  it.each([
+    ["I have a new rule for my cacti.", "It must be watered weekly."],
+    ["Ich habe eine Regel zu meinen Rechnungen.", "Es muss immer datiert sein."],
+  ])("binds no singular pronoun to such a plural (%s %s)", async (previousUserText, text) => {
+    expect(await learn(text, [], { previousUserText })).toEqual([]);
+  });
+
+  it("takes the nominative of a dative plural topic only from the model's words", async () => {
+    const previousUserText = "Ich habe eine Regel zu meinen Berichten.";
+    const text = "Sie müssen immer datiert sein.";
+    const body = "Meine Berichte müssen immer datiert sein";
+    // "Berichten" may come from "Berichte" or be the plural itself, so the words alone resolve nothing.
+    expect(await learn(text, [], { previousUserText })).toEqual([]);
+    const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
+    expect(bodies(await learn(text, items, { previousUserText }))).toEqual([body]);
+    // The dative form itself is no nominative.
+    const dative = [
+      fact("Meine Berichten müssen immer datiert sein", text.slice(0, -1), { type: "procedural" }),
+    ];
+    expect(await learn(text, dative, { previousUserText })).toEqual([]);
+    // "für meinen Drucker" stays one printer.
+    expect(
+      await learn("Sie müssen drucken.", [], {
+        previousUserText: "Ich habe eine Regel für meinen Drucker.",
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    [
+      "I have a rule for my printer?",
+      "it must print double-sided.",
+      "My printer must print double-sided",
+    ],
+    [
+      "Ich habe eine Regel für meinen Drucker?",
+      "er muss doppelseitig drucken.",
+      "Mein Drucker muss doppelseitig drucken",
+    ],
+  ])(
+    "resolves no model rule against a prior question (%s)",
+    async (previousUserText, text, resolved) => {
+      const items = [fact(resolved, text.slice(0, -1), { type: "procedural" })];
+      for (const outcome of candidates(await learn(text, items, { previousUserText }))) {
+        expect(outcome.proposal.body).not.toMatch(/printer|Drucker/u);
       }
     },
   );
@@ -845,6 +938,28 @@ describe("extractSalientMemories", () => {
     );
     expect(ruleFirst).toEqual([ruleEvidence, first, second]);
   });
+
+  it.each([
+    [
+      "I chose cork",
+      "I chose cork tiles for the entry",
+      "I chose linen over wool",
+      "I chose ash over oak",
+    ],
+    [
+      "Ich wähle Kork",
+      "Ich wähle Kork-Fliesen für den Eingang",
+      "Ich wähle Leinen statt Wolle",
+      "Ich wähle Esche statt Eiche",
+    ],
+  ])(
+    "keeps a complete model decision that another stated decision contains (%s)",
+    async (...choices) => {
+      const text = choices.map((choice) => `${choice}.`).join(" ");
+      const items = choices.map((choice) => fact(choice, choice, { type: "decision" }));
+      expect(bodies(await learn(text, items))).toEqual(choices.slice(0, 3));
+    },
+  );
 
   it.each([
     ["I chose ash over oak.", "Chose ash over oak", "I chose ash over oak"],

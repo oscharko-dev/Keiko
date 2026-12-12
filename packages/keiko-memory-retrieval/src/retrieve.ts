@@ -606,7 +606,7 @@ const COMPANION_REQUEST_WORDS: ReadonlySet<string> = new Set([
   "sonst",
 ]);
 // "other" and "both" ask for more decisions only where they name one ("both decisions", "the other
-// decision") or where the question points at the same message ("which other one was in that same
+// decision") or stand for one beside the same message ("which other one was in that same
 // message?"); "both walls" or "the other material" ask about the named decision itself.
 const OTHER_WORDS: ReadonlySet<string> = new Set([
   "other",
@@ -643,6 +643,41 @@ function namesFurtherDecision(words: readonly string[], index: number): boolean 
   return DECISION_WORDS.has(words[next] ?? "") && !ALTERNATIVE_OF_WORDS.has(words[next + 1] ?? "");
 }
 
+// Beside the same message, "other" or "both" asks for more decisions only where it stands for one
+// on its own ("which other one was …", "welche andere stand …"), never before a noun of its own
+// ("both walls", "beide Wände"). Only these words may follow it there; any other word fails closed.
+const STANDS_ALONE_FOLLOWERS: ReadonlySet<string> = new Set([
+  "",
+  "one",
+  "ones",
+  "was",
+  "were",
+  "is",
+  "are",
+  "did",
+  "came",
+  "i",
+  "in",
+  "stand",
+  "standen",
+  "steht",
+  "stehen",
+  "war",
+  "waren",
+  "ist",
+  "sind",
+  "kam",
+  "kamen",
+  "habe",
+  "hatte",
+  "ich",
+  "noch",
+]);
+
+function standsForDecision(words: readonly string[], index: number): boolean {
+  return STANDS_ALONE_FOLLOWERS.has(words[index + 1] ?? "");
+}
+
 function asksForCompanion(queryText: string | undefined): boolean {
   const text = queryText ?? "";
   const words = text.toLowerCase().split(/[^\p{L}]+/u);
@@ -650,7 +685,8 @@ function asksForCompanion(queryText: string | undefined): boolean {
   return words.some(
     (word, index) =>
       COMPANION_REQUEST_WORDS.has(word) ||
-      (OTHER_WORDS.has(word) && (sameMessage || namesFurtherDecision(words, index))),
+      (OTHER_WORDS.has(word) &&
+        (namesFurtherDecision(words, index) || (sameMessage && standsForDecision(words, index)))),
   );
 }
 

@@ -52,14 +52,13 @@ const ENGLISH_OPEN_NUMBER = new Set([
   "police",
   "offspring",
 ]);
+// Words whose singular and plural are the same ("aircraft") or that read either way ("media").
+const ENGLISH_INVARIANT_NOUNS = new Set(["aircraft", "spacecraft", "hovercraft", "media"]);
 // Irregular and borrowed plurals that do not end in "-s". Each is listed whole, so a singular that
 // merely ends alike ("pizza", "taxi", "specimen") keeps its number.
 const ENGLISH_IRREGULAR_PLURALS = new Set([
   "men",
   "women",
-  "aircraft",
-  "spacecraft",
-  "hovercraft",
   "cacti",
   "fungi",
   "alumni",
@@ -70,7 +69,6 @@ const ENGLISH_IRREGULAR_PLURALS = new Set([
   "antennae",
   "criteria",
   "phenomena",
-  "media",
   "bacteria",
   "curricula",
   "memoranda",
@@ -79,8 +77,9 @@ const ENGLISH_COMPOUND_MEN_RE = /(?:sales|crafts|fisher|business|chair|fire|poli
 
 function englishSubjectNumber(subject: readonly string[]): GrammaticalNumber {
   const head = subject.at(-1)?.toLowerCase() ?? "";
-  if (head.length === 0 || ENGLISH_OPEN_NUMBER.has(head)) return "open";
-  if (ENGLISH_IRREGULAR_PLURALS.has(head) || ENGLISH_COMPOUND_MEN_RE.test(head)) return "open";
+  if (head.length === 0 || ENGLISH_OPEN_NUMBER.has(head) || ENGLISH_INVARIANT_NOUNS.has(head))
+    return "open";
+  if (ENGLISH_IRREGULAR_PLURALS.has(head) || ENGLISH_COMPOUND_MEN_RE.test(head)) return "plural";
   if (/(?:us|is|as|ss)$/u.test(head)) return "singular";
   return head.endsWith("s") ? "plural" : "singular";
 }

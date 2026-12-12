@@ -394,6 +394,7 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       more: ["Which were the other two decisions next to cork?"],
       alternative: "Why cork over the other choice of material for the walls?",
       bothThings: "Why did I choose cork for both walls?",
+      bothThingsSameMessage: "Why did I choose cork for both walls in that same message?",
       sameMessage:
         "Which decision about cork did I make, and which other one was in that same message?",
       unmatched: "What else did I choose for the kitchen?",
@@ -410,6 +411,7 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       ],
       alternative: "Warum lag Kork in der anderen Entscheidung zwischen den Materialien vorn?",
       bothThings: "Warum habe ich Kork für beide Wände gewählt?",
+      bothThingsSameMessage: "Warum habe ich in derselben Nachricht Kork für beide Wände gewählt?",
       sameMessage:
         "Welche Entscheidung zu Kork habe ich getroffen, und welche andere stand in derselben Nachricht?",
       unmatched: "Was habe ich außerdem für die Küche gewählt?",
@@ -434,6 +436,8 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       expect(ids(row.otherThing, [named, companion])).toEqual(["named"]);
       expect(ids(row.alternative, [named, companion])).toEqual(["named"]);
       expect(ids(row.bothThings, [named, companion])).toEqual(["named"]);
+      // Naming the same message does not turn "both walls" into a request for more decisions.
+      expect(ids(row.bothThingsSameMessage, [named, companion])).toEqual(["named"]);
       expect(ids(row.sameMessage, [named, companion])).toEqual(["named", "companion"]);
       for (const query of row.more) {
         expect(ids(query, [named, companion])).toEqual(["named", "companion"]);

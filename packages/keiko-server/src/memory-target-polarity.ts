@@ -97,17 +97,31 @@ function markedWords(
       CLAUSE_WORDS.has(words[index] ?? ""),
     ).flatMap((words) => (negatedClause(words) ? tokenize(words.join(" ")) : []));
   }
-  return text.split(OPTION_END_RE).flatMap((segment) => tokenize(rejectedWords(wordsOf(segment))));
+  return text
+    .split(OPTION_END_RE)
+    .flatMap((segment) => tokenize(rejectedWords(optionTokensOf(segment))));
+}
+
+// A comma is kept as a token for options: after a purpose it may open the next rejected option.
+const OPTION_TOKEN_RE = /[\p{L}\p{N}'’-]+|,/gu;
+const LIST_COMMA = ",";
+
+function optionTokensOf(segment: string): readonly string[] {
+  return (segment.match(OPTION_TOKEN_RE) ?? []).map((word) => word.toLowerCase());
 }
 
 // A purpose ("over felt for the walls") belongs to the option before it, and a list of rejected
-// options may go on after it ("… for the walls or wool"), so "and" or "or" after a purpose returns
-// to the rejected side. When in doubt a word counts as rejected, so the person is asked instead.
+// options may go on after it ("… for the walls or wool", "… for the walls, wool"), so "and", "or"
+// or a comma after a purpose returns to the rejected side. A comma cannot tell a list item from a
+// new clause, so when in doubt a word counts as rejected and the person is asked instead.
 const PURPOSE_WORDS = new Set(["for", "für"]);
 type OptionSide = "chosen" | "rejected" | "purpose";
 
 function continuesList(words: readonly string[], index: number): boolean {
-  return LIST_JOINS.has(words[index] ?? "") && !CLAUSE_STARTS.has(words[index + 1] ?? "");
+  const word = words[index] ?? "";
+  return (
+    word === LIST_COMMA || (LIST_JOINS.has(word) && !CLAUSE_STARTS.has(words[index + 1] ?? ""))
+  );
 }
 
 function nextSide(side: OptionSide, words: readonly string[], index: number): OptionSide {
@@ -124,7 +138,12 @@ function rejectedWords(words: readonly string[]): string {
   let side: OptionSide = "chosen";
   words.forEach((word, index) => {
     const next = nextSide(side, words, index);
-    if (side === "rejected" && next === "rejected" && !ALTERNATIVE_MARKERS.has(word))
+    if (
+      side === "rejected" &&
+      next === "rejected" &&
+      word !== LIST_COMMA &&
+      !ALTERNATIVE_MARKERS.has(word)
+    )
       rejected.push(word);
     side = next;
   });

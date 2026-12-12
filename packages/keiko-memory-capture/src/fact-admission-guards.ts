@@ -185,6 +185,38 @@ export function ruleAnnouncementTopic(evidence: string): readonly string[] | und
   return possessive < 0 ? [] : words.slice(possessive);
 }
 
+// "zu meinen Berichten" is a dative plural; a rule about it is stated of "meine Berichte". The
+// possessive turns back to its nominative form directly. The noun does only where its dative plural
+// is its nominative plural ("Rechnungen", "Autos"): "Berichten" may come from "Berichte" or, like
+// "Tabellen", be the plural itself, so it needs the nominative from the model's own words ("Meine
+// Berichte"), and without one the topic stays unresolved.
+const DATIVE_PLURAL_POSSESSIVES: Readonly<Record<string, string>> = { meinen: "meine" };
+const UNCHANGED_DATIVE_PLURAL_RE = /(?:ungen|heiten|keiten|schaften|ionen|täten|innen|s)$/u;
+
+function nominativePluralNoun(dative: string, named: string | undefined): string | undefined {
+  if (UNCHANGED_DATIVE_PLURAL_RE.test(dative.normalize("NFC").toLowerCase())) return dative;
+  if (named === undefined) return undefined;
+  const lower = named.normalize("NFC").toLowerCase();
+  const target = dative.normalize("NFC").toLowerCase();
+  return `${lower}n` === target ? named : undefined;
+}
+
+/**
+ * The announced topic in the form a rule about it is stated in: a dative plural ("zu meinen
+ * Berichten") turns into its nominative ("meine Berichte"). `named` is the noun the model wrote for
+ * it, the only source for a nominative the words leave open.
+ */
+export function ruleSubjectTopic(evidence: string, named?: string): readonly string[] | undefined {
+  const topic = ruleAnnouncementTopic(evidence);
+  if (topic === undefined || topic.length < 2) return topic;
+  const words = announcementWords(trimAnnouncement(evidence)).map((word) => word.toLowerCase());
+  const owner = DATIVE_PLURAL_POSSESSIVES[topic[0]?.toLowerCase() ?? ""];
+  const preposition = words[words.length - topic.length - 1];
+  if (owner === undefined || preposition !== "zu") return topic;
+  const noun = nominativePluralNoun(topic.at(-1) ?? "", named);
+  return noun === undefined ? undefined : [owner, ...topic.slice(1, -1), noun];
+}
+
 export function isBareRuleAnnouncement(evidence: string): boolean {
   return ruleAnnouncementTopic(evidence) !== undefined;
 }

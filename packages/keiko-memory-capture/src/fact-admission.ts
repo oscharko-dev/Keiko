@@ -21,6 +21,7 @@ import {
   isOtherPersonsProposition,
   opensWithRuleAnnouncement,
   ruleAnnouncementTopic,
+  ruleSubjectTopic,
   singleQuoteRole,
 } from "./fact-admission-guards.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
@@ -1605,16 +1606,21 @@ function ownThings(earlier: string): ReadonlyMap<string, OwnThing> {
 
 // A rule announcement names exactly one owned topic. Only a model that names its whole
 // multiword subject can resolve the later pronoun. All supplied words come from the two turns.
+// The words the model wrote for the subject, after its possessive or article.
+function namedSubjectWords(body: string): readonly string[] {
+  return body
+    .normalize("NFC")
+    .trim()
+    .replace(/^(?:mein(?:e|em|en|er|es)?|my|die|der|das|the)\s+/iu, "")
+    .split(/\s+/u);
+}
+
 function compoundRuleSubject(body: string, topic: readonly string[]): string | null {
   const [owner, ...words] = topic;
   const possessive = SUBJECT_POSSESSIVE[owner?.toLowerCase() ?? ""];
   if (possessive === undefined || namesOtherPerson(`${possessive} ${words.at(-1) ?? ""}`))
     return null;
-  const named = body
-    .normalize("NFC")
-    .trim()
-    .replace(/^(?:mein(?:e|em|en|er|es)?|my|die|der|das|the)\s+/iu, "")
-    .split(/\s+/u);
+  const named = namedSubjectWords(body);
   return words.every((word, index) => word.toLowerCase() === named[index]?.toLowerCase())
     ? `${possessive} ${words.join(" ")}`
     : null;
@@ -1629,8 +1635,12 @@ interface Referent {
 // The model must name which of the person's things the pronoun stands for: a pronoun alone may
 // mean anyone, so a kept pronoun never resolves. The noun is taken from the person's own words.
 function referent(body: string, earlier: string): Referent | null {
-  const topic = ruleAnnouncementTopic(earlier);
-  if (topic !== undefined && topic.length > 2) {
+  const written = ruleAnnouncementTopic(earlier);
+  const topic =
+    written === undefined
+      ? undefined
+      : ruleSubjectTopic(earlier, namedSubjectWords(body)[written.length - 2]);
+  if (topic !== undefined && topic.length >= 2) {
     const subject = compoundRuleSubject(body, topic);
     return subject === null ? null : { subject, written: topic };
   }
@@ -1646,8 +1656,9 @@ function referent(body: string, earlier: string): Referent | null {
 // A pronoun resolves only to a subject it can refer to, whichever source proposed the claim (#4684).
 function resolvedClaim(body: string, evidence: string, context: AdmissionContext): string {
   const pronoun = evidence.matchAll(THING_PRONOUN_RE).next().value;
-  const earlier = context.previousUserText?.normalize("NFC");
-  if (pronoun?.index !== 0 || earlier === undefined) return evidence;
+  const earlier = context.previousUserText?.normalize("NFC").trim();
+  // A question announces nothing ("I have a rule for my printer?"), as on the stated-rule path.
+  if (pronoun?.index !== 0 || earlier === undefined || earlier.endsWith("?")) return evidence;
   const thing = referent(body, earlier);
   if (thing === null || !pronounAgreesWithSubject(evidence, thing.written)) return evidence;
   return `${thing.subject} ${evidence.slice(pronoun[0].length)}`;

@@ -101,9 +101,9 @@ const OPTION_QUALIFIER = /^ (?:for|für|fuer|in|at|an|am|auf|im|zum|zur) /u;
 const TRAILING_GERMAN_VERB = /(?<!\s)\s+(?:entschieden|verglichen|abgewogen)$/iu;
 // "and" separates two compared options more strongly than "with", which can also join the words
 // of one option: "tea with milk and coffee with oat milk" compares two options, not four. "with"
-// separates options only where no stronger boundary is present, and a comma marks a list of more
-// than two, which is no two-way comparison: "tea, coffee, and cocoa with milk" never compares
-// against milk.
+// separates options only where no stronger boundary is present, and a comma before another option
+// marks a list of more than two, which is no two-way comparison: "tea, coffee, and cocoa with milk"
+// never compares against milk. A comma that opens an aside ("felt, which is cheap") lists nothing.
 const STRONG_COMPARISON_JOIN = /(?<!\s)\s+(?:and|und|against|gegen|versus)\s+/iu;
 const WEAK_COMPARISON_JOIN = /(?<!\s)\s+(?:with|mit)\s+/iu;
 
@@ -111,10 +111,20 @@ const WEAK_COMPARISON_JOIN = /(?<!\s)\s+(?:with|mit)\s+/iu;
 // an aside about the option before it ("cork, which is cheap, and felt").
 const LISTED_OPTION = /,\s*(?!(?:which|that|who|der|die|das|welche[rsnm]?)\b)\p{L}/iu;
 
-function comparedOptions(text: string): readonly string[] {
+// The aside itself ("…, which is cheap,") says something about the option, so an option is named
+// without it: "felt, which is cheap" is the option "felt". An aside ends the text or closes before
+// the next join, so "cork, which is cheap, felt and wool" stays a list of three.
+const OPTION_ASIDE =
+  /,\s*(?:which|that|who|der|die|das|welche[rsnm]?)\s+[^,]+(?:,(?=\s*(?:and|und|with|mit|against|gegen|versus|verglichen|abgewogen)\b)|$)/giu;
+
+function comparedOptions(comparison: string): readonly string[] {
+  const text = comparison.replaceAll(OPTION_ASIDE, "");
   const strong = text.split(STRONG_COMPARISON_JOIN);
-  if (strong.length > 1) return LISTED_OPTION.test(strong[0] ?? "") ? [text] : strong;
-  return text.includes(",") ? [text] : text.split(WEAK_COMPARISON_JOIN);
+  // A comma left before the join ("felt, that, and wool") closes a list item, not an aside.
+  const first = strong[0] ?? "";
+  if (strong.length > 1)
+    return LISTED_OPTION.test(first) || first.trimEnd().endsWith(",") ? [text] : strong;
+  return LISTED_OPTION.test(text) ? [text] : text.split(WEAK_COMPARISON_JOIN);
 }
 const COMPARISON_OPENER = /^(?:i\s+(?:compared|weighed)|ich\s+(?:verglich|wog))\s+/iu;
 const COMPARISON_PERFECT_OPENER = /^ich\s+habe\s+/iu;
@@ -195,12 +205,15 @@ function namesOptionWithSharedPurpose(options: readonly string[], option: string
 // "today" and "tonight" count only lowercase and not as a possessive, so "the Today view" or "today's
 // report format" stay lasting decisions. A reason after the choice never makes it one-off.
 const ONE_OFF_RE =
-  /\b(?:this\s+(?:time|one\s+time|trip|week|month|sprint|morning|afternoon|evening|weekend)|one\s+time\s+only|just\s+(?:this\s+)?once|only\s+once|for\s+(?:now|the\s+moment|the\s+time\s+being)|temporarily)\b|(?:^|\s)(?:diesmal|dieses\s+mal|nur\s+(?:dieses\s+)?einmal|einmalig|ausnahmsweise|vorerst|vorübergehend|für\s+(?:jetzt|den\s+moment)|(?:für\s+)?(?:diese|dieser|diesen)\s+(?:woche|monat|reise|sprint|wochenende)|heute(?:\s+(?:morgen|abend|nachmittag))?|gerade\s+eben)(?=$|[\s.,;:!?])/iu;
+  /\b(?:this\s+(?:time|one\s+time|trip|week|month|sprint|morning|afternoon|evening|weekend)|one\s+time\s+only|just\s+(?:this\s+)?once|only\s+once|for\s+(?:now|the\s+moment|the\s+time\s+being)|temporarily)\b|(?:^|\s)(?:diesmal|dieses\s+mal|nur\s+(?:dieses\s+)?einmal|(?:nur\s+)?dieses\s+eine\s+mal|nur\s+ein\s+mal|einmalig|ausnahmsweise|vorerst|vorübergehend|für\s+(?:jetzt|den\s+moment)|(?:für\s+)?(?:diese|dieser|diesen)\s+(?:woche|monat|reise|sprint|wochenende)|gerade\s+eben)(?=$|[\s.,;:!?])/iu;
 const LOWERCASE_DAY_RE = /\b(?:today|tonight)\b(?!['’]s)/u;
+// "heute" counts lowercase or opening the claim, so "das Heute Restaurant" names no day.
+const GERMAN_DAY_RE =
+  /(?:^(?:H|h)|(?<=\s)h)eute(?:\s+(?:morgen|abend|nachmittag))?(?=$|[\s.,;:!?])/u;
 
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
 export function isOneOffChoice(claim: string): boolean {
-  return ONE_OFF_RE.test(claim) || LOWERCASE_DAY_RE.test(claim);
+  return ONE_OFF_RE.test(claim) || LOWERCASE_DAY_RE.test(claim) || GERMAN_DAY_RE.test(claim);
 }
 
 function comparisonOptions(comparison: string): readonly string[] | undefined {
