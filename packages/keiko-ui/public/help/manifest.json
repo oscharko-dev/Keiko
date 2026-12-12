@@ -1245,7 +1245,7 @@
     "tests/e2e/help-screenshots/help-screenshots.producer.ts": "fefee5a59fdaca81381a726d5e1da124c9b9a87c6a6d03364d46a3185e7070e3",
     "tests/e2e/help-screenshots/keiko.help.config.json": "cd9498d83aeecc9c35f38b970dbf77eeb6ba79309bc53de0b3ce3add5389fe38",
     "tests/e2e/help-screenshots/playwright.config.ts": "8119ee1558585b75651abe2d2da99a6f4287da9ae330721987a2d2e815381356",
-    "tests/e2e/help-screenshots/scenes.ts": "03e2a3eb75e7dfa51c4f32d55f67ec1d53e85513745d5d1e45276b5008e3a98c",
+    "tests/e2e/help-screenshots/scenes.ts": "5418b5413b9068da735351cd4c4ec8410f776d956a9ff55e21cf735cc0e3fdf2",
     "tests/e2e/support/autonomyPolicyRequest.ts": "72409d898268607bed321f994d4609baadc7b95c6037915b6c7b23d7a5ba3202",
     "tests/e2e/support/chat-model-activation.ts": "38159f66b1a3c391b2b1899529e8bf82bd4f1843be48cc3a1ee04fe48920e02a",
     "tests/e2e/support/coding-workbench-live-runtime-fixtures.ts": "e1bfa413ee165e8fef39f6c718a7b096f13256ce6e05422b8120487c59d06c6b",
