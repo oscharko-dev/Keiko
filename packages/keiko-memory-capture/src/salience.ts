@@ -21,6 +21,7 @@ import {
   type StatedComparison,
   isLimitOccasion,
   isOneOffChoice,
+  isNearMissChoice,
   statesChoice,
   isOneOffOpening,
   opensOwnStatement,
@@ -611,7 +612,7 @@ function admitItem(
     turn.drop("past-statement");
     return null;
   }
-  if (choiceIsAmbiguous(type, admission, turn)) {
+  if (choiceIsAmbiguous(type, admission, turn) || isNearMissChoice(admission.claim)) {
     turn.drop("uncertain");
     return null;
   }
@@ -1103,6 +1104,8 @@ function unambiguousOption(
   stated: readonly StatedComparison[],
   at: number,
 ): ReturnType<typeof chosenOption> {
+  // A choice that nearly happened names no option either.
+  if (isNearMissChoice(claim)) return undefined;
   const option = chosenOption(claim);
   return option === undefined || choiceAmbiguousAfter(stated, at, option.key) ? undefined : option;
 }
