@@ -1066,6 +1066,40 @@ describe("a branch switch of a checkout a Workbench uses", () => {
     expect(workbenchCheckoutHeld(root)).toBe(false);
   });
 
+  it("compares the checkout by its real path, however the Workbench spells it", async () => {
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => adapter.adapter }),
+    });
+
+    const res = await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+      deps(workbenchIn(`${projectId}/.`, "run-executing")),
+    );
+
+    expect(res.body).toMatchObject({ status: "failed", executionErrorCode: "conflict" });
+    expect(adapter.calls()).toEqual([]);
+  });
+
+  it("gives the checkout back when the switch itself fails", async () => {
+    const root = realpathSync(projectId);
+    const failing = {
+      ...recordingAdapter().adapter,
+      switchBranch: (): Promise<GitDeliveryExecutionResult> =>
+        Promise.reject(new Error("switch failed")),
+    };
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => failing }),
+    });
+
+    await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId, branchName: "feature/x" }),
+      deps(),
+    ).catch(() => undefined);
+
+    expect(workbenchCheckoutHeld(root)).toBe(false);
+  });
+
   it("refuses a second switch while the first still holds the checkout", async () => {
     const release = holdWorkbenchCheckout(realpathSync(projectId));
     try {

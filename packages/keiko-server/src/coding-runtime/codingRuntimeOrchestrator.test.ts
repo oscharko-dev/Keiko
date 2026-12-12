@@ -11350,6 +11350,21 @@ describe("native session continuity requested by a start", () => {
       expect(f.manager.start).not.toHaveBeenCalled();
     });
 
+    it("gives the task and the checkout back when the start fails", async () => {
+      const w = world();
+      const held = deferredRuntimeStart(w.f);
+
+      const started = w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+      await vi.waitFor(() => {
+        expect(w.f.manager.start).toHaveBeenCalledOnce();
+      });
+      held.reject(new Error("runtime start failed"));
+      await started.catch(() => undefined);
+
+      expect(w.f.orchestrator.scheduledWakeHost().liveTaskId()).toBeUndefined();
+      expect(w.f.orchestrator.workspaceSelectionBlock()?.cause).not.toBe("run-starting");
+    });
+
     it("still starts a new task and a different one", async () => {
       const w = world({ taskHeldElsewhere: (taskId) => taskId === "task-other" });
 

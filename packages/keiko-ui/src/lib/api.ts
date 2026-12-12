@@ -2027,9 +2027,10 @@ export async function sendDesktopChatStream(
       handlers.onConnectionWaiting?.(waiting);
     },
   });
-  signal.throwIfAborted();
   if (release === null) throw new DOMException("The chat turn was cancelled.", "AbortError");
   try {
+    // Checked inside the try: a turn cancelled right after it got its slot gives the slot back.
+    signal.throwIfAborted();
     await streamDesktopChatTurn(input, signal, handlers, correlationId, isStreamEvent);
   } finally {
     release();
