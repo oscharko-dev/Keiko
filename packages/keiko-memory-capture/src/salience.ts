@@ -392,6 +392,11 @@ function decisionPayload(
   };
 }
 
+function payloadDetails(payload: MemoryStructuredPayload | undefined): readonly string[] {
+  if (payload?.kind !== "key-value") return [];
+  return payload.entries.filter(({ key }) => key !== "decision").map(({ value }) => value);
+}
+
 function safeDecisionReason(clause: string, policy: CapturePolicyOptions): string | null {
   const reason = statedReason(clause);
   if (
@@ -498,13 +503,14 @@ function learnedCandidate(
   const scopeKind = fact.subject === "team" ? "project" : "user";
   const scope = inferScopeFromContext(turn.context, { scopeKind });
   if (scope === null) return null;
-  const decision = applyPolicy(fact.evidence, {
+  const payload = decisionPayload(fact, turn);
+  // A stored reason or comparison is recalled with the decision, so the whole record is classified.
+  const decision = applyPolicy([fact.evidence, ...payloadDetails(payload)].join("\n"), {
     ...(turn.policy.defaultSensitivity !== undefined && {
       defaultSensitivity: turn.policy.defaultSensitivity,
     }),
   });
   const { validUntil } = fact;
-  const payload = decisionPayload(fact, turn);
   const proposal = buildProposal(
     {
       context: turn.context,

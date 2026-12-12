@@ -21,7 +21,7 @@ function record(id: string, body: string, options: BuildRecordOptions = {}): Mem
 }
 
 function port(records: readonly MemoryRecord[]): MemoryQueryPort {
-  return { listByScope: () => records };
+  return { listByScope: () => records, recallsDecisionDetail: () => true };
 }
 
 function edgedPort(
@@ -231,6 +231,50 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       );
       expect(result.contextBlock.text).toBe(comparisonAlone.contextBlock.text);
       expect(result.budget.used).toBeLessThanOrEqual(comparisonAlone.budget.used);
+    },
+  );
+
+  it.each([
+    ["I chose ash", "I compared oak and ash", "the offer is confidential", "What about oak?"],
+    [
+      "Ich wähle Esche",
+      "Ich habe Eiche und Esche verglichen",
+      "das Angebot vertraulich ist",
+      "Was war mit Eiche?",
+    ],
+  ])(
+    "recalls only the decision details the caller admits (%s)",
+    (body, comparison, reason, query) => {
+      const choice: MemoryRecord = {
+        ...record("choice", body, { type: "decision", sourceKind: "system-default" }),
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: body },
+            { key: "comparison", value: comparison },
+            { key: "reason", value: reason },
+          ],
+        },
+      };
+      const unjudged = retrieveMemoryContext(strict(`${body}?`), { listByScope: () => [choice] });
+      expect(unjudged.contextBlock.text).toContain(body);
+      expect(unjudged.contextBlock.text).not.toContain(comparison);
+      expect(unjudged.contextBlock.text).not.toContain(reason);
+      expect(
+        retrieveMemoryContext(strict(query), { listByScope: () => [choice] }).included,
+      ).toEqual([]);
+
+      const seen: string[] = [];
+      const judged = retrieveMemoryContext(strict(query), {
+        listByScope: () => [choice],
+        recallsDecisionDetail: (_record, detail) => {
+          seen.push(detail);
+          return detail !== reason;
+        },
+      });
+      expect(seen).toEqual([comparison, reason]);
+      expect(judged.contextBlock.text).toContain(comparison);
+      expect(judged.contextBlock.text).not.toContain(reason);
     },
   );
 

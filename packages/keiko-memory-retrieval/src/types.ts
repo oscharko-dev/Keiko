@@ -48,6 +48,11 @@ export interface MemoryQueryPort {
   listEdgesForMemories?(
     memoryIds: readonly MemoryId[],
   ): ReadonlyMap<MemoryId, readonly MemoryEdge[]>;
+  /**
+   * Whether a stored decision reason or comparison may be recalled with its record. Without it no
+   * detail is recalled, so a detail more sensitive than its record's label never reaches a model.
+   */
+  recallsDecisionDetail?(record: MemoryRecord, detail: string): boolean;
   /** Body-free count of decision payloads that fit with the admitted records. */
   onDecisionDetailsIncluded?(count: number): void;
 }

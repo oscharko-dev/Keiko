@@ -495,6 +495,39 @@ describe("extractSalientMemories", () => {
     },
   );
 
+  it.each([
+    [
+      "I chose cork over slate because the supplier quote is confidential.",
+      "the supplier quote is confidential",
+    ],
+    [
+      "Ich wähle Kork statt Schiefer, weil das Angebot vertraulich ist.",
+      "das Angebot vertraulich ist",
+    ],
+    ["I compared cork and slate. I chose cork.", undefined],
+  ])("classifies a decision with its stored details (%s)", async (text, reason) => {
+    const [learned] = candidates(await learn(text, []));
+    const entries =
+      learned?.proposal.payload?.kind === "key-value" ? learned.proposal.payload.entries : [];
+    if (reason === undefined) {
+      expect(learned?.proposal.provenance.sensitivity).toBe("public");
+      return;
+    }
+    expect(entries).toContainEqual({ key: "reason", value: reason });
+    expect(learned?.proposal.provenance.sensitivity).toBe("confidential");
+    expect(learned?.requiresApproval).toBe(true);
+  });
+
+  it("classifies a decision as confidential when only its comparison is", async () => {
+    const [learned] = candidates(
+      await learn("I compared cork and the confidential slate offer. I chose cork.", []),
+    );
+    expect(learned?.proposal.payload).toMatchObject({
+      entries: [{ key: "decision" }, { key: "comparison" }],
+    });
+    expect(learned?.proposal.provenance.sensitivity).toBe("confidential");
+  });
+
   it("carries an English decision's reason and leaves other types without a payload", async () => {
     const [decision] = candidates(
       await learn("I decided on a local queue because it works offline.", [

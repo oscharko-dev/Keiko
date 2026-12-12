@@ -1353,6 +1353,44 @@ describe("learning leaves body-free evidence", () => {
     expect(line).not.toContain(reason);
   });
 
+  it.each([
+    ["I chose cork for the walls", "the supplier quote is confidential", "Why did I choose cork?"],
+    ["Ich wähle Kork für die Wände", "das Angebot vertraulich ist", "Warum habe ich Kork gewählt?"],
+  ])(
+    "keeps a stored reason more sensitive than its record out of recall (%s)",
+    async (body, reason, question) => {
+      const vault = makeVault();
+      const ctx = context();
+      await say(vault, ctx, `${body}, weil es leicht ist; ${body} because it is light.`, [
+        { ...stated(body), type: "decision" },
+      ]);
+      const [learned] = recordsWith(vault, ctx, "accepted");
+      if (learned === undefined) throw new Error("expected a learned decision");
+      expect(learned.provenance.sensitivity).toBe("public");
+      // A record learned before details were classified keeps its public label.
+      vault.updateMemory(
+        learned.id,
+        {
+          payload: {
+            kind: "key-value",
+            entries: [
+              { key: "decision", value: learned.body },
+              { key: "reason", value: reason },
+            ],
+          },
+        },
+        learned.updatedAt + 1,
+      );
+      const request = {
+        content: question,
+        memory: { enabled: true, budgetTokens: 200, context: {} },
+      } as unknown as SendDesktopChatRequest;
+      const result = await buildMemoryResult(request, makeDeps(vault, []), ctx);
+      expect(suppliedMemoryText(result)).toContain(learned.body);
+      expect(suppliedMemoryText(result)).not.toContain(reason);
+    },
+  );
+
   it("counts the person's message the fact came from", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));

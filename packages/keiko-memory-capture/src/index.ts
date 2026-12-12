@@ -43,6 +43,7 @@ export {
   type KnownFact,
 } from "./fact-relation.js";
 export { memoryTextEgressRejectionReason } from "./capture-safety.js";
+export { classifySensitivity } from "./policy.js";
 export {
   memoryTextCaptureRejectionReason,
   memoryTextSecretEgressRejectionReason,

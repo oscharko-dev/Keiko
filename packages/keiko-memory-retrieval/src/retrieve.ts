@@ -30,7 +30,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import { assembleContextBlock, type AssembleContextOptions } from "./context.js";
-import { decisionDetailOf } from "./decision-details.js";
+import { decisionDetailOf, withRecallableDetails } from "./decision-details.js";
 import { DEFAULT_MMR_LAMBDA, reorderByMmr } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
@@ -659,6 +659,14 @@ function reorderSelection(
   return reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
 }
 
+function recallableRecords(
+  fetched: readonly MemoryRecord[],
+  port: MemoryQueryPort,
+): readonly MemoryRecord[] {
+  const recallable = port.recallsDecisionDetail?.bind(port);
+  return dedupeById(fetched).map((record) => withRecallableDetails(record, recallable));
+}
+
 export function retrieveMemoryContext(
   request: MemoryRetrievalRequest,
   port: MemoryQueryPort,
@@ -668,7 +676,7 @@ export function retrieveMemoryContext(
     return emptyResult(request, resolved.budgetTokens);
   }
   const fetched = fetchScoped(port, request.scopes, request.includeSuperseded === true);
-  const deduped = dedupeById(fetched);
+  const deduped = recallableRecords(fetched, port);
   const filtered = applyFilters(deduped, request, resolved);
   const edgesByMemory = buildEdgesIndex(port, filtered.candidates);
   const semanticById = semanticScoresAboveFloor(request.semanticById, resolved.semanticMinScore);
