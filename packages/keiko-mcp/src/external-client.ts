@@ -23,7 +23,12 @@ import type {
 import { isMcpLocalAbsolutePath } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { deepFreeze } from "@oscharko-dev/keiko-contracts/runtime/deep-freeze";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { ManagedMcpError, noEffectError } from "./definitions.js";
+import {
+  isLocalDeadlineError,
+  localDeadlineError,
+  ManagedMcpError,
+  noEffectError,
+} from "./definitions.js";
 import { recordManagedMcp, type ManagedMcpLineDetails } from "./activity.js";
 import {
   admitCatalog,
@@ -342,6 +347,10 @@ async function awaitDeclarationTurn(previous: Promise<void>, signal: AbortSignal
   }, DECLARATION_QUEUE_MAX_MS);
   try {
     await abortable(previous, AbortSignal.any([signal, queue.signal]));
+  } catch (error) {
+    // The queue's own deadline: the server was never asked, so it is no evidence that it hangs.
+    if (queue.signal.aborted && !signal.aborted) throw localDeadlineError();
+    throw error;
   } finally {
     clearTimeout(timer);
   }
@@ -612,7 +621,9 @@ class ExternalClient implements ExternalMcpConnection {
         { ...ended(), dispatched: flight.dispatched, effect },
         context.correlationId,
       );
-      throw new ManagedMcpError(reason, undefined, effect);
+      throw isLocalDeadlineError(error)
+        ? localDeadlineError()
+        : new ManagedMcpError(reason, undefined, effect);
     } finally {
       flight.idle?.pause();
       flight.ended.abort();

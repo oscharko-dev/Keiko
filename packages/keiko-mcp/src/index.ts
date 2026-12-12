@@ -13,7 +13,13 @@ export type {
   ConnectorTemplateFailure,
   ConnectorTemplates,
 } from "./connector-templates.js";
-export { ManagedMcpError, MANAGED_MCP_TOOLS_MAX, noEffectError } from "./definitions.js";
+export {
+  isLocalDeadlineError,
+  localDeadlineError,
+  ManagedMcpError,
+  MANAGED_MCP_TOOLS_MAX,
+  noEffectError,
+} from "./definitions.js";
 export {
   connectExternalMcp,
   MCP_EXTERNAL_CALL_IDLE_MS,

@@ -17,7 +17,7 @@ import {
   MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS,
   MCP_EXTERNAL_LIST_TIMEOUT_MS,
 } from "./external-client.js";
-import { ManagedMcpError } from "./definitions.js";
+import { isLocalDeadlineError, ManagedMcpError } from "./definitions.js";
 
 /**
  * Hermetic resilience fixtures. The server is an in-process MCP handler behind an injected `fetch`,
@@ -270,11 +270,16 @@ describe("declaration queue (Codex review 2026-12-12)", () => {
     await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS + 1);
     const queued = await last;
     expect(queued).toMatchObject({ reason: "deadline-exceeded", effect: "none" });
+    // Codex review #10: a deadline spent in Keiko's own queue is no evidence that the server hangs.
+    expect(isLocalDeadlineError(queued)).toBe(true);
     // It never sent a listing of its own: every listing so far belongs to a call ahead of it.
     expect(lists - 1).toBeLessThanOrEqual(ahead);
     await vi.advanceTimersByTimeAsync(ahead * MCP_EXTERNAL_LIST_TIMEOUT_MS + 1);
-    for (const error of await Promise.all(blocked))
+    const errors = await Promise.all(blocked);
+    for (const error of errors)
       expect(error).toMatchObject({ reason: "deadline-exceeded", effect: "none" });
+    // The first queued call asked the server, which let its listing deadline pass.
+    expect(isLocalDeadlineError(errors[0])).toBe(false);
     expect(f.frames).not.toContain("tools/call");
   });
 });
