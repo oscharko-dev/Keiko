@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// The runtime card's loader also brings the Monaco surface chunk, so the card never renders a surface
-// that suspends and waits out React's Suspense reveal throttle (D12 B4, #4673).
+// The runtime card's loader starts the Monaco surface chunk without waiting for it, so a document's
+// surface never suspends into React's Suspense reveal throttle (D12 B4, #4673) while a pane without a
+// document still renders at once.
 
 const probe = vi.hoisted(() => ({
   loaders: new Map<string, () => Promise<unknown>>(),
@@ -20,13 +21,13 @@ vi.mock("next/dynamic", () => ({
   },
 }));
 
-function RuntimeMarker(): ReactNode {
-  return null;
-}
-
 vi.mock("../../../../../lib/client-diagnostics", () => ({
   reportClientDiagnostic: probe.report,
 }));
+
+function RuntimeMarker(): ReactNode {
+  return null;
+}
 
 vi.mock("./EditorRuntimeWidget", () => ({ __esModule: true, default: RuntimeMarker }));
 
@@ -46,7 +47,7 @@ afterEach(() => {
 });
 
 describe("editor runtime card loader", () => {
-  it("loads the Monaco surface before the runtime card resolves", async () => {
+  it("starts the Monaco surface chunk when the runtime card loads", async () => {
     vi.doMock("./EditorSurface", () => {
       probe.surfaceImports += 1;
       return { __esModule: true, default: (): null => null };
@@ -54,21 +55,36 @@ describe("editor runtime card loader", () => {
     const loader = await runtimeLoader();
     expect(probe.surfaceImports).toBe(0);
     await expect(loader()).resolves.toMatchObject({ default: RuntimeMarker });
-    expect(probe.surfaceImports).toBe(1);
+    await vi.waitFor(() => {
+      expect(probe.surfaceImports).toBe(1);
+    });
     expect(probe.report).not.toHaveBeenCalled();
   });
 
-  it("still resolves the runtime card when the surface chunk fails to load", async () => {
+  it("resolves the runtime card while the surface chunk is still loading", async () => {
+    vi.doMock("./EditorSurface", () => {
+      probe.surfaceImports += 1;
+      return new Promise<never>(() => undefined);
+    });
+    const loader = await runtimeLoader();
+    await expect(loader()).resolves.toMatchObject({ default: RuntimeMarker });
+    await vi.waitFor(() => {
+      expect(probe.surfaceImports).toBe(1);
+    });
+  });
+
+  it("reports a surface chunk that fails to preload and still resolves the runtime card", async () => {
     vi.doMock("./EditorSurface", () => {
       probe.surfaceImports += 1;
       throw new Error("surface chunk unavailable");
     });
     const loader = await runtimeLoader();
     await expect(loader()).resolves.toMatchObject({ default: RuntimeMarker });
-    expect(probe.surfaceImports).toBe(1);
-    expect(probe.report).toHaveBeenCalledWith(
-      "Editor surface could not be preloaded.",
-      expect.objectContaining({ kind: "other", errorKind: "unavailable" }),
-    );
+    await vi.waitFor(() => {
+      expect(probe.report).toHaveBeenCalledWith(
+        "Editor surface could not be preloaded.",
+        expect.objectContaining({ kind: "other", errorKind: "unavailable" }),
+      );
+    });
   });
 });

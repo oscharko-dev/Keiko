@@ -129,23 +129,25 @@ function splitResizerClassName(direction: EditorSplitDirection): string {
   return `ed-pane-resizer ${editorWidgetStyles.paneResizer} ${directionClass}`;
 }
 
-// The Monaco surface chunk loads beside the runtime card, so the card never renders its surface
-// before that chunk arrived. A surface that suspends even a few milliseconds otherwise commits its
-// loading fallback and waits out React's ~300 ms Suspense reveal throttle (D12 B4, #4673). A failed
-// preload is reported and leaves the surface to its own loader, which retries the chunk.
-async function loadEditorRuntimeWidget(): Promise<typeof import("./EditorRuntimeWidget")> {
-  const [runtime, [surface]] = await Promise.all([
-    import("./EditorRuntimeWidget"),
-    Promise.allSettled([import("./EditorSurface")]),
-  ]);
-  if (surface.status === "rejected") {
+// The runtime card starts the Monaco surface chunk as soon as it loads itself instead of when a
+// document first renders the surface, so a document that arrives after the chunk renders without
+// suspending. A surface that suspends even a few milliseconds commits its loading fallback and waits
+// out React's ~300 ms Suspense reveal throttle (D12 B4, #4673). The card never waits for the surface:
+// a pane without a document renders at once, and a failed preload is reported and left to the
+// surface's own loader.
+function preloadEditorSurface(): void {
+  import("./EditorSurface").then(undefined, (error: unknown) => {
     reportClientDiagnostic("Editor surface could not be preloaded.", {
       kind: "other",
       errorKind: "unavailable",
-      errorEvidence: clientErrorEvidence(surface.reason),
+      errorEvidence: clientErrorEvidence(error),
     });
-  }
-  return runtime;
+  });
+}
+
+function loadEditorRuntimeWidget(): Promise<typeof import("./EditorRuntimeWidget")> {
+  preloadEditorSurface();
+  return import("./EditorRuntimeWidget");
 }
 
 const EditorRuntimeWidget = dynamic<EditorRuntimeWidgetProps>(loadEditorRuntimeWidget, {
