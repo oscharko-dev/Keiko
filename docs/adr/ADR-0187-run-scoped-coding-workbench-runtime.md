@@ -35,9 +35,19 @@ rechecks the captured workspace identity and branch. The first durable run row t
 reservation. If the row cannot be written, the runtime must prove cleanup before releasing a
 reservation for which authority was already minted.
 
+An embedded host that implements only selection lookup can recheck the selected workspace
+before admission. The production host rechecks the workspace by ID. When that lookup cannot
+prove the captured binding, admission is refused. Live run operations use the admitted binding.
+
 Start and recovery Retry wait for the server's model readiness and native startup decisions.
-If the caller leaves during preparation, admission ends before minting authority. The Workbench's
-Stop action uses the same cancellation signal. An interrupted Retry keeps its acknowledged predecessor available.
+If the caller leaves during gateway preparation, admission ends before authority is minted.
+Closing a Workbench or cancelling its pending request ends that admission. Closing a window
+with an admitted run leaves the run available. While a recovery Retry is pending, the recovery
+card announces that a fresh run is starting and offers Cancel retry. Cancelling leaves the
+acknowledged predecessor available for another attempt. A native recovery Retry reserves host
+capacity before replacing the predecessor in the ledger. It reuses that reservation through
+native startup. An ordinary Start publishes its starting state while waiting for capacity.
+An unproven process-tree exit during startup leaves the run in recovery.
 
 One local runtime host implements the transport-neutral run-host port. The host resolves
 capabilities, authorization, supervision, event delivery and evidence by run id. Gateway and tool

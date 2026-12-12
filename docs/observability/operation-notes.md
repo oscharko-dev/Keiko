@@ -1215,7 +1215,17 @@ records the platform policies and qualification cases.
 `coding-runtime.host-memory-admission` records a native start's `queued`, `admitted`, or
 `cancelled` state with its run correlation and the current pending and starting counts. A queued
 record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
-The host records a queued reason when it changes. Memory readings and process details stay private.
+The host records a queued reason when it changes. A queued recovery Retry has its successor
+correlation before it has a durable run row. Admission reuses the same reservation through native
+startup. Memory readings and process details stay private.
+
+When retention removes a run with an active PR-description generation, `coding-runtime.description`
+records `pruned` with that run's correlation ID, the generation version and the closed
+`cancelled` classification. The generation releases its capacity so another run can proceed.
+After startup recovery of the owned run ledger, `orphan-pruned` records a description job whose
+run snapshot is already absent, with the original run correlation and generation version.
+The store removes and reports these jobs in bounded batches before reconciling interrupted
+generations for retained runs.
 
 `runner.subscriber.failed` records an event listener failure under the runner's correlation with
 the closed `runner` lane and lifecycle `eventKind`, plus safe `frames` and `causeChain`. Event
@@ -1283,7 +1293,7 @@ derived from the schedule's digest. Never a schedule id, name, cadence or prompt
 `client.coding-workbench.interaction` records, at info and on the routine budget, what the human
 did on the Coding Workbench page (#3897): a disclosure opened or closed (`section`, `expanded`), the
 progress state (`progressState`), the agent picked (`build`, `plan` or `custom`, never a custom
-agent's name), a start the human gave up before it had a run (`start-cancelled`), a jump to a pending decision, a repository bound for trust (its two body-free ids)
+agent's name), a pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation), a jump to a pending decision, a repository bound for trust (its two body-free ids)
 and a changeset received for review (`fileCount`). It also records a history task of another
 repository or workspace that was not activated (`history-repository-switched`,
 `history-workspace-switched`; #4118), a window that kept the task picked from Coding History or
@@ -1306,8 +1316,10 @@ reported the run's model and agent (`modelReported`, `agentReported`) and its cl
 `primaryAgent` and `modelIdDigest`, never a model or custom agent name (#4068 W12). A run that changed code and
 ended without a passing check after its last change records why, on `coding-runtime.run.settled` as the closed
 `verificationGap` (`no-check-run`, `check-failed`, `check-not-started`, `budget-exhausted`; #4491) with
-`errorKind=validation-failed` unless a check was blocked, and why no
-continuation ran on `coding-runtime.run.verification-continuation` as `state: skipped` with the closed `skipReason`
+`errorKind=validation-failed` unless a check was blocked. A run entering recovery records
+`verificationDebtCarried: true` on its `coding-runtime.run.settled` line when an inherited
+verification obligation remains open for its successor. A run that already passed the check
+omits the field. The run records why no continuation ran on `coding-runtime.run.verification-continuation` as `state: skipped` with the closed `skipReason`
 (`docs-only`, `no-failed-check`, `blocked`, `budget-exhausted`, `already-continued`, `target-unproven`); the one continuation that does
 run records `state: continued` with the failed `check`, its `failedCount` and never a path or output. The continuation is a write phase with the run's editable tools and the server cannot narrow what the model changes in it, so it starts only for a check the run itself broke: the same check target passed earlier in the run and fails after a later code edit. A red check that never passed in the run (`target-unproven`) is not repaired automatically; the run settles with its gap and the person decides (U-38, #4491 review). The continuation task still scopes the repair to the person's work, as model steering only; when the run still ends with that check red and no code change after it, `coding-runtime.run.settled` adds the closed `verificationGapDetail: unchanged-after-continuation` beside `verificationGap: check-failed`. What a delivery card showed is `delivery-step-shown` with the closed
 `deliveryStep` (`delivery-review`, `stage-review`, `unstage-review`, `commit-review`,
