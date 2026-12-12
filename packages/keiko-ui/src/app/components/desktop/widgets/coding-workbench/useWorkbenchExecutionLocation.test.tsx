@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
+import type { ReactNode } from "react";
 
 import {
   activeExecutionLocation,
@@ -766,5 +768,62 @@ describe("a selection whose folder lost its workspace behind a still-held bindin
     });
     expect(result.current.ready).toBe(false);
     expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A further Workbench binds its repository on its own slot: a bind from Workbench 3 must never move
+// the primary Workbench's active workspace.
+describe("workbench execution location in a further Workbench", () => {
+  const inSlotTwo = ({ children }: { readonly children: ReactNode }): ReactNode => (
+    <WorkbenchSlotProvider slot={2}>{children}</WorkbenchSlotProvider>
+  );
+  const unbound = {
+    root: "/repo",
+    branch: "main",
+    activeInstance: null,
+    workspaceLoading: false,
+    workspaceError: false,
+    branchLoading: false,
+    branchError: false,
+    branchDenied: false,
+    runIsActive: false,
+    folderMode: false,
+    refresh,
+  };
+
+  it("binds a local checkout on the window's own slot", async () => {
+    mocks.selectLocalCheckout.mockResolvedValue({});
+    renderHook(useWorkbenchExecutionLocation, {
+      initialProps: { ...unbound, location: "local" as const },
+      wrapper: inSlotTwo,
+    });
+    await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+    expect(mocks.selectLocalCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ root: "/repo", branch: "main", workbenchSlot: 2 }),
+    );
+  });
+
+  it("binds a worktree on the window's own slot", async () => {
+    mocks.bindVerifiedTaskWorkspace.mockResolvedValue({ ok: true });
+    renderHook(useWorkbenchExecutionLocation, {
+      initialProps: { ...unbound, location: "worktree" as const },
+      wrapper: inSlotTwo,
+    });
+    await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+    expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ root: "/repo", baseBranch: "main", workbenchSlot: 2 }),
+    );
+  });
+
+  it("binds a folder on the window's own slot", async () => {
+    mocks.selectFolderWorkspace.mockResolvedValue({});
+    renderHook(useWorkbenchExecutionLocation, {
+      initialProps: { ...unbound, branch: undefined, folderMode: true, location: "local" as const },
+      wrapper: inSlotTwo,
+    });
+    await waitFor(() => expect(mocks.selectFolderWorkspace).toHaveBeenCalledOnce());
+    expect(mocks.selectFolderWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ root: "/repo", workbenchSlot: 2 }),
+    );
   });
 });

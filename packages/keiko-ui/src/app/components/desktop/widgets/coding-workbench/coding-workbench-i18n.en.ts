@@ -51,6 +51,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.new": "New task",
   "codingWorkbench.newWorkbench": "Open another Workbench",
+  "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} is not available",
+  "codingWorkbench.slotUnavailable.body":
+    "Keiko currently allows fewer Coding Workbenches at once than this layout holds. Close this window and continue in another Workbench.",
   "codingWorkbench.history.retry": "Try again",
   "codingWorkbench.history.noBranch": "Folder",
   "codingWorkbench.history.search": "Search coding tasks",

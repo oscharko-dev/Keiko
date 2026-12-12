@@ -408,14 +408,15 @@ type WindowAllocation =
       readonly refusal: "workspace-limit" | "type-limit";
     };
 
-// A Coding Workbench takes the lowest free server slot; the type limit above already guarantees one.
+// A Coding Workbench takes the lowest free server slot. The type limit above leaves one free, and
+// should none be free all the same, the Workbench is refused rather than given a held slot.
 function allocatedIdentity(args: NewWindowAllocationArgs): {
   readonly id: string;
   readonly cfg: AppWindow["cfg"];
-} {
+} | null {
   if (args.type === "coding") {
-    const slot = lowestFreeWorkbenchSlot(args.list, parallelSessionLimitOf(args)) ?? 0;
-    return allocatedCodingWindow(slot, args.cfg);
+    const slot = lowestFreeWorkbenchSlot(args.list, parallelSessionLimitOf(args));
+    return slot === null ? null : allocatedCodingWindow(slot, args.cfg);
   }
   const id =
     WIN_TYPES[args.type].singleton === true
@@ -442,7 +443,9 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
     args.vp,
   );
   const { x, y } = addPosition(args.vp, w, h, args.list.length, 40);
-  const { id, cfg } = allocatedIdentity(args);
+  const identity = allocatedIdentity(args);
+  if (identity === null) return { id: null, windows: args.list, refusal: "type-limit" };
+  const { id, cfg } = identity;
   const window: AppWindow = {
     id,
     type: args.type,

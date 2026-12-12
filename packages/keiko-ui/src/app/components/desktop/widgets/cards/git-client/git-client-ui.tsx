@@ -142,14 +142,26 @@ export function outcomeRingColor(tone: PillTone): string {
   return color;
 }
 
+// The local index and branch actions a concurrent Git operation on the same repository can refuse.
+// A delivery or merge `conflict` is a different cause with its own recovery, so it never reads busy.
+const LOCAL_REPOSITORY_ACTIONS: ReadonlySet<string> = new Set([
+  "stage",
+  "unstage",
+  "commit",
+  "branch-create",
+  "branch-switch",
+]);
+
 // #4444: the existing closed failure code identifies the recovery; never infer it from stderr. A
-// `conflict` is another Git operation on this repository (a held lock, a moved head or index), said
-// in words because with parallel Workbenches it is an ordinary moment (owner decision 2026-12-12).
+// local `conflict` is another Git operation on this repository (a held lock, a moved head or index),
+// said in words because with parallel Workbenches it is an ordinary moment (owner decision
+// 2026-12-12).
 function failureRecovery(outcome: GitMutationOutcome): "signing" | "busy" | null {
   if (outcome.status !== "recovery-required" && outcome.status !== "failed") return null;
   if (outcome.actionKind === "commit" && outcome.executionErrorCode === "signature-failed")
     return "signing";
-  return outcome.executionErrorCode === "conflict" ? "busy" : null;
+  const local = LOCAL_REPOSITORY_ACTIONS.has(outcome.actionKind);
+  return local && outcome.executionErrorCode === "conflict" ? "busy" : null;
 }
 
 // Renders the result of a stage / unstage / commit mutation (or a transport error). Shows the

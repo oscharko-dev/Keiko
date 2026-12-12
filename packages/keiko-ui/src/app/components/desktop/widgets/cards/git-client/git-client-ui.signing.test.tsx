@@ -104,6 +104,30 @@ describe("Git operation running elsewhere (parallel Workbenches, 2026-12-12)", (
     expect(guidance).toHaveRole("alert");
   });
 
+  it.each(["merge", "push", "pr-update"] as const)(
+    "keeps a %s conflict its own cause, never a busy repository",
+    async (actionKind) => {
+      await loadLocaleMessages("en");
+      window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+      render(
+        <I18nProvider>
+          <MutationOutcome
+            outcome={{
+              schemaVersion: "1",
+              actionKind,
+              status: "failed",
+              executionErrorCode: "conflict",
+            }}
+            error={null}
+          />
+        </I18nProvider>,
+      );
+      expect(await screen.findByTestId("git-outcome-headline")).not.toHaveTextContent(
+        "Another Git operation",
+      );
+    },
+  );
+
   it("adds no guidance to a conflict-free outcome", async () => {
     await loadLocaleMessages("en");
     window.localStorage.setItem(I18N_STORAGE_KEY, "en");

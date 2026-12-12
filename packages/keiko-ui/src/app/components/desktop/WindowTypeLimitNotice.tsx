@@ -280,7 +280,7 @@ function LimitedWindowItem({
 /**
  * Shown above the workspace when a limited window type is full. Focus moves to its first action
  * when it opens, so a keyboard or screen-reader user lands on the way out; Escape on any of its
- * actions dismisses it.
+ * actions dismisses it, and focus returns to where the person was.
  */
 export function WindowTypeLimitNotice({ state, wins }: WindowTypeLimitNoticeProps): ReactNode {
   const t = useTranslate();
@@ -291,7 +291,14 @@ export function WindowTypeLimitNotice({ state, wins }: WindowTypeLimitNoticeProp
     [refused, t, wins],
   );
   useEffect(() => {
-    if (refused !== null) firstActionRef.current?.focus();
+    if (refused === null) return undefined;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    firstActionRef.current?.focus();
+    // Focus goes back where the person was, unless an action already moved it to a window.
+    return (): void => {
+      const lost = document.activeElement === null || document.activeElement === document.body;
+      if (lost && opener?.isConnected === true) opener.focus();
+    };
   }, [refused]);
   const dismissOnEscape = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>): void => {

@@ -172,6 +172,16 @@ describe("WindowTypeLimitNotice", () => {
     expect(stageReports().at(-1)).toMatchObject({ navigationOutcome: "cancelled", ordinal: 2 });
   });
 
+  it("returns focus to where the person was once dismissed", () => {
+    const h = renderNotice();
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    elsewhere.focus();
+    act(() => h.state().report("chat", 5));
+    expect(screen.getByRole("button", { name: "Show Quarterly report" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(elsewhere).toHaveFocus();
+  });
+
   it("drops an unresolved refusal when the next one arrives", () => {
     const h = renderNotice();
     act(() => h.state().report("chat", 5));

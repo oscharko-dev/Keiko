@@ -10,14 +10,14 @@
   border-radius: var(--radius-surface);
   background: color-mix(in oklch, var(--accent) 8%, var(--card-surface));
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--text-body-sm);
   line-height: 1.45;
   box-shadow: 0 8px 24px color-mix(in oklch, var(--background-primary) 55%, transparent);
 }
 
 .cmp-type-limit-title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--text-body);
   font-weight: var(--weight-strong);
 }
 

@@ -77,10 +77,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
-import {
-  DEFAULT_PARALLEL_SESSION_LIMIT,
-  MAX_PARALLEL_SESSION_LIMIT,
-} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
 import {
@@ -738,13 +735,14 @@ function predictableAddWindowId(
   wins: readonly AppWindow[],
   type: AppWindow["type"],
   cfg: AppWindow["cfg"] | undefined,
+  parallelSessionLimit: number,
 ): string | null {
   const existingId = existingAddWindowId(wins, type, cfg);
   if (existingId !== null) return existingId;
   if (wins.length >= MAX_WORKSPACE_WINDOWS) return null;
   // A further Workbench takes the lowest free slot; past the limit the allocation refuses it.
   if (type === "coding") {
-    const slot = lowestFreeWorkbenchSlot(wins, MAX_PARALLEL_SESSION_LIMIT);
+    const slot = lowestFreeWorkbenchSlot(wins, parallelSessionLimit);
     return slot === null ? null : codingWorkbenchWindowId(slot);
   }
   return WIN_TYPES[type].singleton === true ? type : null;
@@ -2944,13 +2942,18 @@ export function useWorkspace(
   const addWithActivation = useCallback<WorkspaceApi["add"]>(
     (type, cfg) => {
       if (worldVP() === null) return null;
-      const predictedId = predictableAddWindowId(winsRef.current, type, cfg);
+      const predictedId = predictableAddWindowId(
+        winsRef.current,
+        type,
+        cfg,
+        readParallelSessionLimit(),
+      );
       const createdId = mutations.add(type, cfg);
       const activatedId = createdId ?? predictedId;
       activateLayoutOwner(activatedId);
       return activatedId;
     },
-    [activateLayoutOwner, mutations, winsRef, worldVP],
+    [activateLayoutOwner, mutations, readParallelSessionLimit, winsRef, worldVP],
   );
   const toggleToolWithActivation = useCallback<WorkspaceApi["toggleTool"]>(
     (type) => {
