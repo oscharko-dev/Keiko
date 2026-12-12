@@ -1831,6 +1831,7 @@ function admitWorkbenchGenerationAuthority(
       headRef: scope.headRef ?? scope.headSha,
     },
     snapshotDigest: captured.snapshotDigest,
+    originatingRunId: scope.runId,
   };
   const nowIso = new Date(deps.now()).toISOString();
   mintWorkbenchDescriptionAuthority(deps, scope, authorityScope, nowIso);

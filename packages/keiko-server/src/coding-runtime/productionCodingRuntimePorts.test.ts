@@ -7,7 +7,8 @@ import type { CodexRuntimeControl } from "./codexRuntimeComposition.js";
 import type { OpenCodeRunPort } from "./opencodeRuntimeComposition.js";
 import type { AdmittedPromptInputs, PromptInputsRequest } from "./opencodePromptInputs.js";
 import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
-import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { deferred } from "../_support.js";
 import type { GitChangeSnapshotService } from "../gitChangeSnapshotService.js";
@@ -1382,6 +1383,60 @@ describe("production runtime manager", () => {
     ]);
   });
 
+  it("cancels a host-memory wait without starting the tree or disturbing a ready peer", async () => {
+    const settled = vi.fn();
+    const waiting = deferred<AbortSignal>();
+    const admission = {
+      acquire: (runId: string, signal: AbortSignal) => {
+        if (runId !== "run-2") return Promise.resolve(settled);
+        waiting.resolve(signal);
+        return new Promise<undefined>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              resolve(undefined);
+            },
+            { once: true },
+          );
+        });
+      },
+    };
+    const first = fakeManager({ pause: () => ({ ok: true, paused: true }) });
+    const second = fakeManager({ health: () => ({ status: "stopped" }) });
+    const pending = managedRecord("run-2", second);
+    const runs = new Map([
+      ["run-1", managedRecord("run-1", first)],
+      ["run-2", pending],
+    ]);
+    const authorities = new Map([
+      ["run-1", fakeAuthority()],
+      ["run-2", fakeAuthority()],
+    ]);
+    const manager = createProductionRuntimeManager(
+      runs,
+      (runId) => authorities.get(runId),
+      undefined,
+      undefined,
+      admission,
+    );
+
+    await expect(manager.start(launch("run-1"))).resolves.toMatchObject({ ok: true });
+    const secondStart = manager.start(launch("run-2"));
+    await Promise.race([secondStart, waiting.promise]);
+    expect(second.start).not.toHaveBeenCalled();
+    expect(manager.pause("run-1")).toEqual({ ok: true, paused: true });
+    expect(settled).toHaveBeenCalledOnce();
+    await expect(manager.stop("run-2")).resolves.toEqual({ ok: true, status: "stopped" });
+    await expect(secondStart).resolves.toMatchObject({
+      ok: false,
+      failureCode: "start-aborted",
+    });
+    expect(second.start).not.toHaveBeenCalled();
+    expect(pending.dispose).toHaveBeenCalledOnce();
+    expect(runs.has("run-1")).toBe(true);
+    expect(runs.has("run-2")).toBe(false);
+  });
+
   it("awaits disposal once per unlaunched run while an independent run starts", async () => {
     const disposalStarted = deferred<undefined>();
     const finishDisposal = deferred<undefined>();
@@ -2324,10 +2379,54 @@ describe("createProductionWorkbenchDescriptionDispatcher (#3401)", () => {
         remoteDigest: REMOTE,
         pr: { baseRef: BASE_REF, headRef: HEAD_REF },
         snapshotDigest: "a".repeat(64),
+        originatingRunId: "run-1",
       },
       requestedMode: "supervised-coding",
       nowIso: "2026-01-01T00:00:00.000Z",
       correlationId: "run-1",
+    });
+  });
+
+  it("keeps description mode and expiry independent for runs with an equivalent snapshot", async () => {
+    const authority = new CodingRuntimeAuthorityService(new EditorAgentAuthorityRegistry());
+    const port = authority.gitDeliveryDescriptionAuthorityPort();
+    const grants: ReturnType<
+      CodingRuntimeAuthorityService["mintGitDeliveryDescriptionAuthority"]
+    >[] = [];
+    let now = Date.parse("2026-01-01T00:00:00.000Z");
+    const dispatcher = createProductionWorkbenchDescriptionDispatcher(
+      fakeDeps({
+        now: () => now,
+        snapshots: fakeSnapshots(() =>
+          Promise.resolve({ reference: "ref-1", snapshot: snapshotFixture() }),
+        ),
+        descriptionAuthority: port,
+        mintDescriptionAuthority: (request) => {
+          grants.push(
+            authority.mintGitDeliveryDescriptionAuthority({
+              ...request,
+              deploymentCeiling: "autonomous-delivery",
+            }),
+          );
+        },
+      }),
+    );
+
+    const signal = new AbortController().signal;
+    await dispatcher.generate({ ...SCOPE, acceptedMode: "autonomous-delivery" }, signal);
+    now = Date.parse("2026-01-01T00:09:00.000Z");
+    await dispatcher.generate(
+      { ...SCOPE, runId: "run-2", acceptedMode: "governed-assist" },
+      signal,
+    );
+    const [first, second] = grants;
+    if (first === undefined || second === undefined) throw new Error("Missing description grants");
+    expect(first.scope.snapshotDigest).toBe(second.scope.snapshotDigest);
+    expect(port.current(first.scope, "2026-01-01T00:09:59.000Z")).toEqual(first);
+    expect(port.current(first.scope, "2026-01-01T00:10:01.000Z")).toBeUndefined();
+    expect(port.current(second.scope, "2026-01-01T00:10:01.000Z")).toMatchObject({
+      effectiveMode: "governed-assist",
+      expiresAt: "2026-01-01T00:19:00.000Z",
     });
   });
 

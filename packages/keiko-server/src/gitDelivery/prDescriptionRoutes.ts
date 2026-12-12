@@ -380,7 +380,12 @@ export function admitDescriptionModelEgress(
 // instance per HTTP request would lose between steps. `context()` is re-derived fresh on every
 // internal call (never cached), so a revoked or changed authority is observed on the very next call
 // without needing to evict the cache entry itself.
-let serviceCaches = new WeakMap<UiHandlerDeps, Map<string, PrDescriptionApplicationService>>();
+interface CachedDescriptionService {
+  readonly service: PrDescriptionApplicationService;
+  readonly authorityScope: GitDeliveryDescriptionAuthorityScope | undefined;
+}
+
+let serviceCaches = new WeakMap<UiHandlerDeps, Map<string, CachedDescriptionService>>();
 const MAX_CACHED_SERVICES = 512;
 
 // Owner audit finding b3-13 (PR #3394): a NUL-separated template literal made this file
@@ -400,18 +405,18 @@ function cacheKey(request: BaseFields, authorityIdentity: string): string {
   );
 }
 
-function backgroundProposalKey(scopeKey: string, originatingRunId: string): string {
-  return `${scopeKey}:${sha256Hex(originatingRunId)}`;
+function backgroundProposalPrefix(request: BaseFields): string {
+  return `${cacheKey(request, DESCRIPTION_AUTHORITY_RUN_ID)}:`;
 }
 
 // Keyed on the composed graph (`depsRoot`), not on whichever request-scoped copy of it reached this
 // call: a Chat turn holds its proposal on a per-request copy, and the review, approval and apply
 // routes that follow resolve against the composed graph itself (or a copy of their own).
-function serviceCacheFor(deps: UiHandlerDeps): Map<string, PrDescriptionApplicationService> {
+function serviceCacheFor(deps: UiHandlerDeps): Map<string, CachedDescriptionService> {
   const graph = depsRoot(deps);
   const cached = serviceCaches.get(graph);
   if (cached !== undefined) return cached;
-  const created = new Map<string, PrDescriptionApplicationService>();
+  const created = new Map<string, CachedDescriptionService>();
   serviceCaches.set(graph, created);
   return created;
 }
@@ -421,7 +426,7 @@ function serviceCacheFor(deps: UiHandlerDeps): Map<string, PrDescriptionApplicat
 function heldDescriptionService(
   deps: UiHandlerDeps,
   request: BaseFields,
-): PrDescriptionApplicationService | undefined {
+): CachedDescriptionService | undefined {
   const { snapshotDigest } = request;
   if (
     snapshotDigest === undefined ||
@@ -435,28 +440,30 @@ function heldDescriptionService(
     request,
     `${DESCRIPTION_AUTHORITY_RUN_ID}:${descriptionAuthorityEnvelopeDigest(scope)}`,
   );
-  return findHeldApplication(serviceCacheFor(deps), key, request.proposalId, snapshotDigest);
+  return findHeldApplication(serviceCacheFor(deps), key, backgroundProposalPrefix(request), {
+    proposalId: request.proposalId,
+    snapshotDigest,
+  });
 }
 
 function findHeldApplication(
-  cache: ReadonlyMap<string, PrDescriptionApplicationService>,
+  cache: ReadonlyMap<string, CachedDescriptionService>,
   scopeKey: string,
-  proposalId: string,
-  snapshotDigest: string,
-): PrDescriptionApplicationService | undefined {
-  const backgroundPrefix = `${scopeKey}:`;
-  for (const [key, service] of cache) {
+  backgroundPrefix: string,
+  proposal: { readonly proposalId: string; readonly snapshotDigest: string },
+): CachedDescriptionService | undefined {
+  for (const [key, cached] of cache) {
     if (
       (key === scopeKey || key.startsWith(backgroundPrefix)) &&
-      service.hasHeldApplication(proposalId, snapshotDigest)
+      cached.service.hasHeldApplication(proposal.proposalId, proposal.snapshotDigest)
     ) {
-      return service;
+      return cached;
     }
   }
   return undefined;
 }
 
-function pruneServiceCache(cache: Map<string, PrDescriptionApplicationService>): void {
+function pruneServiceCache(cache: Map<string, CachedDescriptionService>): void {
   while (cache.size > MAX_CACHED_SERVICES) {
     const first = cache.keys().next().value;
     if (first === undefined) break;
@@ -616,8 +623,11 @@ function resolveServiceForRoute(
       request,
       workspace,
       logSink,
+      held.authorityScope,
     );
-    return grant.allowed ? { ok: true, service: held } : { ok: false, result: grant.result };
+    return grant.allowed
+      ? { ok: true, service: held.service }
+      : { ok: false, result: grant.result };
   }
   const admitted =
     admission === "reader"
@@ -678,16 +688,17 @@ function serviceFor(
   workspace: WorkspaceInfo,
   key: string,
   contextProvider: () => PrDescriptionContext | undefined,
+  authorityScope?: GitDeliveryDescriptionAuthorityScope,
 ): PrDescriptionApplicationService | undefined {
   const cache = serviceCacheFor(deps);
   const cached = cache.get(key);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) return cached.service;
   const built =
     options.serviceFactory !== undefined
       ? options.serviceFactory(contextProvider)
       : createServiceFromDeps(deps, seams, workspace, contextProvider);
   if (built === undefined) return undefined;
-  cache.set(key, built);
+  cache.set(key, { service: built, authorityScope });
   pruneServiceCache(cache);
   return built;
 }
@@ -741,17 +752,23 @@ function matchingDescriptionContext(
   request: BaseFields,
   workspace: WorkspaceInfo,
   provider: () => PrDescriptionContext | undefined,
+  authorityScope: GitDeliveryDescriptionAuthorityScope | undefined,
 ): () => PrDescriptionContext | undefined {
   return (): PrDescriptionContext | undefined => {
     const context = provider();
     if (
       context?.workspace.root !== workspace.root ||
       context.repository.toLowerCase() !== request.ownerAndRepo.toLowerCase() ||
-      context.prNumber !== request.prNumber
+      context.prNumber !== request.prNumber ||
+      context.originatingRunId !== authorityScope?.originatingRunId
     ) {
       return undefined;
     }
-    return context;
+    return authorityScope === undefined ||
+      (authorityScope.snapshotDigest === request.snapshotDigest &&
+        context.authorityDigest === descriptionAuthorityEnvelopeDigest(authorityScope))
+      ? context
+      : undefined;
   };
 }
 
@@ -764,30 +781,26 @@ export function resolvePrDescriptionApplicationServiceForContext(
   request: BaseFields,
   contextProvider: () => PrDescriptionContext | undefined,
   options: PrDescriptionRouteOptions = {},
+  authorityScope?: GitDeliveryDescriptionAuthorityScope,
 ): PrDescriptionServiceResolution {
   const workspace = resolveProjectWorkspace(deps, request.projectId);
   if (workspace === undefined) {
     return { ok: false, result: errResult(404, "GIT_DELIVERY_PR_DESCRIPTION_UNKNOWN_PROJECT") };
   }
-  const initial = matchingDescriptionContext(request, workspace, contextProvider)();
+  const current = matchingDescriptionContext(request, workspace, contextProvider, authorityScope);
+  const initial = current();
   if (initial === undefined) {
     return { ok: false, result: errResult(403, "GIT_DELIVERY_PR_DESCRIPTION_UNAVAILABLE") };
   }
   const authorityIdentity = `${initial.runId ?? DESCRIPTION_AUTHORITY_RUN_ID}:${initial.authorityDigest}`;
-  const scopeKey = cacheKey(request, authorityIdentity);
   const key =
     initial.originatingRunId === undefined
-      ? scopeKey
-      : backgroundProposalKey(scopeKey, initial.originatingRunId);
+      ? cacheKey(request, authorityIdentity)
+      : `${backgroundProposalPrefix(request)}${sha256Hex(
+          canonicalise([initial.originatingRunId, initial.authorityDigest]),
+        )}`;
   const seams = options.execution ?? {};
-  const service = serviceFor(
-    options,
-    deps,
-    seams,
-    workspace,
-    key,
-    matchingDescriptionContext(request, workspace, contextProvider),
-  );
+  const service = serviceFor(options, deps, seams, workspace, key, current, authorityScope);
   return service === undefined
     ? { ok: false, result: unavailableService() }
     : { ok: true, service };

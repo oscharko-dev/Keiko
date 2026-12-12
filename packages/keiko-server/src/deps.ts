@@ -6669,6 +6669,7 @@ function workbenchRetentionBinding(
       remoteDigest: scope.remoteDigest,
       pr: { ownerAndRepo: target.ownerAndRepo, prNumber: target.prNumber },
       snapshotDigest,
+      originatingRunId: scope.runId,
     },
   };
 }
@@ -6722,6 +6723,8 @@ function resolveWorkbenchApplicationRetention(
     deps,
     binding.request,
     context,
+    {},
+    binding.authorityScope,
   );
   return resolution.ok ? resolution.service : undefined;
 }
@@ -6741,6 +6744,7 @@ function resolveWorkbenchDraftRetention(
       headRef: scope.headRef ?? scope.headSha,
     },
     snapshotDigest,
+    originatingRunId: scope.runId,
   };
   const resolution = resolveWorkbenchDraftDescriptionService(deps, {
     projectId,

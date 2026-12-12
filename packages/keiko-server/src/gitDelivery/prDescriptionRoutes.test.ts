@@ -245,10 +245,12 @@ async function holdSecondaryDescription(
 ): Promise<HeldSecondaryDescription> {
   const artifact = await fixture.generateArtifact();
   const { snapshotDigest } = artifact.binding;
+  const runId = "run-1002";
   const scope: GitDeliveryDescriptionAuthorityScope = {
     remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
     pr: { ownerAndRepo: "owner/repo", prNumber: 123 },
     snapshotDigest,
+    originatingRunId: runId,
   };
   const port = authority.gitDeliveryDescriptionAuthorityPort();
   authority.mintGitDeliveryDescriptionAuthority({
@@ -257,7 +259,6 @@ async function holdSecondaryDescription(
     deploymentCeiling: "autonomous-delivery",
     nowIso: new Date().toISOString(),
   });
-  const runId = "run-1002";
   const stillAuthorized = (): boolean =>
     deps.workspaceLifecycle?.getBoundWorkspace?.(active.instance.workspaceId, runId)?.binding
       .activeRoot === fixture.root && port.current(scope, new Date().toISOString()) !== undefined;
@@ -275,6 +276,7 @@ async function holdSecondaryDescription(
     request,
     () => (stillAuthorized() ? context : undefined),
     options,
+    scope,
   );
   if (!resolved.ok) throw new Error("Expected description holder for the secondary run");
   const result = await resolved.service.previewArtifact(artifact);
@@ -342,18 +344,19 @@ async function retainDescriptionForOrigin(
   deps: UiHandlerDeps,
   artifact: PrDescriptionArtifact,
   scope: GitDeliveryDescriptionAuthorityScope,
-  origin: { readonly runId: string; readonly current: () => boolean },
+  current: () => boolean,
 ): Promise<{ service: PrDescriptionApplicationService; request: Record<string, unknown> }> {
-  const { snapshotDigest } = scope;
+  const { snapshotDigest, originatingRunId } = scope;
+  if (originatingRunId === undefined) throw new Error("Missing originating run");
   const target = { projectId, ownerAndRepo: "owner/repo", prNumber: 123, snapshotDigest };
   const context: PrDescriptionContext = {
     ...fixture.context,
     accessScope: {},
     authorityDigest: descriptionAuthorityEnvelopeDigest(scope),
-    correlationId: origin.runId,
-    originatingRunId: origin.runId,
+    correlationId: originatingRunId,
+    originatingRunId,
     stillAuthorized: (): boolean =>
-      origin.current() &&
+      current() &&
       deps.gitDeliveryDescriptionAuthority?.current(scope, new Date().toISOString()) !== undefined,
   };
   const resolution = resolvePrDescriptionApplicationServiceForContext(
@@ -364,6 +367,7 @@ async function retainDescriptionForOrigin(
       serviceFactory: (current) =>
         createPrDescriptionApplicationService({ ...fixture.options, context: current }),
     },
+    scope,
   );
   if (!resolution.ok) throw new Error("Expected description holder for the originating run");
   const retained = await resolution.service.previewArtifact(artifact);
@@ -492,7 +496,7 @@ describe("pr-description routes — mount (#3399)", () => {
     },
   );
 
-  it("keeps independent held proposals and approvals for two background owners with the same scope", async () => {
+  it("requires each background proposal's originating grant for the same PR snapshot", async () => {
     const artifact = await fixture.generateArtifact();
     const scope: GitDeliveryDescriptionAuthorityScope = {
       remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
@@ -500,29 +504,27 @@ describe("pr-description routes — mount (#3399)", () => {
       snapshotDigest: artifact.binding.snapshotDigest,
     };
     const retention = new CodingRuntimeAuthorityService(new EditorAgentAuthorityRegistry());
-    retention.mintGitDeliveryDescriptionAuthority({
-      scope,
-      requestedMode: "supervised-coding",
-      deploymentCeiling: "autonomous-delivery",
-      nowIso: new Date().toISOString(),
-    });
+    const firstScope = { ...scope, originatingRunId: "run-1001" };
+    const secondScope = { ...scope, originatingRunId: "run-1002" };
+    for (const grant of [scope, firstScope, secondScope]) {
+      retention.mintGitDeliveryDescriptionAuthority({
+        scope: grant,
+        requestedMode: "supervised-coding",
+        deploymentCeiling: "autonomous-delivery",
+        nowIso: new Date().toISOString(),
+      });
+    }
     const graph = deps({
       gitDeliveryAuthority: undefined,
       gitDeliveryDescriptionAuthority: retention.gitDeliveryDescriptionAuthorityPort(),
     });
     let firstCurrent = true;
-    const first = await retainDescriptionForOrigin(graph, artifact, scope, {
-      runId: "run-1001",
-      current: () => firstCurrent,
-    });
+    const first = await retainDescriptionForOrigin(graph, artifact, firstScope, () => firstCurrent);
+    const second = await retainDescriptionForOrigin(graph, artifact, secondScope, () => true);
     const approve = createHandlePrDescriptionApprove();
     const review = createHandlePrDescriptionReview();
     await expect(approve(ctxFor(APPROVE, first.request), graph)).resolves.toMatchObject({
       status: 200,
-    });
-    const second = await retainDescriptionForOrigin(graph, artifact, scope, {
-      runId: "run-1002",
-      current: () => true,
     });
     expect(second.service).not.toBe(first.service);
     expect(first.service.matchesApproval(String(first.request.proposalId))).toBe(true);
@@ -534,10 +536,15 @@ describe("pr-description routes — mount (#3399)", () => {
     await expect(review(ctxFor(REVIEW, first.request), graph)).resolves.toMatchObject({
       status: 409,
     });
+    retention.revokeGitDeliveryDescriptionAuthority(firstScope);
+    await expectHeldDescriptionDenied(graph, {}, first.request);
     await expect(review(ctxFor(REVIEW, second.request), graph)).resolves.toMatchObject({
       status: 200,
     });
     expect(second.service.matchesApproval(String(second.request.proposalId))).toBe(true);
+    await expect(
+      createHandlePrDescriptionApply()(ctxFor(APPLY, second.request), graph),
+    ).resolves.toMatchObject({ status: 200, body: { outcome: "observed" } });
   });
 
   it("returns the closed unknown-proposal result when no matching preview is held", async () => {

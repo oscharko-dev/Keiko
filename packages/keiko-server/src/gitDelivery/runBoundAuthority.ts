@@ -57,6 +57,7 @@ export interface GitDeliveryDescriptionAuthorityScope {
   readonly remoteDigest: string;
   readonly pr: GitDeliveryDescriptionAuthorityPrIdentity | GitDeliveryDescriptionAuthorityBaseHead;
   readonly snapshotDigest: string;
+  readonly originatingRunId?: string;
 }
 /** Server-private mint request. The caller must supply the mode accepted for this exact action. */
 export interface GitDeliveryDescriptionAuthorityMintRequest {
