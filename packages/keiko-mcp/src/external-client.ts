@@ -530,14 +530,7 @@ class ExternalClient implements ExternalMcpConnection {
       this.#client.connect(this.#transport, { signal, timeout: CONNECT_TIMEOUT_MS }),
       signal,
     );
-    const listed = await abortable(
-      this.#client.listTools(undefined, {
-        signal,
-        timeout: CONNECT_TIMEOUT_MS,
-        maxTotalTimeout: CONNECT_TIMEOUT_MS,
-      }),
-      signal,
-    );
+    const listed = await abortable(this.#listWithin(signal, CONNECT_TIMEOUT_MS), signal);
     if (this.options.signal.aborted || this.#closed) throw new ManagedMcpError("aborted");
     const catalog = admitCatalog(listed.tools, this.#allowed);
     this.#install(catalog, listingFingerprint(listed.tools));
@@ -690,6 +683,36 @@ class ExternalClient implements ExternalMcpConnection {
       clearTimeout(timer);
     }
   }
+  /**
+   * The server's complete tool listing under ONE deadline. The SDK bounds each page of a paginated
+   * listing on its own and reads up to `listMaxPages` pages, so its own bound alone would let a
+   * slow server take that many times longer (CodeRabbit review 2026-12-12). The deadline ends as a
+   * typed `deadline-exceeded`; a caller's abort keeps its own error.
+   */
+  async #listWithin(
+    signal: AbortSignal,
+    deadlineMs: number,
+    cacheMode?: "bypass",
+  ): Promise<Awaited<ReturnType<Client["listTools"]>>> {
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort(new ManagedMcpError("deadline-exceeded"));
+    }, deadlineMs);
+    try {
+      return await this.#client.listTools(undefined, {
+        ...(cacheMode === undefined ? {} : { cacheMode }),
+        signal: AbortSignal.any([signal, deadline.signal]),
+        timeout: deadlineMs,
+        maxTotalTimeout: deadlineMs,
+      });
+    } catch (error) {
+      throw deadline.signal.aborted && !signal.aborted
+        ? new ManagedMcpError("deadline-exceeded")
+        : error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   private async verifyDeclarations(signal: AbortSignal): Promise<void> {
     const previous = this.#metadataTail;
     let release: () => void = (): void => undefined;
@@ -706,12 +729,7 @@ class ExternalClient implements ExternalMcpConnection {
     }
   }
   private async readDeclarations(signal: AbortSignal): Promise<void> {
-    const listed = await this.#client.listTools(undefined, {
-      cacheMode: "bypass",
-      signal,
-      timeout: LIST_TIMEOUT_MS,
-      maxTotalTimeout: LIST_TIMEOUT_MS,
-    });
+    const listed = await this.#listWithin(signal, LIST_TIMEOUT_MS, "bypass");
     const fingerprint = listingFingerprint(listed.tools);
     if (fingerprint === this.#fingerprint) return;
     // A reordered but equal catalog must not retire the connection: compare the admitted digest.

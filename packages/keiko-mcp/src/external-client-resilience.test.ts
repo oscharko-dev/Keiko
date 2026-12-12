@@ -284,6 +284,65 @@ describe("declaration queue (Codex review 2026-12-12)", () => {
   });
 });
 
+// CodeRabbit review 2026-12-12: the SDK applies a listing timeout to each page, and Keiko reads up
+// to four pages. One deadline covers the whole re-listing, so the call's descriptor (queue + one
+// listing + execution) always outlasts the client's own allowances.
+describe("a paginated declaration check has one deadline", () => {
+  interface ListFrame {
+    id?: unknown;
+    result: { tools: unknown[]; nextCursor?: string };
+  }
+  // Serves the server's real listing as four pages, each `delayMs` late: the first page carries
+  // the tools, the rest are empty, so the complete listing equals the admitted catalog.
+  function pagedListing(delayMs: number): {
+    readonly fixture: Fixture;
+    readonly lists: () => number;
+  } {
+    let lists = 0;
+    let first: ListFrame | undefined;
+    const f = fixture({
+      intercept: async (rpc, _request, forward) => {
+        if (rpc.method !== "tools/list" || ++lists === 1) return undefined;
+        const pageIndex = (lists - 2) % 4;
+        if (pageIndex === 0) first = (await (await forward()).json()) as ListFrame;
+        if (first === undefined) throw new TypeError("Expected the first page");
+        const frame = structuredClone(first);
+        frame.id = rpc.id;
+        if (pageIndex > 0) frame.result.tools = [];
+        if (pageIndex < 3) frame.result.nextCursor = `page-${String(pageIndex + 2)}`;
+        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+        return Response.json(frame);
+      },
+    });
+    return { fixture: f, lists: () => lists };
+  }
+
+  it("ends a slow four-page re-listing at one listing deadline, with no effect", async () => {
+    const { fixture: f, lists } = pagedListing(25_000);
+    const connection = await f.connect();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = rejection(connection.call("work", {}, context()));
+    // Past all four pages: without one deadline the listing would complete and the call answer.
+    await vi.advanceTimersByTimeAsync(4 * 25_000 + 1);
+    const error = await pending;
+    expect(error).toMatchObject({ reason: "deadline-exceeded", effect: "none" });
+    // The server let the deadline pass: remote evidence, unlike a wait in Keiko's own queue.
+    expect(isLocalDeadlineError(error)).toBe(false);
+    expect(lists() - 1).toBeLessThan(4);
+    expect(f.frames).not.toContain("tools/call");
+  });
+
+  it("still answers a paginated re-listing that fits the one deadline", async () => {
+    const { fixture: f, lists } = pagedListing(1_000);
+    const connection = await f.connect();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = connection.call("work", {}, context());
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toMatchObject({ content: [{ text: "ok" }] });
+    expect(lists() - 1).toBe(4);
+  });
+});
+
 describe("catalog drift does not cancel dispatched calls (finding 2)", () => {
   it("keeps an equivalent catalog live when the provider reorders tools", async () => {
     let lists = 0;
