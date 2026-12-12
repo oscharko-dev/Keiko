@@ -16,7 +16,9 @@ import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import {
   chosenOption,
   comparisonIncludesOption,
-  choiceAmbiguousIn,
+  choiceAmbiguousAfter,
+  comparisonOptionsOf,
+  type StatedComparison,
   isLimitOccasion,
   isOneOffChoice,
   statesChoice,
@@ -460,6 +462,7 @@ interface LearningTurn {
   readonly shown: readonly KnownFact[];
   readonly known: readonly KnownFact[];
   readonly comparisons: ReadonlyMap<string, string>;
+  readonly comparisonsStated: readonly StatedComparison[];
   readonly drop: (reason: SalienceDropReason) => void;
 }
 
@@ -564,6 +567,24 @@ function admittedEnd(
   return validUntil !== null && validUntil <= turn.context.nowMs ? "ended" : validUntil;
 }
 
+// A choice that could mean either option of a comparison stated before it ("the course" of two
+// courses) says too little, whichever path proposed it.
+function choiceIsAmbiguous(
+  type: MemoryType,
+  admission: { readonly claim: string; readonly evidence: string },
+  turn: LearningTurn,
+): boolean {
+  if (type !== "decision" && !statesChoice(admission.claim)) return false;
+  const option = chosenOption(admission.claim.trimEnd());
+  if (option === undefined) return false;
+  const at = turn.input.userText.indexOf(admission.evidence);
+  return choiceAmbiguousAfter(
+    turn.comparisonsStated,
+    at < 0 ? Number.POSITIVE_INFINITY : at,
+    option.key,
+  );
+}
+
 function admitItem(
   item: RawSalienceItem,
   turn: LearningTurn,
@@ -588,6 +609,10 @@ function admitItem(
   const validUntil = admittedEnd(type, admission, turn);
   if (validUntil === "ended") {
     turn.drop("past-statement");
+    return null;
+  }
+  if (choiceIsAmbiguous(type, admission, turn)) {
+    turn.drop("uncertain");
     return null;
   }
   // The model's statement only proves the fact; the person's own words are what is learned.
@@ -959,6 +984,7 @@ function statedItem(
 interface StatedChoices {
   readonly items: readonly RawSalienceItem[];
   readonly comparisons: ReadonlyMap<string, string>;
+  readonly stated: readonly StatedComparison[];
 }
 
 function admittedComparison(
@@ -1007,18 +1033,40 @@ function isAside(segment: string): boolean {
   return !LIST_JOINER_RE.test(beforeRelative ?? text);
 }
 
-// The claims a choice is made against: those beside it, up to the previous and the next choice. A
-// comparison beyond another choice is about that one. Each claim is read once per turn.
-function comparisonContext(
-  claims: readonly string[],
-  choices: readonly boolean[],
-  index: number,
-): readonly string[] {
-  let start = index;
-  while (start > 0 && choices[start - 1] !== true) start -= 1;
-  let end = index + 1;
-  while (end < claims.length && choices[end] !== true) end += 1;
-  return [...claims.slice(start, index), ...claims.slice(index + 1, end)];
+// A clause of the turn and where it starts in the person's text.
+interface PlacedClause {
+  readonly text: string;
+  readonly at: number;
+}
+
+function placedClauses(userText: string, sentences: readonly string[]): readonly PlacedClause[] {
+  const placed: PlacedClause[] = [];
+  let from = 0;
+  for (const sentence of sentences) {
+    const start = Math.max(userText.indexOf(sentence, from), from);
+    from = start + sentence.length;
+    let inside = 0;
+    for (const clause of decisionClauses(sentence)) {
+      const text = clause.trim();
+      const offset = Math.max(sentence.indexOf(text, inside), inside);
+      inside = offset + text.length;
+      placed.push({ text, at: start + offset });
+    }
+  }
+  return placed;
+}
+
+// The comparisons of the turn, each read once where it is first stated.
+function statedComparisons(clauses: readonly PlacedClause[]): readonly StatedComparison[] {
+  const seen = new Set<string>();
+  return clauses.flatMap(({ text, at }) => {
+    const claim = claimClause(text).trimEnd();
+    const key = claim.normalize("NFC");
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const options = comparisonOptionsOf(claim);
+    return options === undefined ? [] : [{ at, options }];
+  });
 }
 
 // A condition after the claim ("…, provided it passes the fire test") stays in the evidence.
@@ -1026,16 +1074,27 @@ function statesCondition(rest: string): boolean {
   return CHOICE_CONDITION_RE.test(rest) || CHOICE_PROVISO_RE.test(rest);
 }
 
+// The option a claim chooses, unless it could mean either option of a comparison stated before it
+// ("the course" of two courses): such a choice says too little.
+function unambiguousOption(
+  claim: string,
+  stated: readonly StatedComparison[],
+  at: number,
+): ReturnType<typeof chosenOption> {
+  const option = chosenOption(claim);
+  return option === undefined || choiceAmbiguousAfter(stated, at, option.key) ? undefined : option;
+}
+
 function statedChoices(sentences: readonly string[], input: SalienceInput): StatedChoices {
-  const clauses = sentences.flatMap(decisionClauses).map((clause) => clause.trim());
-  const claims = clauses.map((clause) => claimClause(clause));
-  const isChoice = claims.map((claim) => chosenOption(claim.trimEnd()) !== undefined);
+  const placed = placedClauses(input.userText, sentences);
+  const stated = statedComparisons(placed);
+  const clauses = placed.map(({ text }) => text);
   const comparisons = new Map<string, string>();
   const choices = clauses.flatMap((clause, index) => {
     if (!balanced(clause)) return [];
     const whole = claimClause(clause).trimEnd();
     const claim = statedClaim(whole);
-    const option = chosenOption(claim);
+    const option = unambiguousOption(claim, stated, placed[index]?.at ?? 0);
     if (option === undefined) return [];
     const evidence = statesCondition(clause.slice(whole.length)) ? clause : claim;
     const comparison = admittedComparison(clauses[index - 1], option.key, input);
@@ -1043,11 +1102,7 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);
     // An explicit decision verb ("I decided to", "I chose", "ich wähle") states a lasting decision
     // on its own; "I picked" or "ich nehme" does only beside another choice, an alternative or a
-    // comparison. A choice for this one time ("this time", "diesmal") is no lasting decision, and a
-    // choice that could mean either option of a comparison in the turn ("the course" of two courses)
-    // says too little.
-    const context = comparisonContext(claims, isChoice, index);
-    if (context.some((other) => choiceAmbiguousIn(other, option.key))) return [];
+    // comparison. A choice for this one time ("this time", "diesmal") is no lasting decision.
     const standsAlone = option.clear && !isOneOffChoice(claim);
     return [{ claim, evidence, standsAlone }];
   });
@@ -1068,7 +1123,7 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
         comparisons.has(evidence.normalize("NFC")),
     )
     .map(({ evidence }) => statedItem(evidence, "decision"));
-  return { items, comparisons };
+  return { items, comparisons, stated };
 }
 
 function statedRuleItem(
@@ -1273,6 +1328,7 @@ export async function extractSalientMemories(
     shown,
     known: input.knownFacts,
     comparisons: choices.comparisons,
+    comparisonsStated: choices.stated,
     drop: (reason) => {
       droppedByReason.set(reason, (droppedByReason.get(reason) ?? 0) + 1);
     },

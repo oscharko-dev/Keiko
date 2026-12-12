@@ -768,11 +768,11 @@ describe("extractSalientMemories", () => {
       "I chose cork",
     ],
     [
-      "I compared cork for the walls and cork for the floors. I chose felt for the ceiling. I chose cork.",
-      "I chose cork",
+      "I chose the course. I compared the course in Bonn and the course in Ulm.",
+      "I chose the course",
     ],
   ])(
-    "reads a choice as ambiguous only against the comparison it is made against (%s)",
+    "reads a choice as ambiguous only against a comparison stated before it (%s)",
     async (text, choice) => {
       expect(bodies(await learn(text, []))).toContain(choice);
     },
@@ -794,11 +794,37 @@ describe("extractSalientMemories", () => {
 
   it.each([
     "I compared the course in Bonn and the course in Ulm. Costs matter a lot to me. I chose the course.",
-    "I chose the course. I compared the course in Bonn and the course in Ulm.",
     "Ich habe den Kurs in Bonn und den Kurs in Ulm verglichen. Die Kosten sind mir wichtig. Ich wähle den Kurs.",
   ])("learns no choice that could mean either compared option in the turn (%s)", async (text) => {
     expect(await learn(text, [])).toEqual([]);
   });
+
+  it.each([
+    [
+      "I compared the course in Bonn and the course in Ulm. I chose cork for the walls. I chose the course.",
+      "I chose cork for the walls",
+      "I chose the course",
+    ],
+    [
+      "Ich habe den Kurs in Bonn und den Kurs in Ulm verglichen. Ich wähle Kork für die Wände. Ich wähle den Kurs.",
+      "Ich wähle Kork für die Wände",
+      "Ich wähle den Kurs",
+    ],
+    [
+      "I compared cork for the walls and cork for the floors. I chose felt for the ceiling. I chose cork.",
+      "I chose felt for the ceiling",
+      "I chose cork",
+    ],
+  ])(
+    "reads a vague choice against every comparison stated before it (%s)",
+    async (text, other, vague) => {
+      expect(bodies(await learn(text, []))).toEqual([other]);
+      const items = [other, vague].map((span) => fact(span, span, { type: "decision" }));
+      expect(bodies(await learn(text, items))).toEqual([other]);
+      const labelled = [other, vague].map((span) => fact(span, span, { type: "preference" }));
+      expect(bodies(await learn(text, labelled))).toEqual([other]);
+    },
+  );
 
   it.each([
     [

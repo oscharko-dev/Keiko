@@ -476,10 +476,32 @@ function comparisonOptions(comparison: string): readonly string[] | undefined {
   return comparedOptions(comparison.slice(opening.length)).map(optionKey);
 }
 
-/** Whether a choice could mean more than one option of a comparison ("the course" of two courses). */
-export function choiceAmbiguousIn(comparison: string, option: string): boolean {
-  const options = comparisonOptions(comparison) ?? [];
-  return options.filter((available) => namesOption(option, available)).length > 1;
+/** The options a claim weighs against each other, or undefined for a claim that compares nothing. */
+export function comparisonOptionsOf(claim: string): readonly string[] | undefined {
+  return comparisonOptions(claim);
+}
+
+/** A comparison stated in the turn: where it stands and the options it weighs. */
+export interface StatedComparison {
+  readonly at: number;
+  readonly options: readonly string[];
+}
+
+/**
+ * Whether a choice could mean more than one option of a comparison stated before it ("the course"
+ * of two courses), however many other choices stand between them. A comparison after the choice is
+ * about something chosen later.
+ */
+export function choiceAmbiguousAfter(
+  comparisons: readonly StatedComparison[],
+  at: number,
+  option: string,
+): boolean {
+  return comparisons.some(
+    (comparison) =>
+      comparison.at < at &&
+      comparison.options.filter((available) => namesOption(option, available)).length > 1,
+  );
 }
 
 export function comparisonIncludesOption(comparison: string, option: string): boolean {
