@@ -2196,6 +2196,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     report: StreamReport,
   ): AsyncGenerator<StreamTextChunk> {
     const lanes = streamTextLanes(read, report);
+    // Each attempt counts from 0, and says so before its first event: a caller that sums the
+    // attempts of one call sees the boundary even when the retry's first count is not smaller.
+    read.request.generationObserver?.(0);
     const silenceMs = read.bounds?.silenceMs ?? STREAM_IDLE_TIMEOUT_MS;
     const completion = { sawDone: false };
     try {

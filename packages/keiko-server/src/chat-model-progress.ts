@@ -99,7 +99,9 @@ function stepMeter(
     if (count === written) return;
     const at = now();
     const wait = CHAT_MODEL_PROGRESS_INTERVAL_MS - (at - writtenAt);
-    if (!force && wait > 0) {
+    // The first output of a step is written at once: it ends the wait for the model's first text,
+    // which the interval of the step's start frame must not delay.
+    if (!force && wait > 0 && written > 0) {
       trailing.schedule(wait, () => {
         report(true);
       });

@@ -558,7 +558,9 @@ describe("OpenAiAdapter.callStream: generation progress", () => {
     ).callStream(request, CONFIG, BOUNDS)) {
       if (chunk.type === "delta") published.push(chunk.token);
     }
-    expect(heard).toEqual([5, 14, 23, 35]);
+    // Each attempt announces itself with 0 before its first event (Codex review #14), so a
+    // caller summing a call's attempts sees the boundary whatever the retry's first count is.
+    expect(heard).toEqual([0, 5, 14, 23, 35]);
     expect(published.join("")).toBe("one long paragraph");
   });
 

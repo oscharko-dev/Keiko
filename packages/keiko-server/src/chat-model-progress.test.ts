@@ -58,8 +58,11 @@ describe("withChatModelProgress", () => {
     );
     const chunks = await drain(counted(REQUEST, new AbortController().signal));
     expect(chunks).toHaveLength(4);
+    // The step's first output is written at once (Codex review #15), later ones at most every
+    // interval, and the end forces the last count.
     expect(frames).toEqual([
       { step: 1, chars: 0 },
+      { step: 1, chars: 2 },
       { step: 1, chars: 5 },
       { step: 1, chars: 6 },
     ]);
@@ -124,13 +127,19 @@ describe("withChatModelProgress", () => {
     const frames: ChatModelProgress[] = [];
     const held: CallStream = (request) =>
       (async function* stream(): AsyncIterable<GatewayStreamChunk> {
-        // The provider streams 40 characters, then a gateway retry starts over and streams 30 more;
-        // nothing is published until the paragraph ends.
+        // Three attempts, each announced with 0 (Codex review #14): the retries' first counts are
+        // smaller than, equal to and larger than the attempt before; nothing is published until
+        // the paragraph ends.
         for (const [heard, advance] of [
+          [0, 0],
           [20, CHAT_MODEL_PROGRESS_INTERVAL_MS],
           [40, CHAT_MODEL_PROGRESS_INTERVAL_MS],
+          [0, 0],
           [10, CHAT_MODEL_PROGRESS_INTERVAL_MS],
-          [30, CHAT_MODEL_PROGRESS_INTERVAL_MS],
+          [0, 0],
+          [10, CHAT_MODEL_PROGRESS_INTERVAL_MS],
+          [0, 0],
+          [50, CHAT_MODEL_PROGRESS_INTERVAL_MS],
         ] as const) {
           clock.at += advance;
           request.generationObserver?.(heard);
@@ -153,7 +162,8 @@ describe("withChatModelProgress", () => {
       { step: 1, chars: 20 },
       { step: 1, chars: 40 },
       { step: 1, chars: 50 },
-      { step: 1, chars: 70 },
+      { step: 1, chars: 60 },
+      { step: 1, chars: 110 },
     ]);
   });
 
@@ -181,11 +191,15 @@ describe("withChatModelProgress", () => {
       });
       const reading = drain(counted(REQUEST, new AbortController().signal));
       await vi.advanceTimersByTimeAsync(0);
-      // Both counts arrived inside the interval of the step's first frame.
-      expect(frames).toEqual([{ step: 1, chars: 0 }]);
+      // The first output is written at once; the next one arrived inside the interval.
+      expect(frames).toEqual([
+        { step: 1, chars: 0 },
+        { step: 1, chars: 10 },
+      ]);
       await vi.advanceTimersByTimeAsync(CHAT_MODEL_PROGRESS_INTERVAL_MS);
       expect(frames).toEqual([
         { step: 1, chars: 0 },
+        { step: 1, chars: 10 },
         { step: 1, chars: 25 },
       ]);
       open();
