@@ -239,6 +239,13 @@ const ONE_OFF_PHRASES: readonly (readonly string[])[] = [
   ["nur", "einmal"],
   ["nur", "dieses", "einmal"],
   ["dieses", "eine", "mal"],
+  // A limit set off after the choice opens with its own words ("…, nur dieses eine Mal für die
+  // Vorführung"), so the forms with "only" and "nur" are listed in full.
+  ["only", "this", "time"],
+  ["just", "this", "time"],
+  ["nur", "diesmal"],
+  ["nur", "dieses", "mal"],
+  ["nur", "dieses", "eine", "mal"],
   ["nur", "ein", "mal"],
   ["einmalig"],
   ["ausnahmsweise"],
@@ -254,20 +261,100 @@ const ONE_OFF_PHRASES: readonly (readonly string[])[] = [
 
 // A hyphenated compound ("one-time-only codes", "Nur-einmal-Feld") is one word, so a phrase inside an
 // option's name is no time limit of the choice.
+// "This time last year" dates the choice; it does not limit it.
+const DATING_FOLLOWERS: ReadonlySet<string> = new Set([
+  "last",
+  "next",
+  "ago",
+  "letztes",
+  "letzten",
+  "nächstes",
+  "nächsten",
+]);
+
+function phraseAt(words: readonly string[], phrase: readonly string[], start: number): boolean {
+  const follower = words[start + phrase.length];
+  return (
+    phrase.every((word, offset) => words[start + offset] === word) &&
+    (follower === undefined || !DATING_FOLLOWERS.has(follower))
+  );
+}
+
 function containsPhrase(words: readonly string[], phrase: readonly string[]): boolean {
-  return words.some((_, start) => phrase.every((word, offset) => words[start + offset] === word));
+  return words.some((_, start) => phraseAt(words, phrase, start));
 }
 const LOWERCASE_DAY_RE = /\b(?:today|tonight)\b(?!['’]s)/u;
 // "heute" counts lowercase or opening the claim, so "das Heute Restaurant" names no day.
 const GERMAN_DAY_RE = /(?:^[Hh]|(?<=\s)h)eute(?=$|[\s.,;:!?])/u;
 
-/** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
-export function isOneOffChoice(claim: string): boolean {
-  const words =
-    claim
+// A word keeps its hyphenated parts and its possessive ending, so "this week's format" names no week.
+function phraseWords(text: string): readonly string[] {
+  return (
+    text
       .normalize("NFC")
       .toLowerCase()
-      .match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) ?? [];
+      .match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) ?? []
+  );
+}
+
+// What may follow a time limit set off after a choice: the occasion it holds for (", just this once
+// for the demonstration"). Anything else after the phrase starts a statement of its own (", this
+// week we confirmed the budget", ", this time I chose felt").
+const LIMIT_OCCASION_OPENERS: ReadonlySet<string> = new Set([
+  "for",
+  "during",
+  "at",
+  "on",
+  "für",
+  "während",
+  "bei",
+  "beim",
+  "zur",
+  "zum",
+]);
+const LIMIT_OCCASION_WORDS_MAX = 5;
+// Only a connective may stand before a fronted limit ("And this time, …"); "Prices this month, …"
+// says something else.
+const OPENING_CONNECTIVES: ReadonlySet<string> = new Set([
+  "and",
+  "but",
+  "so",
+  "und",
+  "aber",
+  "also",
+]);
+
+function limitsOccasion(rest: readonly string[]): boolean {
+  if (rest.length === 0) return true;
+  return rest.length <= LIMIT_OCCASION_WORDS_MAX && LIMIT_OCCASION_OPENERS.has(rest[0] ?? "");
+}
+
+/**
+ * Whether a segment set off from a choice is its time limit (", just this once for the
+ * demonstration", "– ausnahmsweise"): a one-time phrase, then at most the occasion it holds for.
+ */
+export function opensWithOneOffPhrase(segment: string): boolean {
+  const words = phraseWords(segment);
+  return ONE_OFF_PHRASES.some(
+    (phrase) => phraseAt(words, phrase, 0) && limitsOccasion(words.slice(phrase.length)),
+  );
+}
+
+/**
+ * Whether words fronted before a choice are only its time limit ("This time,", "Nur dieses Mal",
+ * "And this time"): a one-time phrase, at most a connective before it, and nothing after it.
+ */
+export function isOneOffOpening(opening: string): boolean {
+  const words = phraseWords(opening);
+  const start = OPENING_CONNECTIVES.has(words[0] ?? "") ? 1 : 0;
+  return ONE_OFF_PHRASES.some(
+    (phrase) => words.length === start + phrase.length && phraseAt(words, phrase, start),
+  );
+}
+
+/** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
+export function isOneOffChoice(claim: string): boolean {
+  const words = phraseWords(claim);
   // A hyphenated phrase at the end ("… just-this-once") still limits the choice; before a noun
   // ("one-time-only codes") it names the option.
   const last = words.at(-1)?.split("-") ?? [];

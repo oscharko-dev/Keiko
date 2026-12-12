@@ -547,8 +547,28 @@ describe("extractSalientMemories", () => {
     ["I chose the blue mug — just this once.", "I chose the blue mug"],
     ["Ich wähle die blaue Tasse, nur dieses eine Mal.", "Ich wähle die blaue Tasse"],
     ["Ich wähle die blaue Tasse – ausnahmsweise.", "Ich wähle die blaue Tasse"],
+    ["I chose the blue mug, just this once for the demonstration.", "I chose the blue mug"],
+    [
+      "Ich habe die blaue Tasse gewählt, nur dieses eine Mal für die Vorführung.",
+      "Ich habe die blaue Tasse gewählt",
+    ],
+    ["This time, I chose the blue mug.", "I chose the blue mug"],
+    ["Dieses Mal habe ich die blaue Tasse gewählt.", "habe ich die blaue Tasse gewählt"],
   ])("keeps a one-time choice out when the model clips its time limit (%s)", async (text, span) => {
     expect(await learn(text, [fact(span, span, { type: "decision" })])).toEqual([]);
+  });
+
+  it.each([
+    "I chose the blue mug, just this once for the demonstration.",
+    "Ich habe die blaue Tasse gewählt, nur dieses eine Mal für die Vorführung.",
+    "This time, I chose the blue mug.",
+    "Dieses Mal habe ich die blaue Tasse gewählt.",
+    "Ausnahmsweise, ich wähle die blaue Tasse.",
+    "And this time, I chose the blue mug.",
+  ])("keeps a one-time choice out with its whole sentence as evidence (%s)", async (text) => {
+    const sentence = text.slice(0, -1);
+    expect(await learn(text, [fact(sentence, sentence, { type: "decision" })])).toEqual([]);
+    expect(await learn(text, [])).toEqual([]);
   });
 
   it.each([
@@ -561,6 +581,37 @@ describe("extractSalientMemories", () => {
     ["I chose cork for the walls, a material that suits this trip.", "I chose cork for the walls"],
     ["Ich wähle Kork für die Wände, der diesen Monat gut passt.", "Ich wähle Kork für die Wände"],
     ["Ich wähle Kork für die Wände, weil er vorerst billig ist.", "Ich wähle Kork für die Wände"],
+    [
+      "I chose cork for the walls, a material that suits this trip for the guests.",
+      "I chose cork for the walls",
+    ],
+    ["This time we compared prices. I chose cork for the walls.", "I chose cork for the walls"],
+    [
+      "Dieses Mal haben wir Preise verglichen. Ich wähle Kork für die Wände.",
+      "Ich wähle Kork für die Wände",
+    ],
+    [
+      "I chose the blue mug just this once, and I chose cork for the walls.",
+      "I chose cork for the walls",
+    ],
+    [
+      "I chose cork for the walls, this time next year we will review it.",
+      "I chose cork for the walls",
+    ],
+    [
+      "I chose cork for the walls, this week we confirmed the budget.",
+      "I chose cork for the walls",
+    ],
+    [
+      "I chose cork for the walls, this time I chose felt for the ceiling.",
+      "I chose cork for the walls",
+    ],
+    [
+      "Ich wähle Kork für die Wände, diesen Monat sind die Preise niedrig.",
+      "Ich wähle Kork für die Wände",
+    ],
+    ["Prices this month, I chose cork for the walls.", "I chose cork for the walls"],
+    ["Rose this week, I chose cork for the walls.", "I chose cork for the walls"],
   ])(
     "keeps a lasting decision beside a time limit that is not its own (%s)",
     async (text, span) => {
@@ -587,7 +638,17 @@ describe("extractSalientMemories", () => {
   });
 
   it.each([
+    "This time last year I chose cork for the walls",
+    "Diesmal letztes Jahr wählte ich Kork",
+  ])("reads a time phrase that dates a choice as no time limit (%s)", async (sentence) => {
+    const item = fact(sentence, sentence, { type: "decision" });
+    expect(bodies(await learn(`${sentence}.`, [item]))).toEqual([sentence]);
+  });
+
+  it.each([
     "I decided to use today's report format for all reports",
+    "I decided to use this week's report format for all reports",
+    "I decided to use this week’s report format for all reports",
     "I decided to keep the weekly report format, since today it works well",
     "I decided to use the Today view for planning",
     "I decided to keep Redis right now",
@@ -596,6 +657,8 @@ describe("extractSalientMemories", () => {
     "Ich wähle das Nur-einmal-Feld für alle Berichte",
   ])("keeps a lasting decision that only mentions a day (%s)", async (sentence) => {
     expect(bodies(await learn(`${sentence}.`, []))).toHaveLength(1);
+    const item = fact(sentence, sentence, { type: "decision" });
+    expect(bodies(await learn(`${sentence}.`, [item]))).toHaveLength(1);
   });
 
   it.each([
@@ -603,6 +666,26 @@ describe("extractSalientMemories", () => {
     "Ich habe den Kurs in Bonn und den Kurs in Ulm verglichen. Die Kosten sind mir wichtig. Ich wähle den Kurs.",
   ])("learns no choice that could mean either compared option in the turn (%s)", async (text) => {
     expect(await learn(text, [])).toEqual([]);
+  });
+
+  it.each([
+    [
+      "I compared the course in Bonn and the course in Ulm. I chose the course. I chose cork for the walls.",
+      "I chose cork for the walls",
+      "I chose the course in Ulm",
+    ],
+    [
+      "Ich habe den Kurs in Bonn und den Kurs in Ulm verglichen. Ich wähle den Kurs. Ich wähle Kork für die Wände.",
+      "Ich wähle Kork für die Wände",
+      "Ich wähle den Kurs in Ulm",
+    ],
+  ])("learns no ambiguous choice beside another choice (%s)", async (text, other, clearChoice) => {
+    expect(bodies(await learn(text, []))).toEqual([other]);
+    // A choice that names one compared option still counts beside the other choice.
+    const clear = text.replace(/I chose the course\.|Ich wähle den Kurs\./u, `${clearChoice}.`);
+    expect(bodies(await learn(clear, []))).toEqual(
+      expect.arrayContaining([clearChoice, other]) as unknown,
+    );
   });
 
   it.each([
@@ -735,6 +818,11 @@ describe("extractSalientMemories", () => {
         expect(outcome.proposal.body).not.toMatch(/Bericht/u);
       }
     }
+    // The dative form itself is no nominative.
+    const dative = [
+      fact("Meine Berichten müssen immer datiert sein", text.slice(0, -1), { type: "procedural" }),
+    ];
+    expect(await learn(text, dative, { previousUserText })).toEqual([]);
     // "für meinen Drucker" stays one printer.
     expect(
       await learn("Sie müssen drucken.", [], {
@@ -759,7 +847,37 @@ describe("extractSalientMemories", () => {
     for (const outcome of candidates(await learn(singularText, singular, { previousUserText }))) {
       expect(outcome.proposal.body).not.toMatch(/Vorlage/u);
     }
+    // A singular noun under a plural verb is no nominative plural either.
+    const singularNoun = [
+      fact("Meine Vorlage müssen immer datiert sein", text.slice(0, -1), { type: "procedural" }),
+    ];
+    expect(await learn(text, singularNoun, { previousUserText })).toEqual([]);
   });
+
+  it.each([
+    ["Ich habe eine Regel zu meinen Tabellen.", "Meine Tabellen müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Projekten.", "Meine Projekte müssen immer Kopfzeilen haben"],
+  ])(
+    "resolves the nominative of a dative plural by its ending (%s)",
+    async (previousUserText, body) => {
+      const text = "Sie müssen immer Kopfzeilen haben.";
+      const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
+      expect(bodies(await learn(text, items, { previousUserText }))).toEqual([body]);
+    },
+  );
+
+  it.each([
+    ["Ich habe eine Regel zu meinen Tabellen.", "Meine Tabelle müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Projekten.", "Meine Projekten müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Regeln.", "Meine Regeln müssen immer Kopfzeilen haben"],
+  ])(
+    "refuses a nominative the dative plural does not confirm (%s)",
+    async (previousUserText, body) => {
+      const text = "Sie müssen immer Kopfzeilen haben.";
+      const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
+      expect(await learn(text, items, { previousUserText })).toEqual([]);
+    },
+  );
 
   it.each([
     [
@@ -1046,6 +1164,24 @@ describe("extractSalientMemories", () => {
           memoryId: "cork",
         });
       }
+    },
+  );
+
+  it.each([
+    ["I chose felt instead for the walls because it absorbs echoes.", "it absorbs echoes"],
+    ["Ich wähle stattdessen Filz für die Wände, weil er Echos schluckt.", "er Echos schluckt"],
+  ])(
+    "keeps the stated decision when the model labels its update a fact (%s)",
+    async (text, why) => {
+      const knownFacts = [{ id: "cork", body: "I chose cork for the walls" }];
+      const span = text.slice(0, text.search(/ because|, weil/u));
+      const item = fact(span, span, { type: "fact", relation: "update", related: 1 });
+      const [decision] = candidates(await learn(text, [item], { knownFacts }));
+      expect(decision?.proposal.type).toBe("decision");
+      expect(decision?.proposal.payload).toMatchObject({
+        kind: "key-value",
+        entries: expect.arrayContaining([{ key: "reason", value: why }]) as unknown,
+      });
     },
   );
 

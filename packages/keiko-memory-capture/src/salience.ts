@@ -18,6 +18,8 @@ import {
   comparisonIncludesOption,
   choiceAmbiguousIn,
   isOneOffChoice,
+  isOneOffOpening,
+  opensWithOneOffPhrase,
   decisionClauseForEvidence,
   decisionClauses,
 } from "./decision-text.js";
@@ -474,8 +476,9 @@ interface AdmittedFact {
 // choice for this one occasion ("this time", "nur heute") ends as it is made, whichever path proposed
 // it: a model item, a choice beside another, or one stated against an alternative.
 // The person's whole choice from the model's span on, with what follows it in the same decision
-// clause ("I chose the blue mug, just this once"), so a clipped span keeps its time limit; a reason
-// after it ("because …") is not part of it.
+// clause ("I chose the blue mug, just this once for the demonstration") and a time limit fronted
+// before it ("This time, I chose …"), so a clipped span keeps its time limit; a reason after it
+// ("because …") is not part of it.
 function choiceWithModifiers(admission: {
   readonly evidence: string;
   readonly sentence: string;
@@ -484,22 +487,34 @@ function choiceWithModifiers(admission: {
   const rest = at < 0 ? admission.evidence : admission.sentence.slice(at);
   const clause = claimClause(decisionClauses(rest)[0] ?? rest);
   const [head = "", tail] = clause.split(QUALIFIER_BREAK_RE, 2);
-  return tail !== undefined && isTimeQualifier(tail) ? `${head.trimEnd()} ${tail.trim()}` : head;
+  const choice =
+    tail !== undefined && isTimeQualifier(tail) ? `${head.trimEnd()} ${tail.trim()}` : head;
+  const fronted = at > 0 ? frontedWords(admission.sentence.slice(0, at)) : "";
+  return isOneOffOpening(fronted) ? `${fronted} ${choice}` : choice;
 }
 
-// A comma or dash may set off a short time limit of the choice itself (", just this once", "–
-// ausnahmsweise"). A longer aside or a relative clause (", which works well this month", ", der
-// diesen Monat passt") says something about the option, not about how long the choice holds.
+// The words right before a choice in its sentence: "Dieses Mal" in "Dieses Mal habe ich …", or the
+// segment a comma or dash sets off, "This time" in "This time, I chose …".
+function frontedWords(prefix: string): string {
+  const segments = prefix.split(QUALIFIER_BREAK_RE).map((segment) => segment.trim());
+  const last = segments.at(-1) ?? "";
+  return last === "" ? (segments.at(-2) ?? "") : last;
+}
+
+// A comma or dash may set off a time limit of the choice itself (", just this once", "–
+// ausnahmsweise", ", just this once for the demonstration"). A longer aside or a relative clause
+// (", which works well this month", ", der diesen Monat passt", ", a material that suits this trip")
+// says something about the option, not about how long the choice holds.
 const QUALIFIER_BREAK_RE = /[,–—]| - /u;
 const RELATIVE_OPENING_RE = /^(?:which|that|who|der|die|das|welche[rsnm]?)\b/iu;
 const QUALIFIER_WORDS_MAX = 4;
 
 function isTimeQualifier(segment: string): boolean {
   const words = segment.trim().split(/\s+/u);
+  if (RELATIVE_OPENING_RE.test(segment.trim())) return false;
   return (
-    words.length <= QUALIFIER_WORDS_MAX &&
-    !RELATIVE_OPENING_RE.test(segment.trim()) &&
-    isOneOffChoice(segment)
+    opensWithOneOffPhrase(segment) ||
+    (words.length <= QUALIFIER_WORDS_MAX && isOneOffChoice(segment))
   );
 }
 
@@ -948,10 +963,8 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     // comparison. A choice for this one time ("this time", "diesmal") is no lasting decision, and a
     // choice that could mean either option of a comparison in the turn ("the course" of two courses)
     // says too little.
-    const standsAlone =
-      option.clear &&
-      !isOneOffChoice(claim) &&
-      !clauses.some((other) => choiceAmbiguousIn(claimClause(other), option.key));
+    if (clauses.some((other) => choiceAmbiguousIn(claimClause(other), option.key))) return [];
+    const standsAlone = option.clear && !isOneOffChoice(claim);
     return [{ claim, evidence, standsAlone }];
   });
   const items = choices
@@ -1084,8 +1097,11 @@ function withModelRelation(
 ): SalienceOutcome {
   const evidence = evidenceOf(stated);
   if (item.relation === "new" || item.related === null || evidence === null) return stated;
+  if (stated.kind !== "candidate") return stated;
+  // The stated words decide what kind of fact this is: a model that labels a stated decision a
+  // plain fact still links it, but does not turn it into one.
   const linked = outcomeForItem(
-    { ...item, evidence },
+    { ...item, evidence, type: stated.proposal.type },
     { ...turn, drop: () => undefined },
     accepted,
   );

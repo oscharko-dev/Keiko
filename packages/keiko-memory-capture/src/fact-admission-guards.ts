@@ -187,21 +187,42 @@ export function ruleAnnouncementTopic(evidence: string): readonly string[] | und
 
 // "zu meinen Berichten" is a dative plural; a rule about it is stated of "meine Berichte". The
 // possessive turns back to its nominative form directly. The noun does only where its dative plural
-// is its nominative plural ("Rechnungen", "Autos"): "Berichten" may come from "Berichte" or, like
-// "Tabellen", be the plural itself, so it needs the nominative from the model's own words ("Meine
-// Berichte", "Meine Vorlagen"), and without one the topic stays unresolved. The topic names many
-// things either way, so a rule about it must speak of many (see isDativePluralTopic).
+// is its nominative plural ("Rechnungen", "Autos"). Otherwise the nominative comes from the model's
+// own words ("Meine Berichte", "Meine Vorlagen"), checked against the dative: without the final "n"
+// the dative is either the nominative plural ("Berichte") or, for a feminine noun ending in one of
+// the endings below ("Vorlage", "Tabelle"), the singular, whose plural is the dative itself. Where the
+// words cannot tell ("Regeln" of "Regel", "Fehlern" of "Fehler"), the topic stays unresolved. The
+// topic names many things either way, so a rule about it must speak of many (see isDativePluralTopic).
 const DATIVE_PLURAL_POSSESSIVES: Readonly<Record<string, string>> = { meinen: "meine" };
 const UNCHANGED_DATIVE_PLURAL_RE = /(?:ungen|heiten|keiten|schaften|ionen|täten|innen|s)$/u;
+const SINGULAR_BEFORE_N_ENDINGS = [
+  "age",
+  "ade",
+  "ette",
+  "elle",
+  "ille",
+  "ise",
+  "ose",
+  "ure",
+  "üre",
+  "ie",
+  "ee",
+  "eite",
+  "iste",
+  "ache",
+] as const;
+const UNDECIDABLE_BEFORE_N_ENDINGS = ["el", "er"] as const;
 
 function nominativePluralNoun(dative: string, named: string | undefined): string | undefined {
-  if (UNCHANGED_DATIVE_PLURAL_RE.test(dative.normalize("NFC").toLowerCase())) return dative;
-  if (named === undefined) return undefined;
-  const lower = named.normalize("NFC").toLowerCase();
   const target = dative.normalize("NFC").toLowerCase();
-  // The model's form equal to the dative is taken as the nominative ("Vorlagen"): words alone
-  // cannot tell it from an echoed dative ("Berichten"), and a refusal would lose a correct rule.
-  return lower === target || `${lower}n` === target ? named : undefined;
+  if (UNCHANGED_DATIVE_PLURAL_RE.test(target)) return dative;
+  if (named === undefined || !target.endsWith("n")) return undefined;
+  const stem = target.slice(0, -1);
+  if (UNDECIDABLE_BEFORE_N_ENDINGS.some((ending) => stem.endsWith(ending))) return undefined;
+  const nominative = SINGULAR_BEFORE_N_ENDINGS.some((ending) => stem.endsWith(ending))
+    ? target
+    : stem;
+  return named.normalize("NFC").toLowerCase() === nominative ? named : undefined;
 }
 
 /**
