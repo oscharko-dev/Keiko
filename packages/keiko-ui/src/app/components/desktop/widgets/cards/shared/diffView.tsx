@@ -228,7 +228,7 @@ export interface DiffOpenFile {
 }
 
 /** The first line of the file's new side that a hunk shows; none for a file without hunks. */
-export function firstChangedLine(file: DiffFile): number | undefined {
+function firstChangedLine(file: DiffFile): number | undefined {
   const start = file.hunks[0]?.newStart;
   return start === undefined || start < 1 ? undefined : start;
 }

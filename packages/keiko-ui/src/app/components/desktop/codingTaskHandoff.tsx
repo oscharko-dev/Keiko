@@ -16,7 +16,7 @@ const CodingTaskHandoffContext = createContext<StartCodingTask | null>(null);
 
 export const CodingTaskHandoffProvider = CodingTaskHandoffContext.Provider;
 
-export function useCodingTaskHandoff(): StartCodingTask | null {
+function useCodingTaskHandoff(): StartCodingTask | null {
   return useContext(CodingTaskHandoffContext);
 }
 
