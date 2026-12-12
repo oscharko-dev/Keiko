@@ -166,8 +166,10 @@ function supersededParent(vault: MemoryVaultStore, record: MemoryRecord): Memory
     : undefined;
 }
 
-// The message that first stated a detail the lineage still carries: the newest source of the oldest
-// record in an unbroken run with that value.
+// The message that first stated a detail the lineage still carries: the message the oldest record
+// in an unbroken run with that value was created from. That is the first of its sources no earlier
+// record carries, since a write keeps its predecessors' sources ahead of its own and a message the
+// decision was later said again in only joins at the end (#4684).
 function introducingSource(
   vault: MemoryVaultStore,
   start: MemoryRecord,
@@ -175,12 +177,30 @@ function introducingSource(
   value: string,
 ): string | undefined {
   let current = start;
-  for (let step = 0; step < LINEAGE_STEPS_MAX; step += 1) {
-    const parent = supersededParent(vault, current);
-    if (parent === undefined || detailValue(parent, key) !== value) break;
+  let parent = supersededParent(vault, current);
+  let steps = 0;
+  while (parent !== undefined && detailValue(parent, key) === value && steps < LINEAGE_STEPS_MAX) {
     current = parent;
+    parent = supersededParent(vault, current);
+    steps += 1;
   }
-  return current.provenance.sourceMessageIds?.at(-1);
+  const earlier = ancestorSources(vault, parent, LINEAGE_STEPS_MAX - steps);
+  return current.provenance.sourceMessageIds?.find((id) => !earlier.has(id));
+}
+
+// Every source of a record and of the records it replaced.
+function ancestorSources(
+  vault: MemoryVaultStore,
+  first: MemoryRecord | undefined,
+  steps: number,
+): ReadonlySet<string> {
+  const sources = new Set<string>();
+  let record = first;
+  for (let step = 0; record !== undefined && step < steps; step += 1) {
+    for (const id of record.provenance.sourceMessageIds ?? []) sources.add(id);
+    record = supersededParent(vault, record);
+  }
+  return sources;
 }
 
 // The sources of the details a successor keeps unchanged from its predecessor.

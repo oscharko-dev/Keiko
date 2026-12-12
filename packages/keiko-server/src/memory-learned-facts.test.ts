@@ -1627,6 +1627,86 @@ describe("learning leaves body-free evidence", () => {
       expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
     },
   );
+  it(
+    "keeps the message of a reason past repeats that joined the sources later",
+    { timeout: 60_000 },
+    async () => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, []), request, ctx, "gpt-test", "ok");
+      };
+      await sayIn("I chose cork.");
+      await sayIn("I chose cork because it is quiet.");
+      for (let index = 0; index < 14; index += 1) await sayIn("I chose cork.");
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      expect(live()[0]?.provenance.sourceMessageIds).toHaveLength(16);
+      await sayIn("I compared cork and felt. I chose cork.");
+      const [decision] = live();
+      expect(JSON.stringify(decision?.payload)).toContain('"comparison"');
+      expect(JSON.stringify(decision?.payload)).toContain("it is quiet");
+      expect(decision?.provenance.sourceMessageIds).toContain("turn-2");
+      expect(decision?.provenance.sourceMessageIds).toContain("turn-17");
+    },
+  );
+
+  it.each([
+    {
+      first: "I chose cork for the walls.",
+      repeated: "I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      ask: "Besides cork, what else did I choose in that message?",
+    },
+    {
+      first: "Ich wähle Kork für die Wände.",
+      repeated: "Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+      ask: "Was habe ich außer Kork in derselben Nachricht noch gewählt?",
+    },
+  ])(
+    "recalls a decision stated beside a repeated one ($companion)",
+    { timeout: 30_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      const sayIn = (content: string, sourceMessageId: string): Promise<unknown> =>
+        captureSalientFromTurn(
+          makeDeps(vault, []),
+          { content, memory: { enabled: true }, sourceMessageId },
+          ctx,
+          "gpt-test",
+          "ok",
+        );
+      await sayIn(row.first, "turn-1");
+      await sayIn(row.repeated, "turn-2");
+      const live = recordsWith(vault, ctx, "accepted");
+      const named = live.find((record) => record.body !== row.companion);
+      const companion = live.find((record) => record.body === row.companion);
+      expect(live).toHaveLength(2);
+      expect(named?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2"]);
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live },
+      );
+      expect(recalled.included.map(({ memoryId }) => memoryId)).toEqual([named?.id, companion?.id]);
+      // Learning the same message again adds nothing.
+      await sayIn(row.repeated, "turn-2");
+      const again = recordsWith(vault, ctx, "accepted").find((record) => record.id === named?.id);
+      expect(again?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2"]);
+    },
+  );
 
   it.each([
     [

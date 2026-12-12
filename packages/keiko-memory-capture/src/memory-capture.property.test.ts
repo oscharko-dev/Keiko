@@ -471,6 +471,26 @@ describe("memory capture properties", () => {
     },
   );
 
+  // A fixed oracle for the exception above, independent of the production reader: a plain statement
+  // of what the person uses or likes is no decision, and "decided to use" is one.
+  it.each([
+    ["I use Python.", false],
+    ["We work with bullet lists.", false],
+    ["I like dark mode.", false],
+    ["Ich nutze Excel.", false],
+    ["Ich arbeite mit Tabellen.", false],
+    ["I decided to use Python.", true],
+  ] as const)("learns a decision from %s only when one is stated", async (userText, decision) => {
+    const { outcomes } = await learn(
+      inputOf({ userText, previousUserText: "", known: [], items: [] }),
+      reply([]),
+    );
+    const decisions = outcomes.filter(
+      (outcome) => outcome.kind === "candidate" && outcome.proposal.type === "decision",
+    );
+    expect(decisions).toHaveLength(decision ? 1 : 0);
+  });
+
   it(
     "does not change what it learns when the assistant's text changes",
     { timeout: PROPERTY_TIMEOUT_MS },

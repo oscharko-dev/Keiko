@@ -2,7 +2,11 @@ import { expect, it } from "vitest";
 
 import type { MemoryId, MemoryProposalId, UserId } from "@oscharko-dev/keiko-contracts/memory";
 
-import { checkProperty, propertySettings } from "../../../tests/support/property-testing.js";
+import {
+  assertFrequencyFloor,
+  checkProperty,
+  propertySettings,
+} from "../../../tests/support/property-testing.js";
 import { extractSalientMemories } from "./salience.js";
 import type { CaptureContext, SalienceOutcome } from "./types.js";
 
@@ -305,6 +309,19 @@ it("binds a rule's pronoun only to an announced subject of the same number", asy
     },
   });
   expect(bound + refused).toBe(2 * runs);
-  expect(bound).toBeGreaterThan(0);
-  expect(refused).toBeGreaterThan(0);
+  // A short replay (KEIKO_PROPERTY_RUNS=1) may draw only agreeing pairs; the floors apply to full runs.
+  assertFrequencyFloor({
+    what: "a bound rule",
+    count: bound,
+    runs,
+    share: 0.1,
+    validatedRuns: 200,
+  });
+  assertFrequencyFloor({
+    what: "a refused rule",
+    count: refused,
+    runs,
+    share: 0.1,
+    validatedRuns: 200,
+  });
 });

@@ -50,6 +50,7 @@ import {
   deleteMemoryRow,
   getMemoryRow,
   getMemoryScopeRow,
+  appendConfirmingSourceRow,
   getMemoryRowsByIds,
   backfillMemoryBodyHashes,
   insertMemoryRow,
@@ -1622,6 +1623,10 @@ function buildStore(db: DatabaseSync, opts: ResolvedOptions): MemoryVaultStore {
     ...buildMemoryMutators(db, opts),
     ...buildEdgeAndEmbeddingOps(db, opts),
     ...buildTombstoneAndAccessOps(db, opts),
+    recordConfirmingSource: (id, sourceMessageId): boolean =>
+      withSidecarHardening(opts, () =>
+        appendConfirmingSourceRow(db, id, sourceMessageId, opts.cipher),
+      ),
     recordLearnedConfirmation: (id, conversationId, position, nowMs): boolean =>
       withSidecarHardening(opts, () =>
         recordLearnedConfirmationRows(db, id, conversationId, position, nowMs),

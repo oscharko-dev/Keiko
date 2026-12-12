@@ -549,8 +549,16 @@ function confirmKnownFact(
     return { action: null, disposition: "none" };
   }
   const counted = recordLearningConfirmation(vault, outcome.memoryId, trace);
+  recordConfirmingSource(vault, outcome.memoryId, trace);
   recordRelation(outcome, counted ? "confirmed" : "merged", trace);
   return { action: null, disposition: "merged" };
+}
+
+// A decision said again rests on this message too, so a decision first stated here sits beside it
+// when the person asks what else they chose in that message (#4684).
+function recordConfirmingSource(vault: MemoryVaultStore, id: MemoryId, trace: LearningTrace): void {
+  if (trace.sourceMessageId === undefined || vault.getMemory(id)?.type !== "decision") return;
+  vault.recordConfirmingSource(id, trace.sourceMessageId);
 }
 
 function restsOn(record: MemoryRecord | undefined, sourceMessageId: string | undefined): boolean {

@@ -624,9 +624,16 @@ function addedDecisionDetails(
   turn: LearningTurn,
 ): "details-added" | undefined {
   if (fact.type !== "decision" || known === undefined || known.fixed === true) return undefined;
-  const stored = new Set(known.decisionDetails?.map(({ value }) => value));
-  const stated = payloadDetails(decisionPayload(fact, turn));
-  return stated.some((value) => !stored.has(value)) ? "details-added" : undefined;
+  // A detail counts as stored only under its own key: a comparison whose text equals the stored
+  // reason is still missing.
+  const detailKey = ({ key, value }: { readonly key: string; readonly value: string }): string =>
+    `${key}\u0000${value}`;
+  const stored = new Set(known.decisionDetails?.map(detailKey));
+  const payload = decisionPayload(fact, turn);
+  const stated = payload?.kind === "key-value" ? payload.entries : [];
+  return stated.some((entry) => entry.key !== "decision" && !stored.has(detailKey(entry)))
+    ? "details-added"
+    : undefined;
 }
 
 function outcomeForItem(
@@ -1022,6 +1029,25 @@ function spanKey(evidence: string): string {
   return withoutClosingStop(evidence.normalize("NFC").trim()).toLowerCase();
 }
 
+// An item that names a known fact ("update" of fact 1) keeps that link when it takes the stated
+// fact: the stated words, with the full evidence, go through the same relation checks as any model
+// item. Where those checks settle nothing, the stated fact stands as the fallback found it.
+function withModelRelation(
+  item: RawSalienceItem,
+  stated: SalienceOutcome,
+  turn: LearningTurn,
+  accepted: readonly SalienceOutcome[],
+): SalienceOutcome {
+  const evidence = evidenceOf(stated);
+  if (item.relation === "new" || item.related === null || evidence === null) return stated;
+  const linked = outcomeForItem(
+    { ...item, evidence },
+    { ...turn, drop: () => undefined },
+    accepted,
+  );
+  return linked ?? stated;
+}
+
 function selectOutcomes(
   items: readonly RawSalienceItem[],
   turn: LearningTurn,
@@ -1042,7 +1068,7 @@ function selectOutcomes(
     const [match] = drafted;
     if (drafted.length === 1 && match !== undefined && !taken.has(match)) {
       taken.add(match);
-      accepted.push(match);
+      accepted.push(withModelRelation(item, match, turn, accepted));
     }
   }
   const fromModel = accepted.length;

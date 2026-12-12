@@ -15,7 +15,10 @@ import type {
   WorkflowDefinitionId,
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
-import { STANDING_FACT_RETENTION_POLICY_KEY } from "@oscharko-dev/keiko-contracts/memory";
+import {
+  STANDING_FACT_RETENTION_POLICY_KEY,
+  validateMemoryProvenance,
+} from "@oscharko-dev/keiko-contracts/memory";
 import { memoryRecordToRow, rowToMemoryRecord, type MemoryRow } from "./serialize.js";
 import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
 import type { ListMemoriesOptions, MemoryMetadata, MemoryVaultStore } from "./types.js";
@@ -459,6 +462,34 @@ function appendPagingParams(params: (string | number)[], options: ListMemoriesOp
   if (typeof options.offset === "number") {
     params.push(options.offset);
   }
+}
+
+const UPDATE_SOURCES_SQL =
+  "UPDATE memories SET source_message_ids_json = ? WHERE id = ? AND source_message_ids_json = ?";
+
+// A fact said again in another message also rests on that message: the message joins its sources
+// while they have room, so facts stated together there stay together (#4684). Only the source list
+// changes; the content, revision and timestamps stay. A fact without recorded sources gains none,
+// since the message it was first learned from is unknown, and a full list is left as it is, so no
+// earlier source gives way to a repeat.
+export function appendConfirmingSourceRow(
+  db: DatabaseSync,
+  id: MemoryId,
+  sourceMessageId: string,
+  cipher: MemoryContentCipher,
+): boolean {
+  const record = getMemoryRow(db, id, cipher);
+  const sources = record?.provenance.sourceMessageIds;
+  if (record === undefined || sources === undefined || sources.length === 0) return false;
+  if (sources.includes(sourceMessageId)) return false;
+  const sourceMessageIds = [...sources, sourceMessageId];
+  if (!validateMemoryProvenance({ ...record.provenance, sourceMessageIds }).ok) return false;
+  const result = cachedPrepare(db, UPDATE_SOURCES_SQL).run(
+    JSON.stringify(sourceMessageIds),
+    id,
+    JSON.stringify(sources),
+  );
+  return Number(result.changes) > 0;
 }
 
 const SELECT_SCOPE_BY_ID_SQL = "SELECT scope_kind, scope_coordinate FROM memories WHERE id = ?";

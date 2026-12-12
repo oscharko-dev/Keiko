@@ -977,6 +977,44 @@ describe("extractSalientMemories", () => {
     },
   );
 
+  it.each([["I chose felt instead for the walls.", "I chose felt"]])(
+    "keeps the model's update when a partial span takes the stated choice (%s)",
+    async (text, span) => {
+      const knownFacts = [{ id: "cork", body: "I chose cork for the walls" }];
+      const full = text.slice(0, -1);
+      for (const evidence of [full, span]) {
+        const item = fact(full, evidence, { type: "decision", relation: "update", related: 1 });
+        const outcomes = await learn(text, [item], { knownFacts });
+        expect(bodies(outcomes)).toEqual([full]);
+        expect(candidates(outcomes)[0]?.relation).toMatchObject({
+          kind: "supersede",
+          memoryId: "cork",
+        });
+      }
+    },
+  );
+
+  it("adds a comparison whose text equals the stored reason", async () => {
+    const known = {
+      id: "known-choice",
+      body: "I chose cork",
+      decisionDetails: [{ key: "reason", value: "I compared cork and felt" }],
+    };
+    const outcomes = await learn("I compared cork and felt. I chose cork.", [], {
+      knownFacts: [known],
+    });
+    expect(candidates(outcomes)[0]?.relation).toMatchObject({
+      kind: "supersede",
+      memoryId: "known-choice",
+      basis: "details-added",
+    });
+    // The same reason said again still only confirms.
+    const again = await learn("I chose cork because I compared cork and felt.", [], {
+      knownFacts: [known],
+    });
+    expect(again).toMatchObject([{ kind: "confirmation", memoryId: "known-choice" }]);
+  });
+
   it("carries an English decision's reason and leaves other types without a payload", async () => {
     const [decision] = candidates(
       await learn("I decided on a local queue because it works offline.", [

@@ -29,6 +29,22 @@ describe("agreesOnPolarity", () => {
     ],
     [["quiet"], "it is quiet", "it is not loud, and it is quiet", true],
     [["filz"], "Filz", "Kork, dafür kein Filz", false],
+    [
+      ["expensive", "maintain"],
+      "it is expensive to maintain",
+      "it is not slippery or expensive to maintain",
+      false,
+    ],
+    [["teuer"], "es ist teuer", "es ist nicht rutschig oder teuer", false],
+    [["coffee"], "coffee is fine", "I don't like tea and coffee is fine", true],
+    [["coffee"], "coffee is fine", "I don't like tea or coffee is fine", true],
+    [["kaffee"], "Kaffee ist okay", "Ich mag Tee nicht und Kaffee ist okay", true],
+    [
+      ["expensive", "maintain"],
+      "it is expensive to maintain",
+      "it is not slippery or it is expensive to maintain",
+      true,
+    ],
   ] as const)("compares negation by clause: %j %s / %s", (words, target, statement, expected) => {
     expect(agree(words, target, statement, "negation")).toBe(expected);
   });

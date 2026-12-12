@@ -74,6 +74,23 @@ const ALTERNATIVE_MARKERS = new Set([
 
 export type PolarityKind = "negation" | "alternative";
 
+// "or" carries a negation on to the next predicate ("not slippery or expensive to maintain") unless
+// a new clause starts after it, with its own subject ("not slippery or it is …") or its own verb
+// ("… or coffee is fine"). "and" ends the negation, as "I don't like tea and coffee is fine" shows.
+const NEGATION_JOINS = new Set(["or", "oder"]);
+const CLAUSE_VERBS = new Set(["is", "are", "was", "were", "ist", "sind", "war", "waren"]);
+
+function endsNegation(words: readonly string[], index: number): boolean {
+  const word = words[index] ?? "";
+  if (!CLAUSE_WORDS.has(word)) return false;
+  if (!NEGATION_JOINS.has(word) || CLAUSE_STARTS.has(words[index + 1] ?? "")) return true;
+  const rest = words.slice(index + 1);
+  const nextJoin = rest.findIndex((next) => CLAUSE_WORDS.has(next));
+  return rest
+    .slice(0, nextJoin < 0 ? rest.length : nextJoin)
+    .some((next) => CLAUSE_VERBS.has(next));
+}
+
 function wordsOf(clause: string): readonly string[] {
   return (clause.match(WORD_RE) ?? []).map((word) => word.toLowerCase());
 }
@@ -93,9 +110,9 @@ function markedWords(
   tokenize: PolarityTokenizer,
 ): readonly string[] {
   if (kind === "negation") {
-    return clausesOf(text, PUNCTUATION_RE, (words, index) =>
-      CLAUSE_WORDS.has(words[index] ?? ""),
-    ).flatMap((words) => (negatedClause(words) ? tokenize(words.join(" ")) : []));
+    return clausesOf(text, PUNCTUATION_RE, endsNegation).flatMap((words) =>
+      negatedClause(words) ? tokenize(words.join(" ")) : [],
+    );
   }
   return text
     .split(OPTION_END_RE)
