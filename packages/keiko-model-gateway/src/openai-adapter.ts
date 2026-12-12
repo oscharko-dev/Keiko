@@ -1663,7 +1663,9 @@ const STREAMED_FAILURE_SIGNALS: readonly (readonly [readonly RegExp[], number])[
   // refusal (Codex review 2026-12-12: a statusless policy rejection must not enter the retry loop).
   [
     [
-      /content[_ -]?filter|\bsafety\b|\brefusal\b/,
+      // Letter boundaries, not word boundaries: a structured code joins words with "_"
+      // (`safety_violation`, `model_refusal`), which `\b` does not separate (CodeRabbit review).
+      /content[_ -]?filter|(?<![a-z])safety(?![a-z])|(?<![a-z])refusal(?![a-z])/,
       /content[_ -]?policy|policy[_ -]?violation|violates?\b.{0,48}\bpolic(?:y|ies)\b|usage[_ -]?polic/,
     ],
     400,

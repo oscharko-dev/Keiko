@@ -724,6 +724,18 @@ describe("OpenAiAdapter.callStream through a LiteLLM proxy", () => {
       false,
     ],
     [
+      "a structured safety code without a status",
+      { message: "Request rejected.", code: "safety_violation" },
+      ModelRefusalError,
+      false,
+    ],
+    [
+      "a word that only contains the refusal signals, without a status",
+      { message: "unsafety in upstream proxy, refusals queued, retry later" },
+      ProviderError,
+      true,
+    ],
+    [
       "a rate limit that names its policy, without a status",
       { message: "Rate limit policy exceeded, retry later." },
       RateLimitError,

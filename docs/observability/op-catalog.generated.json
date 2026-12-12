@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "56b9235b26fbd9c34811c036f842340634353d2204082d718149d835745acc96",
+    "catalogDigest": "75b87254394549aea7c5a82fdb8e07f9c94dab2b2d3540f10e04503db0e3373e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3722,7 +3722,7 @@
         "proofIds": ["chat.request.compatibility-retry.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:178",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2808"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2810"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4057,7 +4057,7 @@
         "proofIds": ["chat.response.streamed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:338",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2369"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2371"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -30515,7 +30515,7 @@
         "proofIds": ["gateway.tool-arguments.redacted.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:418",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2347"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2349"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -139268,7 +139268,7 @@
     {
       "op": "<dynamic>",
       "category": "gateway",
-      "site": "packages/keiko-model-gateway/src/openai-adapter.ts:2504",
+      "site": "packages/keiko-model-gateway/src/openai-adapter.ts:2506",
       "package": "keiko-model-gateway"
     },
     {
