@@ -1,4 +1,6 @@
 import type { IncomingMessage } from "node:http";
+import type { ModelPort } from "@oscharko-dev/keiko-harness";
+import { guardedModelPort, withAttemptCheck } from "./gateway-attempt-check.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -59,4 +61,23 @@ export function chatTurnBrowserSessionEnded(
 ): RouteResult | undefined {
   if (req === undefined || !isRequestAuthorityEnded(req)) return undefined;
   return chatTurnBrowserSessionRefusal(deps, correlationId, operation);
+}
+
+/**
+ * Checks the bound browser session on every physical provider attempt, a gateway transport retry
+ * included, so a session that ends between attempts sends nothing further (ADR-0141, #4673).
+ * `refuse` throws the caller's own failure for an ended session.
+ */
+export function withChatTurnBrowserSessionAttempts(
+  model: ModelPort,
+  deps: Pick<UiHandlerDeps, "chatTurnBrowserSessionEnded">,
+  refuse: () => never,
+): ModelPort {
+  const ended = deps.chatTurnBrowserSessionEnded;
+  if (ended === undefined) return model;
+  return guardedModelPort(model, (request) =>
+    withAttemptCheck(request, () => {
+      if (ended()) refuse();
+    }),
+  );
 }

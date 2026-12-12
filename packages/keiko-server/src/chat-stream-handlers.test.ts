@@ -2859,6 +2859,49 @@ describe("desktop chat SSE streaming handler", () => {
     expect(live.writes.join("")).toContain("event: done");
   });
 
+  // #4673: the gateway can issue a further transport attempt inside one model call. Each physical
+  // attempt re-checks the session, so a session that ends after the first attempt sends no second.
+  it.each(["buffered", "streamed"] as const)(
+    "refuses a %s transport retry once the session ended after the first attempt",
+    async (surface) => {
+      const chatId = seedChat();
+      let live = true;
+      const attempts = { admitted: 0 };
+      const retryingAttempts = (request: GatewayCallRequest): void => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          attempts.admitted += 1;
+          live = false; // the first attempt fails in transport while the session ends
+        }
+      };
+      const model: ModelPort = {
+        call: (request): Promise<NormalizedResponse> => {
+          retryingAttempts(request);
+          return Promise.resolve(normalizedResponse("never"));
+        },
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          retryingAttempts(request);
+          await Promise.resolve();
+          yield { type: "done", response: normalizedResponse("never") };
+        },
+      };
+      const req = makeReq({ chatId, projectPath: projectDir, content: "New question" });
+      bindRequestStreamAuthority(req, () => live);
+      const captured = captureRes();
+      const handler = surface === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+      const outcome = await handler(routeContext(req, captured.res), deps(model));
+      expect(attempts.admitted).toBe(1);
+      if (surface === "buffered") {
+        expect(outcome).toMatchObject({
+          status: 401,
+          body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+        });
+      } else {
+        expect(captured.writes.join("")).toContain("event: cancelled");
+      }
+    },
+  );
+
   it("joins initialization before regenerating without exposing the original turn to its probe", async () => {
     const chatId = seedChat();
     seedMessage(chatId, "user", "private regeneration question");

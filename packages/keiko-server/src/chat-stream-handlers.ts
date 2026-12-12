@@ -13,6 +13,7 @@ import { createStreamingRedactor } from "@oscharko-dev/keiko-security/redaction"
 import { currentRedactionSecrets } from "./deps.js";
 import { raceAbort } from "./abort-race.js";
 import { iterateSequentialResults } from "./bounded-concurrency.js";
+import { withAttemptCheck } from "./gateway-attempt-check.js";
 import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
 import { protectMarkdownSkillRequest } from "./markdown-skill-admission.js";
 import { gatewayAssemblyOutputAllocation } from "./chat-prompt-budget.js";
@@ -644,7 +645,7 @@ async function buildPreparedStreamAssembly(
       turn.executionAdmission,
       signal,
       ctx.correlationId,
-      { userMessageId: turn.gatewayTurn.currentUserMessageId },
+      { userMessageId: turn.gatewayTurn.currentUserMessageId, browserRoute: STREAM_OP },
     );
     return assemblyWithConversationImages(
       deps,
@@ -1090,7 +1091,7 @@ async function prepareDesktopChatProviderStream(
 }
 
 // #4673: every streamed provider call, tool rounds and context-window retries included, first
-// re-checks the admitted browser session without renewing it. An ended session cancels the turn
+// re-checks the admitted browser session without renewing it, on every physical attempt. An ended session cancels the turn
 // before the model is reached; the refusal is recorded on the request's correlation.
 function sessionGuardedStreamCall(
   call: StreamCall,
@@ -1100,13 +1101,16 @@ function sessionGuardedStreamCall(
 ): StreamCall {
   const ended = deps.chatTurnBrowserSessionEnded;
   if (ended === undefined) return call;
+  const check = (): void => {
+    if (!ended()) return;
+    chatTurnBrowserSessionRefusal(deps, correlationId, STREAM_OP);
+    controller.abort();
+    controller.signal.throwIfAborted();
+  };
+  // Checked at the call and again on every physical attempt, a gateway transport retry included.
   return (request, signal) => {
-    if (ended()) {
-      chatTurnBrowserSessionRefusal(deps, correlationId, STREAM_OP);
-      controller.abort();
-      controller.signal.throwIfAborted();
-    }
-    return call(request, signal);
+    check();
+    return call(withAttemptCheck(request, check), signal);
   };
 }
 

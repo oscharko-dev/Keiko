@@ -135,6 +135,8 @@ import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
   chatTurnBrowserSessionEnded,
   chatTurnBrowserSessionRefusal,
+  withChatTurnBrowserSessionAttempts,
+  type ChatTurnOperation,
   withChatTurnBrowserSession,
 } from "./chat-browser-session-authority.js";
 import {
@@ -2423,17 +2425,14 @@ function bufferedModelAtProviderBoundary(
   executionAdmission: DesktopChatExecutionAdmission,
   correlationId: string | undefined,
   operation: "chat.send.rejected" | "chat.regeneration.rejected" = "chat.send.rejected",
+  browserRoute: ChatTurnOperation = operation === "chat.send.rejected"
+    ? "POST /api/desktop/chat"
+    : "POST /api/desktop/chat/regenerate",
 ): BufferedModelPort | RouteResult {
-  // The last check before a provider call, on every attempt: a turn whose browser session ended
-  // while it prepared never reaches the provider (ADR-0141, #4673).
+  // The last check before a provider call: a turn whose browser session ended while it prepared
+  // never reaches the provider (ADR-0141, #4673).
   if (deps.chatTurnBrowserSessionEnded?.() === true) {
-    return chatTurnBrowserSessionRefusal(
-      deps,
-      correlationId,
-      operation === "chat.send.rejected"
-        ? "POST /api/desktop/chat"
-        : "POST /api/desktop/chat/regenerate",
-    );
+    return chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute);
   }
   const invalidProviderBoundary = validateDesktopChatProviderBoundary(
     modelId,
@@ -2452,9 +2451,14 @@ function bufferedModelAtProviderBoundary(
     return invalidProviderBoundary;
   }
   const model = deps.modelPortFactory(modelId);
-  return model === undefined
-    ? { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") }
-    : withChatContentPolicy(deps, model);
+  if (model === undefined)
+    return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
+  // Every physical attempt, a gateway transport retry included, checks the session again.
+  return withChatTurnBrowserSessionAttempts(withChatContentPolicy(deps, model), deps, () => {
+    throw new ChatPromptPreparationRejection(
+      chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute),
+    );
+  });
 }
 
 function desktopSkillCompactionReserve(
@@ -2473,6 +2477,34 @@ function desktopSkillCompactionReserve(
 interface DesktopChatPromptPreparation {
   readonly operation?: "chat.send.rejected" | "chat.regeneration.rejected";
   readonly userMessageId?: string;
+  /** The route a refused summary call is recorded under; the operation's route by default. */
+  readonly browserRoute?: ChatTurnOperation;
+}
+
+// The model a prompt-compaction summary goes to: the same provider boundary, session and skill
+// checks as the turn's own call.
+function summaryModel(
+  deps: UiHandlerDeps,
+  modelId: string,
+  admission: DesktopChatExecutionAdmission,
+  correlationId: string | undefined,
+  options: DesktopChatPromptPreparation,
+): BufferedModelPort {
+  const model = bufferedModelAtProviderBoundary(
+    deps,
+    modelId,
+    admission,
+    correlationId,
+    options.operation,
+    options.browserRoute,
+  );
+  if (isRouteResult(model)) throw new ChatPromptPreparationRejection(model);
+  return withMarkdownSkillAdmission(
+    model,
+    deps.store.markdownSkills,
+    options.userMessageId,
+    deps.markdownSkillAuthority,
+  );
 }
 
 export async function prepareDesktopChatPrompt(
@@ -2493,22 +2525,11 @@ export async function prepareDesktopChatPrompt(
     signal,
     correlationId,
     redact: (value) => String(currentContentRedactor(deps)(value)),
-    call: (summaryRequest, summarySignal) => {
-      const model = bufferedModelAtProviderBoundary(
-        deps,
-        modelId,
-        admission,
-        correlationId,
-        operation,
-      );
-      if (isRouteResult(model)) throw new ChatPromptPreparationRejection(model);
-      return withMarkdownSkillAdmission(
-        model,
-        deps.store.markdownSkills,
-        options.userMessageId,
-        deps.markdownSkillAuthority,
-      ).call(summaryRequest, summarySignal);
-    },
+    call: (summaryRequest, summarySignal) =>
+      summaryModel(deps, modelId, admission, correlationId, { ...options, operation }).call(
+        summaryRequest,
+        summarySignal,
+      ),
   });
   signal.throwIfAborted();
   const invalid = validateDesktopChatProviderBoundary(modelId, admission, deps);
