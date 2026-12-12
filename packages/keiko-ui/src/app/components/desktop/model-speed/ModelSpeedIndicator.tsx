@@ -142,6 +142,37 @@ export function ModelWaitNotice({
   );
 }
 
+/**
+ * The Chat's waiting row before any text is shown: the model's speed once it produces (one long
+ * paragraph is published only at its end), else the calm wait notice. Only a failure before any
+ * published text is retried, so while the service is retried the row says so instead of a speed:
+ * output the failed attempt produced (reasoning, held-back text) was never shown. Once a retry
+ * answers, the step's count goes on from what the failed attempt had produced.
+ */
+// A step whose measurement has not started yet: nothing produced, no time counted.
+const NO_MODEL_OUTPUT: ModelSpeedView = {
+  elapsedMs: 0,
+  phase: "waiting",
+  firstTokenMs: undefined,
+  tokensPerSecond: undefined,
+  level: undefined,
+  lastTextAt: undefined,
+  now: 0,
+};
+
+export function ChatModelProgressNotice({
+  view,
+  retrying,
+}: {
+  readonly view: ModelSpeedView | undefined;
+  readonly retrying: boolean;
+}): ReactNode {
+  if (retrying)
+    return <ModelWaitNotice view={{ ...(view ?? NO_MODEL_OUTPUT), phase: "waiting" }} retrying />;
+  if (view?.phase === "streaming") return <ModelSpeedIndicator view={view} />;
+  return <ModelWaitNotice view={view} retrying={false} />;
+}
+
 /** A tool call that has run this long says so on the waiting row, with the time it has taken. */
 export const SLOW_TOOL_WAIT_MS = 3_000;
 

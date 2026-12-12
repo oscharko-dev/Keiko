@@ -9,7 +9,12 @@ import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import type { ChatMessage } from "@/lib/types";
 import { MODEL_SPEED_CHARS_PER_TOKEN } from "@/lib/model-speed";
-import { ModelSpeedIndicator, ModelWaitNotice, ToolWaitNotice } from "./ModelSpeedIndicator";
+import {
+  ChatModelProgressNotice,
+  ModelSpeedIndicator,
+  ModelWaitNotice,
+  ToolWaitNotice,
+} from "./ModelSpeedIndicator";
 import { ModelSpeedThresholdsContext } from "./ModelSpeedThresholdsContext";
 import { useModelSpeed, type ModelSpeedView } from "./useModelSpeed";
 import {
@@ -121,6 +126,41 @@ describe("ModelWaitNotice", () => {
       <ModelWaitNotice view={view({ phase: "streaming", elapsedMs: 60_000 })} retrying />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("ChatModelProgressNotice", () => {
+  it("shows the model's speed while produced text is still held back", () => {
+    inLocale("en", <ChatModelProgressNotice view={view({})} retrying={false} />);
+    expect(screen.getByRole("img")).toHaveAttribute("data-level", "fast");
+  });
+
+  // Adversarial review 2026-12-12: reasoning a failed attempt produced was counted as speed, so a
+  // busy service that Keiko retries showed a pill instead of the retry notice.
+  it("says Keiko keeps trying while the service is retried, whatever the failed attempt produced", () => {
+    const { container } = inLocale(
+      "en",
+      <ChatModelProgressNotice view={view({ elapsedMs: 12_000 })} retrying />,
+    );
+    expect(container).toHaveTextContent("The model service is busy right now. Keiko keeps trying.");
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("says Keiko keeps trying before the step's measurement started", () => {
+    const { container } = inLocale("en", <ChatModelProgressNotice view={undefined} retrying />);
+    expect(container).toHaveTextContent("The model service is busy right now. Keiko keeps trying.");
+  });
+
+  it("waits calmly before the model produced anything", () => {
+    const { container } = inLocale(
+      "en",
+      <ChatModelProgressNotice
+        view={view({ phase: "waiting", elapsedMs: 12_000 })}
+        retrying={false}
+      />,
+    );
+    expect(container.querySelector("[data-model-wait='slow']")).not.toBeNull();
+    expect(screen.queryByRole("img")).toBeNull();
   });
 });
 
@@ -304,6 +344,29 @@ describe("chatModelMeterInput", () => {
     const before = chatModelMeterInput("chat-1", [undefined], 0, undefined);
     const first = chatModelMeterInput("chat-1", [undefined], 0, { step: 1, chars: 0 });
     expect(first.answerKey).toBe(before.answerKey);
+  });
+
+  it("keeps the key of the step after a tool round, so its first frame never restarts the clock", () => {
+    // One settled tool call: the shown-text fallback is on its second step, like progress step 2.
+    const afterTool = [
+      {
+        toolTranscript: {
+          exchanges: [
+            {
+              call: { id: "1", name: "mcp_docs_search", arguments: {} },
+              result: { status: "completed" },
+            },
+          ],
+        },
+      } as unknown as ChatMessage,
+    ];
+    const before = chatModelMeterInput("chat-1", afterTool, 0, undefined);
+    const second = chatModelMeterInput("chat-1", afterTool, 0, { step: 2, chars: 0 });
+    expect(before.answerKey).toBe("chat-1:step:1");
+    expect(second.answerKey).toBe(before.answerKey);
+    expect(chatModelMeterInput("chat-1", afterTool, 0, { step: 1, chars: 0 }).answerKey).not.toBe(
+      before.answerKey,
+    );
   });
 
   it("starts a new measurement when the model is asked again after a tool round", () => {

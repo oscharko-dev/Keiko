@@ -156,4 +156,46 @@ describe("withChatModelProgress", () => {
       { step: 1, chars: 70 },
     ]);
   });
+
+  // Adversarial review 2026-12-12: a count held back by the interval reaches the indicator when the
+  // interval ends, and a step that ended writes nothing more.
+  it("writes a held-back count when the interval ends, and nothing after the step failed", async () => {
+    vi.useFakeTimers();
+    try {
+      const frames: ChatModelProgress[] = [];
+      let open = (): void => undefined;
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const failing: CallStream = (request) =>
+        (async function* stream(): AsyncIterable<GatewayStreamChunk> {
+          request.generationObserver?.(10);
+          request.generationObserver?.(25);
+          yield { type: "delta", token: "x" };
+          await gate;
+          request.generationObserver?.(40);
+          throw new Error("synthetic provider failure");
+        })();
+      const counted = withChatModelProgress(failing, (progress) => {
+        frames.push(progress);
+      });
+      const reading = drain(counted(REQUEST, new AbortController().signal));
+      await vi.advanceTimersByTimeAsync(0);
+      // Both counts arrived inside the interval of the step's first frame.
+      expect(frames).toEqual([{ step: 1, chars: 0 }]);
+      await vi.advanceTimersByTimeAsync(CHAT_MODEL_PROGRESS_INTERVAL_MS);
+      expect(frames).toEqual([
+        { step: 1, chars: 0 },
+        { step: 1, chars: 25 },
+      ]);
+      open();
+      await expect(reading).rejects.toThrow("synthetic provider failure");
+      const settled = frames.length;
+      await vi.advanceTimersByTimeAsync(10 * CHAT_MODEL_PROGRESS_INTERVAL_MS);
+      expect(frames).toHaveLength(settled);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
