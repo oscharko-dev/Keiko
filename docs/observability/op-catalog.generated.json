@@ -143779,7 +143779,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7915",
+      "site": "packages/keiko-server/src/deps.ts:7916",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
