@@ -26,6 +26,9 @@ export interface PrDescriptionContext {
   readonly accessScope: object;
   readonly authorityDigest: string;
   readonly correlationId: string;
+  /** Origin of a retained Workbench proposal admitted by its exact description grant. */
+  readonly originatingRunId?: string;
+  /** Identity of the live run supplying Git delivery authority. */
   readonly runId?: string;
   readonly signal?: AbortSignal;
   readonly stillAuthorized: () => boolean;
@@ -109,6 +112,8 @@ export interface PrDescriptionApplicationService {
     correlationId?: string,
   ): PrDescriptionDraftPreview | undefined;
   reviewDraft(proposalId: string): PrDescriptionDraftPreview | undefined;
+  /** Checks cache membership for routing. Service effects independently revalidate authority. */
+  hasHeldApplication(proposalId: string, snapshotDigest: string): boolean;
   review(proposalId: string): PrDescriptionPreview | undefined;
   issueApproval(proposalId: string): GitDeliveryIssuedApproval | undefined;
   matchesApproval(proposalId: string): boolean;

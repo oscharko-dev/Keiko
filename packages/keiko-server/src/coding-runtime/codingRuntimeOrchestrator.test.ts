@@ -16,6 +16,7 @@ import { codingVerificationTargetDigest } from "./productionManagedWorktreeTools
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
@@ -11346,6 +11347,7 @@ describe("native session continuity requested by a start", () => {
       admitted?: boolean;
       plan?: typeof PLAN | undefined;
       inventory?: readonly WorkspaceInstance[];
+      snapshotStore?: CodingRuntimeSnapshotStore;
       withoutSelection?: boolean;
     } = {},
   ): World {
@@ -11378,6 +11380,7 @@ describe("native session continuity requested by a start", () => {
       ],
       history,
       sessionContinuity: continuity,
+      snapshotStore: options.snapshotStore,
       workspaceInventory: options.inventory,
       noActiveWorkspace: options.withoutSelection,
     });
@@ -11520,6 +11523,49 @@ describe("native session continuity requested by a start", () => {
       expect(w.f.launchResolver.resolve).toHaveBeenCalledWith(
         expect.objectContaining({ workspaceId: "workspace-1", workspaceRoot: "/workspace" }),
       );
+    });
+
+    it("waits for detached recovery acknowledgement while the task stays owned and bound", async () => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const ledger = createCodingRuntimeRunStore(db);
+      const workspace = fixtureActiveWorkspace(undefined, "/workspace");
+      if (workspace === undefined) throw new Error("expected a workspace fixture");
+      const at = "2026-01-01T00:00:00.000Z";
+      const digest = "a".repeat(64);
+      ledger.create(
+        {
+          ...settledRow("run-prior", at, 3),
+          ...runtimeWorkspaceBindingFacts(workspace),
+          taskDigest: digest,
+          operatorDigest: digest,
+          authorityDigest: digest,
+          provenanceDigest: digest,
+          state: "running",
+          terminalAt: undefined,
+          result: undefined,
+        },
+        undefined,
+        15,
+      );
+      expect(ledger.markNonterminalRecoveryRequired(at)).toEqual(["run-prior"]);
+      const w = world({ snapshotStore: ledger.forWorkbench(0), withoutSelection: true });
+      const host = w.f.orchestrator.scheduledWakeHost();
+      expect(host.blocked()).toBeUndefined();
+      expect(host.taskOwned("task-prior")).toBe(true);
+      expect(host.taskAdmitted("task-prior")).toBe(true);
+
+      await expect(host.start(plan("supervised-coding"))).resolves.toEqual({
+        ok: false,
+        refusal: "active-run-conflict",
+      });
+      expect(host.recoveryPending?.("task-prior")).toBe(true);
+      expect(w.f.launchResolver.resolve).not.toHaveBeenCalled();
+
+      ledger.acknowledgeRecovery("run-prior", at);
+      expect(host.recoveryPending?.("task-prior")).toBe(false);
+      await expect(host.start(plan("supervised-coding"))).resolves.toMatchObject({ ok: true });
+      expect(ledger.workbenchSlotOf("run-2")).toBe(0);
     });
 
     it("waits while a run holds the slot, and blocks nothing once the run is gone", async () => {

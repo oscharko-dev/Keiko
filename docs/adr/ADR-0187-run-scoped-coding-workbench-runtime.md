@@ -44,9 +44,13 @@ run data and runner output. Native process-tree RSS enforcement remains a qualif
 
 A process-wide scheduler resolves each retained task through its latest run and its re-proven
 workspace. A due continuation waits for available admission and for the task's current run or
-undo window to end. Startup reconciliation and orphan-state retention consult the whole run ledger.
+undo window to end. Operators can read and manage retained schedules while all open Workbenches
+are busy with other tasks. Startup reconciliation and orphan-state retention consult the whole
+run ledger.
 An interrupted run from a Workbench above a lowered limit reports `recovery-required` until
-the required proof of process-tree exit is available. The run remains addressable by id.
+the required proof of process-tree exit is available. The run remains addressable by id. Its
+scheduled continuations wait for acknowledgement, which also releases the workspace lifecycle
+guard while retaining the recovery record.
 
 ## Consequences
 
@@ -63,6 +67,9 @@ the required proof of process-tree exit is available. The run remains addressabl
 
 The focused tests exercise selection-independent binding, run-scoped capability and evidence
 routing, migration and downgraded schema refusal, bounds isolation, scheduled work and recovery.
+The opt-in macOS development-lane functional test launches five staged native OpenCode runs
+through one production BFF on separate Git checkouts. It verifies workspace-specific tool
+results, overlapping turns and independent completion with a scripted local model.
 The support scenario drives five run lifecycles through the persisted writer, selects one run's
 correlation and runs `keiko support analyze`.
 `tests/e2e/parallel-sessions-limit.spec.ts` exercises the five-window default for Workbenches and

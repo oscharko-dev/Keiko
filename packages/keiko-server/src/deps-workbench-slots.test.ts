@@ -26,6 +26,7 @@ import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
 } from "./coding-runtime/codingRuntimeSnapshotStore.js";
+import { runtimeWorkspaceBindingFacts } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
 
 // Owner decision 2026-12-12: up to the parallel-session limit of Coding Workbenches, each today's
 // Workbench again. These tests compose the real BFF graph and check that every further Workbench
@@ -81,6 +82,19 @@ function liveRun(runId: string): CodingRuntimeSnapshot {
     patchByteCount: 0,
     modelRequestCount: 0,
   };
+}
+
+async function seedInterruptedWorkbench(uiDbPath: string, runId: string): Promise<string> {
+  const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
+  const root = tmp("recovery-workspace-");
+  deps.store.createProject(root);
+  const view = deps.workbenchSelection?.(4);
+  const bound = view?.workspaceLifecycle?.selectFolder?.({ root, requestedBy: "test-operator" });
+  const snapshots = view?.codingRuntimeSnapshotStore;
+  if (bound === undefined || snapshots === undefined) throw new Error("Expected a bound workspace");
+  snapshots.create({ ...liveRun(runId), ...runtimeWorkspaceBindingFacts(bound) });
+  await deps.dispose?.();
+  return bound.instance.workspaceId;
 }
 
 afterEach(async () => {
@@ -220,30 +234,34 @@ describe("parallel Coding Workbench slots", () => {
     ).toEqual({ kind: "selected", deps: deps.workbenchSelection?.(1), slot: 1 });
   });
 
-  it("reconciles an interrupted run above a lowered limit and exposes its durable status", async () => {
-    const uiDbPath = join(tmp("ui-workbench-lowered-"), "keiko-ui.db");
-    const before = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
-    before.workbenchSelection?.(4)?.codingRuntimeSnapshotStore?.create(liveRun("run-above-limit"));
-    await before.dispose?.();
-    const after = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }, false, uiDbPath);
-    const retired = selectWorkbenchRequest(after, request({}), "run-above-limit");
-    expect(retired.kind).toBe("selected");
-    expect(after.codingRuntimeOrchestrator?.getSnapshot("run-above-limit")).toMatchObject({
-      runId: "run-above-limit",
-      state: "recovery-required",
-    });
-    if (retired.kind !== "selected") throw new Error("Expected a recoverable run");
-    expect(
-      await retired.deps.codingRuntimeOrchestrator?.acknowledgeRecovery("run-above-limit", {
-        requestId: "run-above-limit",
-        acknowledged: true,
-      }),
-    ).toMatchObject({
-      ok: true,
-      snapshot: { runId: "run-above-limit", state: "recovery-required" },
-    });
-    expect(after.codingRuntimeOrchestrator?.status().state).toBe("idle");
-  });
+  it.each([1, 5])(
+    "holds a recovering workspace until acknowledgement with limit %i",
+    async (limit) => {
+      const uiDbPath = join(tmp("ui-workbench-lowered-"), "keiko-ui.db");
+      const workspaceId = await seedInterruptedWorkbench(uiDbPath, "run-recovering");
+      const after = compose({ [PARALLEL_SESSION_LIMIT_ENV]: String(limit) }, false, uiDbPath);
+      const recovered = selectWorkbenchRequest(after, request({}), "run-recovering");
+      if (recovered.kind !== "selected") throw new Error("Expected a recoverable run");
+      const runtime = recovered.deps.codingRuntimeOrchestrator;
+      expect(runtime?.getSnapshot("run-recovering")).toMatchObject({
+        runId: "run-recovering",
+        state: "recovery-required",
+      });
+      const boundWorkspaceInUse = (): boolean | undefined =>
+        after.workbenchWorkspaceInUse?.((instance) => instance.workspaceId === workspaceId);
+      expect(boundWorkspaceInUse()).toBe(true);
+      expect(
+        await runtime?.acknowledgeRecovery("run-recovering", {
+          requestId: "run-recovering",
+          acknowledged: true,
+        }),
+      ).toMatchObject({
+        ok: true,
+        snapshot: { runId: "run-recovering", state: "recovery-required" },
+      });
+      expect(boundWorkspaceInUse()).toBe(false);
+    },
+  );
 
   it("keeps one live run per Workbench and never shows a run to another Workbench", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });

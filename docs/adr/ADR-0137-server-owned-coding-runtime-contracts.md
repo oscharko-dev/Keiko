@@ -298,7 +298,11 @@ the digests of the binding and canonical root, and subsequent operations re-prov
 workspace id. The server routes capability and run-scoped requests by run identity. One local
 implementation of the run-host port owns runtime authority, supervision and per-run evidence. The
 Workbench keeps its selection and admission state. Process-wide startup recovery, orphan sweep
-and scheduled continuations use the whole durable run ledger.
+and scheduled continuations use the whole durable run ledger. Schedule controls use the live
+session owner or retained task even when the open Workbenches have no execution capacity.
+An acknowledged recovery stays addressable by run id and releases the workspace lifecycle guard.
+A retained Workbench PR description keeps its originating run's workspace proof and proposal
+state. Review and apply recheck the exact description grant and keep the existing approval binding.
 
 **Default envelope widened — owner decision (2026-10-07, PR #3876; the duration default is superseded below).** Raising the duration
 default widens the default Authority Envelope of every installation: four times the duration, and

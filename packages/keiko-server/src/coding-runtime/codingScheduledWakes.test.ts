@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
+import type {
+  CodingWorkbenchMode,
+  CodingWorkbenchScheduleAction,
+} from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_MODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { ACTIVITY_LOG_OPERATION_REGISTRY } from "@oscharko-dev/keiko-contracts/runtime/observability";
@@ -339,7 +342,7 @@ describe("process-wide scheduled wakes", () => {
     const routes = await openScheduleRoutes(h, host, otherTask);
     try {
       const read = await routes.list("0");
-      const pause = await routes.pause("0");
+      const pause = await routes.control("0", "pause");
       expect({ read, pause }).toMatchObject({
         read: {
           status: 200,
@@ -348,7 +351,7 @@ describe("process-wide scheduled wakes", () => {
         pause: { status: 409, body: { error: { code: "CODING_SCHEDULE_RUN_ACTIVE" } } },
       });
       other.block = "undo-window";
-      await expect(routes.pause("0")).resolves.toMatchObject({
+      await expect(routes.control("0", "pause")).resolves.toMatchObject({
         status: 409,
         body: { error: { code: "CODING_SCHEDULE_UNDO_WINDOW" } },
       });
@@ -357,7 +360,7 @@ describe("process-wide scheduled wakes", () => {
         status: 200,
         body: { taskId: otherTask, schedules: [{ id: "aut_due", status: "active", runCount: 0 }] },
       });
-      await expect(routes.pause("0")).resolves.toMatchObject({
+      await expect(routes.control("0", "pause")).resolves.toMatchObject({
         status: 200,
         body: { status: "paused" },
       });
@@ -365,6 +368,84 @@ describe("process-wide scheduled wakes", () => {
     } finally {
       await routes.close();
     }
+  });
+
+  it("serves retained schedules from a closed Workbench while the remaining Workbench is busy", async () => {
+    const h = harness();
+    h.state.block = "run-active";
+    h.state.live = "unrelated-task";
+    const windows = [{ host: scriptedHost(h.state, h.starts), workbenchSlot: 0 }];
+    const host: ScheduledWakeHosts = {
+      forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
+        codingWakeWorkbench(taskId, windows, "run-above-limit", () => 15, purpose),
+    };
+    h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
+    const routes = await openScheduleRoutes(h, host, TASK);
+    try {
+      await routes.tick();
+      expect(h.starts).toEqual([]);
+      expect(lines(h, "coding-runtime.schedule.wake")).toMatchObject([
+        { outcome: "waiting", wait: "run-active", taskDigest: retainedSessionKey(TASK) },
+      ]);
+      const read = await routes.list("0");
+      const pause = await routes.control("0", "pause");
+      expect({ read, pause }).toMatchObject({
+        read: { status: 200, body: { schedules: [{ id: "aut_due", wait: "run-active" }] } },
+        pause: { status: 200, body: { status: "paused" } },
+      });
+      await expect(routes.control("0", "resume")).resolves.toMatchObject({
+        status: 200,
+        body: { status: "active" },
+      });
+      await expect(routes.control("0", "delete")).resolves.toMatchObject({
+        status: 200,
+        body: { status: "deleted" },
+      });
+      await expect(routes.list("0")).resolves.toMatchObject({
+        status: 200,
+        body: { schedules: [] },
+      });
+      h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
+      Object.assign(h.state, { block: undefined, live: undefined });
+      await routes.tick();
+      expect(h.starts.map((plan) => plan.taskId)).toEqual([TASK]);
+    } finally {
+      await routes.close();
+    }
+  });
+
+  it("reports a task's pending recovery without hiding its retained schedule or controls", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
+    let recovering = true;
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host: scriptedHost(h.state, h.starts, { recoveryPending: (): boolean => recovering }),
+    });
+
+    await wakes.tick();
+    expect(h.starts).toEqual([]);
+    expect(wakes.list(TASK, "corr-recovery")).toMatchObject({
+      ok: true,
+      schedules: [{ id: "aut_due", status: "active", wait: "run-active" }],
+    });
+    expect(lines(h, "coding-runtime.schedule.wake")).toMatchObject([
+      { outcome: "waiting", wait: "run-active" },
+    ]);
+    await expect(wakes.control(TASK, "aut_due", "pause", "corr-pause")).resolves.toEqual({
+      ok: true,
+      status: "paused",
+    });
+    await expect(wakes.control(TASK, "aut_due", "resume", "corr-resume")).resolves.toEqual({
+      ok: true,
+      status: "active",
+    });
+    recovering = false;
+    await wakes.tick();
+
+    expect(h.starts.map((plan) => plan.taskId)).toEqual([TASK]);
   });
 });
 
@@ -404,8 +485,8 @@ function scheduleWorkbenches(
   return {
     other,
     host: {
-      forTask: (taskId): ScheduledWakeWorkbench | undefined =>
-        codingWakeWorkbench(taskId, windows, "run-latest", () => 0),
+      forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
+        codingWakeWorkbench(taskId, windows, "run-latest", () => 0, purpose),
     },
     serialSlots,
   };
@@ -422,23 +503,28 @@ async function openScheduleRoutes(
   taskId: string,
 ): Promise<{
   readonly list: (slot: string) => Promise<ScheduleHttpOutcome>;
-  readonly pause: (slot: string) => Promise<ScheduleHttpOutcome>;
+  readonly control: (
+    slot: string,
+    action: CodingWorkbenchScheduleAction,
+  ) => Promise<ScheduleHttpOutcome>;
   readonly close: () => Promise<void>;
+  readonly tick: () => Promise<void>;
 }> {
   const root = mkdtempSync(join(tmpdir(), "keiko-schedule-routes-"));
   roots.push(root);
   const browser = createPairedBrowserFixture();
   const store = createInMemoryUiStore();
+  const wakes = new CodingScheduledWakes({
+    store: (): RetainedSessionStore => h.store,
+    activityLog: h.sink,
+    host,
+    now: (): number => h.clock.value,
+  });
   const selection = {
     env: {},
     store,
     codingAppSessionChannel: browser.channel,
-    codingScheduledWakes: new CodingScheduledWakes({
-      store: (): RetainedSessionStore => h.store,
-      activityLog: h.sink,
-      host,
-      now: (): number => h.clock.value,
-    }),
+    codingScheduledWakes: wakes,
   } as UiHandlerDeps;
   const { port, server } = await startUiTestServer({
     staticRoot: root,
@@ -451,6 +537,7 @@ async function openScheduleRoutes(
   const origin = `http://${UI_HOST}:${String(port)}`;
   return {
     ...scheduleRequests(browser, origin, taskId),
+    tick: (): Promise<void> => wakes.tick(),
     close: async (): Promise<void> => {
       try {
         await closeUiTestServer(server);
@@ -467,7 +554,10 @@ function scheduleRequests(
   taskId: string,
 ): {
   readonly list: (slot: string) => Promise<ScheduleHttpOutcome>;
-  readonly pause: (slot: string) => Promise<ScheduleHttpOutcome>;
+  readonly control: (
+    slot: string,
+    action: CodingWorkbenchScheduleAction,
+  ) => Promise<ScheduleHttpOutcome>;
 } {
   const url = `${origin}/api/coding-workbench/runtime/schedules`;
   const outcome = async (response: Response): Promise<ScheduleHttpOutcome> => ({
@@ -481,9 +571,9 @@ function scheduleRequests(
           headers: { [WORKBENCH_SLOT_HEADER]: slot },
         })
         .then(outcome),
-    pause: (slot): Promise<ScheduleHttpOutcome> =>
+    control: (slot, action): Promise<ScheduleHttpOutcome> =>
       browser
-        .fetch(`${url}/aut_due/pause`, {
+        .fetch(`${url}/aut_due/${action}`, {
           method: "POST",
           headers: {
             Origin: origin,

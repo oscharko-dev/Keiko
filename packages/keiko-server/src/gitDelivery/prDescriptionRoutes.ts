@@ -68,7 +68,11 @@ import {
   gitDeliveryAuthorityGate,
   gitDeliveryRepositoryBindingMismatch,
 } from "./requestPreparation.js";
-import { authorizeGitDeliveryModelEgress } from "./runBoundAuthority.js";
+import {
+  authorizeGitDeliveryModelEgress,
+  DESCRIPTION_AUTHORITY_RUN_ID,
+  descriptionAuthorityEnvelopeDigest,
+} from "./runBoundAuthority.js";
 import type {
   ActiveGitDeliveryRunAuthority,
   GitDeliveryDescriptionAuthorityScope,
@@ -289,7 +293,7 @@ function descriptionScopeFor(
 // is active AND the caller supplied a `snapshotDigest` matching a live grant for this exact PR.
 function admitDescription(
   ctx: RouteContext,
-  deps: UiHandlerDeps,
+  deps: Pick<UiHandlerDeps, "gitDeliveryAuthority" | "gitDeliveryDescriptionAuthority">,
   request: BaseFields,
   workspace: WorkspaceInfo,
   logSink: ServerLogSink,
@@ -325,7 +329,7 @@ function admitDescription(
   if (!gate.allowed) return { allowed: false, result: gate.result };
   // The description authority's fixed identity never matches a real run's `runId`, so `runId` is
   // omitted from the context exactly when this was admitted outside a running Code task.
-  const runId = gate.runId === "description-authority" ? undefined : gate.runId;
+  const runId = gate.runId === DESCRIPTION_AUTHORITY_RUN_ID ? undefined : gate.runId;
   return { allowed: true, scope: { runId, authorityDigest: gate.envelopeDigest } };
 }
 
@@ -396,6 +400,10 @@ function cacheKey(request: BaseFields, authorityIdentity: string): string {
   );
 }
 
+function backgroundProposalKey(scopeKey: string, originatingRunId: string): string {
+  return `${scopeKey}:${sha256Hex(originatingRunId)}`;
+}
+
 // Keyed on the composed graph (`depsRoot`), not on whichever request-scoped copy of it reached this
 // call: a Chat turn holds its proposal on a per-request copy, and the review, approval and apply
 // routes that follow resolve against the composed graph itself (or a copy of their own).
@@ -406,6 +414,46 @@ function serviceCacheFor(deps: UiHandlerDeps): Map<string, PrDescriptionApplicat
   const created = new Map<string, PrDescriptionApplicationService>();
   serviceCaches.set(graph, created);
   return created;
+}
+
+// Select the holder for this exact grant. The handlers still revalidate the proposal against its
+// original context, including the originating Workbench run's workspace proof and live grant.
+function heldDescriptionService(
+  deps: UiHandlerDeps,
+  request: BaseFields,
+): PrDescriptionApplicationService | undefined {
+  const { snapshotDigest } = request;
+  if (
+    snapshotDigest === undefined ||
+    !("proposalId" in request) ||
+    typeof request.proposalId !== "string"
+  ) {
+    return undefined;
+  }
+  const scope = descriptionScopeFor(request.ownerAndRepo, request.prNumber, snapshotDigest);
+  const key = cacheKey(
+    request,
+    `${DESCRIPTION_AUTHORITY_RUN_ID}:${descriptionAuthorityEnvelopeDigest(scope)}`,
+  );
+  return findHeldApplication(serviceCacheFor(deps), key, request.proposalId, snapshotDigest);
+}
+
+function findHeldApplication(
+  cache: ReadonlyMap<string, PrDescriptionApplicationService>,
+  scopeKey: string,
+  proposalId: string,
+  snapshotDigest: string,
+): PrDescriptionApplicationService | undefined {
+  const backgroundPrefix = `${scopeKey}:`;
+  for (const [key, service] of cache) {
+    if (
+      (key === scopeKey || key.startsWith(backgroundPrefix)) &&
+      service.hasHeldApplication(proposalId, snapshotDigest)
+    ) {
+      return service;
+    }
+  }
+  return undefined;
 }
 
 function pruneServiceCache(cache: Map<string, PrDescriptionApplicationService>): void {
@@ -474,9 +522,7 @@ function buildServiceOptions(
 
 interface PreparedPrDescriptionRequest<V extends BaseFields> {
   readonly value: V;
-  readonly workspace: WorkspaceInfo;
   readonly service: PrDescriptionApplicationService;
-  readonly context: () => PrDescriptionContext | undefined;
 }
 
 // Builds the `context()` closure passed into the (possibly newly created) service: re-derives
@@ -555,30 +601,40 @@ function readerContextProvider({
 // One place chooses the admission source and the context that re-derives it per call, so the two
 // can never disagree: a route admitted as a reader is re-checked as a reader, and a route admitted
 // by the delivery authority is re-checked against that authority.
-function admitForRoute(
+function resolveServiceForRoute(
   admission: DescriptionAdmission,
   input: Omit<DescriptionContextProviderOptions, "key" | "authorityScope">,
-):
-  | {
-      readonly allowed: true;
-      readonly key: string;
-      readonly contextProvider: () => PrDescriptionContext | undefined;
-    }
-  | { readonly allowed: false; readonly result: RouteResult } {
+  options: PrDescriptionRouteOptions,
+  seams: PrDescriptionRouteExecutionSeams,
+): PrDescriptionServiceResolution {
   const { ctx, deps, request, workspace, correlationId, logSink } = input;
+  const held = heldDescriptionService(deps, request);
+  if (held !== undefined) {
+    const grant = admitDescription(
+      ctx,
+      { gitDeliveryDescriptionAuthority: deps.gitDeliveryDescriptionAuthority },
+      request,
+      workspace,
+      logSink,
+    );
+    return grant.allowed ? { ok: true, service: held } : { ok: false, result: grant.result };
+  }
   const admitted =
     admission === "reader"
       ? admitDescriptionReader(deps, workspace, correlationId, logSink)
       : admitDescription(ctx, deps, request, workspace, logSink);
-  if (!admitted.allowed) return admitted;
+  if (!admitted.allowed) return { ok: false, result: admitted.result };
   const identity =
-    admitted.scope.runId ?? (admission === "reader" ? "reader" : "description-authority");
+    admitted.scope.runId ?? (admission === "reader" ? "reader" : DESCRIPTION_AUTHORITY_RUN_ID);
   const key = cacheKey(request, `${identity}:${admitted.scope.authorityDigest}`);
   const contextProvider =
     admission === "reader"
       ? readerContextProvider({ deps, request, workspace, correlationId, logSink, key })
       : descriptionContextProvider({ ...input, key });
-  return { allowed: true, key, contextProvider };
+  const service = serviceFor(options, deps, seams, workspace, key, contextProvider);
+  return service === undefined
+    ? { ok: false, result: unavailableService() }
+    : { ok: true, service };
 }
 
 function descriptionContextProvider({
@@ -717,8 +773,12 @@ export function resolvePrDescriptionApplicationServiceForContext(
   if (initial === undefined) {
     return { ok: false, result: errResult(403, "GIT_DELIVERY_PR_DESCRIPTION_UNAVAILABLE") };
   }
-  const authorityIdentity = `${initial.runId ?? "description-authority"}:${initial.authorityDigest}`;
-  const key = cacheKey(request, authorityIdentity);
+  const authorityIdentity = `${initial.runId ?? DESCRIPTION_AUTHORITY_RUN_ID}:${initial.authorityDigest}`;
+  const scopeKey = cacheKey(request, authorityIdentity);
+  const key =
+    initial.originatingRunId === undefined
+      ? scopeKey
+      : backgroundProposalKey(scopeKey, initial.originatingRunId);
   const seams = options.execution ?? {};
   const service = serviceFor(
     options,
@@ -756,7 +816,7 @@ export function resolvePrDescriptionApplicationServiceForRequest(
   const logSink = seams.activityLog ?? processServerLogSink();
   const admitted = admitDescription(ctx, deps, request, workspace, logSink, authorityScope);
   if (!admitted.allowed) return { ok: false, result: admitted.result };
-  const authorityIdentity = `${admitted.scope.runId ?? "description-authority"}:${admitted.scope.authorityDigest}`;
+  const authorityIdentity = `${admitted.scope.runId ?? DESCRIPTION_AUTHORITY_RUN_ID}:${admitted.scope.authorityDigest}`;
   const key = cacheKey(request, authorityIdentity);
   const contextProvider = descriptionContextProvider({
     ctx,
@@ -849,12 +909,15 @@ async function prepare<V extends BaseFields>(
     logRepositoryMismatch(logSink, correlationId);
     return { ok: false, result: errResult(403, "GIT_DELIVERY_PR_DESCRIPTION_REPOSITORY_MISMATCH") };
   }
-  const gate = admitForRoute(admission, { ctx, deps, request, workspace, correlationId, logSink });
-  if (!gate.allowed) return { ok: false, result: gate.result };
-  const { key, contextProvider } = gate;
-  const service = serviceFor(options, deps, seams, workspace, key, contextProvider);
-  if (service === undefined) return { ok: false, result: unavailableService() };
-  return { ok: true, value: { value: request, workspace, service, context: contextProvider } };
+  const resolved = resolveServiceForRoute(
+    admission,
+    { ctx, deps, request, workspace, correlationId, logSink },
+    options,
+    seams,
+  );
+  return resolved.ok
+    ? { ok: true, value: { value: request, service: resolved.service } }
+    : resolved;
 }
 
 // ─── Body-free apply-lifecycle logging ─────────────────────────────────────────────────────────

@@ -61,6 +61,7 @@ export class DescriptionFixture {
   public constructor(
     setup: {
       readonly baseRef?: string | undefined;
+      readonly ownerAndRepo?: string | undefined;
       readonly policyPacks?: GitDeliveryTrustedPolicyPacks | undefined;
     } = {},
   ) {
@@ -73,8 +74,9 @@ export class DescriptionFixture {
       );
     }
     this.policyPacks = setup.policyPacks;
+    const repository = setup.ownerAndRepo ?? "owner/repo";
     this.initialize();
-    this.git(["remote", "add", "origin", "https://github.com/owner/repo.git"]);
+    this.git(["remote", "add", "origin", `https://github.com/${repository}.git`]);
     writeFileSync(join(this.root, "code.ts"), "export const value = 1;\n");
     this.git(["add", "code.ts"]);
     this.git(["commit", "-m", "initial"]);
@@ -83,7 +85,7 @@ export class DescriptionFixture {
     writeFileSync(join(this.root, "code.ts"), "export const value = 2;\n");
     this.git(["add", "code.ts"]);
     this.git(["commit", "-m", "change"]);
-    this.remote = this.initialRemote(baseRef, baseSha);
+    this.remote = this.initialRemote(baseRef, baseSha, repository);
     this.context = {
       workspace: {
         root: this.root,
@@ -96,7 +98,7 @@ export class DescriptionFixture {
         languages: [],
         ignoreLines: [],
       },
-      repository: "owner/repo",
+      repository,
       prNumber: 123,
       accessScope: {},
       authorityDigest: sha256Hex("authority"),
@@ -106,14 +108,14 @@ export class DescriptionFixture {
     this.options = this.makeOptions();
     this.service = createPrDescriptionApplicationService(this.options);
   }
-  private initialRemote(baseRef: string, baseSha: string): GitPrBody {
+  private initialRemote(baseRef: string, baseSha: string, repository: string): GitPrBody {
     return {
       identity: {
         number: 123,
         externalId: "PR_Test",
-        url: "https://github.com/owner/repo/pull/123",
-        repository: "owner/repo",
-        headRepository: "owner/repo",
+        url: `https://github.com/${repository}/pull/123`,
+        repository,
+        headRepository: repository,
         headRef: "feature",
         headSha: this.git(["rev-parse", "HEAD"]),
         baseRef,

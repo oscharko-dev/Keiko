@@ -5771,7 +5771,12 @@ function installWorkbenchSelections(
     Object.assign(deps, {
       workbenchWorkspaceInUse: (holds: (instance: WorkspaceInstance) => boolean): boolean =>
         runs.listRecentActive().some((run) => {
-          if (run.workspaceId === undefined) return false;
+          if (
+            run.workspaceId === undefined ||
+            (run.state === "recovery-required" && run.recoveryAcknowledgedAt !== undefined)
+          ) {
+            return false;
+          }
           const instance = provisioning.getInstance(run.workspaceId);
           return instance !== undefined && holds(instance);
         }),
@@ -6132,8 +6137,14 @@ function withProcessCodingWakes(
   const wakes = new CodingScheduledWakes({
     store: (): typeof retained => retained,
     host: {
-      forTask: (taskId: string): ScheduledWakeWorkbench | undefined =>
-        codingWakeWorkbench(taskId, windows, history?.previousRunId(taskId), runs.workbenchSlotOf),
+      forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
+        codingWakeWorkbench(
+          taskId,
+          windows,
+          history?.previousRunId(taskId),
+          runs.workbenchSlotOf,
+          purpose,
+        ),
     },
     activityLog: processServerLogSink(),
   });
@@ -6451,6 +6462,7 @@ function workbenchDescriptionContextProvider(
       prNumber: binding.request.prNumber,
       accessScope,
       authorityDigest: descriptionAuthorityEnvelopeDigest(binding.authorityScope),
+      originatingRunId: runId,
       correlationId: runId,
       stillAuthorized: current,
     };

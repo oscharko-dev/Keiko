@@ -74,6 +74,8 @@ export interface ScheduledWakeHost {
   readonly blocked: () => ScheduledWakeBlock | undefined;
   /** Whether the task is this operator's, with a verified workspace and a run to continue. */
   readonly taskAdmitted: (taskId: string) => boolean;
+  /** A prior run waiting for acknowledgement blocks a wake even in another Workbench. */
+  readonly recoveryPending?: (taskId: string) => boolean;
   /** Whether the task is this operator's (any workspace). */
   readonly taskOwned: (taskId: string) => boolean;
   /** The task whose run is live or held for undo, if any: its retained entry is not edited. */
@@ -94,22 +96,29 @@ export interface ScheduledWakeWorkbench {
   readonly host: ScheduledWakeHost;
 }
 
+type ScheduledWorkbenchPurpose = "wake" | "control";
+
 /** Resolves tasks through the live run or their latest durable run and its Workbench affiliation. */
 export interface ScheduledWakeHosts {
-  readonly forTask: (taskId: string) => ScheduledWakeWorkbench | undefined;
+  readonly forTask: (
+    taskId: string,
+    purpose: ScheduledWorkbenchPurpose,
+  ) => ScheduledWakeWorkbench | undefined;
 }
 
-/** A held session keeps its owner. A retained session can wake in any free Workbench. */
+/** A held session keeps its owner. Only a wake needs execution capacity. */
 export function codingWakeWorkbench(
   taskId: string,
   windows: readonly ScheduledWakeWorkbench[],
   latestRunId: string | undefined,
   workbenchSlotOf: (runId: string) => number | undefined,
+  purpose: ScheduledWorkbenchPurpose = "wake",
 ): ScheduledWakeWorkbench | undefined {
   const live = windows.find(({ host }) => host.liveTaskId() === taskId);
   if (live !== undefined || latestRunId === undefined) return live;
   const slot = workbenchSlotOf(latestRunId);
   const preferred = windows.find(({ workbenchSlot }) => workbenchSlot === slot);
+  if (purpose === "control") return preferred ?? windows[0];
   if (preferred !== undefined && preferred.host.blocked() === undefined) return preferred;
   return windows.find(({ host }) => host.blocked() === undefined) ?? preferred;
 }
@@ -610,9 +619,12 @@ export class CodingScheduledWakes {
     );
   }
 
-  private workbenchForTask(taskId: string): ScheduledWakeWorkbench | undefined {
+  private workbenchForTask(
+    taskId: string,
+    purpose: ScheduledWorkbenchPurpose = "wake",
+  ): ScheduledWakeWorkbench | undefined {
     const host = this.options.host;
-    return "forTask" in host ? host.forTask(taskId) : { workbenchSlot: 0, host };
+    return "forTask" in host ? host.forTask(taskId, purpose) : { workbenchSlot: 0, host };
   }
 
   private pendingForTask(taskId: string): PendingWake | undefined {
@@ -631,10 +643,9 @@ export class CodingScheduledWakes {
       ...[...this.deferredPauses.values()].map(({ taskId }) => taskId),
     ]);
     for (const taskId of taskIds) {
-      const workbench = this.pendingForTask(taskId)?.workbench ?? hosts.forTask(taskId);
+      const workbench = this.pendingForTask(taskId)?.workbench ?? hosts.forTask(taskId, "wake");
       if (workbench === undefined) {
-        for (const candidate of this.dueSchedules(store, [taskId]))
-          this.noteWait(candidate, "workspace-inactive");
+        this.noteUnassignedWaits(store, hosts, taskId);
         continue;
       }
       const group = groups.get(workbench.workbenchSlot);
@@ -643,6 +654,17 @@ export class CodingScheduledWakes {
       else group.taskIds.push(taskId);
     }
     return [...groups.values()];
+  }
+
+  private noteUnassignedWaits(
+    store: RetainedSessionStore,
+    hosts: ScheduledWakeHosts,
+    taskId: string,
+  ): void {
+    const block = hosts.forTask(taskId, "control")?.host.blocked();
+    if (block === "shutting-down") return;
+    const wait = block === undefined ? "workspace-inactive" : "run-active";
+    for (const candidate of this.dueSchedules(store, [taskId])) this.noteWait(candidate, wait);
   }
 
   private async lookAtWorkbench(
@@ -727,6 +749,7 @@ export class CodingScheduledWakes {
     candidate: Pick<DueSchedule, "taskId" | "schedule">,
     host: ScheduledWakeHost | undefined,
   ): CodingWorkbenchScheduleWait | undefined {
+    if (host?.recoveryPending?.(candidate.taskId) === true) return "run-active";
     const nowMs = this.now();
     const key = scheduleStateKey(candidate.taskId, candidate.schedule.id);
     const miss = this.misses.get(key);
@@ -1001,11 +1024,11 @@ export class CodingScheduledWakes {
   public list(taskId: string, correlationId: string): ScheduleListResult {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
-    const host = this.workbenchForTask(taskId)?.host;
+    const host = this.workbenchForTask(taskId, "control")?.host;
     if (host?.taskOwned(taskId) !== true) return { ok: false, reason: "not-found" };
     // A run that holds the session has not retained it yet: its live rows are the newer ones.
     const { rows, counts, source } = this.schedulesForList(store, taskId, correlationId, host);
-    const schedules = rows.map((schedule) => this.view(taskId, schedule, counts));
+    const schedules = rows.map((schedule) => this.view(taskId, schedule, counts, host));
     recordScheduleControl(this.options.activityLog, {
       correlationId,
       action: "list",
@@ -1077,8 +1100,9 @@ export class CodingScheduledWakes {
     taskId: string,
     schedule: RetainedSchedule,
     counts: ReadonlyMap<string, number> | undefined,
+    controlHost: ScheduledWakeHost,
   ): CodingWorkbenchSchedule {
-    const wait = this.viewWait(taskId, schedule, counts);
+    const wait = this.viewWait(taskId, schedule, counts, controlHost);
     return {
       id: schedule.id,
       ...(schedule.name === undefined ? {} : { name: schedule.name }),
@@ -1097,6 +1121,7 @@ export class CodingScheduledWakes {
     taskId: string,
     schedule: RetainedSchedule,
     counts: ReadonlyMap<string, number> | undefined,
+    controlHost: ScheduledWakeHost,
   ): CodingWorkbenchScheduleWait | undefined {
     if (
       schedule.status !== "active" ||
@@ -1106,7 +1131,7 @@ export class CodingScheduledWakes {
     )
       return undefined;
     const host = this.workbenchForTask(taskId)?.host;
-    if (host?.blocked() !== undefined) return "run-active";
+    if ((host ?? controlHost).blocked() !== undefined) return "run-active";
     return this.waitOf({ taskId, schedule: { ...schedule, dueAtMs: schedule.dueAtMs } }, host);
   }
 
@@ -1158,10 +1183,10 @@ export class CodingScheduledWakes {
     taskId: string,
     operation: (host: ScheduledWakeHost) => ScheduleControlOutcome,
   ): Promise<ScheduleControlOutcome> {
-    const workbench = this.workbenchForTask(taskId);
+    const workbench = this.workbenchForTask(taskId, "control");
     if (workbench === undefined) return Promise.resolve({ ok: false, reason: "not-found" });
     return workbench.host.serial(() => {
-      const current = this.workbenchForTask(taskId);
+      const current = this.workbenchForTask(taskId, "control");
       return current?.workbenchSlot === workbench.workbenchSlot
         ? operation(current.host)
         : { ok: false, reason: "run-active" };

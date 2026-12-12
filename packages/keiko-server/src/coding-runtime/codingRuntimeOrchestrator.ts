@@ -4893,6 +4893,7 @@ export class CodingRuntimeOrchestrator {
     return {
       blocked: (): ScheduledWakeBlock | undefined => this.scheduledWakeBlock(),
       taskAdmitted: (taskId): boolean => this.scheduledTaskAdmitted(taskId),
+      recoveryPending: (taskId): boolean => this.scheduledTaskRecoveryPending(taskId),
       taskOwned: (taskId): boolean => this.deps.history?.previousRunId(taskId) !== undefined,
       liveTaskId: (): string | undefined => this.liveTaskId(),
       liveSchedules: (taskId): readonly RetainedSchedule[] | undefined =>
@@ -4922,13 +4923,26 @@ export class CodingRuntimeOrchestrator {
     return this.scheduledTaskBinding(taskId) !== undefined;
   }
 
+  private latestScheduledRun(taskId: string): CodingRuntimeSnapshot | undefined {
+    const priorId = this.deps.history?.previousRunId(taskId);
+    return priorId === undefined ? undefined : this.deps.snapshots.get(priorId);
+  }
+
+  private scheduledTaskRecoveryPending(taskId: string): boolean {
+    const prior = this.latestScheduledRun(taskId);
+    return (
+      prior?.state === "recovery-required" &&
+      prior.terminalAt === undefined &&
+      prior.recoveryAcknowledgedAt === undefined
+    );
+  }
+
   private scheduledTaskBinding(
     taskId: string,
   ): { readonly prior: CodingRuntimeSnapshot; readonly workspace: BoundWorkspaceView } | undefined {
     const history = this.deps.history;
     if (history?.isActive(taskId) !== true) return undefined;
-    const priorId = history.previousRunId(taskId);
-    const prior = priorId === undefined ? undefined : this.deps.snapshots.get(priorId);
+    const prior = this.latestScheduledRun(taskId);
     if (prior === undefined) return undefined;
     const workspace = this.snapshotWorkspace(prior);
     return workspace !== undefined && history.admits(taskId, workspace)
@@ -4961,7 +4975,7 @@ export class CodingRuntimeOrchestrator {
 
   private startScheduledWake(plan: ScheduledWakePlan): Promise<ScheduledWakeStart> {
     return this.serial(async (): Promise<ScheduledWakeStart> => {
-      if (this.scheduledWakeBlock() !== undefined)
+      if (this.scheduledWakeBlock() !== undefined || this.scheduledTaskRecoveryPending(plan.taskId))
         return { ok: false, refusal: "active-run-conflict" };
       const start = this.scheduledWakeRequest(plan);
       if (start === undefined) return { ok: false, refusal: "invalid-intent" };
