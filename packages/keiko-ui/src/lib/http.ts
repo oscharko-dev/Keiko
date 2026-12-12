@@ -115,6 +115,13 @@ export interface BffFetchOptions<T> {
    * in. Ignored when the caller names its correlation id or owns the abort signal.
    */
   readonly shareInflight?: boolean;
+  /**
+   * A session channel's constant unpaired projection. The BFF refuses every unpaired browser
+   * request at ingress (ADR-0141), so a window whose session is gone (a restarted Keiko) and could
+   * not be repaired reads this projection, one stated pairing state instead of a per-surface
+   * failure (U-22).
+   */
+  readonly unpairedProjection?: () => T;
 }
 
 function defaultParseFailureMessage(status: number): string {
@@ -148,7 +155,7 @@ interface BffErrorBody {
 // the body is not one. A body that is JSON but not the envelope (an empty object, a bare string) is
 // a parse failure too: it must never be read as one, or the read itself throws a TypeError that
 // replaces the classified error the caller is about to render. The body itself never leaves here.
-async function parseBffErrorBody<T>(
+export async function parseBffErrorBody<T>(
   res: Response,
   opts: BffFetchOptions<T> | undefined,
 ): Promise<BffErrorBody> {
@@ -401,8 +408,18 @@ async function repairAndReplay<T>(
   }
 }
 
+export function isBrowserSessionRequired(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError && error.status === 401 && error.code === "BROWSER_SESSION_REQUIRED"
+  );
+}
+
+function canRepairSession(error: unknown): error is ApiError {
+  return isDeniedError(error) || isBrowserSessionRequired(error);
+}
+
 /**
- * `performBffFetch`, self-healing a stale app session: on a 403 `DENIED` it runs the shared
+ * `performBffFetch`, self-healing a stale app session: on an authority refusal it runs the shared
  * `repairLocalCodingAppSession` (one local-session request per denial burst, a no-op on a valid
  * cookie) and replays a safe read exactly once, under the denied request's own correlation id. A
  * write is never replayed; the repair still runs, so the user's next attempt carries the session.
@@ -415,11 +432,24 @@ export async function bffFetchJson<T>(
   opts?: BffFetchOptions<T>,
 ): Promise<T> {
   try {
+    return await repairingBffFetch(path, init, opts);
+  } catch (error) {
+    if (opts?.unpairedProjection === undefined || !isBrowserSessionRequired(error)) throw error;
+    return opts.unpairedProjection();
+  }
+}
+
+async function repairingBffFetch<T>(
+  path: string,
+  init: RequestInit | undefined,
+  opts: BffFetchOptions<T> | undefined,
+): Promise<T> {
+  try {
     return await performBffFetch(path, init, opts);
   } catch (error) {
-    if (error instanceof ApiError && opts?.repairSession !== false && !isDeniedError(error))
+    if (error instanceof ApiError && opts?.repairSession !== false && !canRepairSession(error))
       await reinspectSessionAfterMutationRefusal(error, init?.method, path);
-    if (!isDeniedError(error) || opts?.repairSession === false) throw error;
+    if (!canRepairSession(error) || opts?.repairSession === false) throw error;
     return repairAndReplay(error, path, init, opts);
   }
 }

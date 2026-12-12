@@ -8,7 +8,7 @@ import {
 import type { UiHandlerDeps } from "../deps.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { errorBody } from "../route-error.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import { recordJiraReportActivity } from "./jiraReportActivity.js";
 
 const REPORT_ID = new RegExp(JIRA_REPORT_ID_PATTERN, "u");
@@ -83,7 +83,7 @@ export function exportJiraReportRoute(ctx: RouteContext, deps: UiHandlerDeps): R
   return { status: 200, body: file, headers: { "Cache-Control": "no-store" } };
 }
 
-export const JIRA_REPORT_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const JIRA_REPORT_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "GET",
     pattern: "/api/atlassian-connectors/jira-reports/:reportId/export",

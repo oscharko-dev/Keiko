@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_BOOT_RECOVERY_BOOTSTRAP, LOCALE_BOOTSTRAP } from "./layout";
 import { WorkspacePersistenceBoundary } from "./components/desktop/WorkspacePersistenceBoundary";
 import { AppBootPlaceholder } from "./components/desktop/AppBootPlaceholder";
+// Preload the lazily imported restoration notice so its dynamic import settles quickly.
+import "./components/desktop/WorkspaceRestorationNotice";
 
 const RECOVERY_KEY = "keiko.app-boot-recovery-reload-count";
 
@@ -239,7 +241,11 @@ describe("APP_BOOT_RECOVERY_BOOTSTRAP", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
-      expect(screen.getByRole("alert")).toHaveTextContent("Your workspace could not be opened");
+      // The failed notice is a lazily loaded chunk; vi.waitFor advances the fake clock while the
+      // dynamic import settles instead of asserting on one fixed microtask turn.
+      await vi.waitFor(() => {
+        expect(screen.getByRole("alert")).toHaveTextContent("Your workspace could not be opened");
+      });
       expect(window.localStorage.getItem("keiko.workspace.v4")).toBe("[]");
       expect(document.querySelector("main.workspace")).toBeNull();
 

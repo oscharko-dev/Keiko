@@ -23,7 +23,7 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-
 import { observedGitRunner } from "../gitProcessActivity.js";
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import {
   hasOnlyAllowedKeys,
   isNonEmptyString,
@@ -352,7 +352,7 @@ export function createHandleGitRepositoryInitialize(
   };
 }
 
-export const GIT_REPOSITORY_INITIALIZATION_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const GIT_REPOSITORY_INITIALIZATION_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "POST",
     pattern: ROUTE,

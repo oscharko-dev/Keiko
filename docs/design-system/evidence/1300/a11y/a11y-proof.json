@@ -69,7 +69,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "dafa8060efd83058c8c689f8c87b7cd674ef1bb71007499a395f3be5173b305d"
+      "sha256": "cff711d16eb9c3bbd5c9b62ab4d56c501c8a8e1cd87cf971f663b7f62cee9c38"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -130,8 +130,8 @@
   ],
   "postCssSha256": "b10d2b611f635cdba7a83146e95df69d943ac6adb260f32bf346e7f884889ded",
   "run": {
-    "generatedAt": "2026-12-12T15:52:01.019Z",
-    "repoHeadSha": "18e753cfea8c9511cf6da35ae8ae4151d24cc057"
+    "generatedAt": "2026-12-12T20:47:26.230Z",
+    "repoHeadSha": "89fe5ab6dda547c4e281d0298dbd92cd130c7b44"
   },
   "gate": "zero serious/critical violations, zero undispositioned axe incomplete rules, and deterministic focus/name/keyboard/motion/forced-colors checks passing in every theme/contrast/motion mode",
   "coverage": "contrast (color-contrast), name/role/value (aria-*, label, button-name, link-name), keyboard semantics (tablist/grid/listbox roles), reduced-motion, forced-colors, prefers-contrast",

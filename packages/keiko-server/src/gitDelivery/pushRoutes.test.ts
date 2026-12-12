@@ -71,6 +71,10 @@ import {
 } from "./pushExecution.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import { permittedGitDeliveryAuthority } from "./runBoundAuthority.test-support.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const PREVIEW = "/api/git-delivery/push/preview";
 const EXECUTE = "/api/git-delivery/push/execute";
@@ -227,7 +231,7 @@ async function approveThenBody(
   body: Record<string, unknown>,
   approvePath: string,
 ): Promise<Record<string, unknown>> {
-  const res = await fetch(`http://${UI_HOST}:${String(port)}${approvePath}`, {
+  const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${approvePath}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
     body: JSON.stringify(body),
@@ -271,7 +275,7 @@ async function startBound(overrides: Partial<UiHandlerDeps> = {}): Promise<void>
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: deps(overrides),
+    handlerDeps: { ...deps(overrides), codingAppSessionChannel: pairedBrowser.channel },
   });
   server = started.server;
   port = started.port;
@@ -305,7 +309,7 @@ describe("push routes — central enforcement", () => {
         path === EXECUTE
           ? await approveThenBody(pushBody(), "/api/git-delivery/push/approve")
           : pushBody();
-      const res = await fetch(`http://${UI_HOST}:${String(port)}${path}`, {
+      const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
         body: JSON.stringify(body),
@@ -318,7 +322,7 @@ describe("push routes — central enforcement", () => {
   });
 
   it("403s without the central CSRF header", async () => {
-    const res = await fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
+    const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(pushBody()),

@@ -2,6 +2,11 @@ import { defineConfig, devices } from "@playwright/test";
 import { delimiter, join } from "node:path";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "../support/paired-browser-config.js";
 
 const root = process.cwd();
 const publicPort = Number(process.env.KEIKO_E2E_UI_PORT ?? "32282");
@@ -27,6 +32,7 @@ const prepareRuntime = [
 ].join(" ");
 
 export default defineConfig({
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e"),
   testMatch: "managed-language-closeout-2282.spec.ts",
   fullyParallel: false,
@@ -36,7 +42,10 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
-    baseURL: `http://127.0.0.1:${String(publicPort)}`,
+    storageState: pairedBrowserStorageState(),
+    // The dev runner answers a document request on 127.0.0.1 with a redirect to localhost, so the
+    // paired session is issued for the origin the browser actually stays on.
+    baseURL: `http://localhost:${String(publicPort)}`,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
@@ -56,6 +65,7 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       ...HERMETIC_OUTBOUND_ENV,
+      ...PAIRED_BROWSER_SERVER_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       NODE_ENV: "test",
       PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`,

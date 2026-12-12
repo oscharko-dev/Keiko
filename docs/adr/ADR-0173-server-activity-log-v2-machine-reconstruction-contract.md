@@ -1409,7 +1409,8 @@ request":
 - **Every SSE stream ends with exactly one terminal line.** `sse.stream.closed` (`frameCount`,
   `bytesStreamed`, `durationMs`, `reason`) is emitted once per response on its `close` event by the
   shared frame recorder every SSE writer already funnels through; `reason` is the closed
-  vocabulary `completed | client-disconnected | backpressure-killed | server-error`, and a write path
+  vocabulary `completed | client-disconnected | backpressure-killed | server-error | authority-ended`
+  (the last added 2026-12-11: the browser session that opened the stream ended, ADR-0141), and a write path
   that destroys the socket for a stalled reader marks the stream first so that kill is never
   reported as a client disconnect. Amended 2026-10-28: a write that returns `false` is flow control,
   never a kill — Node answers `false` for any single frame of 64 KiB or more, even to an idle local

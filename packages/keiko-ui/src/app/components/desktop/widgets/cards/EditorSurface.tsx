@@ -3,9 +3,9 @@
 /**
  * Client-only Keiko Editor surface for the Workspace editor card (Issue #1196).
  *
- * Loaded exclusively through `next/dynamic(..., { ssr: false })` from {@link
- * import("./EditorWidget.js").EditorWidget}, so `monaco-editor` is bundled into a browser-only chunk
- * and never evaluated during the Next static-export prerender. It boots the local, no-CDN Monaco
+ * Loaded exclusively through the browser-only `EditorSurfaceHost` ({@link
+ * import("./EditorSurfaceHost.js").EditorSurfaceHost}), so `monaco-editor` is bundled into a
+ * browser-only chunk and never evaluated during the Next static-export prerender. It boots the local, no-CDN Monaco
  * runtime once and then renders the controlled {@link KeikoCodeEditor}. The host (EditorWidget) owns
  * every BFF call and the file/save lifecycle; this surface adds no I/O of its own (Engineering Note:
  * workspace API clients stay in the host, never in the editor tier).

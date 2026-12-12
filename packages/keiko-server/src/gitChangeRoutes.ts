@@ -47,7 +47,7 @@ import {
 } from "./gitDelivery/githubPullProvider.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import type { UiHandlerDeps } from "./deps.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "./routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { observedGitRunner } from "./gitProcessActivity.js";
@@ -985,7 +985,7 @@ export async function handleGitChangeRefresh(
 
 // ─── Route group ────────────────────────────────────────────────────────────────────────────────
 
-export const GIT_CHANGE_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const GIT_CHANGE_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   { method: "POST", pattern: "/api/git-change/connect", handler: handleGitChangeConnect },
   { method: "POST", pattern: "/api/git-change/refresh", handler: handleGitChangeRefresh },
 ];

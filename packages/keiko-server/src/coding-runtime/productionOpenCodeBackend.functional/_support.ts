@@ -61,6 +61,7 @@ import type {
   ProductionRuntimeBackendInput,
 } from "../productionCodingRuntimeResolver.js";
 import type { SecureWorkspaceTextReadPort } from "../secureWorkspaceTextRead.js";
+import { KEIKO_RUNTIME_PORT_ENV } from "../../runtime-loopback.js";
 import {
   H1_PROOF_SEARCH_CALL_ID,
   repositorySearchReadHandoff,
@@ -363,6 +364,8 @@ export interface DiscoveryBffDepsInput {
     NonNullable<Parameters<typeof buildUiHandlerDeps>[0]["workspaceReconciliation"]> | undefined;
   readonly script: ScriptState;
   readonly uiPort: number;
+  /** The runtime loopback port the runtime routes are served on (ADR-0141). */
+  readonly runtimePort: number;
   readonly launcherSessionSecret?: string | undefined;
   /** The launcher environment an operator adds, e.g. an explicit OpenSSL configuration. */
   readonly operatorEnv?: Readonly<Record<string, string>> | undefined;
@@ -382,6 +385,7 @@ export function productionDiscoveryBffDeps(input: DiscoveryBffDepsInput): UiHand
     PATH: process.env.PATH ?? "",
     KEIKO_STATE_DIR: join(input.stateRoot, "state"),
     KEIKO_UI_PORT: String(input.uiPort),
+    [KEIKO_RUNTIME_PORT_ENV]: String(input.runtimePort),
     KEIKO_CODING_RUNTIME_DEV_LANE: "1",
     KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
     ...(input.launcherSessionSecret === undefined

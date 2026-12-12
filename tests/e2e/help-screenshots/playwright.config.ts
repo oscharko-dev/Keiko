@@ -2,6 +2,11 @@ import { defineConfig, devices } from "@playwright/test";
 import { join } from "node:path";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "../support/paired-browser-config.js";
 
 // Issue #4652 - the producer of the shipped help screenshots. It is a generator, not a test suite:
 // `npm run generate:help-screenshots` starts it inside the pinned Linux gates image, and
@@ -37,6 +42,7 @@ const DETERMINISTIC_RASTER_ARGS = [
 ];
 
 export default defineConfig({
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e", "help-screenshots"),
   testMatch: "help-screenshots.producer.ts",
   fullyParallel: false,
@@ -48,6 +54,7 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     baseURL: `http://127.0.0.1:${String(port)}`,
+    storageState: pairedBrowserStorageState(),
     viewport: { width: 1440, height: 980 },
     launchOptions: { args: DETERMINISTIC_RASTER_ARGS },
     timezoneId: "UTC",
@@ -82,6 +89,7 @@ export default defineConfig({
       timeout: 120_000,
       env: {
         ...HERMETIC_OUTBOUND_ENV,
+        ...PAIRED_BROWSER_SERVER_ENV,
         KEIKO_OS_KEYCHAIN: "off",
         KEIKO_STATE_DIR: stateDir,
         KEIKO_UI_DATA_DIR: join(stateDir, "ui"),

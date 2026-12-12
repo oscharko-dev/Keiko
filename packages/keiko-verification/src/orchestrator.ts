@@ -95,6 +95,8 @@ export interface VerificationDeps {
   readonly resolveExecutable?: RunCommandDeps["resolveExecutable"];
   readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"];
   readonly platform?: RunCommandDeps["platform"];
+  /** Where the dependency install's Windows DACL tool reports a refusal. */
+  readonly securityLogSink?: DependencyBootstrapDeps["securityLogSink"];
   // #4496: the pinned Windows runtime supervisor, which runs each step in a per-run AppContainer.
   readonly windowsStepSupervisor?: RunCommandDeps["windowsStepSupervisor"];
   // #4496: the workspace the steps run in, when it is not `workspace` itself: a private copy that
@@ -1042,6 +1044,7 @@ function bootstrapDeps(
     onFailure: deps.onDependencyBootstrapFailure,
     sandboxAvailability: deps.sandboxAvailability,
     platform: deps.platform,
+    securityLogSink: deps.securityLogSink,
   };
 }
 

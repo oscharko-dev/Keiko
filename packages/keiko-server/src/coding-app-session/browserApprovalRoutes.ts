@@ -284,27 +284,37 @@ async function handleRevoke(ctx: RouteContext, deps: UiHandlerDeps): Promise<Rou
 
 export const BROWSER_APPROVAL_ROUTES: readonly RouteDefinition[] = [
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/browser/request",
     handler: handleRequest,
   },
-  { method: "GET", pattern: "/api/coding-workbench/app-session/browser", handler: handleInspect },
   {
+    authority: "public",
+    method: "GET",
+    pattern: "/api/coding-workbench/app-session/browser",
+    handler: handleInspect,
+  },
+  {
+    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/browser/approve",
     handler: handleApprove,
   },
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/browser/challenge",
     handler: handleChallenge,
   },
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/browser/prove",
     handler: handleProof,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/browser/revoke",
     handler: handleRevoke,

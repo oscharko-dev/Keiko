@@ -82,6 +82,7 @@ import type {
 } from "./editor/localHistory/localHistoryStore.js";
 import { notifyHostLspWorkspaceFileChanged } from "./editor/lsp/hostLanguageOperation.js";
 import type { UiStore } from "./store/index.js";
+import { bindRequestStreamAuthority } from "./sse-write.js";
 
 const notifyHostLspMock = vi.mocked(notifyHostLspWorkspaceFileChanged);
 
@@ -2021,11 +2022,26 @@ describe("desktop files browser", () => {
         headers: {
           "Content-Type": "image/png",
           "Content-Length": String(PNG_1X1.byteLength),
-          "Cache-Control": "private, max-age=60",
+          "Cache-Control": "no-store",
         },
       },
     ]);
     expect(call.bytes()).toEqual(PNG_1X1);
+  });
+
+  // #4673: the image is read after admission; a browser session that ended meanwhile gets no bytes.
+  it("sends no image bytes once the browser session ended during the read", async () => {
+    const call = imagePreviewCall(root, "assets/pixel.png", () => undefined);
+    let live = true;
+    bindRequestStreamAuthority(call.ctx.req, () => live);
+    const deps = { store, redactor: buildRedactor({}) } as unknown as UiHandlerDeps;
+    const pending = handleFilesPreviewImage(call.ctx, deps);
+    live = false;
+
+    await expect(pending).resolves.toBe(STREAMING);
+    expect(call.response.writeHeadCalls).toEqual([]);
+    expect(call.bytes().byteLength).toBe(0);
+    expect(call.response.res.destroyed).toBe(true);
   });
 
   // #3367 owner P1, reproduced on the current head: this route wrote its 200 headers from the

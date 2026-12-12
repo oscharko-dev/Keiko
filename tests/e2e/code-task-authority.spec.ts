@@ -24,7 +24,14 @@
 // with a contract-valid `runtimeAvailable: false` body must flip the workbench to "Runtime not
 // confirmed" and disable Start.
 
-import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type APIResponse,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
@@ -54,6 +61,7 @@ import {
   authorityStateDir,
 } from "./support/coding-runtime-2386-authority.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
+import { pairBrowserPage } from "./support/browser-pairing.js";
 import { openEditorWorkspace, openTreeFile } from "./support/editorWorkspace.js";
 import { activateWindow } from "./support/window-chrome.js";
 
@@ -205,29 +213,42 @@ async function answerVisibleQuestion(page: Page): Promise<void> {
 
 // #2478 negative step, executed WHILE the real question is pending so the refusal is meaningful:
 // an unpaired local client presenting every routing fact — loopback reachability, a same-origin
-// `Origin`, the CSRF envelope, and the observed runId — receives the constant content-free
-// projection on the list route and the existence-concealing not-found on the answer route. The
-// `request` fixture is a fresh cookie-less API context, deliberately NOT `page.request` (which
-// shares the paired browser cookie jar).
+// `Origin`, the CSRF envelope, and the observed runId — is refused before any route handler runs
+// (#4673: human routes require a paired browser session), so neither the channel, the question
+// list nor the answer route reveals content or whether the question exists. The `request` fixture
+// is a fresh cookie-less API context, deliberately NOT `page.request` (which shares the paired
+// browser cookie jar).
+async function expectBrowserSessionRequired(response: APIResponse): Promise<void> {
+  expect(response.status()).toBe(401);
+  const text = await response.text();
+  expect(text).not.toContain(AUTHORITY_EDITED_CONTENT.trim());
+  const body = JSON.parse(text) as Record<string, unknown> & {
+    readonly error?: { readonly code?: unknown; readonly message?: unknown };
+  };
+  // The refusal is one constant, content-free envelope: no field beyond the error (and the
+  // replay marker some routes add) can carry question text, a diff or a changed path.
+  expect(Object.keys(body).filter((key) => key !== "preBodySessionDenied")).toEqual(["error"]);
+  expect(body.error?.code).toBe("BROWSER_SESSION_REQUIRED");
+  expect(body.error?.message).toBe("Connect a browser to use this route.");
+}
+
 async function proveUnpairedClientReadsNoQuestionText(
   stranger: APIRequestContext,
   origin: string,
   runId: string,
 ): Promise<void> {
   const headers = { origin, "x-keiko-csrf": "1" };
-  const activity = await stranger.get("/api/coding-workbench/app-session/channel");
-  expect(activity.status()).toBe(200);
-  expect(await activity.json()).toEqual({ schemaVersion: "1", content: null });
-  const listed = await stranger.post(`/api/coding-workbench/runtime/runs/${runId}/questions`, {
-    headers,
-    data: { requestId: "req_stranger-list", expectedRevision: 0 },
-  });
-  expect(listed.status()).toBe(200);
-  expect(await listed.json()).toEqual({ session: "unpaired", questions: [] });
-
-  const answered = await stranger.post(
-    `/api/coding-workbench/runtime/runs/${runId}/questions/answer`,
-    {
+  await expectBrowserSessionRequired(
+    await stranger.get("/api/coding-workbench/app-session/channel"),
+  );
+  await expectBrowserSessionRequired(
+    await stranger.post(`/api/coding-workbench/runtime/runs/${runId}/questions`, {
+      headers,
+      data: { requestId: "req_stranger-list", expectedRevision: 0 },
+    }),
+  );
+  await expectBrowserSessionRequired(
+    await stranger.post(`/api/coding-workbench/runtime/runs/${runId}/questions/answer`, {
       headers,
       data: {
         requestId: "req_stranger-answer",
@@ -235,9 +256,8 @@ async function proveUnpairedClientReadsNoQuestionText(
         questionId: "que_1",
         answers: [["Approve"]],
       },
-    },
+    }),
   );
-  expect(answered.status()).toBe(404);
 }
 
 function worktreeRootForTarget(target: string): string {
@@ -367,7 +387,7 @@ async function proveVerificationActivity(timeline: Locator): Promise<void> {
 
 // #2482 negative step: the generic Git routes resolve the managed worktree and require the same
 // launcher-attested app session before they execute Git. The fresh cookie-less client knows the
-// exact root and path but still receives only schema-valid empty projections.
+// exact root and path but is refused before Git runs (#4673), so it learns nothing about the tree.
 async function proveUnpairedClientReadsNoManagedDiff(
   stranger: APIRequestContext,
   origin: string,
@@ -375,15 +395,14 @@ async function proveUnpairedClientReadsNoManagedDiff(
 ): Promise<void> {
   const root = worktreeRootForTarget(target);
   const query = new URLSearchParams({ root, path: AUTHORITY_TARGET_RELATIVE_PATH, scope: "all" });
-  const diff = await stranger.get(`/api/git/diff?${query.toString()}`, { headers: { origin } });
-  expect(diff.status()).toBe(200);
-  expect(await diff.json()).toMatchObject({ available: false, diff: "" });
-
-  const status = await stranger.get(`/api/git/status?${new URLSearchParams({ root }).toString()}`, {
-    headers: { origin },
-  });
-  expect(status.status()).toBe(200);
-  expect(await status.json()).toMatchObject({ available: false, changes: [] });
+  await expectBrowserSessionRequired(
+    await stranger.get(`/api/git/diff?${query.toString()}`, { headers: { origin } }),
+  );
+  await expectBrowserSessionRequired(
+    await stranger.get(`/api/git/status?${new URLSearchParams({ root }).toString()}`, {
+      headers: { origin },
+    }),
+  );
 }
 
 async function proveRunChangesView(
@@ -465,9 +484,11 @@ async function proveRevocationSurfacesRepairState(page: Page, runId: string): Pr
   await expect(changes.getByRole("region", { name: "Run-scoped file diff" })).toHaveCount(0);
   await expect(changes).not.toContainText(AUTHORITY_EDITED_CONTENT.trim());
   await expect(workbench(page)).toHaveAttribute("data-state", "running");
-  expect(await runState(page, runId)).toBe("running");
 
   await repairAppSession(page);
+  // The server-side run state is itself a human route (#4673), so it is read once the window is
+  // paired again; it still reads "running", which proves the refused Pause had no effect.
+  expect(await runState(page, runId)).toBe("running");
   await expect(workbench(page)).toHaveAttribute("data-state", "running");
   await page.getByRole("button", { name: "Pause run" }).click();
   await expect(workbench(page)).toHaveAttribute("data-state", "paused");
@@ -644,6 +665,8 @@ test("#2386 authority: the workbench readiness surface is live, not static", asy
       }),
     }),
   );
+  // #4673: human routes need a paired browser session; pair before the first one.
+  await pairBrowserPage(page, AUTHORITY_APP_SESSION_LAUNCHER_SECRET);
   await openWorkbench(page);
 
   // #2476 AC4 — the setup surface stays reachable and honestly explains why start is unavailable
@@ -677,6 +700,8 @@ test("#2386 authority: question, sticky pause, widening rejection, follow-up, se
 }) => {
   // #2478: the boot URL carries the launcher-minted pairing attestation; question text is served
   // only to this paired window from here on.
+  // #4673: human routes need a paired browser session; pair before the first one.
+  await pairBrowserPage(page, AUTHORITY_APP_SESSION_LAUNCHER_SECRET);
   await registerTrustedRepositoryProject(page);
   // The journey's model starts inactive, as every chat model of a fresh server does; a person
   // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).

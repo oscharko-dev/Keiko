@@ -32,6 +32,7 @@ import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 
 import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
+import { pairBrowserPage } from "./support/browser-pairing.js";
 
 import {
   RESEARCH_APP_SESSION_LAUNCHER_SECRET,
@@ -286,6 +287,8 @@ test("#2387 research: approval mints the grant, the governed fetch runs, revoke 
 }) => {
   // Registered before the Workbench reads Git's catalog: the client serves that catalog from a
   // short-lived cache that only its own registration flow invalidates (#3625 registration).
+  // #4673: human routes need a paired browser session; pair before the first one.
+  await pairBrowserPage(page, RESEARCH_APP_SESSION_LAUNCHER_SECRET);
   await registerFixtureRepositoryProject(page);
   // The journey's model starts inactive, as every chat model of a fresh server does; a person
   // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
@@ -383,6 +386,8 @@ test("#2387 research: the grant chip is live server truth, never a static render
       body: JSON.stringify({ session: "active" }),
     }),
   );
+  // #4673: human routes need a paired browser session; pair before the first one.
+  await pairBrowserPage(page, RESEARCH_APP_SESSION_LAUNCHER_SECRET);
   await openWorkbench(page);
 
   await expect(page.getByRole("group", { name: "Internet · Research only" })).toHaveCount(0);

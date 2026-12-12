@@ -152,7 +152,7 @@ subscription; no new deployment or paid resource is required.
 Start Keiko with the voice-capable config and a loopback BFF (default `http://127.0.0.1:1983`):
 
 ```bash
-keiko ui --port 1983   # or: node scripts/dev-runner.mjs
+keiko ui --port 1983   # or, from a checkout: npm run dev:start
 ```
 
 Then walk the colleague-like conversation. Each step maps to an Epic #1556 acceptance criterion:
@@ -219,7 +219,8 @@ npm run build:packages && npx vitest run \
   packages/keiko-server/src/voice-handlers.dialogue-safety.test.ts
 
 # Browser smoke (real app path, headless Chromium; injects fake media — no hardware, no provider).
-npx playwright test --config tests/e2e/config/playwright.config.ts --project=chromium --grep "voice dialogue @smoke"
+# The npm entry point builds the packages and the static export before Playwright starts.
+npm run test:e2e:smoke -- --grep "voice dialogue @smoke"
 ```
 
 The browser smoke regenerates the acceptance screenshots under `docs/voice/evidence/`

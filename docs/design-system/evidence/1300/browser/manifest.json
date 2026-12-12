@@ -69,7 +69,7 @@
     },
     {
       "path": "package.json",
-      "sha256": "dafa8060efd83058c8c689f8c87b7cd674ef1bb71007499a395f3be5173b305d"
+      "sha256": "cff711d16eb9c3bbd5c9b62ab4d56c501c8a8e1cd87cf971f663b7f62cee9c38"
     },
     {
       "path": "packages/keiko-ui/design-tokens.mjs",
@@ -129,7 +129,7 @@
     }
   ],
   "postCssSha256": "b10d2b611f635cdba7a83146e95df69d943ac6adb260f32bf346e7f884889ded",
-  "renderedCssBundleSha256": "d674a8fe446a5d7c148fd1e42f2f8d6f052eb9a759cc103ff4df1e54396987dd",
+  "renderedCssBundleSha256": "40012d1e289336cc149fe8b85379ba2ccf7ce33b9a09399039d808d93bfa0c69",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,

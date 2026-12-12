@@ -306,7 +306,7 @@
   "windows": {
     "chat": {
       "sourceCount": 436,
-      "sourcesSha256": "4fe169d66547e13da35589c44eda03744029a5b5efd1dbf319594e4812f5019e",
+      "sourcesSha256": "71ec03803518a54699e814c6b664190cf67098652f5290ef97e4cc938670ad8e",
       "messagesSha256": {
         "en": "e630448111dd2188992986ace5deb37212964e21b7f106ad580904f6e9b68203",
         "de": "00c946d101a6159b31d14e102010a2adec88d9c996fcdddd39a3347c9b0717aa"
@@ -314,7 +314,7 @@
     },
     "files": {
       "sourceCount": 110,
-      "sourcesSha256": "ac401d8baf04c3136af26ff77cf3af7e32965579a769aa2addacb391cf9a0a11",
+      "sourcesSha256": "e0542cbcce1a577f48ec7593c1c222ff726476debc79d5e7ed6a2a8a17e4743d",
       "messagesSha256": {
         "en": "2e488296bc90b3834efd3bb09c3f99154df4d124059486a6bc08c50b0e7a255c",
         "de": "6509b101e6decc2961d5f95c627214445898ce445085ab46291f75ae637060d0"
@@ -322,7 +322,7 @@
     },
     "chatHistory": {
       "sourceCount": 109,
-      "sourcesSha256": "8f0a372f48be89618cb4d1cb910cd93f6d926d80de08943ef488a73430f70745",
+      "sourcesSha256": "045d9188f31e657f70dc6818605ebfa6b92eaad01a40edeb09c129e2b9de0120",
       "messagesSha256": {
         "en": "4fb690150cd67a384f9a623112922d2f39515431bd6b735ab8fac34cfd82f0a9",
         "de": "e62633c7cf62026112ebe004140cf077a4fafc086805242ac156118ce0b03343"
@@ -330,7 +330,7 @@
     },
     "codingHistory": {
       "sourceCount": 138,
-      "sourcesSha256": "7dc41027455ea93349137410cb565630317ed2feb376b815f51c04081766481b",
+      "sourcesSha256": "f62726d34199859509b6eb58f83a482aa60efa51a036af3470dbc5024059af56",
       "messagesSha256": {
         "en": "054fb68e32049d60194970fc779b8deb60a98ba8d21427a936c6d4b3413d4e23",
         "de": "9aa6ff5c67275647bfd0b2f23e5b0ded91ed7d5dccffd10759c32a3aedbe90d5"
@@ -338,7 +338,7 @@
     },
     "memoria": {
       "sourceCount": 91,
-      "sourcesSha256": "62e144b2360fbe575e2b014777a2c0492abed98371fbced91cf4644b664aecf8",
+      "sourcesSha256": "038896ee3d808dc922a84bd33ce1bbe05d37a55d2e0205030dfb40a2f5b80b40",
       "messagesSha256": {
         "en": "aea9a5051a9eff6f94e6c503802b02cc6879183873c75da753aab246a61dd44e",
         "de": "c95366a4b411a8c2ff448e4fc4e702d7d8e82ea3eef477b09e424d1a92113928"
@@ -346,7 +346,7 @@
     },
     "quality": {
       "sourceCount": 94,
-      "sourcesSha256": "258175f4f834a60c47be888b06cb7f1beeef4403eb8dd2fbbb54ab18967c72cc",
+      "sourcesSha256": "9f4ba477b3e5f34c01e04943bafcea6640767f4ac5949d3fcdb7526315775c86",
       "messagesSha256": {
         "en": "9285cba9d7d47263c8df4955125904c8a792c3d10c39aa18c35b8192f6aeff3b",
         "de": "0ad2e77ad85475e389bc0e95d486c941a92cfe141e32cba1266bab6e18a7b029"
@@ -354,31 +354,31 @@
     },
     "promptEnhancer": {
       "sourceCount": 93,
-      "sourcesSha256": "8de423b776d8c5b907b9886d64bb150f4c99b4c73dc09f8588ffaf8150c981a2",
+      "sourcesSha256": "f1aa9d60dcfa47da2a1e3442f512d7f399070f10101715242aad8b97c3fded86",
       "messagesSha256": {
         "en": "bec5b378e2c09ef57b82a1cfc597063d8b4856ce424a0d9c8fb9bd55cff68feb",
         "de": "e986bd47d4784781afc3ca6f1f0f906ca6e7d1c1ee5d51a8e1907cf2e895f4ab"
       }
     },
     "coding": {
-      "sourceCount": 423,
-      "sourcesSha256": "a28745d379885a3be2865837d6d5eab2d33f63fceba7b53e154a334b80c0f6f1",
+      "sourceCount": 425,
+      "sourcesSha256": "401a345b22b8d69c3e5edbbe1c72f1a02df1cb5936447a3308e63eee942de061",
       "messagesSha256": {
-        "en": "4bdd5541815999eea1850e5778044e0a45f08031beef4eedbc1100156c633331",
-        "de": "b91f9b7b130d9fa07a75ba2b261f242dbaaa743362a5c5677443f6e21220879d"
+        "en": "8e4fbdb2795c44ff212d94a3a89268916858d0a20f1c7fb85b3ebbc535177893",
+        "de": "bbfa97ac54adc355f4dfab2a44f6ce8ddba0f40847cc4fbe08a0f84e83cb23ce"
       }
     },
     "governedGit": {
       "sourceCount": 154,
-      "sourcesSha256": "7330c344767cc869da93cdeb649a16a446ad5ccf3475c758fc88430c87664dd6",
+      "sourcesSha256": "27a89754ab1c40b6711689a12c250a8674540d0e30caec7bec3a9f161d871347",
       "messagesSha256": {
         "en": "0b008ac45ff875a2993e21183ec312a2ac1ab93e017cad1da02c18c640a80be7",
         "de": "c0e5e9498d3c8f5eb4cc54ae452353d079b585b1e7d1e7ba86e9047367f4ff4d"
       }
     },
     "editor": {
-      "sourceCount": 253,
-      "sourcesSha256": "6e2c4a4269fc756ad99bca87ab7a9bc8a19a49ce1c3935482e440c3c01fc0556",
+      "sourceCount": 255,
+      "sourcesSha256": "f6ebbbf37600d8a3664d43a9fc772f950bb04df31f5e979e34c2a0541a58b2d1",
       "messagesSha256": {
         "en": "9e06416c3c6651fd76da7af7619e29198b7462d31f0ab2df6697c9173291d151",
         "de": "579f105bb4d7a775d1c8e46a5dc1076269098a5281d7d0ae97bd42c4533c5089"
@@ -386,7 +386,7 @@
     },
     "localKnowledge": {
       "sourceCount": 131,
-      "sourcesSha256": "98dd9008e91bf404b59be297b6368f884a244d75246a47dfcb9180373f256251",
+      "sourcesSha256": "9616f889fd9d26b5c594a9aebc71d05008c6cee533391ab743d05603430a8e58",
       "messagesSha256": {
         "en": "333ad8d36d757fc63f17b1ebfa1289d0d214e5dd0a79a28599dcf8b0913eab8f",
         "de": "6a39f668188ba09d2b58d194c1af06ae741bad6c9cea41054a934491a2ea7074"
@@ -394,7 +394,7 @@
     },
     "figma": {
       "sourceCount": 73,
-      "sourcesSha256": "b9244f8dc94e618ddc736f7f7cceff3a08dd8c9125bfcfc9066b452c1a70c254",
+      "sourcesSha256": "7df3de7f8210b6e86ec4ca7fe73127c25697f9d4acf680b6a30bfd8047fd8c90",
       "messagesSha256": {
         "en": "d4064c4f0cb061ba3b10615ddea701a1ef635e4dee8cb2650a0545049726b156",
         "de": "29e5123c69b2170adcaf04cdbe45874a13ef33d8adc0ba83bbb541c2cfd6a675"
@@ -402,7 +402,7 @@
     },
     "settings": {
       "sourceCount": 149,
-      "sourcesSha256": "5ae05b18e4eb377929a1c3ff34687c4b4bb2a60cd7d3c16ae415b5c46e96fdc8",
+      "sourcesSha256": "44415d189f93ca13ba53471fe5890667af666ce6226245ed940c95a31908845a",
       "messagesSha256": {
         "en": "6fed2b3027dc403dada85d4647cd63bfd86da674ee2ca3579767714479fbf8f2",
         "de": "a9d25c550f68e5935ae10f3f88e2dd156eab05ec04411b9af917f1ae42ca3eae"
@@ -551,7 +551,7 @@
     "packages/keiko-ui/src/app/components/desktop/RepositoryReferenceEvidence.module.css": "c5e7b7d4caace1c2db28d04a0e6e12a7bafaff9ad5225ce85f6611af67f09dad",
     "packages/keiko-ui/src/app/components/desktop/SafeMarkdown.tsx": "256b9552d530e392c2c07de3d34dfb30d27f401746638c7ef56c8bba5ca58336",
     "packages/keiko-ui/src/app/components/desktop/SupportReportButton.module.css": "96c4819c3ab1997b34a7d9b20e0fe27dfc2326af609dcd7da541bbe191693889",
-    "packages/keiko-ui/src/app/components/desktop/SupportReportButton.tsx": "1ff0c056a15dfe06215a5b2b0d3018dc7e313da52e4a9688fb66f9606f03763c",
+    "packages/keiko-ui/src/app/components/desktop/SupportReportButton.tsx": "09afaff2d4f31857b8d87c5441220edacd36319bfe680f699c16beb3b8bb2501",
     "packages/keiko-ui/src/app/components/desktop/TaskWorkspaceManager.module.css": "2426e87a4c15827de638f4aa0bfeeba47f28ac5e390230ef7d168aea9d7bf411",
     "packages/keiko-ui/src/app/components/desktop/TaskWorkspaceManager.tsx": "e76a46487c34842627d22ed99d0849049108bd90ccd3788f64812d8c2c9a62fb",
     "packages/keiko-ui/src/app/components/desktop/VoiceDialogMode.tsx": "f816b8ef9bc7adcae9528bfb747d6d65f6093c71af744c14d0f7f2862b0aa555",
@@ -627,7 +627,7 @@
     "packages/keiko-ui/src/app/components/desktop/hooks/useAutonomyModePolicy.ts": "5fee3c951c139b12a0079ff7742d2bdcce7a79d538c712cb2435ffc9343e6c21",
     "packages/keiko-ui/src/app/components/desktop/hooks/useBatchVoiceDialogue.ts": "5609e2a56bccd9fb6576bc6654cd70bab42f9ec214eda22e1c9852fd469aacdf",
     "packages/keiko-ui/src/app/components/desktop/hooks/useChatDraft.ts": "2e5156717908f9b1dd440f3f8609558d72064b912df8efd7a1c8c0ae98adf5a7",
-    "packages/keiko-ui/src/app/components/desktop/hooks/useChatMarkdownSkill.ts": "32c6bc01211b63444657daedced5f7af9b7390ff0688a1735a934fcf521c2ed1",
+    "packages/keiko-ui/src/app/components/desktop/hooks/useChatMarkdownSkill.ts": "8ae41e168e24a60d7127a6944672f66263bfdafa43f39eea4662abafedb890f6",
     "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts": "511708073d965f5e51c46e742a64fc7c0a651d8b8f2f492c7a6e8a4631061bb3",
     "packages/keiko-ui/src/app/components/desktop/hooks/useConnectedEvidenceReferences.ts": "ea3976b9b4dbb4fc9640854e7c0a4eb0270810a212707f487d68ef9b9546f8f0",
     "packages/keiko-ui/src/app/components/desktop/hooks/useDialogTabTrap.ts": "d30f8eaecb1a422887ff87776a9b8056b6e4220e6496f007f94e54e7cd046189",
@@ -769,13 +769,13 @@
     "packages/keiko-ui/src/app/components/desktop/skills/MarkdownSkillControl.tsx": "d0994663ba16b28de1f09b3b4dc962e864770b7ec12fb92fbcb4eedf57cf3bdd",
     "packages/keiko-ui/src/app/components/desktop/skills/MarkdownSkillDialog.tsx": "9f1a015276994f3a06b1da2116d5adf13441b61294f1bc8626bbd39fbef71c51",
     "packages/keiko-ui/src/app/components/desktop/skills/SkillChatToggle.tsx": "5cb11bc7826d007dfddc740676e8e693603d9bbcb4db5653b700a1382db41f8b",
-    "packages/keiko-ui/src/app/components/desktop/skills/SkillLibraryPane.tsx": "3a04fa11a480893757476cc685a7c990e9da8b6b284ab3b64f4de5cab9c6d2da",
+    "packages/keiko-ui/src/app/components/desktop/skills/SkillLibraryPane.tsx": "8213e3480ed6e076fcd75a0efd9946fdb1672822a452e4a0be79cd20d80c5251",
     "packages/keiko-ui/src/app/components/desktop/skills/SkillWorkspacePane.tsx": "1e61ad547d5d5e13375d9619174962d9a16fe71465bde698a12c9bb11805146d",
     "packages/keiko-ui/src/app/components/desktop/skills/useAutomaticTemplateChecks.ts": "6873d88d371e1ebd1432294ef54c64dd645d3ae1c99f24c8ad04e6f43b7deb8c",
     "packages/keiko-ui/src/app/components/desktop/skills/useJiraTemplateBinding.ts": "a4adae50b6f1821498a2e656ff5e46b890c602c0c0730774070e5517812e8226",
     "packages/keiko-ui/src/app/components/desktop/skills/useJiraTemplateOptions.ts": "1a0d703e975c7ec95c476790be14d11a382fc24f5c465468435e297c5cb0cbda",
     "packages/keiko-ui/src/app/components/desktop/skills/useMarkdownSkillAuthor.ts": "589f1a30a8722f68b43b7c3f924c155a205f67538277acde6000c9eaa93bb3f9",
-    "packages/keiko-ui/src/app/components/desktop/skills/useMarkdownSkillLibrary.ts": "7a8a0e1596efe0d6f26f033a1e6d6c8719aa655e6c000b051bf40f2bf82e6b53",
+    "packages/keiko-ui/src/app/components/desktop/skills/useMarkdownSkillLibrary.ts": "cabf40cd96a9f45283d1177a0347e1aa5e799006304cb384be0efa1b88527c1d",
     "packages/keiko-ui/src/app/components/desktop/skills/useSkillWorkspace.ts": "19144495fe5229698edfe94eaa3ba10412bd52002a96d915776f525e9ddf653e",
     "packages/keiko-ui/src/app/components/desktop/turnEndText.ts": "c85dd8fc595abf538b81ab3a0f3259e523e7d2cfa342735018a453adebe58d17",
     "packages/keiko-ui/src/app/components/desktop/useConnectorRefresh.ts": "8d033d9b2c916ce333d42842d4f4de082675c0b2ed3e06745074ca145e04df73",
@@ -790,7 +790,7 @@
     "packages/keiko-ui/src/app/components/desktop/viewport-overlay.ts": "24381c0c1008655f1fa323163374dc96c238d4bd602433b37f2bc12c6b886573",
     "packages/keiko-ui/src/app/components/desktop/voice-i18n.ts": "c7b0d42e1ba6f6063b8212a781fe0dd00fcc9b88c8c89fe6cdc89fb7d49fdf2b",
     "packages/keiko-ui/src/app/components/desktop/widgets/MultiRootEditorHost.module.css": "083cffb9375016acfb2107ccbb1b9f99f584ba49e2e1c24acfbde8d72f92cf0c",
-    "packages/keiko-ui/src/app/components/desktop/widgets/MultiRootEditorHost.tsx": "e1611c66eab75ca03ab7508eca0ec4d3c987a7f593bfe3a735e2a0426b610849",
+    "packages/keiko-ui/src/app/components/desktop/widgets/MultiRootEditorHost.tsx": "dd3fcc96a912f507352e40ef4e4ecffb81a96374647d31f388ca15a490ea5ba2",
     "packages/keiko-ui/src/app/components/desktop/widgets/StagePlaceholder.tsx": "31a06afa6da07e8dbdb39990701fa8e1f7d4eea419f20d95217bdf4cae471982",
     "packages/keiko-ui/src/app/components/desktop/widgets/WindowChunkFallback.tsx": "45d83d9bac22bef88168cd0887c888b76ab12411ecf1f22dca0641d725d06deb",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/AgentConflictBanner.tsx": "37b76bd4516ae7cc0d829d46a0b0c6085b01efa42a6b6f2354c9b9a43219dfc0",
@@ -808,11 +808,12 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorOutline.module.css": "b518b8cbc740962f4b487b459c09321594e60477f51f58a3dfa5715a5ba4b3ff",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorOutlinePanel.tsx": "9969faa6411a8bd6be2e6ca70cfd8135604fbdc928abf5ae944e1a9c77644112",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorRuntimeWidget.module.css": "c7ff4e8a2f3d73b18843106ec81c7ee4a8f95ded4cdd3e0767898d5e4066262d",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorRuntimeWidget.tsx": "054fb307277cad22c670cce5811fedc55c11553f54868739ae7f4e5cfe516c12",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorSurface.tsx": "192eaefb404ad72a00266d0f79555357ba2e279338802bf401a2219814694316",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorRuntimeWidget.tsx": "a9bbc8db55f4ef9b848e17f9c2e8c37219bcc773343ec241db86e06923b63de4",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorSurface.tsx": "920f7616d60a9c9f86f7624c55b7136fe78bc7cd2f57ab7e2b354758657ce036",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorSurfaceHost.tsx": "75b4bec695381b33a52c06317d93de124ad0e019aed54479a962b9eefe8ff38b",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorSurfaceLoading.tsx": "06cacfc59dd9e078ad3583a5148a95fadd83dd4143058e7f3096bc456e1d961e",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorWidget.module.css": "dfa316b2f3b3194a3fcde57bdd5f8bae624953802f9bab023562f1fc6d452774",
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorWidget.tsx": "5439061b94fabc9963b82bf15f72fef38032194ce499382b15fbb0ad93c228ce",
+    "packages/keiko-ui/src/app/components/desktop/widgets/cards/EditorWidget.tsx": "46aad82591fde2b6e5a4c93790f51f0503e3e04aed0a089dc62bd02e151cff47",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/FilePreview.module.css": "261e00230defdbfe2a947624474618efc66f328c9278b9b57d7e4e19928814d1",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/FilePreview.tsx": "679adaa60d88a584c692b24f045f908b2eeae3be9231b5f6fefcc79bdd50c34c",
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/FilesPresentation.module.css": "c6ff9c13728e9f9192fc1a93f5283feb6d42acc02443dd3887453243014d73cf",
@@ -903,7 +904,7 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchAgentToggle.tsx": "eff9abc08f06ba7dd39fe6571fd51e74b316a4b61fac9dc90e3c78074b84a33f",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchApprovedSkills.tsx": "df57e3ad0206b232966a635ac47f26d73a86b6b2e4d8d8965fca989fe0220393",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchAttachments.tsx": "a6fedb92084dd52b4701fa3d54ff151a08c52b5fb484cc8ff4081044422b7233",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchChanges.tsx": "f5beb284b36c2ba9a72abee7490ce064c0dc07199be5d820040462e3033af472",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchChanges.tsx": "97b6bc58dfd34aba67ad921ee14733284f453b01e485c484f07018b263316da4",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchCiReadiness.module.css": "015fda13fc6bf47dd0bf986de33fb8205b49ebeb1f54a88eb9508f85616af99c",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchCiReadiness.tsx": "45ce6bf10e266699d02e32ac035fd5c8814800bebc569eb636fd4a24f2f9778c",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchCommitResult.tsx": "60eb416642d2bcbf2538470cbec7afa4fcfdce068a2e6a1048dbc28e14644066",
@@ -951,7 +952,7 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchTrustAffordance.tsx": "23517b5c9cabfb3d8f3a57b730eb0e829d612ac3b8467c3ff358becf09faac0e",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchVerificationPreview.tsx": "cd7e1c7b4d096844db68e0e92037259300e6a71bbc30dc6f0a7cd8a709fc537d",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css": "c5d76a3e9562b4a6d90d8d88d451e3839dc0fdc3ee45403efd545649b522935a",
-    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.tsx": "c8431434eacc28ffb86babae9706a3e76ee9f7f4c165477d7a367b1520b5e763",
+    "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.tsx": "e0fe149ffa684f2456d81edf96105a64bdcbad23060b815eba7b126352e7b6d2",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindowHost.tsx": "c169e7c05fa6c15b0149eb9cb5aa0c6cb632f3726a9adbef3d8dbc6ff03ea58d",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindowedDiff.tsx": "04747dc35ee9bc8faabf07bc86469f447fd00881b67c35fc50228751006373a0",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/_JourneyDetails.tsx": "79849a8ebd1af96be6ed02a7d11239896f3c0c309740f899e5739d51c090b89b",
@@ -1152,9 +1153,10 @@
     "packages/keiko-ui/src/lib/client-diagnostics.ts": "86c5974c9300b17757b16a1a36134cd2f032426a5c5c950e0bbb31a01d0a07a0",
     "packages/keiko-ui/src/lib/client-error-evidence.ts": "8f7a4ad3fbfc2145324d69a22b240886c41d78a9f2169be06e6d62922a8b2de7",
     "packages/keiko-ui/src/lib/client-error-summary.ts": "ba158b3d39aefd486993bed2be244b275f15535fac04d6d8aaaeee53e7f8895d",
+    "packages/keiko-ui/src/lib/client-only-component.tsx": "19ffeb1c8bcbf97c2b574cba2dad0e7b8eb3d5e98b8447f9d574ae157a019a99",
     "packages/keiko-ui/src/lib/clipboard.ts": "21b51c685d4260d18c7d2aff0b059716be4115f6da6dfd5817a852e4883c6b49",
-    "packages/keiko-ui/src/lib/coding-app-session-channel-api.ts": "385161719f9b6ec7c391232ebfd0c525c2aa074c9e0b9ffc540de3e81229daa3",
-    "packages/keiko-ui/src/lib/coding-app-session-client.ts": "6217b8f6aa85ed2d74a9a984fe1bc5c6584241dbaacacfff425e66ac67c5ee48",
+    "packages/keiko-ui/src/lib/coding-app-session-channel-api.ts": "8468edd5054fc9999e8edce4a0714fb28dffd44656def8e78bd94ec967dff38a",
+    "packages/keiko-ui/src/lib/coding-app-session-client.ts": "bc64beb456cbfd934052bc21e1e5217952764a17e83a826a566b9c4f42ddd31d",
     "packages/keiko-ui/src/lib/coding-history-api.ts": "10fe474713178b5b9b35ae3960c8d5d2ce956a08983e4f7cc9464b75d38fed99",
     "packages/keiko-ui/src/lib/coding-history-events.ts": "4eb2f300c83b71f3b2a05482d5fa48bca447b9b35ad428aad294e7bfddc5cc71",
     "packages/keiko-ui/src/lib/coding-schedules-api.ts": "4633729da9c8e343c6998fce275aa5faf59d01eeeabe4777bc79ebe43f61968c",
@@ -1166,7 +1168,7 @@
     "packages/keiko-ui/src/lib/coding-workbench-provider-api.ts": "f1eb2ca76ed6e6139147cfc509c503d70b07cc69b0de67849c20567b9be95ba7",
     "packages/keiko-ui/src/lib/coding-workbench-request-timeout.ts": "b0ad4a0c2b0e58c8bb7979e8857ed0f7f61ee7b01f0541bfb5ed2b6c5ff78db9",
     "packages/keiko-ui/src/lib/coding-workbench-runtime-actions.ts": "b55cc8d61de037352f07cc2ae0fb5e35d64cbaf4a0f32825c4e470dd023e0fdb",
-    "packages/keiko-ui/src/lib/coding-workbench-runtime-api.ts": "114ed4faabafac65faf682d85b0e34700655e172d8f2c5838c438b7a1d64f33e",
+    "packages/keiko-ui/src/lib/coding-workbench-runtime-api.ts": "873039659758e6c3b66172a1b745e641ccfbf5d4be85d5afecd8f371158e6613",
     "packages/keiko-ui/src/lib/coding-workbench-runtime-effects.ts": "46b903a517e38ff994f47e15a6e7440ec9a0e453cccbebcafb3930bed4efafa2",
     "packages/keiko-ui/src/lib/coding-workbench-runtime-hooks.ts": "a1ecd6c451ee0e1e816a0e6d6785602c62be55cfa69fc71298f6883f57d85f81",
     "packages/keiko-ui/src/lib/coding-workbench-runtime-mutations.ts": "a991daa8fbb7d34919f1eebfba5b48a8ccdd2aff3966b9d91a67802632a960d2",
@@ -1182,7 +1184,7 @@
     "packages/keiko-ui/src/lib/format.ts": "cbc0456fffe497f614caeff082063a83457ad42748e6c17ce6abe62fd5a06e43",
     "packages/keiko-ui/src/lib/github-connectors-api.ts": "537a40bc9f5217ad4a389b09a31055a162bf0d4c1783f222f0ed181c7b2fcd93",
     "packages/keiko-ui/src/lib/github-pods-api.ts": "7e202eb0a56da108350dadf1fcecb67d6d8cc2c1e56caf7bbbf410e2ea4e1185",
-    "packages/keiko-ui/src/lib/http.ts": "e2f4883ae8419455416cd24980f4a50950852b3bd7a1f1f70f73f52e09fad0f2",
+    "packages/keiko-ui/src/lib/http.ts": "b0f9585ff0b17a2bc7a7eeede49c90019bc45ec69d3e6b863473a98730c41ee4",
     "packages/keiko-ui/src/lib/i18n.tsx": "2cd49c535611b7f1708a6965e7f6185d6bcc89d1be65fcc6b324dfa45f5c94fe",
     "packages/keiko-ui/src/lib/inflight-reads.ts": "0d32ad991f3d6333c6b395c8884398afe03b465a90bc564ecd44f68adee6be4b",
     "packages/keiko-ui/src/lib/jira-human-input-api.ts": "6b6b1d9a1ba27958c06187f2af664ef27c6faa30cdf6ea8ae4dd62ff884fa068",
@@ -1209,7 +1211,7 @@
     "packages/keiko-ui/src/lib/secure-random.ts": "a4785ff65bfe56098e9f5dac140854e989c9b58eff73b8807830bd2a7f2a91b3",
     "packages/keiko-ui/src/lib/sidebar-sort.ts": "9d4853cd443de1441946dce4995d9059b9a262ff95b0c6645d3fadc1e7850531",
     "packages/keiko-ui/src/lib/sse-types.ts": "c2755c780c0f6df4a137fb90eeec05e1cf6f076f1eed89f8dcb656ea4dbec848",
-    "packages/keiko-ui/src/lib/support-report-api.ts": "4be6de2ddd85ba14fc393cf145999eff5d1d1b2d15dbb0df0e60c4bd2f29d4b7",
+    "packages/keiko-ui/src/lib/support-report-api.ts": "d2196af5b1d8ae266f0f82af5b052ca22a715212d7ce9bc891de3cbb8247d034",
     "packages/keiko-ui/src/lib/support-report-errors.ts": "73c3ee35eee586e9200c8290027a0ab3aa3609bb137f00bae572d293da64724f",
     "packages/keiko-ui/src/lib/support-report-local.ts": "7f9d34f3938a69be3d161b05fbfa798643ee17afc153068a712e038dae75decf",
     "packages/keiko-ui/src/lib/task-workspace-api.ts": "d0ed19c429361aff955a26b7368dfadd5a055f922e2e9de25731c69a7c20e761",
@@ -1218,7 +1220,7 @@
     "packages/keiko-ui/src/lib/unavailable-module.ts": "ae18b0166bc68ac57937951896ac3b7beff241f29848cbc206812b3476c8a383",
     "packages/keiko-ui/src/lib/useCodingWorkbenchAnswers.ts": "43437b5548fcf2e440fc625d555c670921c2a86cc140b5a9c3a8fe6c00557c6e",
     "packages/keiko-ui/src/lib/useCodingWorkbenchApprovalReview.ts": "1774ddee155cb571cbd58648a0136f9ea5fac1e894d3088956d40eb7e56f72a1",
-    "packages/keiko-ui/src/lib/useCodingWorkbenchChanges.ts": "f8462e26b61b4fc7eabe7a2e45f2c2bb4290900e1c7b8027fcfab73fe8418665",
+    "packages/keiko-ui/src/lib/useCodingWorkbenchChanges.ts": "03a968d7c3479159a08eaf9f16a65f8252dc4b559aa60b6eaa81d3b64d0c23f2",
     "packages/keiko-ui/src/lib/useCodingWorkbenchCommands.ts": "cd59096fa5ed7b0c0bfe85395fe5c065396842a905be7ac57d43746ec69255d3",
     "packages/keiko-ui/src/lib/useCodingWorkbenchEarlierRunFeeds.ts": "304a0a4d967d01e7bca7371278868acb937db6d908ea496b7d22fa6bb9191220",
     "packages/keiko-ui/src/lib/useCodingWorkbenchEditorBridge.ts": "256d8e4e966c8aaa862037f25d64a2adf559d752c79960f3c31345773fdc3761",
@@ -1228,14 +1230,14 @@
     "packages/keiko-ui/src/lib/useCodingWorkbenchResearch.ts": "c8dc2592b7a0547bf8cfebd11c639eab370f162b40908c067c4a2a5bd8e78749",
     "packages/keiko-ui/src/lib/useCodingWorkbenchRevert.ts": "de99ebc8482d85733c1dee90f41e397fbd2faeaf74390a3ca25379717d3cc833",
     "packages/keiko-ui/src/lib/useCodingWorkbenchRuntime.ts": "5c58f1efed637cd5d1a6e814dbafa5a929e6be97f51b48ee61ac9567e40f6786",
-    "packages/keiko-ui/src/lib/useCodingWorkbenchSafeActivity.ts": "fb76af89fec9f9f60c33089e594cbd9d0618b71524ab2b294d23f286a812aafc",
+    "packages/keiko-ui/src/lib/useCodingWorkbenchSafeActivity.ts": "15858c1456e7d702ab83b372785c20a375a95cd762603e225baa64ceb179e3e8",
     "packages/keiko-ui/src/lib/useCodingWorkbenchSkills.ts": "680a17451da01d6dfbdf093e7851c5092dd2aabb971c69060d836c926cd2d0d2",
     "packages/keiko-ui/src/lib/useCodingWorkbenchToolDetails.ts": "4c308431da3182cd31cd73bfaa5260535ed99f59279bc65d1d8a99d6df18ef14",
     "packages/keiko-ui/src/lib/useFollowNewest.ts": "4579b401808bc270ba981cab616c17184c098cad85cf4e33444620ccf68c3f9a",
     "packages/keiko-ui/src/lib/useModelActivation.ts": "021663b3caf43a805c84b6e18b8d90348d9c5d2be9c218f44ff33e7f17eded72",
     "packages/keiko-ui/src/lib/verified-task-workspace-binding.ts": "d6ed00b9b1067841a75306cff03f020fc76a378447aeb5788d012384df079bfe",
     "packages/keiko-ui/src/lib/visibility-poller.ts": "05ed1358837a354db73049d0ae0bd290ee53cc15b71b89c4289b5c981312fa89",
-    "packages/keiko-ui/src/lib/workspace-manifest-api.ts": "faf6ad602735dc5c93ba523fb68a7cd8b2c9ccc2bf87ec5bc9c74aede9efa8d7",
+    "packages/keiko-ui/src/lib/workspace-manifest-api.ts": "4cdd41fa8940d2f72ffa063e7d674cbef314c066d50fa93bf857bbfe7a288eaf",
     "packages/keiko-ui/src/lib/workspace-trust-api.ts": "3c586c941609c8694eb1b3cefc111e55cf876ac89c3689a56d366674a8f017e8"
   },
   "harness": {
@@ -1245,7 +1247,7 @@
     "tests/e2e/help-screenshots/fixtures.ts": "c643feee935284f6e3425812b2f7878e78318a466f4089b5354b5aee8b267fb5",
     "tests/e2e/help-screenshots/help-screenshots.producer.ts": "fefee5a59fdaca81381a726d5e1da124c9b9a87c6a6d03364d46a3185e7070e3",
     "tests/e2e/help-screenshots/keiko.help.config.json": "cd9498d83aeecc9c35f38b970dbf77eeb6ba79309bc53de0b3ce3add5389fe38",
-    "tests/e2e/help-screenshots/playwright.config.ts": "8119ee1558585b75651abe2d2da99a6f4287da9ae330721987a2d2e815381356",
+    "tests/e2e/help-screenshots/playwright.config.ts": "bcb2dfdf2947b9a42d54e168a43ba1ee82c624dce169b7e202c89cf7f059ca55",
     "tests/e2e/help-screenshots/scenes.ts": "5418b5413b9068da735351cd4c4ec8410f776d956a9ff55e21cf735cc0e3fdf2",
     "tests/e2e/support/autonomyPolicyRequest.ts": "72409d898268607bed321f994d4609baadc7b95c6037915b6c7b23d7a5ba3202",
     "tests/e2e/support/chat-model-activation.ts": "38159f66b1a3c391b2b1899529e8bf82bd4f1843be48cc3a1ee04fe48920e02a",
@@ -1254,7 +1256,9 @@
     "tests/e2e/support/coding-workbench-live-runtime.ts": "74cd4b5fcb5eb0a2234d7c7874decf72ca880552040e5afef55d123ebbce3e2e",
     "tests/e2e/support/dev-server-env.ts": "82453728586520ce4862ced3ccd9878f482ed37e2e54763391b18ddc8d1c2ffa",
     "tests/e2e/support/e2e-state-dir.ts": "09aa668b7e847eb11eae07b4494254c9241ca3a76fb4da652b9194ea82480c2c",
+    "tests/e2e/support/file-history-2531.ts": "024232a590a7be3716aea39c6ceb36b42aafb81bef2e816c97eda0c19375d232",
     "tests/e2e/support/model-mock-server.mjs": "4f2bf7ef809c7800b12b0dde91612a96eb74b0456620bba29b6b5e6cbb8820ba",
+    "tests/e2e/support/paired-browser-config.ts": "6a82b1c1f751a0f6a031198ceb86f7e8526d76f974446770cc3746ccf681dd4b",
     "tests/e2e/support/workspace-storage.ts": "d72f8306c6969b00a1839c9e734536c03ecf6b4336d92bacf9df414490bf4cc4"
   }
 }

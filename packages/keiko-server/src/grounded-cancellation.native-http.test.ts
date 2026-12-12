@@ -23,6 +23,10 @@ import {
 import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
 import { readPersistedActivityLog } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const MODEL = "grounded-native-cancellation-proof";
 const QUESTION = "Explain the value in src/feature.ts.";
@@ -167,7 +171,7 @@ async function nativeServer(deps: UiHandlerDeps): Promise<string> {
   const started = await startUiTestServer({
     staticRoot: directory,
     csp: buildCspHeader([]),
-    handlerDeps: deps,
+    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
   });
   servers.push(started.server);
   return `http://127.0.0.1:${String(started.port)}`;
@@ -180,7 +184,7 @@ function ask(
   signal?: AbortSignal,
   content = QUESTION,
 ): Promise<Response> {
-  return fetch(`${base}/api/chats/messages/grounded`, {
+  return pairedBrowser.fetch(`${base}/api/chats/messages/grounded`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
     body: JSON.stringify({ chatId, content, clientTurnId }),
@@ -196,7 +200,7 @@ function desktopRequest(
   assistantMessageId?: string,
 ): Promise<Response> {
   const suffix = { buffered: "", streamed: "/stream", regenerated: "/regenerate" }[surface];
-  return fetch(`${base}/api/desktop/chat${suffix}`, {
+  return pairedBrowser.fetch(`${base}/api/desktop/chat${suffix}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
     body: JSON.stringify({
@@ -210,7 +214,7 @@ function desktopRequest(
 }
 
 function patchChat(base: string, chatId: string, patch: unknown): Promise<Response> {
-  return fetch(`${base}/api/chats?id=${encodeURIComponent(chatId)}`, {
+  return pairedBrowser.fetch(`${base}/api/chats?id=${encodeURIComponent(chatId)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
     body: JSON.stringify(patch),
@@ -244,12 +248,15 @@ describe("native grounded turn cancellation persistence", () => {
       const scopes = [
         { root, kind: "files", relativePaths: ["src/selected.ts"], connectedAtMs: 2 },
       ];
-      const update = await fetch(`${base}/api/chats?id=${encodeURIComponent(chatId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-        body: JSON.stringify({ connectedScopes: scopes }),
-        signal: AbortSignal.timeout(3_000),
-      });
+      const update = await pairedBrowser.fetch(
+        `${base}/api/chats?id=${encodeURIComponent(chatId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+          body: JSON.stringify({ connectedScopes: scopes }),
+          signal: AbortSignal.timeout(3_000),
+        },
+      );
       expect(update.status).toBe(200);
       const cancelled = await pending;
       expect(cancelled).toBeInstanceOf(Response);

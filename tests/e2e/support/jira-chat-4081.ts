@@ -1,12 +1,10 @@
 import { workspaceStorageArgs } from "./workspace-storage.js";
-import { randomUUID } from "node:crypto";
+import { pairBrowserPage } from "./browser-pairing.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, type Locator } from "@playwright/test";
 import type { Chat, ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { AtlassianCredentialPublicMetadata } from "@oscharko-dev/keiko-contracts";
-import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session-pairing";
-import { mintLauncherPairingAttestation } from "../../../packages/keiko-server/src/coding-app-session/launcherSessionPairingPort.js";
 
 export interface JiraBrowserFixture {
   readonly secret: string;
@@ -92,6 +90,8 @@ export async function openJiraChat(
 ): Promise<Locator> {
   const state = fixture();
   const chat = state.chats[name];
+  // The workspace data store is a human route: pair the browser before reading it (#4673).
+  await pairBrowserPage(page, state.secret);
   await page.addInitScript(
     ({ argument: { id, title, locale }, storageKeys }) => {
       window.localStorage.setItem("keiko.locale", locale);
@@ -115,14 +115,7 @@ export async function openJiraChat(
     },
     await workspaceStorageArgs(page, { id: chat.id, title: chat.title, locale }),
   );
-  const fragment = encodeCodingAppSessionPairingFragment(
-    mintLauncherPairingAttestation({
-      secret: state.secret,
-      requestId: randomUUID(),
-      issuedAtMs: Date.now(),
-    }),
-  );
-  await page.goto(`/${fragment}`);
+  await page.goto("/");
   const region = page.locator('section.window[data-window-id="jira-fixture-chat"]');
   await expect(region).toHaveRole("region");
   await expect(region).toHaveAccessibleName(new RegExp(`Jira browser ${name}`, "u"));

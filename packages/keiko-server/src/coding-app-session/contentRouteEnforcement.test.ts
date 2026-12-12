@@ -10,7 +10,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import type { UiHandlerDeps } from "../deps.js";
-import { API_ROUTES, type RouteContext, type RouteDefinition } from "../routes.js";
+import { API_ROUTES, type RouteContext, type HumanRouteTableEntry } from "../routes.js";
 import { CODING_RUNTIME_ROUTE_GROUP } from "../coding-runtime/codingRuntimeRoutes.js";
 import { createFakeSessionPairingPort, fakePairingRequestBody } from "./_support.js";
 import { CODING_APP_SESSION_ROUTE_GROUP } from "./codingAppSessionRoutes.js";
@@ -147,7 +147,7 @@ function pairedChannel(): { channel: UiHandlerDeps["codingAppSessionChannel"]; c
 }
 
 async function invoke(
-  definition: RouteDefinition,
+  definition: HumanRouteTableEntry,
   deps: UiHandlerDeps,
   cookie?: string,
 ): Promise<string> {
@@ -158,7 +158,7 @@ async function invoke(
 }
 
 describe("content route enforcement sweep (#2478)", () => {
-  const sweptGroups: readonly RouteDefinition[] = [
+  const sweptGroups: readonly HumanRouteTableEntry[] = [
     ...CODING_RUNTIME_ROUTE_GROUP,
     ...CODING_APP_SESSION_ROUTE_GROUP,
   ];

@@ -1637,11 +1637,6 @@
       "count": 2
     }
   },
-  "src/app/local-knowledge/capsule/page.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    }
-  },
   "src/app/local-knowledge/connector-drag.ts": {
     "complexity": {
       "count": 1
