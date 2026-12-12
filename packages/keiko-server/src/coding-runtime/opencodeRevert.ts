@@ -1128,17 +1128,27 @@ async function revertState(
       ...(incomplete ? { indexIncomplete: true } : {}),
     };
   } catch (error) {
-    // A read the run's teardown overtook (a server stop disposes the runtime under it) ends like a
-    // read of a run that is gone: no counts and no failure, since nothing was reverted (#4119). So
-    // does a read the stop's interrupt of the still streaming session overtook, before the disposal
-    // (#3907). A person's Stop ends the process some 50 ms before the run counts as gone here, and
-    // each Stop left a false warning (Activity Log, 2026-12-12): `offered` already knows then.
-    if (!offered() || ports.readyRun(runId) !== run || interruptOvertook(run, interrupts)) {
-      return undefined;
-    }
+    if (readOvertaken(ports, run, interrupts, offered)) return undefined;
     recordRevertRefusal(ports, runId, "state", "revert-failed", undefined, error);
     return undefined;
   }
+}
+
+/**
+ * Whether the run's end overtook a state read. A read the teardown overtook (a server stop disposes
+ * the runtime under it) ends like a read of a run that is gone: no counts and no failure, since
+ * nothing was reverted (#4119). So does a read the stop's interrupt of the still streaming session
+ * overtook, before the disposal (#3907). A person's Stop ends the process some 50 ms before the run
+ * counts as gone here, and each Stop left a false warning (Activity Log, 2026-12-12): `offered`
+ * already knows then.
+ */
+function readOvertaken(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  interrupts: number,
+  offered: () => boolean,
+): boolean {
+  return !offered() || ports.readyRun(run.runId) !== run || interruptOvertook(run, interrupts);
 }
 
 /** Whether an interrupt was running, or began and ended, since the run's `interruptSeq` was `seen`. */
