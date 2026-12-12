@@ -21,6 +21,7 @@ import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 import {
   isActivityLogReadinessSnapshot,
   isServerInstanceId,
+  parseParallelSessionLimit,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { SERVER_INSTANCE_ID } from "./server-instance.js";
 import {
@@ -218,6 +219,8 @@ describe("GET /api/health", () => {
       status: "ok",
       version: SDK_VERSION,
       diagnostics: currentActivityLogReadiness(),
+      // The fixture configures no limit, so health reports the product default.
+      parallelSessionLimit: parseParallelSessionLimit(undefined),
     });
     expect(isServerInstanceId(instanceId)).toBe(true);
     expect(instanceId).toBe(SERVER_INSTANCE_ID);
