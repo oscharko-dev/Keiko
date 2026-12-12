@@ -139,6 +139,7 @@ export type RetentionAuditCheck =
   | "job-rows"
   | "blob-rows"
   | "schedule-rows"
+  | "space-rows"
   | "copy-unreadable"
   | "audit-unreadable"
   | "count-invalid"
@@ -534,7 +535,7 @@ class Store {
       return { ok: false, reason: "schema-unknown", check: "copy-unreadable" };
     }
     this.protectPrivatePath(database);
-    dropSchedulerLease(database);
+    dropProcessLifetimeRows(database);
     const audit = auditDatabase(database, {
       sessionId: input.sessionId,
       directory: input.directory,
@@ -968,22 +969,33 @@ function stagedRowsRefused(path: string, manifest: RetainedSessionManifest): boo
 }
 
 /**
- * The lease row is process-lifetime state: Keiko's own hold (`opencodeScheduleLease.ts`) or a
- * runtime's lease left behind when its process was ended. The staged copy drops exactly that row;
- * every other `kv` row still refuses the copy, and every checkout writes Keiko's hold afresh.
+ * Rows the runtime keeps for its own process, never for the session, that the staged copy drops:
+ * - the scheduler lease: Keiko's own hold (`opencodeScheduleLease.ts`) or a runtime's lease left
+ *   behind when its process was ended; every checkout writes Keiko's hold afresh;
+ * - the sync epoch (2.5.1 `space`, server space `""`, key `epoch`): the database's identity for
+ *   client sync, which a runtime that finds none creates again at start.
+ * Every other `kv` or `space` row still refuses the copy.
  */
-function dropSchedulerLease(path: string): void {
+function dropProcessLifetimeRows(path: string): void {
   const database = new DatabaseSync(path);
   try {
-    const table = database
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kv'")
-      .get();
-    if (table !== undefined) {
+    if (hasTable(database, "kv")) {
       database.prepare("DELETE FROM kv WHERE key = ?").run(SCHEDULER_LEASE_KEY);
+    }
+    if (hasTable(database, "space")) {
+      database.prepare("DELETE FROM space WHERE space = '' AND key = 'epoch'").run();
     }
   } finally {
     database.close();
   }
+}
+
+function hasTable(database: DatabaseSync, name: string): boolean {
+  return (
+    database
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(name) !== undefined
+  );
 }
 
 /** A ledger names the runtime's automations, or the schedules of an entry retained under 2.2.5. */
@@ -1066,6 +1078,7 @@ const UNKNOWN_STATE_CHECKS: Readonly<Record<string, RetentionAuditCheck>> = {
   job: "job-rows",
   blob: "blob-rows",
   blob_ref: "blob-rows",
+  space: "space-rows",
 };
 
 interface SessionRow {

@@ -375,6 +375,7 @@ describe("retaining a settled run's session state", () => {
     ["a background job", { rows: { job: 1 } }, "schema-unknown", "job-rows"],
     ["a stored blob", { rows: { blob: 1 } }, "schema-unknown", "blob-rows"],
     ["a blob reference", { rows: { blob_ref: 1 } }, "schema-unknown", "blob-rows"],
+    ["a client sync row", { rows: { space: 1 } }, "schema-unknown", "space-rows"],
     ["another workspace directory", { session: { directory: "/elsewhere" } }, "session-mismatch"],
     ["another runtime version", { session: { version: "2.1.4" } }, "session-mismatch"],
     ["a child session", { session: { parent_id: "ses_parent" } }, "session-mismatch"],
@@ -485,6 +486,31 @@ describe("retaining a settled run's session state", () => {
 
   // #4546: a turn that ran subagents leaves their sessions under the run's session. The task keeps
   // its native session all the same; only the run's own session's messages are counted.
+  // OpenCode 2.5.1 writes its sync epoch into every database at start and creates it again when
+  // it finds none: process state the copy drops, while any other sync row still refuses it.
+  it("drops the runtime's sync epoch from the copy and refuses every other sync row", () => {
+    const epochRow =
+      "INSERT INTO space (space, key, value, revision) VALUES ('', 'epoch', 'e-1', 0);";
+    const f = fixture({ alter: epochRow });
+    expect(retain(f)).toMatchObject({ ok: true, messageCount: 3 });
+    const copy = new DatabaseSync(join(entryDirectory(f), "opencode.db"), { readOnly: true });
+    try {
+      expect(copy.prepare("SELECT COUNT(*) AS n FROM space").get()).toEqual({ n: 0 });
+    } finally {
+      copy.close();
+    }
+    for (const row of [
+      "INSERT INTO space (space, key, value, revision) VALUES ('', 'floor:ui', '3', 0);",
+      "INSERT INTO space (space, key, value, revision) VALUES ('ui', 'epoch', 'x', 1);",
+    ]) {
+      expect(retain(fixture({ alter: `${epochRow} ${row}` }))).toMatchObject({
+        ok: false,
+        reason: "schema-unknown",
+        check: "space-rows",
+      });
+    }
+  });
+
   it("retains the run's session with the subagent sessions its turns spawned", () => {
     const f = fixture({
       sessions: {

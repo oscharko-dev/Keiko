@@ -1476,14 +1476,14 @@ describe("pinned native OpenCode Code Mode semantics", () => {
           { throwOn: "opencode_worktree_create" },
         );
         // The nested call never ran: no worktree, no after event, and the thrown message reaches
-        // the model verbatim as the script's result.
+        // the model verbatim as the script's result; since 2.5.1 the producer names it an error.
         expect(worktreeCount(run.fixture)).toBe(2);
         expect(hookTrail(blocked.events)).toEqual([
           "tool.execute.before:execute",
           "tool.execute.before:opencode_worktree_create",
           "tool.execute.after:execute",
         ]);
-        expect(blocked.result).toBe("PROBE-THROW opencode_worktree_create");
+        expect(blocked.result).toBe("Error: PROBE-THROW opencode_worktree_create");
         const caught = await probedTurn(
           run,
           executeCall(

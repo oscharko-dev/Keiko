@@ -18501,6 +18501,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "machine-rows",
           "job-rows",
           "blob-rows",
+          "space-rows",
           "copy-unreadable",
           "audit-unreadable",
           "count-invalid",

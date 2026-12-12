@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0c74e0f312a995241b4a558242a33ea00548c3720679f25ab831834b33ff0be4",
+    "catalogDigest": "bef380adbb127ea23e0806dec1e577fbb756e2ad20df5cd8c4192c75f325428b",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -19252,6 +19252,7 @@
               "machine-rows",
               "job-rows",
               "blob-rows",
+              "space-rows",
               "copy-unreadable",
               "audit-unreadable",
               "count-invalid",
@@ -19328,7 +19329,7 @@
         "proofIds": ["coding-runtime.session-continuity.emitted-line"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:218",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:375"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingSessionContinuity.ts:376"]
       },
       {
         "contractKind": "activity-log-operation",
