@@ -1838,6 +1838,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.error.multiple-issues":
     "This prompt names several issues. Choose one primary issue for this task and send it again.",
   "codingWorkbench.issue.retry": "Try again",
+  "codingWorkbench.diff.commentOnLine.added": "Comment on line {line} of {path}",
+  "codingWorkbench.diff.commentOnLine.removed": "Comment on removed line {line} of {path}",
+  "codingWorkbench.diff.lineReference.added": "`{path}:{line}`",
+  "codingWorkbench.diff.lineReference.removed": "`{path}` (removed line {line})",
   "codingWorkbench.jiraIssue.hint":
     "This task names Jira issue {key}. The Jira Pod “{pod}” can let the agent read it.",
   "codingWorkbench.jiraIssue.use": "Use this Jira Pod",

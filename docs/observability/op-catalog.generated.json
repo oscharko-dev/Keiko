@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c25d85a62f654d6fc07a8fd692a95d3fdfc8450240bc3f0f7234582502373a81",
+    "catalogDigest": "411ee234b704d59d6efcd58ae8e895e14e48494343af3da008d8adc2491fe651",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -7082,6 +7082,7 @@
               "file-opened-in-editor",
               "task-seeded",
               "jira-issue-pod-chosen",
+              "diff-line-referenced",
               "notice-held",
               "run-identity-observed",
               "delivery-step-shown",

@@ -1,0 +1,23 @@
+/* A changed line's number as a button that refers to the line in the next message. It reads as the
+   number it was: same font and colour, an underline only on hover and focus, the shared focus ring. */
+.cmp-diff-line-comment {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.cmp-diff-line-comment:hover,
+.cmp-diff-line-comment:focus-visible {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
+.cmp-diff-line-comment:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
+}

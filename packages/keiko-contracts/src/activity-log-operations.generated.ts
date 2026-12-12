@@ -6815,6 +6815,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "file-opened-in-editor",
           "task-seeded",
           "jira-issue-pod-chosen",
+          "diff-line-referenced",
           "notice-held",
           "run-identity-observed",
           "delivery-step-shown",

@@ -2532,6 +2532,9 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // The person took the Jira Pod the composer offered for an issue the task names. Whether a link
   // named the Pod's site or a bare key matched the only ready Pod; never the key or the site.
   "jira-issue-pod-chosen",
+  // A changed line's number in a Workbench diff added a reference to the composer's draft. The
+  // surface and the line's side only; never the path, the line or the text.
+  "diff-line-referenced",
   // An unpaired window held one of its secondary notices: the run status sentence names the
   // missing pairing once instead of every surface reporting its own failure. Closed notice only
   // (#3880).
@@ -2816,6 +2819,11 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
     }
   | { readonly interaction: "task-seeded"; readonly appended: boolean }
   | { readonly interaction: "jira-issue-pod-chosen"; readonly fromLink: boolean }
+  | {
+      readonly interaction: "diff-line-referenced";
+      readonly surface: ClientCodingWorkbenchDiffSurface;
+      readonly side: "new" | "old";
+    }
   | { readonly interaction: "notice-held"; readonly notice: ClientCodingWorkbenchHeldNotice }
   | {
       readonly interaction: "run-identity-observed";
@@ -2940,6 +2948,10 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   },
   "task-seeded": { appended: (value) => typeof value === "boolean" },
   "jira-issue-pod-chosen": { fromLink: (value) => typeof value === "boolean" },
+  "diff-line-referenced": {
+    surface: (value) => isSetMember(value, CODING_WORKBENCH_DIFF_SURFACE_SET),
+    side: (value) => value === "new" || value === "old",
+  },
   "notice-held": { notice: (value) => isSetMember(value, CODING_WORKBENCH_HELD_NOTICE_SET) },
   "run-identity-observed": {
     modelReported: (value) => typeof value === "boolean",

@@ -1908,6 +1908,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.error.multiple-issues":
     "Dieser Prompt nennt mehrere Issues. Wähle ein Haupt-Issue für diese Aufgabe und sende ihn erneut.",
   "codingWorkbench.issue.retry": "Erneut versuchen",
+  "codingWorkbench.diff.commentOnLine.added": "Zeile {line} in {path} kommentieren",
+  "codingWorkbench.diff.commentOnLine.removed": "Entfernte Zeile {line} in {path} kommentieren",
+  "codingWorkbench.diff.lineReference.added": "`{path}:{line}`",
+  "codingWorkbench.diff.lineReference.removed": "`{path}` (entfernte Zeile {line})",
   "codingWorkbench.jiraIssue.hint":
     "Die Aufgabe nennt das Jira-Issue {key}. Mit dem Jira-Pod „{pod}“ kann der Agent es lesen.",
   "codingWorkbench.jiraIssue.use": "Diesen Jira-Pod verwenden",

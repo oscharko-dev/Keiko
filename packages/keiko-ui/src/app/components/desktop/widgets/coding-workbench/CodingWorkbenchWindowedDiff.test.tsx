@@ -25,6 +25,7 @@ import { diffLabels } from "./CodingWorkbenchChanges";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
 import { ChangesetReviewPanel } from "./CodingWorkbenchWindow";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { translateCodingWorkbench } from "./coding-workbench-i18n";
 
@@ -631,6 +632,94 @@ describe("opening a diff's file in the Editor", () => {
         />
       </CodingWorkbenchOpenFileProvider>,
     );
+    expect(await axe(container)).toHaveNoViolations();
+  });
+});
+
+describe("referring to a changed line in the next message", () => {
+  const PATCH = [
+    "diff --git a/src/a.ts b/src/a.ts",
+    "--- a/src/a.ts",
+    "+++ b/src/a.ts",
+    "@@ -10,2 +10,2 @@",
+    " const kept = 1;",
+    "-const old = 2;",
+    "+const fresh = 2;",
+    "",
+  ].join("\n");
+
+  function renderWith(add: ((reference: string) => void) | null): ReturnType<typeof render> {
+    return render(
+      <CodingWorkbenchLineCommentProvider value={add}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(PATCH).files}
+          idPrefix="t-line"
+          labels={labels}
+        />
+      </CodingWorkbenchLineCommentProvider>,
+    );
+  }
+
+  it("adds a reference to an added line by its new number and to a removed one by its old", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn<(reference: string) => void>();
+    renderWith(add);
+    await user.click(screen.getByRole("button", { name: "Comment on line 11 of src/a.ts" }));
+    await user.click(
+      screen.getByRole("button", { name: "Comment on removed line 11 of src/a.ts" }),
+    );
+    expect(add.mock.calls).toEqual([["`src/a.ts:11`"], ["`src/a.ts` (removed line 11)"]]);
+  });
+
+  it("offers no button for a context line or without a composer", () => {
+    const view = renderWith(vi.fn());
+    expect(screen.getAllByRole("button", { name: /^Comment on/u })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /line 10 of/u })).toBeNull();
+    view.rerender(
+      <CodingWorkbenchDiffFiles
+        surface="run-changes"
+        files={parse(PATCH).files}
+        idPrefix="t-line"
+        labels={labels}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /^Comment on/u })).toBeNull();
+  });
+
+  it("reports the surface and side only, never the path or the line", async () => {
+    const user = userEvent.setup();
+    const writer = vi.fn();
+    setClientDiagnosticWriter(writer);
+    renderWith(vi.fn());
+    await user.click(screen.getByRole("button", { name: "Comment on line 11 of src/a.ts" }));
+    const interaction = {
+      interaction: "diff-line-referenced",
+      surface: "run-changes",
+      side: "new",
+    };
+    expect(
+      writer.mock.calls.filter((call) =>
+        JSON.stringify(call).includes('"interaction":"diff-line-referenced"'),
+      ),
+    ).toEqual([
+      [
+        "[keiko] coding workbench interaction: diff-line-referenced",
+        { codingWorkbenchInteraction: interaction, correlationId: undefined },
+      ],
+    ]);
+    expect(
+      isClientDiagnosticIngestRequest({
+        message: "[keiko] coding workbench interaction: diff-line-referenced",
+        clientTs: "2026-12-12T00:00:00.000Z",
+        codingWorkbenchInteraction: interaction,
+      }),
+    ).toBe(true);
+    expect(JSON.stringify(writer.mock.calls)).not.toContain("src/a.ts");
+  });
+
+  it("has no axe violations with the line buttons", async () => {
+    const { container } = renderWith(vi.fn());
     expect(await axe(container)).toHaveNoViolations();
   });
 });

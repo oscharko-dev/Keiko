@@ -185,6 +185,8 @@ export interface ComposerHandle {
    * cannot go yet (files still being prepared, too many), which the composer then names.
    */
   readonly retryReferences: () => readonly CodingWorkbenchPromptReference[] | undefined;
+  /** Moves the focus into the draft, the caret after its last character. */
+  readonly focus: () => void;
 }
 
 interface TaskStartSectionProps {
@@ -581,7 +583,7 @@ function useComposerSubmit(
       true,
       setBlockedSubmitAttempted,
     );
-  useComposerHandle(input.composerHandle, submit, retryReferences);
+  useComposerHandle(input.composerHandle, submit, retryReferences, textareaRef);
   const feedbackShown = feedbackReason !== null;
   useEffect(() => {
     if (!feedbackShown) setBlockedSubmitAttempted(false);
@@ -732,10 +734,20 @@ function useComposerHandle(
   handle: RefObject<ComposerHandle | null> | undefined,
   submit: () => void,
   retryReferences: ComposerHandle["retryReferences"],
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
 ): void {
   useEffect(() => {
     if (handle === undefined) return undefined;
-    handle.current = { submit, retryReferences };
+    // After the next paint, so the caret lands after text the same gesture added to the draft.
+    const focus = (): void => {
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (textarea === null) return;
+        textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      });
+    };
+    handle.current = { submit, retryReferences, focus };
     return (): void => {
       handle.current = null;
     };
