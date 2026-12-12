@@ -6,7 +6,7 @@ import {
   applyChatToolExchange,
   applyChatWriteApproval,
 } from "@/lib/chat-tool-events";
-import { watchBufferedModelStatus } from "@/lib/chat-buffered-model-status";
+import { watchBufferedModelStatusLazily } from "@/lib/chat-buffered-model-status-lazy";
 import { watchChatToolConsent } from "@/lib/chat-tool-consent";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import {
@@ -5160,7 +5160,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       request: Pick<SendAttemptRequest, "chat" | "clientTurnId" | "signal" | "optimisticId">,
     ): (() => void) => {
       const clientTurnId = request.clientTurnId;
-      const stopModelStatusWatch = watchBufferedModelStatus(request.signal, (retrying) => {
+      const stopModelStatusWatch = watchBufferedModelStatusLazily(request.signal, (retrying) => {
         if (!isSupersededOrAborted(request.chat.id, request.signal))
           setModelServiceRetrying(retrying);
       });
@@ -6352,7 +6352,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
-      const stopModelStatusWatch = watchBufferedModelStatus(controller.signal, (retrying) => {
+      const stopModelStatusWatch = watchBufferedModelStatusLazily(controller.signal, (retrying) => {
         if (latestSendSignalRef.current === controller.signal) setModelServiceRetrying(retrying);
       });
       try {

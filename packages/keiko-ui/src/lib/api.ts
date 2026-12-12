@@ -4,7 +4,6 @@
  * Never logs response bodies.
  */
 
-import { admitDirectBrowserStreamAsync } from "./browser-stream-capacity";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
 
@@ -195,7 +194,6 @@ import {
   isGitCloneKept,
   isInconclusiveReadinessProbe,
   type GitCloneKept,
-  DESKTOP_CHAT_STREAM_EVENT_TYPES,
   type ChatContextStatusWire,
   type DesktopChatCreateRequestWire,
   type DesktopChatSendRequestWire,
@@ -204,9 +202,7 @@ import {
   type AttachmentTextResponseWire,
   type ConversationAttachmentUploadResponseWire,
   type DesktopChatStreamDoneEvent,
-  type DesktopChatStreamEvent,
   type DesktopChatStreamErrorEvent,
-  type DesktopChatStreamEventType,
   type DesktopChatStreamReadConsentEvent,
   type DesktopChatStreamToolExchangeEvent,
   type DesktopChatStreamWriteApprovalEvent,
@@ -281,7 +277,7 @@ const DEFAULT_READ_TIMEOUT_MS = 15_000;
 // because TypeScript's lib types declare it as always present — the direct check is a condition the
 // compiler believes can never be false, which `no-unnecessary-condition` rejects. The runtime, on
 // an older engine, disagrees; that gap is the entire reason this function exists.
-function combineAbortSignals(caller: AbortSignal, deadline: AbortSignal): AbortSignal {
+export function combineAbortSignals(caller: AbortSignal, deadline: AbortSignal): AbortSignal {
   // The parameter type must match lib.dom's own `any(signals: AbortSignal[])` EXACTLY. Declaring it
   // `readonly AbortSignal[]` here looks harmless and stricter, but it makes the two signatures
   // non-comparable (readonly is not assignable to mutable), so the assertion fails TS2352 — caught
@@ -376,7 +372,7 @@ async function fetchJson<T>(
 // transport's own record of the id; the envelope carries the same id when a route writes it into
 // the body. Either ties this failure to one redacted server diagnostic (#3385 — a refused issue
 // preview names its correlation id in the UI state).
-async function bffFailure(res: Response, method = "GET", path?: string): Promise<ApiError> {
+export async function bffFailure(res: Response, method = "GET", path?: string): Promise<ApiError> {
   let code = "INTERNAL";
   let message = `HTTP ${res.status.toString()}`;
   let envelopeCorrelationId: string | undefined;
@@ -1193,125 +1189,6 @@ export interface CloneRepositoryOptions {
   readonly onProgress?: (progress: CloneRepositoryProgress) => void;
 }
 
-const CLONE_PHASES: ReadonlySet<string> = new Set([
-  "preparing",
-  "receiving",
-  "resolving",
-  "checkout",
-]);
-
-function cloneProgressOf(value: unknown): CloneRepositoryProgress | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const { phase, percent } = value as { phase?: unknown; percent?: unknown };
-  if (typeof phase !== "string" || !CLONE_PHASES.has(phase)) return undefined;
-  if (typeof percent !== "number" || !Number.isFinite(percent)) return undefined;
-  return { phase: phase as CloneRepositoryProgress["phase"], percent };
-}
-
-function cloneStreamEnded(): ApiError {
-  return new ApiError("GIT_CLONE_STREAM_ENDED", "The clone answer ended early.", 502);
-}
-
-interface CloneFailureBody {
-  readonly code?: unknown;
-  readonly message?: unknown;
-  readonly correlationId?: unknown;
-  readonly keptClone?: unknown;
-}
-
-function cloneFailureOf(data: { status?: unknown; body?: unknown }): ApiError {
-  const { error = {} } = (data.body ?? {}) as { error?: CloneFailureBody };
-  const failure = new ApiError(
-    typeof error.code === "string" ? error.code : "INTERNAL",
-    typeof error.message === "string" ? error.message : "The clone failed.",
-    typeof data.status === "number" ? data.status : 500,
-  );
-  return withFailureFacts(failure, error);
-}
-
-/** The failure's correlation id and, for a kept clone, its typed folder, when the body has them. */
-function withFailureFacts(failure: ApiError, error: CloneFailureBody): ApiError {
-  if (typeof error.correlationId === "string") failure.correlationId = error.correlationId;
-  if (isGitCloneKept(error.keptClone)) failure.keptClone = error.keptClone;
-  return failure;
-}
-
-// One stream frame: progress is reported, the result is returned, a failure is thrown.
-function readCloneFrame(
-  frame: string,
-  onProgress: ((progress: CloneRepositoryProgress) => void) | undefined,
-): ProjectResponse | undefined {
-  const lines = frame.split("\n");
-  const event = lines
-    .find((line) => line.startsWith("event:"))
-    ?.slice(6)
-    .trim();
-  if (event !== "progress" && event !== "result" && event !== "failure") return undefined;
-  const text = lines
-    .filter((line) => line.startsWith("data:"))
-    .map((line) => line.slice(5).trimStart())
-    .join("\n");
-  let data: unknown;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    throw cloneStreamEnded();
-  }
-  if (event === "progress") {
-    const progress = cloneProgressOf(data);
-    if (progress !== undefined) onProgress?.(progress);
-    return undefined;
-  }
-  const answer = data as { status?: unknown; body?: unknown };
-  if (event === "failure") throw cloneFailureOf(answer);
-  return answer.body as ProjectResponse;
-}
-
-async function readCloneStream(
-  body: ReadableStream<Uint8Array>,
-  onProgress: CloneRepositoryOptions["onProgress"],
-): Promise<ProjectResponse> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      buffer += decoder.decode(chunk.value, { stream: !chunk.done }).replaceAll("\r\n", "\n");
-      const frames = buffer.split("\n\n");
-      buffer = frames.pop() ?? "";
-      for (const frame of frames) {
-        const result = readCloneFrame(frame, onProgress);
-        if (result !== undefined) return result;
-      }
-      if (chunk.done) throw cloneStreamEnded();
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-async function cloneRepositoryStreaming(
-  input: CloneRepositoryInput,
-  correlationId: string | undefined,
-  options: CloneRepositoryOptions,
-): Promise<ProjectResponse> {
-  const path = "/api/repositories/clone";
-  const body = JSON.stringify(input);
-  const response = await fetch(path, {
-    method: "POST",
-    body,
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
-    headers: buildBffHeaders(
-      { method: "POST", body, headers: { Accept: "text/event-stream" } },
-      correlationId ?? newClientCorrelationId(),
-    ),
-  });
-  if (!response.ok) throw await bffFailure(response, "POST", path);
-  if (response.body === null) throw cloneStreamEnded();
-  return readCloneStream(response.body, options.onProgress);
-}
-
 /**
  * Clones a repository. With `options` the answer streams git's progress and the caller can stop the
  * clone by aborting `options.signal`; without them it is one plain request.
@@ -1329,7 +1206,9 @@ export async function cloneRepository(
           undefined,
           correlationId,
         )
-      : await cloneRepositoryStreaming(input, correlationId, options);
+      : await (
+          await import("./clone-repository-stream")
+        ).cloneRepositoryStreaming(input, correlationId, options);
   clearProjectCache();
   return response;
 }
@@ -1797,144 +1676,6 @@ export interface StreamHandlers {
   readonly onCancelled: () => void;
 }
 
-function parseSseEventName(value: string): DesktopChatStreamEventType | undefined {
-  return DESKTOP_CHAT_STREAM_EVENT_TYPES.includes(value as DesktopChatStreamEventType)
-    ? (value as DesktopChatStreamEventType)
-    : undefined;
-}
-
-function assertNeverStreamEvent(event: never): never {
-  throw new Error(`Unhandled desktop chat stream event: ${JSON.stringify(event)}`);
-}
-
-function malformedDesktopChatStreamError(): ApiError {
-  return new ApiError(
-    "MALFORMED_DESKTOP_CHAT_STREAM_EVENT",
-    "The chat stream returned an invalid event. Retry the request.",
-    502,
-  );
-}
-
-function dispatchToolStreamEvent(
-  candidate: Extract<
-    DesktopChatStreamEvent,
-    { readonly event: "tool-write-approval" | "tool-read-consent" | "tool-exchange" }
-  >,
-  handlers: StreamHandlers,
-): void {
-  switch (candidate.event) {
-    case "tool-write-approval":
-      handlers.onWriteApproval?.(candidate.data);
-      break;
-    case "tool-read-consent":
-      handlers.onReadConsent?.(candidate.data);
-      break;
-    case "tool-exchange":
-      handlers.onToolExchange?.(candidate.data);
-      break;
-  }
-}
-
-type DesktopChatStreamEventGuard = (value: unknown) => value is DesktopChatStreamEvent;
-
-// The stream validation carries every governed Jira write operation an approval may name. Only a
-// Chat turn needs it, so it loads with the first streamed turn instead of with the first page
-// (`check:editor-bundle-size`). It loads before the request is sent.
-async function loadDesktopChatStreamEventGuard(): Promise<DesktopChatStreamEventGuard> {
-  const wire = await import("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire");
-  return wire.isDesktopChatStreamEvent;
-}
-
-// A handler set without a model-status listener simply ignores the notice.
-function notifyModelStatus(handlers: StreamHandlers, state: DesktopChatModelStatusState): void {
-  if (handlers.onModelStatus !== undefined) handlers.onModelStatus(state);
-}
-
-type ModelStreamEvent = Extract<
-  DesktopChatStreamEvent,
-  { readonly event: "model-status" | "model-progress" }
->;
-
-function isModelStreamEvent(event: DesktopChatStreamEvent): event is ModelStreamEvent {
-  return event.event === "model-status" || event.event === "model-progress";
-}
-
-// What the gateway and the model report about the turn, beside its text.
-function dispatchModelStreamEvent(candidate: ModelStreamEvent, handlers: StreamHandlers): void {
-  if (candidate.event === "model-status") notifyModelStatus(handlers, candidate.data.state);
-  else handlers.onModelProgress?.(candidate.data);
-}
-
-// Dispatches a parsed SSE (event, data) pair to the appropriate handler.
-function dispatchSseEvent(
-  eventName: DesktopChatStreamEventType | undefined,
-  parsed: unknown,
-  handlers: StreamHandlers,
-  isStreamEvent: DesktopChatStreamEventGuard,
-): void {
-  const candidate = { event: eventName, data: parsed };
-  if (!isStreamEvent(candidate)) throw malformedDesktopChatStreamError();
-  if (isModelStreamEvent(candidate)) {
-    dispatchModelStreamEvent(candidate, handlers);
-    return;
-  }
-  switch (candidate.event) {
-    case "tool-write-approval":
-    case "tool-read-consent":
-    case "tool-exchange":
-      dispatchToolStreamEvent(candidate, handlers);
-      break;
-    case "token": {
-      handlers.onToken(candidate.data.text);
-      break;
-    }
-    case "done": {
-      handlers.onDone(candidate.data);
-      break;
-    }
-    case "error": {
-      handlers.onError(candidate.data);
-      break;
-    }
-    case "cancelled": {
-      handlers.onCancelled();
-      break;
-    }
-    default:
-      assertNeverStreamEvent(candidate);
-  }
-}
-
-// Processes one chunk of lines from the SSE stream. Returns the updated
-// `pendingEvent` name (carries over across chunk boundaries).
-function processSseLines(
-  lines: readonly string[],
-  pendingEvent: DesktopChatStreamEventType | undefined,
-  handlers: StreamHandlers,
-  isStreamEvent: DesktopChatStreamEventGuard,
-): DesktopChatStreamEventType | undefined {
-  let current = pendingEvent;
-  for (const rawLine of lines) {
-    const line = rawLine.trimEnd();
-    if (line.startsWith("event:")) {
-      current = parseSseEventName(line.slice("event:".length).trim());
-    } else if (line.startsWith("data:")) {
-      const dataText = line.slice("data:".length).trim();
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(dataText) as unknown;
-      } catch {
-        throw malformedDesktopChatStreamError();
-      }
-      dispatchSseEvent(current, parsed, handlers, isStreamEvent);
-      current = undefined;
-    } else if (line === "") {
-      current = undefined;
-    }
-  }
-  return current;
-}
-
 // The BFF writes a keep-alive comment every 15 s while a turn streams (keiko-server sse.ts). A
 // stream that delivers no byte for four intervals is a dead connection — the server process ended
 // or a proxy holds a half-open socket — not a slow model, so the turn fails with a clear error
@@ -1942,268 +1683,18 @@ function processSseLines(
 // headers: Node sends them with the first write, the first token or the first heartbeat.
 export const DESKTOP_CHAT_STREAM_IDLE_LIMIT_MS = 60_000;
 
-// The stalled turn's own request correlation, so the diagnostic joins the failed turn's timeline.
-function stalledDesktopChatStreamError(correlationId: string): ApiError {
-  const error = new ApiError(
-    "DESKTOP_CHAT_STREAM_STALLED",
-    "The connection to Keiko stopped delivering the answer. Retry the request.",
-    504,
-  );
-  error.correlationId = correlationId;
-  return error;
-}
-
-// Races `work` against the idle limit. A stall rejects with the stalled-stream error and runs
-// `onStall`, which closes the half-open connection so the server observes the disconnect and
-// settles the turn.
-async function withinIdleLimit<T>(
-  work: Promise<T>,
-  correlationId: string,
-  onStall: () => void,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const stalled = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(stalledDesktopChatStreamError(correlationId));
-      onStall();
-    }, DESKTOP_CHAT_STREAM_IDLE_LIMIT_MS);
-  });
-  try {
-    return await Promise.race([work, stalled]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function readWithinIdleLimit(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  correlationId: string,
-): Promise<ReadableStreamReadResult<Uint8Array>> {
-  return withinIdleLimit(reader.read(), correlationId, () => {
-    void reader.cancel();
-  });
-}
-
-// Starts the streaming POST and gives up when no response headers arrive within the idle limit.
-// The request follows the caller's signal AND a stall controller (the same combinator every other
-// read uses), so the stall path can abort the half-open request while a caller abort still
-// surfaces as the fetch's own AbortError and never as a stall. The caller's signal stays wired to
-// the response body after the headers arrived.
-async function fetchWithinIdleLimit(
-  url: string,
-  init: RequestInit,
-  signal: AbortSignal,
-  correlationId: string,
-): Promise<Response> {
-  const stall = new AbortController();
-  const pending = fetch(url, { ...init, signal: combineAbortSignals(signal, stall.signal) });
-  return withinIdleLimit(pending, correlationId, () => {
-    stall.abort();
-  });
-}
-
-// `done`, `error` and `cancelled` end the turn. Nothing after them is read and the body is
-// released, so a proxy that keeps the socket half-open after the terminal event cannot turn a
-// settled turn into a late stalled-stream failure (PR #3678 review).
-function terminalAwareHandlers(handlers: StreamHandlers, onTerminal: () => void): StreamHandlers {
-  return {
-    onToken: handlers.onToken,
-    ...(handlers.onToolExchange === undefined ? {} : { onToolExchange: handlers.onToolExchange }),
-    ...(handlers.onReadConsent === undefined ? {} : { onReadConsent: handlers.onReadConsent }),
-    ...(handlers.onWriteApproval === undefined
-      ? {}
-      : { onWriteApproval: handlers.onWriteApproval }),
-    ...(handlers.onModelStatus === undefined ? {} : { onModelStatus: handlers.onModelStatus }),
-    ...(handlers.onModelProgress === undefined
-      ? {}
-      : { onModelProgress: handlers.onModelProgress }),
-    onDone: (payload): void => {
-      onTerminal();
-      handlers.onDone(payload);
-    },
-    onError: (payload): void => {
-      onTerminal();
-      handlers.onError(payload);
-    },
-    onCancelled: (): void => {
-      onTerminal();
-      handlers.onCancelled();
-    },
-  };
-}
-
-// Reads `response.body` as a text/event-stream, buffering partial lines across
-// reads. Dispatches typed events to `handlers`. Respects the passed `signal` —
-// when aborted it stops reading without dispatching further events.
-async function consumeSseStream(
-  body: ReadableStream<Uint8Array>,
-  signal: AbortSignal,
-  streamHandlers: StreamHandlers,
-  correlationId: string,
-  isStreamEvent: DesktopChatStreamEventGuard,
-): Promise<void> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let lineBuffer = "";
-  let pendingEvent: DesktopChatStreamEventType | undefined;
-  let reachedEof = false;
-  let terminated = false;
-  const handlers = terminalAwareHandlers(streamHandlers, () => {
-    terminated = true;
-  });
-
-  try {
-    while (!signal.aborted && !terminated) {
-      const read = await readWithinIdleLimit(reader, correlationId);
-      if (read.done) {
-        reachedEof = true;
-        break;
-      }
-      lineBuffer += decoder.decode(read.value, { stream: true });
-      const lines = lineBuffer.split("\n");
-      lineBuffer = lines.pop() ?? "";
-      pendingEvent = processSseLines(lines, pendingEvent, handlers, isStreamEvent);
-    }
-    // Flush any residual content left in lineBuffer when the stream ends
-    // naturally (EOF). A proxy or buffer that drops the terminal \n\n would
-    // otherwise silently lose the final SSE frame. Skipped on abort because
-    // the contract is "stop reading without dispatching further events".
-    if (reachedEof && lineBuffer !== "") {
-      processSseLines([lineBuffer], pendingEvent, handlers, isStreamEvent);
-    }
-    if (terminated && !reachedEof) void reader.cancel();
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-// Issue #152 Layer 3 — POST to /api/desktop/chat/stream with the same
-// headers/body as sendDesktopChat. If the response is NOT text/event-stream
-// (BFF returned a JSON pre-stream error), only an explicit STREAMING_UNSUPPORTED
-// permits a buffered fallback. Other refusals retain their status and correlation. Reads SSE via
-// handlers. Respects `signal` (abort stops reading immediately).
-//
-// RB-6 / ADR-0173 D5 — rebuilt on the same buildBffHeaders/newClientCorrelationId path
-// bffFetchJson (./http) uses, instead of a hand-built header object, so a streamed chat request
-// carries X-Keiko-Correlation-Id exactly like every other BFF call and a pre-stream failure is
-// traceable by the same id on the thrown ApiError or explicit capability fallback.
+// Issue #152 Layer 3 — POST to /api/desktop/chat/stream with the same headers/body as
+// sendDesktopChat; the reader lives in ./desktop-chat-stream, loaded with the first streamed turn.
+// Only an explicit STREAMING_UNSUPPORTED before any output permits a buffered fallback. Respects
+// `signal` (abort stops reading immediately).
 export async function sendDesktopChatStream(
   input: SendDesktopChatInput,
   signal: AbortSignal,
   handlers: StreamHandlers,
   correlationId = newClientCorrelationId(),
 ): Promise<void> {
-  const isStreamEvent = await loadDesktopChatStreamEventGuard();
-  // A turn holds its connection while it streams, so it takes a slot of the origin's stream pool:
-  // however many Chats and Workbenches stream at once, a connection stays free for a Stop, an
-  // approval or a status read (#4681). A turn that waits for a slot starts once one frees up.
-  const release = await admitDirectBrowserStreamAsync(signal, {
-    correlationId,
-    onWaiting: (waiting) => {
-      handlers.onConnectionWaiting?.(waiting);
-    },
-  });
-  if (release === null) throw new DOMException("The chat turn was cancelled.", "AbortError");
-  try {
-    // Checked inside the try: a turn cancelled right after it got its slot gives the slot back.
-    signal.throwIfAborted();
-    await streamDesktopChatTurn(input, signal, handlers, correlationId, isStreamEvent);
-  } finally {
-    release();
-  }
-}
-
-async function streamDesktopChatTurn(
-  input: SendDesktopChatInput,
-  signal: AbortSignal,
-  handlers: StreamHandlers,
-  correlationId: string,
-  isStreamEvent: Awaited<ReturnType<typeof loadDesktopChatStreamEventGuard>>,
-): Promise<void> {
-  const requestInit: RequestInit = {
-    method: "POST",
-    body: JSON.stringify(input),
-    headers: { Accept: "text/event-stream", "x-keiko-chat-pending-lease": "bounded" },
-  };
-  const res = await fetchWithinIdleLimit(
-    "/api/desktop/chat/stream",
-    { ...requestInit, headers: buildBffHeaders(requestInit, correlationId) },
-    signal,
-    correlationId,
-  );
-  const responseCorrelationId = res.headers.get(CORRELATION_HEADER) ?? correlationId;
-
-  const contentType = res.headers.get("content-type") ?? "";
-  if (!contentType.includes("text/event-stream")) {
-    const failure = await bffFailure(res, "POST", "/api/desktop/chat/stream");
-    failure.correlationId ??= responseCorrelationId;
-    if (failure.code !== "STREAMING_UNSUPPORTED") throw failure;
-    const unavailable = new StreamingUnavailableError(failure.code, failure.message);
-    unavailable.correlationId = failure.correlationId;
-    throw unavailable;
-  }
-
-  if (res.body === null) {
-    const streamingError = new ApiError("INTERNAL", "Response body was null.", res.status);
-    streamingError.correlationId = responseCorrelationId;
-    throw streamingError;
-  }
-
-  handlers.onStarted?.(responseCorrelationId);
-  const watched = unsupportedBeforeOutput(handlers);
-  await consumeSseStream(res.body, signal, watched.handlers, responseCorrelationId, isStreamEvent);
-  throwIfUnsupportedBeforeOutput(watched.unsupported(), responseCorrelationId);
-}
-
-function throwIfUnsupportedBeforeOutput(
-  unsupported: SseErrorPayload | undefined,
-  responseCorrelationId: string,
-): void {
-  if (unsupported === undefined) return;
-  const unavailable = new StreamingUnavailableError(unsupported.code, unsupported.message);
-  unavailable.correlationId = unsupported.correlationId ?? responseCorrelationId;
-  throw unavailable;
-}
-
-// A turn that waited behind the same chat's running turn opens its stream early to keep the
-// connection alive (Codex review #5). Its STREAMING_UNSUPPORTED refusal then arrives as an SSE
-// error frame instead of a JSON status, so the same buffered fallback stays available when no
-// output was delivered yet.
-function unsupportedBeforeOutput(handlers: StreamHandlers): {
-  readonly handlers: StreamHandlers;
-  readonly unsupported: () => SseErrorPayload | undefined;
-} {
-  let delivered = false;
-  let unsupported: SseErrorPayload | undefined;
-  const mark =
-    <A extends unknown[]>(handler: ((...args: A) => void) | undefined) =>
-    (...args: A): void => {
-      delivered = true;
-      handler?.(...args);
-    };
-  return {
-    handlers: {
-      ...handlers,
-      onToken: mark(handlers.onToken),
-      ...(handlers.onToolExchange === undefined
-        ? {}
-        : { onToolExchange: mark(handlers.onToolExchange) }),
-      ...(handlers.onReadConsent === undefined
-        ? {}
-        : { onReadConsent: mark(handlers.onReadConsent) }),
-      ...(handlers.onWriteApproval === undefined
-        ? {}
-        : { onWriteApproval: mark(handlers.onWriteApproval) }),
-      onError: (payload): void => {
-        if (!delivered && payload.code === "STREAMING_UNSUPPORTED") {
-          unsupported = payload;
-          return;
-        }
-        handlers.onError(payload);
-      },
-    },
-    unsupported: () => unsupported,
-  };
+  const { streamDesktopChat } = await import("./desktop-chat-stream");
+  await streamDesktopChat(input, signal, handlers, correlationId);
 }
 
 // ---------------------------------------------------------------------------

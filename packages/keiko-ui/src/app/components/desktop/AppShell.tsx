@@ -26,8 +26,10 @@ import { GlobalSupportReportAction } from "./SupportReportButton";
 import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
 import { useBackendHealth, type BackendHealth } from "./hooks/useBackendHealth";
 import { useWindowTypeLimitNotice, type WindowTypeLimitNoticeState } from "./WindowTypeLimitNotice";
-import { ModelSpeedThresholdsContext } from "./model-speed/ModelSpeedThresholdsContext";
-import { modelSpeedThresholdsOf } from "@/lib/model-speed";
+import {
+  ModelSpeedThresholdsContext,
+  modelSpeedThresholdsOf,
+} from "./model-speed/ModelSpeedThresholdsContext";
 import { AppShellBoundary } from "./AppShellBoundary";
 import { AppBootPlaceholder } from "./AppBootPlaceholder";
 import { ChatSessionProvider } from "./context/ChatSessionContext";

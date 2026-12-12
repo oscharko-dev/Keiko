@@ -3164,11 +3164,12 @@ function makeSseResponse(stream: ReadableStream<Uint8Array>): Response {
 // Field report 1.1.13: when the process serving a streamed turn ended, the UI showed "Receiving
 // response" indefinitely. A stream silent for longer than four keep-alive intervals fails closed.
 describe("sendDesktopChatStream — stalled stream watchdog", () => {
-  // The stream validation loads on demand before the request. The watchdog covers the network
-  // phases after it, so these fake-timer cases start from a loaded validator, as every turn after
-  // the first does.
+  // The stream reader and its validation load on demand before the request. The watchdog covers
+  // the network phases after them, so these fake-timer cases start from loaded modules, as every
+  // turn after the first does.
   beforeAll(async () => {
     await import("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire");
+    await import("./desktop-chat-stream");
   });
 
   afterEach(() => {

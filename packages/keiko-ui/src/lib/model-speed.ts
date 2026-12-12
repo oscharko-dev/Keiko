@@ -3,13 +3,12 @@
 // Workbench, which both read it from the answer text they already show, so no request carries any
 // extra data. A token is estimated as four characters, the common rule of thumb for the BPE
 // tokenizers behind OpenAI-compatible gateways; the indicator says "about" for that reason.
-import {
+import type { ModelSpeedThresholds } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+
+export {
   DEFAULT_MODEL_SPEED_THRESHOLDS,
-  isModelSpeedThresholds,
   type ModelSpeedThresholds,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
-
-export { DEFAULT_MODEL_SPEED_THRESHOLDS, type ModelSpeedThresholds };
 
 export const MODEL_SPEED_CHARS_PER_TOKEN = 4;
 /** The rate is measured over this rolling window. */
@@ -143,11 +142,6 @@ export function modelSpeedLevel(
     return "moderate";
   }
   return plainLevel(rate, thresholds);
-}
-
-/** The thresholds the server named, or the defaults for an older or invalid answer. */
-export function modelSpeedThresholdsOf(value: unknown): ModelSpeedThresholds {
-  return isModelSpeedThresholds(value) ? value : DEFAULT_MODEL_SPEED_THRESHOLDS;
 }
 
 /** A rate as people read it: one decimal below ten, whole numbers above. */

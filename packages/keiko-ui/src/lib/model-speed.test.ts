@@ -9,7 +9,6 @@ import {
   formatTokensPerSecond,
   formatWaitDuration,
   modelSpeedLevel,
-  modelSpeedThresholdsOf,
   observeModelText,
   rawTokensPerSecond,
   startModelSpeedTrace,
@@ -17,6 +16,7 @@ import {
   timeToFirstTokenMs,
   type ModelSpeedTrace,
 } from "./model-speed";
+import { modelSpeedThresholdsOf } from "../app/components/desktop/model-speed/ModelSpeedThresholdsContext";
 
 // A stream that shows `tokensPerSecond` worth of text every 250 ms from `from` to `to`.
 function stream(
