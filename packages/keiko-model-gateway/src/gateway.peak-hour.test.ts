@@ -28,15 +28,23 @@ const DONE = encoder.encode("data: [DONE]\n\n");
 // One step of a simulated provider answer: wait (fake time), then send bytes.
 type Step = { readonly waitMs: number } | { readonly send: Uint8Array };
 
-function rejectOnAbort(signal: AbortSignal | null | undefined, reject: (error: unknown) => void) {
+function abortReason(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason : new Error("aborted");
+}
+
+function rejectOnAbort(
+  signal: AbortSignal | null | undefined,
+  reject: (error: Error) => void,
+): void {
   if (signal?.aborted === true) {
-    reject(signal.reason);
+    reject(abortReason(signal));
     return;
   }
   signal?.addEventListener(
     "abort",
     () => {
-      reject(signal.reason);
+      reject(abortReason(signal));
     },
     { once: true },
   );
@@ -83,13 +91,17 @@ type ProviderTurn =
 interface SimulatedProvider {
   readonly fetchImpl: typeof fetch;
   readonly requests: () => number;
+  /** When each request reached the provider, on the test's fake clock. */
+  readonly requestTimes: () => readonly number[];
 }
 
 function simulatedProvider(turns: readonly ProviderTurn[]): SimulatedProvider {
   let requests = 0;
+  const requestTimes: number[] = [];
   const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
     const turn = turns[Math.min(requests, turns.length - 1)];
     requests += 1;
+    requestTimes.push(Date.now());
     if (turn === undefined) throw new Error("no scripted turn");
     if (turn.kind === "status") {
       return new Response(JSON.stringify({ error: { message: "overloaded" } }), {
@@ -114,7 +126,7 @@ function simulatedProvider(turns: readonly ProviderTurn[]): SimulatedProvider {
     }
     return scriptedStream(turn.steps ?? ANSWER_STEPS, init?.signal);
   }) as typeof fetch;
-  return { fetchImpl, requests: () => requests };
+  return { fetchImpl, requests: () => requests, requestTimes: () => requestTimes };
 }
 
 function gatewayFor(provider: SimulatedProvider, maxRetries = 2): Gateway {
@@ -156,7 +168,7 @@ async function readWhileTimePasses(
   stream: AsyncIterable<GatewayStreamChunk>,
   stepMs = MINUTE,
 ): Promise<{ readonly text: string; readonly response: NormalizedResponse }> {
-  let settled = false;
+  const progress = { settled: false };
   const reading = (async (): Promise<{ text: string; response: NormalizedResponse }> => {
     let text = "";
     for await (const chunk of stream) {
@@ -165,11 +177,11 @@ async function readWhileTimePasses(
     }
     throw new Error("stream ended without an answer");
   })().finally(() => {
-    settled = true;
+    progress.settled = true;
   });
   // Keep a rejection from being reported as unhandled while time is still advancing.
   reading.catch(() => undefined);
-  for (let guard = 0; !settled && guard < 600; guard += 1) {
+  for (let guard = 0; !progress.settled && guard < 600; guard += 1) {
     await vi.advanceTimersByTimeAsync(stepMs);
   }
   return reading;
@@ -244,7 +256,6 @@ describe("a chat stream at peak hours (simulated slow, stalling and overloaded g
       { kind: "answer", headerDelayMs: 3 * MINUTE },
     ]);
     const notices: GatewayRetryNotice[] = [];
-    const started = Date.now();
     const answer = await readWhileTimePasses(
       gatewayFor(provider).chatStream(
         chatRequest({
@@ -256,8 +267,11 @@ describe("a chat stream at peak hours (simulated slow, stalling and overloaded g
     );
     expect(answer.text).toBe("Keiko waited.");
     expect(provider.requests()).toBe(8);
-    // Six Retry-After waits of 45 s each were honored before the gateway asked again.
-    expect(Date.now() - started).toBeGreaterThanOrEqual(6 * 45_000);
+    // Each of the six Retry-After waits of 45 s was honored before the gateway asked again.
+    const times = provider.requestTimes();
+    const gaps = times.slice(1, 7).map((at, index) => at - (times[index] ?? at));
+    expect(gaps).toHaveLength(6);
+    expect(gaps.filter((gap) => gap < 45_000)).toEqual([]);
     expect(notices[0]).toMatchObject({ kind: "scheduled", retryPolicy: "outage-window" });
     expect(notices.at(-1)).toEqual({ kind: "settled", outcome: "answered" });
   });
@@ -298,6 +312,41 @@ describe("a chat stream at peak hours (simulated slow, stalling and overloaded g
       ),
     );
     await vi.advanceTimersByTimeAsync(4 * MINUTE);
+    cancel.abort();
+    await expect(reading).rejects.toBeInstanceOf(CancelledError);
+    expect(provider.requests()).toBe(1);
+  });
+
+  it("rides out bad gateways and server errors too", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const provider = simulatedProvider([
+      { kind: "status", status: 502 },
+      { kind: "status", status: 500 },
+      { kind: "status", status: 529 },
+      { kind: "status", status: 502 },
+      { kind: "answer" },
+    ]);
+    const answer = await readWhileTimePasses(
+      gatewayFor(provider).chatStream(chatRequest({ outagePolicy: "outage-window" })),
+      5_000,
+    );
+    expect(answer.text).toBe("Keiko waited.");
+    expect(provider.requests()).toBe(5);
+  });
+
+  it("lets the person cancel while Keiko waits out a Retry-After", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const provider = simulatedProvider([
+      { kind: "status", status: 429, retryAfterSeconds: 600 },
+      { kind: "answer" },
+    ]);
+    const cancel = new AbortController();
+    const reading = readWhileTimePasses(
+      gatewayFor(provider).chatStream(
+        chatRequest({ outagePolicy: "outage-window", cancellationSignal: cancel.signal }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
     cancel.abort();
     await expect(reading).rejects.toBeInstanceOf(CancelledError);
     expect(provider.requests()).toBe(1);

@@ -391,8 +391,8 @@ At peak hours a customer's model gateway (often LiteLLM in front of a shared dep
 anywhere between very fast and extremely slow. Keiko stays attached and keeps waiting while the
 connection is alive; slowness alone never ends a Chat turn, a Coding run or a tool call.
 
-- **Chat and Coding use the outage window.** Retryable gateway answers (429, 502, 503, 504, a reset
-  before any content) are retried with jittered backoff that honours `Retry-After`, for up to the
+- **Chat and Coding use the outage window.** Retryable gateway answers (429, 500, 502, 503, 529, a reset
+  before any content; a 504 stays terminal) are retried with jittered backoff that honours `Retry-After`, for up to the
   outage window, in streamed Chat turns as in Coding runs. Knowledge-grounded answers and the
   buffered Chat fallback still fail fast on an outage; bringing them under the window is open work. A stream is never replayed after content reached the person,
   and non-retryable errors (for example 400) fail at once. The person can always cancel.
