@@ -47,7 +47,17 @@ export const CHAT_STREAM_MODEL_STATUS_OPERATION = defineActivityLogOperation({
       values: ["retry-scheduled", "admission-wait"],
     },
     attempt: { type: "integer", dataClass: "count", required: false },
-    // Whether the frame reached the person's stream: `false` when the stream had already ended.
+    // Where the state went (Codex review #12): a `model-status` frame on a streamed turn's stream,
+    // or the status a buffered request's window polls. A polled status is stored, not transmitted:
+    // the window may read it or not before it clears.
+    delivery: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["stream-frame", "polled-status"],
+    },
+    // `stream-frame`: whether the frame reached the person's stream (`false` when the stream had
+    // already ended). `polled-status`: whether the state was stored for the window to read.
     written: { type: "boolean", dataClass: "closed-enum", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -94,24 +104,32 @@ export interface ChatModelWaitTrace {
  * synchronously; a failure is recorded on the gateway's own `gateway.retry.observer-failed` line
  * and never changes the call.
  */
+export type ChatModelStatusDelivery = "stream-frame" | "polled-status";
+
 export function chatModelWaitTrace(
   write: (state: DesktopChatModelStatusState) => boolean,
   correlationId: string | undefined,
+  delivery: ChatModelStatusDelivery = "stream-frame",
   log: Pick<ProcessServerLogSink, "write"> = processServerLogSink(),
 ): ChatModelWaitTrace {
+  const record = (
+    state: DesktopChatModelStatusState,
+    notice: Exclude<GatewayRetryNotice, { kind: "settled" }> | undefined,
+  ): void => {
+    recordChatModelStatus(log, correlationId, { state, delivery, written: write(state) }, notice);
+  };
   let waiting = false;
   const observer: GatewayRetryObserver = (notice: GatewayRetryNotice): void => {
     if (notice.kind === "settled") {
       // Any settled call ends the outage it waited through; a later call reports its own.
       const recovered = waiting && notice.outcome === "answered";
       waiting = false;
-      if (recovered)
-        recordChatModelStatus(log, correlationId, "recovered", write("recovered"), undefined);
+      if (recovered) record("recovered", undefined);
       return;
     }
     if (waiting) return;
     waiting = true;
-    recordChatModelStatus(log, correlationId, "retrying", write("retrying"), notice);
+    record("retrying", notice);
   };
   return { policy: { outagePolicy: "outage-window", retryObserver: observer } };
 }
@@ -119,8 +137,11 @@ export function chatModelWaitTrace(
 function recordChatModelStatus(
   log: Pick<ProcessServerLogSink, "write">,
   correlationId: string | undefined,
-  state: DesktopChatModelStatusState,
-  written: boolean,
+  status: {
+    readonly state: DesktopChatModelStatusState;
+    readonly delivery: ChatModelStatusDelivery;
+    readonly written: boolean;
+  },
   notice: Exclude<GatewayRetryNotice, { kind: "settled" }> | undefined,
 ): void {
   log.write(
@@ -128,9 +149,10 @@ function recordChatModelStatus(
       CHAT_STREAM_MODEL_STATUS_OPERATION,
       { level: "info", correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
       {
-        state,
+        state: status.state,
         ...triggerFields(notice),
-        written,
+        delivery: status.delivery,
+        written: status.written,
         completeness: "complete",
         loss: "none",
       },

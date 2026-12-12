@@ -4105,6 +4105,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      delivery: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["stream-frame", "polled-status"],
+      },
       written: {
         type: "boolean",
         dataClass: "closed-enum",

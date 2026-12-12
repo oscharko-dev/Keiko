@@ -1710,12 +1710,16 @@ settled Build run with no tool call) and writes nothing new.
 `chat.stream.model-status` records each status frame a Chat turn sends while the gateway retries
 under the outage window: `state` is `retrying` (once per outage, `trigger` `retry-scheduled` or
 `admission-wait`, with the gateway's `attempt`) or `recovered` (the answer arrived after a retry).
-`written` says whether the frame reached the browser; a detached or cancelled turn records `false`
-instead of writing. The gateway settles a streamed call when it ends, so a `recovered` line can come
-after the answer's first tokens. A buffered send or regeneration records the same line with
-`written` `true` when it stores the state for its chat instead of writing a frame; the Chat window
-reads that state from `GET /api/desktop/chat/model-status` while the request is open, and a settled
-call clears it. The line carries no prompt, answer, endpoint or model name.
+`delivery` says where the state went: `stream-frame` for a streamed turn's `model-status` frame,
+whose `written` says whether the frame reached the browser (a detached or cancelled turn records
+`false` instead of writing). The gateway settles a streamed call when it ends, so a `recovered` line
+can come after the answer's first tokens. A buffered send, regeneration or knowledge-grounded answer
+records `delivery` `polled-status`: the state is stored under the random status key the Chat window
+sent with that request (`x-keiko-chat-status-key`), `written` says it was stored, and the window
+reads it from `GET /api/desktop/chat/model-status?statusKey=` while the request is open. A stored
+state is not a transmitted one: an outage that clears between two polls is never shown. A settled
+call clears it, and a second request for the same chat never reads another request's state. The
+line carries no prompt, answer, endpoint or model name.
 
 ## Reasoning, tool arguments and answer repair
 

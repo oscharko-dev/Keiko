@@ -22,7 +22,8 @@ describe("watchBufferedModelStatus", () => {
         Promise.resolve({ state: states[read.mock.calls.length - 1] ?? "waiting" }),
       );
     const published: boolean[] = [];
-    const stop = watchBufferedModelStatus("chat-1", new AbortController().signal, (retrying) => {
+    const request = new AbortController();
+    const stop = watchBufferedModelStatus(request.signal, (retrying) => {
       published.push(retrying);
     });
     for (let poll = 0; poll < states.length; poll += 1)
@@ -30,7 +31,11 @@ describe("watchBufferedModelStatus", () => {
     stop();
     await vi.advanceTimersByTimeAsync(BUFFERED_MODEL_STATUS_POLL_MS * 3);
     expect(read).toHaveBeenCalledTimes(states.length);
-    expect(read.mock.calls[0]?.[0]).toBe("chat-1");
+    // Codex review #11: the watch reads its own request's status key, the one the request sends.
+    expect(read.mock.calls[0]?.[0]).toBe(api.chatModelStatusKey(request.signal));
+    expect(api.chatModelStatusKey(new AbortController().signal)).not.toBe(
+      api.chatModelStatusKey(request.signal),
+    );
     expect(published).toEqual([true, false]);
   });
 
@@ -41,7 +46,7 @@ describe("watchBufferedModelStatus", () => {
       .mockResolvedValue({ state: "retrying" });
     const request = new AbortController();
     const publish = vi.fn();
-    watchBufferedModelStatus("chat-1", request.signal, publish);
+    watchBufferedModelStatus(request.signal, publish);
     request.abort();
     await vi.advanceTimersByTimeAsync(BUFFERED_MODEL_STATUS_POLL_MS * 3);
     expect(read).not.toHaveBeenCalled();
@@ -58,7 +63,7 @@ describe("watchBufferedModelStatus", () => {
       .mockRejectedValueOnce(new api.ApiError("INTERNAL", "HTTP 500", 500))
       .mockResolvedValue({ state: "retrying" });
     const publish = vi.fn();
-    const stop = watchBufferedModelStatus("chat-1", new AbortController().signal, publish);
+    const stop = watchBufferedModelStatus(new AbortController().signal, publish);
     await vi.advanceTimersByTimeAsync(BUFFERED_MODEL_STATUS_POLL_MS * 2);
     stop();
     expect(read).toHaveBeenCalledTimes(2);

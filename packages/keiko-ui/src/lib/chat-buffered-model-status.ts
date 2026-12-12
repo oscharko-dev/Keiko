@@ -1,4 +1,4 @@
-import { ApiError, readDesktopChatModelStatus } from "./api";
+import { ApiError, chatModelStatusKey, readDesktopChatModelStatus } from "./api";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { bffRequestErrorKind } from "./http";
@@ -7,16 +7,18 @@ import { bffRequestErrorKind } from "./http";
 export const BUFFERED_MODEL_STATUS_POLL_MS = 2000;
 
 /**
- * Watches a buffered Chat send or regeneration (Codex review 2026-12-12): a request that answers
- * only when it ends cannot carry the streamed turn's `model-status` frames, so the window asks the
- * server while it is open and shows the calm "gateway busy" notice while Keiko retries. Returns
- * the stop; the watch also ends with the request's signal.
+ * Watches a buffered Chat send, regeneration or grounded answer (Codex review 2026-12-12): a
+ * request that answers only when it ends cannot carry the streamed turn's `model-status` frames, so
+ * the window asks the server while it is open and shows the calm "gateway busy" notice while Keiko
+ * retries. It reads the status of the request `signal` cancels (its status key), never its chat's,
+ * so a queued request never shows another request's retry. Returns the stop; the watch also ends
+ * with the request's signal.
  */
 export function watchBufferedModelStatus(
-  chatId: string,
   signal: AbortSignal,
   publish: (retrying: boolean) => void,
 ): () => void {
+  const statusKey = chatModelStatusKey(signal);
   const stop = new AbortController();
   const combined = AbortSignal.any([signal, stop.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -24,7 +26,7 @@ export function watchBufferedModelStatus(
   const poll = async (): Promise<void> => {
     if (combined.aborted) return;
     try {
-      const retrying = (await readDesktopChatModelStatus(chatId, combined)).state === "retrying";
+      const retrying = (await readDesktopChatModelStatus(statusKey, combined)).state === "retrying";
       if (!combined.aborted && retrying !== previous) {
         previous = retrying;
         publish(retrying);

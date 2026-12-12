@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7f6a3d277b0f7509b78276f154be6161a6b27b4f1b7854a81c4a824671ee5fd4",
+    "catalogDigest": "c396d032909cf4d028261ef60dc4bc3dfef9412e86ba3fbd7e979698c53cc30c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4255,6 +4255,12 @@
             "dataClass": "count",
             "required": false
           },
+          "delivery": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["stream-frame", "polled-status"]
+          },
           "written": {
             "type": "boolean",
             "dataClass": "closed-enum",
@@ -4268,7 +4274,7 @@
         "proofIds": ["chat.stream.model-status.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/chat-model-wait.ts:26",
-        "emitterSites": ["packages/keiko-server/src/chat-model-wait.ts:127"]
+        "emitterSites": ["packages/keiko-server/src/chat-model-wait.ts:148"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -80452,6 +80458,12 @@
                   "required": false
                 },
                 {
+                  "name": "delivery",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
                   "name": "state",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -139933,7 +139945,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1926",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1925",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140739,7 +140751,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2311",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2310",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140869,7 +140881,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1478",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1477",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

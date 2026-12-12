@@ -8,7 +8,10 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 
-function harness(writable = true): {
+function harness(
+  writable = true,
+  delivery: "stream-frame" | "polled-status" = "stream-frame",
+): {
   readonly frames: DesktopChatModelStatusState[];
   readonly lines: ServerLogEvent[];
   readonly trace: ReturnType<typeof chatModelWaitTrace>;
@@ -22,6 +25,7 @@ function harness(writable = true): {
       return true;
     },
     "chat-turn-correlation",
+    delivery,
     { write: (event): void => void lines.push(event) },
   );
   return { frames, lines, trace };
@@ -61,12 +65,34 @@ describe("a Chat turn that waits for an overloaded model gateway", () => {
         state: "retrying",
         trigger: "retry-scheduled",
         attempt: 1,
+        delivery: "stream-frame",
         written: true,
       }),
-      expect.objectContaining({ state: "recovered", written: true }),
+      expect.objectContaining({ state: "recovered", delivery: "stream-frame", written: true }),
     ]);
     expect(lines[0]?.correlationId).toBe("chat-turn-correlation");
     expect(lines[1]?.extra).not.toHaveProperty("attempt");
+  });
+
+  // Codex review #12: a buffered request stores its state for the window to poll. The line says
+  // so, so a state that cleared between two polls is never read as one the person saw.
+  it("records a buffered request's state as polled status, also when it clears before a poll", () => {
+    const { frames, lines, trace } = harness(true, "polled-status");
+    const observer = observe(trace);
+    observer({ kind: "scheduled", attempt: 1, retryPolicy: "outage-window" });
+    observer({ kind: "settled", outcome: "answered" });
+    expect(frames).toEqual(["retrying", "recovered"]);
+    expect(
+      lines.map((line) =>
+        expectActivityLogProof(
+          "chat.stream.model-status.emitted-line",
+          formatActivityLogProofLine(line),
+        ),
+      ),
+    ).toEqual([
+      expect.objectContaining({ state: "retrying", delivery: "polled-status", written: true }),
+      expect.objectContaining({ state: "recovered", delivery: "polled-status", written: true }),
+    ]);
   });
 
   it("names a wait behind the breaker as an admission wait", () => {

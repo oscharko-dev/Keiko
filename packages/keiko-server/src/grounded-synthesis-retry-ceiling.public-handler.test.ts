@@ -23,6 +23,7 @@ import {
   type GroundedSynthesisCallBudget,
 } from "./grounded-answer.js";
 import * as groundedSynthesis from "./grounded-answer.js";
+import { readBufferedChatModelStatus } from "./chat-buffered-model-status.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import {
   handleGroundedAsk,
@@ -320,7 +321,11 @@ async function compatibilityLoopback(): Promise<{
   };
 }
 
-function route(chatId: string, content = "Explain src/Feature.ts"): RouteContext {
+function route(
+  chatId: string,
+  content = "Explain src/Feature.ts",
+  headers: IncomingMessage["headers"] = {},
+): RouteContext {
   const req = Readable.from([
     Buffer.from(
       JSON.stringify({
@@ -331,7 +336,7 @@ function route(chatId: string, content = "Explain src/Feature.ts"): RouteContext
       }),
     ),
   ]) as IncomingMessage;
-  req.headers = {};
+  req.headers = headers;
   return {
     req,
     res: new EventEmitter() as RouteContext["res"],
@@ -774,11 +779,29 @@ describe("the shared two-call ceiling across actual configured gateway synthesis
 
   // Owner decision 2026-12-12 (slow gateways): a grounded answer keeps waiting through a gateway
   // outage, and the gateway's retries stay inside the logical synthesis attempt they retry.
+  // Codex review #4: the Chat window hears that Keiko keeps trying through the status key it sent.
   it("rides out a gateway outage without spending the second synthesis call", async () => {
     const requests = installProvider([TRANSIENT, TRANSIENT, TRANSIENT, TRANSIENT, CITED]);
     const { deps, chatId } = configuredRuntime(0, undefined, undefined, 1024, 32768, 600_000);
     const budgets = observeActualSynthesisBudgets();
-    const result = await handleGroundedAsk(route(chatId), deps);
+    const statusKey = "9c1e2d3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+    const provider = globalThis.fetch;
+    const statusAtRequest: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((url, init) => {
+        statusAtRequest.push(readBufferedChatModelStatus(deps.store, statusKey).state);
+        return provider(url, init);
+      }),
+    );
+    const result = await handleGroundedAsk(
+      route(chatId, undefined, { "x-keiko-chat-status-key": statusKey }),
+      deps,
+    );
+    expect(statusAtRequest.at(0)).toBe("waiting");
+    expect(statusAtRequest).toContain("retrying");
+    expect(readBufferedChatModelStatus(deps.store, statusKey).state).toBe("waiting");
+    expect(readPersistedActivityLog(stateDir)).toContain('"delivery":"polled-status"');
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ content: CITED });
     expect(requests).toHaveLength(5);

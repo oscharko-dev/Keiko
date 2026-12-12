@@ -5154,14 +5154,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       request: Pick<SendAttemptRequest, "chat" | "clientTurnId" | "signal" | "optimisticId">,
     ): (() => void) => {
       const clientTurnId = request.clientTurnId;
-      const stopModelStatusWatch = watchBufferedModelStatus(
-        request.chat.id,
-        request.signal,
-        (retrying) => {
-          if (!isSupersededOrAborted(request.chat.id, request.signal))
-            setModelServiceRetrying(retrying);
-        },
-      );
+      const stopModelStatusWatch = watchBufferedModelStatus(request.signal, (retrying) => {
+        if (!isSupersededOrAborted(request.chat.id, request.signal))
+          setModelServiceRetrying(retrying);
+      });
       const stopConsentWatch = watchChatToolConsent(
         request.chat,
         request.chat.projectPath,
@@ -6350,13 +6346,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
-      const stopModelStatusWatch = watchBufferedModelStatus(
-        chat.id,
-        controller.signal,
-        (retrying) => {
-          if (latestSendSignalRef.current === controller.signal) setModelServiceRetrying(retrying);
-        },
-      );
+      const stopModelStatusWatch = watchBufferedModelStatus(controller.signal, (retrying) => {
+        if (latestSendSignalRef.current === controller.signal) setModelServiceRetrying(retrying);
+      });
       try {
         updateOwnedSendStatus(controller.signal, "contacting");
         const result = await regenerateDesktopChat(

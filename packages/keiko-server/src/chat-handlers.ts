@@ -20,7 +20,7 @@ import {
   withChatContentPolicy,
 } from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
-import { withBufferedChatModelStatus } from "./chat-buffered-model-status.js";
+import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
 import { raceAbort } from "./abort-race.js";
 import {
   mappedConversationReadinessError,
@@ -28,7 +28,6 @@ import {
 } from "./conversation-readiness-admission.js";
 import { logChatCreationIntent } from "./store/chatCreationIntents.js";
 import { resolveRegisteredWorkspaceProjectPath } from "./workspace-root-identity.js";
-import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
 import {
   gitDescriptionSkillRefusal,
   parseExpectedSkillSelectionRevision,
@@ -2776,7 +2775,7 @@ async function assembleAndCallBuffered(
     return model;
   }
   const guarded = withMarkdownSkillAdmission(
-    withBufferedChatModelStatus(model, deps.store, prepared.chat.id, correlationId),
+    model,
     deps.store.markdownSkills,
     snapshot.currentUserMessageId,
     deps.markdownSkillAuthority,
@@ -4174,7 +4173,7 @@ export async function handleSendDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  const deps = bufferedChatRequestDeps(ctx, requestDeps);
   const cancellation = createChatApprovalRequest(ctx, deps, "desktop chat request cancelled");
   try {
     const parsed = await parseDesktopChatSend(ctx, deps, cancellation.signal);
@@ -4813,7 +4812,7 @@ async function assembleAndCallRegeneration(
   );
   if (isRouteResult(model)) return model;
   const response = await withMarkdownSkillAdmission(
-    withBufferedChatModelStatus(model, deps.store, prepared.chat.id, correlationId),
+    model,
     deps.store.markdownSkills,
     prepared.turn.user.id,
     deps.markdownSkillAuthority,
@@ -4866,7 +4865,7 @@ export async function handleRegenerateDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  const deps = bufferedChatRequestDeps(ctx, requestDeps);
   const cancellation = createRequestCancellation(ctx, "desktop regeneration cancelled");
   try {
     const prepared = await parseDesktopChatRegenerate(ctx, deps, cancellation.signal);

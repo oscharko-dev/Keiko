@@ -39,7 +39,7 @@ import {
   withChatContentPolicy,
 } from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
-import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
+import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
 import { promptFitRedactor } from "./grounded-prompt-redactor.js";
 import {
   parseExpectedSkillSelectionRevision,
@@ -4063,7 +4063,9 @@ export async function handleGroundedAsk(
   multiSource?: MultiSourceSeam,
   hybrid?: HybridSeam,
 ): Promise<RouteResult> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  // Every grounded answer resolves its model through `modelPortFactory`, so the window's status
+  // key reaches the synthesis and repair calls of every grounded path (Codex review #4).
+  const deps = bufferedChatRequestDeps(ctx, requestDeps);
   const cancellation = createChatApprovalRequest(ctx, deps, "grounded request cancelled");
   try {
     const prepared = await prepareGroundedAsk(ctx, deps, cancellation.signal);

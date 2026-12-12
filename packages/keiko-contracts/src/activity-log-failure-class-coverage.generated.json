@@ -5149,6 +5149,12 @@
               "required": false
             },
             {
+              "name": "delivery",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
               "name": "state",
               "type": "string",
               "dataClass": "closed-enum",

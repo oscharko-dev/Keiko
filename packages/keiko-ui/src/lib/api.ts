@@ -232,6 +232,7 @@ import {
   isBoundedText,
   isRecordValue,
 } from "./api-shared-primitives";
+import { secureRandomId } from "./secure-random";
 
 export { ApiError, GITHUB_ISSUE_BINDING_ID_MAX_CHARS, isBoundedText, isRecordValue };
 export { SHA256_HEX } from "./api-shared-primitives";
@@ -1609,6 +1610,25 @@ function pendingApprovalLeaseHeaders(
   return clientTurnId === undefined || !retain ? {} : { "x-keiko-chat-pending-lease": "bounded" };
 }
 
+// A buffered Chat request (send, regeneration, grounded answer) names a random status key the
+// window polls while the request is open (Codex review #11): one per request, made from its own
+// abort signal, so a second request for the same chat never reads another request's retry state.
+const chatModelStatusKeys = new WeakMap<AbortSignal, string>();
+
+/** The status key of the buffered Chat request that `signal` cancels. */
+export function chatModelStatusKey(signal: AbortSignal): string {
+  let key = chatModelStatusKeys.get(signal);
+  if (key === undefined) {
+    key = secureRandomId("status");
+    chatModelStatusKeys.set(signal, key);
+  }
+  return key;
+}
+
+function chatModelStatusHeaders(signal: AbortSignal | undefined): Record<string, string> {
+  return signal === undefined ? {} : { "x-keiko-chat-status-key": chatModelStatusKey(signal) };
+}
+
 export async function sendDesktopChat(
   input: SendDesktopChatInput,
   signal?: AbortSignal,
@@ -1621,7 +1641,10 @@ export async function sendDesktopChat(
       method: "POST",
       body: JSON.stringify(input),
       signal: signal ?? null,
-      headers: pendingApprovalLeaseHeaders(input.clientTurnId, retainPendingApproval),
+      headers: {
+        ...pendingApprovalLeaseHeaders(input.clientTurnId, retainPendingApproval),
+        ...chatModelStatusHeaders(signal),
+      },
     },
     undefined,
     correlationId,
@@ -1700,19 +1723,20 @@ export async function regenerateDesktopChat(
     method: "POST",
     body: JSON.stringify(input),
     signal: signal ?? null,
+    headers: chatModelStatusHeaders(signal),
   });
 }
 
 /**
- * Whether a buffered Chat send or regeneration of this chat waits through an overloaded gateway
+ * Whether the buffered Chat request with this status key waits through an overloaded gateway
  * (Codex review 2026-12-12). Read while that request is open; anything but `retrying` is waiting.
  */
 export async function readDesktopChatModelStatus(
-  chatId: string,
+  statusKey: string,
   signal?: AbortSignal,
 ): Promise<DesktopChatModelStatusView> {
   const value = await fetchJson<unknown>(
-    `/api/desktop/chat/model-status?chatId=${encodeURIComponent(chatId)}`,
+    `/api/desktop/chat/model-status?statusKey=${encodeURIComponent(statusKey)}`,
     { signal: signal ?? null },
   );
   const state =
@@ -3225,7 +3249,10 @@ export async function askGrounded(
       method: "POST",
       body: JSON.stringify(req),
       signal: signal ?? null,
-      headers: pendingApprovalLeaseHeaders(req.clientTurnId, retainPendingApproval),
+      headers: {
+        ...pendingApprovalLeaseHeaders(req.clientTurnId, retainPendingApproval),
+        ...chatModelStatusHeaders(signal),
+      },
     },
     undefined,
     correlationId,

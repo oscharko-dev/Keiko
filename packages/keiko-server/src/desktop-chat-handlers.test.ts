@@ -419,15 +419,19 @@ function listAllMemories(
   return vault.listMemoriesAcrossScopes(vault.listMemoryScopes(), options);
 }
 
-function sendBuffered(chatId: string): Promise<Response> {
+function statusKeyHeaders(statusKey: string | undefined): Record<string, string> {
+  return statusKey === undefined ? {} : { "x-keiko-chat-status-key": statusKey };
+}
+
+function sendBuffered(chatId: string, statusKey?: string): Promise<Response> {
   return fetch(`${base()}/api/desktop/chat`, {
     method: "POST",
-    headers: POST_JSON_HEADERS,
+    headers: { ...POST_JSON_HEADERS, ...statusKeyHeaders(statusKey) },
     body: JSON.stringify({ chatId, projectPath: projectDir, modelId: CHAT_MODEL, content: "Hi" }),
   });
 }
 
-function regenerateBuffered(chatId: string): Promise<Response> {
+function regenerateBuffered(chatId: string, statusKey?: string): Promise<Response> {
   const message = {
     chatId,
     timestamp: 1,
@@ -441,7 +445,7 @@ function regenerateBuffered(chatId: string): Promise<Response> {
   const assistant = store.createMessage({ ...message, role: "assistant", content: "stale" });
   return fetch(`${base()}/api/desktop/chat/regenerate`, {
     method: "POST",
-    headers: POST_JSON_HEADERS,
+    headers: { ...POST_JSON_HEADERS, ...statusKeyHeaders(statusKey) },
     body: JSON.stringify({
       chatId,
       projectPath: projectDir,
@@ -646,7 +650,7 @@ describe("desktop chat routes", () => {
       headers: Record<string, string> = { Cookie: cookie },
     ): Promise<Response> => fetch(`${base()}/api/desktop/chat/model-status${query}`, { headers });
     let during: unknown;
-    let chatId = "";
+    const statusKey = "5f0c7c1e-9a51-4f3b-8d2e-2b1d1c0a9e77";
     await restartWithDeps(
       deps(
         {
@@ -656,7 +660,7 @@ describe("desktop chat routes", () => {
               attempt: 1,
               retryPolicy: "outage-window",
             });
-            during = await (await read(`?chatId=${encodeURIComponent(chatId)}`)).json();
+            during = await (await read(`?statusKey=${statusKey}`)).json();
             request.retryObserver?.({ kind: "settled", outcome: "answered" });
             return fakeModel("recovered").call(request, new AbortController().signal);
           },
@@ -665,17 +669,17 @@ describe("desktop chat routes", () => {
       ),
     );
     const chat = store.createChat(projectDir, "Buffered status", CHAT_MODEL);
-    chatId = chat.id;
     const sent = await fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
-      headers: { ...POST_JSON_HEADERS, Cookie: cookie },
+      headers: { ...POST_JSON_HEADERS, Cookie: cookie, "x-keiko-chat-status-key": statusKey },
       body: JSON.stringify({ chatId: chat.id, projectPath: projectDir, content: "Hello." }),
     });
     expect(sent.status).toBe(200);
     expect(during).toEqual({ state: "retrying" });
-    expect(await (await read(`?chatId=${chat.id}`)).json()).toEqual({ state: "waiting" });
-    expect((await read(`?chatId=${chat.id}`, {})).status).toBe(404);
+    expect(await (await read(`?statusKey=${statusKey}`)).json()).toEqual({ state: "waiting" });
+    expect((await read(`?statusKey=${statusKey}`, {})).status).toBe(404);
     expect((await read("")).status).toBe(400);
+    expect((await read("?statusKey=short")).status).toBe(400);
   });
 
   it("creates a GPTOSS chat scoped to a validated local project", async () => {
@@ -1623,39 +1627,63 @@ describe("desktop chat routes", () => {
   });
 
   // Codex review 2026-12-12: a buffered send cannot hear the outage on its own request, so the
-  // turn records it for the Chat window while the gateway retries, and a settled call clears it.
+  // request records it under its status key while the gateway retries, and a settled call clears
+  // it. Codex review #11: a second request for the same chat has its own key and never reads the
+  // first request's retry.
   it.each(["send", "regenerate"] as const)(
     "shows the Chat window that a buffered %s waits through an overloaded gateway",
     async (path) => {
-      const seen: string[] = [];
-      let chatId = "";
+      const seen: string[][] = [];
+      const ownKey = "0d6b1f3a-1111-4c55-9d2e-6e7f8a9b0c1d";
+      const otherKey = "0d6b1f3a-2222-4c55-9d2e-6e7f8a9b0c1d";
+      const states = (): string[] => [
+        readBufferedChatModelStatus(store, ownKey).state,
+        readBufferedChatModelStatus(store, otherKey).state,
+      ];
       await restartWithDeps(
         deps({
           call(request): Promise<NormalizedResponse> {
             seenRequests.push(request);
-            seen.push(readBufferedChatModelStatus(store, chatId).state);
+            seen.push(states());
             request.retryObserver?.({
               kind: "scheduled",
               attempt: 1,
               retryPolicy: "outage-window",
             });
-            seen.push(readBufferedChatModelStatus(store, chatId).state);
+            seen.push(states());
             request.retryObserver?.({ kind: "settled", outcome: "answered" });
-            seen.push(readBufferedChatModelStatus(store, chatId).state);
+            seen.push(states());
             return fakeModel("recovered answer").call(request, new AbortController().signal);
           },
         }),
       );
       const chat = store.createChat(projectDir, "buffered wait", CHAT_MODEL);
-      chatId = chat.id;
       const response = await (path === "send"
-        ? sendBuffered(chat.id)
-        : regenerateBuffered(chat.id));
+        ? sendBuffered(chat.id, ownKey)
+        : regenerateBuffered(chat.id, ownKey));
       expect(response.status).toBe(200);
-      expect(seen).toEqual(["waiting", "retrying", "waiting"]);
-      expect(readBufferedChatModelStatus(store, chat.id).state).toBe("waiting");
+      expect(seen).toEqual([
+        ["waiting", "waiting"],
+        ["retrying", "waiting"],
+        ["waiting", "waiting"],
+      ]);
     },
   );
+
+  it("records no status for a buffered request that names no status key", async () => {
+    await restartWithDeps(
+      deps({
+        call(request): Promise<NormalizedResponse> {
+          seenRequests.push(request);
+          return fakeModel("plain answer").call(request, new AbortController().signal);
+        },
+      }),
+    );
+    const chat = store.createChat(projectDir, "no status key", CHAT_MODEL);
+    expect((await sendBuffered(chat.id)).status).toBe(200);
+    expect(seenRequests.at(-1)?.retryObserver).toBeUndefined();
+    expect(seenRequests.at(-1)?.outagePolicy).toBe("outage-window");
+  });
 
   // ADR-0173 D5 (BFF -> gateway correlation threading): the client-supplied request correlation id
   // must reach the Gateway double's GatewayCallRequest.logContext, not just the response header, so
