@@ -29,7 +29,7 @@ const BrowserApprovalNotice = dynamic(
 // connection check is pending, so an unpaired start is never an empty, silent panel (#4673).
 function RestorationStatus(): ReactNode {
   const t = useTranslate();
-  return <p role="status">{t("common.loading")}</p>;
+  return <output>{t("common.loading")}</output>;
 }
 
 /**
