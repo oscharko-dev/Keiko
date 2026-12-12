@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+
+import { pronounAgreesWithSubject } from "./rule-antecedent.js";
+
+describe("pronounAgreesWithSubject", () => {
+  it.each([
+    ["It must be done", ["my", "status"]],
+    ["It must be done", ["my", "analysis"]],
+    ["It must be done", ["my", "canvas"]],
+    ["It must be done", ["my", "process"]],
+    ["It must be done", ["my", "printer"]],
+    ["It must be done", ["my", "series"]],
+    ["They must be done", ["my", "reports"]],
+    ["They must be done", ["my", "invoices"]],
+    ["They must be done", ["my", "people"]],
+    ["They must be done", ["my", "children"]],
+    ["They must be done", ["my", "data"]],
+    ["Es muss erledigt werden", ["mein", "Notizbuch"]],
+    ["Sie muss erledigt werden", ["meine", "Mappe"]],
+    ["Sie müssen erledigt werden", ["meine", "Berichte"]],
+    ["Sie bleiben offen", ["meine", "Berichte"]],
+  ])("binds %s to %j", (rule, subject) => {
+    expect(pronounAgreesWithSubject(rule, subject)).toBe(true);
+  });
+
+  it.each([
+    ["They must approve all expenses", ["my", "printer"]],
+    ["They must be done", ["my", "status"]],
+    ["It must show the currency", ["my", "invoices"]],
+    ["Sie müssen alle Ausgaben genehmigen", ["meinen", "Drucker"]],
+    ["Sie müssen alle Ausgaben genehmigen", ["mein", "Notizbuch"]],
+    ["Es muss datiert sein", ["meine", "Berichte"]],
+    ["Es muss datiert sein", ["unsere", "Mappe"]],
+  ])("refuses %s for %j", (rule, subject) => {
+    expect(pronounAgreesWithSubject(rule, subject)).toBe(false);
+  });
+});

@@ -20,10 +20,27 @@ const GERMAN_SINGULAR_VERB_RE = /^(?:muss|soll|darf|kann|ist|hat|wird)$/u;
 const GERMAN_PLURAL_VERB_RE =
   /^(?:müssen|muessen|sollen|dürfen|duerfen|können|sind|haben|werden)$/u;
 
+// A head ending in "-us", "-is", "-as" or "-ss" is usually one thing ("status", "analysis",
+// "canvas", "process"); these words read either way or form their plural without "-s".
+const ENGLISH_OPEN_NUMBER = new Set([
+  "series",
+  "species",
+  "means",
+  "news",
+  "lens",
+  "people",
+  "children",
+  "data",
+  "staff",
+  "team",
+  "family",
+]);
+
 function englishSubjectNumber(subject: readonly string[]): GrammaticalNumber {
   const head = subject.at(-1)?.toLowerCase() ?? "";
-  if (head.length === 0) return "open";
-  return /[^s]s$/u.test(head) ? "plural" : "singular";
+  if (head.length === 0 || ENGLISH_OPEN_NUMBER.has(head)) return "open";
+  if (/(?:us|is|as|ss)$/u.test(head)) return "singular";
+  return head.endsWith("s") ? "plural" : "singular";
 }
 
 function germanSubjectNumber(subject: readonly string[]): GrammaticalNumber {
