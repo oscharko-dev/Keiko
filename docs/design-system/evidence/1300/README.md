@@ -831,5 +831,10 @@ unchanged. The chat and quality captures record 35 more text characters, the scr
 
 `package.json` gained the `generate:help-screenshots` and `check:help-screenshots` scripts. All four
 original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of the signed
-head the records name. No stylesheet, fixture or producer changed. The checked-in PNGs retain their
-original capture provenance. The generated JSON records the new run.
+head the records name. No stylesheet, fixture or producer changed. The generated JSON records the new
+run, which was repeated on the x64 gates image after the merge with #4673.
+
+The checked-in PNGs retain their original capture provenance and predate the help button. Windows
+with a guide now show that button and the narrow right column kept free for it, so their content is
+36 pixels narrower than on those captures. Comparing the two showed that the Knowledge Pods buttons
+covered their heading at medium widths; that is fixed in #4690.

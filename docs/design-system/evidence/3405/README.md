@@ -1335,3 +1335,10 @@ real-BFF outage case, which pairs by itself. The suite now starts from the share
 state. All nine cases passed in the Linux gates image with Node 26.13.1. The three records were
 renewed from a clean clone of `fd527807c`. A pixel comparison of all 14 captures with the committed
 ones found no visible change, so the committed captures were kept.
+
+## Merged help screenshots and paired browser — 2026-12-12 (#4652)
+
+The records were renewed from a clean clone of `cbb33d905`, which holds the screenshot captions and
+the paired evidence browser together. All nine cases passed in the Linux gates image with Node
+26.13.1. A pixel comparison of the 14 captures showed no visible change, so the committed ones were
+kept.
