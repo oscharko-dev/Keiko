@@ -42,17 +42,37 @@ export async function pairSmokeBrowser(baseUrl, secret, repoRoot) {
   return pairedSmokeFetch(scoped, baseUrl);
 }
 
-// Only the Node system-error and undici transport families: a closed vocabulary, never free text.
-const TRANSPORT_CODE = /^(?:E[A-Z]{2,15}|UND_ERR_[A-Z_]{1,40})$/u;
+// The Node socket and undici transport codes a failed loopback request can carry: a closed
+// vocabulary, so a report never echoes free text.
+const TRANSPORT_CODES = new Set([
+  "EADDRNOTAVAIL",
+  "EAI_AGAIN",
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UND_ERR_ABORTED",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_CLOSED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_DESTROYED",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
 
 /**
  * The closed code of a failed request's transport cause (`ECONNRESET`, `UND_ERR_SOCKET`, ...), read
- * through at most three causes, so a failure report names what broke without its message.
+ * through at most three causes past an unrecognised one, so a report names what broke without its
+ * message.
  */
 export function transportFailureCode(error) {
   let current = error;
   for (let depth = 0; depth < 4 && current !== null && typeof current === "object"; depth += 1) {
-    if (typeof current.code === "string" && TRANSPORT_CODE.test(current.code)) return current.code;
+    if (TRANSPORT_CODES.has(current.code)) return current.code;
     current = current.cause;
   }
   return "unknown";

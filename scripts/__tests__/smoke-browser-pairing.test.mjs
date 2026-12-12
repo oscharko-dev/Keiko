@@ -115,6 +115,15 @@ describe("smoke browser pairing transport failure", () => {
     expect(transportFailureCode(undefined)).toBe("unknown");
     expect(transportFailureCode({ code: "SECRETTOKENABC" })).toBe("unknown");
     expect(transportFailureCode({ cause: "ECONNRESET" })).toBe("unknown");
+    expect(transportFailureCode({ code: "ESECRETTOKEN" })).toBe("unknown");
+  });
+
+  it("reads past an unrecognised outer code to the nested transport code", () => {
+    const wrapped = Object.assign(new Error("wrapped"), {
+      code: "ERR_SMOKE_WRAPPER",
+      cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+    });
+    expect(transportFailureCode(wrapped)).toBe("ECONNRESET");
   });
 
   it("stops on a cyclic or deep cause chain", () => {
