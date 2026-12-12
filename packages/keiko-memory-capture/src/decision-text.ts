@@ -191,17 +191,31 @@ function namesOptionWithSharedPurpose(options: readonly string[], option: string
   return namesExactlyOne(options.map(withoutPurpose), withoutPurpose(option));
 }
 
-/** Whether a clause states a comparison ("I compared …", "Ich habe … verglichen"). */
-export function isComparisonClause(clause: string): boolean {
-  const perfect = COMPARISON_PERFECT_CLOSER.test(clause);
-  return (perfect ? COMPARISON_PERFECT_OPENER : COMPARISON_OPENER).test(clause);
+// A choice made for this one occasion, which the person does not mean to keep.
+const ONE_OFF_RE =
+  /\b(?:this\s+time|just\s+(?:this\s+)?once|only\s+once|for\s+(?:now|today|tonight)|today|tonight|right\s+now)\b|(?:^|\s)(?:diesmal|dieses\s+mal|nur\s+(?:dieses\s+)?einmal|einmalig|ausnahmsweise|vorerst|für\s+(?:jetzt|heute|heute\s+abend)|heute|heute\s+abend|gerade\s+eben)(?=$|[\s.,;:!?])/iu;
+
+/** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
+export function isOneOffChoice(clause: string): boolean {
+  return ONE_OFF_RE.test(clause);
+}
+
+function comparisonOptions(comparison: string): readonly string[] | undefined {
+  const perfect = COMPARISON_PERFECT_CLOSER.test(comparison);
+  const opening = (perfect ? COMPARISON_PERFECT_OPENER : COMPARISON_OPENER).exec(comparison)?.[0];
+  if (opening === undefined) return undefined;
+  return comparedOptions(comparison.slice(opening.length)).map(optionKey);
+}
+
+/** Whether a choice could mean more than one option of a comparison ("the course" of two courses). */
+export function choiceAmbiguousIn(comparison: string, option: string): boolean {
+  const options = comparisonOptions(comparison) ?? [];
+  return options.filter((available) => namesOption(option, available)).length > 1;
 }
 
 export function comparisonIncludesOption(comparison: string, option: string): boolean {
-  const perfect = COMPARISON_PERFECT_CLOSER.test(comparison);
-  const opening = (perfect ? COMPARISON_PERFECT_OPENER : COMPARISON_OPENER).exec(comparison)?.[0];
-  if (opening === undefined) return false;
-  const options = comparedOptions(comparison.slice(opening.length)).map(optionKey);
+  const options = comparisonOptions(comparison);
+  if (options === undefined) return false;
   const [first, second] = options;
   return (
     options.length === 2 &&

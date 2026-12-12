@@ -63,6 +63,12 @@ function harness(reply: string): Harness {
   };
 }
 
+// A choice that names no compared option is learned on its own, never with that comparison.
+function expectUnlinked(outcomes: readonly SalienceOutcome[], body: string): void {
+  expect(outcomes).toMatchObject([{ kind: "candidate", proposal: { body, type: "decision" } }]);
+  expect(JSON.stringify(outcomes)).not.toContain('"comparison"');
+}
+
 function reply(...items: readonly object[]): string {
   return JSON.stringify({ items });
 }
@@ -367,7 +373,7 @@ describe("extractSalientMemories", () => {
     "does not link a decision to a comparison sharing only an adjective (%s)",
     async (comparison, choice) => {
       const text = `${comparison}. ${choice}.`;
-      expect(await learn(text, [])).toEqual([]);
+      expectUnlinked(await learn(text, []), choice);
       const [learned] = candidates(await learn(text, [fact(choice, choice, { type: "decision" })]));
       expect(learned?.proposal.body).toBe(choice);
       expect(learned?.proposal.payload).toBeUndefined();
@@ -388,7 +394,7 @@ describe("extractSalientMemories", () => {
       ambiguous: "Ich wähle den Kurs",
     },
   ])("retains qualifiers that distinguish two options ($choice)", async (row) => {
-    expect(await learn(`${row.earlier}. ${row.choice}.`, [])).toEqual([]);
+    expectUnlinked(await learn(`${row.earlier}. ${row.choice}.`, []), row.choice);
     const [selected] = candidates(await learn(`${row.variants}. ${row.choice}.`, []));
     expect(selected?.proposal.body).toBe(row.choice);
     expect(selected?.proposal.payload).toMatchObject({
@@ -424,9 +430,10 @@ describe("extractSalientMemories", () => {
         ],
       });
     }
-    expect(await learn(`${row.comparison}. ${row.otherPurpose}.`, [])).toEqual([]);
+    expectUnlinked(await learn(`${row.comparison}. ${row.otherPurpose}.`, []), row.otherPurpose);
     // The earlier option names its own purpose, so the repeated one is not shared.
-    expect(await learn(`${row.ownQualifier}. ${row.choices[0] ?? ""}.`, [])).toEqual([]);
+    const [firstChoice = ""] = row.choices;
+    expectUnlinked(await learn(`${row.ownQualifier}. ${firstChoice}.`, []), firstChoice);
   });
 
   it.each([
@@ -451,7 +458,7 @@ describe("extractSalientMemories", () => {
           { key: "comparison", value: comparison },
         ],
       });
-      expect(await learn(`${comparison}. ${ambiguous}.`, [])).toEqual([]);
+      expectUnlinked(await learn(`${comparison}. ${ambiguous}.`, []), ambiguous);
     },
   );
 
@@ -504,6 +511,29 @@ describe("extractSalientMemories", () => {
       [decision, "decision"],
     ]);
   });
+
+  it.each([
+    "This time I chose the blue mug for my coffee",
+    "I chose the blue mug for my coffee today",
+    "I decided to take the train just this once",
+    "Diesmal wähle ich die blaue Tasse für meinen Kaffee",
+    "Ich wähle heute die blaue Tasse für meinen Kaffee",
+    "Ich habe mich entschieden, ausnahmsweise den Zug zu nehmen",
+  ])("keeps no lasting decision for a one-time choice (%s)", async (sentence) => {
+    expect(await learn(`${sentence}.`, [])).toEqual([]);
+  });
+
+  it.each([
+    ["I compared Cisco and Juniper routers", "I chose cork for the walls"],
+    ["Ich habe Cisco- und Juniper-Router verglichen", "Ich wähle Kork für die Wände"],
+  ])(
+    "stores a decision beside an unrelated comparison on its own (%s)",
+    async (comparison, choice) => {
+      for (const text of [`${comparison}. ${choice}.`, `${choice}. ${comparison}.`]) {
+        expectUnlinked(await learn(text, []), choice);
+      }
+    },
+  );
 
   it.each([
     "I chose not to use Redis",

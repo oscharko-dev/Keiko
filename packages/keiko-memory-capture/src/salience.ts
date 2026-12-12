@@ -16,7 +16,8 @@ import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import {
   chosenOption,
   comparisonIncludesOption,
-  isComparisonClause,
+  choiceAmbiguousIn,
+  isOneOffChoice,
   decisionClauseForEvidence,
   decisionClauses,
 } from "./decision-text.js";
@@ -888,17 +889,19 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     const comparison = admittedComparison(clauses[index - 1], option.key, input);
     if (!option.clear && comparison === undefined) return [];
     if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);
-    return [{ claim, evidence, clear: option.clear }];
+    // An explicit decision verb ("I decided to", "I chose", "ich wähle") states a lasting decision
+    // on its own; "I picked" or "ich nehme" does only beside another choice, an alternative or a
+    // comparison. A choice for this one time ("this time", "diesmal") is no lasting decision, and a
+    // choice that could mean either compared option ("the course" of two courses) says too little.
+    const previous = claimClause(clauses[index - 1] ?? "");
+    const standsAlone =
+      option.clear && !isOneOffChoice(clause) && !choiceAmbiguousIn(previous, option.key);
+    return [{ claim, evidence, standsAlone }];
   });
-  // An explicit decision verb ("I decided to", "I chose", "ich wähle") states a decision on its
-  // own; "I picked" or "ich nehme" does only beside another choice, an alternative or a comparison.
-  // Beside a comparison a choice must name one of its options, so a lone choice stands on its own
-  // only where the turn compares nothing.
-  const compares = clauses.some((clause) => isComparisonClause(claimClause(clause)));
   const items = choices
     .filter(
-      ({ claim, evidence, clear }) =>
-        (clear && !compares) ||
+      ({ claim, evidence, standsAlone }) =>
+        standsAlone ||
         choices.length > 1 ||
         CHOICE_ALTERNATIVE_RE.test(claim) ||
         comparisons.has(evidence.normalize("NFC")),

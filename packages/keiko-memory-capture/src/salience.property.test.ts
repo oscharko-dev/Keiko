@@ -13,6 +13,12 @@ const CONTEXT: CaptureContext = {
   newProposalId: () => "fixture-proposal" as MemoryProposalId,
 };
 
+// A choice that names no compared option is learned on its own, never with that comparison.
+function expectUnlinked(outcomes: readonly SalienceOutcome[], body: string): void {
+  expect(outcomes).toMatchObject([{ kind: "candidate", proposal: { body, type: "decision" } }]);
+  expect(JSON.stringify(outcomes)).not.toContain('"comparison"');
+}
+
 function learn(
   userText: string,
   modelItems: readonly object[],
@@ -200,11 +206,14 @@ it("links only a full option from the comparison", async () => {
           "Ich wähle den Kurs",
         ],
       ];
-      for (const [comparison = "", matched = "", different = ""] of inputs) {
+      for (const [index, [comparison = "", matched = "", different = ""]] of inputs.entries()) {
         expect(await learn(comparison + join + matched + ".", [])).toMatchObject([
           { kind: "candidate", proposal: { body: matched, type: "decision" } },
         ]);
-        expect(await learn(comparison + join + different + ".", [])).toEqual([]);
+        const outcomes = await learn(comparison + join + different + ".", []);
+        // Another option stands on its own; a choice that could mean either option says too little.
+        if (index < 2) expectUnlinked(outcomes, different);
+        else expect(outcomes).toEqual([]);
         checked += 2;
       }
     },
@@ -247,7 +256,7 @@ it("links either option when the choice repeats the comparison's shared purpose"
         expect(await learn(comparison + join + matched + ".", [])).toMatchObject([
           { kind: "candidate", proposal: { body: matched, type: "decision" } },
         ]);
-        expect(await learn(comparison + join + different + ".", [])).toEqual([]);
+        expectUnlinked(await learn(comparison + join + different + ".", []), different);
         checked += 2;
       }
     },
