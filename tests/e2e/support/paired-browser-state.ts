@@ -1,5 +1,5 @@
 import { request, type FullConfig } from "@playwright/test";
-import { rm, writeFile } from "node:fs/promises";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./file-history-2531.js";
 
 export default async function preparePairedBrowserState(
@@ -38,6 +38,8 @@ export default async function preparePairedBrowserState(
       );
     }
     await writeFile(storagePath, JSON.stringify(state), { mode: 0o600 });
+    // The mode applies only to a new file: keep a reused path owner-only too.
+    await chmod(storagePath, 0o600);
   } finally {
     await context.dispose();
   }

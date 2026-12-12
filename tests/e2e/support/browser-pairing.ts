@@ -7,9 +7,9 @@ const PAIR_PATH = "/api/coding-workbench/app-session/pair";
 /**
  * Pairs the browser context of `page` with a single-use launcher attestation minted against the
  * secret the server under test resolves, as the launcher's handoff does, and returns only once a
- * protected workspace read succeeds (#4673). The session cookie lands in the context, so the page's
- * own requests and `page.request` both carry it, with no navigation: a fixture pairs before it
- * reads the workspace store or a human route, and a journey re-pairs an open page after a restart.
+ * protected workspace read succeeds (#4673). The session cookies land in the context, so its
+ * requests to the scoped API paths carry them, with no navigation: a fixture pairs before it reads
+ * the workspace store or a human route, and a journey re-pairs an open page after a restart.
  */
 export async function pairBrowserPage(page: Page, secret: string, origin?: string): Promise<void> {
   const base = origin ?? configuredOrigin();

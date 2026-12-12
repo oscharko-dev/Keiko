@@ -781,7 +781,9 @@ function scriptedEnvironment(
 }
 
 function pairingSecretEnvironment(secret: string | undefined): NodeJS.ProcessEnv {
-  return secret === undefined ? {} : { [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret };
+  return secret === undefined || secret.length === 0
+    ? {}
+    : { [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret };
 }
 
 function journeyScript(config: CodingRuntimeJourneyServerConfig, stateDir: string): ScriptState {
