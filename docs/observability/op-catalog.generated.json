@@ -142682,7 +142682,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7574",
+      "site": "packages/keiko-server/src/deps.ts:7582",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144253,7 +144253,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8186",
+      "site": "packages/keiko-server/src/deps.ts:8194",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146231,7 +146231,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5264",
+      "site": "packages/keiko-server/src/deps.ts:5272",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
