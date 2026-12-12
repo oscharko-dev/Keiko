@@ -172,6 +172,9 @@ function configuredRuntime(
   ownAssessment?: OwnAssessmentPolicy,
   maxOutputTokens = 1024,
   contextWindow = 32768,
+  // These proofs pin the two-call ceiling of a call that keeps the provider's attempt count; a
+  // grounded answer otherwise rides out an outage (owner decision 2026-12-12), proven below.
+  codingOutageWindowMs = 0,
 ): {
   readonly deps: UiHandlerDeps;
   readonly chatId: string;
@@ -190,6 +193,7 @@ function configuredRuntime(
   deps.gatewayConfig?.set(
     parseGatewayConfig({
       ...(ownAssessment === undefined ? {} : { groundedAnswers: { ownAssessment } }),
+      codingOutageWindowMs,
       providers: [
         {
           modelId: MODEL,
@@ -766,6 +770,23 @@ describe("the shared two-call ceiling across actual configured gateway synthesis
     } finally {
       await provider.close();
     }
+  });
+
+  // Owner decision 2026-12-12 (slow gateways): a grounded answer keeps waiting through a gateway
+  // outage, and the gateway's retries stay inside the logical synthesis attempt they retry.
+  it("rides out a gateway outage without spending the second synthesis call", async () => {
+    const requests = installProvider([TRANSIENT, TRANSIENT, TRANSIENT, TRANSIENT, CITED]);
+    const { deps, chatId } = configuredRuntime(0, undefined, undefined, 1024, 32768, 600_000);
+    const budgets = observeActualSynthesisBudgets();
+    const result = await handleGroundedAsk(route(chatId), deps);
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ content: CITED });
+    expect(requests).toHaveLength(5);
+    const budget = budgets[0];
+    if (budget === undefined) throw new TypeError("Expected the actual synthesis budget");
+    expect(budget.completed()).toBe(1);
+    expect(budget.remaining()).toBe(1);
+    expect(readPersistedActivityLog(stateDir)).toContain('"op":"gateway.retry.scheduled"');
   });
 
   it("retains the default provider breaker for genuine dispatched provider failures", async () => {

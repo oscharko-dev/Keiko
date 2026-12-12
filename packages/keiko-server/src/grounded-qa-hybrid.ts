@@ -4,6 +4,7 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
 import { withMarkdownSkillAdmission } from "./markdown-skill-admission.js";
 import {
   markdownSkillPromptUsage,
@@ -2331,7 +2332,7 @@ function resolveHybridAnswerer(ctx: HybridGroundedAskCtx): ResolvedAnswerer | Ro
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   const model = withConversationReadinessAdmission(
-    withChatContentPolicy(ctx.deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(ctx.deps, resolvedModel)),
     ctx.modelId,
     readinessAdmission,
     ctx.deps,

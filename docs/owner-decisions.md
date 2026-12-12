@@ -393,9 +393,10 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
 
 - **Chat and Coding use the outage window.** Retryable gateway answers (429, 500, 502, 503, 504, 529, a
   reset before any content) are retried with jittered backoff that honours `Retry-After`, for up to the
-  outage window, in streamed and buffered Chat turns and regenerations as in Coding runs.
-  Knowledge-grounded answers still fail fast on an outage, because their two-call synthesis ceiling
-  counts every gateway attempt; bringing them under the window is open work. A provider error is a
+  outage window, in streamed and buffered Chat turns, regenerations and knowledge-grounded answers as
+  in Coding runs. A grounded answer's two-call synthesis ceiling counts logical synthesis attempts:
+  the gateway names each retry of an attempt that failed before content, and that retry stays inside
+  the attempt it retries (its usage is still reported, and the spend ceiling still bounds it). A provider error is a
   model refusal only for a client-side rejection (4xx other than 408 and 429): a 5xx whose body says
   "connection refused" stays a retryable server failure. A stream is never replayed after content reached the person,
   and non-retryable errors (for example 400) fail at once. The person can always cancel.

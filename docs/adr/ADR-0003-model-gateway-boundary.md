@@ -128,9 +128,12 @@ listener can refuse connections for a while, which is exactly the outage the win
 misconfigured route (a wrong host or port) is caught before any coding turn by Gateway Setup's
 probe, so a Workbench turn that faces an unreachable gateway waits up to the window
 (`codingOutageWindowMs`) before it fails. Since the owner decision of 2026-12-12 (slow gateways),
-streamed and buffered Chat turns and Chat regenerations ride out the same window. Every other
-surface, the commit draft and knowledge-grounded answers (whose synthesis ceiling counts every
-gateway attempt) included, keeps its configured attempt count and fail-fast breaker, and
+streamed and buffered Chat turns, Chat regenerations and knowledge-grounded answers ride out the
+same window. While a call rides out the window, the caller attempt admission hears
+`retriesFailedAttempt` on each retry of an attempt that failed retryably before content, so a
+grounded answer's two-call synthesis ceiling counts logical attempts, not transport retries; a call
+without the window never announces one. Every other surface, the commit draft included, keeps its
+configured attempt count and fail-fast breaker, and
 `codingOutageWindowMs: 0` restores that behaviour for Coding and Chat calls as well. Gateway Setup keeps the
 configured value, an explicit `0` included, through every rebuild of the configuration. The retry
 and breaker lines `gateway.retry.scheduled`, `gateway.retry.exhausted` and `gateway.circuit.wait`

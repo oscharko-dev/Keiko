@@ -209,6 +209,17 @@ export interface GatewayCallRequest extends GatewayRequest {
          * correction.
          */
         readonly correctsUnusableAttempt?: true | undefined;
+        /**
+         * True only for the attempt that retries the call's previous attempt after it failed
+         * retryably before any content reached the caller (a transport failure, a timeout, a rate
+         * limit or a retryable 5xx), and only while the call rides out an outage window
+         * (`outagePolicy`). Announced once per retried attempt; the gateway never announces it
+         * with `correctsUnusableAttempt`. A caller that keeps a grant of logical attempts may count
+         * the retry as the same logical attempt; the physical usage it settled stays reported, and
+         * the spend ceiling and the caller's own envelope still bound it (owner decision
+         * 2026-12-12).
+         */
+        readonly retriesFailedAttempt?: true | undefined;
       }) =>
         | {
             readonly maxOutputTokens?: number | undefined;
@@ -1079,16 +1090,49 @@ interface SteeredRepair {
 }
 
 // Whether the attempt about to dispatch corrects an unusable one (a steered repair or a schema
-// correction). Set when the retry loop prepares that attempt; the first admission claims it, so a
-// provider retry of the corrected attempt is an ordinary attempt again.
+// correction) or retries one that failed retryably before content. Set when the retry loop prepares
+// that attempt; the first admission claims it, so a compatibility re-dispatch of the same attempt
+// is not announced twice.
+type AttemptAnnouncement = "corrects-unusable" | "retries-failed" | undefined;
+
 interface CorrectionAdmission {
   correctionPending?: boolean;
+  retryPending?: boolean;
 }
 
-function claimCorrectionAdmission(state: CorrectionAdmission): boolean {
-  if (state.correctionPending !== true) return false;
-  state.correctionPending = false;
-  return true;
+function claimCorrectionAdmission(state: CorrectionAdmission): AttemptAnnouncement {
+  if (state.correctionPending === true) {
+    state.correctionPending = false;
+    return "corrects-unusable";
+  }
+  if (state.retryPending === true) {
+    state.retryPending = false;
+    return "retries-failed";
+  }
+  return undefined;
+}
+
+// A retry of an attempt that failed retryably before content (never a correction, which the
+// caller hears about as one). Announced only while the call rides out an outage window: a call
+// that keeps the provider's attempt count keeps every retry inside the caller's own grant.
+function retriesFailedAttempt(
+  state: CorrectionAdmission,
+  previousError: Error | undefined,
+): boolean {
+  return (
+    state.correctionPending !== true &&
+    previousError instanceof GatewayError &&
+    previousError.retryable
+  );
+}
+
+function announcementInput(announcement: AttemptAnnouncement): {
+  readonly correctsUnusableAttempt?: true;
+  readonly retriesFailedAttempt?: true;
+} {
+  if (announcement === "corrects-unusable") return { correctsUnusableAttempt: true };
+  if (announcement === "retries-failed") return { retriesFailedAttempt: true };
+  return {};
 }
 
 // The steered repair of a call, set the moment the repaired attempt starts and absent until then.
@@ -1798,6 +1842,14 @@ export class Gateway {
   private prepareBufferedAttempt(attempt: BufferedChatAttempt, previousError?: Error): void {
     attempt.state.repair = undefined;
     attempt.state.correctionPending = false;
+    attempt.state.retryPending = false;
+    this.prepareBufferedRequest(attempt, previousError);
+    attempt.state.retryPending =
+      this.outageWindowMs(attempt.originalRequest) > 0 &&
+      retriesFailedAttempt(attempt.state, previousError);
+  }
+
+  private prepareBufferedRequest(attempt: BufferedChatAttempt, previousError?: Error): void {
     const reasoningKind =
       previousError === undefined ? undefined : this.reasoningGrants.get(previousError);
     if (previousError !== undefined && reasoningKind !== undefined) {
@@ -1839,6 +1891,7 @@ export class Gateway {
     attempts.count += 1;
     attempts.schemaRepair = undefined;
     attempts.correctionPending = false;
+    attempts.retryPending = false;
     tallyDiscardedAttempt(attempts.discarded, previousError);
     const granted = grantedRepair(state.prepared, previousError);
     const reasoningKind =
@@ -1868,6 +1921,8 @@ export class Gateway {
         previousError,
       );
     }
+    attempts.retryPending =
+      state.outageWindowMs > 0 && retriesFailedAttempt(attempts, previousError);
     // A call forwards at most two reasoning passages: the first attempt that delivers reasoning and
     // the one steered repair. Any other attempt after forwarded reasoning — a provider retry or a
     // schema correction — streams its reasoning undelivered, so a retried outage never repeats a
@@ -2761,7 +2816,7 @@ export class Gateway {
   private callerAttemptReservation(
     request: GatewayCallRequest,
     capability: ModelCapability,
-    correctsUnusableAttempt = false,
+    announcement?: AttemptAnnouncement,
     transportPromptTokens?: number,
   ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> {
     const admit = request.attemptAdmission;
@@ -2776,7 +2831,7 @@ export class Gateway {
         transportPromptTokens ?? 0,
       ),
       maxOutputTokens: request.maxOutputTokens ?? profile.reservedOutputTokens,
-      ...(correctsUnusableAttempt ? { correctsUnusableAttempt: true as const } : {}),
+      ...announcementInput(announcement),
     });
     if (reservation === undefined)
       throw new CallerAttemptAdmissionError(
@@ -2790,7 +2845,7 @@ export class Gateway {
     request: GatewayCallRequest,
     capability: ModelCapability,
     correlationId: string,
-    correctsUnusableAttempt = false,
+    announcement?: AttemptAnnouncement,
   ): {
     request: GatewayCallRequest;
     callerReservation: ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>;
@@ -2798,17 +2853,8 @@ export class Gateway {
     dispatchObserved?: () => boolean;
   } {
     if (adapter.attemptAdmissionBoundary === "transport")
-      return this.transportBoundaryAttempt(
-        request,
-        capability,
-        correlationId,
-        correctsUnusableAttempt,
-      );
-    const callerReservation = this.callerAttemptReservation(
-      request,
-      capability,
-      correctsUnusableAttempt,
-    );
+      return this.transportBoundaryAttempt(request, capability, correlationId, announcement);
+    const callerReservation = this.callerAttemptReservation(request, capability, announcement);
     try {
       request = callerAdmittedRequest(request, callerReservation);
       return {
@@ -2822,25 +2868,25 @@ export class Gateway {
     }
   }
 
-  // The adapter owns admission at its HTTP boundary: each dispatched request asks the caller. The
-  // repair is announced on the first HTTP request of its attempt only; a compatibility fallback
-  // re-dispatch of the same attempt is not another repair.
+  // The adapter owns admission at its HTTP boundary: each dispatched request asks the caller. A
+  // repair or retry is announced on the first HTTP request of its attempt only; a compatibility
+  // fallback re-dispatch of the same attempt is not another one.
   private transportBoundaryAttempt(
     request: GatewayCallRequest,
     capability: ModelCapability,
     correlationId: string,
-    correctsUnusableAttempt: boolean,
+    announcement: AttemptAnnouncement,
   ): ReturnType<Gateway["reserveAdapterAttempt"]> {
     let dispatched = false;
-    let announceRepair = correctsUnusableAttempt;
+    let pending = announcement;
     return {
       request: {
         ...request,
         attemptAdmission: (
           input,
         ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> => {
-          const announced = announceRepair;
-          announceRepair = false;
+          const announced = pending;
+          pending = undefined;
           return this.reserveTransportAttempt(
             {
               ...request,
@@ -2867,17 +2913,12 @@ export class Gateway {
     capability: ModelCapability,
     correlationId: string,
     observeDispatch: (dispatched: boolean) => void,
-    correctsUnusableAttempt: boolean,
+    announcement: AttemptAnnouncement,
     promptTokens: number,
   ): NonNullable<ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>>> {
     if (!Number.isSafeInteger(promptTokens) || promptTokens < 0)
       throw new CallerAttemptAdmissionError("Invalid transport prompt token count before dispatch");
-    const caller = this.callerAttemptReservation(
-      request,
-      capability,
-      correctsUnusableAttempt,
-      promptTokens,
-    );
+    const caller = this.callerAttemptReservation(request, capability, announcement, promptTokens);
     let spend: GatewaySpendReservation | undefined;
     try {
       request = callerAdmittedRequest(request, caller);

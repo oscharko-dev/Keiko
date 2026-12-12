@@ -63,8 +63,9 @@ export const CHAT_STREAM_MODEL_STATUS_OPERATION = defineActivityLogOperation({
 /**
  * A Chat model call rides out a gateway outage (owner decision 2026-12-12): buffered sends and
  * regenerations wait like a streamed turn, retrying only retryable failures before content and
- * honouring `Retry-After`. A streamed turn adds its own observer. Knowledge-grounded answers keep
- * their two-call synthesis ceiling, which counts every gateway attempt, so they are not wrapped.
+ * honouring `Retry-After`. A streamed turn adds its own observer. Knowledge-grounded answers are
+ * wrapped too: the gateway names each retry to their synthesis grant, which counts logical
+ * synthesis attempts, so an outage never spends the second synthesis call.
  */
 export function withChatOutageWindow(model: ModelPort): ModelPort {
   const { callStream } = model;

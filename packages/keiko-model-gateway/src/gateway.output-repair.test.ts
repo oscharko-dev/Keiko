@@ -363,6 +363,80 @@ describe("Gateway output-exhausted repair (#3873 F17)", () => {
     expect(announced).toEqual([undefined, undefined]);
   });
 
+  // Owner decision 2026-12-12 (slow gateways): a caller that keeps a synthesis grant counts logical
+  // attempts, so the gateway names each retry of an attempt that failed retryably before content.
+  it("announces a provider retry to the caller admission while riding out an outage", async () => {
+    const retried: (true | undefined)[] = [];
+    const scripted = bufferedAdapter([
+      new TransportError("connection reset"),
+      new TransportError("connection reset"),
+      toolCallAnswer(),
+    ]);
+    const { answerRepair: _asked, ...plain } = REQUEST;
+
+    await gatewayFor(scripted, []).chat({
+      ...plain,
+      outagePolicy: "outage-window",
+      attemptAdmission: (input) => {
+        retried.push(input.retriesFailedAttempt);
+        return { settle: (): void => undefined };
+      },
+    });
+
+    expect(retried).toEqual([undefined, true, true]);
+  });
+
+  it("keeps every retry of a call without an outage window inside the caller's grant", async () => {
+    const retried: (true | undefined)[] = [];
+    const scripted = bufferedAdapter([new TransportError("connection reset"), toolCallAnswer()]);
+    const { answerRepair: _asked, ...plain } = REQUEST;
+
+    await gatewayFor(scripted, []).chat({
+      ...plain,
+      attemptAdmission: (input) => {
+        retried.push(input.retriesFailedAttempt);
+        return { settle: (): void => undefined };
+      },
+    });
+
+    expect(retried).toEqual([undefined, undefined]);
+  });
+
+  it("announces a provider retry to the streamed caller admission", async () => {
+    const retried: (true | undefined)[] = [];
+    const scripted = streamingAdapter([new TransportError("connection reset"), toolCallAnswer()]);
+    const { answerRepair: _asked, ...plain } = REQUEST;
+
+    await drain(
+      gatewayFor(scripted, [], config(provider(), true)).chatStream({
+        ...plain,
+        outagePolicy: "outage-window",
+        attemptAdmission: (input) => {
+          retried.push(input.retriesFailedAttempt);
+          return { settle: (): void => undefined };
+        },
+      }),
+    );
+
+    expect(retried).toEqual([undefined, true]);
+  });
+
+  it("never names a steered repair a provider retry", async () => {
+    const retried: (true | undefined)[] = [];
+    const scripted = bufferedAdapter([new ProviderOutputExhaustedError(MODEL), toolCallAnswer()]);
+
+    await gatewayFor(scripted, []).chat({
+      ...REQUEST,
+      outagePolicy: "outage-window",
+      attemptAdmission: (input) => {
+        retried.push(input.retriesFailedAttempt);
+        return { settle: (): void => undefined };
+      },
+    });
+
+    expect(retried).toEqual([undefined, undefined]);
+  });
+
   it("steers one repaired streamed attempt and carries the outcome on the done chunk", async () => {
     const events: ModelGatewayLogEvent[] = [];
     const scripted = streamingAdapter([new ProviderOutputExhaustedError(MODEL), toolCallAnswer()]);

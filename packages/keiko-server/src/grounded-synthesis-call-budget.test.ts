@@ -308,6 +308,49 @@ it("lets only an announced correction move a settled unusable attempt out of the
   expect(budget.takeUsage()).toEqual({ promptTokens: 300, completionTokens: 19 });
 });
 
+// Owner decision 2026-12-12 (slow gateways): the grant counts logical synthesis attempts, so a
+// gateway riding out an outage never spends the second synthesis call on transport retries.
+it("keeps a provider retry inside the logical attempt it retries", () => {
+  const budget = createGroundedSynthesisCallBudget();
+  const tracker = createGroundedSynthesisAttemptAdmission(budget, {
+    inputTokensMax: 220,
+    outputTokensMax: 80,
+  });
+  tracker
+    .admission({ promptTokens: 100, maxOutputTokens: 80 })
+    ?.settle({ promptTokens: 100, completionTokens: 0 }, true, "none");
+  for (let retry = 0; retry < 4; retry += 1)
+    tracker
+      .admission({ promptTokens: 100, maxOutputTokens: 80, retriesFailedAttempt: true })
+      ?.settle(undefined, true, "unknown");
+  const answer = tracker.admission({
+    promptTokens: 100,
+    maxOutputTokens: 80,
+    retriesFailedAttempt: true,
+  });
+  // The timed-out retries left no output charge behind: the answer keeps the full output cap and
+  // the second logical synthesis call is still free.
+  expect(answer?.maxOutputTokens).toBe(80);
+  expect(budget.remaining()).toBe(1);
+  answer?.settle({ promptTokens: 100, completionTokens: 9 }, true, "observed");
+  // Reported usage never hides a physical attempt, retried or not.
+  expect(budget.takeUsage()).toEqual({ promptTokens: 600, completionTokens: 329 });
+});
+
+it("never releases an unsettled attempt for an announced retry", () => {
+  const budget = createGroundedSynthesisCallBudget();
+  const tracker = createGroundedSynthesisAttemptAdmission(budget, {
+    inputTokensMax: 220,
+    outputTokensMax: 80,
+  });
+  tracker.admission({ promptTokens: 100, maxOutputTokens: 80 });
+  tracker.admission({ promptTokens: 100, maxOutputTokens: 80, retriesFailedAttempt: true });
+  expect(budget.remaining()).toBe(0);
+  expect(
+    tracker.admission({ promptTokens: 1, maxOutputTokens: 1, retriesFailedAttempt: true }),
+  ).toBeUndefined();
+});
+
 it("never releases an unsettled attempt for an announced correction", () => {
   const budget = createGroundedSynthesisCallBudget();
   const tracker = createGroundedSynthesisAttemptAdmission(budget, {
