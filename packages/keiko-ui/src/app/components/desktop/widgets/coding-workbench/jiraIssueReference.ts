@@ -30,12 +30,9 @@ const ISSUE_LINK =
   /\bhttps?:\/\/[^\s<>"')\]]+?(?:\/browse\/|[?&]selectedIssue=)([A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8})\b/u;
 
 function siteOf(url: string): string | undefined {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.origin}${parsed.pathname.replace(/\/+$/u, "")}`.toLowerCase();
-  } catch {
-    return undefined;
-  }
+  const parsed = URL.parse(url);
+  if (parsed === null) return undefined;
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/u, "")}`.toLowerCase();
 }
 
 function podForLink(link: string, pods: readonly PodChoice[]): PodChoice | undefined {

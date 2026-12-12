@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "73c96f89b6f9be91866bd80b09afc054c3b80426f0f780f202599457eff781f4",
+    "catalogDigest": "0f3ad3b3c9f55656f9f98e7831232cf27ca6e0eaec714292146b6cffece3687f",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13600,8 +13600,8 @@
         "failureClasses": ["coding-runtime-knowledge-pod"],
         "proofIds": ["coding-runtime.knowledge-pod.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:93",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:141"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:98",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:146"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -141693,15 +141693,15 @@
     },
     {
       "op": "coding-runtime.knowledge-pod",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:302",
-      "sourceKind": "diagnostic-operation",
+      "category": "security",
+      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:101",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.knowledge-pod",
-      "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:96",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:307",
+      "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {

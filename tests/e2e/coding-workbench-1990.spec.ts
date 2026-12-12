@@ -44,3 +44,59 @@ test("live ready workbench has no serious axe violations at narrow width @smoke"
   );
   expect(violations.length, formatViolations(violations)).toBe(0);
 });
+
+// The connector menu lists the person's Knowledge Pods; only the ones switched on reach the start
+// request, and a Pod that is still indexing cannot be switched on.
+test("starts a Coding run with only the Knowledge Pods switched on @smoke", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await page.route("**/api/local-knowledge/capsules*", (route) =>
+    route.fulfill({
+      json: {
+        capsules: [
+          { id: "specs", displayName: "Product specs", lifecycleState: "ready", sourceCount: 4 },
+          { id: "fresh", displayName: "Meeting notes", lifecycleState: "indexing", sourceCount: 1 },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/local-knowledge/capsule-sets*", (route) =>
+    route.fulfill({
+      json: { capsuleSets: [{ id: "team", displayName: "Team handbook", capsuleCount: 2 }] },
+    }),
+  );
+  // The other connector sources answer empty, so the menu shows only the Knowledge Pod rows.
+  await page.route("**/api/mcp/servers", (route) =>
+    route.fulfill({ json: { revision: "0", servers: [] } }),
+  );
+  await page.route("**/api/github-connectors/pods", (route) =>
+    route.fulfill({ json: { pods: [] } }),
+  );
+  await fixture.open();
+
+  await fixture.workbench.getByRole("button", { name: /^Connectors(?::|$)/u }).click();
+  const panel = page.getByRole("region", { name: "Connectors", exact: true });
+  const pods = panel.getByRole("region", { name: "Knowledge Pods", exact: true });
+  await expect(pods.getByRole("switch", { name: /Meeting notes/u })).toBeDisabled();
+  await pods.getByRole("switch", { name: /Product specs/u }).click();
+  await expect(pods.getByRole("switch", { name: /Product specs/u })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  const violations = seriousOrCritical(await runAxe(page, '[aria-label="Connectors"]'));
+  expect(violations.length, formatViolations(violations)).toBe(0);
+  await page.screenshot({ path: test.info().outputPath("knowledge-pods-menu.png") });
+  await page.keyboard.press("Escape");
+
+  const start = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/coding-workbench/runtime/runs",
+  );
+  await page.getByLabel("Task instructions").fill("Summarize the product specs");
+  await page.getByRole("button", { name: "Start coding run" }).click();
+  expect((await start).postDataJSON()).toMatchObject({
+    knowledgeScopes: [{ kind: "capsule", capsuleId: "specs" }],
+  });
+  await expect(fixture.workbench).toHaveAttribute("data-state", "awaiting-approval");
+  fixture.assertValidRequests();
+});
