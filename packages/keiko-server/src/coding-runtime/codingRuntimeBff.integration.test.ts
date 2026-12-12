@@ -16,7 +16,8 @@ import { createCodingAppSessionChannel } from "../coding-app-session/sessionChan
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
 import { buildCspHeader } from "../csp.js";
-import type { UiHandlerDeps } from "../deps.js";
+import { buildRedactor, type UiHandlerDeps } from "../deps.js";
+import { createRunRegistry } from "../runs.js";
 import { UI_HOST } from "../server.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
@@ -51,12 +52,27 @@ afterEach(async () => {
 // runtime when it listens (#4213), which reads the environment and the store every server has.
 async function startServer(
   staticRoot: string,
-  handlerDeps: Omit<UiHandlerDeps, "env" | "store">,
+  handlerDeps: Partial<UiHandlerDeps>,
 ): Promise<number> {
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: { env: {}, store: createInMemoryUiStore(), ...handlerDeps },
+    handlerDeps: {
+      env: {},
+      store: createInMemoryUiStore(),
+      config: undefined,
+      configPresent: false,
+      evidenceStore: {
+        put: () => "",
+        list: () => [],
+        get: () => undefined,
+        delete: () => undefined,
+      },
+      redactor: buildRedactor({}),
+      registry: createRunRegistry(),
+      modelPortFactory: () => undefined,
+      ...handlerDeps,
+    },
   });
   servers.push(started.server);
   return started.port;
@@ -269,7 +285,7 @@ describe("production coding runtime BFF", () => {
       codingRuntimeEventHub: control.eventHub,
       codingRuntimeHostQualified: control.runtimeHostQualified,
       codingAppSessionChannel: channel,
-    } as UiHandlerDeps);
+    });
 
     // An unpaired same-user local process reaches no lifecycle authority at all, even with the
     // loopback host, the same-origin Origin, and the constant CSRF header (ADR-0141 D1).

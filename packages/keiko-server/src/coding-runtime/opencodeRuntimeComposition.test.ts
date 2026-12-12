@@ -11340,9 +11340,11 @@ it.each(["head", "root", "revoked", "expired"] as const)(
           f.authority.trusted.workspaceId,
         );
         if (active === undefined) throw new TypeError("Expected active workspace");
-        vi.spyOn(f.workspace.workspaceLifecycle, "getBoundWorkspace").mockReturnValue({
-          ...active,
-          binding: { ...active.binding, activeRoot: join(dirname(f.authority.root), "other") },
+        Object.assign(f.workspace.workspaceLifecycle, {
+          getBoundWorkspace: (): typeof active => ({
+            ...active,
+            binding: { ...active.binding, activeRoot: join(dirname(f.authority.root), "other") },
+          }),
         });
       } else if (cause === "revoked") f.authority.registry.revoke(f.authority.minted.authorityRef);
       else vi.setSystemTime(new Date(Date.parse(f.authority.trusted.expiresAt) + 1));

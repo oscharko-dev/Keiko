@@ -54,7 +54,7 @@ import {
 } from "../task-workspace/local-checkout.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeEditorMutationLeaseBroker } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
-import type { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
+import type { CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
 import { resolveProductionRuntimeContext } from "./productionRuntimeWorkspaceAuthority.js";
 import { readProductionWorkspaceHead } from "./productionWorkspaceHeadReader.js";
 import type {
@@ -142,7 +142,7 @@ interface FunctionalVerificationFixture {
 interface FunctionalPipeline {
   readonly baseUrl: string;
   readonly deps: UiHandlerDeps;
-  readonly orchestrator: CodingRuntimeOrchestrator;
+  readonly orchestrator: CodingWorkbenchRuntimeControl;
   readonly timeline: CodingWorkbenchRuntimeSseEvent[];
   readonly verification: FunctionalVerificationFixture;
   readonly evidenceBodies: ReadonlyMap<string, string>;
@@ -1118,7 +1118,7 @@ async function stopRun(base: string, runId: string): Promise<void> {
 let questionPollSequence = 0;
 
 async function waitForQuestion(
-  orchestrator: CodingRuntimeOrchestrator,
+  orchestrator: CodingWorkbenchRuntimeControl,
   runId: string,
   tag: string,
 ): Promise<CodingWorkbenchRuntimeQuestionRequest> {
@@ -1147,7 +1147,7 @@ async function waitForQuestion(
 }
 
 async function answerQuestion(
-  orchestrator: CodingRuntimeOrchestrator,
+  orchestrator: CodingWorkbenchRuntimeControl,
   runId: string,
   questionId: string,
   answers: readonly (readonly string[])[],
@@ -1164,7 +1164,7 @@ async function answerQuestion(
 }
 
 async function rejectQuestion(
-  orchestrator: CodingRuntimeOrchestrator,
+  orchestrator: CodingWorkbenchRuntimeControl,
   runId: string,
   questionId: string,
 ): Promise<boolean> {

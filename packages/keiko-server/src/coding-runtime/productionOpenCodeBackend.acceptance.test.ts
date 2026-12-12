@@ -78,7 +78,7 @@ import {
   type PreconditionFacts,
 } from "../test-support/acceptanceEvidence.js";
 import { probeWindowsPreconditions } from "../test-support/windowsAcceptancePreconditions.js";
-import type { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
+import type { CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
   VERIFICATION_CONTINUATION_MAX,
@@ -1274,7 +1274,7 @@ function writeStaleLockfile(repository: string): void {
 async function serveAcceptance(
   prepared: PreparedAcceptanceCase,
   script: AcceptanceModelScript,
-): Promise<FunctionalDiscoveryServer & { readonly orchestrator: CodingRuntimeOrchestrator }> {
+): Promise<FunctionalDiscoveryServer & { readonly orchestrator: CodingWorkbenchRuntimeControl }> {
   const served = await startFunctionalDiscoveryServer({
     stateRoot: join(prepared.root, "bff-state"),
     workspaceLifecycle: prepared.lifecycle,
@@ -1320,7 +1320,7 @@ function taskOf(project: AcceptanceProject): string {
 
 /** Waits for the run to settle, answering every ask the way the person in front of it would. */
 async function settleAnsweringEveryAsk(
-  orchestrator: CodingRuntimeOrchestrator,
+  orchestrator: CodingWorkbenchRuntimeControl,
   runId: string,
   decide: () => "approved" | "denied",
   onPoll: () => void = () => undefined,

@@ -615,8 +615,10 @@ describe("production draft delivery dependencies", () => {
   });
   it("records a classified run-workspace proof failure without exposing its text", async () => {
     const f = await fixture();
-    vi.spyOn(f.service.lifecycle, "getBoundWorkspace").mockImplementation(() => {
-      throw new Error("private path /private/repository");
+    Object.assign(f.service.lifecycle, {
+      getBoundWorkspace: (): never => {
+        throw new Error("private path /private/repository");
+      },
     });
     expect(await f.factory.resolveTarget(f.context)).toEqual({
       ok: false,

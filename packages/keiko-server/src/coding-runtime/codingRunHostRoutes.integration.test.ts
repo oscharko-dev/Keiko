@@ -8,6 +8,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { deferred } from "../_support.js";
 import { buildCspHeader } from "../csp.js";
+import { buildRedactor } from "../deps.js";
+import { createRunRegistry } from "../runs.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { UI_HOST } from "../server.js";
 import { createInMemoryUiStore } from "../store/index.js";
@@ -42,6 +44,7 @@ async function runThroughBff(
   probe: (base: string, cookie: string) => Promise<void>,
 ): Promise<void> {
   const staticRoot = await mkdtemp(join(tmpdir(), "keiko-async-run-host-"));
+  const store = createInMemoryUiStore();
   try {
     await writeFile(join(staticRoot, "index.html"), "<html></html>");
     const paired = createPairedBrowserFixture();
@@ -50,7 +53,18 @@ async function runThroughBff(
       csp: buildCspHeader([]),
       handlerDeps: {
         env: {},
-        store: createInMemoryUiStore(),
+        store,
+        config: undefined,
+        configPresent: false,
+        evidenceStore: {
+          put: () => "",
+          list: () => [],
+          get: () => undefined,
+          delete: () => undefined,
+        },
+        redactor: buildRedactor({}),
+        registry: createRunRegistry(),
+        modelPortFactory: () => undefined,
         codingAppSessionChannel: paired.channel,
         codingRunHost: host,
       },
@@ -66,6 +80,7 @@ async function runThroughBff(
       });
     }
   } finally {
+    store.close();
     await rm(staticRoot, { recursive: true, force: true });
   }
 }
@@ -75,7 +90,10 @@ it("serves asynchronous status and snapshot reads on the existing Workbench rout
     Promise.resolve(runId === SNAPSHOT.runId ? SNAPSHOT : undefined),
   );
   const host: CodingRunHost = {
-    operations: { status: () => Promise.resolve(SNAPSHOT), getSnapshot } as CodingRunOperations,
+    operations: {
+      status: () => Promise.resolve(SNAPSHOT),
+      getSnapshot,
+    } as unknown as CodingRunOperations,
     events: {
       subscribe: () => ({ ok: false, reason: "subscriber-capacity", snapshotNeeded: true }),
     },
@@ -97,7 +115,7 @@ it("serves asynchronous status and snapshot reads on the existing Workbench rout
 
 function streamingHost(subscribe: CodingRunEvents["subscribe"]): CodingRunHost {
   return {
-    operations: { getSnapshot: () => Promise.resolve(SNAPSHOT) } as CodingRunOperations,
+    operations: { getSnapshot: () => Promise.resolve(SNAPSHOT) } as unknown as CodingRunOperations,
     events: { subscribe },
   };
 }
