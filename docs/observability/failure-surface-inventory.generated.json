@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0f3ad3b3c9f55656f9f98e7831232cf27ca6e0eaec714292146b6cffece3687f"
+    "catalogDigest": "468569600c42bda5a8194b0edfaf22c2f9bf076dc85d1956aee38099ce75704f"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 810,
-    "proofCount": 836,
-    "resolvedProofCount": 836,
-    "failureClassCount": 437,
+    "operationCount": 811,
+    "proofCount": 837,
+    "resolvedProofCount": 837,
+    "failureClassCount": 438,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -491,6 +491,7 @@
         "coding-runtime.mcp-authorization",
         "coding-runtime.mcp-credentials",
         "coding-runtime.mcp-relay",
+        "coding-runtime.memory-recall",
         "coding-runtime.mentions.listed",
         "coding-runtime.native-build-settings.admitted",
         "coding-runtime.native-certificates.admitted",
@@ -1043,6 +1044,7 @@
     "github-review-workflow": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
     "coding-runtime-knowledge-pod": ["tools-workflows.dependency-failure"],
+    "coding-runtime-memory-recall": ["tools-workflows.dependency-failure"],
     "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
@@ -2040,6 +2042,9 @@
     "coding-runtime.mcp-relay.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeMcpRelay.test.ts",
       "packages/keiko-server/src/mcp/mcpCredentialRelay.test.ts"
+    ],
+    "coding-runtime.memory-recall.body-free": [
+      "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.test.ts"
     ],
     "coding-runtime.mentions.listed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeCommands.test.ts"

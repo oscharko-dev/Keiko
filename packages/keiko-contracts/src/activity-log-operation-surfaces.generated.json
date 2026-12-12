@@ -184,6 +184,7 @@
   "coding-runtime.mcp-authorization": "tools-workflows",
   "coding-runtime.mcp-credentials": "tools-workflows",
   "coding-runtime.mcp-relay": "tools-workflows",
+  "coding-runtime.memory-recall": "tools-workflows",
   "coding-runtime.mentions.listed": "tools-workflows",
   "coding-runtime.native-build-settings.admitted": "tools-workflows",
   "coding-runtime.native-certificates.admitted": "tools-workflows",

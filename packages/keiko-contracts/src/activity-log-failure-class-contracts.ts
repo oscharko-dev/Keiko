@@ -1234,6 +1234,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "coding-runtime-memory-recall",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: ["coding-runtime.memory-recall"],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["coding-runtime.memory-recall"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["coding-runtime.memory-recall"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["coding-runtime.memory-recall"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "github-connection-custody",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

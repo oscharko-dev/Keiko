@@ -233,6 +233,7 @@ export interface ProductionOpenCodeActivationInput {
   readonly codingJiraPods?: ProductionOpenCodeBackendInput["codingJiraPods"];
   readonly codingGitHubPods?: ProductionOpenCodeBackendInput["codingGitHubPods"];
   readonly codingKnowledgePods?: ProductionOpenCodeBackendInput["codingKnowledgePods"];
+  readonly codingMemoryRecall?: ProductionOpenCodeBackendInput["codingMemoryRecall"];
   readonly env: NodeJS.ProcessEnv;
   /** Host identity injection for deterministic tests; production omits both. */
   readonly platform?: NodeJS.Platform | undefined;
@@ -374,6 +375,7 @@ function nativeMcpBackendInputs(
     ...(input.codingJiraPods ? { codingJiraPods: input.codingJiraPods } : {}),
     ...(input.codingGitHubPods ? { codingGitHubPods: input.codingGitHubPods } : {}),
     ...(input.codingKnowledgePods ? { codingKnowledgePods: input.codingKnowledgePods } : {}),
+    ...(input.codingMemoryRecall ? { codingMemoryRecall: input.codingMemoryRecall } : {}),
   };
 }
 

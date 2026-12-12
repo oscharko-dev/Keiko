@@ -1,0 +1,48 @@
+// Calls one Keiko-owned run MCP server through its managed relay entry, as OpenCode's MCP client
+// would: one JSON-RPC request, read from a JSON or an SSE frame.
+import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type { CodingJiraConnections } from "../codingJiraPodMcp.js";
+
+export interface RpcResult {
+  readonly tools?: readonly { readonly name: string }[];
+  readonly structuredContent?: Readonly<Record<string, unknown>>;
+  readonly isError?: boolean;
+}
+
+export async function invokeRunTool(
+  native: CodingJiraConnections,
+  serverName: string,
+  method: string,
+  params: unknown,
+  correlationId: string,
+): Promise<RpcResult> {
+  const context: ManagedMcpInvocationContext = {
+    correlationId,
+    invocationId: "native-run-tool-call",
+    signal: new AbortController().signal,
+    beforeEffect: () => true,
+  };
+  const response = await native.serve(
+    serverName,
+    new Request("https://relay.example.test/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-03-26",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    }),
+    context,
+  );
+  const text = await response.text();
+  const encoded = text.trim().startsWith("{")
+    ? text
+    : text
+        .split("\n")
+        .find((line) => line.startsWith("data: "))
+        ?.slice(6);
+  if (encoded === undefined) throw new Error("Expected an MCP response frame.");
+  const { result } = JSON.parse(encoded) as { readonly result?: RpcResult };
+  return result ?? { isError: true };
+}

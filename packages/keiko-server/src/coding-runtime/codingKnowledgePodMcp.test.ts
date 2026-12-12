@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { deleteCapsule } from "@oscharko-dev/keiko-local-knowledge";
-import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
   expectActivityLogProof,
@@ -8,6 +7,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { podFixture, specification, type PodFixture } from "../_requirementSupport.js";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
+import { invokeRunTool, type RpcResult } from "./test-support/runToolRelay.js";
 import {
   CODING_KNOWLEDGE_SERVER_NAME,
   codingKnowledgeServerDefinition,
@@ -22,12 +22,6 @@ const fixtures: PodFixture[] = [];
 afterEach(() => {
   for (const fixture of fixtures.splice(0)) fixture.cleanup();
 });
-
-interface RpcResult {
-  readonly tools?: readonly { readonly name: string }[];
-  readonly structuredContent?: Readonly<Record<string, unknown>>;
-  readonly isError?: boolean;
-}
 
 async function unboundPods(): Promise<PodFixture> {
   // The fixture's Chat connects nothing: every read below is scoped by the run's own selection.
@@ -48,41 +42,13 @@ function authority(
   return { runId: RUN, currentScopes: () => [], ...overrides };
 }
 
-async function invoke(
+function invoke(
   native: CodingJiraConnections,
   method: string,
   params: unknown,
   correlationId = RUN,
 ): Promise<RpcResult> {
-  const context: ManagedMcpInvocationContext = {
-    correlationId,
-    invocationId: "native-knowledge-call",
-    signal: new AbortController().signal,
-    beforeEffect: () => true,
-  };
-  const response = await native.serve(
-    CODING_KNOWLEDGE_SERVER_NAME,
-    new Request("https://relay.example.test/mcp", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": "2025-03-26",
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    }),
-    context,
-  );
-  const text = await response.text();
-  const encoded = text.trim().startsWith("{")
-    ? text
-    : text
-        .split("\n")
-        .find((line) => line.startsWith("data: "))
-        ?.slice(6);
-  if (encoded === undefined) throw new Error("Expected an MCP response frame.");
-  const { result } = JSON.parse(encoded) as { readonly result?: RpcResult };
-  return result ?? { isError: true };
+  return invokeRunTool(native, CODING_KNOWLEDGE_SERVER_NAME, method, params, correlationId);
 }
 
 describe("Knowledge Pods in a native Coding run", () => {

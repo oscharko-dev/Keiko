@@ -12,6 +12,11 @@ import {
   type CodingKnowledgePodBinding,
   type CodingKnowledgePods,
 } from "./codingKnowledgePodMcp.js";
+import {
+  codingMemoryServerDefinition,
+  type CodingMemoryRecall,
+  type CodingMemoryRecallBinding,
+} from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { codingJiraCatalogAccounting } from "./codingJiraCatalogBudget.js";
 import { createCodingJiraRunNames } from "./codingJiraWriteReview.js";
@@ -256,6 +261,8 @@ export interface ProductionOpenCodeBackendInput {
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
   /** The Knowledge Pods a native run may read through the same managed relay. */
   readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
+  /** MemoriaViva's mid-run recall, served through the same managed relay. */
+  readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
   /** Pulls the operator's remote skill sources for a Full access native run (#3903 AC3). */
   readonly remoteSkills?: RemoteSkillsPort | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
@@ -605,8 +612,7 @@ function withMcpExecutableDirectories(
 function mcpRelayFor(
   input: LaunchInput,
   jira: BoundJira | undefined,
-  github: BoundGitHub | undefined,
-  knowledge: BoundKnowledge | undefined,
+  pods: RunPods,
 ): Pick<OpenCodeRuntimeCompositionInput, "mcpRelay"> {
   if (input.mcpRelay === undefined) return {};
   const withJira =
@@ -614,18 +620,30 @@ function mcpRelayFor(
       ? input.mcpConnections
       : jira.pods.connections(input.mcpConnections, jira.binding, jira.authority);
   const withGitHub =
-    github === undefined
+    pods.github === undefined
       ? withJira
-      : github.pods.connections(withJira, github.binding, github.authority);
+      : pods.github.pods.connections(withJira, pods.github.binding, pods.github.authority);
+  const withKnowledge =
+    pods.knowledge === undefined
+      ? withGitHub
+      : pods.knowledge.pods.connections(
+          withGitHub,
+          pods.knowledge.binding,
+          pods.knowledge.authority,
+        );
   return {
     mcpRelay: {
       relay: input.mcpRelay,
       origin: new URL(input.gatewayUrl).origin,
       secrets: input.processEnv ?? {},
       managed:
-        knowledge === undefined
-          ? withGitHub
-          : knowledge.pods.connections(withGitHub, knowledge.binding, knowledge.authority),
+        pods.memory === undefined
+          ? withKnowledge
+          : pods.memory.recall.connections(
+              withKnowledge,
+              pods.memory.binding,
+              pods.memory.authority,
+            ),
     },
   };
 }
@@ -736,6 +754,34 @@ function boundKnowledge(
   return { pods: input.codingKnowledgePods, binding, authority: run.jiraAuthority };
 }
 
+interface BoundMemory {
+  readonly recall: CodingMemoryRecall;
+  readonly authority: CodingJiraRunAuthority;
+  readonly binding: CodingMemoryRecallBinding;
+}
+
+// Recall is an offer: a launch that cannot serve it simply leaves it out.
+function boundMemory(
+  input: LaunchInput,
+  run: ProductionRuntimeBackendInput,
+): BoundMemory | undefined {
+  const binding = run.request.memoryRecall;
+  if (
+    binding === undefined ||
+    input.codingMemoryRecall === undefined ||
+    input.mcpRelay === undefined ||
+    run.jiraAuthority === undefined
+  )
+    return undefined;
+  return { recall: input.codingMemoryRecall, binding, authority: run.jiraAuthority };
+}
+
+interface RunPods {
+  readonly github: BoundGitHub | undefined;
+  readonly knowledge: BoundKnowledge | undefined;
+  readonly memory: BoundMemory | undefined;
+}
+
 type RunMcpServers = Pick<OpenCodeRuntimeCompositionInput, "mcpServers" | "mcpGrantedServers">;
 
 // A Pod's managed server replaces a configured server of the same name and is granted its reads:
@@ -760,19 +806,20 @@ function mcpServersFor(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
   jira: BoundJira | undefined,
-  pods: {
-    readonly github: BoundGitHub | undefined;
-    readonly knowledge: BoundKnowledge | undefined;
-  },
+  pods: RunPods,
 ): RunMcpServers {
   const selected = codingRunMcpServers(input.mcpServers, jira?.binding, run.request.mcpServers);
   const withGitHub =
     pods.github === undefined
       ? selected
       : withPodServer(selected, codingGitHubServerDefinition(pods.github.binding));
-  return pods.knowledge === undefined
-    ? withGitHub
-    : withPodServer(withGitHub, codingKnowledgeServerDefinition(pods.knowledge.binding));
+  const withKnowledge =
+    pods.knowledge === undefined
+      ? withGitHub
+      : withPodServer(withGitHub, codingKnowledgeServerDefinition(pods.knowledge.binding));
+  return pods.memory === undefined
+    ? withKnowledge
+    : withPodServer(withKnowledge, codingMemoryServerDefinition(pods.memory.binding));
 }
 
 function nativeConnectorInputs(
@@ -790,10 +837,14 @@ function nativeConnectorInputs(
 > {
   const jira = boundJira(input, run, contextGeometry);
   const github = boundGitHub(input, run);
-  const knowledge = boundKnowledge(input, run);
+  const pods: RunPods = {
+    github,
+    knowledge: boundKnowledge(input, run),
+    memory: boundMemory(input, run),
+  };
   return {
-    ...mcpServersFor(input, run, jira, { github, knowledge }),
-    ...mcpRelayFor(input, jira, github, knowledge),
+    ...mcpServersFor(input, run, jira, pods),
+    ...mcpRelayFor(input, jira, pods),
     ...jiraWritePreflightFor(jira),
     ...jiraWriteReviewFor(jira),
     githubWriteReview: github?.pods.reviewAdmission?.(github.binding, github.authority),

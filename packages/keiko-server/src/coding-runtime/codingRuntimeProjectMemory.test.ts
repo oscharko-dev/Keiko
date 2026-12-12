@@ -1,55 +1,20 @@
 // #4214: the coding run's project memory port honours the memory switches, asked at every run start.
 
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { MemoryId, MemoryProjectId } from "@oscharko-dev/keiko-contracts";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
-import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { auditRunIdFor } from "../memory-audit-handler.js";
+import {
+  closeMemoryFixtures,
+  PROJECT_FACT_BODY,
+  PROJECT_FACT_ID,
+  vaultWithProjectFact,
+} from "./test-support/projectMemory.js";
 import {
   codingRuntimeProjectMemoryScopes,
   createCodingRuntimeProjectMemoryPort,
 } from "./codingRuntimeProjectMemory.js";
 
-const directories: string[] = [];
-const vaults: MemoryVaultStore[] = [];
-
-afterEach(() => {
-  for (const vault of vaults.splice(0)) vault.close();
-  for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-function vaultWithProjectFact(repositoryRoot: string): MemoryVaultStore {
-  const directory = mkdtempSync(join(realpathSync(tmpdir()), "keiko-coding-memory-"));
-  directories.push(directory);
-  const vault = createMemoryVault({ memoryDir: directory, redactString: (value) => value });
-  vaults.push(vault);
-  const now = 1_700_000_000_000;
-  vault.insertMemory({
-    id: "mem-coding-1" as MemoryId,
-    schemaVersion: "1",
-    scope: { kind: "project", projectId: repositoryRoot as MemoryProjectId },
-    type: "preference",
-    body: "This repository formats with Prettier.",
-    provenance: {
-      sourceKind: "explicit-user-instruction",
-      capturedAt: now,
-      confidence: 0.9,
-      sensitivity: "public",
-    },
-    validity: { validFrom: now },
-    status: "accepted",
-    pinned: false,
-    tags: [],
-    createdAt: now,
-    updatedAt: now,
-  });
-  return vault;
-}
+afterEach(closeMemoryFixtures);
 
 describe("createCodingRuntimeProjectMemoryPort", () => {
   it("records project memory use only when the enabled initial prompt takes it", async () => {
@@ -121,5 +86,73 @@ describe("createCodingRuntimeProjectMemoryPort", () => {
       scopes: codingRuntimeProjectMemoryScopes(repositoryRoot),
     });
     expect(context.includedMemoryIds).toEqual(["mem-coding-1"]);
+  });
+});
+
+describe("memories a Coding run used", () => {
+  const scopes = codingRuntimeProjectMemoryScopes("/repo");
+
+  function portFor(
+    vault: ReturnType<typeof vaultWithProjectFact>,
+    enabled: () => boolean,
+  ): ReturnType<typeof createCodingRuntimeProjectMemoryPort> {
+    return createCodingRuntimeProjectMemoryPort({
+      vault,
+      evidenceStore: createInMemoryEvidenceStore(),
+      redactString: (value) => value,
+      isEnabled: enabled,
+    });
+  }
+
+  it("lists a start-context memory only once the run's prompt took it", async () => {
+    const port = portFor(vaultWithProjectFact("/repo"), () => true);
+    const prepared = await port.getContextForRun({
+      runId: "run-start",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    expect(port.memoriesUsedInRun?.("run-start")).toEqual([]);
+    prepared.recordUse?.();
+    expect(port.memoriesUsedInRun?.("run-start")).toEqual([
+      { memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "start" },
+    ]);
+    expect(port.memoriesUsedInRun?.("another-run")).toEqual([]);
+  });
+
+  it("records a mid-run recall at once, and keeps how a memory first came", async () => {
+    const port = portFor(vaultWithProjectFact("/repo"), () => true);
+    const recalled = await port.recallForRun?.({
+      runId: "run-recall",
+      taskIntent: "Which formatter does this repository use? Prettier?",
+      scopes,
+    });
+    expect(recalled?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+    expect(recalled?.text).toContain(PROJECT_FACT_BODY);
+    expect(port.memoriesUsedInRun?.("run-recall")).toEqual([
+      { memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "recall" },
+    ]);
+    const prepared = await port.getContextForRun({
+      runId: "run-recall",
+      taskIntent: "format the repository with Prettier",
+      scopes,
+    });
+    prepared.recordUse?.();
+    expect(port.memoriesUsedInRun?.("run-recall").map(({ via }) => via)).toEqual(["recall"]);
+  });
+
+  it("recalls and lists nothing while memory is off, and drops a memory forgotten since", async () => {
+    let enabled = false;
+    const vault = vaultWithProjectFact("/repo");
+    const port = portFor(vault, () => enabled);
+    const request = { runId: "run-off", taskIntent: "Prettier formatting", scopes };
+    expect(await port.recallForRun?.(request)).toEqual({ text: "", includedMemoryIds: [] });
+    enabled = true;
+    await port.recallForRun?.(request);
+    expect(port.memoriesUsedInRun?.("run-off")).toHaveLength(1);
+    enabled = false;
+    expect(port.memoriesUsedInRun?.("run-off")).toEqual([]);
+    enabled = true;
+    vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, 1_700_000_000_001);
+    expect(port.memoriesUsedInRun?.("run-off")).toEqual([]);
   });
 });

@@ -4,10 +4,7 @@
 // server: nothing here depends on its internals.
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { CodingWorkbenchKnowledgeScope } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import type {
-  ExternalMcpConnection,
-  ManagedMcpInvocationContext,
-} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type { ManagedMcpTool } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   activityLogEvent,
@@ -15,12 +12,6 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import {
-  createManagedMcpHost,
-  createMcpRelayEndpoint,
-  ManagedMcpError,
-  noEffectError,
-} from "@oscharko-dev/keiko-mcp";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
@@ -29,8 +20,12 @@ import { openKnowledgeStoreForDeps } from "../local-knowledge-store-open.js";
 import { knowledgeScopesAvailable, type RequirementScopeQuery } from "../requirement-inventory.js";
 import { KNOWLEDGE_DOCUMENTS_TOOL } from "../requirementsToolName.js";
 import type { RequirementsToolContext } from "../requirementsTool.js";
-import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-relay.js";
-import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
+import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
+import {
+  CodingRunToolRelay,
+  codingRunToolServerDefinition,
+  type CodingRunToolAuthority,
+} from "./codingRunToolRelay.js";
 
 export const CODING_KNOWLEDGE_SERVER_NAME = "knowledge";
 /**
@@ -40,7 +35,6 @@ export const CODING_KNOWLEDGE_SERVER_NAME = "knowledge";
 function codingKnowledgeReader(runId: string): string {
   return `coding-run:${runId}`;
 }
-const MAX_LIVE_RUNS = 32;
 const TOOLS: Readonly<Record<string, "read">> = Object.freeze({
   [KNOWLEDGE_DOCUMENTS_TOOL]: "read",
 });
@@ -51,10 +45,7 @@ export interface CodingKnowledgePodBinding {
   readonly digest: string;
 }
 
-export type CodingKnowledgeRunAuthority = Pick<
-  CodingJiraRunAuthority,
-  "runId" | "signal" | "currentScopes"
->;
+export type CodingKnowledgeRunAuthority = CodingRunToolAuthority;
 
 export type CodingKnowledgeBindOutcome =
   "completed" | "unsupported-runtime" | "pod-unavailable" | "confirmation-unconfirmed";
@@ -77,15 +68,6 @@ export interface CodingKnowledgePods {
 }
 
 type KnowledgeContext = RequirementsToolContext;
-type Host = ReturnType<typeof createManagedMcpHost<KnowledgeContext>>;
-type Endpoint = ReturnType<typeof createMcpRelayEndpoint>;
-
-interface Entry {
-  readonly binding: CodingKnowledgePodBinding;
-  readonly lifetime: AbortController;
-  readonly host: Host;
-  readonly endpoint: Endpoint;
-}
 
 // ─── Activity Log ───────────────────────────────────────────────────────────────────────────────
 
@@ -185,105 +167,41 @@ function scopeQuery(scope: CodingWorkbenchKnowledgeScope): RequirementScopeQuery
 export function codingKnowledgeServerDefinition(
   binding: CodingKnowledgePodBinding,
 ): McpServerDefinition {
-  return {
-    name: CODING_KNOWLEDGE_SERVER_NAME,
-    description: undefined,
-    enabled: true,
-    credentialGeneration: binding.digest.slice(0, 16),
-    transport: { kind: "remote", url: "https://knowledge-pod.invalid/mcp" },
-    tools: TOOLS,
-  };
-}
-
-function denied(): ManagedMcpError {
-  return new ManagedMcpError("not-admitted");
-}
-
-// The run's authority is still the one it was minted with; Knowledge reads are local reads, which
-// every mode allows once the human selected the Pod, so no connector scope is asked for.
-function authorityCurrent(
-  authority: CodingKnowledgeRunAuthority,
-  correlationId: string,
-  phase: "discovery" | "effect",
-): boolean {
-  return (
-    authority.runId === correlationId &&
-    authority.signal?.aborted !== true &&
-    authority.currentScopes(phase) !== undefined
-  );
-}
-
-function nativeConnection(
-  host: Host,
-  current: (context: ManagedMcpInvocationContext) => boolean,
-  signal: AbortSignal,
-): ExternalMcpConnection {
-  return {
-    signal,
-    get tools(): ExternalMcpConnection["tools"] {
-      return host.catalog().map(({ name, descriptor }) => ({
-        name,
-        description: descriptor.description,
-        inputSchema: descriptor.inputSchema,
-        outputSchema: descriptor.resultSchema,
-      }));
-    },
-    call: async (name, args, context): ReturnType<ExternalMcpConnection["call"]> => {
-      if (!current(context)) throw noEffectError("not-admitted");
-      try {
-        const result = await host.call(name, args, context as KnowledgeContext);
-        if (!current(context)) throw denied();
-        return {
-          content: [{ type: "text", text: JSON.stringify(result) }],
-          structuredContent: result,
-        };
-      } catch (error) {
-        if (
-          !(error instanceof ManagedMcpError) ||
-          error.structuredResult === undefined ||
-          !current(context)
-        )
-          throw error;
-        const result = error.structuredResult;
-        return {
-          isError: true,
-          content: [{ type: "text", text: JSON.stringify(result) }],
-          structuredContent: result,
-        };
-      }
-    },
-    close: () => host.close(),
-  };
+  return codingRunToolServerDefinition(CODING_KNOWLEDGE_SERVER_NAME, TOOLS, binding);
 }
 
 class CodingKnowledgePodService implements CodingKnowledgePods {
   readonly #log: ServerLogSink | undefined;
-  readonly #runs = new Map<string, Entry>();
   readonly #bound = new Set<string>();
-  readonly #dispose = createPodRelayDisposer(async (entry: Entry): Promise<void> => {
-    try {
-      await entry.endpoint.close();
-    } finally {
-      await entry.host.close();
-    }
-  });
-  #deps: UiHandlerDeps | undefined;
-  #closed = false;
+  readonly #relay: CodingRunToolRelay<CodingKnowledgePodBinding, KnowledgeContext>;
 
   constructor(log: ServerLogSink | undefined) {
     this.#log = log;
+    this.#relay = new CodingRunToolRelay({
+      serverName: CODING_KNOWLEDGE_SERVER_NAME,
+      tools: TOOLS,
+      createTools: (deps): readonly ManagedMcpTool<KnowledgeContext>[] => [
+        createKnowledgeDocumentsTool<KnowledgeContext>(deps),
+      ],
+      invocation: (binding, authority, context): KnowledgeContext => ({
+        ...context,
+        chatId: codingKnowledgeReader(authority.runId),
+        knowledgeScopes: binding.scopes.map(scopeQuery),
+      }),
+      log,
+    });
   }
 
   attach(deps: UiHandlerDeps): void {
-    this.#deps = deps;
+    this.#relay.attach(deps);
   }
 
   resolve(
     runId: string,
     scopes: readonly CodingWorkbenchKnowledgeScope[],
   ): CodingKnowledgePodBinding | undefined {
-    const deps = this.#deps;
-    if (this.#closed || deps === undefined || scopes.length === 0) return undefined;
+    const deps = this.#relay.deps;
+    if (deps === undefined || scopes.length === 0) return undefined;
     const canonical = canonicalScopes(scopes);
     if (!this.#available(deps, canonical, runId)) return undefined;
     return { scopes: canonical, digest: sha256Hex(JSON.stringify(canonical.map(scopeKey))) };
@@ -331,112 +249,21 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
     binding: CodingKnowledgePodBinding,
     authority: CodingKnowledgeRunAuthority,
   ): CodingJiraConnections {
-    let entry: Entry | undefined;
-    const runEntry = (): Entry => (entry ??= this.#entry(binding, authority));
-    return {
-      generation: (server, correlationId): AbortSignal => {
-        if (server.name !== CODING_KNOWLEDGE_SERVER_NAME)
-          return base?.generation(server, correlationId) ?? AbortSignal.abort();
-        if (!authorityCurrent(authority, correlationId, "discovery") || this.#closed)
-          return AbortSignal.abort();
-        return runEntry().lifetime.signal;
-      },
-      serve: (name, request, context): Promise<Response> => {
-        if (name === CODING_KNOWLEDGE_SERVER_NAME)
-          return this.#serve(binding, authority, runEntry, request, context);
-        if (base === undefined) return Promise.reject(denied());
-        return base.serve(name, request, context);
-      },
-    };
-  }
-
-  async #serve(
-    binding: CodingKnowledgePodBinding,
-    authority: CodingKnowledgeRunAuthority,
-    runEntry: () => Entry,
-    request: Request,
-    context: ManagedMcpInvocationContext,
-  ): Promise<Response> {
-    const beforeEffect = (): boolean =>
-      context.beforeEffect() &&
-      !this.#closed &&
-      authorityCurrent(authority, context.correlationId, "discovery");
-    if (!beforeEffect()) throw denied();
-    const entry = runEntry();
-    await entry.host.admit(context.correlationId);
-    const invocation: KnowledgeContext = {
-      ...context,
-      chatId: codingKnowledgeReader(authority.runId),
-      knowledgeScopes: binding.scopes.map(scopeQuery),
-      signal: AbortSignal.any([context.signal, entry.lifetime.signal]),
-      beforeEffect,
-    };
-    return entry.endpoint.fetch(request, invocation);
-  }
-
-  #entry(binding: CodingKnowledgePodBinding, authority: CodingKnowledgeRunAuthority): Entry {
-    const existing = this.#runs.get(authority.runId);
-    if (existing !== undefined) {
-      if (existing.binding.digest !== binding.digest || existing.lifetime.signal.aborted)
-        throw denied();
-      return existing;
-    }
-    const deps = this.#deps;
-    if (deps === undefined || !this.#admitsNewRun(authority)) throw denied();
-    const created = this.#open(deps, binding, authority);
-    this.#runs.set(authority.runId, created);
-    return created;
-  }
-
-  #admitsNewRun(authority: CodingKnowledgeRunAuthority): boolean {
-    return !this.#closed && authority.signal?.aborted !== true && this.#runs.size < MAX_LIVE_RUNS;
-  }
-
-  #open(
-    deps: UiHandlerDeps,
-    binding: CodingKnowledgePodBinding,
-    authority: CodingKnowledgeRunAuthority,
-  ): Entry {
-    const lifetime = bindPodRelayLifetime(authority.signal);
-    const current = (context: ManagedMcpInvocationContext): boolean =>
-      !lifetime.signal.aborted &&
-      !context.signal.aborted &&
-      context.beforeEffect() &&
-      authorityCurrent(authority, context.correlationId, "effect");
-    // One tool for the host's lifetime: the host refuses a provider whose tools change identity.
-    const tools = [createKnowledgeDocumentsTool<KnowledgeContext>(deps)];
-    const host = createManagedMcpHost<KnowledgeContext>({
-      providers: [Object.freeze({ id: "knowledge", tools: () => tools })],
-      log: this.#log ?? deps.activityLog ?? { write: (): void => undefined },
-    });
-    const endpoint = createMcpRelayEndpoint(
-      nativeConnection(host, current, lifetime.signal),
-      TOOLS,
-    );
-    return { binding, lifetime, host, endpoint };
+    return this.#relay.connections(base, binding, authority);
   }
 
   async closeRun(runId: string): Promise<void> {
     const wasBound = this.#bound.delete(runId);
-    const entry = this.#runs.get(runId);
     try {
-      if (entry !== undefined) {
-        const disposal = this.#dispose(entry);
-        entry.lifetime.abort();
-        try {
-          await disposal;
-        } finally {
-          if (this.#runs.get(runId) === entry) this.#runs.delete(runId);
-        }
-      }
+      await this.#relay.closeRun(runId);
     } finally {
       if (wasBound) recordCodingKnowledgePod(this.#log, runId, "unbind", undefined);
     }
   }
 
   async close(): Promise<void> {
-    this.#closed = true;
-    const runIds = new Set([...this.#bound, ...this.#runs.keys()]);
+    this.#relay.markClosed();
+    const runIds = new Set([...this.#bound, ...this.#relay.liveRunIds]);
     await Promise.all([...runIds].map((runId) => this.closeRun(runId)));
   }
 }

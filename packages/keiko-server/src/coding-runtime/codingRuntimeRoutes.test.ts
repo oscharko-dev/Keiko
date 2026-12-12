@@ -58,6 +58,7 @@ import {
   handleCodingRuntimeCommands,
   handleCodingRuntimeRevertState,
   handleCodingRuntimeSkills,
+  handleCodingRuntimeMemories,
   handleCodingRuntimeStatus,
   handleCodingRuntimeStop,
   handleCodingRuntimeTakeover,
@@ -254,6 +255,7 @@ function runtime(
         : undefined,
     researchGrant: (runId: string) => (runId === "run-1" ? researchGrant : undefined),
     approvedSkills: (runId: string) => (runId === "run-1" ? approvedSkills : undefined),
+    memoriesUsed: (): readonly [] => [],
     pendingApprovalReview: (runId: string) =>
       runId === "run-1"
         ? {
@@ -331,6 +333,7 @@ describe("coding runtime routes", () => {
         "GET /api/coding-workbench/runtime/runs/:runId/events",
         "GET /api/coding-workbench/runtime/runs/:runId/research",
         "GET /api/coding-workbench/runtime/runs/:runId/skills",
+        "GET /api/coding-workbench/runtime/runs/:runId/memories",
         "GET /api/coding-workbench/runtime/runs/:runId/approval-review",
         "GET /api/coding-workbench/runtime/runs/:runId/description-draft",
         "POST /api/coding-workbench/runtime/runs/:runId/approvals",
@@ -877,6 +880,27 @@ describe("coding runtime routes", () => {
           runtime({}, snapshot, undefined, approvedSkillsFixture()),
         ),
       ).toEqual(unpairedProjection);
+    }
+  });
+
+  // MemoriaViva in the Workbench: memory text is the person's own content, so the list rides only
+  // the paired app-session channel and an unpaired caller gets the constant payload first.
+  it("lists a paired run's memories, refuses an unknown run and answers unpaired callers alike", () => {
+    const session = pairedAppSession();
+    const deps = runtime({ codingAppSessionChannel: session.channel });
+    const route = "/api/coding-workbench/runtime/runs";
+
+    expect(
+      handleCodingRuntimeMemories(context("", { runId: "run-1" }, route, session.cookie), deps),
+    ).toEqual({ status: 200, body: { session: "active", memories: [] } });
+    expect(
+      handleCodingRuntimeMemories(context("", { runId: "run-404" }, route, session.cookie), deps),
+    ).toMatchObject({ status: 404 });
+    for (const params of [{ runId: "run-1" }, { runId: "run-404" }, {}]) {
+      expect(handleCodingRuntimeMemories(context("", params, route), deps)).toEqual({
+        status: 200,
+        body: { session: "unpaired" },
+      });
     }
   });
 

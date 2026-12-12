@@ -37,6 +37,14 @@ import {
 } from "./launchFailure.js";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import { createCodingKnowledgePods } from "./codingKnowledgePodMcp.js";
+import { createCodingMemoryRecall } from "./codingMemoryRecallMcp.js";
+import {
+  codingRuntimeProjectMemoryScopes,
+  createCodingRuntimeProjectMemoryPort,
+} from "./codingRuntimeProjectMemory.js";
+import { closeMemoryFixtures, vaultWithProjectFact } from "./test-support/projectMemory.js";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import type { UiHandlerDeps } from "../deps.js";
 import { podFixture, specification } from "../_requirementSupport.js";
 import type { CodingJiraPods } from "./codingJiraPodMcp.js";
 import type { CodingJiraPodBinding, CodingJiraPodResolution } from "./codingJiraPodBinding.js";
@@ -1891,6 +1899,85 @@ describe("production coding runtime resolver", () => {
       }),
     ).toThrow("runtime-start-unconfirmed");
     expect(createRun).not.toHaveBeenCalled();
+  });
+
+  function memoryRecallFixture(
+    onTestFinished: (fn: () => void) => void,
+    toolProfile: "native" | "direct",
+  ) {
+    onTestFinished(closeMemoryFixtures);
+    const activity = createBufferedServerLogSink();
+    const recall = createCodingMemoryRecall(activity);
+    recall.attach({} as UiHandlerDeps);
+    recall.useProjectMemory(
+      createCodingRuntimeProjectMemoryPort({
+        vault: vaultWithProjectFact("/repo"),
+        evidenceStore: createInMemoryEvidenceStore(),
+        redactString: (value) => value,
+      }),
+    );
+    const workspace = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+        backend: { createRun, toolProfile },
+        memoryRecall: recall,
+      }),
+    );
+    if (host === undefined) throw new Error("Missing qualified host");
+    return { recall, activity, workspace, confirmations, createRun, host };
+  }
+
+  it("offers MemoriaViva recall to a native run without changing its confirmation, and unbinds on stop", async ({
+    onTestFinished,
+  }) => {
+    const f = memoryRecallFixture(onTestFinished, "native");
+    const request = {
+      ...launchRequest(f.workspace.workspace),
+      runId: "run-28391746523018475629384756102938475610",
+    };
+    f.confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(f.workspace.authority, request),
+    );
+    const memoryRecallScopes = codingRuntimeProjectMemoryScopes("/repo");
+    const launch = f.host.launchResolver.resolve({ ...request, memoryRecallScopes });
+    const manager = f.host.createManager(vi.fn());
+    const started = await manager.start({
+      ...launch,
+      runId: request.runId,
+      workspaceRoot: f.workspace.workspace,
+      requestedMode: request.requestedMode,
+    });
+    expect(started).toMatchObject({ ok: true, runId: request.runId, status: "ready" });
+    expect(f.createRun.mock.calls[0]?.[0].request.memoryRecall?.scopes).toEqual(memoryRecallScopes);
+    expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
+    const lines = f.activity.events.filter(({ op }) => op === "coding-runtime.memory-recall");
+    expect(lines.map(({ extra }) => extra)).toMatchObject([
+      { action: "bind", outcome: "completed" },
+      { action: "unbind", outcome: "completed" },
+    ]);
+  });
+
+  it("leaves a run that cannot take recall with its start context, refusing nothing", ({
+    onTestFinished,
+  }) => {
+    const f = memoryRecallFixture(onTestFinished, "direct");
+    const request = {
+      ...launchRequest(f.workspace.workspace),
+      runId: "run-55018273645509182736455091827364550918",
+    };
+    f.confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(f.workspace.authority, request),
+    );
+    const launch = f.host.launchResolver.resolve({
+      ...request,
+      memoryRecallScopes: codingRuntimeProjectMemoryScopes("/repo"),
+    });
+    expect(launch).toBeDefined();
+    expect(f.activity.events.filter(({ op }) => op === "coding-runtime.memory-recall")).toEqual([]);
   });
 
   it("refuses a GitHub start confirmation after its Pod's repository scope changes", async ({

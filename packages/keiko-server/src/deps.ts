@@ -46,6 +46,10 @@ import {
   createCodingKnowledgePods,
   type CodingKnowledgePods,
 } from "./coding-runtime/codingKnowledgePodMcp.js";
+import {
+  createCodingMemoryRecall,
+  type CodingMemoryRecall,
+} from "./coding-runtime/codingMemoryRecallMcp.js";
 import { jiraEmailTemplateInspection } from "./atlassian/jiraEmailTemplateComposition.js";
 import {
   createStateCodingSessionContinuity,
@@ -5053,6 +5057,7 @@ interface UiHandlerDepsAssemblyArgs {
   readonly codingJiraPods?: CodingJiraPods | undefined;
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
   readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
+  readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
   /** The model check a coding run's start awaits; bound once the deps graph that runs it exists. */
   readonly codingModelReadiness?: CodingModelReadinessBinding | undefined;
 }
@@ -5497,6 +5502,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   codingJiraPods: CodingJiraPods | undefined;
   codingGitHubPods: CodingGitHubPods | undefined;
   codingKnowledgePods: CodingKnowledgePods | undefined;
+  codingMemoryRecall: CodingMemoryRecall | undefined;
 } {
   const mcpSettings = buildMcpSettings(args);
   const mcpAuthorization = createMcpAuthorization({
@@ -5531,6 +5537,10 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
       args.mcpCredentialRelay === undefined
         ? undefined
         : createCodingKnowledgePods(args.options.activityLog ?? processServerLogSink()),
+    codingMemoryRecall:
+      args.mcpCredentialRelay === undefined
+        ? undefined
+        : createCodingMemoryRecall(args.options.activityLog ?? processServerLogSink()),
   };
 }
 
@@ -5622,6 +5632,7 @@ function finishAssembledUiHandlerDeps(
   installCodingJiraPods(deps, runtimeArgs.codingJiraPods);
   installCodingPodService(deps, runtimeArgs.codingGitHubPods);
   installCodingPodService(deps, runtimeArgs.codingKnowledgePods);
+  installCodingPodService(deps, runtimeArgs.codingMemoryRecall);
   return installConversationReadinessInitialization(
     installChatToolCatalogs(deps, runtimeArgs.options),
   );
@@ -5663,7 +5674,7 @@ function installCodingJiraPods(
 function installCodingPodService(
   deps: UiHandlerDeps,
   pods:
-    | (Pick<CodingGitHubPods | CodingKnowledgePods, "close"> & {
+    | (Pick<CodingGitHubPods | CodingKnowledgePods | CodingMemoryRecall, "close"> & {
         readonly attach: (deps: UiHandlerDeps) => void;
       })
     | undefined,
@@ -5873,6 +5884,8 @@ function buildUiCodingRuntimeControlPlane(
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
   const projectMemory =
     memoryVault === undefined ? undefined : createUiCodingRuntimeProjectMemory(args, memoryVault);
+  // Mid-run recall shares the start context's port, so one run memory list holds both.
+  args.codingMemoryRecall?.useProjectMemory(projectMemory);
   const repositoryInstructions = createUiCodingRuntimeRepositoryInstructions(
     args,
     codingRuntimeHost,
@@ -7233,12 +7246,13 @@ function runtimeWorkspaceAuthority(
 function codingPodServices(
   args: Pick<
     UiHandlerRuntimeAssemblyArgs,
-    "codingJiraPods" | "codingGitHubPods" | "codingKnowledgePods"
+    "codingJiraPods" | "codingGitHubPods" | "codingKnowledgePods" | "codingMemoryRecall"
   >,
 ): {
   readonly codingJiraPods?: CodingJiraPods;
   readonly codingGitHubPods?: CodingGitHubPods;
   readonly codingKnowledgePods?: CodingKnowledgePods;
+  readonly codingMemoryRecall?: CodingMemoryRecall;
 } {
   return {
     ...(args.codingJiraPods === undefined ? {} : { codingJiraPods: args.codingJiraPods }),
@@ -7246,6 +7260,9 @@ function codingPodServices(
     ...(args.codingKnowledgePods === undefined
       ? {}
       : { codingKnowledgePods: args.codingKnowledgePods }),
+    ...(args.codingMemoryRecall === undefined
+      ? {}
+      : { codingMemoryRecall: args.codingMemoryRecall }),
   };
 }
 
@@ -7253,13 +7270,17 @@ function codingPodServices(
 function resolverPodServices(
   args: Pick<
     UiHandlerRuntimeAssemblyArgs,
-    "codingJiraPods" | "codingGitHubPods" | "codingKnowledgePods"
+    "codingJiraPods" | "codingGitHubPods" | "codingKnowledgePods" | "codingMemoryRecall"
   >,
-): Pick<ProductionCodingRuntimeResolverInput, "jiraPods" | "githubPods" | "knowledgePods"> {
+): Pick<
+  ProductionCodingRuntimeResolverInput,
+  "jiraPods" | "githubPods" | "knowledgePods" | "memoryRecall"
+> {
   return {
     ...(args.codingJiraPods === undefined ? {} : { jiraPods: args.codingJiraPods }),
     ...(args.codingGitHubPods === undefined ? {} : { githubPods: args.codingGitHubPods }),
     ...(args.codingKnowledgePods === undefined ? {} : { knowledgePods: args.codingKnowledgePods }),
+    ...(args.codingMemoryRecall === undefined ? {} : { memoryRecall: args.codingMemoryRecall }),
   };
 }
 

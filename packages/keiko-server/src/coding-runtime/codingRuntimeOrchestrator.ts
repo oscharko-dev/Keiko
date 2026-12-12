@@ -26,6 +26,8 @@ import type {
   CodingWorkbenchRuntimeResult,
   CodingWorkbenchRuntimeSnapshot as PublicSnapshot,
   CodingWorkbenchRuntimeStartRequest,
+  CodingWorkbenchRunMemoryEntry,
+  MemoryScope,
   CodingWorkbenchRuntimeStateName,
   CodingWorkbenchStopCause,
   CodingWorkbenchVerificationGap,
@@ -3189,6 +3191,11 @@ export class CodingRuntimeOrchestrator {
    * catalog can tell on its own; the live authority and budget belong to an invocation, not to this
    * view. A run that is not the current one has none.
    */
+  /** The memories this run used, start context and mid-run recalls; nothing while memory is off. */
+  memoriesUsed(runId: string): readonly CodingWorkbenchRunMemoryEntry[] {
+    return this.deps.projectMemory?.memoriesUsedInRun?.(runId) ?? [];
+  }
+
   approvedSkills(runId: string): SkillDiscoveryResultV1 | undefined {
     return this.current()?.runId === runId ? this.deps.approvedSkills?.() : undefined;
   }
@@ -5718,6 +5725,7 @@ export class CodingRuntimeOrchestrator {
       ...(request.modelId ? { modelId: request.modelId } : {}),
       ...(request.reasoningEffort ? { reasoningEffort: request.reasoningEffort } : {}),
       projectMemoryEnabled: request.projectMemory?.enabled ?? true,
+      ...this.memoryRecallField(request, active),
       ...agentField(request.agent),
       ...promptInputFields(request),
       ...connectorPodFields(request),
@@ -5732,6 +5740,18 @@ export class CodingRuntimeOrchestrator {
       ...(issueBinding === undefined ? {} : { issueBinding }),
       ...(this.startAbandoned === undefined ? {} : { abandoned: this.startAbandoned }),
     };
+  }
+
+  // Mid-run recall follows the same switches as the start context: off for this run or off
+  // product-wide, the run is offered nothing.
+  private memoryRecallField(
+    request: CodingWorkbenchRuntimeStartRequest,
+    active: ActiveWorkspaceView,
+  ): { readonly memoryRecallScopes?: readonly MemoryScope[] } {
+    const memory = this.deps.projectMemory;
+    if (request.projectMemory?.enabled === false || memory?.recallForRun === undefined) return {};
+    if (memory.isEnabled?.() === false) return {};
+    return { memoryRecallScopes: codingRuntimeProjectMemoryScopes(active.instance.repositoryRoot) };
   }
 
   private buildStartSnapshot(

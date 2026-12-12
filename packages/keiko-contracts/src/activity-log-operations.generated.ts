@@ -13514,6 +13514,61 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "coding-runtime.memory-recall",
+    category: "security",
+    owner: "keiko-server",
+    emitter: "coding-runtime.codingMemoryRecallMcp.recordCodingMemoryRecall",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      action: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["bind", "recall", "unbind"],
+      },
+      outcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["completed", "refused"],
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["disabled", "unavailable"],
+      },
+      count: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "end",
+    analyzerProjection: "timeline",
+    failureClasses: ["coding-runtime-memory-recall"],
+    proofIds: ["coding-runtime.memory-recall.body-free"],
+    releaseImpact: "minor",
+    diagnosticWhen: [
+      {
+        field: "outcome",
+        values: ["refused"],
+      },
+    ],
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "coding-runtime.mentions.listed",
     category: "process",
     owner: "keiko-server",

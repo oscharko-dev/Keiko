@@ -1,5 +1,6 @@
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
+import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
@@ -15,6 +16,7 @@ import type {
   CodingWorkbenchRuntimeQuestionsResponse,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeStartRequest,
+  CodingWorkbenchRunMemoryEntry,
   MemoryScope,
   MemoryWorkflowContext,
   SkillDiscoveryResultV1,
@@ -84,6 +86,12 @@ export interface CodingRuntimeLaunchResolver {
     /** The Knowledge Pods the human picked for the run; the resolver binds them as `knowledgePod`. */
     readonly knowledgeScopes?: CodingWorkbenchRuntimeStartRequest["knowledgeScopes"];
     readonly knowledgePod?: CodingKnowledgePodBinding | undefined;
+    /**
+     * The run's project memory scopes while memory is on for it; a native run may then ask
+     * MemoriaViva mid-run. The resolver binds them as `memoryRecall`; without one nothing is offered.
+     */
+    readonly memoryRecallScopes?: readonly MemoryScope[] | undefined;
+    readonly memoryRecall?: CodingMemoryRecallBinding | undefined;
     readonly connectorScopes?: CodingWorkbenchRuntimeStartRequest["connectorScopes"];
     /** The Pod identity the resolver bound the run to; the resolver sets it, the orchestrator never. */
     readonly jiraPod?: CodingJiraPodBinding | undefined;
@@ -114,6 +122,15 @@ export interface CodingRuntimeProjectMemoryPort {
   readonly getContextForRun: (
     request: CodingRuntimeProjectMemoryRequest,
   ) => Promise<CodingRuntimeProjectMemoryContext>;
+  /**
+   * A run asking MemoriaViva mid-run (`memory.recall`); `taskIntent` is the run's question. The
+   * memories it returns count as used at once, because the model receives them with the answer.
+   */
+  readonly recallForRun?: (
+    request: CodingRuntimeProjectMemoryRequest,
+  ) => Promise<CodingRuntimeProjectMemoryContext>;
+  /** The memories a run used, start context and recalls, as they read now in the run's scopes. */
+  readonly memoriesUsedInRun?: (runId: string) => readonly CodingWorkbenchRunMemoryEntry[];
 }
 
 export interface CodingRuntimeApprovalAuthority {

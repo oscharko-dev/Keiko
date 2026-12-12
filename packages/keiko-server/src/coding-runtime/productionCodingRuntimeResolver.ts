@@ -8,6 +8,7 @@ import {
 } from "./launchFailure.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
+import type { CodingMemoryRecall } from "./codingMemoryRecallMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
@@ -242,6 +243,8 @@ export interface ProductionCodingRuntimeResolverInput {
   readonly githubPods?: CodingGitHubPods | undefined;
   /** The Knowledge Pods a native run may read; absent, a start that names one is refused. */
   readonly knowledgePods?: CodingKnowledgePods | undefined;
+  /** MemoriaViva's mid-run recall for a native run; absent, a run gets its start context only. */
+  readonly memoryRecall?: CodingMemoryRecall | undefined;
   readonly verifiedCommit?: VerifiedCommitRuntimeDependencies;
   readonly draftDelivery?: DraftDeliveryDependencies;
   readonly workspaceAuthority: ProductionWorkspaceAuthorityInput;
@@ -899,7 +902,23 @@ function withBoundPods(
 ): ProductionRuntimeBackendInput["request"] {
   const jira = withBoundJiraPod(input, requested, context, toolProfile);
   const github = withBoundGitHubPod(input, jira, context, toolProfile);
-  return withBoundKnowledgePod(input, github, context, toolProfile);
+  const knowledge = withBoundKnowledgePod(input, github, context, toolProfile);
+  return withMemoryRecall(input, knowledge, context, toolProfile);
+}
+
+// Recall is an offer, never a selection: a runtime that cannot take it, or memory switched off
+// since the start, leaves the run with its start context and refuses nothing.
+function withMemoryRecall(
+  input: ProductionCodingRuntimeResolverInput,
+  request: ProductionRuntimeBackendInput["request"],
+  context: CodingRuntimeTrustedContext,
+  toolProfile: OpenCodeToolProfile,
+): ProductionRuntimeBackendInput["request"] {
+  const scopes = request.memoryRecallScopes ?? [];
+  if (scopes.length === 0) return request;
+  if (context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native") return request;
+  const binding = input.memoryRecall?.resolve(scopes);
+  return binding === undefined ? request : { ...request, memoryRecall: binding };
 }
 
 function withBoundKnowledgePod(
@@ -1401,6 +1420,7 @@ function recordConfirmedPodBindings(
   const knowledge = request.knowledgePod;
   if (knowledge !== undefined)
     input.knowledgePods?.recordBind(request.runId, "completed", knowledge.scopes.length);
+  if (request.memoryRecall !== undefined) input.memoryRecall?.recordBind(request.runId);
 }
 
 function runPrivateFinalizer(
@@ -1415,6 +1435,7 @@ function runPrivateFinalizer(
         input.jiraPods?.closeRun(runId),
         input.githubPods?.closeRun(runId),
         input.knowledgePods?.closeRun(runId),
+        input.memoryRecall?.closeRun(runId),
       ]);
       for (const outcome of outcomes) {
         if (outcome.status === "rejected")

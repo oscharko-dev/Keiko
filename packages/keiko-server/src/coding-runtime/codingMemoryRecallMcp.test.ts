@@ -1,0 +1,193 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import type { UiHandlerDeps } from "../deps.js";
+import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
+import {
+  CODING_MEMORY_RECALL_TOOL,
+  CODING_MEMORY_SERVER_NAME,
+  codingMemoryServerDefinition,
+  createCodingMemoryRecall,
+  type CodingMemoryRecall,
+} from "./codingMemoryRecallMcp.js";
+import {
+  codingRuntimeProjectMemoryScopes,
+  createCodingRuntimeProjectMemoryPort,
+} from "./codingRuntimeProjectMemory.js";
+import type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
+import type { CodingRunToolAuthority } from "./codingRunToolRelay.js";
+import {
+  closeMemoryFixtures,
+  PROJECT_FACT_BODY,
+  PROJECT_FACT_ID,
+  vaultWithProjectFact,
+} from "./test-support/projectMemory.js";
+import { invokeRunTool, type RpcResult } from "./test-support/runToolRelay.js";
+
+const RUN = "memory-coding-run-proof";
+const SCOPES = codingRuntimeProjectMemoryScopes("/repo");
+// The recall path reads nothing from the deps graph but its diagnostics sink on a failure.
+const DEPS = {} as UiHandlerDeps;
+
+afterEach(closeMemoryFixtures);
+
+function projectMemory(enabled: () => boolean = () => true): CodingRuntimeProjectMemoryPort {
+  return createCodingRuntimeProjectMemoryPort({
+    vault: vaultWithProjectFact("/repo"),
+    evidenceStore: createInMemoryEvidenceStore(),
+    redactString: (value) => value,
+    isEnabled: enabled,
+  });
+}
+
+function recallFor(port: CodingRuntimeProjectMemoryPort | undefined): CodingMemoryRecall {
+  const recall = createCodingMemoryRecall(undefined);
+  recall.attach(DEPS);
+  recall.useProjectMemory(port);
+  return recall;
+}
+
+function authority(overrides: Partial<CodingRunToolAuthority> = {}): CodingRunToolAuthority {
+  return { runId: RUN, currentScopes: () => [], ...overrides };
+}
+
+function invoke(
+  native: CodingJiraConnections,
+  method: string,
+  params: unknown,
+  correlationId = RUN,
+): Promise<RpcResult> {
+  return invokeRunTool(native, CODING_MEMORY_SERVER_NAME, method, params, correlationId);
+}
+
+function ask(native: CodingJiraConnections, question: string): Promise<RpcResult> {
+  return invoke(native, "tools/call", {
+    name: CODING_MEMORY_RECALL_TOOL,
+    arguments: { question },
+  });
+}
+
+describe("MemoriaViva recall in a native Coding run", () => {
+  it("binds the run's scopes only while memory is on and a recall path exists", () => {
+    let enabled = true;
+    const recall = recallFor(projectMemory(() => enabled));
+    const binding = recall.resolve(SCOPES);
+    expect(binding?.scopes).toEqual(SCOPES);
+    expect(binding?.digest).toMatch(/^[a-f0-9]{64}$/u);
+    expect(recall.resolve([])).toBeUndefined();
+    enabled = false;
+    expect(recall.resolve(SCOPES)).toBeUndefined();
+    expect(recallFor(undefined).resolve(SCOPES)).toBeUndefined();
+    const detached = createCodingMemoryRecall(undefined);
+    detached.useProjectMemory(projectMemory());
+    expect(detached.resolve(SCOPES)).toBeUndefined();
+  });
+
+  it("offers the read-only recall tool and answers a question from the run's memory", async () => {
+    const port = projectMemory();
+    const recall = recallFor(port);
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    expect(codingMemoryServerDefinition(binding)).toMatchObject({
+      name: CODING_MEMORY_SERVER_NAME,
+      tools: { [CODING_MEMORY_RECALL_TOOL]: "read" },
+    });
+    const relay = recall.connections(undefined, binding, authority());
+    try {
+      const listed = await invoke(relay, "tools/list", {});
+      expect(listed.tools?.map(({ name }) => name)).toEqual([CODING_MEMORY_RECALL_TOOL]);
+      const answer = await ask(relay, "Which formatter does this repository use? Prettier?");
+      expect(answer.structuredContent).toMatchObject({
+        outcome: "succeeded",
+        contentTrust: "untrusted-memory-text",
+        memoryCount: 1,
+      });
+      expect(answer.structuredContent?.text).toContain(PROJECT_FACT_BODY);
+      expect(port.memoriesUsedInRun?.(RUN)).toEqual([
+        { memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "recall" },
+      ]);
+    } finally {
+      await recall.close();
+    }
+  });
+
+  it("refuses a recall once memory is switched off mid-run, and an empty question", async () => {
+    let enabled = true;
+    const recall = recallFor(projectMemory(() => enabled));
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = recall.connections(undefined, binding, authority());
+    try {
+      expect((await ask(relay, "   ")).structuredContent).toMatchObject({
+        outcome: "failed",
+        reason: "unavailable",
+      });
+      enabled = false;
+      expect((await ask(relay, "Prettier?")).structuredContent).toMatchObject({
+        outcome: "failed",
+        reason: "disabled",
+      });
+    } finally {
+      await recall.close();
+    }
+  });
+
+  it("serves nothing to another run, after the run's authority ends or once closed", async () => {
+    const recall = recallFor(projectMemory());
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const server = codingMemoryServerDefinition(binding);
+    const other = recall.connections(undefined, binding, authority());
+    expect(other.generation(server, "another-run").aborted).toBe(true);
+    await expect(invoke(other, "tools/list", {}, "another-run")).rejects.toThrow();
+    const revoked = recall.connections(
+      undefined,
+      binding,
+      authority({ currentScopes: () => undefined }),
+    );
+    expect(revoked.generation(server, RUN).aborted).toBe(true);
+    const ended = new AbortController();
+    ended.abort();
+    const aborted = recall.connections(undefined, binding, authority({ signal: ended.signal }));
+    await expect(invoke(aborted, "tools/list", {})).rejects.toThrow();
+    const live = recall.connections(undefined, binding, authority());
+    expect(live.generation(server, RUN).aborted).toBe(false);
+    await recall.close();
+    expect(live.generation(server, RUN).aborted).toBe(true);
+  });
+
+  it("records bind, each recall's count and unbind body-free", async () => {
+    const sink = createBufferedServerLogSink();
+    const recall = createCodingMemoryRecall(sink);
+    recall.attach(DEPS);
+    recall.useProjectMemory(projectMemory());
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    recall.recordBind(RUN);
+    recall.recordBind(RUN);
+    const relay = recall.connections(undefined, binding, authority());
+    await ask(relay, "Which formatter does this repository use? Prettier?");
+    await recall.closeRun(RUN);
+    await recall.closeRun(RUN);
+    const lines = sink.events
+      .filter((event) => event.op === "coding-runtime.memory-recall")
+      .map((event) =>
+        expectActivityLogProof(
+          "coding-runtime.memory-recall.body-free",
+          formatActivityLogProofLine(event),
+        ),
+      );
+    expect(lines).toMatchObject([
+      { correlationId: RUN, action: "bind", outcome: "completed" },
+      { correlationId: RUN, action: "recall", outcome: "completed", count: 1 },
+      { correlationId: RUN, action: "unbind", outcome: "completed" },
+    ]);
+    const logged = JSON.stringify(sink.events);
+    expect(logged).not.toContain("Prettier");
+    expect(logged).not.toContain(PROJECT_FACT_ID);
+  });
+});

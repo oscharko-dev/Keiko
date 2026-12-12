@@ -1,4 +1,7 @@
 import type {
+  CodingWorkbenchRunMemoryEntry,
+  CodingWorkbenchRunMemoryVia,
+  MemoryId,
   MemoryProjectId,
   MemoryScope,
   MemoryWorkflowContext,
@@ -15,6 +18,49 @@ import type {
 export type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
 
 export const CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS = 2_000;
+/** One mid-run recall answers within this budget; the run may ask again with a sharper question. */
+export const CODING_RUNTIME_MEMORY_RECALL_BUDGET_TOKENS = 1_500;
+// The run memory list keeps the most recent runs only, and per run a bounded number of memories:
+// it is a view for the person, never an audit record (the evidence store is that).
+const RUN_LEDGER_RUNS_MAX = 64;
+const RUN_LEDGER_MEMORIES_MAX = 200;
+const RUN_MEMORY_EXCERPT_CHARS = 280;
+
+interface RunMemoryUse {
+  readonly scopes: readonly MemoryScope[];
+  readonly used: Map<MemoryId, CodingWorkbenchRunMemoryVia>;
+}
+
+/**
+ * Which memories each recent run used and how, with the scopes the run read them in. The first use
+ * of a memory names how it came: a later recall of a start-context memory stays "start".
+ */
+export class CodingRunMemoryLedger {
+  readonly #runs = new Map<string, RunMemoryUse>();
+
+  record(
+    runId: string,
+    scopes: readonly MemoryScope[],
+    memoryIds: readonly MemoryId[],
+    via: CodingWorkbenchRunMemoryVia,
+  ): void {
+    if (memoryIds.length === 0) return;
+    const run = this.#runs.get(runId) ?? { scopes: [...scopes], used: new Map() };
+    this.#runs.delete(runId);
+    this.#runs.set(runId, run);
+    for (const memoryId of memoryIds) {
+      if (run.used.size >= RUN_LEDGER_MEMORIES_MAX) break;
+      if (!run.used.has(memoryId)) run.used.set(memoryId, via);
+    }
+    const oldest = this.#runs.keys().next();
+    if (this.#runs.size > RUN_LEDGER_RUNS_MAX && oldest.done !== true)
+      this.#runs.delete(oldest.value);
+  }
+
+  run(runId: string): RunMemoryUse | undefined {
+    return this.#runs.get(runId);
+  }
+}
 
 export function codingRuntimeProjectMemoryScopes(
   repositoryRoot: string,
@@ -44,34 +90,68 @@ export function composeCodingRuntimeInitialContext(
   return text.length === 0 ? undefined : text.join("\n\n");
 }
 
-export function createCodingRuntimeProjectMemoryPort(input: {
+interface ProjectMemoryPortInput {
   readonly vault: MemoryVaultStore;
   readonly evidenceStore: EvidenceStore;
   readonly redactString: (input: string) => string;
   readonly customerIdentifierMatchers?: readonly RegExp[] | undefined;
   readonly now?: (() => number) | undefined;
   readonly isEnabled?: (() => boolean) | undefined;
-}): CodingRuntimeProjectMemoryPort {
+}
+
+function workflowPortFor(
+  input: ProjectMemoryPortInput,
+  runId: string,
+): ReturnType<typeof createWorkflowMemoryPort> {
+  return createWorkflowMemoryPort({
+    vault: input.vault,
+    evidenceStore: input.evidenceStore,
+    runId,
+    redactString: input.redactString,
+    isEnabled: input.isEnabled,
+    ...(input.customerIdentifierMatchers === undefined
+      ? {}
+      : { customerIdentifierMatchers: input.customerIdentifierMatchers }),
+    ...(input.now === undefined ? {} : { now: input.now }),
+  });
+}
+
+const DISABLED_CONTEXT: CodingRuntimeProjectMemoryContext = { text: "", includedMemoryIds: [] };
+
+function memoriesUsedInRun(
+  input: ProjectMemoryPortInput,
+  ledger: CodingRunMemoryLedger,
+  runId: string,
+): readonly CodingWorkbenchRunMemoryEntry[] {
+  const run = ledger.run(runId);
+  if (input.isEnabled?.() === false || run === undefined) return [];
+  const { scopes } = run;
+  const entries: CodingWorkbenchRunMemoryEntry[] = [];
+  for (const [memoryId, via] of run.used) {
+    // Read now, within the run's own scopes: a memory forgotten, replaced or moved since is no
+    // longer shown, so the list never brings back what the person took away.
+    const record = input.vault.getMemory(memoryId, scopes);
+    if (record?.status !== "accepted") continue;
+    const bodyExcerpt = input.redactString(record.body).slice(0, RUN_MEMORY_EXCERPT_CHARS);
+    entries.push({ memoryId, bodyExcerpt, via });
+  }
+  return entries;
+}
+
+export function createCodingRuntimeProjectMemoryPort(
+  input: ProjectMemoryPortInput,
+): CodingRuntimeProjectMemoryPort {
+  const ledger = new CodingRunMemoryLedger();
   return {
     isEnabled: input.isEnabled,
     async getContextForRun(request): Promise<CodingRuntimeProjectMemoryContext> {
-      const port = createWorkflowMemoryPort({
-        vault: input.vault,
-        evidenceStore: input.evidenceStore,
-        runId: request.runId,
-        redactString: input.redactString,
-        isEnabled: input.isEnabled,
-        ...(input.customerIdentifierMatchers === undefined
-          ? {}
-          : { customerIdentifierMatchers: input.customerIdentifierMatchers }),
-        ...(input.now === undefined ? {} : { now: input.now }),
-      });
+      const port = workflowPortFor(input, request.runId);
       const context = await port.getContextForWorkflow(
         request.scopes,
         request.taskIntent,
         CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS,
       );
-      if (input.isEnabled?.() === false) return { text: "", includedMemoryIds: [] };
+      if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
       if (context.includedMemoryIds.length === 0) return context;
       return {
         ...context,
@@ -81,8 +161,28 @@ export function createCodingRuntimeProjectMemoryPort(input: {
             scopes: request.scopes,
             reason: "coding-workbench-project-memory",
           });
+          ledger.record(request.runId, request.scopes, context.includedMemoryIds, "start");
         },
       };
     },
+    async recallForRun(request): Promise<CodingRuntimeProjectMemoryContext> {
+      if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
+      const port = workflowPortFor(input, request.runId);
+      const context = await port.getContextForWorkflow(
+        request.scopes,
+        request.taskIntent,
+        CODING_RUNTIME_MEMORY_RECALL_BUDGET_TOKENS,
+      );
+      if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
+      if (context.includedMemoryIds.length === 0) return context;
+      port.onMemoryUsed?.({
+        memoryIds: context.includedMemoryIds,
+        scopes: request.scopes,
+        reason: "coding-workbench-memory-recall",
+      });
+      ledger.record(request.runId, request.scopes, context.includedMemoryIds, "recall");
+      return context;
+    },
+    memoriesUsedInRun: (runId) => memoriesUsedInRun(input, ledger, runId),
   };
 }

@@ -892,6 +892,59 @@ export type CodingWorkbenchKnowledgeScope =
 
 /** At most as many Knowledge Pods as a Chat may connect. */
 export const CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX = MAX_LOCAL_KNOWLEDGE_SOURCES;
+
+/** How a run came to use a memory: in its start context, or by asking MemoriaViva mid-run. */
+export type CodingWorkbenchRunMemoryVia = "start" | "recall";
+
+/** One memory a Coding run used, as the person reads it now; deleted memories drop out. */
+export interface CodingWorkbenchRunMemoryEntry {
+  readonly memoryId: string;
+  readonly bodyExcerpt: string;
+  readonly via: CodingWorkbenchRunMemoryVia;
+}
+
+/**
+ * `GET /api/coding-workbench/runtime/runs/:runId/memories` over the AUTHENTICATED app-session
+ * channel. `session` reflects only the caller's own cookie, never whether a run or a memory exists,
+ * so an unpaired caller gets one constant content-free payload (ADR-0141 D6).
+ */
+export interface CodingWorkbenchRunMemoriesChannelPayload {
+  readonly session: "active" | "unpaired";
+  readonly memories?: readonly CodingWorkbenchRunMemoryEntry[] | undefined;
+}
+
+export function unpairedCodingWorkbenchRunMemoriesChannelPayload(): CodingWorkbenchRunMemoriesChannelPayload {
+  return { session: "unpaired" };
+}
+
+const RUN_MEMORY_VIAS: readonly CodingWorkbenchRunMemoryVia[] = ["start", "recall"];
+
+function isRunMemoryEntry(value: unknown): value is CodingWorkbenchRunMemoryEntry {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    Object.keys(entry).length === 3 &&
+    typeof entry.memoryId === "string" &&
+    entry.memoryId.length > 0 &&
+    typeof entry.bodyExcerpt === "string" &&
+    RUN_MEMORY_VIAS.includes(entry.via as CodingWorkbenchRunMemoryVia)
+  );
+}
+
+/** Reads a channel payload; an `unpaired` one never carries memories. */
+export function parseCodingWorkbenchRunMemoriesChannelPayload(
+  value: unknown,
+): CodingWorkbenchRunMemoriesChannelPayload | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const payload = value as Record<string, unknown>;
+  if (payload.session === "unpaired")
+    return payload.memories === undefined ? { session: "unpaired" } : undefined;
+  if (payload.session !== "active") return undefined;
+  if (payload.memories === undefined) return { session: "active" };
+  if (!Array.isArray(payload.memories) || !payload.memories.every(isRunMemoryEntry))
+    return undefined;
+  return { session: "active", memories: payload.memories };
+}
 const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;
 
 export interface CodingWorkbenchRuntimeStartRequest {

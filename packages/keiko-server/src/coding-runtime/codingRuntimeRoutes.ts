@@ -39,6 +39,10 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { unpairedCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
+import {
+  unpairedCodingWorkbenchRunMemoriesChannelPayload,
+  type CodingWorkbenchRunMemoriesChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { unpairedCodingWorkbenchRuntimeMcpChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { unpairedCodingWorkbenchRuntimeSkillsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
 import { unpairedCodingWorkbenchRuntimeResearchChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-research";
@@ -1108,6 +1112,21 @@ export function handleCodingRuntimeSkills(ctx: RouteContext, deps: UiHandlerDeps
 }
 
 /**
+ * The memories a run used, as the person reads them now (MemoriaViva in the Workbench). Memory text
+ * is the person's own content, so it rides only the authenticated app-session channel, never the
+ * runtime snapshot or the SSE projection; an unpaired caller gets the constant payload first.
+ */
+export function handleCodingRuntimeMemories(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRunMemoriesChannelPayload);
+  if (isRouteResult(read)) return read;
+  const payload: CodingWorkbenchRunMemoriesChannelPayload = {
+    session: "active",
+    memories: read.orchestrator.memoriesUsed(read.runId),
+  };
+  return { status: 200, body: payload };
+}
+
+/**
  * The authenticated approval-review projection (#2802): which workspace files the pending edit
  * approval would write and how large the change is. A human cannot exercise control over a change
  * they are not shown (ADR-0129 D1) — and the paths are model-selected, so like the research ask
@@ -1352,6 +1371,11 @@ export const CODING_RUNTIME_ROUTE_GROUP: readonly RouteDefinition[] = [
     method: "GET",
     pattern: "/api/coding-workbench/runtime/runs/:runId/skills",
     handler: handleCodingRuntimeSkills,
+  },
+  {
+    method: "GET",
+    pattern: "/api/coding-workbench/runtime/runs/:runId/memories",
+    handler: handleCodingRuntimeMemories,
   },
   {
     method: "GET",
