@@ -49,7 +49,10 @@ type RuntimeOptions = Required<
     "deploymentCeiling" | "disconnectStreamOnce" | "eventCount" | "runtimeAvailable"
   >
 > &
-  Pick<LiveRuntimeFixtureOptions, "executionLocations" | "startRefusalCode">;
+  Pick<
+    LiveRuntimeFixtureOptions,
+    "executionLocations" | "startRefusalCode" | "startingMcpServerCount"
+  >;
 
 const FIXTURE_BRIDGE_DECISION_CAPABILITY = "A".repeat(
   EDITOR_AGENT_BRIDGE_DECISION_CAPABILITY_ENCODED_CHARS,
@@ -356,7 +359,11 @@ async function handleRuntimeGet(
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: eventStream(disconnecting ? 0 : options.eventCount, disconnecting ? 10 : 60_000),
+      body: eventStream(
+        disconnecting ? 0 : options.eventCount,
+        disconnecting ? 10 : 60_000,
+        disconnecting ? undefined : options.startingMcpServerCount,
+      ),
     });
     return true;
   }
@@ -485,6 +492,7 @@ export async function installRuntimeRoutes(
     runtimeAvailable: options.runtimeAvailable ?? true,
     executionLocations: options.executionLocations,
     startRefusalCode: options.startRefusalCode,
+    startingMcpServerCount: options.startingMcpServerCount,
   };
   const authStatus = options.authStatus ?? "connected";
   // #2386 fixed the product default at the supervised middle mode; the policy channel starts there

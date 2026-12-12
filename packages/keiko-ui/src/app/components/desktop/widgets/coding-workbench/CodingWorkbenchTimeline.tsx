@@ -63,6 +63,7 @@ import { eventDetail, eventOffersErrorReport, eventTitle } from "./codingWorkben
 import {
   formatRunDuration,
   modelGatewayRetrying,
+  runStartingMcpServers,
   settledRunState,
 } from "./codingWorkbenchRunFacts";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
@@ -400,7 +401,7 @@ export function Timeline({
           restoreFocusRef={titleRef}
           t={t}
         />
-        <RunModelProgress activity={activity} texts={modelTexts} generating={generating} t={t} />
+        <RunModelProgress activity={activity} events={events} generating={generating} t={t} />
       </section>
     </TimelineContexts>
   );
@@ -561,21 +562,45 @@ function useRunModelSpeed(
 // Below the rows: the wait for the model's first step, then its speed while its text streams in.
 function RunModelProgress({
   activity,
-  texts,
+  events,
   generating,
   t,
 }: {
   readonly activity: UseCodingWorkbenchSafeActivityResult;
-  readonly texts: ModelTextsView;
+  readonly events: CodingWorkbenchTimelineProps["events"];
   readonly generating: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const texts = useContext(ModelTextsContext);
   const { waitKey, modelSpeed } = useRunModelSpeed(activity.feed, texts, generating);
+  // Selected MCP servers still starting: the first prompt waits for them, not for the model.
+  const startingMcp = generating ? runStartingMcpServers(events, events.at(-1)?.runId) : 0;
+  if (waitKey !== undefined && startingMcp > 0)
+    return <StartingMcpWait count={startingMcp} t={t} />;
   return (
     <>
       <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />
       <RunModelSpeed view={modelSpeed} />
     </>
+  );
+}
+
+// While the run's first prompt waits for the selected MCP servers to start, the wait says so: the
+// model has not been asked yet, so it is never called slow then (owner decision 2026-12-12).
+function StartingMcpWait({
+  count,
+  t,
+}: {
+  readonly count: number;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <output className={styles.cmpFirstStepWait} data-testid="coding-runtime-mcp-starting">
+      <span className={styles.cmpFirstStepPulse} aria-hidden="true" />
+      {count === 1
+        ? t("codingWorkbench.runStatus.phase.mcp.one")
+        : t("codingWorkbench.runStatus.phase.mcp", { count })}
+    </output>
   );
 }
 

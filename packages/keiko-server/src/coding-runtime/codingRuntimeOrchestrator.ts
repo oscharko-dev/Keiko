@@ -627,6 +627,7 @@ const CODING_RUNTIME_EVENT_DROPPED_OPERATION = defineActivityLogOperation({
         "observation-streamed",
         "native-retry-changed",
         "native-subagents-changed",
+        "native-mcp-starting-changed",
         "native-agent-models-refused",
         "permission-requested",
         "diff-summarized",
@@ -3565,8 +3566,9 @@ export class CodingRuntimeOrchestrator {
     const terminal = event.kind === "runtime-stopped" || event.kind === "failure-redacted";
     if (current.state !== "paused" || terminal) return undefined;
     // Pause gates new actions; it does not stop the sessions already working. The port reports a
-    // changed subagent count once, so an absorbed count would stay lost after Resume.
-    if (event.kind === "native-subagents-changed") {
+    // changed subagent or starting MCP server count once, so an absorbed count would stay lost
+    // after Resume.
+    if (event.kind === "native-subagents-changed" || event.kind === "native-mcp-starting-changed") {
       return this.publishOrRecover(current, event.kind, auxiliaryEventFacts(event));
     }
     // A run paused FOR a decision is resumed by that decision settling, so this one event is the

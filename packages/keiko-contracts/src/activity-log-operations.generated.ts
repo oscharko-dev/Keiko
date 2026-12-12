@@ -12026,6 +12026,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "observation-streamed",
           "native-retry-changed",
           "native-subagents-changed",
+          "native-mcp-starting-changed",
           "native-agent-models-refused",
           "permission-requested",
           "diff-summarized",

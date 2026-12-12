@@ -407,8 +407,10 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   listing 60 s. OpenCode's MCP start bound (150 s, above Keiko's own connect bound) and tool-listing
   bound (120 s) are set through its public `mcp.timeout` config, never by patching OpenCode. One slow
   MCP server never holds back another: a Chat turn admits the servers that connected within 30 s,
-  and a Workbench run's first prompt waits up to 45 s, read through OpenCode's public MCP status,
-  for the servers still connecting; a slower one keeps connecting and joins a later turn.
+  and a Workbench run's first turn is accepted at once while its prompt waits, read through
+  OpenCode's public MCP status, for the selected servers still starting, bounded only by OpenCode's
+  own start and listing bounds; the Workbench says calmly how many servers it waits for, and Stop
+  ends the wait without sending the prompt.
 - **Calm status, no alarm.** After ten seconds without an answer the Chat says the model is answering
   slowly and Keiko keeps waiting, with the time waited; while the gateway is overloaded it says at
   once that Keiko keeps trying. A tool call that takes longer than three seconds is named on the

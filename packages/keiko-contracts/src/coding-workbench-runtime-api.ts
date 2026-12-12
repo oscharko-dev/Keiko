@@ -1571,6 +1571,8 @@ export type CodingWorkbenchRuntimeSseEvent =
       readonly nativeRetry?: CodingWorkbenchNativeRetry | null | undefined;
       /** Required only on native-subagents-changed (U-52): the run's active subagent sessions. */
       readonly activeSubagentCount?: number | undefined;
+      /** Required only on native-mcp-starting-changed: selected MCP servers still starting. */
+      readonly startingMcpServerCount?: number | undefined;
       /** Required only on native-agent-models-refused (U-53): repository agent models not used. */
       readonly refusedAgentModelCount?: number | undefined;
     };

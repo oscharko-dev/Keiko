@@ -12,7 +12,10 @@ import type { CodingWorkbenchAnswers } from "@/lib/codingWorkbenchModelTextReade
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { JumpToLatest, feedRowKeys } from "./CodingWorkbenchJumpToLatest";
-import { Timeline } from "./CodingWorkbenchTimeline";
+import {
+  Timeline,
+  type CodingWorkbenchTimelineProps as TimelineProps,
+} from "./CodingWorkbenchTimeline";
 import { failedCommandCount } from "./CodingWorkbenchToolDetail";
 
 const AT = "2026-07-19T12:00:00.000Z";
@@ -71,16 +74,18 @@ function TimelineOf({
   feed,
   active = false,
   reasoning,
+  events = [],
 }: {
   readonly feed: AvailableCodingSafeActivityFeed;
   readonly active?: boolean;
   readonly reasoning?: CodingWorkbenchAnswers;
+  readonly events?: TimelineProps["events"];
 }): ReactNode {
   return (
     <I18nProvider>
       <Timeline
         active={active}
-        events={[]}
+        events={events}
         activity={{
           status: "live",
           feed,
@@ -229,6 +234,28 @@ describe("the wait for the model's first step", () => {
     expect((request?.compareDocumentPosition(wait) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
+  });
+
+  // A first prompt that waits for its selected MCP servers has not reached the model yet.
+  it("names the MCP servers still starting instead of the model, then the model once they started", () => {
+    const starting = (sequence: number, count: number): TimelineProps["events"][number] => ({
+      schemaVersion: "1",
+      cursor: `run-1:${String(sequence)}`,
+      sequence,
+      occurredAt: AT,
+      kind: "runtime-event",
+      runId: "run-1",
+      state: "running",
+      revision: 1,
+      eventKind: "native-mcp-starting-changed",
+      startingMcpServerCount: count,
+    });
+    const waiting = feedOf([], [userMessage("msg-1")]);
+    const { rerender } = render(<TimelineOf feed={waiting} active events={[starting(1, 2)]} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Waiting for 2 MCP servers to start");
+    expect(screen.queryByText(/first step|slow to answer/u)).toBeNull();
+    rerender(<TimelineOf feed={waiting} active events={[starting(1, 2), starting(2, 0)]} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Waiting for the model's first step…");
   });
 
   it("is not shown for a run that no longer generates", () => {

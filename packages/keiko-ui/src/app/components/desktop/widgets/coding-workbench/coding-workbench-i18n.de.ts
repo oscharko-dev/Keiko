@@ -1441,6 +1441,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.nativeRetry": "OpenCode-Versuch {attempt} geplant für {scheduledAt}",
   "codingWorkbench.runStatus.phase.subagents": "Wartet auf {count} Unteragenten",
   "codingWorkbench.runStatus.phase.subagents.one": "Wartet auf 1 Unteragenten",
+  "codingWorkbench.runStatus.phase.mcp": "Wartet auf den Start von {count} MCP-Servern",
+  "codingWorkbench.runStatus.phase.mcp.one": "Wartet auf den Start von 1 MCP-Server",
   "codingWorkbench.runStatus.phase.gateway": "Modell-Gateway nicht erreichbar, neuer Versuch",
   "codingWorkbench.runStatus.phase.verifier": "Führt eine Prüfung aus",
   "codingWorkbench.runStatus.phase.tool": "Führt ein Werkzeug aus",
@@ -1511,6 +1513,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure-redacted": "Fehler gemeldet",
   "codingWorkbench.event.native-retry-changed": "OpenCode-Wiederholungsstatus aktualisiert",
   "codingWorkbench.event.native-subagents-changed": "Unteragenten-Aktivität aktualisiert",
+  "codingWorkbench.event.native-mcp-starting-changed": "MCP-Serverstart aktualisiert",
   "codingWorkbench.event.native-agent-models-refused":
     "Agenten-Modelleinstellungen nicht verwendet",
   "codingWorkbench.event.agentModelsRefused":

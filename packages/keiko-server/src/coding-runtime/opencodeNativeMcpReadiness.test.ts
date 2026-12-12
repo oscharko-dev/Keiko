@@ -9,6 +9,7 @@ import {
   OPENCODE_MCP_READINESS_MAX_MS,
   type OpenCodeMcpReadinessInput,
 } from "./opencodeNativeMcpReadiness.js";
+import { OPENCODE_MCP_TIMEOUT } from "./opencodeLaunchProfile.js";
 import type { OpenCodeV2McpServer, OpenCodeV2McpStatus } from "./opencodeV2HttpClient.js";
 
 afterEach(() => {
@@ -72,13 +73,27 @@ describe("the first prompt's wait for the run's MCP servers (Codex review #6)", 
       [entry("docs", "connected"), entry("wiki", "pending")],
       [entry("docs", "connected"), entry("wiki", "needs-auth")],
     ]);
-    const waiting = awaitOpenCodeMcpReadiness(h.input);
+    const told: number[] = [];
+    const waiting = awaitOpenCodeMcpReadiness({
+      ...h.input,
+      onPendingChanged: (count) => told.push(count),
+    });
     await vi.advanceTimersByTimeAsync(2_000);
     await expect(waiting).resolves.toBe("ready");
     expect(h.reads()).toBe(3);
+    // Told on every change only: two pending, one pending, none.
+    expect(told).toEqual([2, 1, 0]);
     expect(h.lines()).toEqual([
       expect.objectContaining({ outcome: "ready", pendingCount: 0, waitedMs: 1_000 }),
     ]);
+  });
+
+  it("never gives up on a server before the runtime itself would", () => {
+    expect(OPENCODE_MCP_READINESS_MAX_MS).toBeGreaterThanOrEqual(
+      OPENCODE_MCP_TIMEOUT.startup + OPENCODE_MCP_TIMEOUT.catalog,
+    );
+    // Owner decision 2026-12-12: OpenCode's 150 s MCP start plus its 120 s tool listing, never less.
+    expect(OPENCODE_MCP_READINESS_MAX_MS).toBeGreaterThanOrEqual(270_000);
   });
 
   it("ends at its bound with the servers still connecting and never fails the turn", async () => {

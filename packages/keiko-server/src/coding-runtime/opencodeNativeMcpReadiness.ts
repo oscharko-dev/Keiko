@@ -3,6 +3,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { OPENCODE_MCP_TIMEOUT } from "./opencodeLaunchProfile.js";
 import type { OpenCodeV2McpServer } from "./opencodeV2HttpClient.js";
 
 /**
@@ -10,11 +11,13 @@ import type { OpenCodeV2McpServer } from "./opencodeV2HttpClient.js";
  * 2026-12-12). The pinned runtime assembles a prompt's tool list after a short startup grace of its
  * own, so a server still connecting then (a cold stdio spawn, a slow Confluence at peak hours) would
  * be missing from the first model call. Keiko reads the runtime's public MCP status
- * (`GET /api/mcp`) until no admitted server is pending, within a bound the person's Start and
- * follow-up requests can still answer in, and Stop ends the wait at once. A server that is still
- * connecting afterwards joins the run's later prompts: the wait never fails the turn.
+ * (`GET /api/mcp`) until no admitted server is pending. The runtime itself ends a server's start
+ * at its own startup and listing bounds (`OPENCODE_MCP_TIMEOUT`), so the wait is bounded by those
+ * alone: Keiko adds no shorter limit of its own, and Stop ends the wait at once. The wait never
+ * fails the turn: a server the runtime gave up on is simply not offered.
  */
-export const OPENCODE_MCP_READINESS_MAX_MS = 45_000;
+export const OPENCODE_MCP_READINESS_MAX_MS =
+  OPENCODE_MCP_TIMEOUT.startup + OPENCODE_MCP_TIMEOUT.catalog;
 /** How often the status is read again while a server is still connecting. */
 export const OPENCODE_MCP_READINESS_POLL_MS = 500;
 
@@ -28,6 +31,8 @@ export interface OpenCodeMcpReadinessInput {
   readonly signal: AbortSignal;
   readonly activityLog: ServerLogSink | undefined;
   readonly correlationId?: string | undefined;
+  /** Told each read whose count of pending servers differs from the last one told. */
+  readonly onPendingChanged?: ((pendingCount: number) => void) | undefined;
   readonly maxMs?: number | undefined;
   readonly pollMs?: number | undefined;
   readonly now?: (() => number) | undefined;
@@ -72,6 +77,8 @@ interface ReadinessState {
 interface ReadinessProgress {
   pendingCount: number;
   readTimedOut: boolean;
+  /** The pending count last told to `onPendingChanged`; undefined before the first read. */
+  told?: number | undefined;
 }
 
 /**
@@ -97,6 +104,17 @@ async function readPending(
   }
 }
 
+/** Records a read's pending count and tells it when it changed. */
+function notePending(
+  input: OpenCodeMcpReadinessInput,
+  progress: ReadinessProgress,
+  pending: number,
+): void {
+  if (pending !== progress.told) input.onPendingChanged?.(pending);
+  progress.told = pending;
+  progress.pendingCount = pending;
+}
+
 async function pollUntilSettled(
   input: OpenCodeMcpReadinessInput,
   admitted: readonly string[],
@@ -111,7 +129,7 @@ async function pollUntilSettled(
     if (input.signal.aborted) return { outcome: "cancelled", pendingCount };
     const leftMs = maxMs - elapsed();
     if (leftMs <= 0) return { outcome: "timed-out", pendingCount };
-    progress.pendingCount = await readPending(input, admitted, leftMs, progress);
+    notePending(input, progress, await readPending(input, admitted, leftMs, progress));
     if (progress.pendingCount === 0) return { outcome: "ready", pendingCount: 0 };
     const pauseMs = Math.min(pollMs, maxMs - elapsed());
     if (pauseMs > 0 && !(await pause(pauseMs, input.signal)))

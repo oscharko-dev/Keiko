@@ -1730,12 +1730,17 @@ frame for a failure before the turn's own stream started. The browser keeps the 
 for a `STREAMING_UNSUPPORTED` frame that arrives before any output.
 
 `coding-runtime.mcp-readiness` records how a native Workbench run's first prompt waited for the
-MCP servers its binding admitted, read through the runtime's public `GET /api/mcp` status:
-`outcome` is `ready` (no admitted server pending), `timed-out` (the 45 s bound passed and the prompt
-went on; a server still connecting joins a later prompt), `cancelled` (Stop ended the wait; the
-prompt is never posted and the next turn waits again) or `unavailable` (the status read failed, with
-`frames` and `causeChain`; the prompt went on). `serverCount` and `pendingCount` are counts and
-`waitedMs` the wait; no server name, URL or status text.
+MCP servers its binding admitted, read through the runtime's public `GET /api/mcp` status. The
+turn is accepted at once and its prompt is posted after the wait, so no request is held meanwhile;
+the wait is bounded only by the runtime's own MCP start plus listing bounds (`mcp.timeout`), and
+each status read by the time left. `outcome` is `ready` (no admitted server pending), `timed-out`
+(the runtime's own bounds passed and the prompt went on; a server still starting joins a later
+prompt), `cancelled` (Stop ended the wait; the prompt is never posted and the next turn waits
+again) or `unavailable` (the status read failed, with `frames` and `causeChain`;
+the prompt went on). `serverCount` and `pendingCount` are counts and `waitedMs` the wait; no server
+name, URL or status text. While servers start, the run's event stream carries
+`native-mcp-starting-changed` with `startingMcpServerCount` (a count only), and 0 once the wait
+ended; a server set that was ready at once is never announced.
 
 ## Reasoning, tool arguments and answer repair
 
