@@ -4,6 +4,7 @@ import {
   admittedSurfaceDiff,
   breakingChanges,
   buildUpgradeReport,
+  newerUpstreamRelease,
   renderUpgradeReport,
   sourceTreeDiff,
   versionsBetween,
@@ -309,5 +310,33 @@ describe("renderUpgradeReport", () => {
       tree: { added: [], removed: [], modified: [] },
     });
     expect(report).toContain("## Upstream breaking changes\n\n- none");
+  });
+});
+
+describe("newerUpstreamRelease", () => {
+  const latest = (tag) => ({ fetchFn: offlineFetch({ "/releases/latest": { tag_name: tag } }) });
+
+  it("names a published release newer than the pin, numerically compared", async () => {
+    await expect(newerUpstreamRelease(latest("v2.10.0"), "2.9.4")).resolves.toBe("2.10.0");
+  });
+
+  it("answers nothing for the pinned release or an older one", async () => {
+    await expect(newerUpstreamRelease(latest("v2.5.1"), "2.5.1")).resolves.toBeUndefined();
+    await expect(newerUpstreamRelease(latest("v2.4.9"), "2.5.1")).resolves.toBeUndefined();
+  });
+
+  it("refuses a latest release that is not a plain version", async () => {
+    await expect(newerUpstreamRelease(latest("v2.6.0-beta.1"), "2.5.1")).rejects.toThrow(
+      "does not name a release version",
+    );
+    await expect(newerUpstreamRelease(latest(undefined), "2.5.1")).rejects.toThrow(
+      "does not name a release version",
+    );
+  });
+
+  it("fails when GitHub cannot answer, never reading that as current", async () => {
+    await expect(newerUpstreamRelease({ fetchFn: offlineFetch({}) }, "2.5.1")).rejects.toThrow(
+      "answered 404",
+    );
   });
 });

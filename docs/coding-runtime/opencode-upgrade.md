@@ -36,6 +36,11 @@ reviewable.
 
 ## 2. Commands, in order
 
+The weekly `OpenCode release watch` lane (`.github/workflows/opencode-release-watch.yml`) asks
+upstream for its newest published release. When it is newer than the pin, the lane files or updates
+one issue titled `OpenCode <version> is available` that carries this report; the first run after
+the pin caught up closes it. It never bumps anything itself: the fixtures below need the real binary.
+
 Run them in a clean checkout of the branch that carries the bump.
 
 1. Read what the upgrade changes before touching anything. The report writes nothing and needs a

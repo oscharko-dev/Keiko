@@ -1,7 +1,8 @@
 // Read-only report of what an OpenCode upgrade changes for Keiko. It fetches the two tagged protocol
 // schemas, source trees and release notes, reuses the server's own projection and inventory diffs,
 // and prints the facts the upgrade runbook asks for, including the ready-to-paste pin entry.
-// It writes nothing and needs a prior `npm run build:packages`.
+// It writes nothing and needs a prior `npm run build:packages`. With `--watch` it only answers
+// whether upstream published a release newer than the current pin (the weekly OpenCode watch lane).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
@@ -336,10 +337,23 @@ export async function buildUpgradeReport(to, deps) {
   });
 }
 
+/**
+ * The newest published upstream release when it is newer than the current pin, else `undefined`.
+ * GitHub's "latest" release is never a draft or a prerelease, so a tag alone never counts.
+ */
+export async function newerUpstreamRelease(deps, current = PINS.pins[0].version) {
+  const latest = await fetchJson(deps, `${API_BASE}/releases/latest`);
+  const version = String(latest?.tag_name ?? "").replace(/^v/u, "");
+  if (!VERSION_PATTERN.test(version)) {
+    throw new Error("the latest upstream release does not name a release version");
+  }
+  return compareVersions(version, current) > 0 ? version : undefined;
+}
+
 function parseTarget(argv) {
   const [flag, value, ...rest] = argv;
   if (flag !== "--to" || value === undefined || rest.length > 0) {
-    throw new Error("usage: node scripts/opencode-upgrade-report.mjs --to <version>");
+    throw new Error("usage: node scripts/opencode-upgrade-report.mjs --to <version> | --watch");
   }
   const version = value.replace(/^v/u, "");
   if (!VERSION_PATTERN.test(version)) throw new Error("--to must be a release version");
@@ -348,11 +362,17 @@ function parseTarget(argv) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    const report = await buildUpgradeReport(parseTarget(process.argv.slice(2)), {
+    const deps = {
       fetchFn: globalThis.fetch,
       token: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
-    });
-    process.stdout.write(report);
+    };
+    const argv = process.argv.slice(2);
+    if (argv.length === 1 && argv[0] === "--watch") {
+      const newer = await newerUpstreamRelease(deps);
+      process.stdout.write(newer === undefined ? "current\n" : `newer=${newer}\n`);
+    } else {
+      process.stdout.write(await buildUpgradeReport(parseTarget(argv), deps));
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

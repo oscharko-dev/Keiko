@@ -1,0 +1,109 @@
+# Keiko runs one pinned OpenCode (docs/coding-runtime/opencode-upgrade.md). Nothing told anyone when
+# upstream published a newer release, so an upgrade started only when someone happened to look.
+#
+# This lane is that question, once a week. Detection only, never a bump: a bump needs fixtures
+# captured from the real binary on macOS, so the lane files or updates one tracking issue carrying
+# the read-only upgrade report (scripts/opencode-upgrade-report.mjs), and the first run after the
+# pin caught up closes it again. A source that could not answer fails the lane without filing
+# anything. Every value it reads is public already: the upstream repository's releases and tags.
+name: OpenCode release watch
+
+on:
+  schedule:
+    - cron: "20 5 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: opencode-release-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Report a newer upstream OpenCode release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      # The report reuses the server's own protocol projection and inventory diffs from dist.
+      - name: Build packages
+        run: npm run build:packages
+      - name: Compare the pin with the newest upstream release
+        id: watch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eo pipefail
+          answer="$(node scripts/opencode-upgrade-report.mjs --watch)"
+          case "${answer}" in
+            current) echo "status=current" >> "${GITHUB_OUTPUT}" ;;
+            newer=*)
+              echo "status=newer" >> "${GITHUB_OUTPUT}"
+              echo "version=${answer#newer=}" >> "${GITHUB_OUTPUT}"
+              ;;
+            *) echo "unexpected watch answer" >&2; exit 1 ;;
+          esac
+          echo "OpenCode release watch: ${answer}" >> "${GITHUB_STEP_SUMMARY}"
+      - name: File or update the upgrade issue
+        if: steps.watch.outputs.status == 'newer'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ steps.watch.outputs.version }}
+        run: |
+          set -eo pipefail
+          marker="keiko-opencode-upgrade-available"
+          node scripts/opencode-upgrade-report.mjs --to "${VERSION}" > "${RUNNER_TEMP}/report.md"
+          # An issue body holds at most 65536 characters; the report's head carries the pin entry
+          # and the breaking changes, and the runbook's first step prints the whole report again.
+          head -c 60000 "${RUNNER_TEMP}/report.md" > "${RUNNER_TEMP}/report-head.md"
+          {
+            echo "OpenCode ${VERSION} is published upstream and Keiko still pins an earlier release."
+            echo
+            echo "Upgrade in its own pull request, following docs/coding-runtime/opencode-upgrade.md."
+            echo "The read-only upgrade report for this release follows; run it locally for the full text."
+            echo
+            cat "${RUNNER_TEMP}/report-head.md"
+            echo
+            echo "<!-- ${marker} -->"
+          } > "${RUNNER_TEMP}/body.md"
+          title="OpenCode ${VERSION} is available"
+          # `set -e` matters here: a failed search must stop the step, not read as "no issue exists"
+          # and file a duplicate every week.
+          existing=$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open \
+            --search "\"${marker}\" in:body" --json number --jq '.[0].number // empty')
+          if [ -n "${existing}" ]; then
+            gh issue edit "${existing}" --repo "${GITHUB_REPOSITORY}" \
+              --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
+          else
+            gh issue create --repo "${GITHUB_REPOSITORY}" \
+              --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
+          fi
+      - name: Close the upgrade issue once the pin caught up
+        if: steps.watch.outputs.status == 'current'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -eo pipefail
+          marker="keiko-opencode-upgrade-available"
+          existing=$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open \
+            --search "\"${marker}\" in:body" --json number --jq '.[0].number // empty')
+          if [ -n "${existing}" ]; then
+            gh issue close "${existing}" --repo "${GITHUB_REPOSITORY}" \
+              --comment "The pin now carries the newest upstream OpenCode release."
+          fi
