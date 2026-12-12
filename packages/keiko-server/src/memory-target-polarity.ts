@@ -97,10 +97,38 @@ function markedWords(
       CLAUSE_WORDS.has(words[index] ?? ""),
     ).flatMap((words) => (negatedClause(words) ? tokenize(words.join(" ")) : []));
   }
-  return clausesOf(text, OPTION_END_RE, endsOption).flatMap((words) => {
-    const start = words.findIndex((word) => ALTERNATIVE_MARKERS.has(word));
-    return start < 0 ? [] : tokenize(words.slice(start + 1).join(" "));
+  return text.split(OPTION_END_RE).flatMap((segment) => tokenize(rejectedWords(wordsOf(segment))));
+}
+
+// A purpose ("over felt for the walls") belongs to the option before it, and a list of rejected
+// options may go on after it ("… for the walls or wool"), so "and" or "or" after a purpose returns
+// to the rejected side. When in doubt a word counts as rejected, so the person is asked instead.
+const PURPOSE_WORDS = new Set(["for", "für"]);
+type OptionSide = "chosen" | "rejected" | "purpose";
+
+function continuesList(words: readonly string[], index: number): boolean {
+  return LIST_JOINS.has(words[index] ?? "") && !CLAUSE_STARTS.has(words[index + 1] ?? "");
+}
+
+function nextSide(side: OptionSide, words: readonly string[], index: number): OptionSide {
+  const word = words[index] ?? "";
+  if (ALTERNATIVE_MARKERS.has(word)) return "rejected";
+  if (side === "chosen") return side;
+  if (side === "purpose" && continuesList(words, index)) return "rejected";
+  if (!endsOption(words, index)) return side;
+  return side === "rejected" && PURPOSE_WORDS.has(word) ? "purpose" : "chosen";
+}
+
+function rejectedWords(words: readonly string[]): string {
+  const rejected: string[] = [];
+  let side: OptionSide = "chosen";
+  words.forEach((word, index) => {
+    const next = nextSide(side, words, index);
+    if (side === "rejected" && next === "rejected" && !ALTERNATIVE_MARKERS.has(word))
+      rejected.push(word);
+    side = next;
   });
+  return rejected.join(" ");
 }
 
 function endsOption(words: readonly string[], index: number): boolean {

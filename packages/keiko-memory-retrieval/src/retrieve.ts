@@ -599,26 +599,31 @@ function companionsLast(
 const COMPANION_REQUEST_WORDS: ReadonlySet<string> = new Set([
   "else",
   "besides",
-  "both",
   "außer",
   "ausser",
   "außerdem",
   "ausserdem",
   "sonst",
-  "beide",
-  "beiden",
-  "beides",
 ]);
+// "other" and "both" ask for more decisions only where they name one ("both decisions", "the other
+// decision") or where the question points at the same message ("which other one was in that same
+// message?"); "both walls" or "the other material" ask about the named decision itself.
 const OTHER_WORDS: ReadonlySet<string> = new Set([
   "other",
   "another",
+  "both",
   "andere",
   "anderen",
   "anderer",
   "anderes",
   "weitere",
   "weiteren",
+  "beide",
+  "beiden",
+  "beides",
 ]);
+const SAME_MESSAGE_RE =
+  /\b(?:same|that)\s+message\b|\b(?:derselben|der\s+gleichen|dieser|jener)\s+nachricht\b/iu;
 // A number between "other" and the noun keeps the request ("the other two decisions").
 const COUNT_WORDS: ReadonlySet<string> = new Set(["two", "three", "zwei", "drei"]);
 // "the other choice of material" names an alternative, not a further decision.
@@ -639,11 +644,13 @@ function namesFurtherDecision(words: readonly string[], index: number): boolean 
 }
 
 function asksForCompanion(queryText: string | undefined): boolean {
-  const words = (queryText ?? "").toLowerCase().split(/[^\p{L}]+/u);
+  const text = queryText ?? "";
+  const words = text.toLowerCase().split(/[^\p{L}]+/u);
+  const sameMessage = SAME_MESSAGE_RE.test(text);
   return words.some(
     (word, index) =>
       COMPANION_REQUEST_WORDS.has(word) ||
-      (OTHER_WORDS.has(word) && namesFurtherDecision(words, index)),
+      (OTHER_WORDS.has(word) && (sameMessage || namesFurtherDecision(words, index))),
   );
 }
 

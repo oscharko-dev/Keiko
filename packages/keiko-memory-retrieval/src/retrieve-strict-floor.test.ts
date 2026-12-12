@@ -393,6 +393,9 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       otherThing: "Why did I choose cork over the other material for the walls?",
       more: ["Which were the other two decisions next to cork?"],
       alternative: "Why cork over the other choice of material for the walls?",
+      bothThings: "Why did I choose cork for both walls?",
+      sameMessage:
+        "Which decision about cork did I make, and which other one was in that same message?",
       unmatched: "What else did I choose for the kitchen?",
     },
     {
@@ -406,6 +409,9 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
         "Was habe ich neben Kork sonst entschieden?",
       ],
       alternative: "Warum lag Kork in der anderen Entscheidung zwischen den Materialien vorn?",
+      bothThings: "Warum habe ich Kork für beide Wände gewählt?",
+      sameMessage:
+        "Welche Entscheidung zu Kork habe ich getroffen, und welche andere stand in derselben Nachricht?",
       unmatched: "Was habe ich außerdem für die Küche gewählt?",
     },
   ])("admits a companion only for a request for more decisions ($named)", (row) => {
@@ -427,6 +433,8 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       // "the other material" asks about the named decision's own alternative, not for more.
       expect(ids(row.otherThing, [named, companion])).toEqual(["named"]);
       expect(ids(row.alternative, [named, companion])).toEqual(["named"]);
+      expect(ids(row.bothThings, [named, companion])).toEqual(["named"]);
+      expect(ids(row.sameMessage, [named, companion])).toEqual(["named", "companion"]);
       for (const query of row.more) {
         expect(ids(query, [named, companion])).toEqual(["named", "companion"]);
       }
