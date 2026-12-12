@@ -383,6 +383,104 @@ test("window help @smoke — the Keiko orb reads a guide and moves to another on
   await expect(orbButton(knowledgeGuide)).toBeFocused();
 });
 
+/** A configured chat model; without an activation the catalog leaves `conversationReady` out. */
+function chatModel(id: string, activated: boolean): Record<string, unknown> {
+  return {
+    id,
+    kind: "chat",
+    ...(activated ? { conversationReady: true } : {}),
+    contextWindow: 8192,
+    maxOutputTokens: 1024,
+    toolCalling: true,
+    structuredOutput: true,
+    streaming: true,
+    supportsImageInput: false,
+    supportsDocumentInput: false,
+    workflowEligible: true,
+    costClass: "low",
+    latencyClass: "fast",
+    throughputHint: "E2E help question fixture.",
+    preferredUseCases: ["Help questions"],
+    knownLimitations: [],
+  };
+}
+
+async function mockModels(page: Page, models: readonly Record<string, unknown>[]): Promise<void> {
+  await page.route(
+    (url) => url.pathname === "/api/models",
+    (route) => route.fulfill({ json: { models } }),
+  );
+}
+
+async function openFilesOrb(page: Page): Promise<{ guide: Locator; panel: Locator }> {
+  await seedHelpWindows(page);
+  await page.goto("/");
+  await expect(helpButton(page, "e2e-help-files")).toBeVisible({ timeout: 30_000 });
+  await helpButton(page, "e2e-help-files").press("Enter");
+  const guide = page.getByRole("region", { name: /^Help · Files/ });
+  await orbButton(guide).press("Enter");
+  return { guide, panel: page.getByRole("dialog", { name: /^Keiko reads: / }) };
+}
+
+interface AskedQuestion {
+  readonly question: string;
+  readonly topic: string;
+  readonly history: readonly unknown[];
+}
+
+// Questions about a guide (#4654): the answer names its step, which the guide then marks; a question
+// the guide does not cover says so; and the next question carries the one before it.
+test("window help @smoke — the Keiko orb answers a question about the guide", async ({ page }) => {
+  const asked: AskedQuestion[] = [];
+  await mockModels(page, [chatModel("e2e-chat-model", true)]);
+  await page.route(
+    (url) => url.pathname === "/api/desktop/help/answer",
+    async (route) => {
+      asked.push(route.request().postDataJSON() as AskedQuestion);
+      await route.fulfill({
+        json:
+          asked.length === 1
+            ? { source: { kind: "step", step: 2 }, answer: "That is in the second step." }
+            : { source: { kind: "none" }, answer: "" },
+      });
+    },
+  );
+  const { guide, panel } = await openFilesOrb(page);
+  const field = panel.getByRole("textbox", { name: "Question about this guide" });
+
+  await field.fill("How does this work?");
+  await field.press("Enter");
+  // The caption shows the answer; the live region next to it says question, answer and source.
+  await expect(panel.getByText("That is in the second step.", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("status")).toContainText(/How does this work\?.*Source: Step 2 of /);
+  await expect(panel.getByText(/^Source: Step 2 of /)).toBeVisible();
+  await expect(guide.locator("ol > li").nth(1)).toHaveAttribute("aria-current", "step");
+  await expect(guide.locator("[aria-current='step']")).toHaveCount(1);
+  const violations = seriousOrCritical(await runAxe(page, "main"));
+  expect(violations, formatViolations(violations)).toEqual([]);
+
+  await field.fill("Delete all my files.");
+  await panel.getByRole("button", { name: "Send question" }).press("Enter");
+  await expect(panel.getByText(/^This guide does not cover that\./)).toBeVisible();
+  await expect(guide.locator("[aria-current='step']")).toHaveCount(0);
+  expect(asked.map(({ topic, question, history }) => [topic, question, history.length])).toEqual([
+    ["files", "How does this work?", 0],
+    ["files", "Delete all my files.", 1],
+  ]);
+});
+
+test("window help @smoke — without an active chat model the Keiko orb reads and leads to the settings", async ({
+  page,
+}) => {
+  await mockModels(page, [chatModel("e2e-chat-model", false)]);
+  const { panel } = await openFilesOrb(page);
+  await expect(page.locator("[data-orb-state]")).toHaveAttribute("data-orb-state", "reading");
+  await expect(panel.getByText(/^To answer questions, Keiko needs an active chat/)).toBeVisible();
+  await expect(panel.getByRole("textbox")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Open model settings" }).press("Enter");
+  await expect(page.locator('.window[data-window-id^="settings"]')).toBeVisible();
+});
+
 test("window help @smoke — the Keiko orb skips its flight with reduced motion", async ({
   page,
 }) => {

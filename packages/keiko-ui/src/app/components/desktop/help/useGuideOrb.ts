@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
 import type { OrbStage } from "./GuideOrb";
+import type { GuideMark } from "./guideReading";
 import { useHelpOrbOwnership } from "./helpOrbOwner";
 
 export interface GuideOrbControl {
@@ -7,13 +8,14 @@ export interface GuideOrbControl {
   readonly stage: OrbStage | null;
   readonly takenOver: boolean;
   readonly leaving: boolean;
-  readonly readingSegment: number | null;
+  /** The part of the guide Keiko reads or answers from. */
+  readonly mark: GuideMark;
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
   readonly miniOrbRef: RefObject<HTMLSpanElement | null>;
   readonly toggle: () => void;
   readonly close: () => void;
   readonly closed: () => void;
-  readonly setReadingSegment: (segment: number | null) => void;
+  readonly setMark: (mark: GuideMark) => void;
 }
 
 function stageOf(button: HTMLElement, origin: Element): OrbStage {
@@ -31,7 +33,7 @@ export function useGuideOrb(): GuideOrbControl {
   const miniOrbRef = useRef<HTMLSpanElement>(null);
   const [stage, setStage] = useState<OrbStage | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const [readingSegment, setReadingSegment] = useState<number | null>(null);
+  const [mark, setMark] = useState<GuideMark>(null);
   const close = useCallback((): void => {
     setLeaving(true);
     const button = buttonRef.current;
@@ -48,19 +50,19 @@ export function useGuideOrb(): GuideOrbControl {
     if (buttonRef.current === null || miniOrbRef.current === null) return;
     setStage(stageOf(buttonRef.current, miniOrbRef.current));
     setLeaving(false);
-    setReadingSegment(null);
+    setMark(null);
     take();
   }, [owned, close, take]);
   return {
     stage: owned ? stage : null,
     takenOver,
     leaving,
-    readingSegment: owned ? readingSegment : null,
+    mark: owned ? mark : null,
     buttonRef,
     miniOrbRef,
     toggle,
     close,
     closed: release,
-    setReadingSegment,
+    setMark,
   };
 }

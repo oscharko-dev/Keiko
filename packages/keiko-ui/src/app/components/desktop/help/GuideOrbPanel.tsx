@@ -1,16 +1,17 @@
-import { useId, useState, type Dispatch, type ReactNode, type Ref, type SubmitEvent } from "react";
+import type { Dispatch, ReactNode, Ref } from "react";
 import type { OptionalWidgetMessageKey } from "@/lib/i18n-messages.optional.en";
 import type { OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../Icons";
 import type { GuideReadingAction, GuideReadingState, GuideSegment } from "./guideReading";
+import { ExchangeCaption, exchangeText, QuestionArea } from "./GuideQuestion";
 import type { KeikoOrbState } from "./KeikoOrb";
 import { PacedText } from "./PacedText";
+import type { GuideQuestion } from "./useGuideQuestion";
 import styles from "./GuideOrb.module.css";
 
 const CloseIcon = Icons.close;
 const PauseIcon = Icons.pause;
 const PlayIcon = Icons.play;
-const SendIcon = Icons.arrowUp;
 const StepIcon = Icons.chevronR;
 const StopIcon = Icons.stop;
 
@@ -28,17 +29,22 @@ interface GuideOrbPanelProps {
   readonly orbState: KeikoOrbState;
   readonly reading: GuideReadingState;
   readonly segment: GuideSegment;
+  readonly segments: readonly GuideSegment[];
+  readonly questions: GuideQuestion;
+  readonly noModel: boolean;
+  readonly onOpenModelSettings: () => void;
   readonly dispatch: Dispatch<GuideReadingAction>;
   readonly onClose: () => void;
   readonly playRef: Ref<HTMLButtonElement>;
 }
 
-/** The panel under the orb: what Keiko reads, the reading controls and the question field. */
+/** The panel under the orb: what Keiko reads or answers, the question field, the reading controls. */
 export function GuideOrbPanel(props: GuideOrbPanelProps): ReactNode {
-  const { t, guideTitle, reading, dispatch, onClose, playRef } = props;
-  const [question, setQuestion] = useState<string | null>(null);
+  const { t, guideTitle, reading, questions, segments, dispatch, onClose, playRef } = props;
+  const { exchange } = questions;
+  const asked = exchange === null ? null : exchangeText(exchange, segments, t);
   const act = (action: GuideReadingAction): void => {
-    setQuestion(null);
+    questions.dismiss();
     dispatch(action);
   };
   return (
@@ -49,24 +55,36 @@ export function GuideOrbPanel(props: GuideOrbPanelProps): ReactNode {
     >
       <PanelHeader {...props} onClose={onClose} />
       {/* The visible words are paced for the eye; assistive technology gets each text once, whole. */}
-      <output className="sr-only">{announcement(props, question)}</output>
+      <output className="sr-only">
+        {asked === null
+          ? announcement(props)
+          : joined([asked.question, asked.answer, asked.source ?? undefined])}
+      </output>
       <div className={styles.cmpCaption} aria-hidden="true">
-        {question === null ? (
-          <Caption {...props} />
-        ) : (
-          <UnansweredQuestion t={t} question={question} />
-        )}
+        {asked === null ? <Caption {...props} /> : <ExchangeCaption text={asked} />}
       </div>
-      <QuestionForm
+      <QuestionArea
         t={t}
-        onAsk={(asked) => {
+        exchange={exchange}
+        noModel={props.noModel}
+        onAsk={(question) => {
           dispatch("pause");
-          setQuestion(asked);
+          questions.ask(question);
         }}
+        onOpenModelSettings={props.onOpenModelSettings}
       />
       <ReadingControls t={t} status={reading.status} act={act} playRef={playRef} />
     </dialog>
   );
+}
+
+function stateKey({
+  orbState,
+  reading,
+}: Pick<GuideOrbPanelProps, "orbState" | "reading">): OptionalWidgetMessageKey {
+  return orbState === "idle" && reading.status === "paused"
+    ? "help.orb.state.paused"
+    : STATE_KEYS[orbState];
 }
 
 function PanelHeader({
@@ -74,17 +92,18 @@ function PanelHeader({
   orbState,
   reading,
   segment,
+  questions,
   onClose,
-}: Pick<GuideOrbPanelProps, "t" | "orbState" | "reading" | "segment" | "onClose">): ReactNode {
-  const paused = reading.status === "paused";
+}: Pick<
+  GuideOrbPanelProps,
+  "t" | "orbState" | "reading" | "segment" | "questions" | "onClose"
+>): ReactNode {
+  // While a question is open, the panel is not about the place in the reading.
+  const placed = reading.status !== "idle" && questions.exchange === null;
   return (
     <header className={styles.cmpHeader}>
-      <span className={styles.cmpState}>
-        {t(paused ? "help.orb.state.paused" : STATE_KEYS[orbState])}
-      </span>
-      {reading.status === "idle" ? null : (
-        <span className={styles.cmpPosition}>{segment.label}</span>
-      )}
+      <span className={styles.cmpState}>{t(stateKey({ orbState, reading }))}</span>
+      {placed ? <span className={styles.cmpPosition}>{segment.label}</span> : null}
       <IconButton label={t("help.orb.close")} onPress={onClose}>
         <CloseIcon size={16} />
       </IconButton>
@@ -92,18 +111,19 @@ function PanelHeader({
   );
 }
 
-// What the panel says right now, as one text.
-function announcement(
-  { t, reading, segment }: Pick<GuideOrbPanelProps, "t" | "reading" | "segment">,
-  question: string | null,
-): string {
-  if (question !== null)
-    return `${t("help.orb.question.asked", { question })} ${t("help.orb.question.unavailable")}`;
+function joined(parts: readonly (string | undefined)[]): string {
+  return parts.filter((part) => part !== undefined).join(" ");
+}
+
+// What the reading says right now, as one text.
+function announcement({
+  t,
+  reading,
+  segment,
+}: Pick<GuideOrbPanelProps, "t" | "reading" | "segment">): string {
   if (reading.status === "idle")
     return t(reading.finished ? "help.orb.finished" : "help.orb.ready");
-  return [segment.label, segment.title, segment.text]
-    .filter((part) => part !== undefined)
-    .join(" ");
+  return joined([segment.label, segment.title, segment.text]);
 }
 
 function Caption({
@@ -131,65 +151,6 @@ function Caption({
         }}
       />
     </>
-  );
-}
-
-// Answering a question from the guide is #4654. Until then the panel says so instead of staying silent.
-function UnansweredQuestion({
-  t,
-  question,
-}: {
-  readonly t: OptionalWidgetTranslate;
-  readonly question: string;
-}): ReactNode {
-  return (
-    <>
-      <p className={styles.cmpStepTitle}>{t("help.orb.question.asked", { question })}</p>
-      <p className={styles.cmpText}>{t("help.orb.question.unavailable")}</p>
-    </>
-  );
-}
-
-function QuestionForm({
-  t,
-  onAsk,
-}: {
-  readonly t: OptionalWidgetTranslate;
-  readonly onAsk: (question: string) => void;
-}): ReactNode {
-  const inputId = useId();
-  const [draft, setDraft] = useState("");
-  const onSubmit = (event: SubmitEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    const question = draft.trim();
-    if (question === "") return;
-    setDraft("");
-    onAsk(question);
-  };
-  return (
-    <form className={styles.cmpQuestion} onSubmit={onSubmit}>
-      <label className="sr-only" htmlFor={inputId}>
-        {t("help.orb.question.label")}
-      </label>
-      <input
-        id={inputId}
-        type="text"
-        className={styles.cmpInput}
-        autoComplete="off"
-        placeholder={t("help.orb.question.placeholder")}
-        value={draft}
-        onChange={(event) => {
-          setDraft(event.target.value);
-        }}
-      />
-      <button
-        type="submit"
-        className={`cmp-icon ${styles.cmpControl}`}
-        aria-label={t("help.orb.question.send")}
-      >
-        <SendIcon size={16} />
-      </button>
-    </form>
   );
 }
 

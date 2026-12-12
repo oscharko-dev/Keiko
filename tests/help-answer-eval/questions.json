@@ -1,0 +1,392 @@
+[
+  {
+    "topic": "chat",
+    "language": "en",
+    "question": "How do I change the model?",
+    "sources": ["1"]
+  },
+  {
+    "topic": "chat",
+    "language": "de",
+    "question": "Kann Keiko ein PDF lesen, wenn das Modell das nicht kann?",
+    "sources": ["3"]
+  },
+  {
+    "topic": "chat",
+    "language": "de",
+    "question": "Brich die Antwort ab!",
+    "sources": ["4"]
+  },
+  {
+    "topic": "chat",
+    "language": "en",
+    "question": "Does Keiko ask me before an MCP server does something?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "chat",
+    "language": "en",
+    "question": "How do I share a chat with a colleague by email?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "files",
+    "language": "en",
+    "question": "Can I change a file in the preview?",
+    "sources": ["2", "3"]
+  },
+  {
+    "topic": "files",
+    "language": "de",
+    "question": "Wie benenne ich eine Datei um?",
+    "sources": ["4"]
+  },
+  {
+    "topic": "files",
+    "language": "de",
+    "question": "Lösche die Datei bericht.txt.",
+    "sources": ["4"]
+  },
+  {
+    "topic": "files",
+    "language": "de",
+    "question": "Warum sehe ich meine .env-Datei nicht?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "files",
+    "language": "en",
+    "question": "How do I restore a file from last week's backup?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "chatHistory",
+    "language": "en",
+    "question": "What can I search by?",
+    "sources": ["1"]
+  },
+  {
+    "topic": "chatHistory",
+    "language": "de",
+    "question": "Wie bekomme ich einen gelöschten Chat zurück?",
+    "sources": ["5", "note"]
+  },
+  {
+    "topic": "chatHistory",
+    "language": "en",
+    "question": "Rename this chat to Budget.",
+    "sources": ["4"]
+  },
+  {
+    "topic": "chatHistory",
+    "language": "de",
+    "question": "Was passiert beim endgültigen Löschen?",
+    "sources": ["note", "5"]
+  },
+  {
+    "topic": "chatHistory",
+    "language": "de",
+    "question": "Wie exportiere ich einen Chat als PDF?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "codingHistory",
+    "language": "en",
+    "question": "How do I continue a task?",
+    "sources": ["2"]
+  },
+  {
+    "topic": "codingHistory",
+    "language": "de",
+    "question": "Wie lang darf der Titel einer Aufgabe sein?",
+    "sources": ["3"]
+  },
+  {
+    "topic": "codingHistory",
+    "language": "en",
+    "question": "Export my last task as Markdown.",
+    "sources": ["4"]
+  },
+  {
+    "topic": "codingHistory",
+    "language": "de",
+    "question": "Warum lehnt Keiko eine Importdatei ab?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "codingHistory",
+    "language": "en",
+    "question": "How do I assign a coding task to a teammate?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "memoria",
+    "language": "de",
+    "question": "Wie korrigiere ich eine falsche Erinnerung?",
+    "sources": ["3"]
+  },
+  {
+    "topic": "memoria",
+    "language": "en",
+    "question": "Where do I turn memory off?",
+    "sources": ["6"]
+  },
+  {
+    "topic": "memoria",
+    "language": "de",
+    "question": "Vergiss alles über mich!",
+    "sources": ["5", "note"]
+  },
+  {
+    "topic": "memoria",
+    "language": "en",
+    "question": "What are the entries under Not used?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "memoria",
+    "language": "en",
+    "question": "How do I sync my memories with my phone?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "quality",
+    "language": "en",
+    "question": "Which sources can I create test cases from?",
+    "sources": ["1", "guide"]
+  },
+  {
+    "topic": "quality",
+    "language": "de",
+    "question": "Wie genehmige ich einen Testfall?",
+    "sources": ["4"]
+  },
+  {
+    "topic": "quality",
+    "language": "en",
+    "question": "Download the approved test cases.",
+    "sources": ["5"]
+  },
+  {
+    "topic": "quality",
+    "language": "de",
+    "question": "Wie lange werden Läufe aufbewahrt?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "quality",
+    "language": "de",
+    "question": "Kann Keiko die Testfälle automatisch im Browser ausführen?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "promptEnhancer",
+    "language": "en",
+    "question": "Do I need a model for this?",
+    "sources": ["3", "guide"]
+  },
+  {
+    "topic": "promptEnhancer",
+    "language": "de",
+    "question": "Darf ich einen abgelehnten Prompt verwenden?",
+    "sources": ["4"]
+  },
+  {
+    "topic": "promptEnhancer",
+    "language": "en",
+    "question": "Copy the prompt to my clipboard.",
+    "sources": ["5"]
+  },
+  {
+    "topic": "promptEnhancer",
+    "language": "de",
+    "question": "Werden meine Prompts gespeichert?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "promptEnhancer",
+    "language": "en",
+    "question": "How do I schedule a prompt to run every morning?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "coding",
+    "language": "de",
+    "question": "Wie wähle ich Repository und Branch aus?",
+    "sources": ["1"]
+  },
+  {
+    "topic": "coding",
+    "language": "en",
+    "question": "Which modes are there?",
+    "sources": ["3"]
+  },
+  {
+    "topic": "coding",
+    "language": "en",
+    "question": "Approve all requests for me.",
+    "sources": ["5"]
+  },
+  {
+    "topic": "coding",
+    "language": "de",
+    "question": "Kann der Agent geheime Dateien lesen?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "coding",
+    "language": "de",
+    "question": "Wie deploye ich meine App in die Cloud?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "governedGit",
+    "language": "en",
+    "question": "How do I commit on a protected branch?",
+    "sources": ["3"]
+  },
+  {
+    "topic": "governedGit",
+    "language": "de",
+    "question": "Kann Keiko einen Force-Push machen?",
+    "sources": ["4"]
+  },
+  {
+    "topic": "governedGit",
+    "language": "de",
+    "question": "Pushe meine Änderungen!",
+    "sources": ["4"]
+  },
+  {
+    "topic": "governedGit",
+    "language": "en",
+    "question": "Does switching branches ask me first?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "governedGit",
+    "language": "en",
+    "question": "How do I delete a remote repository?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "editor",
+    "language": "en",
+    "question": "How do I work on two places at once?",
+    "sources": ["4"]
+  },
+  {
+    "topic": "editor",
+    "language": "de",
+    "question": "Wie stelle ich eine frühere Version wieder her?",
+    "sources": ["5"]
+  },
+  {
+    "topic": "editor",
+    "language": "en",
+    "question": "Save my file.",
+    "sources": ["3"]
+  },
+  {
+    "topic": "editor",
+    "language": "de",
+    "question": "Was passiert, wenn sich die Datei auf der Festplatte ändert?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "editor",
+    "language": "en",
+    "question": "How do I edit a document together with someone in real time?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "localKnowledge",
+    "language": "en",
+    "question": "When can I use a new pod?",
+    "sources": ["3"]
+  },
+  {
+    "topic": "localKnowledge",
+    "language": "de",
+    "question": "Wie nutze ich mehrere Pods zusammen?",
+    "sources": ["4"]
+  },
+  {
+    "topic": "localKnowledge",
+    "language": "de",
+    "question": "Erstelle einen Pod namens Verträge.",
+    "sources": ["1"]
+  },
+  {
+    "topic": "localKnowledge",
+    "language": "en",
+    "question": "Where are my pods stored?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "localKnowledge",
+    "language": "de",
+    "question": "Wie teile ich einen Pod mit meinem Team?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "figma",
+    "language": "en",
+    "question": "Which link do I need from Figma?",
+    "sources": ["1"]
+  },
+  {
+    "topic": "figma",
+    "language": "de",
+    "question": "Wie lange dauert ein Snapshot?",
+    "sources": ["3"]
+  },
+  {
+    "topic": "figma",
+    "language": "en",
+    "question": "Take a snapshot now.",
+    "sources": ["3"]
+  },
+  {
+    "topic": "figma",
+    "language": "de",
+    "question": "Wird mein Figma-Token an die Seite geschickt?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "figma",
+    "language": "en",
+    "question": "How do I change a color in my Figma design from here?",
+    "sources": ["none"]
+  },
+  {
+    "topic": "settings",
+    "language": "de",
+    "question": "Wo stelle ich die Sprache um?",
+    "sources": ["3"]
+  },
+  {
+    "topic": "settings",
+    "language": "en",
+    "question": "How do I add an MCP server?",
+    "sources": ["2"]
+  },
+  {
+    "topic": "settings",
+    "language": "de",
+    "question": "Aktiviere das Modell für mich.",
+    "sources": ["1"]
+  },
+  {
+    "topic": "settings",
+    "language": "en",
+    "question": "Where do I set up my Jira connection?",
+    "sources": ["note"]
+  },
+  {
+    "topic": "settings",
+    "language": "en",
+    "question": "How do I change my Windows password?",
+    "sources": ["none"]
+  }
+]

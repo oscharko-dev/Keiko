@@ -200,6 +200,8 @@ import {
   type ConversationAttachmentUploadRequestWire,
   type AttachmentTextRequestWire,
   type AttachmentTextResponseWire,
+  type HelpAnswerRequestWire,
+  type HelpAnswerResponseWire,
   type ConversationAttachmentUploadResponseWire,
   type DesktopChatStreamDoneEvent,
   type DesktopChatStreamEvent,
@@ -1664,6 +1666,18 @@ export async function readAttachmentText(
     method: "POST",
     body: JSON.stringify(input),
     ...(signal === undefined ? {} : { signal }),
+  });
+}
+
+/** Answers a question about one help guide from that guide alone; nothing of it is stored (#4654). */
+export async function askHelpQuestion(
+  input: HelpAnswerRequestWire,
+  signal: AbortSignal,
+): Promise<HelpAnswerResponseWire> {
+  return fetchJson("/api/desktop/help/answer", {
+    method: "POST",
+    body: JSON.stringify(input),
+    signal,
   });
 }
 

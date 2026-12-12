@@ -1,4 +1,8 @@
 import type { OptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import type {
+  HelpAnswerSourceWire,
+  HelpGuideWire,
+} from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { HelpTopicContent } from "./helpContent";
 
 /**
@@ -28,6 +32,33 @@ export function guideSegments(
     })),
     { label: t("help.guide.noteLabel"), text: t(content.noteKey) },
   ];
+}
+
+/** The guide as the person reads it, in their language: all a question is answered from. */
+export function guideText(content: HelpTopicContent, t: OptionalWidgetTranslate): HelpGuideWire {
+  return {
+    title: t(content.titleKey),
+    lead: t(content.leadKey),
+    steps: content.steps.map((step) => ({ title: t(step.titleKey), body: t(step.bodyKey) })),
+    note: t(content.noteKey),
+  };
+}
+
+/** What the guide marks: the segment with this index, the whole guide, or nothing. */
+export type GuideMark = number | "guide" | null;
+
+/** Where the part of the guide an answer rests on is marked. */
+export function markOfSource(source: HelpAnswerSourceWire, stepCount: number): GuideMark {
+  switch (source.kind) {
+    case "step":
+      return source.step;
+    case "note":
+      return stepCount + 1;
+    case "guide":
+      return "guide";
+    case "none":
+      return null;
+  }
 }
 
 /** How many of the guide's steps a reading reached that came as far as segment `furthest`. */

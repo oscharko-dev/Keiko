@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e765bc5cc1c25ff56fc0dfa79740e77b4fbf8afde505a4628c01a99294f86ef6",
+    "catalogDigest": "b90c187b9f94eeb9252efb59e31252b43cf393cf7477391c7ce128b4227acfb8",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -42998,6 +42998,94 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "op": "help.answer.completed",
+        "category": "process",
+        "owner": "keiko-server",
+        "emitter": "help-answer-routes.recordHelpAnswer",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "answered",
+              "not-covered",
+              "invalid-request",
+              "model-unavailable",
+              "model-failed",
+              "unusable-answer",
+              "cancelled"
+            ]
+          },
+          "helpTopic": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "chat",
+              "files",
+              "chatHistory",
+              "codingHistory",
+              "memoria",
+              "quality",
+              "promptEnhancer",
+              "coding",
+              "governedGit",
+              "editor",
+              "localKnowledge",
+              "figma",
+              "settings"
+            ]
+          },
+          "sourceKind": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["step", "note", "guide", "none"]
+          },
+          "sourceStep": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "helpStepCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "historyTurnCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
+          "durationMs": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["help-answer"],
+        "proofIds": ["help.answer.completed.emitted-line"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/help-answer-routes.ts:50",
+        "emitterSites": ["packages/keiko-server/src/help-answer-routes.ts:124"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "http.byte-stream.authority-ended",
         "category": "http",
         "owner": "keiko-server",
@@ -63368,6 +63456,27 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "help-answer",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [],
+          "end": ["help.answer.completed"],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["help.answer.completed"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["help.answer.completed"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["help.answer.completed"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "markdown-skill-library",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -75709,8 +75818,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 436,
-      "completeClassCount": 436,
+      "supportedClassCount": 437,
+      "completeClassCount": 437,
       "completeness": "complete",
       "classes": [
         {
@@ -120233,6 +120342,92 @@
           "completeness": "complete"
         },
         {
+          "failureClass": "help-answer",
+          "requirementContract": "help-answer",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["end"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [],
+            "end": ["help.answer.completed"],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "help.answer.completed",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["help.answer.completed"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "help.answer.completed",
+              "owner": "keiko-server",
+              "category": "process",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "durationMs",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "helpStepCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "helpTopic",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "historyTurnCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "sourceKind",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "sourceStep",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["help.answer.completed.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
           "failureClass": "http-request",
           "requirementContract": "http-request",
           "productSurfaces": ["keiko-server"],
@@ -143971,42 +144166,42 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-readiness.ts:3053",
+      "site": "packages/keiko-server/src/gateway-readiness.ts:3056",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-readiness.ts:3461",
+      "site": "packages/keiko-server/src/gateway-readiness.ts:3464",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-readiness.ts:3545",
+      "site": "packages/keiko-server/src/gateway-readiness.ts:3548",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-readiness.ts:3850",
+      "site": "packages/keiko-server/src/gateway-readiness.ts:3853",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-readiness.ts:3982",
+      "site": "packages/keiko-server/src/gateway-readiness.ts:3985",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gateway-readiness.ts:4156",
+      "site": "packages/keiko-server/src/gateway-readiness.ts:4159",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144791,6 +144986,12 @@
       "op": "harness.context.compacted",
       "category": "process",
       "site": "packages/keiko-server/src/harness-context-compactor.ts:57",
+      "package": "keiko-server"
+    },
+    {
+      "op": "help.answer.completed",
+      "category": "process",
+      "site": "packages/keiko-server/src/help-answer-routes.ts:53",
       "package": "keiko-server"
     },
     {
@@ -147167,6 +147368,7 @@
     "grounded.entailment",
     "grounded.memory",
     "harness.context.compacted",
+    "help.answer.completed",
     "http.byte-stream.authority-ended",
     "http.gateway.egress.planned",
     "http.gateway.fetch.completed",

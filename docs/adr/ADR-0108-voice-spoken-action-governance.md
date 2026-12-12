@@ -18,6 +18,12 @@ but is unreachable end-to-end. `governedHandoffVoiceOrigin` has no `keiko-ui` pr
 finals only through canonical chat. The missing D9 confirmation UI cannot be activated with a digest or
 nonce supplied through an untrusted client; D10 defines the required proof instead.
 
+Amended by Issue #4654: a question put to the Keiko orb about a help guide, typed or later spoken, is
+never an action intent. `POST /api/desktop/help/answer` gives the model the guide, the question and
+the last turns of the orb session and no tools, reaches no workspace, memory, connector or chat record,
+and discards a reply that asks for a tool. An instruction ("open …", "delete …") is therefore answered
+as a question about the guide, and this path supplies no `voiceOrigin` and no handoff.
+
 ## Version
 
 0.2.0
