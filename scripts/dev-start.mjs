@@ -28,6 +28,7 @@ import {
   LAUNCHER_SECRET_CHANNEL_ENV,
   LAUNCHER_SECRET_ENV,
   LAUNCHER_SECRET_STDIN_CHANNEL,
+  acceptedDevLauncherSecret,
   writeLauncherSecret,
 } from "./lib/dev-launcher-secret.mjs";
 
@@ -87,10 +88,10 @@ export function resolveOpenBrowserRequested(argv = process.argv, env = process.e
 
 const openBrowserRequested = resolveOpenBrowserRequested();
 
+// Normalized once with the BFF's own rule, so the browser attestation is minted with exactly the
+// value the runner hands the BFF (#4673).
 export function resolveDevPairingSecret(env = process.env) {
-  const provisioned = env[APP_SESSION_SECRET_ENV];
-  if (typeof provisioned === "string" && provisioned.length >= 32) return provisioned;
-  return randomBytes(32).toString("hex");
+  return acceptedDevLauncherSecret(env[APP_SESSION_SECRET_ENV]) ?? randomBytes(32).toString("hex");
 }
 
 // The claim construction and fragment codec stay single-source in the built workspace packages;

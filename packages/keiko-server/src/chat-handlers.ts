@@ -132,7 +132,11 @@ import {
 } from "./memory-retrieval-signals.js";
 import { memoriesUsedInAnswer } from "./memory-answer-use.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
-import { chatTurnBrowserSessionEnded } from "./chat-browser-session-authority.js";
+import {
+  chatTurnBrowserSessionEnded,
+  chatTurnBrowserSessionRefusal,
+  withChatTurnBrowserSession,
+} from "./chat-browser-session-authority.js";
 import {
   extractCandidatesFromUserText,
   type CaptureContext,
@@ -2420,6 +2424,17 @@ function bufferedModelAtProviderBoundary(
   correlationId: string | undefined,
   operation: "chat.send.rejected" | "chat.regeneration.rejected" = "chat.send.rejected",
 ): BufferedModelPort | RouteResult {
+  // The last check before a provider call, on every attempt: a turn whose browser session ended
+  // while it prepared never reaches the provider (ADR-0141, #4673).
+  if (deps.chatTurnBrowserSessionEnded?.() === true) {
+    return chatTurnBrowserSessionRefusal(
+      deps,
+      correlationId,
+      operation === "chat.send.rejected"
+        ? "POST /api/desktop/chat"
+        : "POST /api/desktop/chat/regenerate",
+    );
+  }
   const invalidProviderBoundary = validateDesktopChatProviderBoundary(
     modelId,
     executionAdmission,
@@ -2744,6 +2759,27 @@ function callPreparedAssembly(
     : toolTurn.call(model, request, signal, undefined, attempt.retryFollows);
 }
 
+// A provider boundary refused for an ended browser session settles the turn as cancelled, like the
+// earlier session checks; any other boundary refusal settles it as failed.
+function settleProviderBoundaryRejection(
+  deps: UiHandlerDeps,
+  prepared: PreparedDesktopChatSend,
+  admitted: AdmittedTurnHandle,
+  refusal: RouteResult,
+): void {
+  settleRejectedDesktopChatTurn(
+    deps,
+    prepared,
+    admitted,
+    refusal.status === 401 ? "cancelled" : "failed",
+  );
+}
+
+/** One Chat request's dependencies, bound to its paired browser session (#4673). */
+function chatTurnRequestDeps(requestDeps: UiHandlerDeps, req: IncomingMessage): UiHandlerDeps {
+  return withChatTurnBrowserSession(withMarkdownSkillRequestAuthority(requestDeps, req), req);
+}
+
 // One assembled attempt: plans the prompt from the CURRENT context profile, re-checks the provider
 // boundary and calls the model. Re-run as a whole when the provider taught Keiko its real window.
 async function assembleAndCallBuffered(
@@ -2775,7 +2811,7 @@ async function assembleAndCallBuffered(
     correlationId,
   );
   if (isRouteResult(model)) {
-    settleRejectedDesktopChatTurn(deps, prepared, admission.admitted);
+    settleProviderBoundaryRejection(deps, prepared, admission.admitted, model);
     return model;
   }
   const guarded = withMarkdownSkillAdmission(
@@ -4198,7 +4234,7 @@ export async function handleSendDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  const deps = chatTurnRequestDeps(requestDeps, ctx.req);
   const cancellation = createChatApprovalRequest(ctx, deps, "desktop chat request cancelled");
   try {
     const parsed = await parseDesktopChatSend(ctx, deps, cancellation.signal);
@@ -4901,7 +4937,7 @@ export async function handleRegenerateDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  const deps = chatTurnRequestDeps(requestDeps, ctx.req);
   const cancellation = createRequestCancellation(ctx, "desktop regeneration cancelled");
   try {
     const prepared = await parseDesktopChatRegenerate(ctx, deps, cancellation.signal);

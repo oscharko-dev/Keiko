@@ -2782,6 +2782,58 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  // ADR-0141 (#4673): the provider dispatch is the last re-check. A buffered or regenerated turn
+  // whose session passes every earlier check and ends during its preparation never reaches the
+  // provider, while another chat's live turn still completes. The earlier checks are counted, so
+  // only the final provider-boundary check sees the ended session.
+  it.each([
+    { surface: "buffered", earlierChecks: 2 },
+    { surface: "regenerated", earlierChecks: 1 },
+  ] as const)(
+    "refuses a $surface provider dispatch once the session ended during preparation",
+    async ({ surface, earlierChecks }) => {
+      const endedChat = seedChat();
+      const liveChat = seedChat();
+      for (const chatId of [endedChat, liveChat]) {
+        seedMessage(chatId, "user", "Earlier question");
+        seedMessage(chatId, "assistant", "Earlier answer");
+      }
+      const liveHistory = store.listMessages(liveChat);
+      const calls = { count: 0 };
+      const model: ModelPort = {
+        call: (): Promise<NormalizedResponse> => {
+          calls.count += 1;
+          return Promise.resolve(normalizedResponse("live answer"));
+        },
+      };
+      const handlerDeps = deps(model);
+      const handler = surface === "buffered" ? handleSendDesktopChat : handleRegenerateDesktopChat;
+      const send = (chatId: string, live: () => boolean): Promise<unknown> => {
+        const body =
+          surface === "regenerated"
+            ? {
+                chatId,
+                projectPath: projectDir,
+                assistantMessageId: store.listMessages(chatId).at(-1)?.id,
+              }
+            : { chatId, projectPath: projectDir, content: "New question" };
+        const req = makeReq(body);
+        bindRequestStreamAuthority(req, live);
+        return handler(routeContext(req, captureRes().res), handlerDeps);
+      };
+      let checks = 0;
+      await expect(send(endedChat, () => ++checks <= earlierChecks)).resolves.toMatchObject({
+        status: 401,
+        body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+      });
+      expect(checks).toBe(earlierChecks + 1);
+      expect(calls.count).toBe(0);
+      await expect(send(liveChat, () => true)).resolves.toMatchObject({ status: 200 });
+      expect(calls.count).toBe(1);
+      expect(store.listMessages(liveChat)).not.toEqual(liveHistory);
+    },
+  );
+
   it("joins initialization before regenerating without exposing the original turn to its probe", async () => {
     const chatId = seedChat();
     seedMessage(chatId, "user", "private regeneration question");

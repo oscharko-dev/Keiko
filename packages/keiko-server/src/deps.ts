@@ -921,6 +921,11 @@ export interface UiHandlerDeps
   readonly mcpConnections?: ConfiguredMcpConnections;
   /** Server-only, request-scoped revalidation of the paired session using a private skill. */
   readonly markdownSkillAuthority?: (() => boolean) | undefined;
+  /**
+   * Server-only, request-scoped: whether the browser session ingress admitted this Chat request
+   * on has ended. Checked again at every provider dispatch (ADR-0141, #4673).
+   */
+  readonly chatTurnBrowserSessionEnded?: (() => boolean) | undefined;
   // The resolved gateway config, or undefined when no config file was provided / it failed to load.
   readonly config: GatewayConfig | undefined;
   /** Encrypted, bounded local custody for browser-uploaded conversation images. */

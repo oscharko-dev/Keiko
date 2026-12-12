@@ -2,14 +2,48 @@ import type { IncomingMessage } from "node:http";
 import type { UiHandlerDeps } from "./deps.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import { bindDepsRoot } from "./request-deps-root.js";
 import { errorBody, type RouteResult } from "./routes.js";
 import { isRequestAuthorityEnded } from "./sse-write.js";
 
-type ChatTurnOperation =
+export type ChatTurnOperation =
   "POST /api/desktop/chat" | "POST /api/desktop/chat/regenerate" | "POST /api/desktop/chat/stream";
 
 const CODE = "BROWSER_SESSION_REQUIRED";
 const MESSAGE = "Connect a browser to use this route.";
+
+/**
+ * Binds the browser session ingress admitted `req` on to this request's dependencies, so a provider
+ * dispatch deep inside the turn (including a retried attempt) can re-check it without the request.
+ */
+export function withChatTurnBrowserSession(
+  deps: UiHandlerDeps,
+  req: IncomingMessage,
+): UiHandlerDeps {
+  return bindDepsRoot(
+    { ...deps, chatTurnBrowserSessionEnded: (): boolean => isRequestAuthorityEnded(req) },
+    deps,
+  );
+}
+
+/** The ingress refusal for a Chat turn whose browser session ended, with its body-free diagnostic. */
+export function chatTurnBrowserSessionRefusal(
+  deps: Pick<UiHandlerDeps, "diagnostics">,
+  correlationId: string | undefined,
+  operation: ChatTurnOperation,
+): RouteResult {
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation,
+      source: "chat.turn.browser-session",
+      error: Object.assign(new Error(MESSAGE), { code: CODE }),
+      redact: () => MESSAGE,
+    }),
+  );
+  return { status: 401, body: errorBody(CODE, MESSAGE, correlationId) };
+}
 
 /**
  * Re-checks the browser session that ingress admitted `req` on. A Chat turn can wait for its chat's
@@ -24,15 +58,5 @@ export function chatTurnBrowserSessionEnded(
   operation: ChatTurnOperation,
 ): RouteResult | undefined {
   if (req === undefined || !isRequestAuthorityEnded(req)) return undefined;
-  emitServerDiagnostic(
-    deps.diagnostics,
-    serverDiagnosticFromError({
-      correlationId: correlationIdOrUnknown(correlationId),
-      operation,
-      source: "chat.turn.browser-session",
-      error: Object.assign(new Error(MESSAGE), { code: CODE }),
-      redact: () => MESSAGE,
-    }),
-  );
-  return { status: 401, body: errorBody(CODE, MESSAGE, correlationId) };
+  return chatTurnBrowserSessionRefusal(deps, correlationId, operation);
 }
