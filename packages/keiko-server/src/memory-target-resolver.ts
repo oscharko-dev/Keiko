@@ -1,7 +1,6 @@
 import {
   explicitStatementKind,
   isMemoryForgetReference,
-  isNegated,
   sameFactWord,
   type CaptureMemoryResolver,
 } from "@oscharko-dev/keiko-memory-capture";
@@ -15,6 +14,7 @@ import {
 import { decisionDetailOf } from "@oscharko-dev/keiko-memory-retrieval";
 import type { MemoryConversationTouch, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { earlierValues } from "./memory-lineage.js";
+import { agreesOnPolarity } from "./memory-target-polarity.js";
 
 const TARGETABLE_STATUSES: readonly MemoryStatus[] = [
   "accepted",
@@ -62,7 +62,8 @@ function stemToken(token: string): string {
   return strippedPossessive;
 }
 
-function tokenize(value: string): readonly string[] {
+// The words a Forget compares: normalized, stemmed, without stop words.
+export function tokenize(value: string): readonly string[] {
   return normalizePhrase(value)
     .split(/\s+/)
     .map(stemToken)
@@ -172,22 +173,31 @@ function leftByLastTurn(
 function namesRecord(target: string, record: MemoryRecord): boolean {
   const words = tokenize(target);
   if (words.length === 0) return false;
+  const body = `${record.body} ${personMemoryTags(record.tags).join(" ")}`;
+  if (statementNamed(words, target, body)) return true;
   // A single word can occur in many reasons and comparisons, so a detail names its decision only
-  // with at least two of the person's words; the body keeps its single-word match.
-  // A detail also has to agree on negation: "because it is quiet" never names "because it is not
-  // quiet".
-  const negated = isNegated(target);
-  const details =
-    words.length < 2
-      ? []
-      : [decisionDetailOf(record, "comparison"), decisionDetailOf(record, "reason")].filter(
-          (detail) => isNegated(detail) === negated,
-        );
-  const statements = [`${record.body} ${personMemoryTags(record.tags).join(" ")}`, ...details];
-  return statements.some((statement) => {
-    const candidates = tokenize(statement);
-    return words.every((word) => candidates.some((candidate) => sameFactWord(word, candidate)));
-  });
+  // with at least two of the person's words.
+  if (words.length < 2) return false;
+  return [decisionDetailOf(record, "comparison"), decisionDetailOf(record, "reason")].some(
+    (detail) => statementNamed(words, target, detail),
+  );
+}
+
+// Every word of the person's occurs in the statement and stands the same way there: a word of a
+// negated clause or of a rejected option ("over", "statt") names it only when the person's word
+// does too, so "because it is quiet" never names "because it is not quiet" and "I chose felt"
+// never names "I chose cork over felt".
+function statementNamed(words: readonly string[], target: string, statement: string): boolean {
+  return (
+    containsAll(words, statement) &&
+    agreesOnPolarity(words, { target, statement }, "negation", tokenize) &&
+    agreesOnPolarity(words, { target, statement }, "alternative", tokenize)
+  );
+}
+
+function containsAll(words: readonly string[], statement: string): boolean {
+  const candidates = tokenize(statement);
+  return words.every((word) => candidates.some((candidate) => sameFactWord(word, candidate)));
 }
 
 // What a bare "Vergiss das" refers to: what the last turn of this conversation left behind or drew

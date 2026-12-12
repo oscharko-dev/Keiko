@@ -1343,8 +1343,10 @@ export async function handleCorrectMemory(
   if (
     existing === undefined ||
     !scopeAuthorized(existing.scope, authorizedMemoryScopes(deps, vault))
-  )
+  ) {
+    logMemoryEditSettlement(ctx, 1, "not-found");
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
+  }
   if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {
     return { status: 400, body: errorBody("BAD_REQUEST", "Enter a new wording for this memory.") };
   }

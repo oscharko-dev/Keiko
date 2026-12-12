@@ -90,21 +90,19 @@ export function supersedeMemoryFact(
   return { record: inserted, superseded, edgeId };
 }
 
-// A decision given a reason or comparison it lacked is still the same decision: it keeps its end
-// date, pin and tags, and the messages its kept details came from (#4684).
-export function withRetainedDecisionState(
+// A fact restated with a new end date or, for a decision, a reason or comparison it lacked is
+// still the same fact: it keeps its pin and tags and the messages it came from (#4684). Only new
+// details also keep the old end date; a new end date is the change itself.
+export function withRetainedFactState(
   record: MemoryRecord,
   predecessor: MemoryRecord,
+  basis: "details-added" | "validity-changed",
 ): MemoryRecord {
-  const validUntil = record.validity.validUntil ?? predecessor.validity.validUntil;
+  const validUntil =
+    basis === "details-added"
+      ? (record.validity.validUntil ?? predecessor.validity.validUntil)
+      : record.validity.validUntil;
   const keepsEnd = validUntil !== undefined && validUntil > record.validity.validFrom;
-  const sources = [
-    ...new Set([
-      ...(predecessor.provenance.sourceMessageIds ?? []),
-      ...(record.provenance.sourceMessageIds ?? []),
-    ]),
-  ];
-  const provenance = { ...record.provenance, sourceMessageIds: sources };
   // Learned records carry no tags of their own, so the person's tags move over unchanged.
   const tags = record.tags.length === 0 ? predecessor.tags : record.tags;
   return {
@@ -112,8 +110,28 @@ export function withRetainedDecisionState(
     pinned: record.pinned || predecessor.pinned,
     tags,
     ...(keepsEnd ? { validity: { ...record.validity, validUntil } } : {}),
-    ...(sources.length > 0 && validateMemoryProvenance(provenance).ok ? { provenance } : {}),
+    provenance: withCombinedSources(record, predecessor),
   };
+}
+
+// The newest source messages that the provenance contract admits; the oldest give way first. Both
+// lists come from records the Vault already validated, so only their combined count can fail.
+function withCombinedSources(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): MemoryRecord["provenance"] {
+  const sources = [
+    ...new Set([
+      ...(predecessor.provenance.sourceMessageIds ?? []),
+      ...(record.provenance.sourceMessageIds ?? []),
+    ]),
+  ];
+  while (sources.length > 0) {
+    const provenance = { ...record.provenance, sourceMessageIds: sources };
+    if (validateMemoryProvenance(provenance).ok) return provenance;
+    sources.shift();
+  }
+  return record.provenance;
 }
 
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
@@ -136,6 +154,8 @@ export function applyLearnedSupersession(
     };
   }
   const successor =
-    basis === "details-added" ? withRetainedDecisionState(record, predecessor) : record;
+    basis === "details-added" || basis === "validity-changed"
+      ? withRetainedFactState(record, predecessor, basis)
+      : record;
   return supersedeMemoryFact(vault, successor, predecessor, seen);
 }

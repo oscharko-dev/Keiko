@@ -51,6 +51,7 @@ import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
+import { withRetainedFactState } from "./memory-learned-facts.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
 import {
@@ -1546,6 +1547,55 @@ describe("learning leaves body-free evidence", () => {
     expect(compared).toMatchObject({ pinned: true, tags: ["workshop"], validity: { validUntil } });
   });
 
+  it.each([
+    ["Ich arbeite bei Acme", "Ich arbeite bei Acme bis Dezember 2027."],
+    ["I work at Acme", "I work at Acme until December 2027."],
+  ])("keeps the pin and tags of a fact restated with an end date (%s)", async (fact, bounded) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, fact, [stated(fact)]);
+    const [original] = recordsWith(vault, ctx, "accepted");
+    if (original === undefined) throw new Error("expected a learned fact");
+    vault.updateMemory(original.id, { pinned: true, tags: ["work"] }, original.updatedAt + 1);
+
+    const repeat = { body: fact, evidence: fact, relation: "update", related: 1 } as const;
+    await say(vault, ctx, bounded, [repeat]);
+    const [restated] = recordsWith(vault, ctx, "accepted");
+    expect(restated?.id).not.toBe(original.id);
+    expect(new Date(restated?.validity.validUntil ?? 0).getUTCFullYear()).toBe(2027);
+    expect(restated).toMatchObject({ pinned: true, tags: ["work"] });
+  });
+
+  it("carries the newest source messages the contract admits and the end only with details", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, "I chose ash.", [{ ...stated("I chose ash"), type: "decision" }]);
+    const [base] = recordsWith(vault, ctx, "accepted");
+    if (base === undefined) throw new Error("expected a learned decision");
+    const ids = (prefix: string): readonly string[] =>
+      Array.from({ length: 10 }, (_, index) => `${prefix}-${String(index)}`);
+    const validFrom = base.validity.validFrom;
+    const predecessor = {
+      ...base,
+      validity: { validFrom, validUntil: validFrom + 1000 },
+      provenance: { ...base.provenance, sourceMessageIds: ids("old") },
+    };
+    const record = {
+      ...base,
+      validity: { validFrom: validFrom + 10 },
+      provenance: { ...base.provenance, sourceMessageIds: ids("new") },
+    };
+    const kept = withRetainedFactState(record, predecessor, "details-added");
+    const sources = kept.provenance.sourceMessageIds ?? [];
+    expect(sources).toHaveLength(16);
+    expect(sources.slice(-10)).toEqual(ids("new"));
+    expect(sources[0]).toBe("old-4");
+    expect(kept.validity.validUntil).toBe(validFrom + 1000);
+    // A new end date is the change itself: the old one never comes back.
+    const changed = withRetainedFactState(record, predecessor, "validity-changed");
+    expect(changed.validity.validUntil).toBeUndefined();
+  });
+
   it("counts the person's message the fact came from", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -2098,9 +2148,9 @@ describe("what a forget covers (#4223)", () => {
     {
       text: "I chose cork because it is light.",
       choice: "I chose cork",
-      stored: "it is not loud",
-      opposite: "Forget that it is loud",
-      same: "Forget that it is not loud",
+      stored: "the room is not loud",
+      opposite: "Forget that the room is loud",
+      same: "Forget that the room is not loud",
     },
     {
       text: "Ich wähle Kork, weil er leicht ist.",
@@ -2140,6 +2190,94 @@ describe("what a forget covers (#4223)", () => {
         forgotten: true,
       },
     ]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+  });
+
+  it.each([
+    {
+      text: "I chose cork because it is light.",
+      choice: "I chose cork",
+      stored: "the floor stays quiet without rugs",
+      unrelatedNegation: "Forget that the floor stays quiet",
+      otherClause: "the panels are not heavy but the room is loud",
+      negatedElsewhere: "Forget that the room is not loud",
+    },
+    {
+      text: "Ich wähle Kork, weil er leicht ist.",
+      choice: "Ich wähle Kork",
+      stored: "der Boden ruhig bleibt, auch ohne Teppich",
+      unrelatedNegation: "Vergiss, dass der Boden ruhig bleibt",
+      otherClause: "die Platten nicht schwer sind und der Raum laut ist",
+      negatedElsewhere: "Vergiss, dass der Raum nicht laut ist",
+    },
+  ])("compares negation word by word in a stored reason ($choice)", async (row) => {
+    const setReason = async (reason: string): Promise<MemoryVaultStore> => {
+      const vault = makeVault();
+      await say(vault, context(), row.text, [{ ...stated(row.choice), type: "decision" }]);
+      const [learned] = recordsWith(vault, context(), "accepted");
+      if (learned === undefined) throw new Error("expected a learned decision");
+      vault.updateMemory(
+        learned.id,
+        {
+          payload: {
+            kind: "key-value",
+            entries: [
+              { key: "decision", value: learned.body },
+              { key: "reason", value: reason },
+            ],
+          },
+        },
+        learned.updatedAt + 1,
+      );
+      return vault;
+    };
+    // A negation elsewhere in the reason does not hide the clause the person names.
+    const unrelated = await setReason(row.stored);
+    expect(await forgetByWords(unrelated, context(), row.unrelatedNegation)).toContainEqual(
+      expect.objectContaining({ kind: "forget", forgotten: true }),
+    );
+    // A negation of another clause does not make the person's negated words match.
+    const other = await setReason(row.otherClause);
+    const refused = await forgetByWords(other, context(), row.negatedElsewhere);
+    expect(refused).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(other, context())).toEqual([row.choice]);
+  });
+
+  it.each([
+    {
+      choice: "I chose cork over felt",
+      rejected: "Forget that I chose felt",
+      named: "Forget that I chose cork over felt",
+    },
+    {
+      choice: "Ich wähle Kork statt Filz",
+      rejected: "Vergiss, dass ich Filz wähle",
+      named: "Vergiss, dass ich Kork statt Filz wähle",
+    },
+    {
+      choice: "I prefer spaces over tabs",
+      rejected: "Forget that I prefer tabs",
+      named: "Forget that I prefer spaces over tabs",
+      type: "preference",
+    },
+    {
+      choice: "Ich bevorzuge Kork statt Filz",
+      rejected: "Vergiss, dass ich Filz bevorzuge",
+      named: "Vergiss, dass ich Kork statt Filz bevorzuge",
+      type: "preference",
+    },
+  ])("does not name a memory by its rejected option ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    const type = "type" in row ? row.type : "decision";
+    await say(vault, ctx, `${row.choice}.`, [{ ...stated(row.choice), type }]);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const rejected = await forgetByWords(vault, ctx, row.rejected);
+    expect(rejected).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(await forgetByWords(vault, ctx, row.named)).toContainEqual(
+      expect.objectContaining({ kind: "forget", forgotten: true }),
+    );
     expect(liveBodies(vault, ctx)).toEqual([]);
   });
 
