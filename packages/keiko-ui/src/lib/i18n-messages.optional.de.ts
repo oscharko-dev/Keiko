@@ -5,12 +5,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "rail.openCount.chat": "{count} von {limit} Chats offen",
   "rail.openCount.coding": "{count} von {limit} Coding Workbenches offen",
   "rail.openCount.full": "Limit erreicht",
-  "workspace.typeLimit.chat.title": "{limit} Chats sind geöffnet",
+  "workspace.typeLimit.chat.titleOne": "1 Chat ist geöffnet",
+  "workspace.typeLimit.chat.title": "{count} Chats sind geöffnet",
   "workspace.typeLimit.chat.body":
     "Keiko hält bis zu {limit} Chats gleichzeitig offen. Schließe einen, dann öffnet sich dein neuer Chat an seiner Stelle. Ein geschlossener Chat bleibt im Chatverlauf.",
-  "workspace.typeLimit.coding.title": "{limit} Coding Workbenches sind geöffnet",
+  "workspace.typeLimit.coding.titleOne": "1 Coding Workbench ist geöffnet",
+  "workspace.typeLimit.coding.title": "{count} Coding Workbenches sind geöffnet",
   "workspace.typeLimit.coding.body":
     "Keiko führt bis zu {limit} Coding Workbenches gleichzeitig aus. Schließe eine Workbench, deren Aufgabe erledigt ist, und öffne dann die neue.",
+  "workspace.typeLimit.chat.overBody":
+    "Keiko hält jetzt bis zu {limit} Chats gleichzeitig offen. Schließe {close} davon, dann öffne deinen neuen Chat. Ein geschlossener Chat bleibt im Chatverlauf.",
+  "workspace.typeLimit.coding.overBody":
+    "Keiko führt jetzt bis zu {limit} Coding Workbenches gleichzeitig aus. Schließe {close} Workbenches, deren Aufgabe erledigt ist, und öffne dann die neue.",
   "workspace.typeLimit.list": "Geöffnete Fenster dieser Art",
   "workspace.typeLimit.untitled": "{type} {index}",
   "workspace.typeLimit.show": "Anzeigen",

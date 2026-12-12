@@ -55,20 +55,47 @@ function limitedWindowRows(
     }));
 }
 
+/**
+ * The title counts the windows that are open now, not the limit: a layout restored after the limit
+ * was lowered keeps every window it had, so more than `limit` may be open. Then the body says how
+ * many must close before a new one fits.
+ */
 function noticeCopy(
   t: I18nTranslate,
   type: LimitedWindowType,
   limit: number,
+  count: number,
 ): { readonly title: string; readonly body: string } {
-  return type === "chat"
-    ? {
-        title: t("workspace.typeLimit.chat.title", { limit }),
-        body: t("workspace.typeLimit.chat.body", { limit }),
-      }
-    : {
-        title: t("workspace.typeLimit.coding.title", { limit }),
-        body: t("workspace.typeLimit.coding.body", { limit }),
-      };
+  const close = count - limit + 1;
+  if (type === "chat") {
+    return {
+      title: t(
+        count === 1 ? "workspace.typeLimit.chat.titleOne" : "workspace.typeLimit.chat.title",
+        {
+          count,
+        },
+      ),
+      body:
+        close > 1
+          ? t("workspace.typeLimit.chat.overBody", { limit, close })
+          : t("workspace.typeLimit.chat.body", { limit }),
+    };
+  }
+  return {
+    title: t(
+      count === 1 ? "workspace.typeLimit.coding.titleOne" : "workspace.typeLimit.coding.title",
+      { count },
+    ),
+    body:
+      close > 1
+        ? t("workspace.typeLimit.coding.overBody", { limit, close })
+        : t("workspace.typeLimit.coding.body", { limit }),
+  };
+}
+
+/** One close frees a slot only while no more than `limit` windows of the type are open. */
+function oneCloseFreesSlot(refused: RefusedRequest, count: number): boolean {
+  return replaceable(refused.type) && count <= refused.limit;
 }
 
 export interface WindowTypeLimitNoticeProps {
@@ -110,7 +137,11 @@ function LimitedWindowItem({
           type="button"
           className="dlg-btn dlg-primary"
           aria-label={t("workspace.typeLimit.replaceNamed", { title: row.title })}
-          onClick={() => state.replace(row.id)}
+          // aria-disabled keeps focus on the pressed button while its close is in flight.
+          aria-disabled={state.replacing}
+          onClick={() => {
+            if (!state.replacing) state.replace(row.id);
+          }}
           onKeyDown={onKeyDown}
         >
           {t("workspace.typeLimit.replace")}
@@ -153,13 +184,13 @@ export function WindowTypeLimitNotice({ state, wins }: WindowTypeLimitNoticeProp
   );
   if (refused === null) return null;
   return (
-    <LimitNoticeFrame refused={refused}>
+    <LimitNoticeFrame refused={refused} count={wins === null ? refused.limit : rows.length}>
       <ul className={styles["cmp-type-limit-list"]} aria-label={t("workspace.typeLimit.list")}>
         {rows.map((row, index) => (
           <LimitedWindowItem
             key={row.id}
             row={row}
-            canReplace={replaceable(refused.type)}
+            canReplace={oneCloseFreesSlot(refused, rows.length)}
             actionRef={index === 0 ? firstActionRef : undefined}
             state={state}
             onKeyDown={dismissOnEscape}
@@ -177,15 +208,17 @@ export function WindowTypeLimitNotice({ state, wins }: WindowTypeLimitNoticeProp
 
 function LimitNoticeFrame({
   refused,
+  count,
   children,
 }: {
   readonly refused: RefusedRequest;
+  readonly count: number;
   readonly children: ReactNode;
 }): ReactNode {
   const t = useTranslate();
   const titleId = useId();
   const bodyId = useId();
-  const copy = noticeCopy(t, refused.type, refused.limit);
+  const copy = noticeCopy(t, refused.type, refused.limit, count);
   return (
     <section
       className={styles["cmp-type-limit"]}

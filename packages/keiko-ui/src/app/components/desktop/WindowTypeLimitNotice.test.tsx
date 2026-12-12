@@ -212,6 +212,75 @@ describe("WindowTypeLimitNotice", () => {
     expect(stageReports().at(-1)).toMatchObject({ phase: "settled", navigationOutcome: "applied" });
   });
 
+  // Codex review of #4681: a layout restored after the limit was lowered keeps all its chats. The
+  // notice used to name the limit as the open count and offer a one-click replacement that could
+  // not free a slot.
+  it("counts the open chats of a restored over-limit layout and says how many must close", async () => {
+    const h = renderNotice();
+    act(() => h.state().report("chat", 2));
+
+    const notice = screen.getByRole("alert");
+    expect(notice).toHaveAccessibleName("5 chats are open");
+    expect(notice).toHaveAccessibleDescription(/up to 2 chats open .* Close 4 of them/u);
+    expect(screen.queryByRole("button", { name: /and open the new chat$/u })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Show /u })).toHaveLength(5);
+    expect(await axe(h.container)).toHaveNoViolations();
+  });
+
+  it("offers the replacement again once one close frees a slot", () => {
+    const h = renderNotice(FIVE_CHATS.slice(0, 2));
+    act(() => h.state().report("chat", 2));
+
+    expect(screen.getByRole("alert")).toHaveAccessibleName("2 chats are open");
+    expect(screen.getAllByRole("button", { name: /and open the new chat$/u })).toHaveLength(2);
+  });
+
+  it("counts the chats still open when one closed elsewhere, in the singular too", async () => {
+    const h = renderNotice(FIVE_CHATS, true);
+    act(() => h.state().report("chat", 5));
+    await h.finishClose("chat-a");
+    expect(screen.getByRole("alert")).toHaveAccessibleName("4 chats are open");
+
+    act(() => h.state().report("chat", 1));
+    for (const id of ["chat-b", "chat-c", "chat-d"]) await h.finishClose(id);
+    expect(screen.getByRole("alert")).toHaveAccessibleName("1 chat is open");
+  });
+
+  // Codex review of #4681: a second press during a held close asked the workspace to close again,
+  // and its refusal ("already closing") cleared the first replacement, so nothing opened.
+  it("keeps exactly one replacement in flight when the person presses twice", async () => {
+    const h = renderNotice(FIVE_CHATS, true);
+    act(() => h.state().report("chat", 5));
+    const budget = screen.getByRole("button", { name: "Close Budget and open the new chat" });
+
+    budget.focus();
+    fireEvent.click(budget);
+    fireEvent.click(budget);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close Release notes and open the new chat" }),
+    );
+
+    expect(h.api.closeSettled).toHaveBeenCalledExactlyOnceWith("chat-e");
+    for (const button of screen.getAllByRole("button", { name: /and open the new chat$/u })) {
+      expect(button).toHaveAttribute("aria-disabled", "true");
+    }
+    expect(budget).toHaveFocus();
+    await h.finishClose("chat-e");
+    expect(h.api.add).toHaveBeenCalledOnce();
+    expect(stageReports().at(-1)).toMatchObject({ phase: "settled", navigationOutcome: "applied" });
+  });
+
+  it("offers the replacement again after a refused close", async () => {
+    const h = renderNotice(FIVE_CHATS, true);
+    act(() => h.state().report("chat", 5));
+    fireEvent.click(screen.getByRole("button", { name: "Close Budget and open the new chat" }));
+    await h.finishClose("chat-e", false);
+
+    for (const button of screen.getAllByRole("button", { name: /and open the new chat$/u })) {
+      expect(button).toHaveAttribute("aria-disabled", "false");
+    }
+  });
+
   it("records a failed reopen when the slot was taken again before the chat could open", () => {
     const h = renderNotice();
     h.api.add.mockReturnValue(null as unknown as string);

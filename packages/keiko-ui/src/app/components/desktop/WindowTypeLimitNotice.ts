@@ -53,6 +53,8 @@ export interface WindowTypeLimitNoticeState {
   readonly report: (type: WindowType, limit: number, cfg?: AppWindow["cfg"]) => void;
   readonly show: (id: string) => void;
   readonly replace: (id: string) => void;
+  /** A replacement close is in flight: the notice offers no second one until it settles. */
+  readonly replacing: boolean;
   readonly dismiss: () => void;
 }
 
@@ -130,6 +132,31 @@ function useRefusedRequest(): {
 }
 
 /**
+ * The one replacement in flight. `inFlight` is the synchronous twin of the state: a second press
+ * before React re-renders must not start a second close, whose refusal ("already closing") would
+ * otherwise clear the first replacement.
+ */
+function usePendingReplace(): {
+  readonly pendingReplace: PendingReplace | null;
+  readonly begin: (pending: PendingReplace) => boolean;
+  readonly end: (pending: PendingReplace) => void;
+} {
+  const [pendingReplace, setPendingReplace] = useState<PendingReplace | null>(null);
+  const inFlight = useRef<PendingReplace | null>(null);
+  const begin = useCallback((pending: PendingReplace): boolean => {
+    if (inFlight.current?.request === pending.request) return false;
+    inFlight.current = pending;
+    setPendingReplace(pending);
+    return true;
+  }, []);
+  const end = useCallback((pending: PendingReplace): void => {
+    if (inFlight.current === pending) inFlight.current = null;
+    setPendingReplace((latest) => (latest === pending ? null : latest));
+  }, []);
+  return { pendingReplace, begin, end };
+}
+
+/**
  * The notice's state machine. `wins` is the live window list: once a chat the person chose to
  * replace has gone, the refused request is opened again exactly as it was asked for.
  */
@@ -138,7 +165,7 @@ export function useWindowTypeLimitNotice(
   wins: readonly AppWindow[] | null,
 ): WindowTypeLimitNoticeState {
   const { refused, refusedRef, report, settle } = useRefusedRequest();
-  const [pendingReplace, setPendingReplace] = useState<PendingReplace | null>(null);
+  const { pendingReplace, begin, end } = usePendingReplace();
   const show = useCallback(
     (id: string): void => {
       api?.restore(id);
@@ -151,34 +178,35 @@ export function useWindowTypeLimitNotice(
       const current = refusedRef.current;
       if (current === null || api === null || !replaceable(current.type)) return;
       const pending: PendingReplace = { request: current, closedId: id };
-      setPendingReplace(pending);
+      if (!begin(pending)) return;
       // A refused close (the person kept a draft, a teardown was refused) answers this choice: the
       // notice stays open for another one, and a later ordinary close of that chat opens nothing.
       const forget = (): void => {
-        setPendingReplace((latest) => (latest === pending ? null : latest));
+        end(pending);
       };
       api.closeSettled(id).then((closed) => {
         if (!closed) forget();
       }, forget);
     },
-    [api, refusedRef],
+    [api, begin, end, refusedRef],
   );
   useEffect(() => {
     if (pendingReplace === null || api === null || wins === null) return;
     // A replacement belongs to the refusal it answered: once that was dismissed or a later refusal
     // replaced it, a close that lands afterwards (a draft or teardown may hold it) opens nothing.
     if (refusedRef.current !== pendingReplace.request) {
-      setPendingReplace(null);
+      end(pendingReplace);
       return;
     }
     if (wins.some((win) => win.id === pendingReplace.closedId)) return;
-    setPendingReplace(null);
+    end(pendingReplace);
     const { request } = pendingReplace;
     const createdId = api.add(request.type, request.cfg);
     settle(createdId === null ? "failed" : "applied");
-  }, [api, pendingReplace, refusedRef, settle, wins]);
+  }, [api, end, pendingReplace, refusedRef, settle, wins]);
   const dismiss = useCallback((): void => {
     settle("cancelled");
   }, [settle]);
-  return { refused, report, show, replace, dismiss };
+  const replacing = pendingReplace !== null && pendingReplace.request === refused;
+  return { refused, report, show, replace, replacing, dismiss };
 }
