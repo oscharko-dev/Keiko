@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ccab61ec3c08f8d7b7e9175cbeb4ba59ffd7ff9582b72b8553b0861238756ff7",
+    "catalogDigest": "3a3b7042b4b1cae5318b7bd0ee794728747ebb2a8151a75848373350ccd1da1e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12185,7 +12185,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1146",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6470"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6472"
         ]
       },
       {
@@ -17912,7 +17912,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1114",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:5479"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:5481"
         ]
       },
       {
@@ -20423,9 +20423,9 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:39",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:252",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:271",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:289"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:278",
+          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:297",
+          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:315"
         ]
       },
       {
@@ -20819,8 +20819,8 @@
         "failureClasses": ["coding-runtime-workbench-checkout-refused"],
         "proofIds": ["coding-runtime.workbench-checkout.refused.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/workbench-checkout.ts:69",
-        "emitterSites": ["packages/keiko-server/src/workbench-checkout.ts:100"]
+        "registrationSite": "packages/keiko-server/src/workbench-checkout.ts:72",
+        "emitterSites": ["packages/keiko-server/src/workbench-checkout.ts:103"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22357,8 +22357,8 @@
         "failureClasses": ["coding-workbench-stream-multiplex"],
         "proofIds": ["coding-workbench.stream-multiplex.opened.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/workbench-stream-multiplex.ts:281",
-        "emitterSites": ["packages/keiko-server/src/workbench-stream-multiplex.ts:306"]
+        "registrationSite": "packages/keiko-server/src/workbench-stream-multiplex.ts:323",
+        "emitterSites": ["packages/keiko-server/src/workbench-stream-multiplex.ts:348"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -143395,7 +143395,7 @@
     {
       "op": "coding-runtime.workbench-checkout.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/workbench-checkout.ts:72",
+      "site": "packages/keiko-server/src/workbench-checkout.ts:75",
       "package": "keiko-server"
     },
     {
@@ -143537,9 +143537,16 @@
       "package": "keiko-server"
     },
     {
+      "op": "coding-workbench.stream-multiplex",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/workbench-stream-multiplex.ts:308",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
       "op": "coding-workbench.stream-multiplex.opened",
       "category": "process",
-      "site": "packages/keiko-server/src/workbench-stream-multiplex.ts:284",
+      "site": "packages/keiko-server/src/workbench-stream-multiplex.ts:326",
       "package": "keiko-server"
     },
     {
@@ -147049,6 +147056,7 @@
     "coding-workbench.issue.preview",
     "coding-workbench.issue.previewed",
     "coding-workbench.issue.resolved",
+    "coding-workbench.stream-multiplex",
     "coding-workbench.stream-multiplex.opened",
     "coding.jira-pod.audit",
     "coding.jira-pod.catalog-cleanup",

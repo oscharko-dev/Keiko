@@ -226,7 +226,10 @@ export class CodingRuntimeUndoWindow {
    * outcome, a failed one included, so waiting for them settles rather than rethrows.
    */
   private async settled(): Promise<void> {
-    while (this.endingWork.size > 0) await Promise.allSettled([...this.endingWork]);
+    if (this.endingWork.size === 0) return;
+    await Promise.allSettled(this.endingWork);
+    // A close that began while these ran is waited for too.
+    await this.settled();
   }
 
   private track(work: Promise<void>): Promise<void> {
