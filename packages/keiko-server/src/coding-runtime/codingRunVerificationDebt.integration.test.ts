@@ -2,9 +2,14 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { describe, expect, it, vi } from "vitest";
+import {
+  createBufferedServerLogSink,
+  type BufferedServerLogSink,
+} from "../../../../tests/support/buffered-server-log.js";
 import { buildCspHeader } from "../csp.js";
-import { buildUiHandlerDeps } from "../deps.js";
+import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
 import { UI_HOST } from "../server.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
@@ -49,12 +54,13 @@ interface ActorRun {
 
 function fixtureRuntimeHost(
   register: (runId: string, complete: ActorRun["complete"]) => void,
+  taskRefFor: (workspaceId: string) => string,
 ): runtimeControl.CodingRuntimeHost {
   return {
     createManager: fixtureManager,
     launchResolver: {
-      resolve: () => ({
-        taskRef: "verification-fixture",
+      resolve: ({ workspaceId }) => ({
+        taskRef: taskRefFor(workspaceId),
         treeBindingId: "fixture-tree",
         authorityEnvelopeDigest: "a".repeat(64),
         adapterKind: "codex-cli",
@@ -84,7 +90,10 @@ function fixtureRuntimeHost(
   };
 }
 
-function observeProductionActors(runs: Map<string, ActorRun>): () => void {
+function observeProductionActors(
+  runs: Map<string, ActorRun>,
+  activityLog: BufferedServerLogSink,
+): () => void {
   const create = runtimeControl.createCodingRuntimeControlPlane;
   const spy = vi
     .spyOn(runtimeControl, "createCodingRuntimeControlPlane")
@@ -92,11 +101,18 @@ function observeProductionActors(runs: Map<string, ActorRun>): () => void {
       // Keep the production Workbench graph and actor creation. Supply just the deterministic runtime
       // adapter at the end of those ports so starting a fixture does not launch a native process.
       let actor: CodingRuntimeOrchestrator | undefined;
-      const runtimeHost = fixtureRuntimeHost((runId, complete) => {
-        if (actor === undefined) throw new Error("The run did not have an owner");
-        runs.set(runId, { actor, complete });
-      });
-      const plane = create({ ...input, runtimeHost });
+      const runtimeHost = fixtureRuntimeHost(
+        (runId, complete) => {
+          if (actor === undefined) throw new Error("The run did not have an owner");
+          runs.set(runId, { actor, complete });
+        },
+        (workspaceId) => {
+          const bound = input.workspaceLifecycle.getBoundWorkspace?.(workspaceId);
+          if (bound === undefined) throw new Error("The run did not have a bound workspace");
+          return bound.instance.taskId;
+        },
+      );
+      const plane = create({ ...input, runtimeHost, activityLog });
       actor = plane.orchestrator;
       return plane;
     });
@@ -110,8 +126,100 @@ interface Started extends ActorRun {
 }
 
 interface VerificationScenario {
-  readonly start: (id: string, conversationId?: string) => Promise<Started>;
+  readonly start: (id: string, conversationId?: string, slot?: number) => Promise<Started>;
+  readonly retry: (runId: string, requestId: string) => Promise<Started>;
+  readonly fork: (id: string, taskId: string) => Promise<Started>;
+  readonly acknowledge: (runId: string) => Promise<CodingWorkbenchRuntimeSnapshot>;
+  readonly read: (runId: string) => Promise<CodingWorkbenchRuntimeSnapshot>;
+  readonly recoveryCarriedDebt: (runId: string) => boolean;
+  readonly predecessor: (runId: string) => string | undefined;
   readonly settle: (run: Started) => Promise<CodingWorkbenchRuntimeSnapshot>;
+}
+
+interface VerificationStartSelection {
+  readonly conversationId?: string | undefined;
+  readonly fork?: { readonly taskId: string };
+}
+
+function verificationScenario(
+  deps: UiHandlerDeps,
+  actors: Map<string, ActorRun>,
+  browser: ReturnType<typeof createPairedBrowserFixture>,
+  root: string,
+  port: number,
+  activityLog: BufferedServerLogSink,
+): VerificationScenario {
+  const url = `http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime/runs`;
+  async function requestStart(
+    endpoint: string,
+    requestId: string,
+    selection: VerificationStartSelection = {},
+    slot = 0,
+  ): Promise<Started> {
+    const response = await browser.fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Keiko-CSRF": "1",
+        [WORKBENCH_SLOT_HEADER]: String(slot),
+      },
+      body: JSON.stringify({
+        requestId,
+        taskIntent: "Check the fixture task",
+        requestedMode: "supervised-coding",
+        expectedWorkspace: { root },
+        ...selection,
+      }),
+    });
+    const snapshot = (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+    expect({ status: response.status, snapshot }).toMatchObject({
+      status: 200,
+      snapshot: { state: "running" },
+    });
+    const runId = snapshot.runId;
+    const run = runId === undefined ? undefined : actors.get(runId);
+    if (runId === undefined || run === undefined) throw new Error("Expected a dispatched run");
+    return { runId, ...run };
+  }
+  const read: VerificationScenario["read"] = async (runId) => {
+    const response = await browser.fetch(`${url}/${runId}`);
+    expect(response.status).toBe(200);
+    return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+  };
+  return {
+    read,
+    predecessor: (runId) => deps.codingRuntimeSnapshotStore?.get(runId)?.predecessorRunId,
+    recoveryCarriedDebt: (runId) =>
+      activityLog.events.some(
+        (entry) =>
+          entry.op === "coding-runtime.run.settled" &&
+          entry.correlationId === runId &&
+          entry.extra?.state === "recovery-required" &&
+          entry.extra.verificationDebtCarried === true,
+      ),
+    start: (id, conversationId, slot) => requestStart(url, id, { conversationId }, slot),
+    retry: (runId, id) => requestStart(`${url}/${runId}/retry`, id),
+    fork: (id, taskId) => requestStart(url, id, { fork: { taskId } }),
+    async acknowledge(runId): Promise<CodingWorkbenchRuntimeSnapshot> {
+      const response = await browser.fetch(`${url}/${runId}/recovery-ack`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+        body: JSON.stringify({ requestId: runId, acknowledged: true }),
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+    },
+    async settle({ runId, complete }): Promise<CodingWorkbenchRuntimeSnapshot> {
+      complete.resolve("succeeded");
+      await vi.waitFor(
+        () => {
+          expect(deps.codingRuntimeSnapshotStore?.get(runId)?.terminalAt).toBeDefined();
+        },
+        { interval: 1 },
+      );
+      return read(runId);
+    },
+  };
 }
 
 async function runThroughWorkbench(
@@ -120,7 +228,8 @@ async function runThroughWorkbench(
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "keiko-verification-handoff-")));
   const root = mkdtempSync(join(directory, "workspace-"));
   const actors = new Map<string, ActorRun>();
-  const restore = observeProductionActors(actors);
+  const activityLog = createBufferedServerLogSink();
+  const restore = observeProductionActors(actors, activityLog);
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     env: { PATH: process.env.PATH ?? "", KEIKO_PARALLEL_SESSION_LIMIT: "2" },
@@ -130,49 +239,26 @@ async function runThroughWorkbench(
   });
   try {
     deps.store.createProject(root);
-    expect(deps.workspaceLifecycle?.selectFolder?.({ root, requestedBy: "test" })).toBeDefined();
+    for (const view of [deps, deps.workbenchSelection?.(1)]) {
+      expect(view?.workspaceLifecycle?.selectFolder?.({ root, requestedBy: "test" })).toBeDefined();
+    }
     const browser = createPairedBrowserFixture();
     const { server, port } = await startUiTestServer({
       staticRoot: root,
       csp: buildCspHeader([]),
-      handlerDeps: { ...deps, codingAppSessionChannel: browser.channel },
+      handlerDeps: {
+        ...deps,
+        codingAppSessionChannel: browser.channel,
+        workbenchSelection: (slot) => {
+          const view = deps.workbenchSelection?.(slot);
+          return view === undefined
+            ? undefined
+            : { ...view, codingAppSessionChannel: browser.channel };
+        },
+      },
     });
-    const url = `http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime/runs`;
     try {
-      await probe({
-        start: async (id, conversationId): Promise<Started> => {
-          const response = await browser.fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-            body: JSON.stringify({
-              requestId: id,
-              taskIntent: "Check the fixture task",
-              requestedMode: "supervised-coding",
-              expectedWorkspace: { root },
-              conversationId,
-            }),
-          });
-          const snapshot = (await response.json()) as CodingWorkbenchRuntimeSnapshot;
-          expect({ status: response.status, snapshot }).toMatchObject({
-            status: 200,
-            snapshot: { state: "running" },
-          });
-          const runId = snapshot.runId;
-          const run = runId === undefined ? undefined : actors.get(runId);
-          if (runId === undefined || run === undefined)
-            throw new Error("Expected a dispatched run");
-          return { runId, ...run };
-        },
-        settle: async ({ runId, complete }): Promise<CodingWorkbenchRuntimeSnapshot> => {
-          complete.resolve("succeeded");
-          await vi.waitFor(() => {
-            expect(deps.codingRuntimeSnapshotStore?.get(runId)?.terminalAt).toBeDefined();
-          });
-          const response = await browser.fetch(`${url}/${runId}`);
-          expect(response.status).toBe(200);
-          return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
-        },
-      });
+      await probe(verificationScenario(deps, actors, browser, root, port, activityLog));
     } finally {
       await closeUiTestServer(server);
     }
@@ -181,6 +267,19 @@ async function runThroughWorkbench(
     await deps.dispose?.();
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+async function leaveUncheckedEdit(
+  scenario: VerificationScenario,
+  requestId: string,
+  slot = 0,
+): Promise<{ runId: string; taskId: string }> {
+  const run = await scenario.start(requestId, undefined, slot);
+  run.actor.observeEditOutcome(run.runId, { kind: "applied", changedPaths: ["src/fixture.ts"] });
+  expect(await scenario.settle(run)).toMatchObject({ state: "succeeded" });
+  const taskId = run.actor.getHistory()?.forRun(run.runId)?.id;
+  if (taskId === undefined) throw new Error("Expected the fixture's Coding History task");
+  return { runId: run.runId, taskId };
 }
 
 async function verify(run: Started, status: "passed" | "failed"): Promise<void> {
@@ -200,6 +299,66 @@ async function verify(run: Started, status: "passed" | "failed"): Promise<void> 
   });
 }
 
+async function requireRecovery(scenario: VerificationScenario, run: Started): Promise<void> {
+  const result = await run.actor.ingest({
+    schemaVersion: "1",
+    eventId: `recovery-${run.runId}`,
+    runId: run.runId,
+    occurredAt: "2026-12-12T00:00:00.000Z",
+    kind: "failure-redacted",
+    failureCode: "recovery-required",
+  });
+  expect(result).toMatchObject({ ok: true, snapshot: { state: "recovery-required" } });
+  expect(await scenario.read(run.runId)).toMatchObject({
+    runId: run.runId,
+    state: "recovery-required",
+  });
+  expect(await scenario.acknowledge(run.runId)).toMatchObject({
+    runId: run.runId,
+    state: "recovery-required",
+    recoveryAcknowledged: true,
+  });
+}
+
+const recoveryChecks = [
+  ["continues a task with its unpaid recovery debt", false, "start", "failed"],
+  ["keeps unpaid recovery debt on an explicit Retry", false, "retry", "failed"],
+  ["keeps a passing check paid across recovery and Retry", true, "retry", "succeeded"],
+  ["keeps a fork of a recovery task independent", false, "fork", "succeeded"],
+] as const;
+
+async function recoverThroughWorkbench(
+  scenario: VerificationScenario,
+  passed: boolean,
+  next: "start" | "retry" | "fork",
+): Promise<Started> {
+  const original = await leaveUncheckedEdit(scenario, "unchecked-before-recovery");
+  const interrupted = await scenario.start("interrupt-follow-up", original.taskId);
+  expect(interrupted.actor.getHistory()?.forRun(interrupted.runId)?.id).toBe(original.taskId);
+  if (passed) await verify(interrupted, "passed");
+  await requireRecovery(scenario, interrupted);
+  expect(scenario.recoveryCarriedDebt(interrupted.runId)).toBe(!passed);
+  let replacement: Started;
+  switch (next) {
+    case "start":
+      replacement = await scenario.start("continue-from-recovery", original.taskId);
+      expect(replacement.actor.getHistory()?.forRun(replacement.runId)?.id).toBe(original.taskId);
+      break;
+    case "retry":
+      replacement = await scenario.retry(interrupted.runId, "retry-from-recovery");
+      expect(scenario.predecessor(replacement.runId)).toBe(interrupted.runId);
+      break;
+    case "fork":
+      replacement = await scenario.fork("fork-from-recovery", original.taskId);
+      expect(replacement.actor.getHistory()?.forRun(replacement.runId)?.id).not.toBe(
+        original.taskId,
+      );
+      break;
+  }
+  expect(replacement.actor).not.toBe(interrupted.actor);
+  return replacement;
+}
+
 const checks = [
   ["failed follow-up", true, "failed", "failed"],
   ["passing follow-up", true, "passed", "succeeded"],
@@ -207,6 +366,48 @@ const checks = [
 ] as const;
 
 describe("verification debt across Workbench run actors", () => {
+  it("keeps a retained predecessor's verification debt after 65 unrelated runs", async () => {
+    await runThroughWorkbench(async (scenario) => {
+      const first = await leaveUncheckedEdit(scenario, "retained-unchecked-edit");
+      const unrelatedTaskIds = new Set<string>();
+      for (let index = 0; index < 65; index += 1) {
+        const run = await leaveUncheckedEdit(scenario, `peer-unchecked-edit-${String(index)}`, 1);
+        unrelatedTaskIds.add(run.taskId);
+      }
+      expect(unrelatedTaskIds.size).toBe(65);
+      expect(unrelatedTaskIds.has(first.taskId)).toBe(false);
+      expect(await scenario.read(first.runId)).toMatchObject({
+        runId: first.runId,
+        state: "succeeded",
+      });
+
+      const followUp = await scenario.start("check-retained-predecessor", first.taskId);
+      expect(followUp.actor.getHistory()?.forRun(followUp.runId)?.id).toBe(first.taskId);
+      await verify(followUp, "failed");
+      expect(await scenario.settle(followUp)).toMatchObject({
+        state: "failed",
+        failureCode: "verification-not-evidenced",
+        verificationGap: "check-failed",
+      });
+    });
+  }, 20_000);
+
+  it.each(recoveryChecks)("%s", async (_label, passed, next, expected) => {
+    await runThroughWorkbench(async (scenario) => {
+      const replacement = await recoverThroughWorkbench(scenario, passed, next);
+      await verify(replacement, "failed");
+      expect(await scenario.settle(replacement)).toMatchObject(
+        expected === "failed"
+          ? {
+              state: "failed",
+              failureCode: "verification-not-evidenced",
+              verificationGap: "check-failed",
+            }
+          : { state: "succeeded" },
+      );
+    });
+  });
+
   it.each(checks)(
     "settles a %s from the exact predecessor task",
     async (_label, continued, check, expected) => {

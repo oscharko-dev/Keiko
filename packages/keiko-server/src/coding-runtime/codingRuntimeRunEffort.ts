@@ -287,14 +287,21 @@ export function elapsedMs(fromIso: string, toIso: string): number {
 export interface CodingRuntimeVerificationDebt {
   readonly has: (runId: string) => boolean;
   readonly remember: (runId: string) => void;
+  readonly forget: (runId: string) => void;
 }
 
-export function createCodingRuntimeVerificationDebt(): CodingRuntimeVerificationDebt {
+export function createCodingRuntimeVerificationDebt(
+  retention: "recent" | "snapshots" = "recent",
+): CodingRuntimeVerificationDebt {
   const debts = new Map<string, true>();
   return {
     has: (runId): boolean => debts.has(runId),
     remember: (runId): void => {
-      retained(debts, runId, () => true as const, MAX_SETTLED_DEBTS);
+      if (retention === "snapshots") debts.set(runId, true);
+      else retained(debts, runId, () => true as const, MAX_SETTLED_DEBTS);
+    },
+    forget: (runId): void => {
+      debts.delete(runId);
     },
   };
 }
@@ -512,8 +519,14 @@ export class CodingRuntimeRunEffortLedger {
     };
   }
 
+  retainInheritedVerificationDebt(runId: string): boolean {
+    if (!this.carriesVerificationDebt(runId)) return false;
+    this.handVerificationDebtOn(runId);
+    return true;
+  }
+
   forget(runId: string): void {
-    if (this.carriesVerificationDebt(runId)) this.handVerificationDebtOn(runId);
+    this.retainInheritedVerificationDebt(runId);
     this.runs.delete(runId);
   }
 }

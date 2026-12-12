@@ -5953,12 +5953,17 @@ function sharedCodingRuntimeServices(
   runtimeHost: BuildHandlerDepsOptions["codingRuntimeHost"],
 ): WorkbenchSlotSharedServices {
   const localHost = runtimeHost === undefined ? undefined : createLocalCodingRunHost(runtimeHost);
+  const verificationDebt = createCodingRuntimeVerificationDebt("snapshots");
+  const runControls = createCodingRunControlDirectory<CodingWorkbenchRuntimeControl>((runId) => {
+    verificationDebt.forget(runId);
+    localHost?.forget(runId);
+  });
   return {
     ...services,
     runtimeHost: localHost,
     admission: args.bundle.codingRunAdmission,
-    verificationDebt: createCodingRuntimeVerificationDebt(),
-    runControls: createCodingRunControlDirectory<CodingWorkbenchRuntimeControl>(localHost?.forget),
+    verificationDebt,
+    runControls,
     recoveryWindows: new Map(),
     wakeHosts: new Map(),
     eventHub: new CodingRuntimeEventHub({

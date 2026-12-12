@@ -836,6 +836,7 @@ const CODING_RUNTIME_RUN_SETTLED_OPERATION = defineActivityLogOperation({
       required: false,
       values: [...VERIFICATION_GAP_WORDS],
     },
+    verificationDebtCarried: { type: "boolean", dataClass: "closed-enum", required: false },
     // What the `check-failed` gap adds (U-38): Keiko asked once and the run changed no code after.
     verificationGapDetail: {
       type: "string",
@@ -1552,6 +1553,7 @@ interface PreparedRuntimeStart {
   readonly launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>;
   readonly issue: Extract<Awaited<ReturnType<typeof admitCodingRuntimeIssue>>, { ok: true }>;
   readonly lineage: string | undefined;
+  readonly retryPredecessorRunId: string | undefined;
   readonly releases: CodingRuntimeRecoveryReleases | undefined;
   readonly finishWorkspaceReservation: (proved: boolean) => void;
 }
@@ -2158,6 +2160,7 @@ interface RunSettledLogFacts {
   readonly verificationBlockedReason?: CodingVerificationBlockedReason | undefined;
   readonly verificationGap?: CodingWorkbenchVerificationGap | undefined;
   readonly verificationGapDetail?: CodingWorkbenchVerificationGapDetail | undefined;
+  readonly verificationDebtCarried?: true | undefined;
 }
 
 function recordRuntimeRunSettled(
@@ -2167,8 +2170,14 @@ function recordRuntimeRunSettled(
   effort: CodingRuntimeRunEffortRollUp | { readonly wallDurationMs: number },
   facts: RunSettledLogFacts,
 ): void {
-  const { failureCode, cause, verificationBlockedReason, verificationGap, verificationGapDetail } =
-    facts;
+  const {
+    failureCode,
+    cause,
+    verificationBlockedReason,
+    verificationGap,
+    verificationGapDetail,
+    verificationDebtCarried,
+  } = facts;
   const errorKind = settlementErrorKind(state, cause, verificationBlockedReason, verificationGap);
   activityLog?.write(
     activityLogEvent(
@@ -2189,6 +2198,7 @@ function recordRuntimeRunSettled(
         ...(verificationBlockedReason === undefined ? {} : { verificationBlockedReason }),
         ...(verificationGap === undefined ? {} : { verificationGap }),
         ...(verificationGapDetail === undefined ? {} : { verificationGapDetail }),
+        ...(verificationDebtCarried === undefined ? {} : { verificationDebtCarried }),
         ...settlementCauseLogFields(cause),
         ...runtimeResultLogFields(snapshot.result),
         ...effort,
@@ -5320,6 +5330,7 @@ export class CodingRuntimeOrchestrator {
       launch,
       issue,
       lineage,
+      retryPredecessorRunId: recovery.continuation === "retry" ? recovery.runId : undefined,
       finishWorkspaceReservation,
       releases: recoveryReleases(taskRecovery, recovery.runId),
     };
@@ -5407,6 +5418,7 @@ export class CodingRuntimeOrchestrator {
     launch,
     issue,
     lineage,
+    retryPredecessorRunId,
     releases,
     finishWorkspaceReservation,
   }: PreparedRuntimeStart): Promise<CodingRuntimeStartResult | undefined> {
@@ -5428,13 +5440,32 @@ export class CodingRuntimeOrchestrator {
     this.activateStartedRun(runId, launch, persisted.selection, request.taskIntent);
     // The task's last change still has no passing check (#4492): a follow-up that only reruns the
     // check owes the same evidence, so a failed rerun cannot settle the task as succeeded.
-    this.effort.inheritVerificationDebt(runId, scope.unverifiedPredecessor === true);
+    this.effort.inheritVerificationDebt(
+      runId,
+      scope.unverifiedPredecessor === true ||
+        this.retryInheritsVerificationDebt(request, persisted.selection, retryPredecessorRunId),
+    );
     this.recordIssueAdmission(request, runId, issue.attachment);
     this.finishRecoveryRelease(persisted.selection);
     this.projection.publish(persisted.snapshot);
     return this.beginHistory(request, scope.active, runId)
       ? undefined
       : this.failMintedStart(runId);
+  }
+
+  private retryInheritsVerificationDebt(
+    request: CodingWorkbenchRuntimeStartRequest,
+    selection: PredecessorSelection,
+    retryPredecessorRunId: string | undefined,
+  ): boolean {
+    return (
+      request.conversationId === undefined &&
+      request.fork === undefined &&
+      retryPredecessorRunId !== undefined &&
+      selection.reason === "acknowledged-recovery" &&
+      selection.snapshot.predecessorRunId === retryPredecessorRunId &&
+      this.effort.carriesVerificationDebt(retryPredecessorRunId)
+    );
   }
 
   /**
@@ -6636,7 +6667,9 @@ export class CodingRuntimeOrchestrator {
     failureCode?: CodingWorkbenchRuntimeFailureCode,
     cause?: RunSettlementCause,
   ): void {
+    let verificationDebtCarried = false;
     if (state === "recovery-required") {
+      verificationDebtCarried = this.effort.retainInheritedVerificationDebt(next.runId);
       this.deps.safeActivityProjection?.markUnavailable(next.runId);
     } else if (!TERMINAL_STATES.has(state)) {
       return;
@@ -6657,6 +6690,7 @@ export class CodingRuntimeOrchestrator {
             : undefined,
         verificationGap: next.verificationGap,
         verificationGapDetail: next.verificationGapDetail,
+        ...(verificationDebtCarried ? { verificationDebtCarried: true } : {}),
       },
     );
     if (TERMINAL_STATES.has(state)) this.effort.forget(next.runId);
