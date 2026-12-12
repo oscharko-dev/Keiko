@@ -8,6 +8,7 @@ import {
   createBufferedServerLogSink,
   type BufferedServerLogSink,
 } from "../../../../tests/support/buffered-server-log.js";
+import { deferred } from "../_support.js";
 import { buildCspHeader } from "../csp.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
 import { UI_HOST } from "../server.js";
@@ -49,7 +50,7 @@ function fixtureManager(): CodingRuntimeManager {
 
 interface ActorRun {
   readonly actor: CodingRuntimeOrchestrator;
-  readonly complete: PromiseWithResolvers<CodingRuntimeTaskOutcome>;
+  readonly complete: ReturnType<typeof deferred<CodingRuntimeTaskOutcome>>;
 }
 
 function fixtureRuntimeHost(
@@ -82,7 +83,7 @@ function fixtureRuntimeHost(
     taskDispatcher: {
       dispatch: ({ runId, origin }) => {
         if (origin === "verification-continuation") return Promise.resolve({ ok: false });
-        const complete = Promise.withResolvers<CodingRuntimeTaskOutcome>();
+        const complete = deferred<CodingRuntimeTaskOutcome>();
         register(runId, complete);
         return Promise.resolve({ ok: true, completion: complete.promise });
       },
