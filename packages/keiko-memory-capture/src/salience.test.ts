@@ -1042,6 +1042,20 @@ describe("extractSalientMemories", () => {
         previousUserText: "Ich habe eine Regel zu meinen Feiertagen.",
       }),
     ).toEqual([]);
+    // Nor is a singular stem where an umlaut-less "-nze" tells ("Pflanze" of "Pflanzen"), while an
+    // echoed "Tänzen" is no nominative of "Tänze" either.
+    const wrongSubjects: readonly (readonly [string, string])[] = [
+      ["Pflanzen", "Meine Pflanze"],
+      ["Tänzen", "Meine Tänzen"],
+    ];
+    for (const [noun, subject] of wrongSubjects) {
+      const wrong = [
+        fact(`${subject} müssen immer datiert sein`, text.slice(0, -1), { type: "procedural" }),
+      ];
+      expect(
+        await learn(text, wrong, { previousUserText: `Ich habe eine Regel zu meinen ${noun}.` }),
+      ).toEqual([]);
+    }
     // "für meinen Drucker" stays one printer.
     expect(
       await learn("Sie müssen drucken.", [], {
@@ -1083,6 +1097,10 @@ describe("extractSalientMemories", () => {
       "Meine Datenmodelle müssen immer Kopfzeilen haben",
     ],
     ["Ich habe eine Regel zu meinen Dokumenten.", "Meine Dokumente müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Tänzen.", "Meine Tänze müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Kränzen.", "Meine Kränze müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Pflanzen.", "Meine Pflanzen müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Grenzen.", "Meine Grenzen müssen immer Kopfzeilen haben"],
   ])(
     "resolves the nominative of a dative plural by its ending (%s)",
     async (previousUserText, body) => {
