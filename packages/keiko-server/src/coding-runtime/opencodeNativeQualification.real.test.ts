@@ -1,3 +1,9 @@
+import {
+  CODING_KNOWLEDGE_SERVER_NAME,
+  codingKnowledgeServerDefinition,
+  createCodingKnowledgePods,
+} from "./codingKnowledgePodMcp.js";
+import { podFixture, specification } from "../_requirementSupport.js";
 import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -3835,6 +3841,92 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
         expect(negotiated.every((version) => typeof version === "string")).toBe(true);
       } finally {
         generation.abort();
+        await closeStub({ server: listener, port: 0, requests: [] });
+      }
+    },
+    360_000,
+  );
+
+  // A Knowledge Pod the person picked reaches the run the same way: Keiko's own read-only
+  // knowledge.documents tool behind the relay, granted by the selection, read in every mode.
+  it.skipIf(skip)(
+    "reads the selected Knowledge Pod through Keiko's relay in every mode",
+    async () => {
+      const pods = await podFixture([{ capsuleId: "cap-real", text: specification(2).text }], {
+        bindPods: false,
+      });
+      const knowledge = createCodingKnowledgePods(undefined);
+      knowledge.attach(pods.deps);
+      const [capsuleId] = pods.capsuleIds;
+      const binding =
+        capsuleId === undefined
+          ? undefined
+          : knowledge.resolve(RUN_ID, [{ kind: "capsule", capsuleId }]);
+      if (binding === undefined) throw new Error("Expected a Knowledge Pod binding.");
+      const managed = knowledge.connections(undefined, binding, {
+        runId: RUN_ID,
+        currentScopes: () => [],
+      });
+      const servers: readonly McpServerDefinition[] = [codingKnowledgeServerDefinition(binding)];
+      const relay = createMcpCredentialRelay();
+      const listener = createServer((request, response) => {
+        void serveMcpRelayRequest(
+          request,
+          response,
+          {
+            relayId: (request.url ?? "").slice(MCP_RELAY_PATH_PREFIX.length),
+            method: request.method as McpRelayMethod,
+          },
+          {
+            relay,
+            upstream: () => Promise.reject(new Error("fixture-unmanaged-upstream")),
+            activityLog: undefined,
+            correlationId: "relay-fixture",
+          },
+        );
+      });
+      const port = await listenOnLoopback(listener);
+      try {
+        const measured: Record<string, string> = {};
+        for (const mode of ALL_MODES) {
+          const relays = bindNativeMcpRelays({
+            servers,
+            mode,
+            runId: RUN_ID,
+            relay: { relay, origin: `http://127.0.0.1:${String(port)}`, secrets: {}, managed },
+            activityLog: undefined,
+          });
+          const admission = openCodeNativeMcpAdmission({
+            servers,
+            mode,
+            home: "/unused",
+            relays,
+            managed: true,
+            grantedServers: new Set([CODING_KNOWLEDGE_SERVER_NAME]),
+          });
+          await withRun(
+            { ...mcpLaunch(mode, true), mcpServers: undefined, mcpAdmission: () => admission },
+            async (run) => {
+              await connected(run, CODING_KNOWLEDGE_SERVER_NAME);
+              measured[mode] = await scriptedTurn(
+                run,
+                viaCodeMode(
+                  [
+                    `const pod = tools[${JSON.stringify(CODING_KNOWLEDGE_SERVER_NAME)}];`,
+                    'const name = Object.keys(pod).find((key) => key.includes("documents"));',
+                    'return JSON.stringify(await pod[name]({ view: "inventory" }));',
+                  ].join(" "),
+                ),
+              );
+            },
+          );
+          relay.releaseRun(RUN_ID);
+        }
+        expect(Object.values(measured)).toHaveLength(ALL_MODES.length);
+        for (const result of Object.values(measured)) expect(result).toContain("succeeded");
+      } finally {
+        await knowledge.close();
+        pods.cleanup();
         await closeStub({ server: listener, port: 0, requests: [] });
       }
     },
