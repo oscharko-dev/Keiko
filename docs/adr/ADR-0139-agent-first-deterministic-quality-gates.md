@@ -176,8 +176,11 @@ timed out and its partial download was discarded. A persistent outage still fail
 quality property (ADR-0135 D4) — but a transient network failure or 5xx no longer consumes an
 integration attempt. Audit retries preserve npm's original non-zero advisory verdict and bound
 npm's own fetch timeout so all three permitted attempts fit inside the job timeout. The
-coverage/Sonar job has a 50-minute timeout: each of its three permitted full scans has measured
-about 15 minutes, with 30- and 60-second backoff, so the job bound includes the designed worst case
+coverage/Sonar job has a 150-minute timeout and bounds each scanner attempt at 45 minutes: full
+scans on `dev` measured 18 to 34 minutes (2026-11-30 to 2026-12-11), and the former 50-minute job
+bound, sized for 15-minute scans, killed a slow first attempt on 2026-12-11 and turned `dev` red
+after a green pull request. An attempt that outlives its bound exits 124 and is retried; three
+attempts with 30- and 60-second backoff fit the job bound, so it includes the designed worst case
 rather than terminating the final permitted attempt.
 The analysis report upload has its own bound: `sonar.scanner.socketTimeout=300` in
 `sonar-project.properties`, because the roughly 89 MB report outgrew the scanner's 60-second default
