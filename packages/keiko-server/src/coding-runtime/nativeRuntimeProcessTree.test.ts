@@ -68,7 +68,53 @@ function proofPacket(rootExitCode = 0): Buffer {
   return Buffer.concat([header, body]);
 }
 
+function launchedPacket(payload: Buffer): Buffer {
+  const header = Buffer.alloc(RESPONSE_HEADER_BYTES);
+  header.write("KRS1", 0, "ascii");
+  header.writeUInt16LE(1, 4);
+  header.writeUInt16LE(1, 6);
+  header.writeUInt32LE(payload.length, 8);
+  return Buffer.concat([header, payload]);
+}
+
+function resourceProofPacket(reason: number, activeProcesses = 0): Buffer {
+  const normal = proofPacket();
+  normal.writeUInt32LE(12, 8);
+  normal.writeUInt32LE(activeProcesses, RESPONSE_HEADER_BYTES + 4);
+  const resource = Buffer.alloc(4);
+  resource.writeUInt32LE(reason);
+  return Buffer.concat([normal, resource]);
+}
+
 describe("NativeRuntimeTree packet reassembly", () => {
+  it("keeps a native resource reason alongside a complete reap proof", async () => {
+    const h = harness();
+    const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "win32");
+    h.controlOutput.emit("data", launchedPacket(Buffer.alloc(0)));
+    const packet = resourceProofPacket(1);
+    h.controlOutput.emit("data", packet.subarray(0, -1));
+    const proof = tree.waitForProof(1_000);
+    h.controlOutput.emit("data", packet.subarray(-1));
+    await expect(proof).resolves.toBe(true);
+    expect(tree.resourceLimitReason()).toBe("native-memory-bound");
+  });
+
+  it.each([
+    ["darwin", 1, 2],
+    ["darwin", 4, 0],
+    ["linux", 1, 0],
+  ] as const)(
+    "refuses %s resource reap proof with reason %i and %i observed processes",
+    (platform, reason, activeProcesses) => {
+      const h = harness();
+      const tree = new NativeRuntimeTree("a".repeat(32), h.helper, platform);
+      h.controlOutput.emit("data", launchedPacket(Buffer.alloc(0)));
+      h.controlOutput.emit("data", resourceProofPacket(reason, activeProcesses));
+      expect(tree.hasReapProof()).toBe(false);
+      expect(tree.resourceLimitReason()).toBeUndefined();
+    },
+  );
+
   it("reassembles a reap-proof packet that arrives split across chunks", async () => {
     const h = harness();
     const tree = new NativeRuntimeTree("a".repeat(32), h.helper, "win32");
@@ -361,15 +407,6 @@ describe("NativeRuntimeTree supervisor refusals", () => {
 // #4068 B1 crash rule: a confined Windows launch response states what its stale-grant sweep
 // removed and could not remove; every other launch response stays empty.
 describe("NativeRuntimeTree launch responses", () => {
-  function launchedPacket(payload: Buffer): Buffer {
-    const header = Buffer.alloc(RESPONSE_HEADER_BYTES);
-    header.write("KRS1", 0, "ascii");
-    header.writeUInt16LE(1, 4);
-    header.writeUInt16LE(1, 6);
-    header.writeUInt32LE(payload.length, 8);
-    return Buffer.concat([header, payload]);
-  }
-
   function sweepPayload(counts: readonly number[]): Buffer {
     const payload = Buffer.alloc(4 * counts.length);
     counts.forEach((count, index) => payload.writeUInt32LE(count, 4 * index));

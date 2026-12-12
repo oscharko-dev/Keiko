@@ -2895,12 +2895,6 @@
     },
     {
       "path": "packages/keiko-server/src/command-runner.ts",
-      "owner": "CommandRunnerManagerImpl.emit",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/command-runner.ts",
       "owner": "CommandRunnerManagerImpl.invoke",
       "kind": "unregistered-catch",
       "count": 1
@@ -3892,12 +3886,6 @@
     {
       "path": "packages/keiko-server/src/editor/verificationRunner.ts",
       "owner": "VerificationRunnerManagerImpl.accessFor",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/editor/verificationRunner.ts",
-      "owner": "VerificationRunnerManagerImpl.emit",
       "kind": "unregistered-catch",
       "count": 1
     },

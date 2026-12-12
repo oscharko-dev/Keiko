@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 438,
-  "completeClassCount": 438,
+  "supportedClassCount": 439,
+  "completeClassCount": 439,
   "completeness": "complete",
   "classes": [
     {
@@ -18588,6 +18588,12 @@
             },
             {
               "name": "releasedRecoveryRunId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "releasedSlotRecoveryRunId",
               "type": "string",
               "dataClass": "opaque-id",
               "required": false
@@ -52343,6 +52349,80 @@
             "causeChain": false
           },
           "proofIds": ["search.rerank.completed.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "runner-subscriber",
+      "requirementContract": "runner-subscriber",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["failure"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": [],
+        "end": [],
+        "failure": ["runner.subscriber.failed"],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "runner.subscriber.failed",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": [],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "runner.subscriber.failed",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "eventKind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "runner",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["runner.subscriber.failed.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }

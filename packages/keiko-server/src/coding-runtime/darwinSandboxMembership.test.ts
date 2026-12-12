@@ -128,6 +128,28 @@ describe("the run's sandbox member (#3899 AC2, #3901 AC3)", () => {
     expect(written[0]?.split(" ")).toHaveLength(513);
   });
 
+  it("returns only the resource totals confirmed by the sandbox member", async () => {
+    const { duplex, written, answer } = channel();
+    const membership = createSandboxMembership(duplex);
+    answer("ready 99 990 40 400\n");
+    const result = membership.sampleResources([10, 20, 30], new AbortController().signal);
+    await expect.poll(() => written).toEqual(["resources 10 20 30\n"]);
+    answer("resources 2 16777216\n");
+    await expect(result).resolves.toEqual({ processes: 2, residentBytes: 16777216n });
+  });
+
+  it("keeps the membership channel available for cleanup after a refused resource read", async () => {
+    const { duplex, written, answer } = channel();
+    const membership = createSandboxMembership(duplex);
+    answer("ready 99 990 40 400\nresources unavailable\n");
+    await expect(membership.sampleResources([10], new AbortController().signal)).rejects.toThrow(
+      "sandbox-resource-member-unavailable",
+    );
+    answer("signalled\n");
+    await membership.killAll();
+    expect(written).toEqual(["resources 10\n", "kill\n"]);
+  });
+
   it("ends the run's processes through the member and ends the member", async () => {
     const { duplex, written, answer } = channel();
     const membership = createSandboxMembership(duplex);

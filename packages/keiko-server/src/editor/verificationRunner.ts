@@ -101,6 +101,11 @@ import {
   CodingRunnerAdmission,
   type ReleaseRunnerAdmission,
 } from "../coding-runtime/codingRunnerAdmission.js";
+import {
+  abortRunnerExecution,
+  createRunnerEventSubscriptions,
+  type CancellableRunnerExecution,
+} from "../runtime/runner-lifecycle.js";
 
 const DEFAULT_MAX_CONCURRENT_RUNS = 4;
 const CATALOG_KINDS: readonly VerificationKind[] = [
@@ -698,10 +703,8 @@ function targetedProjectSelectionFields(plan: VerificationPlan): {
 
 // ─── Manager ─────────────────────────────────────────────────────────────────────
 
-interface InFlightRun {
-  readonly controller: AbortController;
+interface InFlightRun extends CancellableRunnerExecution {
   readonly correlationId: string;
-  cancelledByUser: boolean;
   terminalEmitted: boolean;
 }
 
@@ -773,7 +776,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly activityLog: ServerLogSink;
   private readonly rootAccessResolver: VerificationWorkspaceRootAccessResolver | undefined;
   private readonly runs = new Map<string, InFlightRun>();
-  private readonly subscribers = new Set<VerificationRunnerEventEmitter>();
+  private readonly subscriptions = createRunnerEventSubscriptions<EditorVerificationEvent>();
 
   public constructor(opts: VerificationRunnerManagerOptions) {
     this.store = opts.store;
@@ -800,20 +803,9 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
 
   public readonly inFlightCount = (): number => this.runs.size;
 
-  public readonly subscribe = (listener: VerificationRunnerEventEmitter): (() => void) => {
-    this.subscribers.add(listener);
-    return (): void => {
-      this.subscribers.delete(listener);
-    };
-  };
+  public readonly subscribe = this.subscriptions.subscribe;
 
-  public readonly abort = (runId: string): boolean => {
-    const entry = this.runs.get(runId);
-    if (entry === undefined) return false;
-    entry.cancelledByUser = true;
-    entry.controller.abort();
-    return true;
-  };
+  public readonly abort = (runId: string): boolean => abortRunnerExecution(this.runs.get(runId));
 
   public readonly discover = (projectId: string): EditorVerificationCatalogDiscovery => {
     const resolved = this.resolveWorkspace(projectId);
@@ -1837,12 +1829,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   }
 
   private emit(event: EditorVerificationEvent): void {
-    [...this.subscribers].forEach((listener) => {
-      try {
-        listener(event);
-      } catch {
-        this.recordSubscriberFailure(event.runId);
-      }
+    const correlationId = this.runs.get(event.runId)?.correlationId ?? event.runId;
+    this.subscriptions.emit(event, {
+      activityLog: this.activityLog,
+      runner: "verification",
+      correlationId,
+      onSubscriberFailure: (): void => {
+        this.recordSubscriberFailure(correlationId);
+      },
     });
   }
 
@@ -1859,9 +1853,9 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     });
   }
 
-  private recordSubscriberFailure(runId: string): void {
+  private recordSubscriberFailure(correlationId: string): void {
     emitServerDiagnostic(this.diagnostics, {
-      correlationId: this.runs.get(runId)?.correlationId ?? runId,
+      correlationId,
       timestamp: new Date(this.now()).toISOString(),
       operation: "editor.verification.subscriber",
       source: "editor.verification-runner",

@@ -931,8 +931,39 @@ interface AgentAuthorityRegistryDependency {
   readonly agentAuthorityRegistry?: EditorAgentAuthorityRegistry | undefined;
 }
 
+interface CodingWorkbenchRunDependencies {
+  /** Transport-neutral Workbench route port. */
+  readonly codingRunHost?: CodingRunHost | undefined;
+  readonly codingRuntimeOrchestrator?: CodingWorkbenchRuntimeControl | undefined;
+  readonly codingRuntimeSnapshotStore?: CodingRuntimeSnapshotStore | undefined;
+  /** Scheduled continuations of Coding History tasks (#4271); absent without retained sessions. */
+  readonly codingScheduledWakes?: CodingScheduledWakes | undefined;
+  /** Server-owned bounded replay and fan-out for the runtime SSE route. */
+  readonly codingRuntimeEventHub?: CodingRuntimeEventHub | undefined;
+  /** The in-memory activity feed is confined to the paired Workbench channel. */
+  readonly codingSafeActivityProjection?: CodingSafeActivityProjection | undefined;
+  readonly codingRuntimeEvidenceAggregator?: CodingRuntimeEvidenceAggregator | undefined;
+  /** Dedicated store for coding records; absent routes use diagnostics evidence. */
+  readonly codingWorkbenchEvidenceStore?: EvidenceStore | undefined;
+}
+
+interface CodingWorkbenchReadinessDependencies {
+  readonly codingRuntimeHostQualified?: boolean | undefined;
+  /** Content-free reason naming the first failed activation prerequisite. */
+  readonly codingRuntimeUnavailableReason?: CodingWorkbenchRuntimeUnavailableReason | undefined;
+  /** Evidence defaults to unverified when the host does not supply a class. */
+  readonly codingRuntimeEvidenceClass?: CodingWorkbenchRuntimeEvidenceClass | undefined;
+  readonly codingRuntimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
+  /** Readiness reports the same deployment ceiling that the runtime authority enforces. */
+  readonly codingRuntimeDeploymentCeiling?: CodingWorkbenchMode | undefined;
+}
+
 export interface UiHandlerDeps
-  extends AgentAuthorityRegistryDependency, MemoryOperatorSwitchDependency {
+  extends
+    AgentAuthorityRegistryDependency,
+    MemoryOperatorSwitchDependency,
+    CodingWorkbenchRunDependencies,
+    CodingWorkbenchReadinessDependencies {
   /** Revalidates the held native Jira call; secrets remain in credential custody. */
   readonly codingJiraInputContext?: import("./coding-runtime/codingJiraHumanInput.js").CodingJiraCurrentInputResolver;
 
@@ -1098,19 +1129,6 @@ export interface UiHandlerDeps
   // review). The same instance the runtime's edit port writes (assembleUiHandlerDeps); only the read
   // side is exposed here. Absent, the heuristic stays for every diff.
   readonly materializedPatches?: Pick<MaterializedPatchRegistry, "lookup" | "stats"> | undefined;
-  // Optional dedicated evidence store for coding-workbench records. When absent, coding-sidecar
-  // routes keep the root evidence store clean and fall back to diagnostics-only observability.
-  readonly codingWorkbenchEvidenceStore?: EvidenceStore | undefined;
-  readonly codingRuntimeSnapshotStore?: CodingRuntimeSnapshotStore | undefined;
-  readonly codingRuntimeEvidenceAggregator?: CodingRuntimeEvidenceAggregator | undefined;
-  /** Transport-neutral Workbench route port. */
-  readonly codingRunHost?: CodingRunHost | undefined;
-  /** Optional singleton lifecycle aggregate; runtime routes fail closed when it is not composed. */
-  readonly codingRuntimeOrchestrator?: CodingWorkbenchRuntimeControl | undefined;
-  /** Scheduled continuations of Coding History tasks (#4271); absent without retained sessions. */
-  readonly codingScheduledWakes?: CodingScheduledWakes | undefined;
-  /** Server-owned bounded replay/fan-out source for the runtime SSE route. */
-  readonly codingRuntimeEventHub?: CodingRuntimeEventHub | undefined;
   /**
    * Authenticated local app-session channel (ADR-0141). Read authority for content-bearing surfaces;
    * always composed. Its pairing authority is absent unless a launcher secret or an injected port is
@@ -1125,24 +1143,6 @@ export interface UiHandlerDeps
   // instances never share or cross-pollute denial counts. Every real consumer resolves through
   // resolveCodingAppSessionDenialWindows -- never a bare module-level instance.
   readonly codingAppSessionDenialWindows?: CodingAppSessionDenialWindows | undefined;
-  /** Process-memory #2479 feed; never part of persistence or unauthenticated runtime SSE. */
-  readonly codingSafeActivityProjection?: CodingSafeActivityProjection | undefined;
-  /** Content-free control-plane capability; false/absent means no qualified runtime host. */
-  readonly codingRuntimeHostQualified?: boolean | undefined;
-  /** Content-free reason naming the first failed activation prerequisite when unqualified. */
-  readonly codingRuntimeUnavailableReason?: CodingWorkbenchRuntimeUnavailableReason | undefined;
-  /** Live broker state of a released Windows runtime; absent everywhere else (#4068). */
-  /**
-   * Available-branch twin of the reason above: how strong the qualified runtime's evidence is.
-   * Every default along this path resolves to the WEAK value, so an unthreaded path degrades to
-   * "unverified" and never silently to "verified".
-   */
-  readonly codingRuntimeEvidenceClass?: CodingWorkbenchRuntimeEvidenceClass | undefined;
-  /** What the qualified runtime is (#3904 AC4); absent reads as not reported. */
-  readonly codingRuntimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
-  // Server-owned deployment ceiling for coding-runtime authority. Undefined fails closed to
-  // governed-assist; the readiness projection reports the same ceiling the mint clamp enforces.
-  readonly codingRuntimeDeploymentCeiling?: CodingWorkbenchMode | undefined;
   // Memory retains its explicitly configured ceiling or the `governed-assist` baseline for its
   // modes and standing maintenance. Coding's all-mode availability does not widen either.
   readonly memoryDeploymentCeiling?: CodingWorkbenchMode | undefined;

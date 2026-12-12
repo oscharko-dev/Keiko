@@ -30,11 +30,17 @@ import {
   type DescendantSweep,
   type DescendantTrackerOptions,
 } from "./darwinRuntimeDescendants.js";
-import { darwinProcessTableReader } from "./darwinProcessTable.js";
+import { darwinProcessIdsReader, darwinProcessTableReader } from "./darwinProcessTable.js";
+import {
+  DarwinRuntimeResourceMonitor,
+  defaultDarwinRuntimeResourceLimits,
+  type DarwinRuntimeResourceLimits,
+} from "./darwinRuntimeResourceMonitor.js";
 import {
   createSandboxMembership,
   SANDBOX_MEMBER_FD,
   sandboxMemberLaunch,
+  type ResourceSamplingSandboxMembership,
 } from "./darwinSandboxMembership.js";
 import {
   RUNTIME_CONFINEMENT_FAILED_OPERATION,
@@ -48,6 +54,7 @@ import {
   safeRealFile,
 } from "./nativeRuntimeProcessPaths.js";
 import type {
+  NativeRuntimeResourceLimitReason,
   PreparedRuntimeSandboxLaunch,
   RuntimeProcessBackend,
   RuntimeProcessTree,
@@ -63,6 +70,7 @@ import {
 // macOS: the host's process table with kernel identities, read by `/usr/bin/perl` outside every
 // sandbox (darwinProcessTable.ts); this process layer runs it.
 const readDarwinProcessTable = darwinProcessTableReader(promisify(execFile));
+const readDarwinProcessIds = darwinProcessIdsReader(promisify(execFile));
 
 // Reconciliation awaits an exited tree's sweep, but not without end: a stalled member or process
 // table leaves the tree unproven (`runtime-reap-unproven`) after this bound.
@@ -137,6 +145,8 @@ export interface DevLaneRuntimeProcessBackendOptions {
    */
   readonly trackDescendants?:
     ((options: DescendantTrackerOptions) => RuntimeDescendantTracker) | undefined;
+  /** Fixture-only override. Production uses the host-memory and process-count policy. */
+  readonly resourceLimits?: DarwinRuntimeResourceLimits | undefined;
 }
 
 interface DevLaneTree extends RuntimeProcessTree {
@@ -146,6 +156,8 @@ interface DevLaneTree extends RuntimeProcessTree {
   reapUncertain: boolean;
   exited: boolean;
   exitCode: number | null;
+  resourceLimit: NativeRuntimeResourceLimitReason | undefined;
+  resourceMonitor?: DarwinRuntimeResourceMonitor;
   /** macOS: the service's descendants, ended once it has exited (darwinRuntimeDescendants.ts). */
   descendants?: RuntimeDescendantTracker;
 }
@@ -178,6 +190,7 @@ export function createDevLaneRuntimeProcessBackend(
       (options.spawnRuntime === undefined
         ? (tracker): RuntimeDescendantTracker => new RuntimeDescendantTracker(tracker)
         : undefined),
+    options.resourceLimits ?? defaultDarwinRuntimeResourceLimits(),
   );
 }
 
@@ -197,6 +210,7 @@ class DevLaneRuntimeProcessBackend implements RuntimeProcessBackend {
     private readonly resolveGitExecutable: () => AttestedDarwinGitExecutable,
     private readonly createDescendantTracker:
       ((options: DescendantTrackerOptions) => RuntimeDescendantTracker) | undefined,
+    private readonly resourceLimits: DarwinRuntimeResourceLimits,
   ) {}
 
   public get supportsStdinLifetime(): true | undefined {
@@ -347,17 +361,51 @@ class DevLaneRuntimeProcessBackend implements RuntimeProcessBackend {
     )
       return;
     const member = tree.child.sandboxMember;
+    const membership = member === undefined ? undefined : createSandboxMembership(member);
     const tracker = this.createDescendantTracker({
       runId,
       activityLog: this.activityLog,
       readTable: readDarwinProcessTable,
       rootPid: tree.child.pid,
-      ...(member === undefined ? {} : { membership: createSandboxMembership(member) }),
+      ...(membership === undefined ? {} : { membership }),
     });
     tree.descendants = tracker;
+    if (membership !== undefined) {
+      tree.resourceMonitor = new DarwinRuntimeResourceMonitor({
+        runId,
+        activityLog: this.activityLog,
+        limits: this.resourceLimits,
+        membership,
+        readProcessIds: readDarwinProcessIds,
+        exhausted: (reason): Promise<void> =>
+          this.endResourceBoundTree(tree, membership, runId, reason),
+      });
+    }
     tree.onTreeExit(() => {
-      void tracker.sweep();
+      void sweepAfterResourceObservation(tree, tracker);
     });
+  }
+
+  private async endResourceBoundTree(
+    tree: DevLaneTree,
+    membership: ResourceSamplingSandboxMembership,
+    runId: string,
+    reason: NativeRuntimeResourceLimitReason,
+  ): Promise<void> {
+    if (tree.exited || tree.child.settled()) return;
+    tree.resourceLimit = reason;
+    try {
+      await membership.killAll();
+    } catch (error) {
+      recordConfinementFailure(this.activityLog, runId, error);
+      // When the member can no longer answer, stop the owned root. The remaining tree still
+      // needs the normal sandbox proof to count as reaped.
+      try {
+        this.signalTree(tree, "force");
+      } catch (signalError) {
+        recordConfinementFailure(this.activityLog, runId, signalError);
+      }
+    }
   }
 
   private attestedGit(
@@ -384,6 +432,7 @@ class DevLaneRuntimeProcessBackend implements RuntimeProcessBackend {
 
   public signalTree(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void {
     const owned = this.ownedTree(tree);
+    void owned.resourceMonitor?.stop();
     // `settled()` is the synchronous exit fact: once the runtime has been reaped its process
     // group id may already be reused, and a group kill would target an unrelated process tree.
     // The remaining OS-level reuse window before Node observes the exit is part of the
@@ -450,6 +499,13 @@ class DevLaneRuntimeProcessBackend implements RuntimeProcessBackend {
   }
 }
 
+function sweepAfterResourceObservation(
+  tree: DevLaneTree,
+  tracker: RuntimeDescendantTracker,
+): Promise<DescendantSweep> {
+  return tree.resourceMonitor?.stop().then(() => tracker.sweep()) ?? tracker.sweep();
+}
+
 /** The tree's sweep, or undefined while it is still running at the deadline or never ran. */
 function sweepWithin(
   tree: DevLaneTree,
@@ -457,7 +513,7 @@ function sweepWithin(
 ): Promise<DescendantSweep | "untracked" | undefined> {
   if (tree.descendants === undefined) return Promise.resolve("untracked");
   if (!tree.exited) return Promise.resolve(undefined);
-  const sweep = tree.descendants.sweep();
+  const sweep = sweepAfterResourceObservation(tree, tree.descendants);
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(
       () => {
@@ -731,6 +787,10 @@ function ownTree(
     reapUncertain: false,
     exited: false,
     exitCode: null,
+    resourceLimit: undefined,
+    resourceLimitReason(): NativeRuntimeResourceLimitReason | undefined {
+      return tree.resourceLimit;
+    },
     onTreeExit(callback): void {
       if (tree.exited) callback(tree.exitCode);
       else tree.exits.add(callback);

@@ -6,13 +6,9 @@ import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
   CodingWorkbenchModelRefusalReason,
-  CodingWorkbenchRuntimeApprovalReviewChannelPayload,
   CodingWorkbenchRuntimeStartFailureCode,
-  CodingWorkbenchRuntimeMcpChannelPayload,
   CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
-  CodingWorkbenchRuntimeResearchChannelPayload,
-  CodingWorkbenchRuntimeSkillsChannelPayload,
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
@@ -33,9 +29,6 @@ import {
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
-  type CodingWorkbenchRuntimeCommandsChannelPayload,
-  type CodingWorkbenchRuntimeInboxChannelPayload,
-  type CodingWorkbenchRuntimeRevertChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { unpairedCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
@@ -117,6 +110,9 @@ const RUNTIME_REFUSAL_REASONS = [
   "authority-budget-exceeded",
   "source-drift",
   "runtime-failed",
+  "native-memory-bound",
+  "native-process-bound",
+  "native-resource-monitor-unavailable",
   "revoked",
   "recovery-required",
   "replay-cap-exhausted",
@@ -285,6 +281,21 @@ async function runChannelRead(
   if ((await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
   return { operations: required.operations, runId };
+}
+
+function runChannelProjection<Payload extends { readonly session: string }>(
+  unpaired: () => Payload,
+  project: (read: RunChannelRead, ctx: RouteContext) => Promise<Omit<NoInfer<Payload>, "session">>,
+): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
+  return async (ctx, deps): Promise<RouteResult> => {
+    const read = await runChannelRead(ctx, deps, unpaired);
+    if (isRouteResult(read)) return read;
+    const fields: Record<string, unknown> = { ...(await project(read, ctx)) };
+    const defined = Object.fromEntries(
+      Object.entries(fields).filter(([, value]) => value !== undefined),
+    );
+    return { status: 200, body: { session: "active", ...defined } };
+  };
 }
 
 function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): number {
@@ -864,40 +875,22 @@ export function handleCodingRuntimeInboxAction(
  * unpaired caller receives the one constant payload before any run resolution, so this read is never
  * an existence oracle (ADR-0141 D6).
  */
-export async function handleCodingRuntimeInbox(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = await runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeInboxChannelPayload);
-  if (isRouteResult(read)) return read;
-  const { operations, runId } = read;
-  const items = await operations.listInbox(runId, ctx.correlationId);
-  const payload: CodingWorkbenchRuntimeInboxChannelPayload = {
-    session: "active",
-    ...(items === undefined ? {} : { items }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeInbox = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeInboxChannelPayload,
+  async ({ operations, runId }, { correlationId }) => ({
+    items: await operations.listInbox(runId, correlationId),
+  }),
+);
 
 /**
  * The counts behind the undo control: what the newest turn changed, or what a staged undo
  * restored. Counts only, never a path. An unpaired caller receives the one constant payload before
  * any run resolution (ADR-0141 D6), so this read is never an existence oracle.
  */
-export async function handleCodingRuntimeRevertState(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = await runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeRevertChannelPayload);
-  if (isRouteResult(read)) return read;
-  const { operations, runId } = read;
-  const revert = await operations.revertState(runId);
-  const payload: CodingWorkbenchRuntimeRevertChannelPayload = {
-    session: "active",
-    ...(revert === undefined ? {} : { revert }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeRevertState = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeRevertChannelPayload,
+  async ({ operations, runId }) => ({ revert: await operations.revertState(runId) }),
+);
 
 /**
  * The slash commands the run's runtime lists right now (C02, ADR-0137 D10): the names and one-line
@@ -907,36 +900,21 @@ export async function handleCodingRuntimeRevertState(
  * not give). Reading consumes no revision and no request id. An unpaired caller receives the one
  * constant payload before any run resolution, so this read is never an existence oracle (ADR-0141 D6).
  */
-export async function handleCodingRuntimeCommands(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = await runChannelRead(
-    ctx,
-    deps,
-    unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
-  );
-  if (isRouteResult(read)) return read;
-  const { operations, runId } = read;
-  const [commands, mentionables] = await Promise.all([
-    operations.listCommands(runId, ctx.correlationId),
-    operations.listMentions(runId, ctx.correlationId),
-  ]);
-  const payload: CodingWorkbenchRuntimeCommandsChannelPayload = {
-    session: "active",
-    ...(commands === undefined ? {} : { commands }),
-    ...(mentionables === undefined
-      ? {}
-      : {
-          agents: mentionables.agents,
-          skills: mentionables.skills,
-          ...(mentionables.primaryAgents === undefined
-            ? {}
-            : { primaryAgents: mentionables.primaryAgents }),
-        }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeCommands = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
+  async ({ operations, runId }, { correlationId }) => {
+    const [commands, mentionables] = await Promise.all([
+      operations.listCommands(runId, correlationId),
+      operations.listMentions(runId, correlationId),
+    ]);
+    return {
+      commands,
+      agents: mentionables?.agents,
+      skills: mentionables?.skills,
+      primaryAgents: mentionables?.primaryAgents,
+    };
+  },
+);
 
 /**
  * A live native run's MCP servers (#3903 AC3): each admitted server's name, a closed status and
@@ -944,19 +922,12 @@ export async function handleCodingRuntimeCommands(
  * consumes no revision and no request id; an unpaired caller receives the one constant payload
  * before any run resolution, so this read is never an existence oracle (ADR-0141 D6).
  */
-export async function handleCodingRuntimeMcpServers(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = await runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeMcpChannelPayload);
-  if (isRouteResult(read)) return read;
-  const servers = await read.operations.listMcpServers(read.runId, ctx.correlationId);
-  const payload: CodingWorkbenchRuntimeMcpChannelPayload = {
-    session: "active",
-    ...(servers === undefined ? {} : { servers }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeMcpServers = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeMcpChannelPayload,
+  async ({ operations, runId }, { correlationId }) => ({
+    servers: await operations.listMcpServers(runId, correlationId),
+  }),
+);
 
 /**
  * The human's OAuth authorization of one MCP server of a live native run (#3903 AC3): start the
@@ -1103,28 +1074,16 @@ export async function handleCodingRuntimeQuestionList(
  * (#2644). An unpaired caller receives the one constant content-free payload before run resolution
  * — never a distinct auth error or an existence oracle (ADR-0141 D6).
  */
-export async function handleCodingRuntimeResearch(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = await runChannelRead(
-    ctx,
-    deps,
-    unpairedCodingWorkbenchRuntimeResearchChannelPayload,
-  );
-  if (isRouteResult(read)) return read;
-  const { operations, runId } = read;
-  const [pending, grant] = await Promise.all([
-    operations.pendingResearchAsk(runId),
-    operations.researchGrant(runId),
-  ]);
-  const payload: CodingWorkbenchRuntimeResearchChannelPayload = {
-    session: "active",
-    ...(pending === undefined ? {} : { pending }),
-    ...(grant === undefined ? {} : { grant }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeResearch = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeResearchChannelPayload,
+  async ({ operations, runId }) => {
+    const [pending, grant] = await Promise.all([
+      operations.pendingResearchAsk(runId),
+      operations.researchGrant(runId),
+    ]);
+    return { pending, grant };
+  },
+);
 
 /**
  * The authenticated skills projection (#3417): every approved skill of the run the operator is
@@ -1133,20 +1092,10 @@ export async function handleCodingRuntimeResearch(
  * BEFORE any run resolution, so this route is never an existence oracle (ADR-0141 D6); a run without
  * a composed runtime host simply carries no skills.
  */
-export async function handleCodingRuntimeSkills(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = await runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeSkillsChannelPayload);
-  if (isRouteResult(read)) return read;
-  const { operations, runId } = read;
-  const skills = await operations.approvedSkills(runId);
-  const payload: CodingWorkbenchRuntimeSkillsChannelPayload = {
-    session: "active",
-    ...(skills === undefined ? {} : { skills }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeSkills = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeSkillsChannelPayload,
+  async ({ operations, runId }) => ({ skills: await operations.approvedSkills(runId) }),
+);
 
 /**
  * The authenticated approval-review projection (#2802): which workspace files the pending edit
@@ -1156,24 +1105,10 @@ export async function handleCodingRuntimeSkills(
  * receives the one constant content-free payload BEFORE any run resolution, so this route is never
  * an existence oracle (ADR-0141 D6). Patch bytes, file bodies and model prose are not carried.
  */
-export async function handleCodingRuntimeApprovalReview(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const read = await runChannelRead(
-    ctx,
-    deps,
-    unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,
-  );
-  if (isRouteResult(read)) return read;
-  const { operations, runId } = read;
-  const pending = await operations.pendingApprovalReview(runId);
-  const payload: CodingWorkbenchRuntimeApprovalReviewChannelPayload = {
-    session: "active",
-    ...(pending === undefined ? {} : { pending }),
-  };
-  return { status: 200, body: payload };
-}
+export const handleCodingRuntimeApprovalReview = runChannelProjection(
+  unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,
+  async ({ operations, runId }) => ({ pending: await operations.pendingApprovalReview(runId) }),
+);
 
 export async function handleCodingRuntimeDescriptionDraft(
   ctx: RouteContext,

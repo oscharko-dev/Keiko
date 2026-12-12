@@ -23,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 96;
+export const SCHEMA_VERSION = 97;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -1705,6 +1705,27 @@ const V86_SQL = `
 ALTER TABLE coding_runtime_snapshots ADD COLUMN verification_gap_detail TEXT
   CHECK (verification_gap_detail IS NULL OR verification_gap_detail IN ('unchanged-after-continuation'));
 `;
+
+// V97 (#4682): widen the closed failure vocabulary for native resource settlement. Reuse the
+// frozen V84 rebuild with every column and index added through V96.
+const V97_SQL = V84_SQL.replaceAll("coding_runtime_snapshots_v84", "coding_runtime_snapshots_v97")
+  .replace(
+    "'output-limit-reached'))",
+    "'output-limit-reached','native-memory-bound','native-process-bound','native-resource-monitor-unavailable'))",
+  )
+  .replace(
+    VERIFICATION_GAP_COLUMN,
+    `${VERIFICATION_GAP_COLUMN}
+  stop_cause TEXT CHECK (stop_cause IS NULL OR stop_cause IN ('server-shutdown-waiting','server-shutdown-working')),
+  verification_gap_detail TEXT CHECK (verification_gap_detail IS NULL OR verification_gap_detail IN ('unchanged-after-continuation')),
+  workbench_slot INTEGER NOT NULL DEFAULT 0 CHECK (workbench_slot BETWEEN 0 AND 15),
+  workspace_id TEXT CHECK (workspace_id IS NULL OR length(workspace_id) BETWEEN 1 AND 128),`,
+  )
+  .replaceAll(
+    "pause_reason, issue_purpose, verification_gap",
+    "pause_reason, issue_purpose, verification_gap, stop_cause, verification_gap_detail, workbench_slot, workspace_id",
+  )
+  .replace("ON coding_runtime_snapshots((1))", "ON coding_runtime_snapshots(workbench_slot)");
 
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the
 // array. Not re-exported through packages/keiko-server/src/store/index.ts, so no packaged surface
@@ -3809,6 +3830,7 @@ export const MIGRATIONS: readonly Migration[] = [
       CHECK (workspace_id IS NULL OR length(workspace_id) BETWEEN 1 AND 128);`,
     apply: backfillCodingRunWorkspaceIds,
   },
+  { version: 97, sql: V97_SQL, rebuildsReferencedTable: true },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {

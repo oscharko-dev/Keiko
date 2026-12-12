@@ -1158,7 +1158,9 @@ carries only the `RUN_ACTIVE` code, not which run or why (#4666).
 These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
 lifecycle can be selected by the run's correlation in `keiko support analyze`.
 A start or retry that releases an acknowledged recovery names it in this operation as
-`releasedRecoveryRunId`. The recovery is also the run's `predecessorRunId` (reason
+`releasedRecoveryRunId`. When a continuation also releases a different acknowledged recovery in
+its destination Workbench, the same operation records `releasedSlotRecoveryRunId`. Both releases
+commit with the successor. The task recovery is also the run's `predecessorRunId` (reason
 `acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
 recovery's whole predecessor chain is that task. A start of another task or in another repository
 releases the slot without lineage; the recovery's issue is re-attached only in its own task, and a
@@ -1169,12 +1171,29 @@ the next start is admitted. Linked across two tasks, the CI-repair lineage refus
 every model call of the new run (`git.ci-repair.budget` `invalid-binding`, then
 `coding-sidecar.gateway.rejected` `runtime-model-call-denied`) (#4666).
 
+A manual or scheduled continuation checks the same durable predecessor. Before acknowledgement,
+a start can report `active-run-conflict` and record `coding-runtime.start` with
+`stage=start-scope:reason=recovery-acknowledgement-required`. Scheduled work waits with
+`run-active` until that predecessor is acknowledged, including when its old Workbench is closed.
+
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, `graceful-failed`,
 `forced`, `force-failed`, `recovery-required`, `recovery-mark-failed`), the closed `outcome`
 (`escalated`, `reaped`, `unproven`, `failed`) and `durationMs`; a failing step adds `frames` and
 `causeChain`. A run that needs recovery therefore names the step that left its tree unproven
 (#4491).
+
+A run ended by its native resource policy carries `native-memory-bound`, `native-process-bound`,
+or `native-resource-monitor-unavailable` as the closed `failureCode` on `coding-runtime.run.settled`
+under its own correlation. An exit diagnostic can carry the same closed reason if the supervisor
+has reported it by the time the exit arrives. The run stays `recovery-required` when reap proof is
+unavailable. The record carries no process names, PIDs, or memory samples. ADR-0187 records the
+platform's accounting and enforcement.
+
+`runner.subscriber.failed` records an event listener failure under the runner's correlation with
+the closed `runner` lane and lifecycle `eventKind`, plus safe `frames` and `causeChain`. Event
+delivery continues to the other listeners. Verification also writes its existing diagnostic.
+The line carries no event body, subscriber identity, absolute path or exception text.
 
 `coding-runtime.history.export` records the human's local export of a Coding History task (Export
 JSON or Export Markdown; the browser saves the file, nothing is uploaded): `requested`, then

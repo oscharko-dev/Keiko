@@ -303,6 +303,9 @@ session owner or retained task even when the open Workbenches have no execution 
 An acknowledged recovery stays addressable by run id and releases the workspace lifecycle guard.
 A retained Workbench PR description keeps its originating run's workspace proof and proposal
 state. Review and apply recheck the exact description grant and keep the existing approval binding.
+The run host projects a native memory, process-count, or observation failure from its own
+supervisor. It records that cause only after a proven reap. ADR-0187 records the platform-specific
+accounting and enforcement rules.
 
 **Default envelope widened — owner decision (2026-10-07, PR #3876; the duration default is superseded below).** Raising the duration
 default widens the default Authority Envelope of every installation: four times the duration, and

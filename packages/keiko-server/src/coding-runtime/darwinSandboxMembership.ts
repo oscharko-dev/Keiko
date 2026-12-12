@@ -30,6 +30,26 @@ const MEMBER_SCRIPT = [
   "$| = 1;",
   // PROC_PIDT_BSDINFOWITHUNIQID (18) is 192 bytes; p_uniqueid and p_puniqueid sit at offset 152.
   String.raw`sub identity { my $info = "\0" x 192; return syscall(336, 2, $_[0] + 0, 18, 0, $info, 192) == 192 ? unpack("Q Q", substr($info, 152, 16)) : (); }`,
+  // PROC_PIDTASKINFO (4) is 96 bytes. Offset 8 holds pti_resident_size. The two
+  // identity reads prove the RSS came from the same live sandbox member.
+  "sub resident {",
+  "  my ($pid) = @_; return () if $pid == $$;",
+  "  my ($before) = identity($pid);",
+  '  return ($! == 1 || $! == 3) ? () : "unavailable" unless defined $before;',
+  String.raw`  my $info = "\0" x 96;`,
+  "  my $read = syscall(336, 2, $pid + 0, 4, 0, $info, 96);",
+  "  my ($after) = identity($pid); return () unless defined $after && $before eq $after;",
+  '  return $read == 96 ? unpack("Q", substr($info, 8, 8)) : "unavailable";',
+  "}",
+  "sub resources {",
+  "  my ($processes, $bytes) = (0, 0);",
+  "  for my $pid (@_) {",
+  "    my ($rss) = resident($pid); next unless defined $rss;",
+  String.raw`    return "resources unavailable\n" if $rss eq "unavailable";`,
+  "    $processes++; $bytes += $rss;",
+  "  }",
+  String.raw`  return "resources $processes $bytes\n";`,
+  "}",
   "my ($self, $forker) = identity($$);",
   "my $parent = getppid();",
   'print defined $forker ? "ready $$ $self $parent $forker\n" : "unidentified\n";',
@@ -40,6 +60,7 @@ const MEMBER_SCRIPT = [
   '  if ($command eq "check") { my $r = syscall(37, -1, 0, 0); print $r == 0 ? "occupied\n" : ($! + 0 == 3 ? "empty\n" : "failed\n"); }',
   '  elsif ($command eq "kill") { syscall(37, -1, 9, 0); print "signalled\n"; }',
   '  elsif ($command eq "members") { my @found; for my $pid (@pids) { my ($id) = identity($pid); push @found, "$pid:$id" if defined $id; } print join(" ", "members", @found), "\n"; }',
+  '  elsif ($command eq "resources") { print resources(@pids); }',
   "  else { exit 0; }",
   "}",
 ].join("\n");
@@ -56,6 +77,7 @@ const ANSWER_TIMEOUT_MS = 5_000;
 const READY = /^ready (\d+) (\d+) (\d+) (\d+)$/u;
 const CHECKED = /^(?:occupied|empty)$/u;
 const MEMBERS = /^members((?: \d+:\d+)*)$/u;
+const RESOURCES = /^resources (?:unavailable|(\d{1,3}) (\d{1,20}))$/u;
 /** The PIDs one question names at most; a longer list is asked in parts. */
 const MEMBERS_PER_QUESTION = 512;
 
@@ -100,6 +122,16 @@ export interface SandboxMembership {
   close(): void;
 }
 
+export interface SandboxResourceSample {
+  readonly processes: number;
+  readonly residentBytes: bigint;
+}
+
+export interface ResourceSamplingSandboxMembership extends SandboxMembership {
+  /** Accounts only live processes proved to belong to this sandbox instance. */
+  sampleResources(pids: readonly number[], signal: AbortSignal): Promise<SandboxResourceSample>;
+}
+
 /** The member did not answer: it ended, its descriptor closed, or it answered out of protocol. */
 export class SandboxMembershipUnavailableError extends Error {
   public constructor(reason: "ended" | "timeout" | "protocol") {
@@ -108,7 +140,7 @@ export class SandboxMembershipUnavailableError extends Error {
   }
 }
 
-class ChannelSandboxMembership implements SandboxMembership {
+class ChannelSandboxMembership implements ResourceSamplingSandboxMembership {
   private buffer = "";
   private readonly lines: string[] = [];
   private waiting: ((line: string | undefined) => void) | undefined;
@@ -143,6 +175,34 @@ class ChannelSandboxMembership implements SandboxMembership {
       found.push(...this.parsedMembers(answer, asked));
     }
     return found;
+  }
+
+  public async sampleResources(
+    pids: readonly number[],
+    signal: AbortSignal,
+  ): Promise<SandboxResourceSample> {
+    let processes = 0;
+    let residentBytes = 0n;
+    for (let start = 0; start < pids.length; start += MEMBERS_PER_QUESTION) {
+      signal.throwIfAborted();
+      const asked = pids.slice(start, start + MEMBERS_PER_QUESTION);
+      const answer = await this.ask(`resources ${asked.join(" ")}`, RESOURCES); // NOSONAR typescript:S9382 -- the member answers one question at a time
+      if (answer === "resources unavailable")
+        throw new Error("sandbox-resource-member-unavailable");
+      const [, count, bytes] = RESOURCES.exec(answer) ?? [];
+      if (
+        count === undefined ||
+        bytes === undefined ||
+        Number(count) > asked.length ||
+        (Number(count) === 0 && BigInt(bytes) !== 0n)
+      ) {
+        this.ended = true;
+        throw new SandboxMembershipUnavailableError("protocol");
+      }
+      processes += Number(count);
+      residentBytes += BigInt(bytes);
+    }
+    return { processes, residentBytes };
   }
 
   public async killAll(): Promise<void> {
@@ -251,6 +311,6 @@ class ChannelSandboxMembership implements SandboxMembership {
 }
 
 /** The membership of one run, answered by its member over the given descriptor. */
-export function createSandboxMembership(channel: Duplex): SandboxMembership {
+export function createSandboxMembership(channel: Duplex): ResourceSamplingSandboxMembership {
   return new ChannelSandboxMembership(channel);
 }

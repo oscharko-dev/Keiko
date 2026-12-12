@@ -63,6 +63,19 @@ export interface PreparedRuntimeSandboxLaunch {
   readonly attestation: LongLivedRuntimeSandboxAttestation;
 }
 
+export type NativeRuntimeResourceLimitReason =
+  "native-memory-bound" | "native-process-bound" | "native-resource-monitor-unavailable";
+
+export function isNativeRuntimeResourceLimitReason(
+  value: string,
+): value is NativeRuntimeResourceLimitReason {
+  return (
+    value === "native-memory-bound" ||
+    value === "native-process-bound" ||
+    value === "native-resource-monitor-unavailable"
+  );
+}
+
 export interface RuntimeProcessTree {
   readonly treeId: string;
   readonly stdout: Readable;
@@ -72,6 +85,8 @@ export interface RuntimeProcessTree {
   onTreeExit(callback: (code: number | null) => void): void;
   /** A closed reason the backend gave for ending the tree before it ran, when it gave one. */
   failureReason?(): string | undefined;
+  /** A resource failure reported through the supervisor's private control path. */
+  resourceLimitReason?(): NativeRuntimeResourceLimitReason | undefined;
 }
 
 export type RuntimeTreeSignal = "force" | "graceful";

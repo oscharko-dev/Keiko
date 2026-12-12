@@ -399,6 +399,27 @@ describe("CodingRuntimeSnapshotStore", () => {
       expect(s.get("run-1")).toEqual(acknowledged);
       expect(s.listRecentActive()).toEqual([acknowledged]);
     });
+
+    it.each(["missing", "unacknowledged"])(
+      "rolls back both Workbench releases when one selected recovery is %s",
+      (proof) => {
+        using db = new DatabaseSync(":memory:");
+        runMigrations(db);
+        const ledger = createCodingRuntimeRunStore(db);
+        ledger.create(snapshot());
+        if (proof === "unacknowledged") ledger.create(snapshot("run-other"), undefined, 1);
+        ledger.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
+        const acknowledged = ledger.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+        const other = ledger.get("run-other");
+
+        expect(() => ledger.create(replacement, ["run-1", "run-other"])).toThrow(
+          "acknowledged recovery runtime snapshot was not found",
+        );
+        expect(ledger.get("run-1")).toEqual(acknowledged);
+        expect(ledger.get("run-other")).toEqual(other);
+        expect(ledger.get("run-2")).toBeUndefined();
+      },
+    );
   });
 
   it("prunes oldest settled entries in one bounded transaction", () => {

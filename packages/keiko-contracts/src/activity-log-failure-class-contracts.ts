@@ -3008,6 +3008,33 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "runner-subscriber",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: [],
+      failure: ["runner.subscriber.failed"],
+      loss: [],
+    },
+    requiredCausalOperations: ["runner.subscriber.failed"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["runner.subscriber.failed"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: [],
+    requiredEvidenceClasses: [
+      "closed-enum",
+      "completeness-state",
+      "error-kind",
+      "loss-state",
+      "opaque-id",
+    ],
+    requiredFrameOperations: ["runner.subscriber.failed"],
+    requiredCauseOperations: ["runner.subscriber.failed"],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "coding-runtime-operation-refusal",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

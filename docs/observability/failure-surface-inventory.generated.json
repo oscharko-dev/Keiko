@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a333cb599f8db7333a3b96650daca1c770f3e3ed9e2c87df90ce401720dc679c"
+    "catalogDigest": "8b1dcffa35a133481a178b8e4747b7e3f330d4aef96f1f2d32ebc64ff807321f"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 820,
-    "proofCount": 846,
-    "resolvedProofCount": 846,
-    "failureClassCount": 438,
+    "operationCount": 821,
+    "proofCount": 847,
+    "resolvedProofCount": 847,
+    "failureClassCount": 439,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -596,6 +596,7 @@
         "mcp.settings.updated",
         "portable.runtime.native-helper-bound",
         "pr-description.workbench.egress.denied",
+        "runner.subscriber.failed",
         "runtime.confinement.failed",
         "runtime.confinement.spawned",
         "runtime.confinement.stale-grants-swept",
@@ -1112,6 +1113,7 @@
     "coding-runtime-issue-binding": ["tools-workflows.rejection"],
     "coding-runtime-issue-context": ["tools-workflows.dependency-failure"],
     "coding-runtime-runner-admission": ["tools-workflows.dependency-failure"],
+    "runner-subscriber": ["tools-workflows.dependency-failure"],
     "coding-runtime-operation-refusal": ["tools-workflows.rejection"],
     "coding-runtime-operator-decision": ["tools-workflows.dependency-failure"],
     "coding-runtime-project-memory": ["tools-workflows.dependency-failure"],
@@ -3460,6 +3462,7 @@
       "packages/keiko-local-knowledge/src/repository-pod.test.ts"
     ],
     "request.close-line": ["packages/keiko-server/src/server.activity-log-proof.test.ts"],
+    "runner.subscriber.failed.emitted-line": ["packages/keiko-server/src/command-runner.test.ts"],
     "runs.apply.settled.line": ["packages/keiko-server/src/run-handlers.test.ts"],
     "runs.patch.refused.line": ["packages/keiko-server/src/sink.test.ts"],
     "runtime.confinement.failed.emitted-line": [

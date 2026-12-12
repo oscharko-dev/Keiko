@@ -301,13 +301,75 @@ describe("V96 run workspace binding (#4682)", () => {
 
     runMigrations(db);
 
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 96 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
     expect(snapshots()).toEqual([
       { ...before[0], workspace_id: "workspace-bound" },
       { ...before[1], workspace_id: null },
     ]);
     expect(selections()).toEqual(beforeSelections);
     expect(receipts()).toEqual(beforeReceipts);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
+describe("V97 native resource run causes (#4682)", () => {
+  const NATIVE_RESOURCE_CAUSES = [
+    "native-memory-bound",
+    "native-process-bound",
+    "native-resource-monitor-unavailable",
+  ] as const;
+
+  it("admits the closed resource causes after upgrading a V96 store", () => {
+    const db = databaseAtVersion(96);
+    for (const cause of NATIVE_RESOURCE_CAUSES) {
+      expect(() => {
+        settle(db, cause);
+      }).toThrow(/CHECK constraint failed/u);
+    }
+
+    runMigrations(db);
+
+    const failure = db.prepare(
+      "SELECT failure_code FROM coding_runtime_snapshots WHERE run_id = 'run-1'",
+    );
+    for (const cause of NATIVE_RESOURCE_CAUSES) {
+      settle(db, cause);
+      expect(failure.get()).toEqual({ failure_code: cause });
+    }
+    expect(() => {
+      settle(db, "native-resource-invented");
+    }).toThrow(/CHECK constraint failed/u);
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 97 });
+  });
+
+  it("preserves workspace affinity, snapshot data, indexes, and dependent receipts", () => {
+    const db = databaseAtVersion(96);
+    db.exec(`
+      UPDATE coding_runtime_snapshots
+      SET workbench_slot = 4, workspace_id = 'workspace-bound', stop_cause = 'server-shutdown-working',
+          verification_gap = 'check-failed', verification_gap_detail = 'unchanged-after-continuation'
+      WHERE run_id = 'run-1';
+    `);
+    const runs = (): Record<string, SQLOutputValue>[] =>
+      db.prepare("SELECT * FROM coding_runtime_snapshots").all();
+    const indexes = (): Record<string, SQLOutputValue>[] =>
+      db
+        .prepare(
+          "SELECT name, sql FROM sqlite_master WHERE tbl_name = 'coding_runtime_snapshots' AND type = 'index' ORDER BY name",
+        )
+        .all()
+        .map((row) => ({
+          ...row,
+          sql: typeof row.sql === "string" ? row.sql.replaceAll(/\s+/gu, " ") : null,
+        }));
+    const journal = (): Record<string, SQLOutputValue>[] =>
+      db.prepare("SELECT * FROM chat_tool_mutations WHERE coding_run_id IS NOT NULL").all();
+    const before = { runs: runs(), indexes: indexes(), journal: journal() };
+
+    runMigrations(db);
+
+    expect({ runs: runs(), indexes: indexes(), journal: journal() }).toEqual(before);
+    expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 });

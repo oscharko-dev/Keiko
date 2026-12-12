@@ -175,6 +175,9 @@ export interface CodingRuntimeSnapshotTransition {
   readonly result?: CodingWorkbenchRuntimeResult | undefined;
 }
 
+/** A continuation can also replace a separate acknowledged recovery in its chosen Workbench. */
+export type CodingRuntimeRecoveryReleases = string | readonly [string, string];
+
 export interface CodingRuntimeSnapshotStore {
   /** Optional only for explicitly injected legacy/test stores; absent means CI work is unavailable. */
   readonly ciReadiness?: CodingRuntimeCiReadinessStore;
@@ -208,12 +211,12 @@ export interface CodingRuntimeSnapshotStore {
   readonly getLastSuccessfulVerifiedCommit?: (runId: string) => VerifiedCommitResult | undefined;
   /**
    * Linked recovery successors settle their acknowledged predecessor in the same transaction.
-   * `releasedRecoveryRunId` names an acknowledged recovery the new run replaces without being its
-   * lineage; it still holds the one active slot, so it is released in that same transaction.
+   * Other acknowledged recoveries explicitly replaced by the start are released in that same
+   * transaction, even if they are ineligible for lineage.
    */
   readonly create: (
     snapshot: CodingRuntimeSnapshot,
-    releasedRecoveryRunId?: string,
+    releases?: CodingRuntimeRecoveryReleases,
   ) => CodingRuntimeSnapshot;
   readonly transition: (
     runId: string,
@@ -245,7 +248,7 @@ export interface CodingRuntimeSnapshotStore {
 export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
   readonly create: (
     snapshot: CodingRuntimeSnapshot,
-    releasedRecoveryRunId?: string,
+    releases?: CodingRuntimeRecoveryReleases,
     workbenchSlot?: number,
   ) => CodingRuntimeSnapshot;
   readonly workbenchSlotOf: (runId: string) => number | undefined;
@@ -375,11 +378,17 @@ export function createCodingRuntimeRunStore(db: DatabaseSync): CodingRuntimeRunS
     else if (!isAdmissibleClosedPredecessor(predecessor))
       throw new Error("predecessor runtime snapshot was not settled");
   };
-  // The released recovery still occupies the slot only while it is not terminal.
-  const releaseUnlinked = (runId: string, releasedAt: string): void => {
-    const recovery = one(runId);
-    if (recovery !== undefined && recovery.terminalAt === undefined)
-      releaseAcknowledged(runId, releasedAt);
+  const settleAcknowledgedRecoveries = (
+    releases: CodingRuntimeRecoveryReleases | undefined,
+    releasedAt: string,
+  ): void => {
+    const runIds = typeof releases === "string" ? [releases] : (releases ?? []);
+    for (const runId of runIds) {
+      const recovery = one(runId);
+      if (recovery?.state !== "recovery-required" || recovery.recoveryAcknowledgedAt === undefined)
+        throw new Error("acknowledged recovery runtime snapshot was not found");
+      if (recovery.terminalAt === undefined) releaseAcknowledged(runId, releasedAt);
+    }
   };
   const store: CodingRuntimeRunStore = {
     ciReadiness: createCodingRuntimeCiReadinessStore(db, { get: one }),
@@ -398,22 +407,20 @@ export function createCodingRuntimeRunStore(db: DatabaseSync): CodingRuntimeRunS
       recordVerifiedCommit(db, one, result, recordedAt),
     getLastSuccessfulVerifiedCommit: (runId): VerifiedCommitResult | undefined =>
       readLastSuccessfulVerifiedCommit(db, one(runId)),
-    create(snapshot, releasedRecoveryRunId, workbenchSlot = 0): CodingRuntimeSnapshot {
+    create(snapshot, releases, workbenchSlot = 0): CodingRuntimeSnapshot {
       assertWorkbenchSlot(workbenchSlot);
       assertSnapshot(snapshot);
       if (snapshot.ciReadiness !== undefined)
         throw new TypeError("CI readiness requires its owning observation operation");
       const { predecessorRunId, updatedAt } = snapshot;
-      const unlinked =
-        releasedRecoveryRunId === predecessorRunId ? undefined : releasedRecoveryRunId;
       const argumentsForInsert = [...values(snapshot), workbenchSlot, snapshot.workspaceId ?? null];
-      if (predecessorRunId === undefined && unlinked === undefined) {
+      if (predecessorRunId === undefined && releases === undefined) {
         insert.run(...argumentsForInsert);
         return snapshot;
       }
       db.exec("BEGIN IMMEDIATE");
       try {
-        if (unlinked !== undefined) releaseUnlinked(unlinked, updatedAt);
+        settleAcknowledgedRecoveries(releases, updatedAt);
         if (predecessorRunId !== undefined) settlePredecessor(predecessorRunId, updatedAt);
         insert.run(...argumentsForInsert);
         db.exec("COMMIT");

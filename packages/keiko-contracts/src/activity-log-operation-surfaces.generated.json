@@ -673,6 +673,7 @@
   "reference-id.issued": "bff",
   "repository.fingerprint-diff.completed": "memory-knowledge",
   "request": "bff",
+  "runner.subscriber.failed": "tools-workflows",
   "runs.apply.settled": "bff",
   "runs.patch.refused": "bff",
   "runtime.confinement.failed": "tools-workflows",

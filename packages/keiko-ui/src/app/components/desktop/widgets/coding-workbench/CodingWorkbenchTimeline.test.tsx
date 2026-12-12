@@ -3648,6 +3648,29 @@ describe("Timeline — error report on a failed run", () => {
     expect(screen.getByRole("button", { name: "Create error report" })).toBeInTheDocument();
   });
 
+  it("shows a native resource failure through the accessible settled-run timeline", async () => {
+    const settled: CodingWorkbenchRuntimeSseEvent = {
+      ...event(5),
+      kind: "status",
+      runId: RUN_ID,
+      state: "failed",
+      failureCode: "native-memory-bound",
+    };
+    const { container } = render(
+      <Timeline
+        events={[settled]}
+        activity={activityLike(bareFeed())}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(container).toHaveTextContent(/reached the memory limit/iu);
+    expect(container).not.toHaveTextContent("native-memory-bound");
+    const violations = (await axe(container)).violations;
+    expect(
+      violations.filter(({ impact }) => impact === "serious" || impact === "critical"),
+    ).toEqual([]);
+  });
+
   it("shows no report on a turn failure that names its own mapped cause", () => {
     const turn: CodingWorkbenchRuntimeSseEvent = {
       ...event(5),

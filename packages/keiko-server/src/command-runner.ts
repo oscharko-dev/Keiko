@@ -70,6 +70,11 @@ import {
   CodingRunnerAdmission,
   type ReleaseRunnerAdmission,
 } from "./coding-runtime/codingRunnerAdmission.js";
+import {
+  abortRunnerExecution,
+  createRunnerEventSubscriptions,
+  type CancellableRunnerExecution,
+} from "./runtime/runner-lifecycle.js";
 
 const MAX_CONCURRENT_RUNS = 8;
 const MIN_TIMEOUT_MS = 1_000;
@@ -309,9 +314,8 @@ function requestIdPayload(input: CommandRunInput): Record<string, string> {
 
 // ─── Manager ─────────────────────────────────────────────────────────────────────
 
-interface InFlightRun {
-  readonly controller: AbortController;
-  cancelledByUser: boolean;
+interface InFlightRun extends CancellableRunnerExecution {
+  readonly correlationId: string;
 }
 
 interface ResolvedCommandWorkspace {
@@ -425,7 +429,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
   private readonly rootAccessResolver:
     ((requestedRoot: string) => WorkspaceRootAccess | undefined) | undefined;
   private readonly runs = new Map<string, InFlightRun>();
-  private readonly subscribers = new Set<CommandRunnerEventEmitter>();
+  private readonly subscriptions = createRunnerEventSubscriptions<CommandRunnerEvent>();
 
   public constructor(opts: CommandRunnerManagerOptions) {
     this.store = opts.store;
@@ -452,20 +456,9 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
 
   public readonly inFlightCount = (): number => this.runs.size;
 
-  public readonly subscribe = (listener: CommandRunnerEventEmitter): (() => void) => {
-    this.subscribers.add(listener);
-    return (): void => {
-      this.subscribers.delete(listener);
-    };
-  };
+  public readonly subscribe = this.subscriptions.subscribe;
 
-  public readonly abort = (runId: string): boolean => {
-    const entry = this.runs.get(runId);
-    if (entry === undefined) return false;
-    entry.cancelledByUser = true;
-    entry.controller.abort();
-    return true;
-  };
+  public readonly abort = (runId: string): boolean => abortRunnerExecution(this.runs.get(runId));
 
   public readonly discover = (projectId: string): CommandTaskCatalog => {
     const resolved = this.resolveWorkspace(projectId);
@@ -730,7 +723,11 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
     const rootIdentity = inspectWorkspaceRootIdentity(resolved.access.canonicalRoot);
     const runId = randomUUID();
     const controller = new AbortController();
-    const entry: InFlightRun = { controller, cancelledByUser: false };
+    const entry: InFlightRun = {
+      controller,
+      cancelledByUser: false,
+      correlationId: correlationIdOrUnknown(input.correlationId ?? input.codingRunId ?? runId),
+    };
     const relayAbort = (): void => {
       controller.abort();
     };
@@ -767,7 +764,7 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
       signal: entry.controller.signal,
     });
     const timeoutMs = clampTimeout(input.timeoutMs, this.policy.defaultTimeoutMs);
-    const correlationId = correlationIdOrUnknown(input.correlationId ?? input.codingRunId ?? runId);
+    const { correlationId } = entry;
     let outcome: SettledOutcome;
     try {
       const result = await runCommand(
@@ -888,12 +885,10 @@ class CommandRunnerManagerImpl implements CommandRunnerManager {
   }
 
   private emit(event: CommandRunnerEvent): void {
-    [...this.subscribers].forEach((listener) => {
-      try {
-        listener(event);
-      } catch {
-        // A subscriber throwing must not stop fan-out (matches the terminal/browser tool pattern).
-      }
+    this.subscriptions.emit(event, {
+      activityLog: this.activityLog,
+      runner: "command",
+      correlationId: this.runs.get(event.runId)?.correlationId ?? event.runId,
     });
   }
 }

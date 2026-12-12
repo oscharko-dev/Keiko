@@ -12,19 +12,17 @@ import {
 // KEIKO-0304: the codec and process helpers below used to live in a per-platform copy alongside a
 // second copy under `macos/test-protocol.mjs` that had drifted in six observable ways. Both now
 // import them from `./protocol-harness.mjs`, which reconciled each divergence deliberately (see
-// its header). Windows still owns its platform-specific bits: MSVC compile, hermetic env, the
-// two harness functions that carry the lifecycle guard, and the source contract.
+// its header). Windows owns MSVC compilation, the hermetic environment and its source contract.
 import {
   explained,
   fileURLToPath,
-  header,
-  installControlPipeErrorGuard,
   launchPacket as sharedLaunchPacket,
-  raiseControlPipeErrorIfIncomplete,
   readBytes,
   response,
   streamReader,
   waitForExit,
+  withRuntimeSupervisorFixture,
+  writeSplitControlFrame,
 } from "./protocol-harness.mjs";
 // Codex 3793795571 on #3202: the Windows source-contract assertions used to run against the
 // raw file text, so a control retained only inside `/* ... */`, a diagnostic `"..."`, or a
@@ -39,6 +37,7 @@ import {
   prepareCSource,
   prepareCSourcePreservingLiterals,
   stripStringLiteralBodies,
+  windowsDllSearchGuard,
 } from "../lib/c-source-scanner.mjs";
 
 const source = fileURLToPath(new URL("./windows/keiko_runtime_supervisor.c", import.meta.url));
@@ -46,7 +45,7 @@ const fixtureSource = fileURLToPath(new URL("./windows/qualification_fixture.c",
 const DEADLINE_MS = 10_000;
 
 // Windows-specific env pairs (the supervised child needs SystemRoot for Win32/CRT plumbing).
-function launchPacket(executable, cwd, detached) {
+function launchPacket(executable, cwd, detached, { args, recoveryHandle } = {}) {
   return sharedLaunchPacket(
     executable,
     cwd,
@@ -55,7 +54,8 @@ function launchPacket(executable, cwd, detached) {
       ["KEIKO_BETA", "two"],
       ["SystemRoot", process.env.SystemRoot ?? String.raw`C:\Windows`],
     ],
-    [detached ? "--qualified-detached" : "--qualified", "second-argument"],
+    args ?? [detached ? "--qualified-detached" : "--qualified", "second-argument"],
+    recoveryHandle,
   );
 }
 
@@ -122,42 +122,27 @@ function hermeticWindowsEnv() {
   return { SystemRoot: process.env.SystemRoot ?? String.raw`C:\Windows` };
 }
 
-async function withWindowsFixture(helper, runtime, root, detached, probeName, verify) {
-  const child = spawn(helper, [], {
-    env: hermeticWindowsEnv(),
-    stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
-  });
-  const exited = new Promise((resolveExit, reject) => {
-    child.once("error", reject);
-    child.once("close", resolveExit);
-  });
-  const stderr = [];
-  child.stderr.on("data", (chunk) => stderr.push(chunk));
-  const responses = streamReader(child.stdio[4]);
-  const output = streamReader(child.stdout);
-  const controlPipeErrorState = installControlPipeErrorGuard(child);
-  // KEIKO-0278: the same lifecycle guard the macOS `qualify` carries; DEADLINE_MS's bare
-  // `child.kill()` only bounds the hang otherwise.
-  const deadline = setTimeout(() => child.kill(), DEADLINE_MS);
-  let completed = false;
-  try {
-    child.stdio[3].write(launchPacket(runtime, root, detached));
-    const acknowledgement = await explained(
-      "launch acknowledgement",
-      response(responses),
-      exited,
-      stderr,
-    );
-    assert.deepEqual(acknowledgement, { kind: 1, payload: Buffer.alloc(0) });
-    const pids = await observedLiveProcesses(output, exited, stderr);
-    await verify({ child, responses, exited, stderr, pids });
-    completed = true;
-  } finally {
-    clearTimeout(deadline);
-    if (!completed) child.kill("SIGKILL");
-    await exited.catch(() => undefined);
-  }
-  raiseControlPipeErrorIfIncomplete(probeName, controlPipeErrorState, completed);
+async function withWindowsFixture(helper, runtime, root, detached, probeName, verify, fixture) {
+  await withRuntimeSupervisorFixture(
+    helper,
+    {
+      env: { ...hermeticWindowsEnv(), ...fixture?.helperEnvironment },
+      deadlineMs: DEADLINE_MS,
+      label: probeName,
+      packet: launchPacket(runtime, root, detached, fixture),
+    },
+    async ({ child, responses, output, exited, stderr }) => {
+      const acknowledgement = await explained(
+        "launch acknowledgement",
+        response(responses),
+        exited,
+        stderr,
+      );
+      assert.deepEqual(acknowledgement, { kind: 1, payload: Buffer.alloc(0) });
+      const pids = await observedLiveProcesses(output, exited, stderr);
+      await verify({ child, responses, output, exited, stderr, pids });
+    },
+  );
 }
 
 async function qualifyWindows(helper, runtime, root, detached) {
@@ -179,6 +164,74 @@ async function qualifyWindows(helper, runtime, root, detached) {
   );
 }
 
+async function reapBudgetFixture(fixture, reason) {
+  const { child, responses, exited, stderr, pids } = fixture;
+  child.stdin.write(Buffer.of(1));
+  const resourceReap = reason !== undefined;
+  const reap = await explained(
+    "budget reap response",
+    response(responses, { resourceReap }),
+    exited,
+    stderr,
+  );
+  assert.equal(reap.kind, 2);
+  assert.equal(reap.payload.readUInt32LE(4), 0, "Job accounting must prove zero active processes");
+  if (resourceReap) assert.equal(reap.payload.readUInt32LE(8), reason);
+  else assert.equal(reap.payload.readUInt32LE(0), 0, "healthy peer must complete successfully");
+  await Promise.all(pids.map(waitForExit));
+  assert.equal(await exited, 0);
+  assert.equal(Buffer.concat(stderr).length, 0, "budget diagnostics must remain content-free");
+}
+
+async function qualifyBudgetIsolation(helper, runtime, root, scenario) {
+  const peer = { args: ["--budget-peer"], recoveryHandle: "1".repeat(32) };
+  const pressured = {
+    args: [scenario.argument],
+    recoveryHandle: "2".repeat(32),
+    helperEnvironment: scenario.helperEnvironment,
+  };
+  await withWindowsFixture(
+    helper,
+    runtime,
+    root,
+    false,
+    "budget peer",
+    async (healthy) => {
+      await withWindowsFixture(
+        helper,
+        runtime,
+        root,
+        false,
+        "budget pressure",
+        async (affected) => {
+          const limits = await explained(
+            "installed Job limits",
+            readBytes(affected.output, 8),
+            affected.exited,
+            affected.stderr,
+          );
+          assert.equal(limits.readUInt32LE(scenario.limitOffset), scenario.installedLimit);
+          if (scenario.reason === 1) {
+            const allocated = await explained(
+              "descendant commit readiness",
+              readBytes(affected.output, 1),
+              affected.exited,
+              affected.stderr,
+            );
+            assert.deepEqual(allocated, Buffer.of(1));
+          }
+          for (const pid of healthy.pids) process.kill(pid, 0);
+          await reapBudgetFixture(affected, scenario.reason);
+        },
+        pressured,
+      );
+      for (const pid of healthy.pids) process.kill(pid, 0);
+      await reapBudgetFixture(healthy);
+    },
+    peer,
+  );
+}
+
 async function observedLiveProcesses(output, exited, stderr) {
   const observation = await explained("fixture observation", readBytes(output, 12), exited, stderr);
   assert.equal(observation.subarray(0, 4).toString("ascii"), "KRQ1");
@@ -189,15 +242,6 @@ async function observedLiveProcesses(output, exited, stderr) {
     process.kill(pid, 0); // Positive control: both processes exist before cancellation.
   }
   return pids;
-}
-
-/** Writes a control frame in two chunks, so the supervisor's reader has to reassemble a header it
- * received split across reads rather than one that happened to arrive whole. */
-async function writeSplitControlFrame(control) {
-  const frameBytes = header("KRC1", 3, 0);
-  control.write(frameBytes.subarray(0, 5));
-  await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
-  control.write(frameBytes.subarray(5));
 }
 
 // KEIKO-0730: after the control-EOF closure has been observed and the supervised pids have
@@ -249,20 +293,27 @@ function runSourceContractOn(rawSource) {
   // cannot satisfy an assertion on the identifier); the negative shell-launch pin consumes
   // the literal-preserving scan (so a real `system("cmd.exe")` still trips it).
   const preparedText = prepareCSource(rawSource);
-  const literalPreservingText = prepareCSourcePreservingLiterals(rawSource);
   const codeText = stripStringLiteralBodies(preparedText);
-  assert.match(codeText, /JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE/u);
-  assert.match(codeText, /CREATE_SUSPENDED/u);
-  assert.match(codeText, /PROC_THREAD_ATTRIBUTE_JOB_LIST,\s*job, sizeof\(\*job\)/u);
+  for (const required of [
+    /JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE/u,
+    /limits\.BasicLimitInformation\.LimitFlags\s*=[^;]*\bJOB_OBJECT_LIMIT_JOB_MEMORY\b/u,
+    /limits\.BasicLimitInformation\.LimitFlags\s*=[^;]*\bJOB_OBJECT_LIMIT_ACTIVE_PROCESS\b/u,
+    /workbench_budget\s*=\s*stepped\s*\?\s*NULL\s*:\s*&budget/u,
+    /wait_for_zero_active\(job, completion_port, process\.hProcess, workbench_budget/u,
+    /CREATE_SUSPENDED/u,
+    /PROC_THREAD_ATTRIBUTE_JOB_LIST,\s*job, sizeof\(\*job\)/u,
+    /ResumeThread\(process->hThread\)/u,
+    /JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO/u,
+    /accounting\.ActiveProcesses == 0/u,
+    /PROC_THREAD_ATTRIBUTE_HANDLE_LIST/u,
+  ]) {
+    assert.match(codeText, required);
+  }
   // A crash between CreateProcess and subsequent job assignment would leave a suspended orphan.
   assert.doesNotMatch(codeText, /\bAssignProcessToJobObject\s*\(/u);
-  assert.match(codeText, /ResumeThread\(process->hThread\)/u);
-  assert.match(codeText, /JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO/u);
-  assert.match(codeText, /accounting\.ActiveProcesses == 0/u);
-  assert.match(codeText, /PROC_THREAD_ATTRIBUTE_HANDLE_LIST/u);
   assert.match(
-    literalPreservingText,
-    /int wmain\([^)]*\)\s*\{[\s\S]*?if\s*\(\s*!SetDefaultDllDirectories\(LOAD_LIBRARY_SEARCH_SYSTEM32\)\s*\|\|\s*!SetDllDirectoryW\(L""\)\s*\)\s*return\s+1\s*;/u,
+    prepareCSourcePreservingLiterals(rawSource),
+    windowsDllSearchGuard(/int wmain\([^)]*\)\s*\{/u),
   );
   // Coderabbit 3793899396 on #3202: the negative shell-launch regex must accept `system` /
   // `ShellExecute` calls with OPTIONAL whitespace before the opening parenthesis (`system
@@ -450,6 +501,23 @@ if (process.platform === "win32") {
         `windows-runtime-supervisor: PASS (${detached ? "detached" : "ordinary"} descendant; cancellation and control EOF)`,
       );
     }
+    await qualifyBudgetIsolation(helper, runtime, root, {
+      argument: "--memory-budget",
+      helperEnvironment: { KEIKO_RUNTIME_QUALIFICATION_JOB_MEMORY_MIB: "256" },
+      installedLimit: 256,
+      limitOffset: 0,
+      reason: 1,
+    });
+    await qualifyBudgetIsolation(helper, runtime, root, {
+      argument: "--process-budget",
+      helperEnvironment: { KEIKO_RUNTIME_QUALIFICATION_JOB_PROCESSES: "4" },
+      installedLimit: 4,
+      limitOffset: 4,
+      reason: 2,
+    });
+    console.log(
+      "windows-runtime-supervisor: PASS (one Job exhausts its bound while its peer completes)",
+    );
     await qualifyMcpStdioOwner(helper, runtime, root);
     await qualifyMcpFinalResponse(helper);
     console.log(

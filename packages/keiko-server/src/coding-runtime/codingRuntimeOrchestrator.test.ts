@@ -14,10 +14,11 @@ import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { renderInitialTurnContext } from "./productionCodingRuntimePorts.js";
 import { codingVerificationTargetDigest } from "./productionManagedWorktreeTools.js";
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- Local test fixture callbacks are contextually typed. */
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import {
   createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
+  type CodingRuntimeRunStore,
   type CodingRuntimeSnapshot,
   type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
@@ -463,9 +464,8 @@ function fixtureFrom({
     // names the acknowledged recovery it releases in the same write (#4667 audit: a fake that took
     // a second open row hid the unique-slot failure of an unlinked start).
     // Like its one transaction, every change is staged and checked first, so a refused create
-    // leaves every row as it was; an unlinked release that names no row is no change, while the
-    // predecessor must exist.
-    create: (row, releasedRecoveryRunId) => {
+    // leaves every row as it was, including when a requested recovery release lost its proof.
+    create: (row, releases) => {
       const staged = new Map<string, CodingRuntimeSnapshot>();
       const release = (prior: CodingRuntimeSnapshot | undefined): void => {
         if (prior === undefined || prior.terminalAt !== undefined) return;
@@ -478,8 +478,13 @@ function fixtureFrom({
           revision: prior.revision + 1,
         });
       };
-      if (releasedRecoveryRunId !== row.predecessorRunId && releasedRecoveryRunId !== undefined)
-        release(rows.get(releasedRecoveryRunId));
+      const releaseIds = typeof releases === "string" ? [releases] : (releases ?? []);
+      for (const runId of releaseIds) {
+        const prior = rowFor(rows, runId);
+        if (prior.state !== "recovery-required" || prior.recoveryAcknowledgedAt === undefined)
+          throw new Error("acknowledged recovery runtime snapshot was not found");
+        release(prior);
+      }
       if (row.predecessorRunId !== undefined) release(rowFor(rows, row.predecessorRunId));
       const after = new Map([...rows, ...staged]);
       if (!row.terminalAt && [...after.values()].some((open) => !open.terminalAt))
@@ -6482,8 +6487,9 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
   async function runningFixture(
     clock?: () => Date,
     diagnostics?: ServerDiagnosticSink,
+    activityLog?: ServerLogSink,
   ): Promise<ReturnType<typeof fixture>> {
-    const f = fixture(undefined, clock, [], diagnostics);
+    const f = fixture(undefined, clock, [], diagnostics, activityLog);
     await f.orchestrator.start(start);
     await f.orchestrator.ingest({
       schemaVersion: "1",
@@ -6956,29 +6962,43 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     },
   );
 
-  it("projects the manager's body-free process result on terminal status", async () => {
-    const f = await runningFixture();
-    f.manager.result.mockReturnValue({
-      status: "failed",
-      exitCode: 9,
-      output: { byteCount: 12, lineCount: 1, sha256: "a".repeat(64), truncated: false },
-      error: { byteCount: 8, lineCount: 1, sha256: "b".repeat(64), truncated: false },
-    });
+  it.each([undefined, "native-memory-bound"] as const)(
+    "projects a body-free process result and trusted resource reason %s",
+    async (resourceLimitReason) => {
+      const { activityLog, records } = captureActivityLog();
+      const f = await runningFixture(undefined, undefined, activityLog);
+      const result = {
+        status: "failed" as const,
+        exitCode: 9,
+        output: { byteCount: 12, lineCount: 1, sha256: "a".repeat(64), truncated: false },
+        error: { byteCount: 8, lineCount: 1, sha256: "b".repeat(64), truncated: false },
+        ...(resourceLimitReason === undefined ? {} : { resourceLimitReason }),
+      };
+      f.manager.result.mockReturnValue(result);
 
-    const terminal = await f.orchestrator.ingest({
-      schemaVersion: "1",
-      eventId: "event-result-1",
-      runId: "run-1",
-      occurredAt: "2026-01-01T00:00:01.000Z",
-      kind: "failure-redacted",
-      failureCode: "runtime-failed",
-      failureSummary: "runtime-failed",
-      retryable: true,
-    });
+      const terminal = await f.orchestrator.ingest({
+        schemaVersion: "1",
+        eventId: "event-result-1",
+        runId: "run-1",
+        occurredAt: "2026-01-01T00:00:01.000Z",
+        kind: "failure-redacted",
+        failureCode: "native-process-bound",
+        failureSummary: "runtime-failed",
+        retryable: true,
+      });
 
-    expect(successfulSnapshot(terminal).result).toMatchObject({ status: "failed", exitCode: 9 });
-    expect(JSON.stringify(successfulSnapshot(terminal))).not.toContain("stdout-body");
-  });
+      expect(successfulSnapshot(terminal)).toMatchObject({
+        state: "failed",
+        failureCode: resourceLimitReason ?? "runtime-failed",
+        result: { status: "failed", exitCode: 9 },
+      });
+      const settled = records.find(
+        ({ op, extra }) => op === "coding-runtime.run.settled" && extra?.terminal === true,
+      );
+      expect(settled?.extra?.failureCode).toBe(resourceLimitReason ?? "runtime-failed");
+      expect(JSON.stringify(successfulSnapshot(terminal))).not.toContain("stdout-body");
+    },
+  );
 
   it("allows an explicit stop of a paused run", async () => {
     const f = await runningFixture();
@@ -11332,7 +11352,7 @@ describe("native session continuity requested by a start", () => {
     readonly history: CodingRuntimeHistory;
     /** The history's spied methods, held apart so an assertion never reads one off the instance. */
     readonly spies: {
-      readonly admits: ReturnType<typeof vi.spyOn>;
+      readonly admits: MockInstance<CodingRuntimeHistory["admits"]>;
       readonly admitsForkSource: ReturnType<typeof vi.spyOn>;
       readonly begin: ReturnType<typeof vi.spyOn>;
       readonly beginFork: ReturnType<typeof vi.spyOn>;
@@ -11463,6 +11483,158 @@ describe("native session continuity requested by a start", () => {
 
     expect(w.spies.begin).toHaveBeenCalledOnce();
     expect(w.continuity.take("run-2")).toEqual({ kind: "resume", taskId: "task-prior" });
+  });
+
+  async function continuationRecoveryWorld(ledger: CodingRuntimeRunStore, originSlot: number) {
+    const peerStore = ledger.forWorkbench(0);
+    const w = world({ snapshotStore: peerStore });
+    vi.spyOn(w.history, "forRun").mockImplementation((runId) =>
+      runId === "run-prior" ? { ...FORKED_TASK, id: "task-prior" } : undefined,
+    );
+    const origin = fixtureFrom({
+      history: w.history,
+      newRunId: () => "run-prior",
+      snapshotStore: ledger.forWorkbench(originSlot),
+    }).orchestrator;
+    successfulSnapshot(await origin.start(start));
+    await origin.startupReconcile();
+    return { origin, peer: w.f, peerStore, history: w.history, historyAdmits: w.spies.admits };
+  }
+
+  function continueRecoveryAt(peer: World["f"], entry: "manual" | "scheduled") {
+    if (entry === "manual")
+      return peer.orchestrator.start({ ...start, conversationId: "task-prior" });
+    return peer.orchestrator.scheduledWakeHost().start({
+      taskId: "task-prior",
+      scheduleId: "aut_1",
+      intent: "Check the build",
+      consentMode: "supervised-coding",
+    });
+  }
+
+  describe("continuation with a durable recovery", () => {
+    it.each([
+      ["manual", "open", 1],
+      ["manual", "retired", 15],
+      ["scheduled", "open", 1],
+      ["scheduled", "retired", 15],
+    ] as const)("gates a %s start on its %s origin's recovery", async (entry, placement, slot) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const ledger = createCodingRuntimeRunStore(db);
+      const { origin, peer } = await continuationRecoveryWorld(ledger, slot);
+      const pending = ledger.get("run-prior");
+
+      expect(await continueRecoveryAt(peer, entry)).toEqual(
+        entry === "manual"
+          ? { ok: false, failureCode: "active-run-conflict" }
+          : { ok: false, refusal: "active-run-conflict" },
+      );
+      expect(peer.launchResolver.resolve).not.toHaveBeenCalled();
+      expect(ledger.get("run-prior")).toEqual(pending);
+      expect(ledger.forWorkbench(0).listRecentActive()).toEqual([]);
+
+      if (placement === "open") {
+        expect(
+          await origin.acknowledgeRecovery("run-prior", {
+            requestId: "run-prior",
+            acknowledged: true,
+          }),
+        ).toMatchObject({ ok: true });
+      } else {
+        ledger.acknowledgeRecovery("run-prior", "2026-01-01T00:00:00.000Z");
+      }
+      expect(ledger.get("run-prior")?.terminalAt).toBeUndefined();
+      if (placement === "open") {
+        const host = origin.scheduledWakeHost();
+        expect(host.blocked()).toBeUndefined();
+        expect(host.liveTaskId()).toBeUndefined();
+      }
+
+      expect(await continueRecoveryAt(peer, entry)).toMatchObject({ ok: true });
+      expect(ledger.workbenchSlotOf("run-2")).toBe(0);
+      expect(ledger.get("run-2")?.predecessorRunId).toBe("run-prior");
+      expect(ledger.get("run-prior")?.terminalAt).toBeDefined();
+      expect(ledger.listRecentActive().map(({ runId }) => runId)).toEqual(["run-2"]);
+      if (placement === "open") {
+        expect(origin.hasLiveRun()).toBe(false);
+        expect(origin.status()).toMatchObject({ runId: "run-prior", recoveryAcknowledged: true });
+      }
+    });
+
+    it("keeps the acknowledged cross-Workbench recovery open if SQLite cannot insert its successor", async () => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const ledger = createCodingRuntimeRunStore(db);
+      const { peer, peerStore } = await continuationRecoveryWorld(ledger, 15);
+      const acknowledged = ledger.acknowledgeRecovery("run-prior", "2026-01-01T00:00:00.000Z");
+      ledger.create(
+        { ...acknowledged, runId: "run-2", terminalAt: acknowledged.updatedAt },
+        undefined,
+        1,
+      );
+      const create = vi.spyOn(peerStore, "create");
+
+      expect(await continueRecoveryAt(peer, "scheduled")).toMatchObject({ ok: false });
+
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ runId: "run-2", predecessorRunId: "run-prior" }),
+        "run-prior",
+      );
+      expect(ledger.get("run-prior")).toEqual(acknowledged);
+      expect(ledger.forWorkbench(0).listRecentActive()).toEqual([]);
+    });
+
+    it("releases the task predecessor and the chosen Workbench's acknowledged recovery together", async () => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const ledger = createCodingRuntimeRunStore(db);
+      const { history } = await continuationRecoveryWorld(ledger, 15);
+      const at = "2026-01-01T00:00:00.000Z";
+      const acknowledged = ledger.acknowledgeRecovery("run-prior", at);
+      ledger.create({ ...acknowledged, runId: "run-other-task" }, undefined, 0);
+      const captured = captureActivityLog();
+      const peer = fixtureFrom({
+        history,
+        activityLog: captured.activityLog,
+        snapshotStore: ledger.forWorkbench(0),
+        newRunId: () => "run-successor",
+      });
+
+      expect(await continueRecoveryAt(peer, "scheduled")).toMatchObject({ ok: true });
+
+      expect(ledger.get("run-successor")?.predecessorRunId).toBe("run-prior");
+      expect(ledger.get("run-prior")?.terminalAt).toBeDefined();
+      expect(ledger.get("run-other-task")?.terminalAt).toBeDefined();
+      expect(ledger.listRecentActive().map(({ runId }) => runId)).toEqual(["run-successor"]);
+      expect(captured.records.find(({ op }) => op === "coding-runtime.run.started")).toMatchObject({
+        extra: {
+          releasedRecoveryRunId: "run-prior",
+          releasedSlotRecoveryRunId: "run-other-task",
+        },
+      });
+    });
+
+    it("rechecks the admitted recovery workspace before committing an asynchronously minted run", async () => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const ledger = createCodingRuntimeRunStore(db);
+      const { historyAdmits, peer } = await continuationRecoveryWorld(ledger, 15);
+      const acknowledged = ledger.acknowledgeRecovery("run-prior", "2026-01-01T00:00:00.000Z");
+      const resolve = peer.launchResolver.resolve.getMockImplementation();
+      if (resolve === undefined) throw new Error("expected a launch resolver");
+      peer.launchResolver.resolve.mockImplementation((input) => {
+        historyAdmits.mockReturnValue(false);
+        return resolve(input);
+      });
+
+      expect(await continueRecoveryAt(peer, "manual")).toMatchObject({ ok: false });
+
+      expect(peer.launchResolver.resolve).toHaveBeenCalledOnce();
+      expect(peer.manager.start).not.toHaveBeenCalled();
+      expect(ledger.get("run-prior")).toEqual(acknowledged);
+      expect(ledger.get("run-2")).toBeUndefined();
+    });
   });
 
   // #4271 (ADR-0137, scheduled continuations): the server's own start of a due schedule's task.

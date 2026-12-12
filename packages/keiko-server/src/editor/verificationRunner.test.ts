@@ -1213,9 +1213,11 @@ describe("VerificationRunnerManager — async failure observability", () => {
   it("records a content-free subscriber failure and continues lifecycle fan-out", async () => {
     const secret = "subscriber-secret-payload";
     const diagnostics: ServerDiagnosticRecord[] = [];
+    const activity: ServerLogEvent[] = [];
     const manager = makeManager({
       execute: fakePort(report(["targeted-test"])).port,
       diagnostics: { record: (record): void => void diagnostics.push(record) },
+      activityLog: { write: (event): void => void activity.push(event) },
       now: () => 10,
     });
     manager.subscribe((event) => {
@@ -1242,6 +1244,10 @@ describe("VerificationRunnerManager — async failure observability", () => {
     ]);
     expect(JSON.stringify(diagnostics)).not.toContain(secret);
     expect(JSON.stringify(diagnostics)).not.toContain(workspaceRoot);
+    expect(activity.find((event) => event.op === "runner.subscriber.failed")).toMatchObject({
+      correlationId: "subscriber-correlation-1",
+      extra: { runner: "verification", eventKind: "run-started" },
+    });
   });
 
   it("persists and emits only static failure data while recording the route correlation id", async () => {
