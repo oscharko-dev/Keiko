@@ -4775,28 +4775,36 @@ function composePersistenceTaskWorkspaceServices(
   };
   return {
     workspaceScriptTrust,
-    services: {
-      ...services,
-      managedTaskWorkspaceRoot: composedManagedWorktreeRoot(
-        services.workspaceProvisioning,
-        resolvedUiDbPath,
-        options.diagnostics,
-      ),
-      workspaceLifecycle: withOptionalLocalCheckout(
-        persistence,
-        persistence.activeWorkspacePointerStore,
-        services.workspaceLifecycle,
-        evidence,
-      ),
-      workbenchSlot: workbenchSlotPersistence({
-        options,
-        persistence,
-        provisioning: services.workspaceProvisioning,
-        resolvedUiDbPath,
-        evidence,
-        mutex,
-      }),
-    },
+    services: composeWorkspaceSelectionServices(services, {
+      options,
+      persistence,
+      provisioning: services.workspaceProvisioning,
+      resolvedUiDbPath,
+      evidence,
+      mutex,
+    }),
+  };
+}
+
+function composeWorkspaceSelectionServices(
+  services: TaskWorkspaceServices,
+  args: WorkbenchSlotPersistenceArgs,
+): TaskWorkspaceServices & Pick<PersistenceBundle, "workbenchSlot" | "managedTaskWorkspaceRoot"> {
+  const { persistence, provisioning, resolvedUiDbPath, options, evidence } = args;
+  return {
+    ...services,
+    managedTaskWorkspaceRoot: composedManagedWorktreeRoot(
+      provisioning,
+      resolvedUiDbPath,
+      options.diagnostics,
+    ),
+    workspaceLifecycle: withOptionalLocalCheckout(
+      persistence,
+      persistence.activeWorkspacePointerStore,
+      services.workspaceLifecycle,
+      evidence,
+    ),
+    workbenchSlot: workbenchSlotPersistence(args),
   };
 }
 
