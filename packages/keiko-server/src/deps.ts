@@ -609,7 +609,11 @@ export function productionOpenCodeToolProfile(
 ): OpenCodeToolProfile {
   return platform === "darwin" ? "native" : "direct";
 }
-import { resolveProductionOpenCodeActivation } from "./coding-runtime/productionOpenCodeActivation.js";
+import {
+  createSharedOpenCodeRuntimeDiscovery,
+  resolveProductionOpenCodeActivation,
+  type OpenCodeRuntimeDiscovery,
+} from "./coding-runtime/productionOpenCodeActivation.js";
 import { createNativeWorktreeProvisionPort } from "./coding-runtime/opencodeNativeWorktree.js";
 import { readProductionWorkspaceHead } from "./coding-runtime/productionWorkspaceHeadReader.js";
 import type { GitHubCodeContextApiPort } from "./coding-context/githubCodeContextConnector.js";
@@ -5944,6 +5948,7 @@ function assembleUiHandlerRuntimeServices(
     codingRuntimeEvidenceAggregator,
     codingRuntimeCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
     mutationPorts: createRuntimeMutationPorts(),
+    runtimeDiscovery: createSharedOpenCodeRuntimeDiscovery(),
     channel: codingAppSessionChannelBase(args),
     workbenchLiveTasks: new Map(),
   };
@@ -5973,6 +5978,8 @@ interface WorkbenchSlotSharedServices {
   >;
   readonly codingRuntimeCeiling: ReturnType<typeof resolveCodingRuntimeDeploymentCeiling>;
   readonly mutationPorts: RuntimeMutationPorts;
+  /** One installation discovery for every slot; each launch still verifies the runtime. */
+  readonly runtimeDiscovery: OpenCodeRuntimeDiscovery;
   readonly channel: CodingAppSessionChannelBase;
   /**
    * The task each Workbench holds live or is starting, by slot: read by every other Workbench's
@@ -6005,7 +6012,11 @@ function buildWorkbenchSlotServices(
     peripherals.editorSettingsControl,
     shared.codingRuntimeEvidenceAggregator,
     shared.codingRuntimeCeiling,
-    { workbenchSlot: slot, mutationPorts: shared.mutationPorts },
+    {
+      workbenchSlot: slot,
+      mutationPorts: shared.mutationPorts,
+      runtimeDiscovery: shared.runtimeDiscovery,
+    },
   );
   const codingRuntimeHost = resolveAssemblyCodingRuntimeHost(args, runtimeComposition);
   const codingRuntimeControlPlane = buildUiCodingRuntimeControlPlane(
@@ -7442,10 +7453,12 @@ function resolveProductionRuntimePorts(
     workspaceLifecycle,
     envelopeBounds,
     workbenchSlot,
+    runtimeDiscovery,
   }: {
     readonly workspaceLifecycle: WorkspaceLifecycleService;
     readonly envelopeBounds: RuntimeEnvelopeBounds;
     readonly workbenchSlot: number;
+    readonly runtimeDiscovery: OpenCodeRuntimeDiscovery | undefined;
   },
 ): ProductionRuntimePortResolution {
   const injected = injectedRuntimePorts(args);
@@ -7472,6 +7485,7 @@ function resolveProductionRuntimePorts(
     nativeWebSearch: nativeWebSearchFor(args),
     resolveWorkspaceRoot: () => activeWorkspaceRoot(workspaceLifecycle),
     workbenchSlot,
+    ...(runtimeDiscovery === undefined ? {} : { runtimeDiscovery }),
   });
   return {
     ports: activation.ports,
@@ -7614,6 +7628,7 @@ function productionRuntimeResolver(
     workspaceLifecycle,
     envelopeBounds,
     workbenchSlot: slot.workbenchSlot,
+    runtimeDiscovery: slot.runtimeDiscovery,
   });
   const ports = resolution.ports;
   if (ports === undefined) {
@@ -7667,6 +7682,7 @@ interface RuntimeMutationPorts {
 interface RuntimeSlotInput {
   readonly workbenchSlot: number;
   readonly mutationPorts?: RuntimeMutationPorts | undefined;
+  readonly runtimeDiscovery?: OpenCodeRuntimeDiscovery | undefined;
 }
 
 function createRuntimeMutationPorts(): RuntimeMutationPorts {
