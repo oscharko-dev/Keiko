@@ -8,7 +8,7 @@
 import { isNegated, sameFactWord } from "@oscharko-dev/keiko-memory-capture";
 
 const WORD_RE = /[\p{L}\p{N}'’-]+/gu;
-// Punctuation and the words that start a new clause end a negation's or an option's reach.
+// Punctuation and the words that start a new clause end a negation's reach.
 const PUNCTUATION_RE = /[.,;:!?]/u;
 const CLAUSE_WORDS = new Set([
   "and",
@@ -24,6 +24,40 @@ const CLAUSE_WORDS = new Set([
   "weil",
   "denn",
   "für",
+]);
+// A rejected option may be a list ("over felt, slate and tile"), so only a sentence end or a word
+// that starts a reason or a contrast ends its reach.
+const OPTION_END_RE = /[.;:!?]/u;
+const OPTION_END_WORDS = new Set([
+  "but",
+  "because",
+  "for",
+  "while",
+  "aber",
+  "sondern",
+  "weil",
+  "denn",
+  "für",
+]);
+// "and" or "or" continues the list of rejected options ("over felt and slate") unless a new clause
+// with its own subject starts after it ("over felt and I like slate", "statt Filz und dann …").
+const LIST_JOINS = new Set(["and", "or", "und", "oder"]);
+const CLAUSE_STARTS = new Set([
+  "i",
+  "we",
+  "you",
+  "he",
+  "she",
+  "they",
+  "it",
+  "then",
+  "ich",
+  "wir",
+  "du",
+  "er",
+  "sie",
+  "es",
+  "dann",
 ]);
 // "without" and "ohne" deny only the thing they name, which makes it a rejected option.
 const OBJECT_NEGATIONS = new Set(["without", "ohne"]);
@@ -58,23 +92,40 @@ function markedWords(
   kind: PolarityKind,
   tokenize: PolarityTokenizer,
 ): readonly string[] {
-  return clausesOf(text).flatMap((words) => {
-    if (kind === "negation") return negatedClause(words) ? tokenize(words.join(" ")) : [];
+  if (kind === "negation") {
+    return clausesOf(text, PUNCTUATION_RE, (words, index) =>
+      CLAUSE_WORDS.has(words[index] ?? ""),
+    ).flatMap((words) => (negatedClause(words) ? tokenize(words.join(" ")) : []));
+  }
+  return clausesOf(text, OPTION_END_RE, endsOption).flatMap((words) => {
     const start = words.findIndex((word) => ALTERNATIVE_MARKERS.has(word));
     return start < 0 ? [] : tokenize(words.slice(start + 1).join(" "));
   });
 }
 
-function clausesOf(text: string): readonly (readonly string[])[] {
+function endsOption(words: readonly string[], index: number): boolean {
+  const word = words[index] ?? "";
+  return (
+    OPTION_END_WORDS.has(word) ||
+    (LIST_JOINS.has(word) && CLAUSE_STARTS.has(words[index + 1] ?? ""))
+  );
+}
+
+function clausesOf(
+  text: string,
+  ends: RegExp,
+  endsAt: (words: readonly string[], index: number) => boolean,
+): readonly (readonly string[])[] {
   const clauses: string[][] = [];
-  for (const segment of text.split(PUNCTUATION_RE)) {
+  for (const segment of text.split(ends)) {
+    const words = wordsOf(segment);
     let clause: string[] = [];
-    for (const word of wordsOf(segment)) {
-      if (CLAUSE_WORDS.has(word)) {
+    words.forEach((word, index) => {
+      if (endsAt(words, index)) {
         clauses.push(clause);
         clause = [];
       } else clause.push(word);
-    }
+    });
     clauses.push(clause);
   }
   return clauses;

@@ -43,7 +43,19 @@ describe("agreesOnPolarity", () => {
     [["kork", "filz", "wähle"], "ich Kork statt Filz wähle", "Ich wähle Kork statt Filz", true],
     [["chose", "cork"], "I chose cork", "I chose cork over felt", true],
     [["cork", "felt"], "cork over felt", "felt over cork", false],
+    [["chose", "slate"], "I chose slate", "I chose cork over felt and slate", false],
+    [["chose", "tile"], "I chose tile", "I chose cork over felt, slate and tile", false],
+    [["wähle", "schiefer"], "ich Schiefer wähle", "Ich wähle Kork statt Filz und Schiefer", false],
+    [["wähle", "schiefer"], "ich Schiefer wähle", "Ich wähle Kork statt Filz oder Schiefer", false],
     [["eiche", "esche"], "Eiche statt Esche", "Esche statt Eiche", false],
+    [["chose", "slate"], "I chose slate", "I chose cork over felt and I chose slate", true],
+    [["bought", "slate"], "I bought slate", "I chose cork over felt and then I bought slate", true],
+    [
+      ["nehme", "schiefer"],
+      "ich Schiefer nehme",
+      "Ich wähle Kork statt Filz und ich nehme Schiefer",
+      true,
+    ],
   ] as const)("compares the rejected option: %j %s / %s", (words, target, statement, expected) => {
     expect(agree(words, target, statement, "alternative")).toBe(expected);
   });

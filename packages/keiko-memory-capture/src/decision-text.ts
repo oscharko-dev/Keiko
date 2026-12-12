@@ -7,6 +7,8 @@ const CHOICE_OPENERS = [
   /^i\s+(?:have\s+)?(?:decided\s+(?:on|to)|chosen)\s+/iu,
   /^i\s+(?:chose|choose|opted\s+for|went\s+with|settled\s+on)\s+/iu,
   /^ich\s+(?:(?:entscheide|entschied)\s+mich\s+für|wähle|wählte)\s+/iu,
+  /^ich\s+habe\s+(?:mich\s+)?(?:entschieden|beschlossen),?\s+/iu,
+  /^ich\s+(?:beschließe|beschloss),?\s+/iu,
 ];
 const ENGLISH_ACTION_OPENER = /^i\s+(?:select(?:ed)?|pick(?:ed)?)\s+/iu;
 const GERMAN_ACTION_OPENER = /^ich\s+(?:nehme|nahm)\s+/iu;
@@ -98,19 +100,21 @@ const OPTION_ARTICLE = /^(?:an?|the|ein(?:e|en|em|er|es)?|d(?:er|ie|as|en|em))\s
 const OPTION_QUALIFIER = /^ (?:for|für|fuer|in|at|an|am|auf|im|zum|zur) /u;
 const TRAILING_GERMAN_VERB = /(?<!\s)\s+(?:entschieden|verglichen|abgewogen)$/iu;
 // "and" separates two compared options more strongly than "with", which can also join the words
-// of one option: "tea with milk and coffee with oat milk" compares two options, not four.
-const COMPARISON_JOINS = [
-  /(?<!\s)\s+(?:and|und|against|gegen|versus)\s+/iu,
-  /(?<!\s)\s+(?:with|mit)\s+/iu,
-] as const;
+// of one option: "tea with milk and coffee with oat milk" compares two options, not four. "with"
+// separates options only where no stronger boundary is present, and a comma marks a list of more
+// than two, which is no two-way comparison: "tea, coffee, and cocoa with milk" never compares
+// against milk.
+const STRONG_COMPARISON_JOIN = /(?<!\s)\s+(?:and|und|against|gegen|versus)\s+/iu;
+const WEAK_COMPARISON_JOIN = /(?<!\s)\s+(?:with|mit)\s+/iu;
+
+// A comma before the last option lists a further option ("tea, coffee and cocoa"), unless it opens
+// an aside about the option before it ("cork, which is cheap, and felt").
+const LISTED_OPTION = /,\s*(?!(?:which|that|who|der|die|das|welche[rsnm]?)\b)\p{L}/iu;
 
 function comparedOptions(text: string): readonly string[] {
-  let options: readonly string[] = [text];
-  for (const join of COMPARISON_JOINS) {
-    options = text.split(join);
-    if (options.length === 2) return options;
-  }
-  return options;
+  const strong = text.split(STRONG_COMPARISON_JOIN);
+  if (strong.length > 1) return LISTED_OPTION.test(strong[0] ?? "") ? [text] : strong;
+  return text.includes(",") ? [text] : text.split(WEAK_COMPARISON_JOIN);
 }
 const COMPARISON_OPENER = /^(?:i\s+(?:compared|weighed)|ich\s+(?:verglich|wog))\s+/iu;
 const COMPARISON_PERFECT_OPENER = /^ich\s+habe\s+/iu;
@@ -128,11 +132,20 @@ function optionKey(text: string): string {
 
 const UNAMBIGUOUS_ALTERNATIVE = /\S\s+(?:rather\s+than|instead\s+of|(?:an)?statt|gegenüber)\s+\S/iu;
 
+// A choice not to do something ("I chose not to use Redis", "Ich beschließe nicht, …") names no
+// chosen option.
+const NEGATED_CHOICE = /^(?:(?:to\s+)?not|never|nicht|nie|kein\w*|es\s+nicht|das\s+nicht)\b/iu;
+const GERMAN_NEGATED_INFINITIVE = /\bnicht\b[^,;]*\bzu\s+\p{L}+$/iu;
+
+function negatedChoice(rest: string): boolean {
+  return NEGATED_CHOICE.test(rest) || GERMAN_NEGATED_INFINITIVE.test(rest);
+}
+
 export function chosenOption(
   claim: string,
 ): { readonly key: string; readonly clear: boolean } | undefined {
   const opener = choiceOpening(claim);
-  if (opener === undefined) return;
+  if (opener === undefined || negatedChoice(claim.slice(opener.text.length))) return;
   const key = optionKey(claim.slice(opener.text.length));
   return key === ""
     ? undefined
@@ -176,6 +189,12 @@ function namesOptionWithSharedPurpose(options: readonly string[], option: string
   const withoutPurpose = (text: string): string =>
     text.endsWith(purpose) ? text.slice(0, -purpose.length) : text;
   return namesExactlyOne(options.map(withoutPurpose), withoutPurpose(option));
+}
+
+/** Whether a clause states a comparison ("I compared …", "Ich habe … verglichen"). */
+export function isComparisonClause(clause: string): boolean {
+  const perfect = COMPARISON_PERFECT_CLOSER.test(clause);
+  return (perfect ? COMPARISON_PERFECT_OPENER : COMPARISON_OPENER).test(clause);
 }
 
 export function comparisonIncludesOption(comparison: string, option: string): boolean {

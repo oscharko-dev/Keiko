@@ -456,6 +456,28 @@ describe("extractSalientMemories", () => {
   );
 
   it.each([
+    ["I compared tea, coffee, and cocoa with milk", "I chose milk", "I chose cocoa with milk"],
+    [
+      "Ich habe Tee, Kaffee und Kakao mit Milch verglichen",
+      "Ich wähle Milch",
+      "Ich wähle Kakao mit Milch",
+    ],
+  ])(
+    "reads a list of more than two options as no two-way comparison (%s)",
+    async (comparison, qualifier, listed) => {
+      for (const choice of [qualifier, listed]) {
+        const learned = candidates(
+          await learn(`${comparison}. ${choice}.`, [fact(choice, choice, { type: "decision" })]),
+        );
+        expect(learned.map((outcome) => outcome.proposal.body)).toEqual([choice]);
+        for (const outcome of learned) {
+          expect(JSON.stringify(outcome.proposal.payload ?? null)).not.toContain(comparison);
+        }
+      }
+    },
+  );
+
+  it.each([
     [
       "I picked up a parcel before lunch. I picked up groceries for the weekend.",
       "I picked the smaller kit rather than the larger kit",
@@ -468,6 +490,45 @@ describe("extractSalientMemories", () => {
       expect(bodies(await learn(`${decision}.`, []))).toEqual([decision]);
     },
   );
+
+  it.each([
+    "I decided to set the batch window to 02:20",
+    "I chose CockroachDB for the storage of project Atlas",
+    "I chose ArangoDB for the storage of project Borealis",
+    "Ich habe mich entschieden, das Batch-Fenster auf 02:20 zu setzen",
+    "Ich habe beschlossen, das Batch-Fenster auf 02:20 zu setzen",
+    "Ich wähle CockroachDB für die Speicherung von Projekt Atlas",
+  ])("stores a lone explicit decision when extraction returns nothing (%s)", async (decision) => {
+    const learned = candidates(await learn(`${decision}.`, []));
+    expect(learned.map((outcome) => [outcome.proposal.body, outcome.proposal.type])).toEqual([
+      [decision, "decision"],
+    ]);
+  });
+
+  it.each([
+    "I chose not to use Redis",
+    "I decided to not use Redis for the cache",
+    "I have decided to never use Redis",
+    "Ich beschließe nicht, Redis zu nutzen",
+    "Ich habe mich entschieden, es nicht zu tun",
+    "Ich habe beschlossen, Redis nicht zu nutzen",
+    "Ich wähle keinen Cache",
+  ])("stores no chosen option for a choice not to do something (%s)", async (sentence) => {
+    expect(await learn(`${sentence}.`, [])).toEqual([]);
+  });
+
+  it.each([
+    ["I compared cork, which is cheap, and felt", "I chose felt"],
+    ["Ich habe Kork, der billig ist, und Filz verglichen", "Ich wähle Filz"],
+  ])("reads an aside after a compared option as no list (%s)", async (comparison, choice) => {
+    const [selected] = candidates(await learn(`${comparison}. ${choice}.`, []));
+    expect(selected?.proposal.payload).toMatchObject({
+      entries: [
+        { key: "decision", value: choice },
+        { key: "comparison", value: comparison },
+      ],
+    });
+  });
 
   it.each([
     {
