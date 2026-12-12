@@ -1072,7 +1072,8 @@ describe("pinned native OpenCode Code Mode cancellation", () => {
           expect(await activeIds(run)).toEqual([]);
           expect(Date.now() - stoppedAt).toBeLessThan(10_000);
           await turn.settled;
-          // The producer settles the program's part as aborted, its pending fetch with it.
+          // The producer settles the program's part as aborted and, since 2.5.1, names its pending
+          // fetch interrupted rather than failed.
           const program = (await run.client.messages(run.sessionId))
             .flatMap((message): unknown[] =>
               Array.isArray(message.content) ? (message.content as unknown[]) : [],
@@ -1082,7 +1083,7 @@ describe("pinned native OpenCode Code Mode cancellation", () => {
           expect(object(program?.state)).toMatchObject({
             status: "error",
             error: { type: "aborted" },
-            metadata: { toolCalls: [{ tool: "fetch", status: "error" }] },
+            metadata: { toolCalls: [{ tool: "fetch", status: "interrupted" }] },
           });
           expect(await sessionOutcome(run, run.sessionId)).toBe("interrupted");
           // The program never got an answer, and no later model call continued as if it had.
@@ -1487,11 +1488,12 @@ describe("pinned native OpenCode session tree: questions", () => {
           const [question] = await pending(owners);
           const refusedAt = Date.now();
           await expect(owners.questions.reject(question?.id ?? "")).resolves.toBe(true);
-          // The runtime interrupts the turn and writes no idle message: Keiko settles it from the
-          // runtime's own interruption, in a fraction of a second, not at the run's deadline.
+          // The runtime interrupts the turn, and since 2.5.1 records one idle message for it: Keiko
+          // settles it from the runtime's own interruption, in a fraction of a second, not at the
+          // run's deadline, and the idle message settles nothing a second time (one line below).
           await expect(turn.settled).resolves.toBe("interrupted");
           expect((turn.at() ?? Infinity) - refusedAt).toBeLessThan(5_000);
-          expect(await idleTimes(run)).toEqual([]);
+          expect(await idleTimes(run)).toHaveLength(1);
           expect(await activeIds(run)).toEqual([]);
           expect(
             owners.activityLog.events.filter(
