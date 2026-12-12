@@ -27,6 +27,8 @@ import {
 import { selectWorkspaceFileTarget } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import type { EditorDocumentSymbol } from "@oscharko-dev/keiko-editor";
 import dynamic from "next/dynamic";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import {
   useCallback,
   useEffect,
@@ -127,13 +129,29 @@ function splitResizerClassName(direction: EditorSplitDirection): string {
   return `ed-pane-resizer ${editorWidgetStyles.paneResizer} ${directionClass}`;
 }
 
-const EditorRuntimeWidget = dynamic<EditorRuntimeWidgetProps>(
-  () => import("./EditorRuntimeWidget"),
-  {
-    ssr: false,
-    loading: EditorSurfaceLoading,
-  },
-);
+// The Monaco surface chunk loads beside the runtime card, so the card never renders its surface
+// before that chunk arrived. A surface that suspends even a few milliseconds otherwise commits its
+// loading fallback and waits out React's ~300 ms Suspense reveal throttle (D12 B4, #4673). A failed
+// preload is reported and leaves the surface to its own loader, which retries the chunk.
+async function loadEditorRuntimeWidget(): Promise<typeof import("./EditorRuntimeWidget")> {
+  const [runtime, [surface]] = await Promise.all([
+    import("./EditorRuntimeWidget"),
+    Promise.allSettled([import("./EditorSurface")]),
+  ]);
+  if (surface.status === "rejected") {
+    reportClientDiagnostic("Editor surface could not be preloaded.", {
+      kind: "other",
+      errorKind: "unavailable",
+      errorEvidence: clientErrorEvidence(surface.reason),
+    });
+  }
+  return runtime;
+}
+
+const EditorRuntimeWidget = dynamic<EditorRuntimeWidgetProps>(loadEditorRuntimeWidget, {
+  ssr: false,
+  loading: EditorSurfaceLoading,
+});
 
 function normalizedEditorRoot(root: string): string | undefined {
   return selectWorkspaceFileTarget(root, "__root_identity__")?.root;
