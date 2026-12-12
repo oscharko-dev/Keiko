@@ -276,7 +276,7 @@ const SIGNING_FAILURE_PATTERN =
 // Git's own refusal while another operation holds the index lock, under the pinned C locale
 // ("Unable to create '<git-dir>/index.lock': File exists."). Like the verified lanes'
 // `isGitIndexLockHeld`, it is a `conflict` the person can retry once that operation is done.
-const INDEX_LOCK_HELD_PATTERN = /index\.lock['"]?: File exists/u;
+const INDEX_LOCK_HELD_PATTERN = /Unable to create '[^'\n]*[\\/]index\.lock': File exists/u;
 
 function failureFromGitExit(
   result: CommandResult,

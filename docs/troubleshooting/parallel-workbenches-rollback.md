@@ -25,7 +25,7 @@ local UI database. The server reports
 Parallel Workbenches add schema migration V95 to the local UI database (`~/.keiko/keiko-ui.db`): every
 Coding runtime snapshot records the Workbench it belongs to, and the one-live-run rule holds per
 Workbench instead of per process (ADR-0187). Rows written before V95 belong to the first Workbench.
-The migration is additive, but an older build checks the schema version and refuses any database
+The migration adds a column and rebuilds the one-live-run index, and an older build checks the schema version and refuses any database
 that is newer than it knows. Keiko ships no reverse migration, so reverting executable code alone
 does not give a usable installation.
 
@@ -42,6 +42,9 @@ restart Keiko:
 ```sh
 KEIKO_PARALLEL_SESSION_LIMIT=1
 ```
+
+Confirm the value the server uses on `/api/health`: a value that is not a whole number from 1
+falls back to the default of five.
 
 With a limit of one, Keiko opens one Chat and one Coding Workbench at a time, and that Workbench
 uses the same runtime, requests and stored rows as before parallel Workbenches. This is the
