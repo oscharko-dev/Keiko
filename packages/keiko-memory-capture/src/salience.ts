@@ -942,6 +942,8 @@ const RULE_WORD_RE =
   /(?:^|[^\p{L}])(?:must|always|never|muss|müssen|soll(?:en)?|immer|nie)(?![\p{L}\p{N}])/iu;
 const CHOICE_CONDITION_RE =
   /(?:^|[^\p{L}])(?:wenn|falls|sobald|if|when|while|unless|although|obwohl)(?![\p{L}\p{N}])/iu;
+const CHOICE_PROVISO_RE =
+  /(?:^|[^\p{L}])(?:provided|providing|as long as|so long as|on condition|sofern|solange|vorausgesetzt|es sei denn)(?![\p{L}\p{N}])/iu;
 
 function statedItem(
   evidence: string,
@@ -973,15 +975,33 @@ function admittedComparison(
 }
 
 // The choice a claim states: a comma or dash may set off an aside about the option (", which works
-// well this month") or a statement of its own (", this week we confirmed the budget"), which is not
-// part of it. The claim stays whole where the break sets off the choice's own time limit or where
-// the choice comes only after the break ("Ich habe mich entschieden, ausnahmsweise …").
+// well this month", ", a material that suits this trip") or a statement of its own (", this week we
+// confirmed the budget"), which is not part of it. Only such a positively recognised aside is cut:
+// a list of options (", felt and wool"), the choice's own time limit and a choice that comes only after the break ("Ich habe mich entschieden,
+// ausnahmsweise …") stay whole.
 function statedClaim(claim: string): string {
-  const [headEnd] = segmentEnds(claim);
-  if (headEnd === undefined || headEnd === claim.length || timeLimitEnd(claim) !== undefined)
-    return claim;
-  const choice = claim.slice(0, headEnd).trimEnd();
-  return chosenOption(choice) === undefined ? claim : choice;
+  if (timeLimitEnd(claim) !== undefined) return claim;
+  const ends = segmentEnds(claim);
+  for (let index = 1; index < ends.length; index += 1) {
+    const segment = claim.slice((ends[index - 1] ?? 0) + 1, ends[index]);
+    if (!isAside(segment)) continue;
+    const choice = claim.slice(0, ends[index - 1]).trimEnd();
+    return chosenOption(choice) === undefined ? claim : choice;
+  }
+  return claim;
+}
+
+// An appositive names what the option is ("a material that suits this trip", "ein Material, das …");
+// an indefinite article before a list ("a felt panel and wool") opens another option instead.
+const APPOSITIVE_OPENING_RE = /^(?:an?|ein(?:e[nmrs]?)?)\s/iu;
+const LIST_JOINER_RE = /(?<![\p{L}\p{N}])(?:and|or|und|oder|sowie)(?![\p{L}\p{N}])/iu;
+
+function isAside(segment: string): boolean {
+  const text = segment.trim();
+  if (RELATIVE_OPENING_RE.test(text) || opensOwnStatement(text)) return true;
+  if (!APPOSITIVE_OPENING_RE.test(text)) return false;
+  const beforeRelative = text.split(/(?<![\p{L}\p{N}])(?:which|that|who)(?![\p{L}\p{N}])/iu)[0];
+  return !LIST_JOINER_RE.test(beforeRelative ?? text);
 }
 
 // The claims a choice is made against: those beside it, up to the previous and the next choice. A
@@ -998,6 +1018,11 @@ function comparisonContext(
   return [...claims.slice(start, index), ...claims.slice(index + 1, end)];
 }
 
+// A condition after the claim ("…, provided it passes the fire test") stays in the evidence.
+function statesCondition(rest: string): boolean {
+  return CHOICE_CONDITION_RE.test(rest) || CHOICE_PROVISO_RE.test(rest);
+}
+
 function statedChoices(sentences: readonly string[], input: SalienceInput): StatedChoices {
   const clauses = sentences.flatMap(decisionClauses).map((clause) => clause.trim());
   const claims = clauses.map((clause) => claimClause(clause));
@@ -1009,7 +1034,7 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     const claim = statedClaim(whole);
     const option = chosenOption(claim);
     if (option === undefined) return [];
-    const evidence = CHOICE_CONDITION_RE.test(clause.slice(whole.length)) ? clause : claim;
+    const evidence = statesCondition(clause.slice(whole.length)) ? clause : claim;
     const comparison = admittedComparison(clauses[index - 1], option.key, input);
     if (!option.clear && comparison === undefined) return [];
     if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);

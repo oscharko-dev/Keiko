@@ -709,6 +709,33 @@ describe("extractSalientMemories", () => {
   );
 
   it.each([
+    "I chose cork, felt and wool",
+    "I chose cork, a felt panel and wool",
+    "Ich wähle Kork, Filz und Wolle",
+    "I chose cork, provided it passes the fire test",
+    "I chose cork, unless the budget changes",
+    "I chose cork, as long as it stays in stock",
+    "Ich wähle Kork, sofern er die Brandprüfung besteht",
+    "Ich wähle Kork, vorausgesetzt er besteht die Brandprüfung",
+    "Ich wähle Kork, es sei denn das Budget ändert sich",
+  ])("keeps a list or a condition with the choice it belongs to (%s)", async (sentence) => {
+    expect(bodies(await learn(`${sentence}.`, []))).toEqual([sentence]);
+    const item = fact(sentence, sentence, { type: "decision" });
+    expect(bodies(await learn(`${sentence}.`, [item]))).toEqual([sentence]);
+  });
+
+  it.each([
+    ["I chose cork, felt and wool, which are cheap this month.", "I chose cork, felt and wool"],
+    ["I chose cork for the walls, a material that suits this trip.", "I chose cork for the walls"],
+    [
+      "Ich wähle Kork für die Wände, ein Material, das diese Reise mag.",
+      "Ich wähle Kork für die Wände",
+    ],
+  ])("cuts only the aside after a list or an appositive (%s)", async (text, choice) => {
+    expect(bodies(await learn(text, []))).toEqual([choice]);
+  });
+
+  it.each([
     [
       "I chose cork. I chose felt for the ceiling. I compared cork for the walls and cork for the floors.",
       "I chose cork",

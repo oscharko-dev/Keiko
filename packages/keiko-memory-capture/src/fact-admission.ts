@@ -537,9 +537,14 @@ const ENGLISH_OTHER_PRONOUN_RE = anyWordPattern(["he", "she", "him", "her", "the
 // The claim ends where its reason, condition or time begins: in "Ich nutze Tabellen, weil sie
 // übersichtlich sind" the "sie" is the tables. "Ich mag, dass sie pünktlich ist" keeps its object.
 // Each alternative starts only at the first of a run of spaces, so a long run stays linear.
+// A condition set off after a claim limits it without being part of what it states: ", unless the
+// budget changes", ", sofern er die Prüfung besteht".
+const CONDITION_CLAUSE_RE =
+  /(?<!\s),\s*(?:unless|provided|providing|so long as|on condition|sofern|solange|vorausgesetzt|es sei denn|außer wenn)(?![\p{L}\p{N}])/iu;
 const CLAIM_END_RES: readonly RegExp[] = [
   /(?<![\s,])[,\s]\s*(?:weil|denn|obwohl|because|although|since)(?![\p{L}\p{N}])/iu,
   /(?<!\s),\s*(?:da|wenn|falls|sobald|as|when|if|while)(?![\p{L}\p{N}])/iu,
+  CONDITION_CLAUSE_RE,
 ];
 // A reason that is someone else's wish, word or taste: "weil Anna es so will", "because they asked".
 // Each language has its own words: English "will" is the future, German "will" a wish.
