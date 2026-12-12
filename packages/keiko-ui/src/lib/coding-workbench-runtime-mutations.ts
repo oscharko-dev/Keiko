@@ -177,6 +177,7 @@ function startRequest(
     ...startPromptInputs(options),
     ...(options.jiraPodId === undefined ? {} : { jiraPodId: options.jiraPodId }),
     ...(options.githubPodId === undefined ? {} : { githubPodId: options.githubPodId }),
+    ...(options.knowledgeScopes === undefined ? {} : { knowledgeScopes: options.knowledgeScopes }),
     ...(options.connectorScopes === undefined ? {} : { connectorScopes: options.connectorScopes }),
     ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
   };

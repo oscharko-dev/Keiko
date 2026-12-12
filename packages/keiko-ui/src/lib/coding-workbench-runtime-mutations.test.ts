@@ -370,6 +370,26 @@ describe("createStartMutation", () => {
     expect(bare?.[0]).not.toHaveProperty("jiraPodId");
   });
 
+  it("sends the Knowledge Pods the person switched on, and no key when none was", async () => {
+    const knowledgeScopes = [
+      { kind: "capsule" as const, capsuleId: "specs" },
+      { kind: "capsule-set" as const, capsuleSetId: "all" },
+    ];
+    const state = stateWithRun(null, { canStart: true });
+    await createStartMutation("implement the requirement", state, {
+      projectMemoryEnabled: true,
+      expectedWorkspaceRoot: EXPECTED_ROOT,
+      knowledgeScopes,
+    }).run(SIGNAL);
+    await createStartMutation("implement the requirement", state, {
+      projectMemoryEnabled: true,
+      expectedWorkspaceRoot: EXPECTED_ROOT,
+    }).run(SIGNAL);
+    const [picked, bare] = apiMocks.startCodingWorkbenchRuntime.mock.calls.slice(-2);
+    expect(picked?.[0]).toMatchObject({ knowledgeScopes });
+    expect(bare?.[0]).not.toHaveProperty("knowledgeScopes");
+  });
+
   it("sends the MCP servers the person selected, keeps an empty selection, and no key when none was", async () => {
     const state = stateWithRun(null, { canStart: true });
 

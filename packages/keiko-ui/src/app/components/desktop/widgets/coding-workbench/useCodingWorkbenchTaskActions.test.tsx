@@ -140,6 +140,18 @@ describe("starting a task", () => {
     expect(vi.mocked(bare.actions.start).mock.calls[0]?.[1]).not.toHaveProperty("jiraPodId");
   });
 
+  it("sends the Knowledge Pods switched on with the start, and no key when none was", async () => {
+    const knowledgeScopes = [{ kind: "capsule" as const, capsuleId: "specs" }];
+    const picked = setup({ knowledgeScopes });
+    const bare = setup();
+    act(() => picked.result.current.composer.onStart("implement the requirement"));
+    act(() => bare.result.current.composer.onStart("implement the requirement"));
+    await waitFor(() => expect(picked.actions.start).toHaveBeenCalledOnce());
+    await waitFor(() => expect(bare.actions.start).toHaveBeenCalledOnce());
+    expect(vi.mocked(picked.actions.start).mock.calls[0]?.[1]).toMatchObject({ knowledgeScopes });
+    expect(vi.mocked(bare.actions.start).mock.calls[0]?.[1]).not.toHaveProperty("knowledgeScopes");
+  });
+
   it("sends the MCP servers selected in the composer with the start, and no key when none was", async () => {
     const narrowed = setup({ mcpServers: ["alpha", "wiki"] });
     const none = setup({ mcpServers: [] });

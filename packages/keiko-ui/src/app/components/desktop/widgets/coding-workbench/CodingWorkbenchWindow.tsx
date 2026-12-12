@@ -2336,6 +2336,7 @@ function WorkbenchColumns(
     projectMemoryEnabled,
     jiraPodId: connectors.jiraPodId,
     githubPodId: connectors.githubPodId,
+    knowledgeScopes: connectors.knowledgeScopes,
     connectorScopes: connectors.connectorScopes,
     mcpServers: connectors.mcpServers,
     conversationId: history.conversationId,

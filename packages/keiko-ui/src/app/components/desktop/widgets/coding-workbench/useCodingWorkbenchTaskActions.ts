@@ -2,6 +2,7 @@
 
 import type {
   CodingWorkbenchConnectorScope,
+  CodingWorkbenchKnowledgeScope,
   CodingWorkbenchMode,
 } from "@oscharko-dev/keiko-contracts";
 
@@ -28,6 +29,8 @@ export interface TaskActionsInput {
   /** The Jira Pod picked in the composer for the next start; absent starts without Jira. */
   readonly jiraPodId?: string | undefined;
   readonly githubPodId?: string | undefined;
+  /** The Knowledge Pods switched on in the composer; absent reads none. */
+  readonly knowledgeScopes?: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   /** The MCP servers selected in the composer for the next start; absent offers every one. */
   readonly mcpServers?: readonly string[] | undefined;
@@ -95,6 +98,7 @@ function beginStart(
         ...startPromptInputs(inputs),
         ...(input.jiraPodId === undefined ? {} : { jiraPodId: input.jiraPodId }),
         ...(input.githubPodId === undefined ? {} : { githubPodId: input.githubPodId }),
+        ...(input.knowledgeScopes === undefined ? {} : { knowledgeScopes: input.knowledgeScopes }),
         ...(input.connectorScopes === undefined ? {} : { connectorScopes: input.connectorScopes }),
         ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
       });

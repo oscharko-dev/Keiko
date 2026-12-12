@@ -450,3 +450,84 @@ describe("ConnectorsMenu", () => {
     expect(await axe(document.body)).toHaveNoViolations();
   });
 });
+
+describe("ConnectorsMenu Knowledge Pods", () => {
+  const knowledge = (
+    overrides: Partial<NonNullable<ConnectorsMenuProps["knowledge"]>> = {},
+  ): NonNullable<ConnectorsMenuProps["knowledge"]> => ({
+    pods: [
+      { id: "capsule:specs", name: "Product specs", ready: true },
+      { id: "capsule-set:all", name: "All requirements", ready: true },
+      { id: "capsule:new", name: "New uploads", ready: false },
+    ],
+    selected: [],
+    loading: false,
+    failed: false,
+    onToggle: vi.fn(),
+    ...overrides,
+  });
+
+  it("switches several Pods on, counts them and keeps a not-ready Pod off", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    const { container } = render(
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          knowledge: knowledge({ onToggle, selected: ["capsule:specs", "capsule-set:all"] }),
+        })}
+      />,
+    );
+    const panel = await openMenu(user, "Connectors: 2 active");
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    expect(within(section).getByRole("switch", { name: /Product specs/ })).toBeChecked();
+    expect(within(section).getByRole("switch", { name: /All requirements/ })).toBeChecked();
+    const notReady = within(section).getByRole("switch", { name: /New uploads/ });
+    expect(notReady).toBeDisabled();
+    expect(notReady).toHaveTextContent("Not ready yet");
+    expect(notReady).toHaveAccessibleDescription("The task reads only the Pods switched on here.");
+    await user.click(within(section).getByRole("switch", { name: /Product specs/ }));
+    expect(onToggle).toHaveBeenLastCalledWith("capsule:specs", false);
+    expect(await axe(container)).toHaveNoViolations();
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("says when there are no Pods, and disables every switch when the list failed", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ConnectorsMenu {...props({ knowledge: knowledge({ pods: [] }) })} />,
+    );
+    const panel = await openMenu(user);
+    expect(within(panel).getByText("No Knowledge Pods yet")).toBeInTheDocument();
+    rerender(<ConnectorsMenu {...props({ knowledge: knowledge({ failed: true }) })} />);
+    const section = within(screen.getByRole("region", { name: "Connectors" })).getByRole("region", {
+      name: "Knowledge Pods",
+    });
+    for (const row of within(section).getAllByRole("switch")) expect(row).toBeDisabled();
+  });
+
+  it("renders no Knowledge section where the surface offers none", async () => {
+    const user = userEvent.setup();
+    render(<ConnectorsMenu {...props()} />);
+    const panel = await openMenu(user);
+    expect(within(panel).queryByRole("region", { name: "Knowledge Pods" })).toBeNull();
+  });
+
+  it.each(["de"] as const)("names the section and its help in %s", async (locale) => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <ConnectorsMenu {...props({ knowledge: knowledge() })} />
+      </I18nProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: /Konnektoren/ }));
+    expect(screen.getByRole("region", { name: "Knowledge Pods" })).toHaveTextContent(
+      "Die Aufgabe liest nur die hier eingeschalteten Pods.",
+    );
+    expect(screen.getByRole("switch", { name: /New uploads/ })).toHaveTextContent(
+      "Noch nicht bereit",
+    );
+  });
+});

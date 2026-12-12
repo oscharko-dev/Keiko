@@ -23,6 +23,14 @@ export interface GitHubPodSelectionMenu {
   readonly onChange: (podId: string | null) => void;
 }
 
+export interface KnowledgePodSelectionMenu {
+  readonly pods: readonly PodChoice[];
+  readonly selected: readonly string[];
+  readonly loading: boolean;
+  readonly failed: boolean;
+  readonly onToggle: (podId: string, on: boolean) => void;
+}
+
 export interface ConnectorsMenuProps {
   readonly servers: readonly McpServerChoice[];
   /** Absent: every enabled server is offered. */
@@ -30,6 +38,8 @@ export interface ConnectorsMenuProps {
   readonly pods: readonly PodChoice[];
   readonly boundPodId: string | undefined;
   readonly github?: GitHubPodSelectionMenu | undefined;
+  /** Knowledge Pods a Coding run may read; several may be switched on at once. */
+  readonly knowledge?: KnowledgePodSelectionMenu | undefined;
   /** Explicit selection for the currently bound Jira Pod; absent never grants administration. */
   readonly jiraAdministrationEnabled?: boolean | undefined;
   readonly onJiraAdministrationChange?: ((enabled: boolean) => void) | undefined;
@@ -67,10 +77,13 @@ export function activeConnectorCount(
   selected: readonly string[] | undefined,
   boundPodId: string | undefined,
   githubPodId?: string,
+  knowledgePodCount = 0,
 ): number {
   const chosen = selected === undefined ? undefined : new Set(selected);
   const mcp = servers.filter((server) => chosen?.has(server.name) ?? true).length;
-  return mcp + Number(boundPodId !== undefined) + Number(githubPodId !== undefined);
+  return (
+    mcp + Number(boundPodId !== undefined) + Number(githubPodId !== undefined) + knowledgePodCount
+  );
 }
 
 function ConnectorsIcon(): ReactNode {
@@ -301,6 +314,56 @@ function GitHubPodSection({
   );
 }
 
+function KnowledgePodSection({
+  menu,
+  busy,
+  onManage,
+}: {
+  readonly menu: KnowledgePodSelectionMenu;
+  readonly busy: boolean;
+  readonly onManage: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  const helpId = useId();
+  const chosen = new Set(menu.selected);
+  return (
+    <section className={styles.cmpSection} aria-label={t("chat.connectors.knowledge")}>
+      <SectionHeader
+        title={t("chat.connectors.knowledge")}
+        manageLabel={t("chat.connectors.manage")}
+        onManage={onManage}
+      />
+      {menu.pods.length === 0 && !menu.loading ? (
+        <p className={styles.cmpEmpty}>
+          {t(menu.failed ? "chat.connectors.failed" : "chat.connectors.noKnowledgePods")}
+        </p>
+      ) : null}
+      {menu.pods.map((pod) => {
+        const on = chosen.has(pod.id);
+        return (
+          <SwitchRow
+            key={pod.id}
+            label={pod.name}
+            checked={on}
+            disabled={busy || menu.failed || (!pod.ready && !on)}
+            tone={pod.ready ? "connected" : "attention"}
+            hint={pod.ready ? undefined : t("chat.connectors.knowledgeNotReady")}
+            describedBy={helpId}
+            onToggle={(next) => {
+              menu.onToggle(pod.id, next);
+            }}
+          />
+        );
+      })}
+      {menu.pods.length === 0 ? null : (
+        <p id={helpId} className={styles.cmpEmpty}>
+          {t("chat.connectors.knowledgeHelp")}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function JiraAdministrationControl(props: PodSectionProps): ReactNode {
   const t = useTranslate();
   const helpId = useId();
@@ -363,6 +426,13 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
       {props.github === undefined ? null : (
         <GitHubPodSection menu={props.github} busy={props.busy} onManage={props.onManagePods} />
       )}
+      {props.knowledge === undefined ? null : (
+        <KnowledgePodSection
+          menu={props.knowledge}
+          busy={props.busy}
+          onManage={props.onManagePods}
+        />
+      )}
       {props.mode === undefined ? null : <ModeSection mode={props.mode} busy={props.busy} />}
       {props.failed ? (
         <p role="alert" className={styles.cmpError}>
@@ -387,6 +457,7 @@ export function ConnectorsMenu({ onOpen, ...body }: ConnectorsMenuProps): ReactN
     body.selectedServers,
     body.boundPodId,
     body.github?.boundPodId,
+    body.knowledge?.selected.length,
   );
   const label = t("chat.connectors.title");
   return (
