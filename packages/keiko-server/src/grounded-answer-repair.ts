@@ -50,6 +50,7 @@ export interface GroundedRepairContext {
           | "pendingSynthesisUsage"
           | "takeFailedSynthesisUsage"
           | "reservedSynthesisOutputTokens"
+          | "logicalSynthesisOutputTokens"
           | "completedSynthesisCalls"
         >
       | undefined;
@@ -102,19 +103,21 @@ function hasParsedRepairCitations(ctx: GroundedRepairContext): boolean {
 function repairBudgetExhausted(ctx: GroundedRepairContext): boolean {
   const budget = ctx.budget ?? ctx.pack?.budget;
   if (budget === undefined) return true;
-  const usage = repairExistingUsage(ctx);
   return (
     (ctx.deadlineAtMs !== undefined && ctx.nowMs() >= ctx.deadlineAtMs) ||
     budget.modelInputTokensMax <= (ctx.pack?.usage.modelInputTokens ?? 0) ||
-    budget.modelOutputTokensMax <= usage.completionTokens
+    budget.modelOutputTokensMax <= repairSpentOutputTokens(ctx)
   );
 }
 
-function repairExistingUsage(ctx: GroundedRepairContext): GroundedAnswerResult["usage"] {
-  return {
-    promptTokens: (ctx.pack?.usage.modelInputTokens ?? 0) + ctx.answer.usage.promptTokens,
-    completionTokens: (ctx.pack?.usage.modelOutputTokens ?? 0) + ctx.answer.usage.completionTokens,
-  };
+// The output the repair's grant has left is the turn's LOGICAL synthesis output (Codex review #8),
+// the same accounting the synthesis call admission applies: an attempt the gateway retried as the
+// same logical attempt, a steered correction and a confirmed tool round all left the grant (the
+// turn's Authority Envelope bounds those), so their output must not skip a repair the admission
+// would allow. The physical totals stay in the usage and spend evidence.
+function repairSpentOutputTokens(ctx: GroundedRepairContext): number {
+  const logical = ctx.deps.answerer?.logicalSynthesisOutputTokens?.();
+  return (ctx.pack?.usage.modelOutputTokens ?? 0) + (logical ?? ctx.answer.usage.completionTokens);
 }
 
 function combinedRepairAnswer(
@@ -178,10 +181,7 @@ function repairOptions(ctx: GroundedRepairContext): GroundedAnswerOptions {
     throw new TypeError("Citation repair requires the original turn budget");
   return {
     modelInputTokensMax: budget.modelInputTokensMax - (ctx.pack?.usage.modelInputTokens ?? 0),
-    modelOutputTokensMax:
-      budget.modelOutputTokensMax -
-      (ctx.pack?.usage.modelOutputTokens ?? 0) -
-      ctx.answer.usage.completionTokens,
+    modelOutputTokensMax: budget.modelOutputTokensMax - repairSpentOutputTokens(ctx),
     signal: ctx.deps.signal,
     deadlineAtMs: ctx.deadlineAtMs,
   };

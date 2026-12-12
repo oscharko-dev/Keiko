@@ -1760,6 +1760,7 @@ function createGatewayAnswerer(
     pendingSynthesisUsage: synthesis.pendingUsage,
     takeFailedSynthesisUsage: synthesis.takeUsage,
     reservedSynthesisOutputTokens: synthesis.reservedOutputTokens,
+    logicalSynthesisOutputTokens: synthesis.logicalOutputTokens,
     answer: (question, pack, options) => gatewayGroundedAnswer(ctx, question, pack, options ?? {}),
     repair: (question, pack, original, options) =>
       gatewayGroundedAnswer(

@@ -271,6 +271,7 @@ export interface HybridAnswerer {
   readonly pendingSynthesisUsage?: GroundedSynthesisCallBudget["pendingUsage"];
   readonly takeFailedSynthesisUsage?: GroundedSynthesisCallBudget["takeUsage"];
   readonly reservedSynthesisOutputTokens?: GroundedSynthesisCallBudget["reservedOutputTokens"];
+  readonly logicalSynthesisOutputTokens?: GroundedSynthesisCallBudget["logicalOutputTokens"];
   readonly completedSynthesisCalls?: GroundedSynthesisCallBudget["completed"];
   readonly repair?: (
     original: string,
@@ -1084,6 +1085,7 @@ export function createHybridAnswerer(
       takeFailedSynthesisUsage: (): ReturnType<GroundedSynthesisCallBudget["takeUsage"]> =>
         synthesisBudget.takeUsage(),
       reservedSynthesisOutputTokens: (): number => synthesisBudget.reservedOutputTokens(),
+      logicalSynthesisOutputTokens: (): number => synthesisBudget.logicalOutputTokens(),
       completedSynthesisCalls: (): number => synthesisBudget.completed(),
       repair: (original: string, options: GroundedAnswerOptions): Promise<GroundedAnswerPayload> =>
         hybridGatewayRepair(ctx, original, options),

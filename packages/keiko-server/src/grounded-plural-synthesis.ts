@@ -37,6 +37,7 @@ type PluralSynthesisMetadata = Pick<
   | "pendingSynthesisUsage"
   | "takeFailedSynthesisUsage"
   | "reservedSynthesisOutputTokens"
+  | "logicalSynthesisOutputTokens"
 >;
 
 export function pluralSynthesisMetadata(source: PluralSynthesisMetadata): PluralSynthesisMetadata {
@@ -56,6 +57,9 @@ export function pluralSynthesisMetadata(source: PluralSynthesisMetadata): Plural
     ...(source.reservedSynthesisOutputTokens === undefined
       ? {}
       : { reservedSynthesisOutputTokens: source.reservedSynthesisOutputTokens }),
+    ...(source.logicalSynthesisOutputTokens === undefined
+      ? {}
+      : { logicalSynthesisOutputTokens: source.logicalSynthesisOutputTokens }),
   };
 }
 

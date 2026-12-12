@@ -812,6 +812,27 @@ describe("the shared two-call ceiling across actual configured gateway synthesis
     expect(readPersistedActivityLog(stateDir)).toContain('"op":"gateway.retry.scheduled"');
   });
 
+  // Codex review #8: an attempt reset after unmeasured output is retried as the same logical
+  // synthesis attempt, so its reserved output leaves the logical grant. The citation repair is
+  // gated on that logical output, not on the physical total the usage evidence keeps.
+  it("repairs the citations of an answer recovered after an unmeasured reset", async () => {
+    const requests = installProvider([UNMEASURED_PARTIAL_FAULT, UNCITED, CITED]);
+    const { deps, chatId } = configuredRuntime(0, undefined, undefined, 1024, 32768, 600_000);
+    const result = await handleGroundedAsk(route(chatId), deps);
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ content: CITED });
+    expect(requests).toHaveLength(3);
+    const answer = result.body as GroundedAnswer;
+    if (answer.groundingKind !== "connected-context")
+      throw new TypeError("Expected folder grounding");
+    // The physical totals stay in the usage evidence: the reset attempt's reservation is charged.
+    const reset = requests[0];
+    if (reset === undefined) throw new TypeError("Expected the reset attempt");
+    expect(answer.contextPack.usage.modelOutputTokens).toBeGreaterThanOrEqual(
+      requestedOutputTokens(reset),
+    );
+  });
+
   it("retains the default provider breaker for genuine dispatched provider failures", async () => {
     const provider = await compatibilityLoopback();
     try {
