@@ -17,6 +17,7 @@ import {
   validateChatToolWriteApprovalView,
 } from "./chat-tool-authority.js";
 import {
+  DESKTOP_CHAT_MODEL_STATUS_STATES,
   CHAT_TOOL_BATCH_TOOL_NAME,
   isChatToolBatchProgress,
   type ChatToolExchange,
@@ -29,6 +30,14 @@ function isDesktopChatTokenData(data: unknown): boolean {
 
 function isDesktopChatErrorData(data: unknown): boolean {
   return isWireRecord(data) && typeof data.code === "string" && typeof data.message === "string";
+}
+
+function isDesktopChatModelStatusData(data: unknown): boolean {
+  return (
+    isWireRecord(data) &&
+    exactKeys(data, ["state"], "data").length === 0 &&
+    (DESKTOP_CHAT_MODEL_STATUS_STATES as readonly unknown[]).includes(data.state)
+  );
 }
 
 function isDesktopChatDoneData(data: unknown): boolean {
@@ -228,6 +237,8 @@ export function isDesktopChatStreamEvent(value: unknown): value is DesktopChatSt
       return isWireRecord(data);
     case "done":
       return isDesktopChatDoneData(data);
+    case "model-status":
+      return isDesktopChatModelStatusData(data);
     default:
       return false;
   }

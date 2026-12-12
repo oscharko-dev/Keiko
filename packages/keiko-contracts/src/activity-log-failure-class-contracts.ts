@@ -4459,6 +4459,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "chat-model-wait",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["chat.stream.model-status"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["chat.stream.model-status"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["chat.stream.model-status"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["chat.stream.model-status"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "coding-sidecar-gateway-retry",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

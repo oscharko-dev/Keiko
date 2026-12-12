@@ -23,10 +23,11 @@ describe("the time an MCP Chat tool may take", () => {
     );
   });
   it("keeps a read to its own work and lets the client's own ceiling answer first", () => {
-    // Owner decision 2026-11-24: 300 s, the external client's own call ceiling (was 60 s).
-    expect(MCP_EXTERNAL_CALL_MAX_MS).toBe(300_000);
+    // Owner decision 2026-12-12: thirty minutes, the external client's own call ceiling (was
+    // 300 s, and 60 s before that): a slow customer MCP server is not a broken one.
+    expect(MCP_EXTERNAL_CALL_MAX_MS).toBe(1_800_000);
     expect(declaration("read").descriptor.bounds.maxDurationMs).toBe(
-      300_000 + GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
+      1_800_000 + GOVERNED_TOOL_SETTLEMENT_GRACE_MS,
     );
     expect(declaration("read").descriptor.bounds.maxDurationMs).toBeGreaterThan(
       MCP_EXTERNAL_CALL_MAX_MS,

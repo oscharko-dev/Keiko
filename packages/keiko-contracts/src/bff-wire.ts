@@ -1467,6 +1467,7 @@ export const DESKTOP_CHAT_STREAM_EVENT_TYPES = [
   "tool-read-consent",
   "tool-write-approval",
   "tool-exchange",
+  "model-status",
 ] as const;
 export type DesktopChatStreamEventType = (typeof DESKTOP_CHAT_STREAM_EVENT_TYPES)[number];
 
@@ -1496,6 +1497,20 @@ export interface DesktopChatStreamErrorEvent {
     // and existing frames that omit it are unaffected.
     readonly correlationId?: string;
   };
+}
+
+/**
+ * What the gateway is doing for a turn that has not answered yet (owner decision 2026-12-12): the
+ * model's gateway is overloaded or unavailable and Keiko keeps retrying (`retrying`), or the
+ * gateway answered again after such a phase (`recovered`). A closed word only, never a provider
+ * status or message, so the Chat can say calmly that Keiko waits instead of looking stuck.
+ */
+export const DESKTOP_CHAT_MODEL_STATUS_STATES = ["retrying", "recovered"] as const;
+export type DesktopChatModelStatusState = (typeof DESKTOP_CHAT_MODEL_STATUS_STATES)[number];
+
+export interface DesktopChatStreamModelStatusEvent {
+  readonly event: "model-status";
+  readonly data: { readonly state: DesktopChatModelStatusState };
 }
 
 export interface DesktopChatStreamCancelledEvent {
@@ -1533,7 +1548,8 @@ export type DesktopChatStreamEvent =
   | DesktopChatStreamCancelledEvent
   | DesktopChatStreamReadConsentEvent
   | DesktopChatStreamWriteApprovalEvent
-  | DesktopChatStreamToolExchangeEvent;
+  | DesktopChatStreamToolExchangeEvent
+  | DesktopChatStreamModelStatusEvent;
 
 export type DesktopChatStreamTerminalEvent = Extract<
   DesktopChatStreamEvent,

@@ -14,7 +14,7 @@ import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "../atlassian/actionApprovalLimits.js";
 import type { McpChatCatalogTool } from "./mcpChatCatalogConsumer.js";
 
-// Owner decision 2026-11-24: a call may work as long as the external client lets it (300 s). The
+// Owner decision 2026-12-12: a call may work as long as the external client lets it (30 min). The
 // settlement grace on top lets the client's own timeout answer first, so a slow server ends as that
 // typed client failure instead of the catalog's generic deadline.
 const MCP_CHAT_CALL_MS = MCP_EXTERNAL_CALL_MAX_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS;

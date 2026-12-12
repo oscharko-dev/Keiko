@@ -33,6 +33,7 @@ import { logChatResponseMessages } from "./chat-activity.js";
 // JSON RouteResult BEFORE any SSE header so the client can fall back to the buffered route.
 
 import { startSseHeartbeat, openSseResponse } from "./sse.js";
+import { chatModelWaitTrace } from "./chat-model-wait.js";
 import { recordSseStreamFrame, whenSseWritable, writeSseFrame } from "./sse-write.js";
 import {
   STREAMING,
@@ -51,6 +52,7 @@ import { protectMemoryPromptRequest } from "./memory-turn-enablement.js";
 import type {
   ConversationMemoryResultWire,
   DesktopChatSendResponse,
+  DesktopChatModelStatusState,
   DesktopChatStreamEvent,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
@@ -536,6 +538,10 @@ async function streamWindowAttempt(
     attempt: run.attempt,
   });
   run.observeAssembly(assembly);
+  const modelWait = chatModelWaitTrace(
+    (state) => writeModelStatusFrame(ctx, run.controller, state),
+    ctx.correlationId,
+  );
   const request = protectMarkdownSkillRequest(
     protectMemoryPromptRequest(deps, assembly.memory, {
       modelId: admitted.prepared.modelId,
@@ -543,6 +549,7 @@ async function streamWindowAttempt(
       ...gatewayAssemblyOutputAllocation(assembly),
       logContext: { correlationId: ctx.correlationId },
       reasoningScope: `chat:${admitted.prepared.chat.id}`,
+      ...modelWait.policy,
     }),
     deps.store.markdownSkills,
     admitted.gatewayTurn.currentUserMessageId,
@@ -561,6 +568,23 @@ async function streamWindowAttempt(
     assembly,
     turn: await streamConversation(ctx, deps, stream, run.controller, run.termination),
   };
+}
+
+// One `model-status` frame on the turn's stream; nothing once the turn was cancelled or its stream
+// went away.
+function writeModelStatusFrame(
+  ctx: RouteContext,
+  controller: AbortController,
+  state: DesktopChatModelStatusState,
+): boolean {
+  if (controller.signal.aborted || isDetachedRequestResponse(ctx.res)) return false;
+  return writeSseFrame(
+    ctx.res,
+    sseMessage({ event: "model-status", data: { state } }),
+    controller,
+    undefined,
+    ctx.correlationId,
+  );
 }
 
 async function settleStreamWindowFailure(

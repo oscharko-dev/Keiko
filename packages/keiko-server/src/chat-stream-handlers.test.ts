@@ -1511,6 +1511,47 @@ describe("desktop chat SSE streaming handler", () => {
     }
   });
 
+  // Owner decision 2026-12-12: an overloaded gateway at peak hours is ridden out, and the person
+  // sees calmly that Keiko waits, then that the model answers again, before the first token.
+  it("rides out a gateway outage and tells the person Keiko keeps waiting", async () => {
+    const captured = captureResWithEvents();
+    const requests: GatewayCallRequest[] = [];
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("Unused")),
+      async *callStream(request: GatewayCallRequest): AsyncGenerator<GatewayStreamChunk> {
+        requests.push(request);
+        request.retryObserver?.({ kind: "scheduled", attempt: 1, retryPolicy: "outage-window" });
+        request.retryObserver?.({ kind: "scheduled", attempt: 2, retryPolicy: "outage-window" });
+        await Promise.resolve();
+        request.retryObserver?.({ kind: "settled", outcome: "answered" });
+        yield { type: "delta", token: "Waited " };
+        yield { type: "delta", token: "patiently." };
+        yield { type: "done", response: normalizedResponse("Waited patiently.") };
+      },
+    };
+    const result = await handleSendDesktopChatStream(
+      routeContext(
+        makeReq({
+          chatId: seedChat(),
+          projectPath: projectDir,
+          modelId: CHAT_MODEL,
+          content: "Answer when the gateway has capacity again",
+        }),
+        captured.res,
+      ),
+      deps(model),
+    );
+    expect(result).toBe(STREAMING);
+    expect(requests[0]?.outagePolicy).toBe("outage-window");
+    const body = captured.writes.join("");
+    const statusFrames = [...body.matchAll(/event: model-status\ndata: (.+)\n\n/gu)].map(
+      (match) => match[1],
+    );
+    expect(statusFrames).toEqual(['{"state":"retrying"}', '{"state":"recovered"}']);
+    expect(body.indexOf("event: model-status")).toBeLessThan(body.indexOf("event: token"));
+    expect(body).toContain("event: done");
+  });
+
   it.each(["buffered", "streamed"] as const)(
     "settles a legacy %s turn when final assembly cannot fit",
     async (mode) => {

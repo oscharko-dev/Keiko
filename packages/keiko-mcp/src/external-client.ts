@@ -79,13 +79,24 @@ export interface ExternalMcpClientOptions {
   /** Digest of the server's name: a join key for the lifecycle lines that carries no name. */
   readonly serverDigest?: string | undefined;
 }
-const CONNECT_TIMEOUT_MS = 30_000;
+// Customer MCP servers (Confluence, databases, documentation) answer from seconds to many minutes at
+// peak hours, and a slow server is not a broken one (owner decision 2026-12-12): Keiko waits for it
+// as it waits for a slow model, and the person can cancel at any time. The bounds below only end a
+// server that has clearly gone away, never one that is merely slow.
+/** The handshake and first tool listing of a server that may be slow to start or to answer. */
+export const MCP_EXTERNAL_CONNECT_TIMEOUT_MS = 120_000;
+const CONNECT_TIMEOUT_MS = MCP_EXTERNAL_CONNECT_TIMEOUT_MS;
 /** The declaration re-check before a call has its own deadline, apart from the call's. */
-const LIST_TIMEOUT_MS = 15_000;
-/** A call fails after this long without an answer or a progress notification... */
-const CALL_IDLE_TIMEOUT_MS = 30_000;
-/** ...and never runs longer than this, whatever progress it reports. */
-export const MCP_EXTERNAL_CALL_MAX_MS = 300_000;
+export const MCP_EXTERNAL_LIST_TIMEOUT_MS = 60_000;
+const LIST_TIMEOUT_MS = MCP_EXTERNAL_LIST_TIMEOUT_MS;
+/**
+ * A call fails after this long without an answer or a progress notification: the same fifteen
+ * minutes the model gateway waits for a silent provider (`GATEWAY_SILENCE_FLOOR_MS`)...
+ */
+export const MCP_EXTERNAL_CALL_IDLE_MS = 900_000;
+const CALL_IDLE_TIMEOUT_MS = MCP_EXTERNAL_CALL_IDLE_MS;
+/** ...and never runs longer than this, whatever progress it reports: thirty minutes. */
+export const MCP_EXTERNAL_CALL_MAX_MS = 1_800_000;
 const CALL_MAX_MS = MCP_EXTERNAL_CALL_MAX_MS;
 /** The largest result delivered to a model. Larger ones are refused whole, never truncated. */
 const RESULT_MAX_BYTES = 1024 * 1024;

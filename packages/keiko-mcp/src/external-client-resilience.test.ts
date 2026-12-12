@@ -10,7 +10,11 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
-import { connectExternalMcp } from "./external-client.js";
+import {
+  connectExternalMcp,
+  MCP_EXTERNAL_CALL_IDLE_MS,
+  MCP_EXTERNAL_CONNECT_TIMEOUT_MS,
+} from "./external-client.js";
 import { ManagedMcpError } from "./definitions.js";
 
 /**
@@ -396,8 +400,38 @@ describe("closed failure reasons and the call's own budget (findings 6 and 7)", 
     await vi.waitFor(() => {
       expect(f.frames).toContain("tools/call");
     });
-    await vi.advanceTimersByTimeAsync(30_001);
+    await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_CALL_IDLE_MS + 1);
     expect((await pending).reason).toBe("deadline-exceeded");
+  });
+
+  // Owner decision 2026-12-12: a customer's MCP server (Confluence, a database) can stay silent
+  // for many minutes at peak hours. Keiko keeps waiting while the connection lives.
+  it("keeps waiting for a server that stays silent for ten minutes and then answers", async () => {
+    let answer: (() => void) | undefined;
+    const f = fixture({
+      intercept: async (rpc, request, forward) => {
+        if (rpc.method !== "tools/call") return undefined;
+        const real = await forward();
+        return new Promise<Response>((resolve, reject) => {
+          request.signal.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          });
+          answer = (): void => {
+            resolve(real);
+          };
+        });
+      },
+    });
+    const connection = await f.connect();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = connection.call("work", {}, context());
+    await vi.waitFor(() => {
+      expect(answer).toBeDefined();
+    });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    answer?.();
+    expect(await pending).toMatchObject({ content: [{ text: "ok" }] });
+    expect(MCP_EXTERNAL_CALL_IDLE_MS).toBeGreaterThan(10 * 60_000);
   });
 
   it("lets progress notifications extend the idle budget up to the hard cap", async () => {
@@ -491,7 +525,7 @@ describe("a failed connect names its cause (finding 6)", () => {
       () => undefined,
       (reason: unknown) => reason,
     );
-    await vi.advanceTimersByTimeAsync(30_001);
+    await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_CONNECT_TIMEOUT_MS + 1);
     expect(await attempt).toMatchObject({ reason: "deadline-exceeded" });
     expect(connectFailures(f)).toContain("deadline-exceeded/timeout");
   });

@@ -14,7 +14,13 @@ export type {
   ConnectorTemplates,
 } from "./connector-templates.js";
 export { ManagedMcpError, MANAGED_MCP_TOOLS_MAX, noEffectError } from "./definitions.js";
-export { connectExternalMcp, MCP_EXTERNAL_CALL_MAX_MS } from "./external-client.js";
+export {
+  connectExternalMcp,
+  MCP_EXTERNAL_CALL_IDLE_MS,
+  MCP_EXTERNAL_CALL_MAX_MS,
+  MCP_EXTERNAL_CONNECT_TIMEOUT_MS,
+  MCP_EXTERNAL_LIST_TIMEOUT_MS,
+} from "./external-client.js";
 // The tool-list admission Keiko applies to an external server; standalone servers test against it.
 export { admitExternalToolList, admitExternalToolsLikeHost } from "./external-metadata.js";
 export { supportsOwnedMcpStdio, assertMcpNativeStdioOwner } from "./owned-stdio.js";
