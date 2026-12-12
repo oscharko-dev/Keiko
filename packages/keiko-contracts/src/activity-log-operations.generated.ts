@@ -12892,7 +12892,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     causal: "correlation",
     lifecycle: "state",
     analyzerProjection: "timeline",
-    failureClasses: ["coding-runtime-host-memory-admission"],
+    failureClasses: ["coding-runtime-runner-admission"],
     proofIds: ["coding-runtime.host-memory-admission.line"],
     releaseImpact: "patch",
   },
@@ -14278,6 +14278,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "unavailable",
           "authority-refused",
           "template-refused",
+          "workspace-busy",
         ],
       },
       toolKind: {
