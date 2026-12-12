@@ -147,6 +147,7 @@ export interface ProveGitHubRepositoriesOptions {
 // connection or GitHub's limits, and would be the same for the next repository.
 const REPOSITORY_REFUSALS: ReadonlySet<GitHubConnectionFailure["reason"]> = new Set([
   "access-forbidden",
+  "ip-allow-list-blocked",
   "missing-permission",
   "repository-unavailable",
   "sso-authorization-required",

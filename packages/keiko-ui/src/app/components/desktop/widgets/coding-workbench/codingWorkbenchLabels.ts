@@ -103,6 +103,21 @@ function runStateLabel(
   return t(`codingWorkbench.runState.${state}`);
 }
 
+/**
+ * The information panel's run state (#4667): the verdict the status line gives. A Workbench that
+ * cannot start reads "Not ready to start" there too, and a run status still being read is said to
+ * be, never "Ready to start".
+ */
+export function runStateFact(
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (state.run.status === "loading") return t("codingWorkbench.announcement.runChecking");
+  const name = state.run.value?.state ?? "idle";
+  if (name === "idle" && !state.canStart) return t("codingWorkbench.header.notReady");
+  return runStateLabel(name, t);
+}
+
 // What the person is waiting for when the run's own state does not say it yet. A start waits for
 // its answer from the server (the runtime is launched first) and no run is shown until it arrives:
 // the line says so at once instead of "No active coding run.". A file change held for review
@@ -554,6 +569,14 @@ function runFailureMessageKey(
   return RUN_FAILURE_MESSAGES.get(event.failureCode) ?? "codingWorkbench.event.failure.generic";
 }
 
+/** The run's failure in the person's language, as its event names it; never the protocol code. */
+export function runFailureFact(
+  failureCode: CodingWorkbenchRuntimeFailureCode,
+  t: CodingWorkbenchTranslate,
+): string {
+  return t(RUN_FAILURE_MESSAGES.get(failureCode) ?? "codingWorkbench.event.failure.generic");
+}
+
 const identityTranslate: CodingWorkbenchTranslate = (key) => key;
 
 /**
@@ -824,6 +847,19 @@ function runStartBlocker(
   return resourceStartBlocker("run", state.run.status, t);
 }
 
+// `projectReadiness` withholds Start for a managed-gateway run until a model is selected. Without
+// this step the chain ended in the generic sentence while every resource it names read as ready,
+// so a person whose model proof had lapsed (nothing selected, nothing to check) saw "not ready"
+// with no reason anywhere (#4630).
+function modelSelectionStartBlocker(
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+): string | null {
+  return state.runtimePreference === "managed-gateway" && state.selectedModelId === null
+    ? t("codingWorkbench.composer.blocked.modelSelection")
+    : null;
+}
+
 function readinessStartBlocker(
   state: CodingWorkbenchRuntimeState,
   t: CodingWorkbenchTranslate,
@@ -833,6 +869,7 @@ function readinessStartBlocker(
     workspaceStartBlocker(state, t) ??
     runtimeStartBlocker(state, t) ??
     runStartBlocker(state, t) ??
+    modelSelectionStartBlocker(state, t) ??
     t("codingWorkbench.composer.blocked.notReady")
   );
 }

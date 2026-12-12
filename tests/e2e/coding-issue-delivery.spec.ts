@@ -1,7 +1,7 @@
 import { writeDeliveryJourneyReceipt } from "./support/coding-issue-delivery-evidence.js";
 import { captureDeliveryModes } from "./support/coding-issue-commit-evidence.js";
 import { join } from "node:path";
-import { buildPrReadBranchHeadArgv } from "../../packages/keiko-tools/src/git-pr-gateway.js";
+import { buildPrReadBranchHeadArgv } from "../support/github-cli-regression/pr/_support.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -122,7 +122,11 @@ async function waitControl(id: number): Promise<Observation> {
   return { ...current, ...(result === undefined ? {} : { result }) };
 }
 async function snapshot(page: Page): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok()).toBe(true);
   return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
 }

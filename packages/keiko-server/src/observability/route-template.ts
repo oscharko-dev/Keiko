@@ -61,32 +61,32 @@ export const UI_ASSET_ROOT_SEGMENTS: ReadonlySet<string> = new Set(["_next", "as
 // reducer splits once and not a token run that every other long string list matches as a clone.
 export const API_ROUTE_LITERAL_SEGMENTS: ReadonlySet<string> = new Set(
   (
-    "accept action-approvals action-sheet actions activate active activity agent agent-runs " +
+    "action-approvals action-sheet actions activate active activity agent agent-runs " +
     "answer api app-session apply apply-description approval-review approvals approve " +
-    "approve-description archive atlassian-connectors attachments audit authorization " +
+    "approve-description atlassian-connectors attachments audit authorization " +
     "authorize autonomy-policy bind blame bootstrap branches breakpoints browser build cancel " +
     "capabilities capability capsule-sets capsules capture-from-conversation catalog " +
     "challenge channel chat chats check citation-preview cleanup client clone code " +
     "codex-subscription coding-sidecar coding-workbench commands commit compact completion " +
-    "completions config conflicts connect connection connections consolidation containers content " +
-    "context control copy correct correction-predecessors create credentials deactivate " +
+    "completions config connect connection connections containers content " +
+    "context control copy correct create credentials deactivate " +
     "deactivation debug delete dependencies description-draft desktop diagnostics diff directories " +
-    "document download draft drafts dryrun-figma dryrun-jira edit editor editor-target end " +
+    "document download draft drafts dryrun-figma dryrun-jira edit editor editor-target enablement end " +
     "evaluate events evidence exception-breakpoints execute executions explain export fetch " +
     "figma files focus folder follow-up forget gateway git git-change github-authorization github-connectors " +
-    "git-delivery grounded handoff health health-scan history hot-exit human-inputs image " +
+    "git-delivery grounded handoff health history hot-exit human-inputs image " +
     "impact import inbox index initialize inline-completion instrumentation issue " +
     "jira-drafts jira-reports jira-templates jobs journey json language local local-branch " +
     "local-history local-knowledge local-session lsp maintenance manual-citation manual-pods mark-ready mcp " +
     "servers chat-write-approval memory merge messages model-policy models " +
     "native-file-dialog navigate open open-browser operations options order orphans packs pair " +
     "patch-apply pause pin pods policy pr pr-description preflight preview producer profile " +
-    "profiles projects prompt-enhancement proposals propose prove pull push " +
+    "profiles projects prompt-enhancement propose prove pull push " +
     "quality-intelligence questions re-check read readiness recap reconciliation " +
     "recovery-ack refresh regenerate regenerate-stale reindex reject relationships " +
     "remediation remotes rename repair replace-apply replace-preview report repository " +
-    "repositories request research resolve resume retrieve retry revert review " +
-    "review-description review-items review-queue revoke root roots rotate rotation runs runtime " +
+    "repositories request research resume retrieve retry revert review " +
+    "review-description revoke root roots rotate rotation runs runtime " +
     "schedules scopes screens screenshot search select selection semantic-tokens session sessions set " +
     "settings setup sign-out skill skills snapshot snapshots snippets sources speak stack " +
     "stage staging state status stop stream structured summary switch sync-jobs takeover " +

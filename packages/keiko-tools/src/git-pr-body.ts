@@ -1,7 +1,6 @@
 import { isGitHubOwnerAndRepo } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
-import { parseGitPrIdentity, GIT_PR_IDENTITY_JQ } from "./git-pr-identity.js";
-import { buildGitHubApiGetArgv } from "./git-provider-value.js";
+import { parseGitPrIdentity } from "./git-pr-identity.js";
 import type { GitPrExecResult, GitPrInspectionResult, GitPrReadRequest } from "./git-pr-gateway.js";
 
 export const GIT_PR_BODY_MAX_BYTES = 65_536;
@@ -33,20 +32,16 @@ function keys(value: object, expected: readonly string[]): boolean {
     })
   );
 }
-function endpoint(request: GitPrReadRequest, expectedKeys: readonly string[]): string {
+function assertBodyTarget(request: GitPrReadRequest, expectedKeys: readonly string[]): void {
   if (
     !keys(request, expectedKeys) ||
     !isGitHubOwnerAndRepo(request.ownerAndRepo) ||
     !/^[1-9]\d{0,9}$/u.test(request.prExternalId)
   )
     throw new TypeError("Invalid PR body request");
-  return `/repos/${request.ownerAndRepo}/pulls/${request.prExternalId}`;
 }
-export function buildPrBodyReadArgv(request: GitPrReadRequest): readonly string[] {
-  return buildGitHubApiGetArgv(
-    endpoint(request, ["ownerAndRepo", "prExternalId"]),
-    `{identity:${GIT_PR_IDENTITY_JQ},body,updatedAt:.updated_at}`,
-  );
+export function assertPrBodyReadRequest(request: GitPrReadRequest): void {
+  assertBodyTarget(request, ["ownerAndRepo", "prExternalId"]);
 }
 export function validGitPrBodyText(body: unknown): body is string {
   return (
@@ -57,21 +52,9 @@ export function validGitPrBodyText(body: unknown): body is string {
     Buffer.from(body, "utf8").toString("utf8") === body
   );
 }
-export function buildPrBodyUpdateArgv(request: GitPrBodyUpdateRequest): readonly string[] {
-  const target = endpoint(request, ["ownerAndRepo", "prExternalId", "body"]);
+export function assertPrBodyUpdateRequest(request: GitPrBodyUpdateRequest): void {
+  assertBodyTarget(request, ["ownerAndRepo", "prExternalId", "body"]);
   if (!validGitPrBodyText(request.body)) throw new TypeError("Invalid PR body content");
-  return [
-    "api",
-    "--hostname",
-    "github.com",
-    "--method",
-    "PATCH",
-    target,
-    "-f",
-    `body=${request.body}`,
-    "--jq",
-    ".number",
-  ];
 }
 export function parseGitPrBody(value: unknown, request: GitPrReadRequest): GitPrBody | undefined {
   if (!record(value) || !keys(value, ["identity", "body", "updatedAt"])) return undefined;

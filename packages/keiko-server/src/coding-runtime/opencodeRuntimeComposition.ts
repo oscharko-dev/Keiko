@@ -1,8 +1,22 @@
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
+import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
+import type {
+  CodingGitHubReviewAdmission,
+  CodingGitHubReviewProof,
+} from "./codingGitHubReviews.js";
+import { gitHubNativeReviewDigest } from "../github/reviewApprovalDigest.js";
+import {
+  GITHUB_REPLY_TO_REVIEW_COMMENT,
+  GITHUB_SUBMIT_REVIEW,
+  gitHubReviewRefusalMessage,
+  type GitHubReviewDelta,
+  type GitHubReviewSubmitFailure,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import {
   bindNativeMcpHumanTurn,
   type NativeMcpMutationJournal,
+  type NativeMcpMutationSource,
 } from "./opencodeNativeMcpMutationJournal.js";
 import {
   answerNativeWebSearch,
@@ -177,6 +191,10 @@ import {
   type OpenCodePromptInputsRunPort,
   type PromptMediaInputs,
 } from "./opencodePromptInputs.js";
+import {
+  resolveCodingRuntimeInitialContext,
+  type CodingRuntimeInitialContext,
+} from "./productionCodingRuntimeHost.js";
 import { createOpenCodeInboxRunPort, type OpenCodeInboxRunPort } from "./opencodeInbox.js";
 import {
   commandDisplayText,
@@ -653,6 +671,7 @@ export interface OpenCodeRuntimeCompositionInput {
    * Native profile only, a run with a bound Jira Pod (#4359): the plain facts of a managed Jira
    * write the human is asked about, so the card reads like Chat's approval of the same write.
    */
+  readonly githubWriteReview?: CodingGitHubReviewAdmission | undefined;
   readonly jiraWriteReview?:
     | ((call: {
         readonly tool: string;
@@ -900,7 +919,7 @@ export interface OpenCodeRunPort {
   readonly submitTask: (
     runId: string,
     text: string,
-    initialContext?: string,
+    initialContext?: CodingRuntimeInitialContext,
     agent?: CodingWorkbenchAgent,
     inputs?: AdmittedPromptInputs,
     origin?: CodingRuntimeTurnOrigin,
@@ -1132,15 +1151,12 @@ function compositionToolBridgeDeps(
     renderedResults: renderedResultLog(input),
     resolveWorkspaceRootAccess: input.resolveWorkspaceRootAccess,
     activityLog: input.activityLog ?? processServerLogSink(),
-    ...(input.nativeWorktrees === undefined ? {} : { nativeWorktrees: input.nativeWorktrees }),
-    ...(input.externalReadRoots === undefined
-      ? {}
-      : { externalReadRoots: input.externalReadRoots }),
-    ...(input.nativeWebSearch === undefined ? {} : { nativeWebSearch: input.nativeWebSearch }),
-    ...(input.jiraWritePreflight === undefined
-      ? {}
-      : { jiraWritePreflight: input.jiraWritePreflight }),
-    ...(input.jiraWriteReview === undefined ? {} : { jiraWriteReview: input.jiraWriteReview }),
+    nativeWorktrees: input.nativeWorktrees,
+    externalReadRoots: input.externalReadRoots,
+    nativeWebSearch: input.nativeWebSearch,
+    jiraWritePreflight: input.jiraWritePreflight,
+    jiraWriteReview: input.jiraWriteReview,
+    githubWriteReview: input.githubWriteReview,
   };
 }
 
@@ -1489,7 +1505,7 @@ function createSubmitTask(
 async function armAndPostTurn(
   run: ReadyRun,
   text: string,
-  initialContext: string | undefined,
+  initialContext: CodingRuntimeInitialContext | undefined,
   inputs: AdmittedPromptInputs | undefined,
   sinks: Parameters<typeof postTurnPrompt>[4],
   origin: CodingRuntimeTurnOrigin | undefined,
@@ -1634,10 +1650,30 @@ function turnPromptInputs(
   };
 }
 
-async function postTurnPrompt(
+function sendTurnPrompt(
   run: ReadyRun,
   text: string,
   initialContext: string | undefined,
+  inputs: OpenCodeV2PromptInputs,
+): Promise<void> {
+  return run.client.prompt(
+    run.sessionId,
+    initialContext === undefined ? text : `${initialContext}${PROMPT_CONTEXT_SEPARATOR}${text}`,
+    undefined,
+    initialContext === undefined
+      ? undefined
+      : {
+          displayText: text,
+          hiddenContextSha256: createHash("sha256").update(initialContext).digest("hex"),
+        },
+    inputs,
+  );
+}
+
+async function postTurnPrompt(
+  run: ReadyRun,
+  text: string,
+  preparedContext: CodingRuntimeInitialContext | undefined,
   inputs: AdmittedPromptInputs | undefined,
   sinks: {
     readonly diagnostics: ServerDiagnosticSink | undefined;
@@ -1654,33 +1690,30 @@ async function postTurnPrompt(
     return postTurnCommand(run, inputs.command.name, text, inputs, diagnostics, activityLog);
   }
   if (!reserveTurnInputs(run, inputs, activityLog)) return false;
-  // One id for the turn's input: a resend after a lost acknowledgement is the same input, never a
-  // second one, so a lost reply does not end a turn the runtime already started (#3897 review).
+  // Keep the id across a lost acknowledgement so a resend can recover the producer's receipt.
+  // Live context can be withdrawn before the resend without creating a second input.
   const id = mintTurnMessageId();
   bindNativeMcpHumanTurn(mcpMutations, run, { messageId: id, text, origin });
-  let attempts = 0;
+  const attempts = { count: 0, contextInEveryAttempt: true };
   const post = (): Promise<void> => {
-    attempts += 1;
-    return run.client.prompt(
-      run.sessionId,
-      initialContext === undefined ? text : `${initialContext}${PROMPT_CONTEXT_SEPARATOR}${text}`,
-      undefined,
-      initialContext === undefined
-        ? undefined
-        : {
-            displayText: text,
-            hiddenContextSha256: createHash("sha256").update(initialContext).digest("hex"),
-          },
+    attempts.count += 1;
+    const initialContext = resolveCodingRuntimeInitialContext(preparedContext);
+    attempts.contextInEveryAttempt &&= initialContext !== undefined;
+    return sendTurnPrompt(
+      run,
+      text,
+      initialContext,
       turnPromptInputs(id, inputs, initialContext, origin),
     );
   };
   try {
     await postOnceMore(post, diagnostics, run);
-    if (initialContext !== undefined) recordContextPresentation(activityLog, run.runId);
+    // Either send could own the receipt after a retry. Record presentation when both carried it.
+    if (attempts.contextInEveryAttempt) recordContextPresentation(activityLog, run.runId);
     if (inputs !== undefined) acceptPromptInputs(activityLog, run, inputs);
     return run.ready;
   } catch (error) {
-    releaseUnsentTurnInputs(run, inputs, attempts, error);
+    releaseUnsentTurnInputs(run, inputs, attempts.count, error);
     recordOpenCodeTurnFailure(diagnostics, run, "submit", error);
     run.runtimeAdapter.cancelTurn();
     return false;
@@ -4135,6 +4168,7 @@ interface ToolBridgeExecutionDeps {
   readonly nativeWebSearch?: NativeWebSearch | undefined;
   readonly jiraWritePreflight?: OpenCodeRuntimeCompositionInput["jiraWritePreflight"];
   readonly jiraWriteReview?: OpenCodeRuntimeCompositionInput["jiraWriteReview"];
+  readonly githubWriteReview?: OpenCodeRuntimeCompositionInput["githubWriteReview"];
 }
 
 /** Where a delivered tool result's model-facing rendering is recorded (#3873). */
@@ -4756,9 +4790,9 @@ function nativePolicyResult(
 ): OpenCodeToolBridgeResponse {
   const { outcome } = settled;
   if (outcome === "allowed" || outcome === "approved") return nativePolicyResponse("allow");
+  if (settled.refusal !== undefined) return nativePolicyResponse("deny", settled.refusal);
   if (outcome === "authority-refused" || outcome === "cancelled")
     return nativePolicyResponse("deny", nativeAuthorityRefusalMessage(settled.authority?.reason));
-  if (settled.refusal !== undefined) return nativePolicyResponse("deny", settled.refusal);
   if (decision.effect === "deny") return nativePolicyResponse("deny", decision.message);
   return nativePolicyResponse(
     "deny",
@@ -4777,30 +4811,73 @@ function nativePolicyResult(
 function prepareNativeMcpMutation(
   run: PreparedRun,
   request: OpenCodeNativePolicyRequest,
-  journal: NativeMcpMutationJournal | undefined,
+  deps: Pick<ToolBridgeExecutionDeps, "mcpMutations" | "githubWriteReview">,
+  proof: CodingGitHubReviewProof | undefined,
 ): boolean {
   const mutation = run.mcp?.actions.get(request.permission)?.mutation;
-  if (mutation !== undefined) {
-    if (
-      run.nativeMutationTurnBound !== true ||
-      journal === undefined ||
-      request.source === undefined ||
-      request.mcpInput === undefined ||
-      request.mcpActionDigest === undefined
-    )
-      return false;
-    const prepared = journal.prepare({
-      ...mutation,
-      runId: run.runId,
-      sessionId: request.sessionID,
-      messageId: request.source.messageID,
-      callId: request.source.id,
-      argumentsValue: request.mcpInput,
-      mcpActionDigest: request.mcpActionDigest,
-    });
-    return prepared.kind !== "blocked" && prepared.record.phase === "prepared";
-  }
-  return true;
+  if (mutation?.serverName === CODING_GITHUB_SERVER_NAME)
+    return authorizeNativeGitHubWrite(
+      run,
+      request,
+      mutation.toolName,
+      deps.githubWriteReview,
+      proof,
+    );
+  return (
+    mutation === undefined || prepareExternalMcpMutation(run, request, mutation, deps.mcpMutations)
+  );
+}
+
+function prepareExternalMcpMutation(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  mutation: NativeMcpMutationSource,
+  journal: NativeMcpMutationJournal | undefined,
+): boolean {
+  if (
+    run.nativeMutationTurnBound !== true ||
+    request.source === undefined ||
+    request.mcpInput === undefined ||
+    request.mcpActionDigest === undefined ||
+    journal === undefined
+  )
+    return false;
+  const prepared = journal.prepare({
+    ...mutation,
+    runId: run.runId,
+    sessionId: request.sessionID,
+    messageId: request.source.messageID,
+    callId: request.source.id,
+    argumentsValue: request.mcpInput,
+    mcpActionDigest: request.mcpActionDigest,
+  });
+  return prepared.kind !== "blocked" && prepared.record.phase === "prepared";
+}
+
+function authorizeNativeGitHubWrite(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  toolName: string,
+  review: CodingGitHubReviewAdmission | undefined,
+  proof: CodingGitHubReviewProof | undefined,
+): boolean {
+  if (
+    run.nativeMutationTurnBound !== true ||
+    request.source === undefined ||
+    request.mcpInput === undefined ||
+    review === undefined
+  )
+    return false;
+  const args = jsonArguments(request.mcpInput);
+  if (args === undefined) return false;
+  return review.authorize({
+    toolName,
+    args,
+    sessionId: request.sessionID,
+    messageId: request.source.messageID,
+    callId: request.source.id,
+    proof,
+  });
 }
 
 function hasRequiredMcpIdentity(
@@ -4839,7 +4916,7 @@ async function settleNativePolicyOutcome(
   const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
     return { outcome: "authority-refused", authority: { reason: admission.reason }, ...carried };
-  if (!prepareNativeMcpMutation(run, request, deps.mcpMutations))
+  if (!prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof))
     return { outcome: "authority-refused", ...carried };
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
@@ -4947,6 +5024,120 @@ export function withJiraWriteReview(
   };
 }
 
+type Ask = Extract<OpenCodeNativePolicyDecision, { readonly effect: "ask" }>;
+type ReviewedAsk =
+  | { readonly decision: Ask; readonly proof?: CodingGitHubReviewProof }
+  | { readonly reason: GitHubReviewSubmitFailure; readonly headDelta?: GitHubReviewDelta };
+
+export function githubWriteAsk(
+  decision: Ask,
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  deps: ToolBridgeExecutionDeps,
+  signal: AbortSignal | undefined,
+): Promise<ReviewedAsk> {
+  const tool = run.mcp?.actions.get(request.permission)?.mutation;
+  if (tool?.serverName === CODING_GITHUB_SERVER_NAME && tool.toolName === "github.resolve-thread")
+    return threadResolutionAsk(decision, request, deps.githubWriteReview, signal);
+  if (
+    tool?.serverName !== CODING_GITHUB_SERVER_NAME ||
+    (tool.toolName !== GITHUB_SUBMIT_REVIEW && tool.toolName !== GITHUB_REPLY_TO_REVIEW_COMMENT)
+  )
+    return Promise.resolve({ decision: withJiraWriteReview(decision, run, request, deps) });
+  return exactGitHubWriteAsk(decision, tool.toolName, request, deps.githubWriteReview, signal);
+}
+
+/**
+ * The person must be able to recognise the thread: its file, line and opening comment come from
+ * GitHub. Without them the approval names only opaque ids, so a failed read refuses the ask.
+ */
+async function describedThread(
+  owner: CodingGitHubReviewAdmission | undefined,
+  args: Parameters<NonNullable<CodingGitHubReviewAdmission["describeThread"]>>[0],
+  signal: AbortSignal | undefined,
+): Promise<
+  Awaited<ReturnType<NonNullable<CodingGitHubReviewAdmission["describeThread"]>>> | "refused"
+> {
+  if (owner?.describeThread === undefined) return undefined;
+  const target = await owner.describeThread(args, signal ?? new AbortController().signal);
+  return target === undefined || signal?.aborted === true ? "refused" : target;
+}
+
+function isThreadReadRefusal(
+  target: Awaited<ReturnType<typeof describedThread>>,
+): target is { readonly reason: GitHubReviewSubmitFailure } {
+  return typeof target === "object" && "reason" in target;
+}
+
+function threadPreviewOf(
+  request: OpenCodeNativePolicyRequest,
+  owner: CodingGitHubReviewAdmission | undefined,
+): {
+  readonly args?: ReturnType<typeof jsonArguments>;
+  readonly preview?: ReturnType<NonNullable<CodingGitHubReviewAdmission["previewThread"]>>;
+} {
+  const args = request.mcpInput === undefined ? undefined : jsonArguments(request.mcpInput);
+  return args === undefined ? {} : { args, preview: owner?.previewThread?.(args) };
+}
+
+async function threadResolutionAsk(
+  decision: Ask,
+  request: OpenCodeNativePolicyRequest,
+  owner: CodingGitHubReviewAdmission | undefined,
+  signal: AbortSignal | undefined,
+): Promise<ReviewedAsk> {
+  const { args, preview } = threadPreviewOf(request, owner);
+  const action = decision.event.nativeAction;
+  if (!args || !preview || !action || signal?.aborted) return { reason: "confirmation-required" };
+  const target = await describedThread(owner, args, signal);
+  if (target === "refused") return { reason: "confirmation-required" };
+  // The read failed for a named reason (rate limit, network, unknown thread): the model is told it.
+  if (isThreadReadRefusal(target)) return { reason: target.reason };
+  return {
+    proof: preview.proof,
+    decision: {
+      ...decision,
+      event: {
+        ...decision.event,
+        approvalDigest: preview.proof.digest,
+        nativeAction: {
+          ...action,
+          resources: preview.resources,
+          githubThreadDigest: preview.proof.digest,
+          githubThread: { ...preview.thread, ...target },
+        },
+      },
+    },
+  };
+}
+
+async function exactGitHubWriteAsk(
+  decision: Ask,
+  tool: string,
+  request: OpenCodeNativePolicyRequest,
+  owner: CodingGitHubReviewAdmission | undefined,
+  signal: AbortSignal | undefined,
+): Promise<ReviewedAsk> {
+  const args = request.mcpInput === undefined ? undefined : jsonArguments(request.mcpInput);
+  const nativeAction = decision.event.nativeAction;
+  if (args === undefined || nativeAction === undefined || owner === undefined)
+    return { reason: "confirmation-required" };
+  const preview = await owner.preview(tool, args, signal);
+  if ("reason" in preview) return preview;
+  const digest = gitHubNativeReviewDigest(preview.confirmation);
+  return {
+    proof: { digest, turnRef: preview.turnRef },
+    decision: {
+      ...decision,
+      event: {
+        ...decision.event,
+        approvalDigest: digest,
+        nativeAction: { ...nativeAction, githubReview: preview.confirmation },
+      },
+    },
+  };
+}
+
 /**
  * The runtime's decoded MCP arguments as plain JSON. They were parsed from the request body, so
  * the copy cannot fail; a value that is not an object is left unchecked.
@@ -4962,7 +5153,7 @@ function jsonArguments(value: Readonly<Record<string, unknown>>): CatalogJsonObj
  * An allowed action as it is, an asked one after the human's decision and the re-check of its
  * paths: a refusal found by the re-check, or the decision itself.
  */
-async function humanDecidedOutcome(
+export async function humanDecidedOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
   request: OpenCodeNativePolicyRequest,
@@ -4980,17 +5171,20 @@ async function humanDecidedOutcome(
   const carried = carriedExternalApproval(run, request, decision);
   if (carried !== undefined) return carriedOutcome(carried, decision, context.recheck);
   let outcome: OpenCodeNativePolicyOutcome = "allowed";
-  if (decision.effect === "ask")
-    outcome = await nativePolicyHumanDecision(
-      run,
-      withJiraWriteReview(decision, run, request, deps),
-      signal,
-      deps,
-      context.approvals,
-    );
+  let githubReviewProof: CodingGitHubReviewProof | undefined;
+  if (decision.effect === "ask") {
+    const ask = await githubWriteAsk(decision, run, request, deps, signal);
+    if ("reason" in ask)
+      return {
+        outcome: "authority-refused",
+        refusal: gitHubReviewRefusalMessage(ask.reason, ask.headDelta),
+      };
+    githubReviewProof = ask.proof;
+    outcome = await nativePolicyHumanDecision(run, ask.decision, signal, deps, context.approvals);
+  }
   noteDeniedVerification(deps, request, outcome);
   if (outcome !== "allowed" && outcome !== "approved") return { outcome };
-  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome };
+  return staleAfterHumanDecision(decision, context.recheck) ?? { outcome, githubReviewProof };
 }
 
 /**
@@ -5250,6 +5444,7 @@ function recordNativeStepChanged(
 }
 
 interface NativePolicySettlement {
+  readonly githubReviewProof?: CodingGitHubReviewProof | undefined;
   readonly outcome: OpenCodeNativePolicyOutcome;
   readonly authority?: OpenCodeNativeAuthorityEvidence;
   /** The model-facing reason of a refusal found after the human's decision (a re-check). */

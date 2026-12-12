@@ -230,6 +230,11 @@ approval. Policy inspection does not reserve budget. Chat reservation refreshes 
 facts before charging the same cumulative authority owner. Neither helper dispatches tools or
 substitutes for the server-established read grant that covers model transmission.
 
+Publishing a GitHub pull request review requires exact human confirmation in every mode in Chat
+and Workbench. The server binds the decision to the staged content, review kind, repository,
+pull request, and head commit. The connector journal consumes authority for that one publication
+before it reaches GitHub. Comment replies use the ordinary connector disposition. See ADR-0128 D4.
+
 The private Jira read-grant contract separately binds actor, Chat, Pod, generations and expiry.
 Its versioned disclosure covers model transmission and conversation retention, without write
 or import authority. Granted state needs a consent-proof digest; pending or rejected state

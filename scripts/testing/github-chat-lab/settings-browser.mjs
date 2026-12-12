@@ -1,9 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
-import { listActivityLogFiles } from "@oscharko-dev/keiko-activity-log";
+import {
+  createServerLogger,
+  getServerLogger,
+  listActivityLogFiles,
+  setServerLogger,
+} from "@oscharko-dev/keiko-activity-log";
 import { createDefaultChatCapability } from "@oscharko-dev/keiko-model-gateway";
 import {
   buildUiHandlerDeps,
@@ -40,13 +45,69 @@ export async function selectPort() {
   return port;
 }
 
-export async function startProduct(directory, port, secret) {
+export function systemProgramPaths() {
+  if (process.platform !== "win32") return ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  return [join(process.env.SystemRoot ?? "C:\\Windows", "System32")];
+}
+
+/**
+ * Every line of the product run goes into the lab's own log. The process-wide logger, which the
+ * browser's client diagnostics and other module-level emitters write through, is bound to it as
+ * well; otherwise it resolves the state directory from this driver's environment and those lines
+ * land in the working directory's `.keiko`, outside the run's evidence.
+ */
+export function labActivityLog(directory) {
   const activityLog = createFileServerLogSink(directory, { level: "debug" });
+  const previous = getServerLogger();
+  setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
+  return {
+    activityLog,
+    closeLog: () => {
+      setServerLogger(previous);
+      activityLog.close?.();
+    },
+  };
+}
+
+/** Serves the built UI and the product's handlers on one loopback port; returns the function that stops them. */
+export async function serveProduct(deps, port, { activityLog, closeLog }) {
+  const csp = buildCspHeader(JSON.parse(readFileSync(HASHES, "utf8")));
+  const server = createUiServer({ port, handlerDeps: deps, staticRoot: STATIC, csp, activityLog });
+  try {
+    await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
+  } catch (error) {
+    await deps.dispose?.();
+    closeLog();
+    throw error;
+  }
+  return async () => {
+    try {
+      server.closeAllConnections();
+      await new Promise((done, fail) => server.close((error) => (error ? fail(error) : done())));
+    } finally {
+      await deps.dispose?.();
+      closeLog();
+    }
+  };
+}
+
+export async function startProduct(directory, port, secret, { nativeCoding = false } = {}) {
+  const { activityLog, closeLog } = labActivityLog(directory);
   const deps = buildUiHandlerDeps({
     configPath: join(directory, "keiko.config.json"),
     evidenceDir: join(directory, "evidence"),
     uiDbPath: join(directory, "ui.db"),
     env: {
+      ...(nativeCoding
+        ? {
+            PATH: [dirname(process.execPath), ...systemProgramPaths()].join(delimiter),
+            KEIKO_CODING_RUNTIME_DEV_LANE: "1",
+            KEIKO_CLI_BIN_PATH: fileURLToPath(
+              new URL("../../../dist/cli/index.js", import.meta.url),
+            ),
+            KEIKO_UI_PORT: String(port),
+          }
+        : {}),
       KEIKO_STATE_DIR: directory,
       KEIKO_MEMORY_DIR: join(directory, "memory"),
       KEIKO_OS_KEYCHAIN: "off",
@@ -58,24 +119,7 @@ export async function startProduct(directory, port, secret) {
   mkdirSync(projectPath, { recursive: true, mode: 0o700 });
   if (!deps.store.listProjects().some(({ path }) => path === projectPath))
     deps.store.createProject(projectPath);
-  const csp = buildCspHeader(JSON.parse(readFileSync(HASHES, "utf8")));
-  const server = createUiServer({ port, handlerDeps: deps, staticRoot: STATIC, csp, activityLog });
-  try {
-    await new Promise((ready, fail) => server.once("error", fail).listen(port, "127.0.0.1", ready));
-  } catch (error) {
-    await deps.dispose?.();
-    activityLog.close?.();
-    throw error;
-  }
-  return async () => {
-    try {
-      server.closeAllConnections();
-      await new Promise((done, fail) => server.close((error) => (error ? fail(error) : done())));
-    } finally {
-      await deps.dispose?.();
-      activityLog.close?.();
-    }
-  };
+  return await serveProduct(deps, port, { activityLog, closeLog });
 }
 
 export async function openPodHub(page) {

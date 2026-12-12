@@ -392,6 +392,30 @@ describe("Chat memory with the standing profile (#4228)", () => {
     expect("semanticFloor" in result.context).toBe(false);
   });
 
+  it("caps the next answer's standing profile at a chat budget of 100 tokens", async () => {
+    const store = vault();
+    for (const [index, topic] of ["carving", "sailing", "landscaping", "birdwatching"].entries()) {
+      seed(store, {
+        id: topic,
+        createdAt: NOW - 1000 - index,
+        body: `For ${topic}, I prefer notes covering the starting conditions, observations at each checkpoint, changes of materials, and a final summary with the date, location and names of the reference notebooks.`,
+      });
+    }
+    const list = standingProfileForUser(store, USER, NOW);
+    expect(list.tokens).toBeGreaterThan(100);
+    const question = {
+      ...ask("What is the distance to the Moon?"),
+      memory: { enabled: true, budgetTokens: 100, context: {} },
+    };
+    const result = await buildMemoryResult(question, deps(store), ctx);
+    const profile = result.context.profile;
+    expect(profile?.tokens).toBeLessThanOrEqual(100);
+    expect(profile?.entries.length).toBeLessThan(list.entries.length);
+    expect(profile?.entries).toEqual(
+      standingProfileWire(list).entries.slice(0, profile?.entries.length),
+    );
+  });
+
   it("gives a related question only the memory it is about, never a profile fact twice", async () => {
     const store = vaultWithTablesAndDog();
     const result = await buildMemoryResult(ask("Wie heißt mein Hund?"), deps(store), ctx);

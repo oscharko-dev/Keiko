@@ -227,6 +227,7 @@ export {
 export {
   createInMemoryGitMutationJournal,
   gitMutationOutcomeFailureCategory,
+  previewGitMutationRefusal,
   runGitMutation,
   type GitAbortCommand,
   type GitBranchCreateCommand,
@@ -280,28 +281,12 @@ export {
   type GitRemotePublishAdapter,
 } from "./git-publish-gateway.js";
 
-// The SEPARATE GitHub pull request authority (Issue #477, ADR-0064). A PARALLEL gateway to the publish
-// gateway — never an extension of it. The pure surface — PR command union, narrow two-method adapter
-// port, dedicated `gh api` allowlist, argv builders, GitHub-error classifier, effective-policy
-// evaluator, and the runGitPullRequest orchestrator — is re-exported here. The Node `gh api` executor
-// (createNodeGitPullRequestAdapter) carries the spawn effect and is reachable on the
-// `./internal/git-mutation` subpath, never the package barrel.
+// The pull request gateway owns policy, approvals and typed provider results.
 export {
-  buildPrConvertDraftGraphqlArgv,
-  buildPrCreateArgv,
-  buildPrMarkReadyGraphqlArgv,
-  buildPrReadArgv,
-  buildPrReadByHeadArgv,
-  buildPrReadBranchHeadArgv,
-  buildPrUpdateArgv,
   classifyGitPullRequestRejection,
   evaluateGitPullRequestEffectivePolicy,
-  GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS,
-  GIT_PULL_REQUEST_COMMAND_RULES,
-  gitPrArgvIsGoverned,
   gitPrRejectionToErrorCode,
   gitPullRequestRejectionFor,
-  GitPrArgvError,
   runGitPullRequest,
   type GitPrCreateCommand,
   type GitPrCreateExecRequest,
@@ -326,28 +311,11 @@ export {
   type GitPullRequestMarkReadyAdapter,
 } from "./git-pr-gateway.js";
 
-// The SEPARATE governed merge authority (Issue #478, ADR-0087). A THIRD parallel gateway to the publish
-// and PR gateways — never an extension of either. The pure surface — merge command, narrow two-method
-// adapter port (readiness read + merge execute), dedicated `gh api` allowlist, argv builders, GitHub
-// merge-error classifier, mergeable-state mapper, effective-policy evaluator, and the runGitMerge
-// orchestrator (preflight + policy + final-approval + the readiness gate) — is re-exported here. The Node
-// `gh api` executor (createNodeGitMergeAdapter) carries the spawn effect and is reachable on the
-// `./internal/git-mutation` subpath, never the package barrel.
+// The merge gateway owns readiness, approvals and typed provider results.
 export {
-  buildBranchProtectionRequiredReviewsArgv,
-  buildCheckRunsArgv,
-  buildDeleteMergedBranchArgv,
-  buildMergeArgv,
-  buildMergeReadinessArgv,
-  buildPullRequestReviewsArgv,
-  buildRepoMergeConfigArgv,
   classifyGitMergeRejection,
   evaluateGitMergeEffectivePolicy,
-  GIT_MERGE_ALLOWED_SUBCOMMANDS,
-  GIT_MERGE_COMMAND_RULES,
-  gitMergeArgvIsGoverned,
   gitMergeRejectionToErrorCode,
-  GitMergeArgvError,
   mapRawMergeReadiness,
   runGitMerge,
   type GitMergeAdapter,
@@ -419,8 +387,6 @@ export {
   type GitPullRequestBodyAdapter,
   type GitPrBody,
   type GitPrBodyUpdateRequest,
-  buildPrBodyReadArgv,
-  buildPrBodyUpdateArgv,
   validGitPrBodyText,
   GIT_PR_BODY_MAX_BYTES,
 } from "./git-pr-body.js";

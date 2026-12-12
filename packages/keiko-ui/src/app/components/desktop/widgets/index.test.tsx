@@ -888,9 +888,14 @@ describe("workspace widget renderer registry", () => {
     const ctx = makeCtx();
     chatSessionMock.activeChat = undefined;
     chatSessionMock.chats = [];
+    // A window still creating its chat in a project that is no longer registered cannot open it. A
+    // bound chat of a removed project is gone instead, and says so (#4667).
     render(
       <>
-        {WIN_TYPES.chat.render({ chatId: "missing-chat", projectPath: "/missing-project" }, ctx)}
+        {WIN_TYPES.chat.render(
+          { newChatRequestId: "lookup-only", projectPath: "/missing-project" },
+          ctx,
+        )}
       </>,
     );
 

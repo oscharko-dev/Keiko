@@ -22,7 +22,7 @@ import {
   type ConfiguredMcpConnections,
 } from "./mcp/mcpConfiguredConnections.js";
 import type {
-  JiraDraftStore,
+  ConnectorDraftStore,
   JiraReportComplianceChecker,
   JiraReportStore,
 } from "@oscharko-dev/keiko-connectors";
@@ -348,6 +348,12 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { createBffMemoryVault } from "./memory-handlers.js";
 import {
+  memoryEffectivelyEnabled,
+  resolveMemoryOperatorSwitch,
+  type MemoryOperatorSwitchDependency,
+} from "./memory-enablement.js";
+import { logMemoryOperatorSwitchResolved } from "./memory-enablement-log.js";
+import {
   createMemoryAuditDeleteCommitHandler,
   createMemoryAuditHandler,
 } from "./memory-audit-handler.js";
@@ -356,10 +362,6 @@ import {
   createEditorLocalHistoryStore,
   type EditorLocalHistoryStore,
 } from "./editor/localHistory/localHistoryStore.js";
-import {
-  createConsolidationJobRegistry,
-  type ConsolidationJobRegistry,
-} from "./memory-consolidation-registry.js";
 import {
   createRelationshipStorePort,
   type RelationshipHandlerDeps,
@@ -431,6 +433,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   resolveGroundingLimits,
   type GroundingLimits,
+  type MemoryOperatorSwitchState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { EditorLanguageRouteOptions } from "./editor/languageRoutes.js";
 import type { DapDebugRouteService } from "./editor/dap/dapDebugRoutes.js";
@@ -907,7 +910,8 @@ interface AgentAuthorityRegistryDependency {
   readonly agentAuthorityRegistry?: EditorAgentAuthorityRegistry | undefined;
 }
 
-export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
+export interface UiHandlerDeps
+  extends AgentAuthorityRegistryDependency, MemoryOperatorSwitchDependency {
   /** Revalidates the held native Jira call; secrets remain in credential custody. */
   readonly codingJiraInputContext?: import("./coding-runtime/codingJiraHumanInput.js").CodingJiraCurrentInputResolver;
 
@@ -1138,7 +1142,7 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   /** In-memory Jira reports (#4181): the tool resumes them and the export route reads them. */
   readonly jiraReportStore?: JiraReportStore;
   /** In-memory staged backlog drafts (#4178): the staging tool appends, approval and runs read. */
-  readonly jiraDraftStore?: JiraDraftStore;
+  readonly connectorDraftStore?: ConnectorDraftStore;
   /** The shared template checker (#4177); absent until a template set is active. */
   readonly jiraReportChecker?: JiraReportComplianceChecker;
   /** Accepted Chat turn scope reused by grounded preparation, tools and answer repair. */
@@ -1191,8 +1195,7 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   readonly redactionSecrets?: readonly string[] | undefined;
   // Optional deployment replacement for the default mode-independent memory category denylist.
   // Category names and matched bodies remain inside the capture policy boundary.
-  readonly memoryDeniedCategoryMatchers?:
-    CapturePolicyOptions["deniedCategoryMatchers"] | undefined;
+  readonly memoryDeniedCategoryMatchers?: CapturePolicyOptions["deniedCategoryMatchers"];
   // UI-local persistence (ADR-0013). Holds projects, chats, and chat messages. Tests inject the
   // in-memory store via createInMemoryUiStore; production wiring resolves a node:sqlite file path.
   readonly store: UiStore;
@@ -1268,7 +1271,6 @@ export interface UiHandlerDeps extends AgentAuthorityRegistryDependency {
   readonly qualityIntelligenceReviewPrincipal?:
     QualityIntelligenceReviewPrincipalResolver | undefined;
   // Issue #208 — explicit, bounded in-memory consolidation job registry for MemoriaViva polling.
-  readonly consolidationJobs?: ConsolidationJobRegistry | undefined;
   readonly gitChangeSnapshotService?: GitChangeSnapshotService | undefined;
   // #3399: the durable recordStatus/readStatus bridge over the shared node evidence store
   // (createPrDescriptionReceiptStatusBridge), so the PR-description application service persists
@@ -1492,8 +1494,7 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
   readonly closeActivityLogOnDispose?: boolean | undefined;
   // Optional deployment replacement for the default memory category denylist. Production leaves
   // this unset unless an operator supplies a reviewed, ReDoS-safe policy at composition time.
-  readonly memoryDeniedCategoryMatchers?:
-    CapturePolicyOptions["deniedCategoryMatchers"] | undefined;
+  readonly memoryDeniedCategoryMatchers?: CapturePolicyOptions["deniedCategoryMatchers"];
   readonly workspaceScriptTrust?: WorkspaceScriptTrustService | undefined;
   // Optional injected registry (tests); a fresh bounded registry is created otherwise.
   readonly registry?: RunRegistry | undefined;
@@ -1585,7 +1586,7 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
   // Test-only dynamic updater facts/runner seams. Production always derives facts from the
   // executing package and uses the governed command runner.
   readonly updateRuntimeFacts?: (() => UpdateRuntimeFacts) | undefined;
-  readonly updateRunCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"] | undefined;
+  readonly updateRunCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
   readonly updatePreflightCatalog?: ReleaseImpactCatalog | undefined;
   readonly updateStartupRecovery?: UpdateStartupRecoveryPort | undefined;
   readonly portableHandoffShutdown?:
@@ -2913,7 +2914,7 @@ function buildUpdateSession(options: {
   readonly portableHandoffRuntime: ProductionPortableHandoffRuntime;
   readonly updateSessionLock: UpdateSessionLock;
   readonly runtimeFacts?: (() => UpdateRuntimeFacts) | undefined;
-  readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"] | undefined;
+  readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
 }): UpdateSessionManager {
   if (options.injected !== undefined) return options.injected;
   return createUpdateSessionManager({
@@ -3377,8 +3378,10 @@ export function ensureManagedTaskWorkspaceIdentity(input: {
   /** The UI database path, so the repository registration asks the canonical containment rule. */
   readonly uiDbPath?: string | undefined;
   readonly activityLog?: ServerLogSink | undefined;
+  /** False for an existing workspace: the repository it was bound from is never registered again. */
+  readonly registerRepository?: boolean | undefined;
 }): void {
-  ensureBoundRepositoryProject(input);
+  if (input.registerRepository !== false) ensureBoundRepositoryProject(input);
   ensureManagedProjectIdentity(input);
   if (input.workspaceScriptTrust.trustLevelForRoot(input.instance.repositoryRoot) !== "trusted") {
     return;
@@ -3404,6 +3407,7 @@ function ensureManagedProjectIdentity(input: {
     input.uiStore.createProject(
       path,
       `${basename(input.instance.repositoryRoot)} · Coding Workbench`,
+      input.correlationId,
     );
     return;
   }
@@ -3411,7 +3415,7 @@ function ensureManagedProjectIdentity(input: {
   if (managedManifestMatchesLiveRoot(manifest, path, liveRoot)) return;
   // A recreated managed worktree may reuse its path. Reconnect revokes its old trust before the
   // new identity can serve editor actions; a current repository grant is reconsidered afterward.
-  input.uiStore.reconnectProject(path);
+  input.uiStore.reconnectProject(path, input.correlationId);
   const refreshed = input.uiStore.findWorkspaceManifestRecordByProject(path);
   if (refreshed === undefined || !managedManifestMatchesLiveRoot(refreshed, path, liveRoot)) {
     throw new Error("Managed workspace manifest identity could not be refreshed.");
@@ -3475,7 +3479,7 @@ function ensureBoundRepositoryProject(input: {
     );
     return;
   }
-  input.uiStore.createProject(repositoryRoot, basename(repositoryRoot));
+  input.uiStore.createProject(repositoryRoot, basename(repositoryRoot), input.correlationId);
   logTaskWorkspaceRepositoryRegistration(
     input.activityLog ?? processServerLogSink(),
     input.correlationId,
@@ -3504,6 +3508,7 @@ function withManagedWorkspaceIdentity(
     activate: async (request): ReturnType<WorkspaceProvisioningService["activate"]> => {
       const result = await provisioning.activate(request);
       ensureManagedTaskWorkspaceIdentity({
+        registerRepository: false,
         uiStore,
         workspaceScriptTrust,
         instance: result.instance,
@@ -3517,6 +3522,7 @@ function withManagedWorkspaceIdentity(
     ensureIdentity: (instance): void => {
       provisioning.ensureIdentity?.(instance);
       ensureManagedTaskWorkspaceIdentity({
+        registerRepository: false,
         uiStore,
         workspaceScriptTrust,
         instance,
@@ -3566,8 +3572,9 @@ function buildWorkspaceProvisioning(
     redactString: args.redactString,
     now: () => Date.now(),
     newId: randomUUID,
-    ensureManagedWorkspaceIdentity: (instance, correlationId): void => {
+    ensureManagedWorkspaceIdentity: (instance, correlationId, identityOptions): void => {
       ensureManagedTaskWorkspaceIdentity({
+        ...(identityOptions?.registerRepository === false ? { registerRepository: false } : {}),
         uiStore,
         workspaceScriptTrust,
         instance,
@@ -3823,7 +3830,7 @@ function seedInitialProject(
     );
     return undefined;
   }
-  const project = store.createProject(normalizedPath);
+  const project = store.createProject(normalizedPath, undefined, correlationId);
   if (trustSource === "explicit-launcher-selection") {
     workspaceScriptTrust.grant(project.path, correlationId);
   }
@@ -5030,6 +5037,7 @@ interface UiHandlerDepsAssemblyArgs {
   readonly bootstrapCorrelationId: string;
   /** #4098: the Chat content policy resolved once from the deployment environment. */
   readonly contentPolicy: ResolvedContentRedactionPolicy;
+  readonly memoryOperatorSwitch: MemoryOperatorSwitchState;
   /** The one native session continuity service the runtime host and the orchestrator share. */
   readonly codingSessionContinuity: CodingSessionContinuity;
   /** The one MCP relay the runtime host binds and the relay route serves (#3903 AC3). */
@@ -5043,6 +5051,16 @@ interface UiHandlerDepsAssemblyArgs {
   /** The model check a coding run's start awaits; bound once the deps graph that runs it exists. */
   readonly codingModelReadiness?: CodingModelReadinessBinding | undefined;
 }
+
+interface GitHubRuntimeOwners {
+  readonly githubConnections: GitHubConnectionRuntime;
+  readonly githubPods: GitHubPodRuntime;
+  readonly serverPrincipal: () => string | undefined;
+}
+
+type UiHandlerRuntimeAssemblyArgs = UiHandlerDepsAssemblyArgs & {
+  readonly github: GitHubRuntimeOwners;
+};
 
 interface CodingModelReadinessBinding {
   check?: (modelId: string | undefined, correlationId: string | undefined) => Promise<void>;
@@ -5387,6 +5405,8 @@ function activityAwareWorkspaceLifecycle(
     listAll: lifecycle.listAll,
     selectable: lifecycle.selectable,
     getActive: lifecycle.getActive,
+    activeWorkspaceId: lifecycle.activeWorkspaceId,
+    activeRepositoryRoot: lifecycle.activeRepositoryRoot,
     selectLocal: purgingSelection(lifecycle.selectLocal, purge),
     selectFolder: purgingSelection(lifecycle.selectFolder, purge),
     setActive: (request): ReturnType<WorkspaceLifecycleService["setActive"]> => {
@@ -5511,6 +5531,7 @@ function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
   const codingModelReadiness: CodingModelReadinessBinding = {};
   const runtimeArgs = {
     ...args,
+    github: createGitHubRuntimeOwners(args),
     mcpConnections,
     codingJiraPods,
     codingGitHubPods,
@@ -5545,7 +5566,7 @@ function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
     ...buildIntegrationUiHandlerDeps(args, atlassianRegistries),
     ...buildOptionalUiHandlerDeps(args, services),
     ...atlassianRegistries,
-    serverPrincipal: serverOperatorPrincipal(args.options),
+    ...runtimeArgs.github,
     codingAppSessionDenialWindows,
     gitChangeSnapshotService: services.gitChangeSnapshotService,
     // #3399: the durable PR-description status bridge over the SAME node evidence store every
@@ -5673,7 +5694,7 @@ function installChatToolCatalogs(
   };
   const installed = installJiraChatCatalogRuntime(deps, log);
   // A staged draft resolves only on the connection it was stored with (#4354, #4353 AC4).
-  installed.jiraDraftStore?.bindConnection((chatId) =>
+  installed.connectorDraftStore?.bindConnection((chatId) =>
     currentJiraChatConnectionFingerprint(installed, chatId),
   );
   const configured = installConnectedFolderChatCatalogRuntime(
@@ -5731,7 +5752,7 @@ function createDapRuntimeReference(options: BuildHandlerDepsOptions): DapRuntime
 }
 
 function assembleUiHandlerRuntimeServices(
-  args: UiHandlerDepsAssemblyArgs,
+  args: UiHandlerRuntimeAssemblyArgs,
   dapRuntime: DapRuntimeReference,
 ): UiHandlerRuntimeServices {
   const codingRuntimeEvidenceAggregator = createCodingRuntimeEvidenceAggregator(
@@ -5826,7 +5847,7 @@ function resolveAssemblyCodingRuntimeHost(
 }
 
 function buildUiCodingRuntimeControlPlane(
-  args: UiHandlerDepsAssemblyArgs,
+  args: UiHandlerRuntimeAssemblyArgs,
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
   codingRuntimeHost: NonNullable<BuildHandlerDepsOptions["codingRuntimeHost"]> | undefined,
   memoryVault: MemoryVaultStore | undefined,
@@ -5847,13 +5868,14 @@ function buildUiCodingRuntimeControlPlane(
       env: args.options.env,
       codingContextGitHubPort: args.options.codingContextGitHubPort,
       activityLog: processServerLogSink(),
+      ...args.github,
     }),
     deploymentCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
     ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
     snapshots: args.bundle.codingRuntimeSnapshotStore,
     evidence: codingRuntimeEvidenceAggregator,
     workspaceLifecycle: args.bundle.workspaceLifecycle,
-    serverPrincipal: serverOperatorPrincipal(args.options),
+    serverPrincipal: args.github.serverPrincipal,
     ...(codingRuntimeHost ? { runtimeHost: codingRuntimeHost } : {}),
     ...(projectMemory === undefined ? {} : { projectMemory }),
     repositoryInstructions,
@@ -5875,6 +5897,12 @@ function createUiCodingRuntimeProjectMemory(
     vault: memoryVault,
     evidenceStore: args.evidenceStore,
     redactString: args.redactString,
+    isEnabled: () =>
+      memoryEffectivelyEnabled({
+        memoryOperatorSwitch: args.memoryOperatorSwitch,
+        store: args.bundle.uiStore,
+        diagnostics: args.options.diagnostics,
+      }),
   });
 }
 
@@ -6219,6 +6247,7 @@ type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
     | "preferredProjectPath"
     | "conversationAttachmentStore"
     | "contentRedaction"
+    | "memoryOperatorSwitch"
   >;
 
 function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerDeps {
@@ -6230,6 +6259,7 @@ function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerD
     egress: args.egress,
     redactor: args.contentRedactor,
     contentRedaction: args.contentPolicy.policy,
+    memoryOperatorSwitch: args.memoryOperatorSwitch,
     diagnostics: args.options.diagnostics,
     activityLog: args.options.activityLog ?? processServerLogSink(),
     store: args.bundle.uiStore,
@@ -6312,7 +6342,7 @@ export function codingSidecarGatewayEvidenceRecorder(
 
 type IntegrationUiHandlerDeps = ReturnType<typeof autonomousDeliveryFields> &
   ReturnType<typeof atlassianConnectorCredentialFields> &
-  Pick<UiHandlerDeps, "codingContextJiraPort" | "githubConnections" | "githubPods"> &
+  Pick<UiHandlerDeps, "codingContextJiraPort"> &
   Pick<
     UiHandlerDeps,
     | "redactionSecrets"
@@ -6325,14 +6355,9 @@ type IntegrationUiHandlerDeps = ReturnType<typeof autonomousDeliveryFields> &
     | "contextProfile"
     | "contextProfileForModel"
     | "workspaceIndexForRoot"
-    | "consolidationJobs"
   >;
 
-function buildIntegrationUiHandlerDeps(
-  args: UiHandlerDepsAssemblyArgs,
-  accessOwners: JiraChatAccessOwners,
-): IntegrationUiHandlerDeps {
-  const atlassian = atlassianConnectorCredentialFields(args, accessOwners);
+function createGitHubRuntimeOwners(args: UiHandlerDepsAssemblyArgs): GitHubRuntimeOwners {
   const githubConnections = createGitHubConnectionRuntime({
     configPath: args.runtimeConfig.storagePath,
     env: args.options.env,
@@ -6341,13 +6366,23 @@ function buildIntegrationUiHandlerDeps(
     activityLog: args.options.activityLog ?? processServerLogSink(),
   });
   return {
-    ...autonomousDeliveryFields(args.options),
-    ...atlassian,
     githubConnections,
+    serverPrincipal: serverOperatorPrincipal(args.options),
     githubPods: createGitHubPodRuntime({
       configPath: args.runtimeConfig.storagePath,
       connections: githubConnections,
     }),
+  };
+}
+
+function buildIntegrationUiHandlerDeps(
+  args: UiHandlerDepsAssemblyArgs,
+  accessOwners: JiraChatAccessOwners,
+): IntegrationUiHandlerDeps {
+  const atlassian = atlassianConnectorCredentialFields(args, accessOwners);
+  return {
+    ...autonomousDeliveryFields(args.options),
+    ...atlassian,
     ...(atlassian.atlassianConnectorCredentials === undefined
       ? {}
       : {
@@ -6373,7 +6408,6 @@ function buildIntegrationUiHandlerDeps(
       diagnostics: args.options.diagnostics,
       securityLogSink: processServerLogSink(),
     }),
-    consolidationJobs: createConsolidationJobRegistry({ evidenceStore: args.evidenceStore }),
   };
 }
 
@@ -7190,7 +7224,7 @@ function runtimeStartConfirmationConsumer(
 }
 
 function productionRuntimeResolver(
-  args: UiHandlerDepsAssemblyArgs,
+  args: UiHandlerRuntimeAssemblyArgs,
   commandRunner: PeripheralManagers["commandRunner"],
   verificationRunner: PeripheralManagers["verificationRunner"],
   editorSettingsControl: PeripheralManagers["editorSettingsControl"],
@@ -7267,7 +7301,7 @@ function createRuntimeMutationPorts(): RuntimeMutationPorts {
 }
 
 interface QualifiedRuntimeResolverInput extends RuntimeMutationPorts {
-  readonly args: UiHandlerDepsAssemblyArgs;
+  readonly args: UiHandlerRuntimeAssemblyArgs;
   readonly deploymentCeiling: CodingWorkbenchMode;
   readonly envelopeBounds: RuntimeEnvelopeBounds;
   readonly managedTaskWorkspaceRoot: string;
@@ -7394,6 +7428,17 @@ function runtimeVerifiedCommitDependencies(
     ? undefined
     : {
         ...verified,
+        sync: {
+          githubCredentialWebUrls: args.github.githubConnections.listNativeSyncWebUrls,
+          githubNativeSync: {
+            ...args.github,
+            config: args.config,
+            gatewayConfig: args.runtimeConfig,
+            egress: args.egress,
+            env: args.options.env,
+            diagnostics: args.options.diagnostics,
+          },
+        },
         recordGovernedSyncHead: records.governedSyncHeads.record,
         governedTaskBranch: records.governedTaskBranches.latest,
       };
@@ -7415,6 +7460,11 @@ function runtimeDraftDeliveryDependencies(
       workspaceProvisioning: args.bundle.workspaceProvisioning,
       workspaceLifecycle: input.workspaceLifecycle,
       codingContextGitHubPort: args.options.codingContextGitHubPort,
+      diagnostics: args.options.diagnostics,
+      config: args.config,
+      gatewayConfig: args.runtimeConfig,
+      egress: args.egress,
+      ...args.github,
     },
     args.bundle.codingRuntimeSnapshotStore,
   );
@@ -7597,6 +7647,29 @@ function buildRedactionProjections(
   };
 }
 
+function startupMemorySwitch(
+  options: BuildHandlerDepsOptions,
+  correlationId: string,
+): MemoryOperatorSwitchState {
+  const state = resolveMemoryOperatorSwitch(options.env.KEIKO_MEMORY);
+  logMemoryOperatorSwitchResolved(
+    options.activityLog ?? processServerLogSink(),
+    state,
+    correlationId,
+  );
+  return state;
+}
+
+function codingWorkbenchEvidenceStoreOf(
+  options: BuildHandlerDepsOptions,
+  resolvedEvidenceDir: string,
+): EvidenceStore {
+  return (
+    options.codingWorkbenchEvidenceStore ??
+    createNodeEvidenceStore(join(resolvedEvidenceDir, "coding-workbench"))
+  );
+}
+
 export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerDeps {
   const bootstrapCorrelationId = newCorrelationId();
   const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
@@ -7632,9 +7705,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     runtimeConfig,
     egress,
     evidenceStore,
-    codingWorkbenchEvidenceStore:
-      options.codingWorkbenchEvidenceStore ??
-      createNodeEvidenceStore(join(resolvedEvidenceDir, "coding-workbench")),
+    codingWorkbenchEvidenceStore: codingWorkbenchEvidenceStoreOf(options, resolvedEvidenceDir),
     redactString: projections.redactString,
     liveRedactor: projections.liveRedactor,
     contentRedactor: projections.contentRedactor,
@@ -7643,6 +7714,7 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     contextProfileForModel: buildContextProfileResolver(() => runtimeConfig.current()),
     bootstrapCorrelationId,
     contentPolicy: projections.contentPolicy,
+    memoryOperatorSwitch: startupMemorySwitch(options, bootstrapCorrelationId),
     codingSessionContinuity: buildCodingSessionContinuity(options, resolvedUiDbPath, bundle),
     ...createProcessCredentialRelays(),
   });

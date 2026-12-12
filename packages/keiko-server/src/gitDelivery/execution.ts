@@ -10,9 +10,11 @@
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   CommandTerminationEvidence,
+  GitDeliveryActionEnvelope,
   GitDeliveryActionKind,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
+  GitPreflightFindingCode,
   GitCommitSigningDecision,
   GitCommitSigningReadFailure,
   GitDeliveryExecutionErrorCode,
@@ -32,6 +34,7 @@ import {
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   buildGitDeliveryEvidenceRecord,
+  previewGitMutationRefusal,
   runGitMutation,
   type GitLocalMutationAdapter,
   type GitMutationCommand,
@@ -71,6 +74,7 @@ import {
   type GitDeliveryBranchProtectionReader,
   type GitDeliverySignatureRequirement,
 } from "./branchProtectionPreflight.js";
+import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 import { recordGitDeliveryMutationEvidence } from "./mutationEvidenceLedger.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import {
@@ -219,6 +223,13 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
     preflightFindingCount: { type: "integer", dataClass: "count", required: true },
     preflightBlockingCount: { type: "integer", dataClass: "count", required: true },
     requiredApproverCount: { type: "integer", dataClass: "count", required: true },
+    // A branch that starts at a commit or detached HEAD rather than at a local branch (#4615).
+    startPointKind: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["revision"],
+    },
     blockReason: {
       type: "string",
       dataClass: "closed-enum",
@@ -267,7 +278,12 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "fetch-first",
         "no-upstream",
         "auth-failed",
+        "github-connection-required",
+        "destination-changed",
         "protected-ref",
+        "untrusted-host-key",
+        "certificate-not-trusted",
+        "repository-not-found",
         "remote-unavailable",
         "not-mergeable",
         "checks-failing",
@@ -306,6 +322,12 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "draft-mismatch",
         "state-not-open",
       ],
+    },
+    mergeConfirmation: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["unconfirmed", "unknown"],
     },
     stdoutBytes: { type: "integer", dataClass: "count", required: false },
     stderrBytes: { type: "integer", dataClass: "count", required: false },
@@ -450,7 +472,8 @@ export function resolveProjectWorkspace(
 export type GitDeliveryMutationDeps = Pick<
   UiHandlerDeps,
   "evidenceStore" | "redactor" | "managedTaskWorkspaceRoot" | "workspaceProvisioning"
->;
+> &
+  GitHubDeliveryTransportDeps;
 
 /** A Git delivery request refused because the admitted workspace root no longer re-proves. */
 export class GitDeliveryRootAuthorityRevokedError extends Error {
@@ -854,6 +877,33 @@ export function readWorktreeSnapshotFor(
   });
 }
 
+async function prepareRemoteDelivery(
+  workspace: WorkspaceInfo,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+  command: { readonly kind: GitDeliveryActionKind },
+  defaultPack: GitDeliveryRepoPolicyPack,
+): Promise<{
+  readonly snapshot: GitWorktreeSnapshot;
+  readonly activityLog: ServerLogSink;
+  readonly policy: ReturnType<typeof gitDeliveryKernelPolicy>;
+}> {
+  const now = seams.now ?? Date.now;
+  const activityLog = seams.activityLog ?? processServerLogSink();
+  const packs = seams.policyPacks ?? defaultMintableRepoPack(defaultPack);
+  try {
+    const snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
+    return {
+      snapshot,
+      activityLog,
+      policy: gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
+    };
+  } catch (error) {
+    logGitDeliveryPreconditionFailure(activityLog, command.kind, error, correlationId);
+    throw error;
+  }
+}
+
 export function readStagedPathsFor(
   workspace: WorkspaceInfo,
   seams: GitDeliveryExecutionSeams,
@@ -910,6 +960,22 @@ export function readStagedConflictMarkerFileCountFor(
 
 function preferredRemoteAlias(remoteAliases: readonly string[]): string | undefined {
   return remoteAliases.includes("origin") ? "origin" : remoteAliases[0];
+}
+
+export function withGitHubBranchProtection(
+  deps: GitHubDeliveryTransportDeps,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+  current?: () => boolean,
+): GitDeliveryExecutionSeams {
+  if (seams.branchProtectionReader !== undefined) return seams;
+  return {
+    ...seams,
+    branchProtectionReader: createTrustedGitDeliveryBranchProtectionReader(
+      gitDeliveryTerminationHandler(seams, correlationId),
+      { deps, correlationId, current },
+    ),
+  };
 }
 
 /**
@@ -1066,6 +1132,25 @@ export function defaultGitDeliveryActionId(command: unknown, nowMs: number): str
   return `gde-action-${sha256Hex(fingerprintInput).slice(0, 24)}`;
 }
 
+function gitDeliveryKernelPolicy(
+  packs: GitDeliveryTrustedPolicyPacks,
+  command: unknown,
+  now: () => number,
+  actionId?: () => string,
+): {
+  readonly orgPolicyPack?: NonNullable<GitDeliveryTrustedPolicyPacks["orgPack"]>;
+  readonly repoPolicyPack?: NonNullable<GitDeliveryTrustedPolicyPacks["repoPack"]>;
+  readonly now: () => number;
+  readonly newActionId: () => string;
+} {
+  return {
+    ...(packs.orgPack === undefined ? {} : { orgPolicyPack: packs.orgPack }),
+    ...(packs.repoPack === undefined ? {} : { repoPolicyPack: packs.repoPack }),
+    now,
+    newActionId: actionId ?? ((): string => defaultGitDeliveryActionId(command, now())),
+  };
+}
+
 // String-leaf redactor for the evidence ledger, reusing the deps payload redactor (deepRedactStrings
 // applies the inner audit redactString to a top-level string leaf). No new regex.
 function redactStringFor(deps: Pick<UiHandlerDeps, "redactor">): (input: string) => string {
@@ -1178,6 +1263,71 @@ export function recordGitDeliveryLifecycle(
   return lifecycle;
 }
 
+/** Record the exact governed outcome even when a continuity check stopped remote dispatch. */
+interface GitDeliveryRemoteExecutionSeams extends GitDeliveryExecutionSeams {
+  readonly authorityDenialCapture?: { readonly result?: unknown } | undefined;
+}
+
+function recordRemoteGitDeliveryLifecycle<
+  Result extends {
+    readonly lifecycle: GitMutationLifecycleResult;
+    readonly failure?: GitDeliveryFailureDetail | undefined;
+  },
+>(
+  deps: GitDeliveryLifecycleRecordInput["deps"],
+  result: Result,
+  snapshot: GitWorktreeSnapshot,
+  repoId: string,
+  seams: Pick<GitDeliveryRemoteExecutionSeams, "now" | "activityLog" | "authorityDenialCapture">,
+  correlationId: string | undefined,
+): Result {
+  const lifecycle = recordGitDeliveryLifecycle({
+    deps,
+    result: result.lifecycle,
+    snapshot,
+    repoId,
+    correlationId,
+    now: seams.now ?? Date.now,
+    activityLog: seams.activityLog ?? processServerLogSink(),
+    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
+    failureDetail: result.failure,
+  });
+  return { ...result, lifecycle };
+}
+
+/** Reuse the checked worktree snapshot, policy and terminal evidence across remote gateways. */
+export async function executeRemoteDelivery<
+  Result extends {
+    readonly lifecycle: GitMutationLifecycleResult;
+    readonly failure?: GitDeliveryFailureDetail | undefined;
+  },
+>(
+  workspace: WorkspaceInfo,
+  deps: GitDeliveryLifecycleRecordInput["deps"],
+  seams: GitDeliveryRemoteExecutionSeams,
+  correlationId: string | undefined,
+  command: { readonly kind: GitDeliveryActionKind },
+  defaultPack: GitDeliveryRepoPolicyPack,
+  run: (prepared: Awaited<ReturnType<typeof prepareRemoteDelivery>>) => Promise<Result>,
+): Promise<Result> {
+  const prepared = await prepareRemoteDelivery(
+    workspace,
+    seams,
+    correlationId,
+    command,
+    defaultPack,
+  );
+  const result = await run(prepared);
+  return recordRemoteGitDeliveryLifecycle(
+    deps,
+    result,
+    prepared.snapshot,
+    workspace.root,
+    seams,
+    correlationId,
+  );
+}
+
 interface GovernedMutationKernelInput {
   readonly command: GitMutationCommand;
   readonly approval: GitDeliveryApprovalRequirement;
@@ -1194,7 +1344,6 @@ function runGovernedMutationKernel(
   input: GovernedMutationKernelInput,
 ): Promise<GitMutationLifecycleResult> {
   const { command, seams, now } = input;
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK);
   const newActionId =
     seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now()));
   return runGitMutation(
@@ -1202,12 +1351,36 @@ function runGovernedMutationKernel(
     {
       adapter: input.adapter,
       snapshot: input.snapshot,
-      ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
-      ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
+      ...localMutationPolicyPacks(seams),
       now,
       newActionId,
     },
   );
+}
+
+// The trusted packs every governed local mutation is evaluated against: the configured ones, else
+// Keiko's default local pack. The kernel and its pre-approval preview read the same packs.
+function localMutationPolicyPacks(seams: Pick<GitDeliveryExecutionSeams, "policyPacks">): {
+  readonly orgPolicyPack?: GitDeliveryTrustedPolicyPacks["orgPack"];
+  readonly repoPolicyPack?: GitDeliveryTrustedPolicyPacks["repoPack"];
+} {
+  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK);
+  return {
+    ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
+    ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
+  };
+}
+
+/**
+ * The refusal the kernel's preflight and policy gates would give this mutation against this
+ * snapshot, or undefined: what a surface that asks a person first must refuse before it asks.
+ */
+export function governedMutationRefusal(
+  command: GitMutationCommand,
+  snapshot: GitWorktreeSnapshot,
+  seams: Pick<GitDeliveryExecutionSeams, "policyPacks">,
+): GitPreflightFindingCode | GitDeliveryBlockReason | undefined {
+  return previewGitMutationRefusal(command, { snapshot, ...localMutationPolicyPacks(seams) });
 }
 
 // The live snapshot read, with its precondition failure classified before it propagates. Extracted
@@ -1328,10 +1501,14 @@ async function executeScopedMutation(
     command.kind,
     correlationId,
   );
+  const adapterSeams =
+    command.kind === "commit"
+      ? withGitHubBranchProtection(deps, seams, correlationId, root.stillAuthorized)
+      : seams;
   const result = await runGovernedMutationKernel({
     command,
     approval,
-    adapter: guardedAdapterFor(workspace, seams, now, correlationId, snapshot, root),
+    adapter: guardedAdapterFor(workspace, adapterSeams, now, correlationId, snapshot, root),
     snapshot,
     seams,
     now,
@@ -1376,12 +1553,14 @@ export interface GitDeliveryFailureFields {
   readonly rejectionReason?: MutationFailureStringValue<"rejectionReason">;
   readonly failureClass?: MutationFailureStringValue<"failureClass">;
   readonly identityIssue?: MutationFailureStringValue<"identityIssue">;
+  readonly mergeConfirmation?: MutationFailureStringValue<"mergeConfirmation">;
   readonly stdoutBytes?: number;
   readonly stderrBytes?: number;
   readonly exitCode?: number;
 }
 
-type MutationFailureStringField = "rejectionReason" | "failureClass" | "identityIssue";
+type MutationFailureStringField =
+  "rejectionReason" | "failureClass" | "identityIssue" | "mergeConfirmation";
 type MutationFailureStringValue<FieldName extends MutationFailureStringField> =
   (typeof MUTATION_COMPLETED_OPERATION.fields)[FieldName]["values"][number];
 
@@ -1410,6 +1589,17 @@ function failureValue(result: unknown, detail: GitDeliveryFailureDetail, key: st
   return closedFailureDetailValue(explicitValue) ? explicitValue : resultValue;
 }
 
+function mergeConfirmationField(
+  result: unknown,
+  detail: GitDeliveryFailureDetail,
+): Pick<GitDeliveryFailureFields, "mergeConfirmation"> {
+  const mergeConfirmation = admittedString(
+    "mergeConfirmation",
+    failureValue(result, detail, "mergeConfirmation"),
+  );
+  return mergeConfirmation === undefined ? {} : { mergeConfirmation };
+}
+
 export function executionFailureDetail(
   outcome: GitMutationLifecycleResult["outcome"],
   detail: GitDeliveryFailureDetail = {},
@@ -1432,6 +1622,7 @@ export function executionFailureDetail(
     ...(rejectionReason === undefined ? {} : { rejectionReason }),
     ...(failureClass === undefined ? {} : { failureClass }),
     ...(identityIssue === undefined ? {} : { identityIssue }),
+    ...mergeConfirmationField(result, detail),
     ...(stdoutBytes === undefined ? {} : { stdoutBytes }),
     ...(stderrBytes === undefined ? {} : { stderrBytes }),
     ...(exitCode === undefined ? {} : { exitCode }),
@@ -1500,6 +1691,15 @@ function policyBlockReasonOf(
     : undefined;
 }
 
+function branchStartPointOf(envelope: GitDeliveryActionEnvelope): {
+  readonly startPointKind?: "revision";
+} {
+  const inputs = envelope.resolvedInputs;
+  return inputs.kind === "branch-create" && inputs.startPointKind === "revision"
+    ? { startPointKind: "revision" }
+    : {};
+}
+
 export function logGitDeliveryMutation(
   log: ServerLogSink,
   result: GitMutationLifecycleResult,
@@ -1536,6 +1736,7 @@ export function logGitDeliveryMutation(
         preflightBlockingCount: preflight.blocking.length,
         requiredApproverCount:
           outcome.status === "approval-required" ? outcome.requiredApprovers.length : 0,
+        ...branchStartPointOf(envelope),
         ...(blockReason === undefined ? {} : { blockReason }),
         ...(executionErrorCode === undefined ? {} : { executionErrorCode }),
         ...(signing === undefined ? {} : { signing }),

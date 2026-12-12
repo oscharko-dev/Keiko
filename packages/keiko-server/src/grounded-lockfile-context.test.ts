@@ -10,8 +10,15 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
-import { materializeConnectedFixture, runConnectedRetrievalEval } from "./grounded-eval-support.js";
+import {
+  CONNECTED_FIXTURE_TEST_TIMEOUT_MS,
+  materializeConnectedFixture,
+  runConnectedRetrievalEval,
+} from "./grounded-eval-support.js";
 import { retrieveConnectedContextPack, type OrchestratorInput } from "./grounded-orchestrator.js";
+
+// A hung Git in the fixture must fail with its named cause, so the suite outlasts the Git bounds.
+vi.setConfig({ testTimeout: CONNECTED_FIXTURE_TEST_TIMEOUT_MS });
 
 const LOCKFILE = "frontend/package-lock.json";
 const SOURCES = {

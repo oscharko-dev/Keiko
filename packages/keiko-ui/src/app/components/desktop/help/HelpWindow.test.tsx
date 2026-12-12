@@ -1,15 +1,17 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18N_STORAGE_KEY, I18nProvider, translate } from "@/lib/i18n";
+import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
+import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import { localizedWindowTitle } from "../windows/WindowsRegistry";
-import { HELP_CONTENT, HELP_TOPICS, type HelpTopic } from "./helpTopics";
+import { HELP_CONTENT } from "./helpContent";
+import { HELP_TOPICS, type HelpTopic } from "./helpTopics";
 import { HelpWindow } from "./HelpWindow";
 
 const en = (
-  key: Parameters<typeof translate>[1],
+  key: Parameters<typeof translateOptionalWidget>[1],
   values?: Record<string, string | number>,
-): string => translate("en", key, values);
+): string => translateOptionalWidget("en", key, values);
 const title = (topic: HelpTopic): string => localizedWindowTitle(en, topic);
 
 afterEach(() => {

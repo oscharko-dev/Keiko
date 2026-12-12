@@ -1,4 +1,7 @@
-import { isMarkdownSkillRefusalReason } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  isMarkdownSkillRefusalReason,
+  type GitCloneKept,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 
 export interface ApiError {
   readonly error: {
@@ -8,6 +11,8 @@ export interface ApiError {
     /** A closed refusal reason a route may add so the browser can say what to change. */
     readonly reason?: string;
     readonly line?: number;
+    /** Where a finished clone that could not be moved was kept (`GIT_CLONE_PUBLISH_FAILED`). */
+    readonly keptClone?: GitCloneKept;
   };
 }
 

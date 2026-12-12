@@ -1,5 +1,6 @@
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ConnectedFolderChatToolAuthoritySubject } from "@oscharko-dev/keiko-contracts";
+import type { ConnectedRepositoryChatToolAuthoritySubject } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { Chat, ChatConnectedScope } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { AcceptedJiraChatTurn } from "./atlassian/jiraChatAuthority.js";
 import {
@@ -56,7 +57,7 @@ export function connectedFolderConfigurationDigest(chat: Chat | undefined): stri
 }
 
 /** Bound to the Chat's grounding scope identity: any change of it ends the authority. */
-const CONNECTED_FOLDER_AUTHORITY = createLocalChatSourceAuthority<
+export const connectedFolderChatAuthority = createLocalChatSourceAuthority<
   ConnectedFolderChatToolAuthoritySubject,
   "folder.read"
 >({
@@ -66,15 +67,38 @@ const CONNECTED_FOLDER_AUTHORITY = createLocalChatSourceAuthority<
   subject: (facts) => ({ kind: "connected-folder", ...facts }),
 });
 
-export const prepareAcceptedConnectedFolderChatAuthority = CONNECTED_FOLDER_AUTHORITY.prepare;
+export const prepareAcceptedConnectedFolderChatAuthority = connectedFolderChatAuthority.prepare;
 
 export function mintAcceptedConnectedFolderChatAuthority(
   deps: LocalChatSourceAuthorityDeps,
   turn: AcceptedJiraChatTurn,
 ): MintedConnectedFolderChatAuthority {
-  return CONNECTED_FOLDER_AUTHORITY.mint(deps, turn);
+  return connectedFolderChatAuthority.mint(deps, turn);
 }
 
 /** The shared local-source checks, bound to the connected folder: the parameters are theirs. */
-export const resolveCurrentConnectedFolderChatAuthority = CONNECTED_FOLDER_AUTHORITY.resolve;
-export const reserveCurrentConnectedFolderChatAuthority = CONNECTED_FOLDER_AUTHORITY.reserve;
+export const resolveCurrentConnectedFolderChatAuthority = connectedFolderChatAuthority.resolve;
+export const reserveCurrentConnectedFolderChatAuthority = connectedFolderChatAuthority.reserve;
+
+/** A file selection is read-only. Only a sole whole-folder attachment can authorize Git writes. */
+export function connectedRepositoryConfigurationDigest(
+  chat: Chat,
+  deps: LocalChatSourceAuthorityDeps,
+): string | undefined {
+  const scope = soleConnectedFolderScope(chat);
+  if (scope === undefined || scope.relativePaths.length > 0) return undefined;
+  const root = scope.root ?? chat.projectPath;
+  return deps.store.listProjects().some((project) => project.path === root)
+    ? connectedFolderConfigurationDigest(chat)
+    : undefined;
+}
+
+export const connectedRepositoryChatAuthority = createLocalChatSourceAuthority<
+  ConnectedRepositoryChatToolAuthoritySubject,
+  "folder.read"
+>({
+  kind: "connected-repository",
+  scope: "folder.read",
+  configurationDigest: connectedRepositoryConfigurationDigest,
+  subject: (facts) => ({ kind: "connected-repository", ...facts }),
+});

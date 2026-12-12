@@ -1,4 +1,4 @@
-# Public API surface — 1.5.14
+# Public API surface — 1.5.15
 
 This document summarizes the current approved customer-facing surface for
 `@oscharko-dev/keiko`. It is current-state only: the heading names the product version whose surface
@@ -27,6 +27,7 @@ details of the shipped artifact:
 ```text
 @oscharko-dev/keiko-activity-log
 @oscharko-dev/keiko-cli
+@oscharko-dev/keiko-connector-runtime
 @oscharko-dev/keiko-connectors
 @oscharko-dev/keiko-contracts
 @oscharko-dev/keiko-evaluations
@@ -111,6 +112,10 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.5.15: CLI entrypoints, root exports and UI stores are unchanged. The
+  `@oscharko-dev/keiko-contracts` barrel adds the `GitHubChatToolAuthoritySubject` type for the
+  GitHub connector. The new private package `@oscharko-dev/keiko-connector-runtime`, split out
+  of the server in #4618, is bundled like the other workspace packages.
 - 1.5.14: CLI entrypoints, root exports, UI stores and the contracts barrel are unchanged.
 - 1.5.13: CLI entrypoints, root exports and UI stores are unchanged. The
   `@oscharko-dev/keiko-contracts` barrel adds the per-call tool detail types

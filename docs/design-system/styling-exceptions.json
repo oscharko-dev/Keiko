@@ -811,19 +811,6 @@
       "unprefixedLocalClasses": ["scope"]
     },
     {
-      "source": "packages/keiko-ui/src/app/memoriaviva/components/memory-autonomy-control.module.css",
-      "globalSelectors": [],
-      "unprefixedLocalClasses": [
-        "clamped",
-        "error",
-        "group",
-        "heading",
-        "option",
-        "optionText",
-        "root"
-      ]
-    },
-    {
       "source": "packages/keiko-ui/src/app/memoriaviva/components/MemoryJournal.module.css",
       "globalSelectors": [],
       "unprefixedLocalClasses": [
@@ -834,7 +821,6 @@
         "mvJournalHeading",
         "mvJournalIndicator",
         "mvJournalList",
-        "mvJournalMetaBadge",
         "mvJournalRow",
         "mvJournalScroll",
         "mvJournalTrailing"

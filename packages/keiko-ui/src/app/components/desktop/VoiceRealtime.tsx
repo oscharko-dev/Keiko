@@ -13,7 +13,7 @@
 // The copy is deliberately scoped to realtime conversation — never implies dictation/transcription.
 // Reuses the existing `cmp-voice*` CSS classes so globals.css is NOT modified (SHA-pinned by tests).
 
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { useVoiceTranslate as useTranslate, type I18nTranslate } from "./voice-i18n";
 import { Icons } from "./Icons";
 import type {
@@ -130,8 +130,6 @@ interface VoiceRealtimeStatusProps {
   readonly memoryContextText?: string | undefined;
   readonly memoryContextCount?: number | undefined;
   readonly memoryActions?: readonly ConversationMemoryActionWire[] | undefined;
-  readonly onAcceptMemoryCandidate?: ((proposalId: string) => Promise<void>) | undefined;
-  readonly onRejectMemoryCandidate?: ((proposalId: string) => Promise<void>) | undefined;
 }
 
 type CandidateMemoryAction = Extract<ConversationMemoryActionWire, { readonly kind: "candidate" }>;
@@ -160,73 +158,14 @@ function memoryActivityLabel(
   return hasMemoryContext ? t("voice.realtime.memory.contextActive") : null;
 }
 
-function VoiceMemoryCandidate({
-  action,
-  onAccept,
-  onReject,
-}: {
-  readonly action: CandidateMemoryAction;
-  readonly onAccept: ((proposalId: string) => Promise<void>) | undefined;
-  readonly onReject: ((proposalId: string) => Promise<void>) | undefined;
-}): ReactNode {
-  const t = useTranslate();
-  const [busy, setBusy] = useState<"accept" | "reject" | null>(null);
-  const [error, setError] = useState<string | undefined>();
-  const run = useCallback(
-    (kind: "accept" | "reject", callback: ((proposalId: string) => Promise<void>) | undefined) => {
-      if (callback === undefined || busy !== null) return;
-      setBusy(kind);
-      setError(undefined);
-      void callback(action.proposalId)
-        .catch((error_) => {
-          setError(
-            error_ instanceof Error ? error_.message : t("voice.realtime.memory.updateFailed"),
-          );
-        })
-        .finally(() => setBusy(null));
-    },
-    [action.proposalId, busy, t],
-  );
-  return (
-    <div className="cmp-voice-memory-candidate">
-      <span className="cmp-voice-memory-candidate-text">{action.body}</span>
-      <div className="cmp-voice-memory-actions">
-        <button
-          type="button"
-          className="cmp-voice-btn cmp-voice-btn-primary"
-          aria-busy={busy === "accept"}
-          aria-disabled={busy !== null || onAccept === undefined}
-          onClick={() => run("accept", onAccept)}
-        >
-          {t("memoria.approve")}
-        </button>
-        <button
-          type="button"
-          className="cmp-voice-btn"
-          aria-busy={busy === "reject"}
-          aria-disabled={busy !== null || onReject === undefined}
-          onClick={() => run("reject", onReject)}
-        >
-          {t("memoria.reject")}
-        </button>
-      </div>
-      {error !== undefined ? <span className="cmp-voice-memory-error">{error}</span> : null}
-    </div>
-  );
-}
-
 function VoiceMemoryActivity({
   memoryContextText,
   memoryContextCount,
   memoryActions,
-  onAcceptMemoryCandidate,
-  onRejectMemoryCandidate,
 }: {
   readonly memoryContextText?: string | undefined;
   readonly memoryContextCount?: number | undefined;
   readonly memoryActions?: readonly ConversationMemoryActionWire[] | undefined;
-  readonly onAcceptMemoryCandidate?: ((proposalId: string) => Promise<void>) | undefined;
-  readonly onRejectMemoryCandidate?: ((proposalId: string) => Promise<void>) | undefined;
 }): ReactNode {
   const t = useTranslate();
   const hasMemoryContext = memoryContextText !== undefined && memoryContextText.trim().length > 0;
@@ -239,12 +178,10 @@ function VoiceMemoryActivity({
     <div className="cmp-voice-memory" aria-label={t("voice.realtime.memory.region")}>
       {label !== null ? <span className="cmp-voice-memory-summary">{label}</span> : null}
       {candidates.map((action) => (
-        <VoiceMemoryCandidate
-          key={action.proposalId}
-          action={action}
-          onAccept={onAcceptMemoryCandidate}
-          onReject={onRejectMemoryCandidate}
-        />
+        <div key={action.proposalId} className="cmp-voice-memory-candidate">
+          <span className="cmp-voice-memory-candidate-text">{action.body}</span>
+          <span>{t("chat.memory.notUsed")}</span>
+        </div>
       ))}
     </div>
   );
@@ -258,8 +195,6 @@ export function VoiceRealtimeStatus({
   memoryContextText,
   memoryContextCount,
   memoryActions,
-  onAcceptMemoryCandidate,
-  onRejectMemoryCandidate,
 }: VoiceRealtimeStatusProps): ReactNode {
   const t = useTranslate();
   const retryRef = useRef<HTMLButtonElement>(null);
@@ -292,8 +227,6 @@ export function VoiceRealtimeStatus({
           memoryContextText={memoryContextText}
           memoryContextCount={memoryContextCount}
           memoryActions={memoryActions}
-          onAcceptMemoryCandidate={onAcceptMemoryCandidate}
-          onRejectMemoryCandidate={onRejectMemoryCandidate}
         />
       </section>
     );
@@ -328,16 +261,12 @@ export function VoiceRealtimeStatusFromController({
   memoryContextText,
   memoryContextCount,
   memoryActions,
-  onAcceptMemoryCandidate,
-  onRejectMemoryCandidate,
 }: {
   readonly controller: RealtimeVoiceController;
   readonly onAfterDismiss: () => void;
   readonly memoryContextText?: string | undefined;
   readonly memoryContextCount?: number | undefined;
   readonly memoryActions?: readonly ConversationMemoryActionWire[] | undefined;
-  readonly onAcceptMemoryCandidate?: ((proposalId: string) => Promise<void>) | undefined;
-  readonly onRejectMemoryCandidate?: ((proposalId: string) => Promise<void>) | undefined;
 }): ReactNode {
   return (
     <VoiceRealtimeStatus
@@ -347,8 +276,6 @@ export function VoiceRealtimeStatusFromController({
       memoryContextText={memoryContextText}
       memoryContextCount={memoryContextCount}
       memoryActions={memoryActions}
-      onAcceptMemoryCandidate={onAcceptMemoryCandidate}
-      onRejectMemoryCandidate={onRejectMemoryCandidate}
       onDismiss={() => {
         controller.stop();
         onAfterDismiss();

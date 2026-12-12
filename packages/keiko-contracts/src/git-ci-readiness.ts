@@ -1,6 +1,9 @@
 import { isGitObjectId, isSafeGitRefName } from "./git-repository.js";
 import { isGitHubOwnerAndRepo, GITHUB_ISSUE_NUMBER_MAX } from "./github-issue-reference.js";
-import { GIT_DELIVERY_OBSERVATION_FAILURE_STATES } from "./git-delivery-observation.js";
+import {
+  GIT_DELIVERY_MAX_RETRY_AFTER_MS,
+  GIT_DELIVERY_OBSERVATION_FAILURE_STATES,
+} from "./git-delivery-observation.js";
 
 export const GIT_CI_READINESS_REASON_STATES = Object.freeze({
   ...GIT_DELIVERY_OBSERVATION_FAILURE_STATES,
@@ -53,6 +56,7 @@ export interface ReadinessSnapshot {
   readonly requirementsDigest: string | null;
   /** Stable hash of failed required identities; absent when no identified failure was observed. */
   readonly failureSignatureDigest?: string;
+  readonly retryAfterMs?: number;
   readonly strictBaseRequired: boolean;
   readonly observedAt: string;
   readonly expiresAt: string;
@@ -209,14 +213,22 @@ function readyContext(value: Record<string, unknown>): boolean {
 }
 function versions(value: Record<string, unknown>): boolean {
   return (
-    keys(
-      value,
-      value.failureSignatureDigest === undefined ? KEYS : [...KEYS, "failureSignatureDigest"],
-    ) &&
+    keys(value, [
+      ...KEYS,
+      ...(value.failureSignatureDigest === undefined ? [] : ["failureSignatureDigest"]),
+      ...(value.retryAfterMs === undefined ? [] : ["retryAfterMs"]),
+    ]) &&
     (value.failureSignatureDigest === undefined || pattern(value.failureSignatureDigest, DIGEST)) &&
+    retryHint(value) &&
     value.schemaVersion === "1" &&
     value.requirementsVersion === "1" &&
     typeof value.strictBaseRequired === "boolean"
+  );
+}
+function retryHint(value: Record<string, unknown>): boolean {
+  return (
+    value.retryAfterMs === undefined ||
+    (value.reason === "rate-limited" && count(value.retryAfterMs, GIT_DELIVERY_MAX_RETRY_AFTER_MS))
   );
 }
 function window(value: Record<string, unknown>): boolean {

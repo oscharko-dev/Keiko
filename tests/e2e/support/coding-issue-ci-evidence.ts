@@ -8,8 +8,19 @@ import {
 } from "./coding-issue-commit-evidence.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./evidence.js";
 import { runAxe, seriousOrCritical, formatViolations } from "./axe.js";
-import { CI_WINDOW_ID } from "./coding-issue-ci-journey.js";
-import { readActivityLogText } from "../../../scripts/lib/activity-log-files.mjs";
+import { CI_WINDOW_ID, ciControl, ciSnapshot } from "./coding-issue-ci-journey.js";
+import {
+  ciReadinessProof,
+  completeSegmentRecords,
+  settleCiReceiptEvidence,
+  type CiReadinessDisplay,
+} from "./coding-issue-ci-proof.js";
+import {
+  activityLogRecordSnapshot,
+  activityLogSegmentTextsSince,
+  readActivityLogSegmentSample,
+  readActivityLogSegmentsSince,
+} from "../../../scripts/lib/activity-log-files.mjs";
 
 function sourceHashes(): Readonly<Record<string, string>> {
   const paths = [
@@ -18,6 +29,8 @@ function sourceHashes(): Readonly<Record<string, string>> {
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.en.ts",
     "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/coding-workbench-i18n.de.ts",
     "tests/e2e/coding-issue-ci.spec.ts",
+    "tests/e2e/support/coding-issue-ci-evidence.ts",
+    "tests/e2e/support/coding-issue-ci-proof.ts",
     "tests/e2e/servers/coding-issue-ci-fixture.mts",
     "tests/e2e/servers/coding-issue-ci-driver.mts",
     "packages/keiko-server/src/coding-runtime/productionCiObservationRuntime.ts",
@@ -75,43 +88,91 @@ export async function captureCiModes(page: Page): Promise<void> {
   );
   await applyCodingWorkbenchEvidenceMode(page, selector, { name: "01-dark", theme: "dark" });
 }
+export type { CiReadinessDisplay } from "./coding-issue-ci-proof.js";
+
+function logsDir(stateDir: string): string {
+  return join(stateDir, "bff-state", "state", "logs");
+}
+/** Taken before the journey observes the head it will prove, so older renders never count. */
+export function ciActivityLogCursor(stateDir: string): ReadonlyMap<string, number> {
+  return activityLogRecordSnapshot(logsDir(stateDir));
+}
+// Long enough for a just-rendered report to reach the log, short enough that several fresh
+// renders fit inside one 60-second diagnostic window.
+const RENDER_AGAIN_AFTER_MS = 15_000;
 /**
- * The "technical-ready" render this receipt looks for: `CodingWorkbenchCiReadiness.tsx` reports the
- * closed `delivery-step-shown` interaction with the readiness snapshot's own `state` (#4271). The
- * `headSha` is the draft delivery's bound head the journey's own `observe(page, "technical-ready")`
- * call already read, so this restates nothing the test does not already know first-hand.
+ * Renders the CI readiness step afresh: a forced observation (so the snapshot is never past its
+ * 60-second expiry) and a reload (so the component reports again and the page's own diagnostic
+ * limiter starts over).
  */
-export interface CiReadinessDisplay {
-  readonly state: "technical-ready";
-  readonly headSha: string;
+/** The CI card itself shows the subject's readiness and the exact revision it observed. */
+export async function expectCiCardShows(page: Page, display: CiReadinessDisplay): Promise<void> {
+  const card = page.getByRole("region", { name: "CI readiness", exact: true });
+  await expect(card.getByText("Technical checks ready", { exact: true })).toBeVisible();
+  await expect(card.getByText(display.headSha, { exact: true })).toBeVisible();
+}
+async function renderFreshReadiness(page: Page, display: CiReadinessDisplay): Promise<void> {
+  expect((await ciSnapshot(page)).runId).toBe(display.runId);
+  const forced = await ciControl("ci-force-fresh");
+  expect(forced).toHaveProperty("ci.status", "observed");
+  expect(forced).toHaveProperty("ci.snapshot.state", display.state);
+  expect(forced).toHaveProperty("ci.snapshot.headSha", display.headSha);
+  await page.reload();
+  await expectCiCardShows(page, display);
+}
+/**
+ * Waits until the browser's `delivery-step-shown` report for the subject run is persisted, not
+ * merely sent: the browser and the server each drop routine diagnostics past 60 a minute, the
+ * browser before any request and the server behind a 204. While the line is missing, the step is
+ * rendered afresh every {@link RENDER_AGAIN_AFTER_MS}, so a later render reports the real
+ * interaction once a window admits it. Both production budgets stay unchanged.
+ */
+export async function awaitPersistedCiReadinessShown(
+  page: Page,
+  stateDir: string,
+  display: CiReadinessDisplay,
+): Promise<void> {
+  let renderedAt = Date.now();
+  await expect
+    .poll(
+      async () => {
+        const lines = completeSegmentRecords(
+          readActivityLogSegmentsSince(logsDir(stateDir), display.logCursor),
+        );
+        if (ciReadinessProof(lines, display).displayed > 0) return "persisted";
+        if (Date.now() - renderedAt >= RENDER_AGAIN_AFTER_MS) {
+          await renderFreshReadiness(page, display);
+          renderedAt = Date.now();
+        }
+        return "pending";
+      },
+      { timeout: 150_000, intervals: [1_000, 2_000, 5_000] },
+    )
+    .toBe("persisted");
 }
 
-export function writeCiJourneyReceipt(
+export async function writeCiJourneyReceipt(
   stateDir: string,
   cases: readonly string[],
   display: CiReadinessDisplay,
-): void {
-  const log = readActivityLogText(join(stateDir, "bff-state", "state", "logs"));
-  expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
-  const lines = log
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-  const observations = lines.filter((line) => line.op === "git.ci-observation");
-  // The component reports the closed `delivery-step-shown` interaction (#4271): the step and the
-  // readiness state, never the head; the head is proven by the journey's own snapshot reads.
-  const displayed = lines.filter(
-    (line) =>
-      line.op === "client.coding-workbench.interaction" &&
-      line.interaction === "delivery-step-shown" &&
-      line.deliveryStep === "ci-readiness" &&
-      line.deliveryState === display.state,
+): Promise<void> {
+  // The server is still running: settle on one complete sample that holds the causal pair, then
+  // take the content check and the counts from that same sample.
+  const { log, observations, displayed } = await settleCiReceiptEvidence(
+    () => {
+      const { segments, missing } = readActivityLogSegmentSample(logsDir(stateDir));
+      return {
+        complete: missing === 0,
+        segments: activityLogSegmentTextsSince(segments, new Map()),
+        window: activityLogSegmentTextsSince(segments, display.logCursor),
+      };
+    },
+    display,
+    { timeoutMs: 10_000, intervalMs: 100 },
   );
-  expect(observations.length).toBeGreaterThan(0);
-  expect(displayed.length).toBeGreaterThan(0);
-  expect(
-    [...observations, ...displayed].every((line) => typeof line.correlationId === "string"),
-  ).toBe(true);
+  expect(log).not.toMatch(/required-build|advisory-analysis|REPAIRED_CI_3388/u);
+  expect(observations).toBeGreaterThan(0);
+  expect(displayed).toBeGreaterThan(0);
   writeFileSync(
     evidenceArtifactPath("docs/design-system/evidence/3388/journey-proof.json"),
     JSON.stringify(
@@ -124,8 +185,8 @@ export function writeCiJourneyReceipt(
         modelQualification: false,
         liveAuthenticationQualification: false,
         cases,
-        correlatedObservationCount: observations.length,
-        correlatedDisplayCount: displayed.length,
+        correlatedObservationCount: observations,
+        correlatedDisplayCount: displayed,
         sourceHashes: sourceHashes(),
         rawContentRecorded: false,
       },

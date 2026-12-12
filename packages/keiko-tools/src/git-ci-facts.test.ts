@@ -1,14 +1,13 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import type { CommandResult } from "./types.js";
-import { readGitCiFacts } from "./git-ci-facts.js";
-import { buildGitCiReadArgv, type GitCiReadKind } from "./git-ci-read-argv.js";
+import { readLegacyGitCiFacts as readGitCiFacts } from "../../../tests/support/github-cli-regression/test-support/observation-argv.test-support.js";
+import { buildGitCiReadArgv } from "../../../tests/support/github-cli-regression/test-support/ci-argv.test-support.js";
+import type { GitCiReadKind } from "./git-ci-read-operation.js";
 import { makeFakeChild, makeWorkspace } from "./_support.js";
 import type { HomeProvider, SpawnFn } from "./exec.js";
-import {
-  confirmUnprotectedBranchOnNotFound,
-  readNodeGitBranchProtection,
-} from "./git-merge-node.js";
+import { confirmUnprotectedBranchOnNotFound } from "./git-merge-node.js";
+import { readNodeGitBranchProtection } from "../../../tests/support/github-cli-regression/test-support/merge-transport.test-support.js";
 
 const TARGET = {
   ownerAndRepo: "owner/repo",

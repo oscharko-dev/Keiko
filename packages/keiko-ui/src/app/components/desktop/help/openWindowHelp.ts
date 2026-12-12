@@ -10,6 +10,22 @@ const STAGE = "window help";
 /** How an open was asked for: the help button, F1 inside the window, or a link in another guide. */
 export type WindowHelpTrigger = NonNullable<ClientWindowHelpEvidence["trigger"]>;
 
+// One body-free started/settled stage pair: the closed action, topic and trigger, never a text.
+function reportHelpStage(
+  correlationId: string,
+  windowHelp: ClientWindowHelpEvidence,
+  navigationOutcome?: "applied" | "unavailable",
+): void {
+  const stage = { stage: STAGE, ordinal: 1, windowHelp } as const;
+  reportClientDiagnostic("Window help stage.", {
+    correlationId,
+    stageReport:
+      navigationOutcome === undefined
+        ? { ...stage, phase: "started" }
+        : { ...stage, phase: "settled", durationMs: 0, navigationOutcome },
+  });
+}
+
 /**
  * Opens the Help window on the guide for `topic`, or focuses (and restores) the one already open for
  * it: there is one Help window per topic.
@@ -23,24 +39,9 @@ export function openWindowHelp(
 ): string | null {
   const correlationId = newClientCorrelationId();
   const windowHelp: ClientWindowHelpEvidence = { action: "open", topic, trigger };
-  // i18n-exempt: body-free Activity Log evidence, never rendered.
-  reportClientDiagnostic("Window help requested.", {
-    correlationId,
-    stageReport: { stage: STAGE, phase: "started", ordinal: 1, windowHelp },
-  });
+  reportHelpStage(correlationId, windowHelp);
   const id = api.add("help", { topic });
-  // i18n-exempt: body-free Activity Log evidence, never rendered.
-  reportClientDiagnostic(id === null ? "Window help unavailable." : "Window help opened.", {
-    correlationId,
-    stageReport: {
-      stage: STAGE,
-      phase: "settled",
-      ordinal: 1,
-      durationMs: 0,
-      navigationOutcome: id === null ? "unavailable" : "applied",
-      windowHelp,
-    },
-  });
+  reportHelpStage(correlationId, windowHelp, id === null ? "unavailable" : "applied");
   return id;
 }
 
@@ -68,22 +69,7 @@ export function reportHelpWindowsClosed(
     if (topic === undefined) continue;
     const correlationId = newClientCorrelationId();
     const windowHelp: ClientWindowHelpEvidence = { action: "close", topic };
-    // i18n-exempt: body-free Activity Log evidence, never rendered.
-    reportClientDiagnostic("Window help closing.", {
-      correlationId,
-      stageReport: { stage: STAGE, phase: "started", ordinal: 1, windowHelp },
-    });
-    // i18n-exempt: body-free Activity Log evidence, never rendered.
-    reportClientDiagnostic("Window help closed.", {
-      correlationId,
-      stageReport: {
-        stage: STAGE,
-        phase: "settled",
-        ordinal: 1,
-        durationMs: 0,
-        navigationOutcome: "applied",
-        windowHelp,
-      },
-    });
+    reportHelpStage(correlationId, windowHelp);
+    reportHelpStage(correlationId, windowHelp, "applied");
   }
 }

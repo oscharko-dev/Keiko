@@ -3,7 +3,9 @@ import { join } from "node:path";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type {
   ExternalMcpConnection,
+  ExternalMcpRefusedTool,
   ExternalMcpTool,
+  ManagedMcpConfirmationAnswer,
   ManagedMcpInvocationContext,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type {
@@ -278,6 +280,36 @@ async function callObserved(
     throw error;
   }
 }
+function credentialFreeRefusedTools(
+  refused: readonly ExternalMcpRefusedTool[],
+  secrets: readonly string[],
+): readonly ExternalMcpRefusedTool[] {
+  return refused.map((tool) =>
+    tool.name === undefined || redactContent(tool.name, "preserve", secrets) === tool.name
+      ? tool
+      : { reason: tool.reason },
+  );
+}
+/** The server's question reaches a card and the person: the credential floor applies to it. */
+function credentialFreeQuestion(
+  confirm: ManagedMcpInvocationContext["confirmServerRequest"],
+  secrets: () => readonly string[],
+): ManagedMcpInvocationContext["confirmServerRequest"] {
+  return confirm === undefined
+    ? undefined
+    : (request): Promise<ManagedMcpConfirmationAnswer> =>
+        confirm({ ...request, message: redactContent(request.message, "preserve", secrets()) });
+}
+/**
+ * Metadata defines dispatch identities/schema: refuse credential-bearing metadata rather than
+ * rewriting it. The names of set-aside tools reach the Settings card, so they pass the same check.
+ */
+function admitMetadata(connection: ExternalMcpConnection, secrets: readonly string[]): void {
+  const metadata = JSON.stringify([connection.tools, connection.refusedTools ?? []]);
+  if (redactContent(metadata, "preserve", secrets) === metadata) return;
+  void connection.close().catch(() => undefined);
+  throw new ManagedMcpError("not-admitted");
+}
 function guardedConnection(
   options: Options,
   server: McpServerDefinition,
@@ -289,15 +321,20 @@ function guardedConnection(
     .map((reference) => options.settings.secret(reference, server))
     .filter((value): value is string => value !== undefined)
     .concat(oauthCredentials(options, server));
-  // Metadata defines dispatch identities/schema: refuse credential-bearing metadata rather than rewriting it.
-  const metadata = JSON.stringify(connection.tools);
-  if (redactContent(metadata, "preserve", secrets) !== metadata) {
-    void connection.close().catch(() => undefined);
-    throw new ManagedMcpError("not-admitted");
-  }
+  admitMetadata(connection, secrets);
+  // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
+  const floor = (known: Iterable<string>): string[] => [
+    ...known,
+    ...oauthCredentials(options, server),
+  ];
   return {
     signal: connection.signal,
     tools: connection.tools,
+    // A later listing can set different tools aside, so the card reads the live value, and a name
+    // the connect-time check never saw loses its name when it carries a configured credential.
+    get refusedTools(): readonly ExternalMcpRefusedTool[] {
+      return credentialFreeRefusedTools(connection.refusedTools ?? [], floor(secrets));
+    },
     // The wrapper forwards the caller's context unchanged, so the inner gate stays the gate.
     ...(connection.dispatchGate === true ? { dispatchGate: true } : {}),
     close: () => connection.close(),
@@ -312,13 +349,16 @@ function guardedConnection(
         ...context,
         signal: AbortSignal.any([signal, context.signal]),
         beforeEffect,
+        confirmServerRequest: credentialFreeQuestion(context.confirmServerRequest, () =>
+          floor(credentials),
+        ),
         observeCredential: (value): void => {
           credentials.add(value);
           context.observeCredential?.(value);
         },
       });
       if (!beforeEffect()) throw new ManagedMcpError("not-admitted");
-      return projectMcpResult(data, [...credentials, ...oauthCredentials(options, server)]);
+      return projectMcpResult(data, floor(credentials));
     },
   };
 }
@@ -359,6 +399,8 @@ function unsupportedLocalServer(options: Options, server: McpServerDefinition): 
     !supportsOwnedMcpStdio(process.platform, options.nativeOwner)
   );
 }
+/** The card names at most this many set-aside tools; the count in the log is complete. */
+const MAX_REFUSED_TOOLS_SHOWN = 32;
 function connectionView(
   options: Options,
   connections: ReadonlyMap<string, ConnectionEntry>,
@@ -379,7 +421,21 @@ function connectionView(
     return { name: server.name, state: "failed", toolCount: null };
   return entry.client === undefined
     ? { name: server.name, state: "connecting", toolCount: null }
-    : { name: server.name, state: "connected", toolCount: entry.client.tools.length };
+    : connectedView(server.name, entry.client);
+}
+function connectedView(name: string, client: ExternalMcpConnection): McpServerConnectionView {
+  const refused = client.refusedTools ?? [];
+  return {
+    name,
+    state: "connected",
+    toolCount: client.tools.length,
+    ...(refused.length === 0
+      ? {}
+      : {
+          refusedTools: refused.slice(0, MAX_REFUSED_TOOLS_SHOWN),
+          refusedToolCount: refused.length,
+        }),
+  };
 }
 function connectedToolsOf(
   options: Options,

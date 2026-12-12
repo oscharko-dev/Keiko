@@ -1,10 +1,13 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ApiError, type GitDeliveryMutationResponse } from "@/lib/api";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../../Icons";
 
 const GitIcon = Icons.git;
+const CheckIcon = Icons.check;
+const InfoIcon = Icons.info;
 
 const FIELD_STYLE: CSSProperties = {
   width: "100%",
@@ -112,6 +115,140 @@ export function GovernedFieldRow(props: {
           onChange={field.onChange}
         />
       ))}
+    </div>
+  );
+}
+
+export function formatGovernedDeliveryError(err: unknown): string {
+  if (err instanceof ApiError) return `${err.message} (${err.code})`;
+  if (err instanceof Error) return err.message;
+  return "An unexpected error occurred.";
+}
+
+interface DeliveryRequestState {
+  readonly busy: boolean;
+  readonly error: string | null;
+}
+
+type PreviewRequest<Arguments, Preview> = (input: Arguments) => Promise<Preview>;
+
+/** Serialize preview and execute responses for a single governed card. */
+export function useGovernedDeliveryPreview<Input, Preview, State extends DeliveryRequestState>(
+  initial: State,
+  requestPreview: PreviewRequest<Input, Preview>,
+  settlePreview: (state: State, input: Input, preview: Preview) => State,
+): {
+  readonly state: State;
+  readonly setState: React.Dispatch<React.SetStateAction<State>>;
+  readonly begin: () => number;
+  readonly isCurrent: (token: number) => boolean;
+  readonly handleError: (error: unknown, token: number) => void;
+  readonly runPreview: (input: Input) => Promise<Preview | null>;
+} {
+  const [state, setState] = useState(initial);
+  const seq = useRef(0);
+  const begin = useCallback((): number => (seq.current += 1), []);
+  const isCurrent = useCallback((token: number): boolean => token === seq.current, []);
+  const handleError = useCallback(
+    (err: unknown, token: number): void => {
+      if (!isCurrent(token)) return;
+      setState((s) => ({ ...s, busy: false, error: formatGovernedDeliveryError(err) }));
+    },
+    [isCurrent],
+  );
+  const runPreview = useCallback(
+    async (input: Input): Promise<Preview | null> => {
+      const token = begin();
+      setState((s) => ({ ...s, busy: true, error: null }));
+      try {
+        const preview = await requestPreview(input);
+        if (!isCurrent(token)) return null;
+        setState((s) => settlePreview(s, input, preview));
+        return preview;
+      } catch (error) {
+        handleError(error, token);
+        return null;
+      }
+    },
+    [begin, handleError, isCurrent, requestPreview, settlePreview],
+  );
+  return { state, setState, begin, isCurrent, handleError, runPreview };
+}
+
+/** Announce common delivery progress through each card's existing live region. */
+export function governedDeliveryLiveText(
+  state: DeliveryRequestState & {
+    readonly outcome: { readonly status: string } | null;
+    readonly preview: { readonly recommendation: string } | null;
+  },
+  operation: string,
+  pendingMessage = "",
+): string {
+  if (state.busy) return `${operation} action running.`;
+  if (state.error !== null) return `${operation} action failed: ${state.error}`;
+  if (pendingMessage !== "") return pendingMessage;
+  if (state.outcome !== null) return `${operation} ${state.outcome.status}.`;
+  if (state.preview !== null)
+    return `Preview ready. Recommendation: ${state.preview.recommendation}.`;
+  return "";
+}
+
+export function governedDeliveryOutcomeDetails(
+  outcome: GitDeliveryMutationResponse & {
+    readonly recoveryDisposition?: string;
+    readonly recoveryActionHint?: string;
+  },
+  rejectionReason: string | undefined,
+): readonly string[] {
+  return [
+    ...(outcome.preflightFindingCodes ?? []).map((code) => `preflight: ${code}`),
+    ...(outcome.requiredApprovers ?? []).map((name) => `approver: ${name}`),
+    ...(rejectionReason === undefined ? [] : [`rejected: ${rejectionReason}`]),
+    ...(outcome.recoveryDisposition === undefined
+      ? []
+      : [`recover: ${outcome.recoveryDisposition}`]),
+    ...(outcome.recoveryActionHint === undefined ? [] : [`hint: ${outcome.recoveryActionHint}`]),
+    ...(outcome.executionErrorCode === undefined ? [] : [`error: ${outcome.executionErrorCode}`]),
+  ];
+}
+
+/** The shared result and error view used by the governed remote delivery cards. */
+export function GovernedDeliveryOutcome({
+  result,
+  error,
+  testId,
+  details,
+}: {
+  readonly result: { readonly actionKind: string; readonly status: string } | null;
+  readonly error: string | null;
+  readonly testId: string;
+  readonly details: readonly string[];
+}): ReactNode {
+  if (error !== null) {
+    return (
+      <p role="alert" style={{ font: "var(--text-body-sm)", color: "var(--feedback-danger)" }}>
+        <InfoIcon size={12} /> {error}
+      </p>
+    );
+  }
+  if (result === null) return null;
+  return (
+    <div
+      data-testid={testId}
+      style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}
+    >
+      <p style={{ font: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}>
+        <CheckIcon size={12} /> {result.actionKind}: {result.status}
+      </p>
+      {details.length > 0 ? (
+        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", font: "var(--text-caption)" }}>
+          {details.map((code) => (
+            <li key={code} style={{ color: "var(--fg-muted)" }}>
+              {code}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

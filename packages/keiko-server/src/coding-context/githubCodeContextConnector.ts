@@ -19,14 +19,10 @@ export interface GitHubCodeContextApiPort {
 
 export const GITHUB_CODE_CONTEXT_ALLOWED_SUBCOMMANDS: readonly string[] = Object.freeze(["api"]);
 
-// KEIKO-0223: The single canonical CommandRule allowlist for `gh` invocations under the
-// coding-context surface lives in `githubCodeContextPort.ts` (GH_CODE_CONTEXT_COMMAND_RULES),
-// where it is actually enforced at the governed spawn boundary. This module used to export a
-// second, weaker rule set that admitted mutation-adjacent value flags (`--method`, `-X`,
-// `--hostname`) and only denied a subset of write flags — that variant reached production code
-// via zero call sites and was exercised only by its own test, so a real invocation always went
-// through the port's stricter rules. To prevent the weaker copy from silently drifting back into
-// production, re-export the port's canonical rules from here for tests that need them.
+// The read boundary of the coding-context surface is the typed GitHub connector request built in
+// `githubConnectorCodeContextPort.ts` (closed by immutable repository, issue number and bounded
+// conversation reads). The former `gh` command allowlist survives only as a regression fixture
+// under `github-cli-regression/`; no production path spawns `gh`.
 
 export function createGitHubCodeContextConnector(
   api: GitHubCodeContextApiPort,

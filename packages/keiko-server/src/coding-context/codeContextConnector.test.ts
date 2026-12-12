@@ -17,7 +17,7 @@ import {
   createGitHubCodeContextConnector,
   gitHubCodeContextArgvIsGoverned,
 } from "./githubCodeContextConnector.js";
-import { GH_CODE_CONTEXT_COMMAND_RULES } from "./githubCodeContextPort.js";
+import { GH_CODE_CONTEXT_COMMAND_RULES } from "./github-cli-regression/_support.js";
 import {
   buildJiraCodeContextRequest,
   createJiraCodeContextConnector,

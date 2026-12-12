@@ -11,7 +11,8 @@ portable archives, sandbox fallback and performance measurement.
 
 The supported package-manager range is `>=11.20.0 <12`; `packageManager` is `npm@11.20.0`.
 The archive's bundled npm is the supply-chain input: no separate npm-major upgrade is implied.
-Every workflow verifies the exact Node/npm pair before `npm ci`.
+Every workflow verifies the exact Node/npm pair before `npm ci`. The jobs that publish
+with OIDC authority run that bundled npm and never replace it (ADR-0130 D2).
 
 Node 26 does not bundle Corepack. Install-smoke jobs copy the lockfile-verified Corepack package
 into the selected Node runtime trust root with `scripts/prepare-trusted-corepack.mjs` before

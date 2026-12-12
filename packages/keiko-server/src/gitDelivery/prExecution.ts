@@ -3,10 +3,10 @@
 // The PR preview + execute routes share ONE path: resolve and authorize the project workspace, build a
 // TRUSTWORTHY snapshot from the live worktree, drive the #477 PR gateway `runGitPullRequest` (the
 // SEPARATE PR-orchestration authority — preflight + policy + approval gates, executing through a narrow
-// `gh api` adapter with a dedicated PR-only allowlist), and append a content-free evidence record
+// adapter over the typed GitHub pull-request provider), and append a content-free evidence record
 // through the #474 ledger for EVERY terminal outcome (allowed and blocked alike — AC5). No second
 // orchestrator, no generic shell, no widening of the local mutation or read-only inspection allowlists.
-// The Node `gh api` effect is injected via seams so route tests run deterministically against a fake.
+// The GitHub provider effect is injected via seams so route tests run deterministically against a fake.
 
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
@@ -39,23 +39,19 @@ import {
   type GitPullRequestLifecycleResult,
   type GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
-import { createNodeGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitPullRequestAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitHubPullProvider, gitHubPullFailureReporter } from "./githubPullProvider.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import type { GitDeliveryTrustedPolicyPacks } from "./actionSheetProjection.js";
-import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import {
-  defaultGitDeliveryActionId,
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
   logGitDeliveryNoSpawnRefusal,
-  logGitDeliveryPreconditionFailure,
-  recordGitDeliveryLifecycle,
-  readWorktreeSnapshotFor,
+  executeRemoteDelivery,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
-import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPreparation.js";
 
 // Default trusted PR policy: PERMIT `pr-create` / `pr-update` whose BASE is a legitimate integration
@@ -149,16 +145,20 @@ function authorityGuardedPrAdapter(
 
 function prAdapterFor(
   workspace: WorkspaceInfo,
+  deps: Parameters<typeof createGitHubPullProvider>[0],
   seams: GitDeliveryPullRequestSeams,
-  now: () => number,
   correlationId: string | undefined,
 ): GitPullRequestAdapter {
   if (seams.prAdapterFactory !== undefined) return seams.prAdapterFactory(workspace);
-  return createNodeGitPullRequestAdapter({
-    workspace,
+  return createGitPullRequestAdapter({
     processEnv: process.env,
-    now,
-    onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
+    reportFailure: gitHubPullFailureReporter(deps, correlationId),
+    provider: createGitHubPullProvider(deps, {
+      workspace,
+      correlationId,
+      current: seams.beforeRemoteDispatch,
+      onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
+    }),
   });
 }
 
@@ -167,58 +167,32 @@ function prAdapterFor(
  * execute) → evidence. Returns the gateway lifecycle result; the caller projects it into a content-free
  * HTTP body. Evidence is appended best-effort BEFORE the caller responds, for allowed AND blocked alike.
  */
-export async function executeGovernedPullRequest(
+export function executeGovernedPullRequest(
   command: GitPullRequestCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor">,
+  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> &
+    Parameters<typeof createGitHubPullProvider>[0],
   seams: GitDeliveryPullRequestSeams,
   correlationId?: string,
 ): Promise<GitPullRequestLifecycleResult> {
-  const now = seams.now ?? Date.now;
-  const activityLog = seams.activityLog ?? processServerLogSink();
-  let snapshot: GitWorktreeSnapshot;
-  try {
-    snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
-  } catch (error) {
-    logGitDeliveryPreconditionFailure(activityLog, command.kind, error, correlationId);
-    throw error;
-  }
-  const adapter = authorityGuardedPrAdapter(
-    prAdapterFor(workspace, seams, now, correlationId),
-    seams.beforeRemoteDispatch,
-    activityLog,
+  return executeRemoteDelivery(
+    workspace,
+    deps,
+    seams,
     correlationId,
-  );
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PR_POLICY_PACK);
-  const newActionId =
-    seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now()));
-  const result = await runGitPullRequest(
-    { command, approval },
-    {
-      adapter,
-      snapshot,
-      ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
-      ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
-      now,
-      newActionId,
+    command,
+    KEIKO_DEFAULT_PR_POLICY_PACK,
+    ({ snapshot, policy, activityLog }): Promise<GitPullRequestLifecycleResult> => {
+      const adapter = authorityGuardedPrAdapter(
+        prAdapterFor(workspace, deps, seams, correlationId),
+        seams.beforeRemoteDispatch,
+        activityLog,
+        correlationId,
+      );
+      return runGitPullRequest({ command, approval }, { adapter, snapshot, ...policy });
     },
   );
-  // Replace the adapter's synthetic aborted result with the true terminal governance outcome when
-  // continuity refused dispatch. The client receives the captured 403; the ledger retains the matching
-  // blocked / authority-denied / policy-forbidden fact.
-  recordGitDeliveryLifecycle({
-    deps,
-    result: result.lifecycle,
-    snapshot,
-    repoId: workspace.root,
-    now,
-    activityLog,
-    correlationId,
-    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
-    ...(result.failure === undefined ? {} : { failureDetail: result.failure }),
-  });
-  return result;
 }
 
 // ─── Deterministic change-narrative derivation (content-free) ─────────────────────────────────────

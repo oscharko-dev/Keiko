@@ -660,11 +660,232 @@ and `causeChain`; the other reasons emit INFO. Inspection evidence remains body-
 
 ## Bounded git reads
 
+`chat.git.read` records the selected repository view, its outcome and the returned byte count
+under the accepted Chat invocation correlation. It carries no path, ref name, diff or commit text.
+The optional refusal identifies invalid arguments, a denied path or a missing current authority.
+A status, branch, remote or history list longer than one answer is shortened and marked truncated,
+so it stays `observed`; `result-too-large` is left for a diff, blame or summary beyond that bound.
+
+`chat.git.write` records one repository-bound Chat Git write: stage, unstage, commit, branch
+creation or switch, fetch, pull, push or initialization. The outcome is `completed`, `refused`,
+`blocked` (a state the write cannot run from, such as nothing staged or a protected branch),
+`approval-refused` or `failed`. A refusal names its cause in `reason`: `invalid-arguments`,
+`turn-aborted`, `folder-unavailable`, `repository-unavailable`, `authority-unavailable` or
+`session-unavailable`. An `approval-refused` write says why: `declined`, `expired`, `revoked` or
+`authority-denied`. Every other closed cause is recorded too: plan, sync and initialization
+reasons such as `nothing-staged`, `changed-since-review` (also a push whose remote address changed
+while its card was open, which the publish line records as `destination-changed`, and a fetch or
+pull whose remote address changed while its card was open, refused before the network),
+`branch-created-switch-failed` (a branch was created but the switch to it did not complete), and
+a remote's push rejection (`fetch-first`, `permission-denied`, `protected-ref`) in `reason`; a
+pull outcome that only the sync owner names (`up-to-date`, `dirty-worktree`, `not-fast-forward`,
+`upstream-branch-missing` when the remote deleted the upstream branch, or `certificate-not-trusted`
+when Git did not trust the server's certificate, for example behind a proxy that inspects traffic)
+in `syncOutcome`; and the
+Git Delivery kernel's policy block,
+preflight finding, execution error or lifecycle category, such as `protected-branch`,
+`no-changes-to-stage` or `precondition-failed`, in `kernelReason`. A protected branch, or a stage
+or unstage that selects nothing, is refused before anyone is asked: a named path that does not
+exist is `path-not-found`, and a selection only some of whose paths have something to stage or
+unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. A commit, stage or
+unstage during a merge, cherry-pick or revert records `operation-in-progress` in `kernelReason`,
+and one beside unresolved conflicts `unresolved-conflicts`; a commit whose index holds a staged path
+Keiko may not show is `protected-paths-staged`, also when it is the only staged path, and one
+beside a path only marked with `git add -N` is `intent-to-add-staged`. A staged name the status
+read cannot represent (`a\b.txt`) refuses a commit as `unrepresentable-path`, and any such tracked
+name refuses a stage or unstage the same way; more than 10,000 changed paths, or more changed
+content than one read holds, is `output-truncated`. The number of tracked files refuses nothing. A push whose
+destinations do not fit its card, or that has more push addresses than one bounded read holds, is
+refused as `destination-too-long`; one whose address could read as another login or host, or that
+Git answers with a carriage return in it, as `destination-ambiguous`; and one whose address carries
+a password, a login outside ssh, or a host Keiko cannot check as `destination-not-allowed`, each
+before anyone is asked. A turn stopped while an approved change runs records `failed` with
+`turn-aborted`, since Git may already have made the change; stopped before, it records `refused`. A
+reason that names its own error class (`remote-unreachable`, `network-failure`,
+`head-hash-mismatch` and the others) sets `errorKind` in `kernelReason` as it does in `reason`. A value outside
+these vocabularies is recorded as `other`. The line carries the elapsed milliseconds and the path count
+under the Chat invocation correlation, which the kernel, sync and process lines of the same write
+share. Paths, branch names, remote names, commit messages and contents stay out of the log; only
+the tool result a completed stage, unstage or commit returns to the model names the files it took,
+as many as one result holds.
+
+Adding a repository from the Git window or from the Coding Workbench composer's
+Clone repository… and Open folder… entries reports `client.git-operation.attempted` and the
+settlement through the shared Add-repository dialog. A failed addition's `client.diagnostic`
+line carries the closed `gitClientOperationRefusal` the person read: `repository-url-invalid`,
+`repository-host-unverified`, `repository-host-key-untrusted`, `repository-access-refused`,
+`repository-unreachable`, `repository-clone-failed`, `destination-exists`, `destination-holds-clone`, `destination-invalid`,
+`destination-denied`, `folder-not-found`, `folder-not-a-directory`, `folder-invalid`,
+`folder-denied`, `git-unavailable` or `other`. The server answers the clone refusals with their own
+codes (`REPOSITORY_URL_INVALID`, `REPOSITORY_HOST_UNVERIFIED`, `DESTINATION_EXISTS`,
+`DESTINATION_HOLDS_CLONE` (the folder already holds a clone of the requested address, for example one a Cancel left unregistered), `DESTINATION_INVALID`, `DESTINATION_DENIED`); the contract's code tables map the codes a person can
+act on to these classes, and every other code the clone and open routes answer (`BAD_REQUEST`,
+`PAYLOAD_TOO_LARGE`, `PROJECT_EXISTS`, `PROJECT_IDENTITY_CHANGED`, `GIT_CLONE_CANCELLED` and any
+code the dialog does not know) is recorded as `other`. The dialog itself gives each known code, and
+the generic sentence for any unknown one, a localized sentence, so neither the server's English text
+nor a raw code is shown. When the system folder chooser
+hands over a folder Keiko may not use, the native dialog route answers `NATIVE_DIALOG_SELECTION_DENIED`
+and the composer records the same attempted and failed `repository-register` pair with
+`folder-denied`, although no registration request was sent. The address, the paths and the
+server's sentence stay out of the log.
+
+`git.clone.outcome` is the one line that says how a repository clone ended, under the clone request's
+own correlation id (the streamed form's `sse.stream.closed` line carries the same id). `outcome` is
+`cloned`, `cancelled`, `failed`, `destination-taken` (the destination existed, appeared during the
+run, or another clone of the same path was running), `publish-failed` (the transfer finished in the
+staging folder, but moving it to the destination still failed after Keiko retried a briefly locked
+folder; the staging folder is kept, so nothing is lost), `registration-failed` (the folder was cloned
+and kept, only adding it to Keiko failed), `connection-unavailable` (the Pod connection could not be
+prepared, so no Git ran and no machine credential was tried) or `no-repository` (Git finished, but the
+staging folder holds no `.git` directory of its own, so nothing was checked out, published or added;
+`errorKind` `unsafe-target`). `removed` says Keiko deleted its own
+private staging folder (`.keiko-clone-<id>` beside the destination, never a destination);
+`connected` says the Pod connection's credential carried the transfer; `filtersSkipped` says
+configured checkout filters (Git LFS) were neutralized, so large files may be pointers (a connected
+clone always checks out that way; a machine clone checks out again that way, with no network, only
+after Git reported a finished transfer and a failed checkout AND the staging folder holds its own
+`.git` directory (a server can print Git's line, and every connector checkout is pinned to the
+folder's own repository, so Git never reaches a repository around it), and `filtersSkipped` is true only
+when a neutralized driver names a checked-out path, such as Git LFS configured without its program;
+the failed first checkout keeps its git process line, and a second checkout that fails is the
+clone's failure);
+`publishAttempts` counts the moves the publish tried and is absent before it ran. The line has
+`status` and, for every outcome but `cloned`, a closed `errorKind` (`cancelled`, `unavailable`,
+`target-exists`, `write-failed`, `unsafe-target`); its failure class is `git-clone-outcome`. A failed Git run keeps
+its own git process line with the closed failure reason. Paths, addresses, hosts and git messages
+stay out of the log.
+
+`coding-context.github.read` records the projected byte count and closed result of a GitHub
+issue, pull request or conversation-comment read. The `connector-*` outcomes distinguish
+a refused checkout or Pod binding, unavailable transport, a retryable provider response,
+truncation and invalid JSON. Each read carries its caller's correlation ID. Repository
+identities and returned source content stay out of the log.
+
 `git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A whole, readable page writes nothing.
+
+## Governed merge confirmation
+
+`git.delivery.mutation.completed` reports `mergeConfirmation: unconfirmed` when GitHub
+acknowledged the merge and Keiko could not verify it with a separate native read, and
+`mergeConfirmation: unknown` when no acknowledgement arrived either (the write ended without a
+readable answer, so the merge may or may not have happened). Both outcomes require recovery before
+further delivery. Branch cleanup only runs after a confirmed merge.
+
+## Governed branch start
+
+`git.delivery.mutation.completed` carries the optional closed field `startPointKind: revision` for a
+branch created at a commit or a detached HEAD rather than at a local branch, from the Git window's
+New branch dialog or from Chat. The line names neither the branch nor the commit; the field is
+absent for a branch that starts at a local branch (#4615).
 
 ## Governed commit signing decision
 
 `git.verified-commit` (its `result` line) and `git.delivery.mutation.completed` carry the optional closed field `signing` for a commit execution, so a "why was this commit unsigned" or "why did signing fail" question is answered from the log without any configuration text. `configured` means Git's effective `commit.gpgsign` (a Git boolean, read through the commit's own identity lane across system, global, repository and included scopes) was true and the commit was signed with `--gpg-sign` or `-S`. `required-by-branch-protection` means `commit.gpgsign` was not true but the trusted branch-protection read for the target branch said signatures are required, so the commit was signed all the same. A signer that then fails is `failed` / `signing-failed`, never an unsigned fallback. `not-configured` means the value was unset or false and signing was not required: the commit was made exactly as Git would make it, unsigned, with neither `--gpg-sign` nor `--no-gpg-sign`. `not-configured-protection-unavailable` is the same unsigned commit when the branch-protection read could not answer (unreachable, unauthenticated or no remote): unknown is never treated as required, and a protected branch that requires signatures still rejects the commit at push. `unknown-fail-closed` means the value could not be read, so the commit attempted to sign and any failure stays visible; the same lines then carry `signingReadFailure` (`timeout`, `cancelled`, `denied`, `spawn`, `truncated`, `exit`, `malformed`), and a `git.delivery.mutation.failed` line with `phaseReached: signing-read` carries the same class with `frames` and `causeChain`. Both fields are absent on lines that are not a finished commit execution, and on a verified commit refused for contradictory operands before any Git process started, where no signing decision was made (ADR-0006, #4491).
+
+## Delivery from an existing branch
+
+`github.push.preflight` records a closed binding outcome under the Git Delivery correlation id before any credential can be redeemed. The outcome distinguishes ordinary remotes, a verified connection, missing or ambiguous Pods, a repository outside the Pod, mismatched push and fetch URLs, multiple destinations, push addresses that differ from the ones a Chat push card showed (`destination-changed`), unavailable metadata, a configured proxy or CA that cannot be handed to Git (`transport-unavailable`, stopped before the credential), and revoked or cancelled authority. The line contains no URLs, repository identifiers, or credential data.
+
+`git.delivery.pr-checkout.switched` records how the switch to a checked-out pull request ended:
+`status` is `succeeded`, `blocked` or `failed`, with a closed `reason` when it did not succeed.
+`ignored-file-overwrite` means the switch would write over a file the repository ignores, and
+`untracked-file-overwrite` over an untracked file Git refuses to replace (the person sees a worktree
+that has to be cleaned first); both are `errorKind: conflict`. `timeout`, `git-refused` (with
+`exitCode`) and `write-gate-timeout` name the other stops. `durationMs` is always present. File
+names, branches and pull request numbers stay out of the line.
+
+`github.sync.preflight` records the correlated binding outcome for a GitHub fetch or pull. An
+unbound anonymous fetch can succeed for a public repository. If it is refused for authentication,
+permissions or a missing repository, the operation returns `github-connection-required`. The
+connected outcome also records whether the fetch shared local objects or fell back because of a
+shallow checkout, promisor configuration, nested alternates, missing tracking tips or unavailable
+metadata. The record contains no remote, repository identity or credential data.
+
+`github.fetch.stage-failed` records a closed refusal or failure stage for a connected fetch or
+pull. A scratch directory that cannot be made (`scratch-unavailable`) or a credential channel that
+cannot attach (`transport-unavailable`) ends the fetch as a classified failure; an authority revoked
+as the channel attaches is `authority-changed` and the fetch stops as cancelled, beside the
+channel's own `authorization-changed` line. A Chat pull whose upstream cannot be read once more
+before the local import stops as `plan-unavailable` before anything is imported. A stage a throw
+ended also carries the error's `failureKind`, `frames` and `causeChain`, never its message. A
+cleanup failure after import retains the native operation's result. The record contains no ref
+names, filesystem paths, remote identifiers or credential data.
+
+A configured CA bundle that Keiko cannot turn into the Git-readable combined bundle is recorded as
+the server diagnostic `git.transport.ca-bundle` under the transfer's correlation id, carrying only
+the error's class, code, frames and cause chain; the clone, fetch or push then refuses closed as described
+above.
+
+`git.sync.destination-pin.stopped` records why an approved Chat fetch or pull stopped. Every stage
+but `join-undone`, `other-remote` and `cleanup` ends the run before Git contacts the network or
+joins; `cleanup` runs after Git. `join-undone` records that Keiko aborted the merge or rebase its own
+join left in progress, with the closed `undone` fact `merge-aborted`, `rebase-aborted` or
+`abort-not-proven` (the abort failed or the head was not proven restored; that line is an error with
+`write-failed`). A merge or rebase that was the person's own is never aborted and records no such
+line. A pull whose branch is switched after its fetch stops before the join as
+`destination-changed`, and the join and the abort run for the join's own time, not the sync bound.
+The stage `other-remote` is the one closed reason for a pull, connected or not, that names a remote
+other than its branch's upstream remote: it joins no upstream and reports nothing as up to date
+(`invalid-request`; the connected import has fetched into its private scratch at most, the
+unconnected pull ran no Git fetch). The run reads
+the remote's effective address once, compares it with the address its card showed and hands Git a
+private remote pinned to that address, carrying the remote's other settings (refspecs, tag option,
+pruning, proxy, upload-pack command, partial-clone filter and the rest; never a setting of another
+remote whose name continues it with a dot). `followRemoteHEAD` is the one setting it does not carry:
+Git applies it only under the fetching remote's own name, so the private remote follows nothing and
+the run applies the setting for the original remote itself. A pull first fetches every refspec of
+the remote through that private remote, as a plain pull does, so the other remote-tracking branches
+move and pruning applies; it then names to Git the remote branch it merges. The card captured its
+upstream's name, remote and remote branch; right before Git runs the branch's upstream is read once
+more (a branch with no commit yet from its settings, under the default refspec only) and all three
+must still match, so a branch setting or fetch mapping written afterwards is never followed and a
+custom mapping the card showed is kept. Git records `refs/remotes/<remote>/HEAD` on a fetch only
+under the remote's own name, so after a successful fetch the run asks the reviewed address for its
+HEAD through the same include file and records it for the original remote as `followRemoteHEAD`
+says (`create` when unset: only a missing one; `always` also moves it; `never` leaves it), naming
+only a remote-tracking branch that exists. The connected GitHub transport's local import of a pull
+is held to the same upstream: it imports every refspec, then pulls the card's remote branch by name;
+a branch that tracks another upstream by then stops it as `destination-changed` here, and an
+upstream it cannot read stops it as `github.fetch.stage-failed` with `plan-unavailable`. The private remote's URL is a random
+placeholder only the run's own rewrite rule maps to that address, so a remote or rewrite rule
+pointed elsewhere after the last check is never read. The stage is `destination-changed` (the
+remote no longer reaches the reviewed address, or a pull's branch tracks another upstream than the
+card showed, recorded beside `chat.git.write` with `changed-since-review`), `plan-unavailable` (its
+refspecs, settings, address or a pull's upstream could not be read, a value spans a line, or the
+upstream is no plain ref), `scratch-unavailable` (the private configuration could not be written) or `cleanup`
+(it could not be removed afterwards, the run's own result kept). A stage a throw ended also carries
+the error's `failureKind`, `frames` and `causeChain`. The record contains no address, ref name,
+filesystem path or credential data.
+
+`github.observation.refused` records the closed observation kind and the refusal reason for a
+missing connection or binding, a changed authority or repository identity, an invalid request,
+a required workflow outside the current Pod, a GraphQL error, a provider rate limit, or a read
+that ran out of time (`timed-out`) or was stopped (`cancelled`), which never reads as a changed
+authority. A rate-limited readiness snapshot can carry a bounded retry duration (at most one hour), taken from GitHub's
+`Retry-After` or, for a primary limit, its reset time. The Coding Workbench's `keiko_ci_status`
+result accepts the same bound, so the model learns the reason and the wait instead of a bare
+failure. Raw response data and provider headers stay out of the Activity Log and snapshot.
+
+`github.merge.dispatch-refused` records why a merge was not sent after the pre-dispatch pull request
+read: `head-moved`, `base-moved` (the pull request now targets another base branch),
+`destination-changed` (another pull request number or base repository), `already-merged`, `closed`,
+`draft`, `cancelled`, `timed-out` or `verification-unavailable` with the read's closed status class
+(`2xx`, `3xx`, `4xx`, `5xx`, `other`, `transport`, `truncated`, `malformed`). `cancelled` and
+`timed-out` name a stopped call, not a revoked authority. A revoked authority is not written here: it
+is the `git.delivery.dispatch.no-spawn` line. The line carries the Git Delivery correlation id and a
+closed `errorKind` that follows the cause: `cancelled`, `timeout`, `authority-denied` (HTTP 401 or
+403), `rate-limited` (429), `target-mutated` (a moved or closed pull request) or `unavailable`. It
+never carries a repository, branch or commit.
+
+An everyday Chat GitHub write (`github.create-issue`, `github.comment-issue`, `github.update-issue`
+and the other write operations) and the review workflow line `github.review.workflow` record a
+declined confirmation as `confirmation-declined`. When the person declined the same change earlier in
+the turn, a repeated call is refused without a card and records `confirmation-declined-earlier`. The
+same change means the same operation on the same repository with the same arguments (their canonical
+digest); a change with any other detail gets its own card. Neither carries an `errorKind`: an everyday
+write records both at `info` level, and `github.review.workflow` keeps `warn` for every refusal.
+
+`git.draft-delivery` records `sameBranch` with the verified head and base digests on each durable phase. An issue-free Coding run that starts on an existing review branch observes its own verified commit advance both local refs. Before proposing the push and again before dispatch, Keiko reads the commit object and checks that its sole parent matches the recorded base. An initial commit has no parent and its receipt records the zero object ID. Independent base changes and unexpected parent histories refuse the push with `remote-drift`. When the local candidate refuses a push or a pull request as `remote-drift`, the `failed` line's `code` names the local fact: `local-worktree-not-clean`, `local-head-moved` or `local-tree-changed`.
 
 ## Governed index transaction cleanup
 
@@ -681,6 +902,23 @@ flags on `git.commit.draft.completed`. The same event carries body-free normaliz
 events. Refused prompts retain measured bounds, and generated/reused drafts share a body-free key digest. Browser delivery-loss counts are recorded once after rate admission and before routine diversion. Refused loss-bearing reports return 429 so the browser retains the counts for later delivery; the server alone counts that dropped report, avoiding a second client-post-failed count. Final pagehide loss reports use an independent bounded admission budget, so ordinary report storms cannot discard the closing tab's counters. Stream resources, circuit admissions, spend reservations and completion evidence settle before the terminal done packet reaches a consumer. Neither path records customer diffs or generated text.
 
 ## Memory diagnostics and CLI lifecycle
+
+`memory.switch.operator.resolved` records the server's startup memory setting as `on`, `off` or
+`invalid`. The latter disables memory and carries warn level. `memory.switch.person.changed`
+records the previous and current personal settings after a successful write. Both operations carry
+only closed values. `memory.recall.withdrawn` records the deciding switch and whether the server
+removed memory during prompt assembly or refused a provider attempt carrying prepared memory.
+
+`memory.capture.decision` records the resulting capture or policy refusal without the wording. The
+closed refusal reasons include `operator-restriction`, `mode-restriction` and `unattested-recap`.
+`memory.vault.records.selected` records `metadataMatchCount` before paging, `selectedCount` for the
+result and `listDecodedCount` and `profileDecodedCount` for the bodies opened by each selection.
+`decodedCount` is their sum, including separately opened copies of a row. A `clear-preview` reads
+only metadata. The `review-queue` selection value remains readable in logs from older installations.
+
+MemoriaViva window mutation stages group start, failure when applicable, and settlement under one
+client correlation. Delete, clear, correct, pin and unpin report the elapsed time until the request
+settles. The stage evidence contains no entry text, identifier or search query.
 
 Expected Memory capability states and salience extraction/capture summaries use the registered
 `server.diagnostic.observation` timeline at info, without an error kind or automatic failure incident
@@ -845,9 +1083,81 @@ own (`keiko_git_branch`) moves its task with it, recorded as `updated` with `bra
 run's correlation id and never the branch name; a failure there records `failed` and leaves the
 branch move standing (#4491). The branch name reaches only the authenticated in-memory approval
 review channel (hash-bound to the approval digest), never the Activity Log. Removing a project that still holds Coding
-tasks is refused with `PROJECT_HAS_CODING_TASKS` and deletes nothing, because a removed project
-would take its Coding tasks with it. A scheduled wake continues only a task that is still active;
+tasks is refused with `PROJECT_HAS_CODING_TASKS` and deletes nothing unless the person confirmed
+removing those tasks with it (`removeCodingHistory=true`), because a removed project takes its Coding
+tasks with it. Even then it is refused with `ACTIVE_RUN_CONFLICT` while a run of that repository (or
+of an unknown repository) is executing, awaits its recovery acknowledgement or holds the runtime slot
+unsettled, so a run's history never vanishes under it (#4666). The removal is decided and written
+inside the runtime's serial lane; a run of another repository never refuses it, a settled run still
+holding the slot is reaped, and the repository's own undo window closes only after the commit (#4667).
+The lane reads the repository's Coding tasks again before it writes: a plain removal that a first
+run's task overtook between the request and the lane is withdrawn as `refused-coding-tasks`, deletes
+nothing and leaves the undo window open (#4667). A scheduled wake continues only a task that is still active;
 for a completed task it keeps waiting (#4491).
+
+`project.removal` records every removal of a repository from Keiko under the request's correlation
+id, never a path or a name: the closed `outcome` (`removed`, `refused-coding-tasks`,
+`refused-run-active`, `refused-not-paired` for a Coding History removal without the paired session,
+`refused-multi-root` for one folder of a workspace with several folders, answered as 409
+`PROJECT_IN_MULTI_ROOT_WORKSPACE`, `failed` with the envelope's `errorKind`), `repositoryId` (the
+repository's opaque id, the one `task-workspace.repository.*` lines carry, once the repository is
+resolved), `chatCount` (the chats removed with it, its Coding task chats included),
+`codingHistoryRemoved`, `githubAccessRevoked` (the repository's GitHub issue reading was withdrawn in
+the same write), `workspacesRemoved` and `workspacesKept` (settled Keiko task worktrees the governed
+cleanup removed, and those it left: unfinished, holding changes or not provably Keiko's),
+`workspacesRefused` (worktrees whose removal the cleanup refused or could not finish), `sessionsBlocked`
+(retained runtime sessions of removed tasks a running process still held, so they stayed),
+`attachmentsUnreadable` (image records the vault could not decrypt; they are neither deleted nor
+allowed to block the removal), and `runtimeKept` (the removed repository's run still holds the
+runtime slot because the stop at its undo window's close and the reap's reconcile both failed; those
+failures are logged by the runtime under the run). `completeness` is `partial` when a step around the
+commit failed (reading the active binding before it, detaching that binding in the same lane step, or
+a cleanup after it), a worktree removal was refused, a session stayed or the runtime slot stayed;
+each failed step is reported once as a
+body-free diagnostic from `store-handlers.<source>` (`attachment-purge`, `binding-read`,
+`binding-detach`, `workspace-cleanup`, `session-prune`). A removal never fails for such a step: the
+repository is gone, and the line says what stayed. The repository's sealed image attachments are enumerated once
+before its rows go, and only once it is known removable (not one root of a multi-root workspace), so
+a vault that cannot be listed leaves it in place for a retry. They are deleted only after the rows are
+committed away, so a removal that does not happen loses no image; each image is attempted even when
+one deletion fails, and that failure is reported once (#4666, #4667).
+
+`chat.deletion` records the hard deletion of one chat under the request's correlation id, with
+`attachmentsUnreadable`: the chat's sealed image records the vault could not decrypt. They are
+counted and kept, never deleted blind and never allowed to block the deletion; every record that
+decrypts is deleted with the chat (#4667).
+
+`task-workspace.repository.identity-released` is written when a folder registered again at a new
+location takes over the filesystem identity its old registration held. It carries only the old
+registration's `repositoryId`; the old registration keeps its project and its chats, and only its
+claim on the folder ends, so the line tells an operator why that entry has no folder identity any
+more (#4667).
+
+`store.workspace-manifest.repaired` is written when the UI store opens and removes workspace
+manifests without root rows that an upgrade from a schema below 15 left behind. It carries only
+`removedCount`; an open with nothing to repair writes nothing (#4667).
+
+`coding-runtime.run.recovery-pending` is written at every start while a run that an earlier process
+left unfinished holds the runtime slot as `recovery-required`, under that run's diagnostic correlation:
+`runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
+when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
+refused task-workspace selection under the selection request's correlation id, with the closed
+`blockedBy` (`run-executing`, `recovery-unacknowledged`, `runtime-slot-held`) and the `runId` holding
+the slot. A repository removal that the repository's own run refuses writes the same line under the
+removal request's correlation id, beside its `project.removal` line with `refused-run-active` (#4667). Together they name what refuses every repository after a restart: the `activate` line alone
+carries only the `RUN_ACTIVE` code, not which run or why (#4666).
+
+A start or retry that releases an acknowledged recovery names it in `coding-runtime.run.started` as
+`releasedRecoveryRunId`. The recovery is also the run's `predecessorRunId` (reason
+`acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
+recovery's whole predecessor chain is that task. A start of another task or in another repository
+releases the slot without lineage; the recovery's issue is re-attached only in its own task, and a
+start naming another issue is neither refused nor bound by it. A start whose first row cannot be
+written is refused as `runtime-failed` with a `coding-runtime.start` diagnostic (`stage=start:reason=snapshot-create`)
+under the run's correlation id, and the minted run is released (`manager.stop`, outcome `failed`), so
+the next start is admitted. Linked across two tasks, the CI-repair lineage refused
+every model call of the new run (`git.ci-repair.budget` `invalid-binding`, then
+`coding-sidecar.gateway.rejected` `runtime-model-call-denied`) (#4666).
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, `graceful-failed`,
@@ -1291,7 +1601,8 @@ cancellation; the successful-turn compaction manifest remains separate. These ar
 not provider-measured usage, and no conversation or image content is recorded. With memory on it and
 the grounded `chat.response.message` also count the standing profile and recall (#4228):
 `profileEntryCount`, `profileTokens`, `profileDroppedCount`, `profileRetrievedCount` (profile
-facts the question was about, sent once with recall), `retrievedMemoryCount`,
+facts the question was about, sent once with recall), `retrievedMemoryCount`, `earlierValueCount`
+(earlier, superseded values the retrieved memories carried to the answer),
 `belowFloorMemoryCount` and `semanticFloor` (the cosine floor in force, only with semantic scores),
 never a fact
 ([MemoriaViva standing profile](../memory/memoria-viva-standing-profile.md)).
@@ -1528,6 +1839,24 @@ Coding Workbench composer reuses that store per Workbench window (`surface: "cod
 Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
 browser persistence; stale revisions fail closed (ADR-0114 D1).
 
+## Voice WebSocket admission
+
+Both voice WebSocket transports (dialogue control and live dictation) share one admission contract,
+and every line carries a closed `transport` field (`control` or `live-dictation`) that analyzers
+must keep. The all-open socket ceiling is enforced at the HTTP upgrade boundary: an upgrade past it
+is answered with a plain `503` and `Connection: close` on the raw socket, so no WebSocket is
+allocated, tracked or timed for it, and `voice.live-dictation.capacity-rejected` records
+`reason: "socket-cap"` with the count including that attempt. A validated session past the session
+cap records the same operation with `reason: "active-session-cap"`. A socket that sends no opening
+frame in time records `voice.live-dictation.initial-frame-timeout`; a socket that was already
+refused records no second outcome when that deadline passes. A refused opening frame records
+`voice.transport.opening-refused` with the transport and one closed `reason` (`invalid-opening-frame`,
+`expected-session-create`, `dialogue-fields-not-accepted`, `invalid-session-identifiers`,
+`profile-mismatch`, `invalid-transcription-language`, `missing-chat-context`,
+`unknown-chat-context`, `idempotency-mismatch`, `session-already-attached`); it carries nothing from
+the frame. A refused socket that cannot be terminated after the grace is recorded as the
+`voice.transport.terminate-rejected-socket` diagnostic under the socket's own correlation id.
+
 ## Attachment text
 
 `desktop.attachment.text` records one read of an attached file's text by
@@ -1556,6 +1885,46 @@ paths, URLs and credential values are excluded. A known configuration refusal on
 Settings write is recorded through the routine diagnostic channel with code
 `mcp-settings-update-invalid`.
 
+## External MCP servers in Chat
+
+`mcp.managed.lifecycle` lines of an external server connection record `refusedToolCount`, the
+number of tools Keiko set aside from its listing; names and schemas are excluded. A call line
+records `confirmation` when the server asked the person to confirm during that call: `accepted`
+or `declined` after the Chat card, `cancelled` when the turn or the card ended without an
+answer, and `unsupported` when the request was a read, an unsupported form or a second question
+in one call. The question text is never recorded. The journal settles such a call as `unknown`
+unless the person approved, so a declined question is never counted as a success.
+
+## Standalone connector lifecycle
+
+`connector.standalone.lifecycle` records the connector, phase and closed outcome for stdio
+startup, target admission, credential-floor failures, provider operations and template loading.
+The startup phase records the Jira unattended-write setting and uses a closed reason for
+failures. Its lines carry `mode: check | serve`, so a `--check` run (which never serves) is
+told apart from a serving start, for success and for failure alike; `--check` also fails on a
+template the connector would refuse. The template phase distinguishes source unavailability, credential-floor refusals
+and caller aborts by request correlation. Their cause chains carry only error classes.
+The stdio phase records `shutdownReason: drain-deadline` and the unsettled invocation count
+once when the shutdown ceiling expires. The stderr diagnostic includes that count and the
+correlation identifier even if the file sink fails. The connector attempts state cleanup before
+exiting. Its cleanup diagnostic on stderr includes the same correlation identifier. The existing
+`server-log.write-failed` notice can also report the cleanup failure after writer release, subject
+to the notice rate limit.
+Mutation records carry the action digest, journal transition and settled outcome. The
+standalone journal requires a durable Activity Log receipt for preparation and dispatch.
+An unavailable or filtered receipt rolls back the admission transaction before transport.
+Journal rejection is recorded as `refused`, and an unsent attempt as `not-dispatched`.
+Jira identity admission adds a closed `targetFailure` when the account could not be verified.
+When an earlier Jira effect blocks a new write, the refusal carries the action and attempt digests.
+The `reconciliation` phase records `verified-no-effect` before the journal can commit the release
+and `released` after the commit, joined by the same attempt digest. The verification is required
+independently of the configured diagnostic level.
+The correlation identifier joins these lines to the shared transport and MCP host diagnostics.
+Standalone `mcp.managed.lifecycle` calls include the digest of the registered operation. The
+executor records the selected operation's digest at completion or refusal.
+Standalone state contains its own Activity Log segments. Result bodies, draft text, native
+addresses and credentials are excluded from these events.
+
 ## GitHub connection settings
 
 `github.connection.activity` records list, create, verify, update, delete and retired-credential
@@ -1564,10 +1933,34 @@ revoked authorization, a storage problem or an internal fault. Its correlation j
 transport and redacted diagnostic records. It carries no GitHub account, target URL, repository,
 credential reference, token or upstream response body.
 
-`github.transport.failed` records the closed `read` or `verify` phase and reason when the governed
-GitHub transport converts an exception into a connector outcome. Its correlation joins any
-gateway attempt, including when DNS admission or response projection fails outside the request.
-It carries no error message, upstream response, credential or endpoint.
+The `push-credential` action joins a governed HTTPS push to the inherited Git helper's one-use
+credential redemption or its closed refusal reason. It records no Git credential input or output.
+The `fetch-credential` action records the same body-free outcome for the separate HTTPS fetch
+grant used by native Fetch and Pull.
+
+`github.transport.failed` records the closed `read`, `verify` or `write` phase and reason when the governed
+GitHub transport converts an exception into a connector outcome. A read or write that runs past the
+transport deadline sets `timedOut: true`. Its correlation joins any gateway attempt, including when
+DNS admission or response projection fails outside the request. It carries no error message,
+upstream response, credential or endpoint.
+
+`github.check-log.read` records how reading a failed job's log through GitHub's one redirect ended:
+`read`, `no-redirect` (GitHub answered without the documented redirect), `redirect-refused` (an
+address that is not absolute HTTPS, carries user information, is too long, names a host that is not
+GitHub's log storage for a hosted connection, or a second redirect), `storage-refused` (the storage
+did not serve the log; the status and a closed `errorKind` are recorded), `encoding-refused` (the
+storage answered with a compressed `Content-Encoding`; Keiko asks for `identity` and reads no
+other encoding), `too-large` (past 16 MiB), `credential-reflected` (the address or the log's
+end spells the credential), `route-refused` (GitHub itself refused the log route; the status is
+recorded), `cancelled` (the person's Stop ended the storage read, level `info`) or `unreachable`
+(the storage could not be reached, the egress policy refused it, the read ran out of time or the
+answer broke off). It adds the storage class (`github-storage` or `other`), the status of a refusal,
+the bytes read and the bytes kept. It shares the read's correlation id
+and carries no address, host, signature or log text. A gateway failure on the second hop is also
+recorded as `github.transport.failed` with phase `read`, which keeps the failure's own reason. When
+only the log or its storage fails, the failed checks answer without that excerpt and say so; a rate
+limit, a reflected credential or a changed connection refuse the whole read with their own reason,
+and a rate limit's `resetAt` or `retryAfterSeconds` reaches the model.
 
 `github.connection.activity` records every refusal of a connection request, also the ones that
 never reach custody: a malformed or unsupported mutation and a rejected body as `invalid-request`,
@@ -1610,6 +2003,74 @@ under the same correlation before the page, reported another head or base, or th
 continuation belongs to could not be named. The correlation joins the request, provider and
 transport records without retaining the repository name, pull request number, author text or
 credential.
+
+Each Release 2 issue, pull request, reviewer, branch, thread and search operation records its own
+typed `github.*` event when it finishes. Reads include the hidden-content count and trimming flag.
+A rejected search page records `scopeMismatchCount` when result identities fail verification.
+For code search this counts every unverified repository ID on the bounded page. Issue, pull and
+review-queue searches record the first detected unverified hit and stop scheduling validation reads.
+Writes record the result of the authorized action and independent readback. A refused operation
+records its closed reason. Declines, expired approvals, scope exclusions and unmet merge or branch
+conditions stay informational. A technical fault carries the error class for its closed reason.
+An uncertain write records `outcome-unknown` and unknown completeness. For issue, pull request or
+comment creation, the mutation journal saves the native ID and number privately before readback.
+A retry in the owning Chat can use that receipt to verify the effect by reading GitHub. Both
+identifiers stay out of the Activity Log.
+The correlation joins the operation to the approval and transport. Arguments, identities, titles,
+comments, search terms and branch names are excluded from these events.
+
+`github.review.template` records the phase of a template operation, its source tier, a closed
+outcome, the read refusal or parse error code, and the count of paths, parse findings or matches.
+The selection phase records `template-not-selected` when a draft requests a named template that
+the current review session has yet to read. Events share the review's correlation. They contain
+no heading, instruction, filename, branch, repository, credential or review text.
+
+`github.review.facts` records whether the review summary was complete, incomplete, or refused.
+`unavailable` counts missing fact groups. The result event records the page number, evidence offset,
+links on the page, total link count, and the closed fact-block language. Chat supplies its UI language
+to the managed provider. A page may carry fewer than twenty entries to fit the result
+budget. The next page starts at the first unread entry. An incomplete result also records a closed refusal for
+each affected source (`files`, `runs`, `statuses`, `reviews` or `threads`). These events share a
+correlation and carry no fact values, file or check names, links, or review text.
+An expired summary snapshot or a legacy template continuation uses the closed
+`review-page-expired` reason. The continuation reference stays out of the Activity Log.
+
+The `github.review.facts` event also records the number of accepted and withheld risk statements
+when the summary card receives an assessment. The same scope and revision bind the risk links
+to the facts already read in the turn. The event carries no prose, evidence labels, IDs, or links.
+
+`github.review.workflow` records when Keiko stages or recalls a draft, runs its advisory template
+check, receives confirmation, submits a review or reply, and verifies the published text. The
+phase identifies the count. Staging counts omitted inputs. Refusals and uncertain outcomes carry
+the closed reason, and successful readbacks distinguish a reconciled effect. Every refused stage
+request records its closed reason (for example `empty-summary`, `escaped-line-breaks`, `too-long`,
+`template-not-selected`, `inline-anchor-invalid` or `keiko-limit`) and the supplied inline comment
+count. A blocked
+turn, capacity limit, or action identity conflict has a distinct refusal. A Workbench call with
+arguments that match a live grant and a missing or mismatched native identity records
+`confirmation-conflict` before provider dispatch. Readback records an advisory when the head or
+base revision changed or the current revision cannot be verified. The native creation receipt
+records a `response` event on the mutation journal before readback. The associated native ID is
+retained locally by that mutation invocation in the GitHub receipt table and stays out of the
+Activity Log. A missing receipt leaves
+the journal outcome `unknown`. A receipt without exact readback leaves the journal outcome
+`succeeded-unconfirmed`. Both use `outcome-unknown` in the review workflow. Exact readback settles
+the existing mutation row under its original effect identity. When GitHub omits an inline comment's
+line or side from the REST review, readback joins
+its native comment ID to the original anchor in the pull request's review threads. The fallback
+requests anchor metadata only. Native comment pages are bounded by the confirmed count. A
+byte-truncated page restarts the scan with a smaller page size before exact readback can settle.
+Cancellation or a refusal during outbound admission records `not-dispatched` in the mutation
+journal when the transport can prove the request stayed local. Once the write may have been sent,
+its outcome remains uncertain until readback settles it.
+When the Workbench GitHub relay cannot decode its request, `coding-runtime.mcp-relay`
+records a correlated `invalid-json` refusal. The managed MCP SDK supplies the protocol parse error.
+The ledger contains the closed reason and method.
+Connection metadata and credential storage faults before release keep their body-free diagnostic
+and settle the mutation as `not-dispatched`.
+`github.transport.write` marks the release of a request after its
+authority and credential check. These events carry no body, inline text, repository, account, endpoint, credential, or
+approval preview.
 
 `atlassian.credential.cleanup` records a failed vault rollback and the recovery of orphaned
 credential entries. Refusals carry a closed error kind. Recovery records the affected count
@@ -1684,3 +2145,48 @@ the Knowledge Pod window records the topic of the guide it opens). An `open` als
 `navigationOutcome` is `applied`, or `unavailable` when the workspace could not open a window. There
 is one Help window per topic, so a second `open` of the same topic settles `applied` on the guide it
 focused. No guide text, window title or path enters these lines.
+
+The help button loads after the first paint. When its module cannot load, the client diagnostic
+carries `moduleLoadFailure=window-help-button`; only the button is missing, F1 still opens the guide.
+
+## GitHub review audit window and release reads
+
+`github.review-audit` keeps its page-by-page counts (`pulls`, `reviews`, `follows`, `lacks`, `none`,
+`templates`, `truncated`). A windowed call (since, until, merged-only, author or reviewer) adds
+`windowed`, and the window's counts so far: `merged`, `approved`, `changesRequested`, `noApproval`
+and `unverified` (how the pull request stood when it was merged: a reviewer's latest approval counts
+only on the merged commit, their latest request for changes counts on any commit until they decide
+again or it is dismissed, a dismissal clears it; only reviews submitted at or before the merge
+count, and a review without a time that could change the outcome is `unverified`), `reviewers` (distinct people other than the
+author, never their logins), `reviewsIncomplete` (pull requests whose reviews were not all read),
+`reviewerUnknown` (of those, the ones a reviewer filter could not place), `outsideDecisions` (merged
+pull requests whose standing decision includes a review by an account GitHub does not list as an
+owner, member or collaborator; such a review is not counted, and when counting it would change the
+verdict the pull request is `unverified`, because GitHub shows a private organization membership
+only to accounts that may see it), `dismissalsRefused`, `dismissalsPageBound` and
+`dismissalsUnreadable` (pull requests whose dismissal events could not be read completely, by closed
+reason: the read was refused, held more pages than the bound, or had a row that could not be read;
+such a pull request is `unverified` when a dismissal could decide it) and `complete`.
+`complete=false` means the call ended on its read budget and a cursor continues it; the same line
+carries `truncated=true`, which stays true on every later call once a pull request was read in
+part. A call refused because its continuation is no longer held (`invalid-arguments`) tells the
+model, in the result's `message`, to start the question again without a cursor. A reviewer's row in
+the result counts a reviewer whose last decision was a dismissal as `dismissed`, never as an
+approval or a comment. Dates, logins, pull request numbers and cursors are never logged.
+
+`github.release-by-tag`, `github.release-assets` and `github.release-notes` log like
+`github.releases`: outcome, closed reason, hidden-content count and trimming. The notes text, tag
+and file names are never logged. `github.release-notes` is a POST that GitHub stores nothing for;
+it is registered as a read, and its body is checked against every supported description like a
+write body.
+
+## Managed MCP call confirmation
+
+A `mcp.managed.lifecycle` `completed` or `failed` line carries `confirmation` when the server asked
+the person during the call (an MCP elicitation): `accepted`, `declined`, `cancelled` or
+`unsupported`. The line keeps the first reason the write lost its confirmation. A legacy question
+that Keiko could not attribute to one call stays `unsupported` on every call then in flight, even
+when the person later accepts a call's own question; a question still open when the call ended, by
+a reply or a failure, is `cancelled`. Settlement hears the same reason, so the line and the Chat's
+mutation outcome agree. The line never carries the question's text
+([ADR-0181](../adr/ADR-0181-shared-managed-mcp-host.md) D2).

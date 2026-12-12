@@ -50,7 +50,7 @@ export class MemoryStorageValidationError extends MemoryStorageError {
   }
 }
 
-export type MemoryStoragePreconditionField = "status" | "updatedAt";
+export type MemoryStoragePreconditionField = "status" | "updatedAt" | "scope" | "selection";
 
 export class MemoryStoragePreconditionError extends MemoryStorageError {
   public readonly field: MemoryStoragePreconditionField;

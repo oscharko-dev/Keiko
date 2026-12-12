@@ -7,7 +7,14 @@
 Accepted (Issue #504, Epic #491, 2026-06-25); amended 2026-07-21 and by
 [ADR-0154](ADR-0154-canonical-twin-voice-pipeline.md) on 2026-07-22. Canonical per-turn capture is
 normative. The recap contract and server route remain, but the current UI contains no recap caller;
-the route is not the productive Twin memory path.
+the Twin memory path uses the canonical turn. The original interface design in D7 and D10
+records historical controls that #4214 retired.
+
+
+**Amended 2026-12-05 (#4214).** The dormant recap route admits only server-attested speech that
+passes the shared capture policy. It stores accepted memories and counts refusals without transcript
+text. The response and audit retain the historical proposal fields with zero counts and empty ID
+lists. The original delivery plan below records the former review workflow.
 
 ## Version
 
@@ -18,6 +25,9 @@ the route is not the productive Twin memory path.
 The product-wide memory autonomy posture also governs explicit recap capture. A public,
 non-approval-gated candidate may therefore be persisted directly as `accepted` in supervised or
 autonomous mode through the same canonical promotion predicate used by every other capture surface.
+Since #4206 (2026-11-07, ADR-0146 D2) that predicate, `memoryCaptureAutoAcceptEligible`, accepts a
+routine private fact in every mode unless an operator configured the Memory ceiling to
+`governed-assist`; only a team or project fact still follows the mode.
 The recap response and content-free audit record report `candidatesAccepted` separately from
 `candidatesProposed`; accepted record ids are returned as `acceptedIds`, while `proposalIds` contains
 only records that actually entered the review queue. The per-record audit kind likewise matches the
@@ -34,7 +44,10 @@ This amendment is authoritative wherever the historical text below conflicts wit
 
 1. The final spoken transcript appears immediately in the existing chat and runs the normal retrieval,
    grounding, context, approval, and `collectMemoryActions` pipeline. MemoriaViva capture therefore happens
-   per committed user turn under the same memory settings and governance as typed chat.
+   per committed user turn under the same memory settings and governance as typed chat. Since #4213
+   (ADR-0146 D4d) that means what it means for a typed turn: a clear "Merke dir" or "Vergiss das" acts
+   at message time, and anything else the person said is eligible for a later learning pass under
+   the same capture rules. Content those rules refuse is not learned.
 2. The Realtime session has automatic response creation disabled and advertises no Keiko retrieval or memory
    tools. It cannot persist or speak a competing provider-native assistant answer.
 3. The sole assistant answer is the canonical chat answer. Speech output synthesizes that exact visible text;
@@ -273,29 +286,15 @@ project/workspace/user scope resolution the chat handler uses (`buildCaptureCont
 policy (`memoryCapturePolicyForDeps(deps)`). It does **not** introduce a new provenance surface
 identifier: `CaptureContext` has no `initiatorSurface` field and `MemoryAuditInitiatorSurface` is a
 closed union that does not include `"voice-recap"`. Recap candidates are therefore governed and
-provenance-classified identically to per-turn candidates; differentiation relies on the existing vault
-dedup and review-queue visibility (D6), not on a new provenance tag.
+provenance-classified identically to per-turn candidates; differentiation relies on the provenance
+surface and the shared vault deduplication (D6).
 
-### D4 — Proposed candidates use the existing review queue; no new mutation surface (AC3)
+### D4 — The memory window shows held recap proposals (#4214)
 
-Recap candidates are inserted through the existing `vault.insertMemory` path. A record that remains
-`proposed` appears in `GET /api/memory/review-queue` automatically because that endpoint queries
-`status: ["proposed", "conflicted", "expired"]`. A mode-eligible record persisted as `accepted` is
-immediately retrievable and does not masquerade as a review-queue proposal.
-
-The user reviews, approves, edits, or rejects candidates using existing review UI:
-- Accept: `POST /api/memory/proposals/:id/accept` (`handleAcceptMemoryProposal`)
-- Reject: `POST /api/memory/proposals/:id/reject` (`handleRejectMemoryProposal`)
-- Edit body: `PATCH /api/memory/:id` (`handleEditMemory`)
-- Forget: `POST /api/memory/:id/forget` (`handleForgetMemory`)
-
-**No new governance endpoints, no new mutation surface.** The `VoiceRecap.tsx` component's review
-actions call these existing `memory-api.ts` functions: `acceptMemoryProposal`, `rejectMemoryProposal`,
-`editMemory`, `forgetMemory`. The UI client has no direct vault access.
-
-The recap endpoint is an additive route (see D5) that produces governed capture outcomes. It does
-not accept, reject, or modify existing memories — its only memory write is `vault.insertMemory` for
-new candidates, with status selected by the shared capture policy.
+The recap route inserts each governed candidate with its selected capture status. The memory
+window displays the source as Voice. A held proposal appears under “Not used” with its original
+scope and a Delete action. A mode-eligible record inserted as accepted is available for recall.
+The stored proposal and its scope remain intact until the person deletes it.
 
 ### D5 — Additive server route; shared capture policy governs every capture surface (AC5)
 

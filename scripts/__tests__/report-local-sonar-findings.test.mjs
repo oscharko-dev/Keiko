@@ -7,6 +7,8 @@ import {
   renderFindings,
   runLocalSonarReport,
   isTruncated,
+  leftOutRules,
+  RULES_SONARCLOUD_DOES_NOT_ACTIVATE,
   sanitizeField,
   selectFindings,
 } from "../report-local-sonar-findings.mjs";
@@ -122,6 +124,69 @@ describe("reporting", () => {
 
     expect(renderFindings([], capped, "all")).toContain("the server holds 900 finding(s)");
     expect(renderFindings([], payload, "all")).not.toContain("NOTE");
+  });
+});
+
+describe("rules SonarCloud's profile does not activate", () => {
+  const stylesheet = "packages/keiko-ui/src/app/globals.css";
+  const cssPayload = {
+    total: 3,
+    issues: [
+      issue(`keiko-local:${stylesheet}`, "css:S9423", 64, 'Remove this "!important"', "MAJOR"),
+      issue(`keiko-local:${stylesheet}`, "css:S9423", 74, 'Remove this "!important"', "MAJOR"),
+      issue(`keiko-local:${stylesheet}`, "css:S4666", 90, "Unexpected duplicate selector"),
+    ],
+  };
+
+  it("leaves out css:S9423 and counts it, but still reports the stylesheet's other rules", async () => {
+    const setExitCode = vi.fn();
+    const log = vi.fn();
+
+    await executeLocalSonarCli({
+      input: JSON.stringify(cssPayload),
+      scope: "changed",
+      changed: stylesheet,
+      log,
+      setExitCode,
+    });
+
+    expect(setExitCode).toHaveBeenCalledWith(1);
+    const report = log.mock.calls[0][0];
+    expect(report).toContain("1 finding(s) SonarCloud would likely report.");
+    expect(report).toContain(`css:S4666  ${stylesheet}:90`);
+    expect(report).not.toContain(`css:S9423  ${stylesheet}`);
+    expect(report).toContain(
+      "left out 2 finding(s) of css:S9423, a rule SonarCloud's profile does not activate.",
+    );
+  });
+
+  it("passes a stylesheet whose only findings are of a rule SonarCloud does not activate", async () => {
+    const setExitCode = vi.fn();
+    const log = vi.fn();
+    const onlyImportant = { total: 2, issues: cssPayload.issues.slice(0, 2) };
+
+    await executeLocalSonarCli({
+      input: JSON.stringify(onlyImportant),
+      scope: "changed",
+      changed: stylesheet,
+      log,
+      setExitCode,
+    });
+
+    expect(setExitCode).toHaveBeenCalledWith(0);
+    expect(log.mock.calls[0][0]).toContain("local-sonar: PASS");
+    expect(log.mock.calls[0][0]).toContain("left out 2 finding(s) of css:S9423");
+  });
+
+  it("counts only the left-out findings inside the scope", () => {
+    expect(leftOutRules(cssPayload, { scope: "changed", changed: ["README.md"] }).size).toBe(0);
+    expect([...leftOutRules(cssPayload, { scope: "all", changed: [] })]).toEqual([
+      ["css:S9423", 2],
+    ]);
+  });
+
+  it("lists only rules SonarCloud's profile API showed inactive", () => {
+    expect(RULES_SONARCLOUD_DOES_NOT_ACTIVATE).toEqual(["css:S9423"]);
   });
 });
 

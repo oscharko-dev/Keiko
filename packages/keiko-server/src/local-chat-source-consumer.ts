@@ -34,13 +34,12 @@ import { createChatToolAuthorityPort, reserveChatToolInvocation } from "./chat-t
 import { recordChatAuthorityResult } from "./editor/chatAuthorityActivity.js";
 import type { LocalChatSourceAuthorityDeps } from "./local-chat-source-authority.js";
 
-// The catalog side of a local Chat source (Knowledge Pods, a connected folder): the same
-// action/binder contract as the existing local reads, each source with its own authority owner.
-// Read-only: there is no consent grant and the approval port is unavailable.
+// Each local Chat source owns its catalog admission. A connected repository's Git write handler
+// obtains consent after it has resolved the exact effect against the current index.
 
-/** The authority owner of one local source: its read tools and its current-authority checks. */
+/** Tools and live authority checks for one local source. */
 export interface LocalChatSourceOwner {
-  readonly reads: ReadonlySet<string>;
+  readonly tools: ReadonlySet<string>;
   readonly resolve: (
     deps: LocalChatSourceAuthorityDeps,
     chatId: string,
@@ -98,7 +97,7 @@ function preview(
   );
   const allowed =
     current.ok &&
-    options.owner.reads.has(action.tool) &&
+    options.owner.tools.has(action.tool) &&
     chatCapabilityMatches(context, capability) &&
     current.envelope.expiresAt === context.authorityExpiresAt;
   recordChatAuthorityResult(
@@ -119,7 +118,7 @@ export function createLocalChatSourceAdmission(
       { ...options, owner },
       {
         preview,
-        reviewable: (current, action) => current.owner.reads.has(action.tool),
+        reviewable: (current, action) => current.owner.tools.has(action.tool),
         reserve: (current) => reserveChatToolInvocation(current, current.owner.reserve),
         guard: (current, capability, action) => ({
           check: () => preview(current, capability, action).ok,

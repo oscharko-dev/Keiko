@@ -1,4 +1,7 @@
-import { MAX_GITHUB_POD_REPOSITORIES } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import {
+  isGitHubConnectorRepositorySlug,
+  MAX_GITHUB_POD_REPOSITORIES,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import type { GitHubConnectionEndpoints } from "../github-connection-url.js";
 
@@ -19,23 +22,10 @@ interface GitHubPullReference {
   readonly number: number;
 }
 
-const OWNER = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/u;
-const NAME = /^[A-Za-z0-9._-]{1,100}$/u;
 const PULL_TABS = new Set(["files", "commits", "checks"]);
 
-function validRepositoryName(owner: string, name: string): boolean {
-  return OWNER.test(owner) && NAME.test(name) && name !== "." && name !== "..";
-}
-
 export function githubRepositorySlug(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length > 164) return undefined;
-  const [owner, name, extra] = value.split("/");
-  return owner !== undefined &&
-    name !== undefined &&
-    extra === undefined &&
-    validRepositoryName(owner, name)
-    ? `${owner.toLowerCase()}/${name.toLowerCase()}`
-    : undefined;
+  return isGitHubConnectorRepositorySlug(value) ? value.toLowerCase() : undefined;
 }
 
 function positiveIdentity(value: number): boolean {
@@ -50,7 +40,7 @@ export function parseGitHubRepositoryIdentity(
   if (typeof id !== "number" || !positiveIdentity(id)) return undefined;
   if (typeof owner !== "string" || typeof name !== "string") return undefined;
   const slug = `${owner}/${name}`;
-  return validRepositoryName(owner, name) && redactCredentialShapes(slug) === slug
+  return isGitHubConnectorRepositorySlug(slug) && redactCredentialShapes(slug) === slug
     ? { id, owner, name }
     : undefined;
 }
@@ -81,6 +71,17 @@ export function createGitHubRepositoryScope(
   return Object.freeze({ generation, repositories: Object.freeze(retained), defaultRepositoryId });
 }
 
+/**
+ * Why a requested repository did not resolve. A value that is not a GitHub `owner/name` slug is a
+ * malformed argument, not a scope question: its refusal must not invite adding a repository.
+ */
+export function unresolvedGitHubRepositoryReason(
+  requested: unknown,
+): "invalid-arguments" | "repository-outside-scope" {
+  return requested !== undefined && githubRepositorySlug(requested) === undefined
+    ? "invalid-arguments"
+    : "repository-outside-scope";
+}
 export function resolveGitHubRepository(
   scope: GitHubRepositoryScope,
   requested: unknown,
@@ -93,6 +94,21 @@ export function resolveGitHubRepository(
   return scope.repositories.find(({ owner, name }) => `${owner}/${name}`.toLowerCase() === slug);
 }
 
+/** github.com also answers on these hosts, which are the same GitHub, not another one. */
+const GITHUB_COM_ALIASES: ReadonlySet<string> = new Set([
+  "https://www.github.com",
+  "https://redirect.github.com",
+]);
+
+/**
+ * Whether a link is on the bound GitHub's web origin. github.com also answers on www.github.com
+ * and on redirect.github.com (the host Dependabot writes), which are the same GitHub.
+ */
+export function isBoundGitHubWebOrigin(link: URL, root: URL): boolean {
+  if (link.origin === root.origin) return true;
+  return root.origin === "https://github.com" && GITHUB_COM_ALIASES.has(link.origin);
+}
+
 /** User navigation input yields a repository selector and number. The provider never receives a URL. */
 export function parseGitHubPullLink(
   value: string,
@@ -102,8 +118,27 @@ export function parseGitHubPullLink(
   const link = new URL(value);
   const root = new URL(endpoints.webUrl);
   const prefix = root.pathname.replace(/\/$/u, "");
-  if (link.origin !== root.origin || !link.pathname.startsWith(`${prefix}/`)) return undefined;
+  if (!isBoundGitHubWebOrigin(link, root) || !link.pathname.startsWith(`${prefix}/`))
+    return undefined;
   return parsePullPath(link.pathname.slice(prefix.length));
+}
+
+/**
+ * A GitHub-shaped pull request link (`/{owner}/{repo}/pull/{n}`) on another origin than the bound
+ * GitHub. Only hosts are returned: the person is told which GitHub the Pod is bound to, and no
+ * number of the link is ever resolved against the Pod's repositories.
+ */
+export function foreignGitHubPullLink(
+  value: string,
+  endpoints: GitHubConnectionEndpoints,
+): { readonly linkHost: string; readonly podHost: string } | undefined {
+  if (value.length > 2048 || !URL.canParse(value) || /\s|\\|@/u.test(value)) return undefined;
+  const link = new URL(value);
+  const root = new URL(endpoints.webUrl);
+  if (isBoundGitHubWebOrigin(link, root) || link.protocol !== "https:") return undefined;
+  return parsePullPath(link.pathname) === undefined
+    ? undefined
+    : { linkHost: link.host, podHost: root.host };
 }
 
 function parsePullPath(path: string): GitHubPullReference | undefined {

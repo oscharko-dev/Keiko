@@ -14,7 +14,7 @@
 //       that exact create/update proposal only — a claim minted for a different command, run, or
 //       operation never matches.
 //   * POST /api/git-delivery/pr/execute  — Governed. Drives the #477 PR gateway end-to-end through
-//       executeGovernedPullRequest (preflight + policy + approval + the dedicated `gh api` adapter) and
+//       executeGovernedPullRequest (preflight + policy + approval + the GitHub pull-request provider) and
 //       appends content-free evidence for the allowed AND blocked outcome alike. Returns the typed
 //       provider-rejection reason + reused recovery hint so a rejected operation recovers without
 //       guessing, and the provider-assigned PR number on a successful create. An accepted run's PR

@@ -1,25 +1,19 @@
 // The governed GitHub pull request gateway (Issue #477, Epic #470, ADR-0064) — AC1–AC5.
 //
 // This is the PR-orchestration authority the #472 kernel deferred to the remote slices: a PARALLEL
-// execution authority to the #476 publish gateway, never an extension of it. A pull request shells
-// `gh api` REST calls, not `git push`; the two are structurally independent (different binary, output
-// shape, and failure taxonomy), so this gateway has its OWN narrow adapter port, its OWN dedicated
-// `gh api` allowlist (create / update / get / the draft GraphQL mutations — NO merge, NO delete), and
-// its OWN GitHub-error classifier. It NEVER touches the publish gateway or the local mutation adapter.
+// execution authority to the #476 publish gateway. The narrow pull-request adapter invokes typed
+// connector operations for reads, creation, updates and draft transitions. Its own GitHub-error
+// classifier preserves the separate delivery outcomes for pull requests.
 //
 // Like the kernel and the publish gateway, it is deterministic given its injected dependencies
-// (snapshot, clock, id generator, PR adapter). It performs no IO of its own: the actual `gh api` call
-// lives behind the injected GitPullRequestAdapter (implemented by git-pr-node.ts on the Node subpath),
-// so the orchestrator is unit-testable with a fake adapter and never opens a parallel child_process
-// path. It reuses the kernel's pure machinery unchanged: evaluateGitPreflight (pr-create / pr-update
-// map to preflightNoLocalPrecondition), the GitMutationLifecycleResult shape (so the #474 evidence
-// builder consumes a PR lifecycle with no change), and the failure taxonomy.
+// (snapshot, clock, id generator, PR adapter). The injected GitPullRequestAdapter owns the effect,
+// so the orchestrator is unit-testable with a fake adapter. It reuses the kernel's pure preflight,
+// lifecycle result and failure taxonomy. A pull request has no local precondition or changeset.
 //
 // The actual PR title/body strings flow command → adapter → GitHub; the content-free contract inputs
 // carry only their byte lengths, so evidence never persists raw content.
 
 import type {
-  CommandRule,
   GitDeliveryActionEnvelope,
   GitDeliveryActionPreview,
   GitDeliveryApprovalRequirement,
@@ -50,8 +44,8 @@ import { gitPrRejectionToDisposition } from "@oscharko-dev/keiko-contracts/runti
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { isGitHubOwnerAndRepo } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import { gitDeliveryRefArgumentError } from "./git-delivery-ref.js";
 import { validGitPrBodyText } from "./git-pr-body.js";
-import { buildGitHubApiGetArgv } from "./git-provider-value.js";
 import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
 import { evaluateGitPreflight } from "./git-mutation-preflight.js";
 import type {
@@ -62,8 +56,7 @@ import type { GitMutationFailureCategory } from "./git-mutation-taxonomy.js";
 import { gitMutationCategoryForExecutionResult } from "./git-mutation-taxonomy.js";
 import { resolveGitDeliveryApprovalGate } from "./git-approval-gate.js";
 
-import { GIT_PR_IDENTITY_JQ, type GitPrIdentityIssue } from "./git-pr-identity.js";
-export { GIT_PR_IDENTITY_JQ } from "./git-pr-identity.js";
+import type { GitPrIdentityIssue } from "./git-pr-identity.js";
 
 const UTF8 = new TextEncoder();
 
@@ -74,7 +67,7 @@ const UTF8 = new TextEncoder();
 
 export interface GitPrCreateCommand {
   readonly kind: "pr-create";
-  readonly ownerAndRepo: string; // "owner/repo", validated by buildPrCreateArgv
+  readonly ownerAndRepo: string; // "owner/repo", validated by assertPrCreateRequest
   readonly headBranchName: string;
   readonly baseBranchName: string;
   readonly title: string;
@@ -242,248 +235,104 @@ export interface GitPullRequestInspectionAdapter extends GitPullRequestAdapter {
   readBranchHead(req: GitPrReadHeadRequest): Promise<GitPrInspectionResult<string>>;
 }
 
-function inspectionRepository(value: string): string {
-  if (!isGitHubOwnerAndRepo(value)) throw new GitPrArgvError("Invalid repository identity");
-  return value;
+function inspectionRepository(value: string): void {
+  if (!isGitHubOwnerAndRepo(value))
+    throw new GitPullRequestInputError("Invalid repository identity");
 }
 
-function inspectionBranch(value: string): string {
+function inspectionBranch(value: string): void {
   if (!isSafeGitRefName(value) || value.startsWith("refs/"))
-    throw new GitPrArgvError("Invalid branch identity");
-  return value;
+    throw new GitPullRequestInputError("Invalid branch identity");
 }
 
-export function buildPrReadArgv(req: GitPrReadRequest): readonly string[] {
-  const repo = inspectionRepository(req.ownerAndRepo);
-  return buildGitHubApiGetArgv(
-    `/repos/${repo}/pulls/${assertPrNumber(req.prExternalId)}`,
-    GIT_PR_IDENTITY_JQ,
-  );
-}
-
-export function buildPrReadByHeadArgv(req: GitPrReadHeadRequest): readonly string[] {
-  const repo = inspectionRepository(req.ownerAndRepo);
-  const branch = inspectionBranch(req.headBranchName);
-  const owner = repo.split("/")[0] ?? "";
-  // Two results already prove ambiguity. Omitting base ensures retargeted PRs remain visible.
-  // `state=open` (owner audit finding b3-11): the provider's default `created desc` ordering means
-  // an unscoped `state=all&per_page=2` can push an older open PR off the page behind a more
-  // recently created closed one, hiding it from a caller that filters the page to open PRs after
-  // the fact. Scoping the query itself keeps every one of the (at most) two returned slots open.
-  const head = encodeURIComponent(owner + ":" + branch);
-  const query = `state=open&head=${head}&per_page=2&page=1`;
-  return buildGitHubApiGetArgv(`/repos/${repo}/pulls?${query}`, `[.[] | ${GIT_PR_IDENTITY_JQ}]`);
-}
-
-export function buildPrReadBranchHeadArgv(req: GitPrReadHeadRequest): readonly string[] {
-  const repo = inspectionRepository(req.ownerAndRepo);
-  const branch = inspectionBranch(req.headBranchName);
-  return buildGitHubApiGetArgv(
-    `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`,
-    "{ref,sha:.object.sha,type:.object.type}",
-  );
-}
-
-// ─── Dedicated gh-api allowlist ─────────────────────────────────────────────────────────────────────
-// A closed allowlist permitting ONLY the `api` subcommand of `gh`. Structurally separate from the git
-// mutation rules and the git publish rules. The specific REST endpoints/methods (no merge, no delete)
-// are enforced by the pure argv builders below; the allowlist denies any flag that could read an
-// arbitrary file (`--input`) or paginate beyond the targeted resource.
-
-export const GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS: readonly string[] = Object.freeze(["api"]);
-
-export const GIT_PULL_REQUEST_COMMAND_RULES: readonly CommandRule[] = Object.freeze([
-  {
-    executable: "gh",
-    allowedSubcommands: GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS,
-    // gh value flags, declared so the subcommand resolver stays correct even if a flag ever preceded
-    // the `api` token (the builders always emit `api` first).
-    valueFlags: Object.freeze([
-      "--method",
-      "-X",
-      "--hostname",
-      "--jq",
-      "-q",
-      "-f",
-      "--raw-field",
-      "-F",
-      "--field",
-      "-H",
-      "--header",
-    ]),
-    // Deny flags that read arbitrary files / stream bodies from disk.
-    denyFlags: Object.freeze(["--input", "--paginate"]),
-  },
-]);
-
-// ─── Pure argv builders (safe endpoints only; no merge/delete) ───────────────────────────────────────
-
-export class GitPrArgvError extends Error {
+export class GitPullRequestInputError extends Error {
   public constructor(message: string) {
     super(message);
-    this.name = "GitPrArgvError";
+    this.name = "GitPullRequestInputError";
   }
 }
 
-// NUL + the C0 control range + DEL, enumerated via unicode escapes in a regex literal (no literal control chars in
-// source). A ref / repo slug never legitimately contains one.
-// eslint-disable-next-line no-control-regex -- intentionally matches control chars to REJECT them
-const REF_CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
 // Title is a single line: reject the whole control range.
 // eslint-disable-next-line no-control-regex -- intentionally matches control chars to REJECT them
 const TITLE_CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
 const PR_NUMBER_RE = /^[1-9]\d{0,9}$/;
 
-function assertRef(value: string, label: string): string {
-  if (value.length === 0) {
-    throw new GitPrArgvError(`${label} must not be empty`);
-  }
-  if (REF_CONTROL_CHAR.test(value)) {
-    throw new GitPrArgvError(`${label} must not contain control characters`);
-  }
-  if (/\s/.test(value)) {
-    throw new GitPrArgvError(`${label} must not contain whitespace`);
-  }
-  if (value.startsWith("-")) {
-    throw new GitPrArgvError(`${label} must not start with "-" (flag-injection guard)`);
-  }
-  if (value.includes(":")) {
-    throw new GitPrArgvError(`${label} must not contain ":"`);
-  }
-  return value;
+function assertRef(value: string, label: string): void {
+  const error = gitDeliveryRefArgumentError(value, label);
+  if (error !== undefined) throw new GitPullRequestInputError(error);
 }
 
-function assertOwnerAndRepo(value: string): string {
+function assertOwnerAndRepo(value: string): void {
   if (!isGitHubOwnerAndRepo(value)) {
-    throw new GitPrArgvError('ownerAndRepo must match "owner/repo"');
+    throw new GitPullRequestInputError('ownerAndRepo must match "owner/repo"');
   }
-  return value;
 }
 
-function assertPrNumber(value: string): string {
+function assertPrNumber(value: string): void {
   if (!PR_NUMBER_RE.test(value)) {
-    throw new GitPrArgvError("prExternalId must be a positive PR number");
+    throw new GitPullRequestInputError("prExternalId must be a positive PR number");
   }
-  return value;
 }
 
-function assertTitle(value: string): string {
+function assertTitle(value: string): void {
   if (value.length === 0) {
-    throw new GitPrArgvError("title must not be empty");
+    throw new GitPullRequestInputError("title must not be empty");
   }
   if (TITLE_CONTROL_CHAR.test(value)) {
-    throw new GitPrArgvError("title must not contain control characters");
+    throw new GitPullRequestInputError("title must not contain control characters");
   }
-  return value;
 }
 
-function assertBody(value: string): string {
+function assertBody(value: string): void {
   if (!validGitPrBodyText(value)) {
-    throw new GitPrArgvError(
+    throw new GitPullRequestInputError(
       "body must not exceed the size limit, contain disallowed control characters, or contain invalid UTF-8",
     );
   }
-  return value;
 }
 
-function canonicalCreateHost(value: unknown, repository: string): readonly string[] {
-  if (value === undefined) return [];
-  if (value !== true || !isGitHubOwnerAndRepo(repository))
-    throw new GitPrArgvError("canonical GitHub identity requires a valid repository");
-  return ["--hostname", "github.com"];
+function assertCanonicalIdentitySelection(value: unknown): void {
+  if (value !== undefined && value !== true)
+    throw new GitPullRequestInputError("canonical GitHub identity requires a valid repository");
 }
 
-// `gh api --method POST /repos/{owner}/{repo}/pulls -f title=… -f body=… -f head=… -f base=… -F draft=…`.
-// `-f` (raw-field) sends a literal string (no `@file` interpretation); `-F` typed-field carries the
-// boolean draft flag. The body may contain newlines and `=`; gh splits each `field=value` on the FIRST
-// `=` only, and the argv is passed as a vector (no shell), so the value is opaque.
-export function buildPrCreateArgv(req: GitPrCreateExecRequest): readonly string[] {
-  const repo = assertOwnerAndRepo(req.ownerAndRepo);
-  const head = assertRef(req.headBranchName, "headBranchName");
-  const base = assertRef(req.baseBranchName, "baseBranchName");
-  const title = assertTitle(req.title);
-  const body = assertBody(req.body);
-  return [
-    "api",
-    "--method",
-    "POST",
-    `/repos/${repo}/pulls`,
-    ...canonicalCreateHost(req.canonicalGitHubIdentity, req.ownerAndRepo),
-    "-f",
-    `title=${title}`,
-    "-f",
-    `body=${body}`,
-    "-f",
-    `head=${head}`,
-    "-f",
-    `base=${base}`,
-    "-F",
-    `draft=${req.isDraft ? "true" : "false"}`,
-  ];
+export function assertPrReadRequest(req: GitPrReadRequest): void {
+  inspectionRepository(req.ownerAndRepo);
+  assertPrNumber(req.prExternalId);
 }
 
-// `gh api --method PATCH /repos/{owner}/{repo}/pulls/{number} -f title=… -f body=… -f base=…`. The REST
-// update endpoint adjusts metadata only; draft↔ready is a separate GraphQL transition (below).
-export function buildPrUpdateArgv(req: GitPrUpdateExecRequest): readonly string[] {
-  const repo = assertOwnerAndRepo(req.ownerAndRepo);
-  const number = assertPrNumber(req.prExternalId);
-  const base = assertRef(req.baseBranchName, "baseBranchName");
-  const title = assertTitle(req.title);
-  const body = assertBody(req.body);
-  return [
-    "api",
-    "--method",
-    "PATCH",
-    `/repos/${repo}/pulls/${number}`,
-    "-f",
-    `title=${title}`,
-    "-f",
-    `body=${body}`,
-    "-f",
-    `base=${base}`,
-  ];
+export function assertPrHeadRequest(req: GitPrReadHeadRequest): void {
+  inspectionRepository(req.ownerAndRepo);
+  inspectionBranch(req.headBranchName);
+}
+
+export function assertPrCreateRequest(req: GitPrCreateExecRequest): void {
+  assertOwnerAndRepo(req.ownerAndRepo);
+  assertRef(req.headBranchName, "headBranchName");
+  assertRef(req.baseBranchName, "baseBranchName");
+  assertTitle(req.title);
+  assertBody(req.body);
+  assertCanonicalIdentitySelection(req.canonicalGitHubIdentity);
+}
+
+export function assertPrUpdateRequest(req: GitPrUpdateExecRequest): void {
+  assertOwnerAndRepo(req.ownerAndRepo);
+  assertPrNumber(req.prExternalId);
+  assertRef(req.baseBranchName, "baseBranchName");
+  assertTitle(req.title);
+  assertBody(req.body);
 }
 
 const GITHUB_NODE_ID_RE = /^[A-Za-z0-9_=-]+$/;
 
 /** The single owner of the GitHub GraphQL node-id format; reused by git-pr-node.ts's own parsing of
- * the id `gh api … --jq .node_id` returns, so the format is tightened in exactly one place. */
+ * the typed provider returns, so the format is tightened in exactly one place. */
 export function isGithubNodeId(value: string): boolean {
   return value.length > 0 && GITHUB_NODE_ID_RE.test(value);
 }
 
-function assertNodeId(value: string): string {
-  if (!isGithubNodeId(value)) {
-    throw new GitPrArgvError("pull request node id is malformed");
-  }
-  return value;
-}
-
-const MARK_READY_MUTATION =
-  "mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{isDraft}}}";
-const CONVERT_DRAFT_MUTATION =
-  "mutation($pullRequestId:ID!){convertPullRequestToDraft(input:{pullRequestId:$pullRequestId}){pullRequest{isDraft}}}";
-
-// `gh api graphql -f query=<mutation> -f pullRequestId=<nodeId>`. The REST PATCH cannot toggle draft
-// state (GitHub exposes it only through GraphQL); these mutations perform the draft↔ready transition.
-export function buildPrMarkReadyGraphqlArgv(nodeId: string): readonly string[] {
-  const id = assertNodeId(nodeId);
-  return ["api", "graphql", "-f", `query=${MARK_READY_MUTATION}`, "-f", `pullRequestId=${id}`];
-}
-
-export function buildPrConvertDraftGraphqlArgv(nodeId: string): readonly string[] {
-  const id = assertNodeId(nodeId);
-  return ["api", "graphql", "-f", `query=${CONVERT_DRAFT_MUTATION}`, "-f", `pullRequestId=${id}`];
-}
-
-// True iff the argv begins with the single allowed `api` subcommand. Lets tests prove the
-// no-generic-fallback property structurally for the PR authority.
-export function gitPrArgvIsGoverned(argv: readonly string[]): boolean {
-  return argv.length > 0 && GIT_PULL_REQUEST_ALLOWED_SUBCOMMANDS.includes(argv[0] ?? "");
-}
-
 // ─── Provider-rejection classifier (GitHub-specific; neutral taxonomy lives in keiko-contracts) ─────
-// Ordered phrase table over the (lower-cased, secret-redacted) gh output. GitHub surfaces failures as
+// Ordered phrase table over the (lower-cased, credential-filtered) connector response. GitHub surfaces failures as
 // an HTTP status line plus a JSON body envelope ({message, errors:[{field,code}]}); the specific
 // status/message tokens discriminate. Rate-limit (HTTP 403 with a rate-limit message) is matched
 // BEFORE the generic permission denial, and already-exists (HTTP 422 with a specific message) before
@@ -546,9 +395,9 @@ const REJECTION_PHRASES: readonly (readonly [GitPullRequestRejectionReason, read
     ],
   ];
 
-// A GitHub GraphQL failure reaches `gh api graphql` as an HTTP 200 whose body carries `errors[]`;
-// gh then exits 1 with that JSON on stdout and a one-line summary on stderr whose wording need not
-// match any REST phrase above. Each error's `type` is GitHub's closed vocabulary, so it is the
+// A GitHub GraphQL failure arrives as an HTTP 200 whose body carries `errors[]`; the provider reports
+// it as a failed call with that JSON in its output and a summary whose wording need not match any
+// REST phrase above. Each error's `type` is GitHub's closed vocabulary, so it is the
 // reliable signal: read it from any JSON line of the output and map it, after the phrase rows (whose
 // order stays load-bearing). #3390 flow 3 (run-53) ended as "unknown" for exactly this gap.
 const GRAPHQL_ERROR_TYPE_REASONS: Readonly<Record<string, GitPullRequestRejectionReason>> = {

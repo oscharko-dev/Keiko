@@ -1,3 +1,4 @@
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type {
   GitDeliveryObservationFailure,
   GitDeliveryObservationFailureReason,
@@ -43,18 +44,26 @@ export function classifyGitProviderLocalFailure(error: Error): GitDeliveryObserv
 }
 
 export function classifyGitProviderReadFailure(
-  result: CommandResult | Error,
+  result: GitProviderReadResult | Error,
 ): GitDeliveryObservationFailure | undefined {
+  if (!(result instanceof Error) && result.observationFailure !== undefined)
+    return result.observationFailure;
   const reason = result instanceof Error ? localFailure(result) : providerFailure(result);
   return reason === undefined ? undefined : gitDeliveryObservationFailure(reason);
 }
 
-/** Internal read seam; production supplies the existing governed merge adapter's runGh. */
-export type GitProviderReadRunner = (argv: readonly string[]) => Promise<CommandResult | Error>;
+export type GitProviderReadResult = CommandResult & {
+  readonly observationFailure?: GitDeliveryObservationFailure;
+};
+
+/** Bounded observation receives only a closed GitHub connector operation. */
+export type GitProviderReadRunner = (
+  operation: GitDeliveryObservationRead,
+) => Promise<GitProviderReadResult | Error>;
 
 export interface GitProviderPageInput {
   readonly run: GitProviderReadRunner;
-  readonly argv: (page: number) => readonly string[];
+  readonly operation: (page: number) => GitDeliveryObservationRead;
   readonly pageSize: number;
   readonly maxPages: number;
   readonly maxBytes: number;
@@ -129,9 +138,9 @@ function finish(state: PageState, failure?: GitDeliveryObservationFailure): GitP
 async function fetchPage(
   input: GitProviderPageInput,
   page: number,
-): Promise<CommandResult | Error> {
+): Promise<GitProviderReadResult | Error> {
   try {
-    return await input.run(input.argv(page));
+    return await input.run(input.operation(page));
   } catch (error) {
     return error instanceof Error ? error : new Error("Provider read failed");
   }
@@ -166,7 +175,7 @@ function acceptPage(
 function evaluateResponse(
   input: GitProviderPageInput,
   state: PageState,
-  result: CommandResult | Error,
+  result: GitProviderReadResult | Error,
 ): { readonly done: boolean; readonly failure?: GitDeliveryObservationFailure } {
   if (result instanceof Error) {
     return { done: true, failure: classifyGitProviderLocalFailure(result) };

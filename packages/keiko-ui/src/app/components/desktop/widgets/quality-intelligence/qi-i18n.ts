@@ -150,8 +150,6 @@ const QI_EN_MESSAGES = {
   "qi.export.externalPreviewOnly":
     "External target - preview only. Configure a connector to enable live export.",
   "qi.export.previewAria": "Export preview",
-  "qi.hub.openRunAria":
-    "Open run {runId} — {status}, {requestedAt}, {count} test cases, review {review}",
   "qi.hub.openRunTitle": "Open run {runId}",
   "qi.hub.testCaseCount": "{count} test cases",
   "qi.hub.deleteRunAria": "Delete run {requestedAt}",
@@ -397,8 +395,6 @@ const QI_DE_MESSAGES: QiMessageCatalog = {
   "qi.export.externalPreviewOnly":
     "Externes Ziel - nur Vorschau. Konfiguriere einen Connector, um den Live-Export zu aktivieren.",
   "qi.export.previewAria": "Exportvorschau",
-  "qi.hub.openRunAria":
-    "Lauf {runId} öffnen - {status}, {requestedAt}, {count} Testfälle, Review {review}",
   "qi.hub.openRunTitle": "Lauf {runId} öffnen",
   "qi.hub.testCaseCount": "{count} Testfälle",
   "qi.hub.deleteRunAria": "Lauf vom {requestedAt} löschen",

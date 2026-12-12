@@ -5,19 +5,18 @@
 // graph that starts at the window's own component, so a new child component is covered the moment it
 // is imported. The producer stores one digest per source, and the gate measures them again.
 //
-// Two inputs are narrowed on purpose:
+// Three inputs are narrowed on purpose:
 //   - the shared message catalogs. Nearly every UI change adds a message somewhere, so a window
 //     depends only on the messages its own sources name, per locale;
-//   - the shell around the windows. A screenshot shows one window, never the header or the rails.
+//   - the shell around the windows. A screenshot shows one window, never the header or the rails;
+//   - the guides. Every window's help button can open them, but a guide is a window of its own that no
+//     screenshot shows, so editing a guide's text leaves the screenshots current.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 
-import {
-  PRODUCT_TOKEN_OUTPUT,
-  PRODUCT_TOKEN_SOURCES,
-} from "../../packages/keiko-ui/design-tokens.mjs";
+import { PRODUCT_TOKEN_OUTPUT } from "../../packages/keiko-ui/design-tokens.mjs";
 import { compareStrings } from "./compare-strings.mjs";
 
 const UI_SOURCE_ROOT = "packages/keiko-ui/src";
@@ -52,6 +51,15 @@ export const HELP_FRAME_ENTRIES = Object.freeze([
   `${UI_SOURCE_ROOT}/app/globals.css`,
   `${DESKTOP}/windows/WindowFrame.tsx`,
 ]);
+
+/** The guide the help button opens: never on a screenshot (see the header). */
+export const HELP_GUIDE_SOURCES = Object.freeze([
+  `${DESKTOP}/help/HelpWindow.tsx`,
+  `${DESKTOP}/help/helpContent.ts`,
+]);
+
+const TOKEN_COMPILER = "packages/keiko-ui/design-tokens.mjs";
+const TOKEN_BINDINGS = "design-system/product-token-bindings.json";
 
 const PRODUCER = "tests/e2e/help-screenshots";
 /** The producer: what it seeds and stages is on the image as much as the window itself. */
@@ -112,11 +120,21 @@ function resolveBase(importer, specifier) {
   return relative(".", resolve(dirname(importer), specifier)).replaceAll("\\", "/");
 }
 
+// The product tokens are compiled, not checked in: their inputs are the compiler, the bindings and the
+// canonical stylesheets those bindings take values from.
+function tokenSources(repoRoot) {
+  const { rules } = JSON.parse(readSource(repoRoot, TOKEN_BINDINGS));
+  const bound = rules.flatMap(({ declarations }) => declarations.map(({ source }) => source));
+  const stylesheets = new Set(bound.filter((source) => source !== undefined));
+  if (stylesheets.size === 0) throw new Error("Help screenshots: no design token source is bound.");
+  return [TOKEN_COMPILER, TOKEN_BINDINGS, ...stylesheets];
+}
+
 // Packages other than the editor render nothing; their data reaches a window through the fixture.
 function resolveImport(repoRoot, importer, specifier) {
   const base = resolveBase(importer, specifier);
   if (base === null) return [];
-  if (base === PRODUCT_TOKEN_OUTPUT) return [...PRODUCT_TOKEN_SOURCES];
+  if (base === PRODUCT_TOKEN_OUTPUT) return tokenSources(repoRoot);
   // The editor package writes NodeNext specifiers: "./x.js" names the source file "./x.ts".
   const stems = base.endsWith(".js") ? [base, base.slice(0, -".js".length)] : [base];
   for (const stem of stems) {
@@ -182,7 +200,8 @@ export function createSourceGraph(repoRoot) {
       const pending = [...entries];
       while (pending.length > 0) {
         const path = pending.pop();
-        if (seen.has(path) || CATALOG_PATHS.has(path)) continue;
+        if (seen.has(path) || CATALOG_PATHS.has(path) || HELP_GUIDE_SOURCES.includes(path))
+          continue;
         if (!existingFile(repoRoot, path)) throw new Error(`Help screenshots: ${path} is missing.`);
         seen.add(path);
         pending.push(...factsOf(path).targets);

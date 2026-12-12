@@ -5,15 +5,23 @@
 // has been learned: the text stays in the Chat's own messages, and a turn written while memory was
 // off carries no mark and is never learned.
 
+import {
+  contextWithMessageSurface,
+  requestMemorySurface,
+  storedMemorySurface,
+} from "./memory-source-surface.js";
 import { randomUUID } from "node:crypto";
 import type { ConversationId, ProjectId, WorkspaceId } from "@oscharko-dev/keiko-contracts/memory";
-import type { ConversationMemoryCaptureSurfaceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
-import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
+import type {
+  ConversationMemoryRequestWire,
+  GroundedAnswer,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 
 import type { UiHandlerDeps } from "./deps.js";
 import type { UiStore } from "./store/index.js";
 import type {
   ChatMemoryLearningStore,
+  MemoryLearningMark,
   MemoryLearningPosition,
   PendingLearningChat,
   PendingLearningMessage,
@@ -24,6 +32,7 @@ import {
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
 import { learnStoredTurn, type StoredTurnLearning } from "./memory-salience.js";
+import { memoryLearningState } from "./memory-enablement.js";
 import { replayPendingForget } from "./memory-learning-forget.js";
 import {
   emptyLearningPassTally,
@@ -146,6 +155,26 @@ function readIdleMs(deps: UiHandlerDeps): number {
 
 type ChatPassOutcome = "done" | "cancelled" | "unavailable";
 
+function countMemoryOffTurn(tally: LearningPassTally): "done" {
+  tally.memoryOffTurnCount += 1;
+  return "done";
+}
+
+// A turn whose learning was switched off is settled. While the person's setting cannot be read,
+// the turn stays pending: a fault is not their decision to switch memory off.
+function memorySwitchOutcome(
+  deps: UiHandlerDeps,
+  turn: LearningTurn,
+  tally: LearningPassTally,
+): ChatPassOutcome | undefined {
+  if (turn.user.learningSuppressed === true) return countMemoryOffTurn(tally);
+  const state = memoryLearningState(deps);
+  if (state === "on") return undefined;
+  if (state === "off") return countMemoryOffTurn(tally);
+  tally.failedTurnCount += 1;
+  return "unavailable";
+}
+
 interface TurnScope {
   readonly context: ConversationMemoryRuntimeContext;
   readonly signal: AbortSignal;
@@ -159,10 +188,39 @@ interface RunningPass {
 }
 
 /** Records that a turn was written with memory on, so a later pass learns it. */
-export interface MemoryLearningMarkRequest {
+export interface MemoryLearningMarkRequest extends MemoryLearningMark {
   readonly messageId: string;
-  readonly surface: ConversationMemoryCaptureSurfaceWire;
-  readonly mode?: CodingWorkbenchMode | undefined;
+}
+
+interface CommittedMemoryTurn {
+  readonly memory: Pick<ConversationMemoryRequestWire, "enabled" | "surface" | "mode"> | undefined;
+  readonly sourceMessageId?: string | undefined;
+  readonly attachments?: readonly unknown[];
+  readonly documentContext?: readonly unknown[];
+  readonly groundingKind?: GroundedAnswer["groundingKind"] | undefined;
+}
+
+/** Uses the admitted binding and committed user message to mark a turn for a later pass. */
+export function markCommittedTurnForLearning(
+  deps: UiHandlerDeps,
+  request: CommittedMemoryTurn,
+  context: ConversationMemoryRuntimeContext,
+  correlationId: string,
+): void {
+  const { memory, sourceMessageId } = request;
+  if (memory?.enabled !== true || deps.memoryVault === undefined || sourceMessageId === undefined) {
+    return;
+  }
+  const source = contextWithMessageSurface(context, deps.store, sourceMessageId);
+  memoryLearningRuntime(deps).noteTurn(
+    {
+      messageId: sourceMessageId,
+      surface: memory.surface ?? "desktop",
+      mode: memory.mode,
+      sourceSurface: requestMemorySurface(request, source.sourceSurface),
+    },
+    correlationId,
+  );
 }
 
 export class MemoryLearningRuntime {
@@ -205,11 +263,10 @@ export class MemoryLearningRuntime {
   /** A turn was committed: learning waits until the person has paused. */
   noteTurn(mark: MemoryLearningMarkRequest, correlationId: string): void {
     const store = this.deps.store.memoryLearning;
-    if (store === undefined || this.disposed) return;
-    store.markMessage(mark.messageId, {
-      surface: mark.surface,
-      ...(mark.mode === undefined ? {} : { mode: mark.mode }),
-    });
+    // An unreadable setting still marks the turn: the pass learns it once the setting is readable.
+    if (store === undefined || this.disposed || memoryLearningState(this.deps) === "off") return;
+    const { messageId, ...source } = mark;
+    store.markMessage(messageId, source);
     this.notedTurnCorrelation = correlationId;
     this.arm("inactivity", correlationId);
   }
@@ -229,7 +286,15 @@ export class MemoryLearningRuntime {
   /** At start, anything left over from before is learned once the server has settled. */
   start(): void {
     if (this.disposed || !this.hasLearningStore()) return;
+    if (memoryLearningState(this.deps) === "off")
+      this.deps.store.memoryLearning?.suppressPendingLearning();
     this.schedule(STARTUP_DELAY_MS, "startup", undefined);
+  }
+
+  /** The store has already blocked the pending marks. Interrupt the running provider call. */
+  stopLearning(correlationId: string): void {
+    this.cancelRunning();
+    if (this.hasLearningStore()) this.arm("inactivity", correlationId);
   }
 
   dispose(): void {
@@ -522,10 +587,7 @@ export class MemoryLearningRuntime {
     const { context, signal, tally, passId } = scope;
     tally.turnCount += 1;
     const mark = turn.user.mark;
-    if (mark === undefined) {
-      tally.memoryOffTurnCount += 1;
-      return "done";
-    }
+    if (mark === undefined) return countMemoryOffTurn(tally);
     const forget = replayPendingForget(this.deps, {
       statement: turn.user,
       context,
@@ -541,6 +603,8 @@ export class MemoryLearningRuntime {
       tally.skippedTurnCount += 1;
       return "done";
     }
+    const switchedOff = memorySwitchOutcome(this.deps, turn, tally);
+    if (switchedOff !== undefined) return switchedOff;
     const learning = await learnStoredTurn(
       this.deps,
       {
@@ -553,6 +617,8 @@ export class MemoryLearningRuntime {
         modelId,
         assistantText: turn.assistantText,
         surface: mark.surface,
+        sourceSurface:
+          mark.sourceSurface ?? storedMemorySurface(this.deps.store, mark.surface, turn),
         correlationId: turn.correlationId,
         parentCorrelationId: passId,
         sourcePosition: turn.user.position,
@@ -624,6 +690,10 @@ export function memoryLearningRuntime(deps: UiHandlerDeps): MemoryLearningRuntim
   const created = new MemoryLearningRuntime(deps);
   runtimes.set(deps.store, created);
   return created;
+}
+
+export function stopPendingMemoryLearning(deps: UiHandlerDeps, correlationId: string): void {
+  runtimes.get(deps.store)?.stopLearning(correlationId);
 }
 
 /** Ends the store's learning runtime, if one was created. */

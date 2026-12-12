@@ -165,6 +165,15 @@ describe("rowToMemoryRecord — defensive parsing", () => {
     expect(() => rowToMemoryRecord(row, cipher)).toThrow(MemoryStorageError);
   });
 
+  it("round-trips the surface independently from the conversation id", () => {
+    const base = baseRecord();
+    const record = {
+      ...base,
+      provenance: { ...base.provenance, sourceSurface: "hybrid" as const },
+    };
+    expect(rowToMemoryRecord(memoryRecordToRow(record, cipher), cipher)).toEqual(record);
+  });
+
   it("reads stored source message ids back", () => {
     const row: MemoryRow = {
       ...memoryRecordToRow(baseRecord(), cipher),

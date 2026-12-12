@@ -39,7 +39,11 @@ import { planWorkspaceRecoveryHints } from "@oscharko-dev/keiko-contracts/runtim
 import { runMigrations } from "../store/schema.js";
 import { buildWorkspaceInstanceStoreOverDatabase, type WorkspaceInstanceStore } from "./store.js";
 import { createWorkspaceProvisioningService } from "./provisioning.js";
-import type { WorkspaceActivateResult, WorkspaceProvisioningService } from "./types.js";
+import type {
+  WorkspaceActivateResult,
+  WorkspaceProvisioningService,
+  WorkspaceProvisioningServiceDeps,
+} from "./types.js";
 import { TaskWorkspaceError, type TaskWorkspaceErrorCode } from "./errors.js";
 import {
   deriveManagedWorktreePath,
@@ -211,7 +215,7 @@ function driftedRecoveryRow(instance: WorkspaceInstance): void {
 
 function makeService(
   adapterFactory?: AdapterFactory,
-  ensureManagedWorkspaceIdentity?: (instance: WorkspaceInstance) => void,
+  ensureManagedWorkspaceIdentity?: WorkspaceProvisioningServiceDeps["ensureManagedWorkspaceIdentity"],
   activityLog?: ServerLogSink,
   proveCreationTimeSupport?: (
     managedRoot: string,
@@ -566,6 +570,42 @@ describe("provision success (AC1, AC4)", () => {
   // live, in deps.test.ts ("derives managed trust on activation…" / "…never overwrites an existing
   // record" / "…never derives from an untrusted repository"). What this test owns is the other half:
   // the identity port is called, with the right row, before EVERY active exposure.
+  // A removed repository must not come back through a workspace that outlived it: only an explicit
+  // provision may register the repository; activating an existing workspace never does.
+  it("registers the repository on provision only, never when it activates an existing workspace", async () => {
+    const observed: [string, boolean | undefined][] = [];
+    const service = makeService(undefined, (instance, _correlationId, options) => {
+      observed.push([instance.lifecycleState, options?.registerRepository]);
+    });
+    const request = {
+      repositoryRequestPath: repoRoot,
+      taskId: "no-reregistration",
+      baseBranch: "main",
+      requestedBy: "u",
+    } as const;
+
+    const provisioned = await service.provision(request);
+    await service.activate({
+      workspaceId: provisioned.instance.workspaceId,
+      taskId: request.taskId,
+      requestedBy: request.requestedBy,
+      acquireLock: false,
+    });
+    service.ensureIdentity?.(provisioned.instance);
+    // An operator-approved repair rebuilds the existing workspace; it never registers either.
+    rmSync(provisioned.instance.managedWorktreePath, { recursive: true, force: true });
+    execFileSync("git", ["worktree", "prune"], { cwd: repoRoot });
+    await expect(service.provision(request)).rejects.toMatchObject({ code: "POINTER_DRIFT" });
+    await service.provision({ ...request, operatorApprovedRepair: true });
+
+    expect(observed).toEqual([
+      ["provisioning", true],
+      ["active", false],
+      ["active", false],
+      [expect.any(String), false],
+    ]);
+  });
+
   it("establishes the managed workspace identity before every active exposure", async () => {
     const observed: WorkspaceInstance[] = [];
     const service = makeService(undefined, (instance) => {

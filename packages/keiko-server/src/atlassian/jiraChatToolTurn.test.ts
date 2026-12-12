@@ -575,7 +575,7 @@ function preselectFixtureCatalog(deps: UiHandlerDeps): void {
 
 /** The fingerprint the Chat's own connection stores a draft under. */
 function connectionOfFixture(f: { readonly chatId: string; readonly deps: UiHandlerDeps }): string {
-  const fingerprint = f.deps.jiraDraftStore?.connectionOf(f.chatId);
+  const fingerprint = f.deps.connectorDraftStore?.connectionOf(f.chatId);
   if (fingerprint === undefined) throw new TypeError("The fixture chat has no connection");
   return fingerprint;
 }
@@ -2945,7 +2945,7 @@ describe("a staged backlog draft of any size is approved once (#4178)", () => {
     f: ReturnType<typeof fixture>,
     size: { epics: number; stories: number },
   ): Record<string, unknown> {
-    const store = f.deps.jiraDraftStore;
+    const store = f.deps.connectorDraftStore;
     if (store === undefined) throw new Error("Missing draft store");
     const items = backlog(size.epics, size.stories);
     let draftId: string | undefined;
@@ -3002,7 +3002,7 @@ describe("a staged backlog draft of any size is approved once (#4178)", () => {
 
   it("carries a deselection of more than 32 items and leaves them out", async () => {
     const { f, reference } = stagedFixture();
-    expect(f.deps.jiraDraftStore?.latest(f.chatId)?.id).toBe(reference.draftId);
+    expect(f.deps.connectorDraftStore?.latest(f.chatId)?.id).toBe(reference.draftId);
     const left = Array.from({ length: 40 }, (_, index) => `s${String(index)}`);
     const pending = handleSendDesktopChat(sendContext(f, "staged-deselection"), f.deps);
     void pending.catch(() => undefined);
@@ -3015,7 +3015,7 @@ describe("a staged backlog draft of any size is approved once (#4178)", () => {
     });
     expect(JSON.stringify(firstToolExchange(f).result?.data)).toContain('"excludedCount":40');
     // Every item settled: a later request for other issues starts a new draft, not this one.
-    expect(f.deps.jiraDraftStore?.latest(f.chatId)).toBeUndefined();
+    expect(f.deps.connectorDraftStore?.latest(f.chatId)).toBeUndefined();
   });
 
   it("names the project of a staged draft's approval, read through the draft's own reference (F09)", async () => {
@@ -3051,7 +3051,7 @@ describe("a staged backlog draft of any size is approved once (#4178)", () => {
 
   it("refuses a draft extended after its digest was read before anyone is asked", async () => {
     const { f, reference } = stagedFixture();
-    const store = f.deps.jiraDraftStore;
+    const store = f.deps.connectorDraftStore;
     const draftId = typeof reference.draftId === "string" ? reference.draftId : "";
     store?.append(f.chatId, draftId, connectionOfFixture(f), [
       {
@@ -4158,7 +4158,7 @@ describe("four-item Epic and Task template fullchain", () => {
     f: ReturnType<typeof fixture>,
     items: readonly BacklogFixtureItem[],
   ): { readonly draftId: string; readonly draftDigest: string } {
-    const staged = f.deps.jiraDraftStore?.append(
+    const staged = f.deps.connectorDraftStore?.append(
       f.chatId,
       undefined,
       connectionOfFixture(f),
@@ -4646,7 +4646,7 @@ describe("four-item Epic and Task template fullchain", () => {
     void pending.catch(() => undefined);
     const approval = await pendingApproval(f);
     const reference = journeyReference(f);
-    const before = f.deps.jiraDraftStore?.peek(journeyString(reference.draftId), f.chatId);
+    const before = f.deps.connectorDraftStore?.peek(journeyString(reference.draftId), f.chatId);
     expect(before?.sourceBindings).toHaveLength(4);
     expect(
       before?.items.every((item) =>
@@ -4657,9 +4657,9 @@ describe("four-item Epic and Task template fullchain", () => {
     expect(await postWriteDecision(f, approval, "approve")).toBe(200);
     expect((await pending).status).toBe(200);
     expect(f.writes()).toBe(0);
-    expect(f.deps.jiraDraftStore?.peek(journeyString(reference.draftId), f.chatId)?.items).toEqual(
-      before?.items,
-    );
+    expect(
+      f.deps.connectorDraftStore?.peek(journeyString(reference.draftId), f.chatId)?.items,
+    ).toEqual(before?.items);
     expect(JSON.stringify(journeyExchanges(f))).not.toContain("sourceDigest");
   });
 
@@ -5714,7 +5714,7 @@ describe("a clean draft batch is offered for approval by the turn itself (#4173)
     f: ReturnType<typeof fixture>,
     context: JiraDraftBatchContext,
   ): Promise<ManagedMcpToolResult> {
-    const store = f.deps.jiraDraftStore;
+    const store = f.deps.connectorDraftStore;
     const credentials = f.deps.atlassianConnectorCredentials;
     if (store === undefined || credentials === undefined)
       throw new TypeError("Missing draft owners");
@@ -6241,7 +6241,7 @@ describe("an expired write approval says that it expired and keeps the draft (#4
 
   it("keeps the inline draft as the Chat's open draft and names it for the resubmission", async () => {
     const { f } = await expireInlineDraft();
-    const draft = f.deps.jiraDraftStore?.latest(f.chatId);
+    const draft = f.deps.connectorDraftStore?.latest(f.chatId);
     expect(draft?.items.map((item) => item.ref)).toEqual(["epic", "story", "loose"]);
     const toolResult = f.calls[1]?.messages.find((message) => message.role === "tool")?.content;
     expect(toolResult).toContain(draft?.id);
@@ -6250,7 +6250,7 @@ describe("an expired write approval says that it expired and keeps the draft (#4
 
   it("creates the issues exactly once when the open draft is resubmitted and approved", async () => {
     const { f, next } = await expireInlineDraft();
-    const draft = f.deps.jiraDraftStore?.latest(f.chatId);
+    const draft = f.deps.connectorDraftStore?.latest(f.chatId);
     if (draft === undefined) throw new Error("Missing open draft");
     next({ draftId: draft.id, draftDigest: draft.digest });
     // The clock stays where the expiry left it: a second turn is a later turn of the same Chat.
@@ -6284,7 +6284,7 @@ describe("an expired write approval says that it expired and keeps the draft (#4
       return Promise.resolve();
     });
     const { f, next } = await expireInlineDraft();
-    const draft = f.deps.jiraDraftStore?.latest(f.chatId);
+    const draft = f.deps.connectorDraftStore?.latest(f.chatId);
     if (draft === undefined) throw new Error("Missing open draft");
     // The Pod now points at another Jira whose project and issue-type ids may coincide with ours.
     const credentials = f.deps.atlassianConnectorCredentials;
@@ -6319,7 +6319,7 @@ describe("an expired write approval says that it expired and keeps the draft (#4
   it("refuses a staged draft stored under another connection the same way", async () => {
     let arguments_: Record<string, unknown> = DRAFT_ARGUMENTS;
     const f = fixture(true, undefined, true, false, () => arguments_);
-    const staged = f.deps.jiraDraftStore?.append(f.chatId, undefined, "another-connection", [
+    const staged = f.deps.connectorDraftStore?.append(f.chatId, undefined, "another-connection", [
       { ref: "a", projectId: "10000", issueTypeId: "10001", fields: { summary: "Old Jira" } },
     ]);
     if (staged?.ok !== true) throw new Error("Missing staged draft");
@@ -6378,7 +6378,7 @@ describe("an expired write approval says that it expired and keeps the draft (#4
     const { f, first, next } = await expireInlineDraft();
     expect(await postWriteDecision(f, first, "approve")).not.toBe(200);
     expect(f.writes()).toBe(0);
-    const draft = f.deps.jiraDraftStore?.latest(f.chatId);
+    const draft = f.deps.connectorDraftStore?.latest(f.chatId);
     if (draft === undefined) throw new Error("Missing open draft");
     next({ draftId: draft.id, draftDigest: draft.digest });
     const second = send(f, "late-second");
@@ -6416,7 +6416,7 @@ describe("an expired write approval says that it expired and keeps the draft (#4
     void pending.catch(() => undefined);
     await vi.advanceTimersByTimeAsync(2000);
     await pending;
-    expect(f.deps.jiraDraftStore?.latest(f.chatId)).toBeUndefined();
+    expect(f.deps.connectorDraftStore?.latest(f.chatId)).toBeUndefined();
     expect(firstToolExchange(f).approval).toBeUndefined();
     expect(f.writes()).toBe(0);
   });

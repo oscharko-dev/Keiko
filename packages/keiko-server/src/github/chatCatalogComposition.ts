@@ -60,7 +60,7 @@ interface Combined<Primary extends CatalogConsumer> extends CatalogConsumer {
   readonly action: Primary["action"] | GitHubCatalogConsumer["action"];
   readonly guard:
     | (ToolEffectGuard & { readonly source: "primary"; readonly primary: Primary["guard"] })
-    | (ToolEffectGuard & { readonly source: "github" });
+    | (GitHubCatalogConsumer["guard"] & { readonly source: "github" });
 }
 
 function primaryBinding<Primary extends CatalogConsumer>(
@@ -90,6 +90,7 @@ function githubBinding<Primary extends CatalogConsumer>(
       return binding.execute(args, {
         ...github,
         signal: AbortSignal.any([github.signal, context.signal]),
+        actionId: context.actionId,
         invocationId: context.invocationId,
         beforeEffect: context.beforeEffect,
         mutationGuard: context.mutationGuard,
@@ -136,7 +137,7 @@ export function combinedAuthority<Primary extends CatalogConsumer>(
         return admitted.ok
           ? {
               ok: true,
-              mutationGuard: { source: "github", check: admitted.mutationGuard.check },
+              mutationGuard: { source: "github", ...admitted.mutationGuard },
             }
           : admitted;
       }

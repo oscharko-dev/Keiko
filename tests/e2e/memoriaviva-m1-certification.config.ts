@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
+import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { devServerEnv, HERMETIC_OUTBOUND_ENV } from "./support/dev-server-env.js";
+import { devServerEnv } from "./support/dev-server-env.js";
+import { modelMockWebServer } from "./support/model-mock-web-server.js";
 import { e2eStateDir } from "./support/e2e-state-dir.js";
 
 const root = process.cwd();
@@ -43,28 +45,19 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
-    {
-      cwd: root,
-      command: `node ${JSON.stringify(modelMock)}`,
-      url: `http://127.0.0.1:${String(modelPort)}/healthz`,
-      reuseExistingServer: false,
-      timeout: 30_000,
-      env: {
-        ...HERMETIC_OUTBOUND_ENV,
-        KEIKO_OS_KEYCHAIN: "off",
-        KEIKO_E2E_MODEL_PORT: String(modelPort),
-      },
-    },
+    modelMockWebServer(root, modelMock, modelPort),
     {
       cwd: root,
       command:
         `node -e ${JSON.stringify(prepareRuntimeConfig)} && ` +
-        "npm run build:packages && node scripts/dev-runner.mjs",
+        "npm run build:packages && node tests/e2e/support/seed-legacy-memory-proposals.mjs && node scripts/dev-runner.mjs",
       url: `http://127.0.0.1:${String(publicPort)}`,
       reuseExistingServer: false,
       timeout: 120_000,
       env: {
         ...devServerEnv({ publicPort, bffPort, nextPort, stateDir, runtimeConfigPath }),
+        KEIKO_MEMORY_DIR: join(stateDir, `memory-${randomUUID()}`),
+        KEIKO_MEMORY_KEY: randomBytes(32).toString("base64"),
         KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
       },
     },

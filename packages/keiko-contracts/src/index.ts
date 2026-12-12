@@ -1577,6 +1577,7 @@ export type {
 } from "./coding-workbench-runtime-questions.js";
 export type {
   CodingWorkbenchNativeActionReview,
+  CodingWorkbenchNativeGitHubThread,
   CodingWorkbenchReviewRename,
   CodingWorkbenchNativeJiraNames,
   CodingWorkbenchNativeJiraWriteReview,
@@ -1719,6 +1720,7 @@ export type {
 // Read-only status/diff contract for the local BFF. The browser receives bounded, redacted
 // repository metadata and unified diff text; all Git process execution stays server-side.
 export type {
+  GitOperationInProgress,
   GitRepositoryState,
   GitUnavailableReason,
   GitStatusCode,
@@ -3449,11 +3451,8 @@ export type {
 // rather than mutating the existing "1" — the same evolution rule as
 // `CONNECTED_CONTEXT_SCHEMA_VERSION` and `LOCAL_KNOWLEDGE_SCHEMA_VERSION`.
 export type {
-  AcceptMemoryProposalOptions,
   ConversationId as MemoryConversationId,
   EvidenceManifestId as MemoryEvidenceManifestId,
-  MemoryAcceptance,
-  MemoryArchive,
   MemoryAuditAction,
   MemoryAuditActionKind,
   MemoryAuditEvent,
@@ -3473,8 +3472,6 @@ export type {
   MemoryProposalId,
   MemoryProvenance,
   MemoryRecord,
-  MemoryCorrectionPredecessorsResponse,
-  MemoryRejection,
   MemoryRetentionHint,
   MemoryRetrievalRequest,
   MemoryReviewerId,
@@ -3537,8 +3534,6 @@ export type {
   isMemoryRecord,
   isScopeReachable,
   looksLikeSecretShape,
-  validateMemoryAcceptance,
-  validateMemoryArchive,
   validateMemoryAuditRecord,
   validateMemoryEdge,
   validateMemoryForget,
@@ -3546,7 +3541,6 @@ export type {
   validateMemoryProposal,
   validateMemoryProvenance,
   validateMemoryRecord,
-  validateMemoryRejection,
   validateMemoryRetrievalRequest,
   validateMemoryScope,
   validateMemoryStructuredPayload,
@@ -3555,43 +3549,6 @@ export type {
   validateMemoryUpdate,
   validateMemoryValidityInterval,
 } from "./memory.js";
-
-export type {
-  MemoryConsolidationApplicationWire,
-  MemoryConsolidationApplyOutcomeWire,
-  MemoryConsolidationApplyPreconditionWire,
-  MemoryConsolidationApplyRequestWire,
-  MemoryConsolidationApplyResponseWire,
-  MemoryConsolidationExcerptWire,
-  MemoryConsolidationJobStateWire,
-  MemoryConsolidationStaleReasonWire,
-  MemoryConsolidationStaleFlagWire,
-  MemoryConsolidationReviewReasonWire,
-  MemoryConsolidationProposedActionWire,
-  MemoryConsolidationEvidenceKindWire,
-  MemoryConsolidationEvidenceWire,
-  MemoryConsolidationReviewItemWire,
-  MemoryConsolidationSuggestedResolutionWire,
-  MemoryConsolidationSummaryStatusWire,
-  MemoryConsolidationResultWire,
-  MemoryConsolidationJobWire,
-  MemoryConsolidationJobSelectionWire,
-  MemoryConsolidationJobSettingsWire,
-  MemoryConsolidationJobEnvelopeWire,
-  MemoryConsolidationJobResponseWire,
-} from "./memory-consolidation-wire.js";
-export type { MEMORY_CONSOLIDATION_EXCERPT_MAX_CHARS } from "./memory-consolidation-wire.js";
-
-export type {
-  MemoryHealthScanFindingKindWire,
-  MemoryHealthScanMemoryRefWire,
-  MemoryHealthScanFindingWire,
-  MemoryHealthScanResultWire,
-} from "./memory-health-scan-wire.js";
-export type {
-  MEMORY_HEALTH_SCAN_REASON_MAX_CHARS,
-  MEMORY_HEALTH_SCAN_FINDING_KINDS,
-} from "./memory-health-scan-wire.js";
 
 // ─── Workflow memory port (Issue #213 / Epic #204) ──────────────────────────────
 // Optional read-only port that workflow packages compose with to inject scoped memory

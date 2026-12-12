@@ -595,7 +595,7 @@ export interface EditorRuntimeWidgetProps {
    * prop exists purely to trip React.memo for the one pane that must repaint its tab visual.
    */
   readonly heldTabFile?: string | undefined;
-  readonly toolbarExtras?: ReactNode | undefined;
+  readonly toolbarExtras?: ReactNode;
   readonly linkedRoot?: string | null;
   readonly linkedFilePath?: string | undefined;
   readonly linkedCapsuleIds?: readonly string[] | undefined;

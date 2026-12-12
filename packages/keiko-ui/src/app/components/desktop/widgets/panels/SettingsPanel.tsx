@@ -39,6 +39,7 @@ import {
   type I18nTranslate,
   type SettingsMessageKey,
 } from "./settings-i18n";
+import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { DynamicChunkLoadFailure } from "../../DynamicChunkLoadFailure";
 import { DebuggingSettings } from "./DebuggingSettings";
 import { EditorSettingsPanel } from "./EditorSettingsPanel";
@@ -2008,7 +2009,7 @@ export function SettingsPanel({
   readonly root?: string | undefined;
 } = {}): ReactNode {
   const t = useTranslate();
-  const workspaceT = useGlobalTranslate();
+  const workspaceT = useOptionalWidgetTranslate();
   const [tab, setTab] = useState<Tab>("models");
   useEffect(() => {
     if (initialTab !== undefined) {

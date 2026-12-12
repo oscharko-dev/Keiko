@@ -333,62 +333,44 @@ describe("API route contract", () => {
     ).toBeDefined();
   });
 
+  it("retires the routes whose last product consumer was the removed governance window", () => {
+    const retired = [
+      "/api/memory/review-queue",
+      "/api/memory/health-scan",
+      "/api/memory/consolidation/jobs",
+      "/api/memory/consolidation/jobs/:jobId",
+      "/api/memory/consolidation/jobs/:jobId/cancel",
+      "/api/memory/consolidation/jobs/:jobId/review-items/:itemId/apply",
+      "/api/memory/proposals/:id/correction-predecessors",
+      "/api/memory/proposals/:id/accept",
+      "/api/memory/proposals/:id/reject",
+      "/api/memory/:id/archive",
+      "/api/memory/conflicts/resolve",
+    ];
+    expect(API_ROUTES.filter((route) => retired.includes(route.pattern))).toEqual([]);
+  });
+
   it("keeps recent captures on the existing GET /api/memory route", () => {
     const memoryRoutes = API_ROUTES.filter((r) => r.pattern.startsWith("/api/memory"));
-    expect(memoryRoutes).toHaveLength(26);
-    expect(API_ROUTES.find((r) => r.method === "GET" && r.pattern === "/api/memory")).toBeDefined();
-    expect(
-      API_ROUTES.find((r) => r.method === "POST" && r.pattern === "/api/memory/forget"),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find(
-        (r) =>
-          r.method === "GET" && r.pattern === "/api/memory/proposals/:id/correction-predecessors",
-      ),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find((r) => r.method === "POST" && r.pattern === "/api/memory/conflicts/resolve"),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find((r) => r.method === "POST" && r.pattern === "/api/memory/maintenance"),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find((r) => r.method === "GET" && r.pattern === "/api/memory/health-scan"),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find((r) => r.method === "GET" && r.pattern === "/api/memory/autonomy-policy"),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find((r) => r.method === "PUT" && r.pattern === "/api/memory/autonomy-policy"),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find((r) => r.method === "POST" && r.pattern === "/api/memory/context"),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find(
-        (r) => r.method === "POST" && r.pattern === "/api/memory/capture-from-conversation",
-      ),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find((r) => r.method === "POST" && r.pattern === "/api/memory/consolidation/jobs"),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find(
-        (r) =>
-          r.method === "POST" &&
-          r.pattern === "/api/memory/consolidation/jobs/:jobId/review-items/:itemId/apply",
-      ),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find(
-        (r) => r.method === "GET" && r.pattern === "/api/memory/consolidation/jobs/:jobId",
-      ),
-    ).toBeDefined();
-    expect(
-      API_ROUTES.find(
-        (r) => r.method === "POST" && r.pattern === "/api/memory/consolidation/jobs/:jobId/cancel",
-      ),
-    ).toBeDefined();
+    expect(memoryRoutes.map((route) => route.method + " " + route.pattern)).toEqual([
+      "GET /api/memory",
+      "GET /api/memory/autonomy-policy",
+      "PUT /api/memory/autonomy-policy",
+      "GET /api/memory/enablement",
+      "PUT /api/memory/enablement",
+      "GET /api/memory/tombstones",
+      "POST /api/memory/forget",
+      "GET /api/memory/:id",
+      "PATCH /api/memory/:id",
+      "POST /api/memory/:id/correct",
+      "POST /api/memory/:id/pin",
+      "POST /api/memory/:id/unpin",
+      "POST /api/memory/:id/forget",
+      "DELETE /api/memory/:id",
+      "POST /api/memory/context",
+      "POST /api/memory/capture-from-conversation",
+      "POST /api/memory/maintenance",
+    ]);
   });
 
   it("includes the first-run gateway setup route", () => {

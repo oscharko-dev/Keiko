@@ -19,7 +19,7 @@ function WidgetProbe(): ReactNode {
   return (
     <>
       <button type="button" aria-label={t("common.close")} onClick={() => setClicks(clicks + 1)}>
-        {t("memoria.approve")}
+        {t("memoria.actions.correct")}
       </button>
       <p>{t("managedLanguage.title")}</p>
       <output aria-label="Clicks">{clicks}</output>
@@ -41,7 +41,7 @@ afterEach(() => {
 
 describe("optional widget catalog ownership", () => {
   it.each([
-    "memoria.approve",
+    "memoria.actions.correct",
     "atlassianConnectors.title",
     "managedLanguage.title",
     "context.details.title",
@@ -57,11 +57,11 @@ describe("optional widget catalog ownership", () => {
 
   it("keeps English widget opening independent of German locale loading", async () => {
     await loadOptionalWidgetMessages("en");
-    expect(translateOptionalWidget("de", "memoria.approve")).toBe("Approve");
+    expect(translateOptionalWidget("de", "memoria.actions.correct")).toBe("Correct");
     const first = loadOptionalWidgetMessages("de");
     expect(loadOptionalWidgetMessages("de")).toBe(first);
     await first;
-    expect(translateOptionalWidget("de", "memoria.approve")).toBe("Akzeptieren");
+    expect(translateOptionalWidget("de", "memoria.actions.correct")).toBe("Korrigieren");
     expect(await loadOptionalWidgetMessages("de")).toBe(await first);
   });
 
@@ -84,13 +84,13 @@ describe("optional widget catalog ownership", () => {
       </I18nProvider>,
     );
     const action = screen.getByRole("button", { name: "Close" });
-    expect(action).toHaveTextContent("Approve");
+    expect(action).toHaveTextContent("Correct");
     expect(screen.getByText("Language intelligence")).toBeInTheDocument();
     fireEvent.click(action);
     expect(screen.getByLabelText("Clicks")).toHaveTextContent("1");
     fireEvent.click(screen.getByRole("button", { name: "German" }));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Schließen" })).toHaveTextContent("Akzeptieren"),
+      expect(screen.getByRole("button", { name: "Schließen" })).toHaveTextContent("Korrigieren"),
     );
     expect(screen.getByText("Sprachintelligenz")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Schließen" }));

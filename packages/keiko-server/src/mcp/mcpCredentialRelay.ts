@@ -162,6 +162,7 @@ const REASONS = [
   "origin-not-allowed",
   "capability-invalid",
   "body-too-large",
+  "invalid-json",
   "redirect-refused",
   "response-too-large",
   "upstream-failed",

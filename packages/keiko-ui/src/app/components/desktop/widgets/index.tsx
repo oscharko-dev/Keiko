@@ -173,7 +173,7 @@ const PdfCitationPreviewWindow = dynamic(
   () => import("./cards/PdfCitationPreviewWindow").then((mod) => mod.PdfCitationPreviewWindow),
   { ssr: false, loading: windowChunkFallback },
 );
-const HelpWindow = dynamic(() => import("../help/HelpWindow").then((mod) => mod.HelpWindow), {
+const HelpWindow = dynamic(() => import("../help/helpModule").then((mod) => mod.HelpWindow), {
   ssr: false,
   loading: windowChunkFallback,
 });

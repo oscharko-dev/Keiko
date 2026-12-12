@@ -390,6 +390,7 @@ const TASK_WORKSPACE_ERROR_KINDS = {
   BRANCH_CONFLICT: "conflict",
   EXISTING_UNMANAGED_PATH: "target-exists",
   LOCK_CONTENTION: "conflict",
+  RUN_ACTIVE: "conflict",
   POINTER_DRIFT: "target-mutated",
   PROVISIONING_FAILED: "write-failed",
   WORKSPACE_NOT_FOUND: "unavailable",

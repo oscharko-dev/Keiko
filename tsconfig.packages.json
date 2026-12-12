@@ -84,6 +84,9 @@
     },
     {
       "path": "./packages/keiko-connector-runtime/tsconfig.json"
+    },
+    {
+      "path": "./packages/keiko-connector-mcp/tsconfig.json"
     }
   ]
 }

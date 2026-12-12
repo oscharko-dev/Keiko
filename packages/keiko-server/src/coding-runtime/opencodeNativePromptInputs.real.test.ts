@@ -38,6 +38,7 @@ import {
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import { createOpenCodeNativeMessageIdMinter } from "./opencodeNativeMessageId.js";
 import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
 import {
   OPENCODE_PROMPT_FILE_MAX_BYTES,
@@ -542,6 +543,32 @@ async function userMessagesWith(run: Run, text: string): Promise<readonly string
 
 describe("pinned native OpenCode prompt inputs", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
+
+  it.skipIf(skip)(
+    "returns the stored receipt when a resend of the same turn omits project memory",
+    async () => {
+      await withRun(["text-held", "text"], async (run) => {
+        const intent = "Check inventory changes.";
+        const memory = "Prefer the blue inventory badges.";
+        const firstPrompt = `${memory}\n\n${intent}`;
+        const id = createOpenCodeNativeMessageIdMinter()();
+        await run.client.prompt(run.sessionId, firstPrompt, undefined, undefined, { id });
+        await expect.poll(() => run.gateway.requests.length, { timeout: 30_000 }).toBe(1);
+
+        await expect(
+          run.client.prompt(run.sessionId, intent, undefined, undefined, { id }),
+        ).resolves.toBeUndefined();
+        run.gateway.release();
+        await settled(run);
+
+        expect(await userMessagesWith(run, firstPrompt)).toEqual([id]);
+        expect(await userMessagesWith(run, intent)).toHaveLength(0);
+        expect(run.gateway.requests).toHaveLength(1);
+        expect(lastUserContent(run.gateway.requests[0])).toContain(memory);
+      });
+    },
+    120_000,
+  );
 
   // S07: `steer` injects the message into the turn that is running. The model's first answer is a
   // tool call held at the gateway; the message arrives meanwhile and is part of the very next model

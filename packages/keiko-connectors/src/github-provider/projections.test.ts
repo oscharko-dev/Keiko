@@ -169,3 +169,49 @@ describe("GitHub review thread repository binding", () => {
     expect(projectGitHubOperation("github.review-threads", retired, OPTIONS)).toBeUndefined();
   });
 });
+
+describe("GitHub release projection", () => {
+  it("reports a release's target_commitish as its base, never as a commit", () => {
+    const page = projectGitHubOperation(
+      "github.releases",
+      [{ id: 501, name: "Spring", tag_name: "v1.2.0", target_commitish: "main", draft: true }],
+      OPTIONS,
+    );
+    const [item] = page?.items ?? [];
+    expect(item).toMatchObject({ name: "v1.2.0", base: "main" });
+    expect(item).not.toHaveProperty("commit");
+  });
+});
+
+describe("GitHub code text keeps an HTML comment opener", () => {
+  // #4659 review: the Markdown comment stripper cut code between "<!--" and "-->" and, when
+  // unterminated, everything after it, so a pull request author could hide code from review.
+  const CODE = 'a = "<!--";\ndeleteEverything();\nb = "-->";\ntail();';
+
+  it("keeps every line of file content and of a diff", () => {
+    const content = projectGitHubOperation(
+      "github.content",
+      { type: "file", path: "src/a.ts", encoding: "base64", content: encoded(CODE) },
+      OPTIONS,
+    );
+    expect(content?.items).toMatchObject([{ text: CODE }]);
+    const diff = projectGitHubOperation("github.pull-request-diff", `+${CODE}`, OPTIONS);
+    expect(JSON.stringify(diff?.items)).toContain("deleteEverything");
+  });
+
+  it("keeps the code after an unterminated opener and a changed file's patch", () => {
+    const open = 'x = "<!--";\nsecond();\n';
+    const content = projectGitHubOperation(
+      "github.content",
+      { type: "file", path: "src/a.ts", encoding: "base64", content: encoded(open) },
+      OPTIONS,
+    );
+    expect(content?.items).toMatchObject([{ text: open }]);
+    const files = projectGitHubOperation(
+      "github.pull-request-files",
+      [{ filename: "src/a.ts", status: "modified", patch: `@@ -1 +1,2 @@\n+${open}` }],
+      { ...OPTIONS, arguments: { number: 1 } },
+    );
+    expect(JSON.stringify(files?.items)).toContain("second();");
+  });
+});

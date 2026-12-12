@@ -22,9 +22,16 @@ import {
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const BranchIcon = Icons.branch;
 
+/** Git forbids a branch named HEAD, so this value can only mean a detached HEAD's own commit. */
+export const DETACHED_HEAD_START = "HEAD";
+
 interface NewBranchDialogProps {
   readonly branches: readonly GitBranchListEntry[];
   readonly currentBranch: string;
+  /** The complete commit id of a detached HEAD: the branch can start right there and keep its work. */
+  readonly detachedCommit?: string | undefined;
+  /** Why no branch can be created right now (an unfinished Git operation); Create stays off. */
+  readonly blockedReason?: string | undefined;
   readonly busy: boolean;
   // The create-then-switch chain runs through the same mutation flow as a direct branch switch
   // (GitClientWindow#createBranch): a rejected create OR a rejected switch of the newly created
@@ -38,9 +45,25 @@ interface NewBranchDialogProps {
   readonly onClose: () => void;
 }
 
+function detachedStartOptions(
+  detachedCommit: string | undefined,
+  t: ReturnType<typeof useOptionalWidgetTranslate>,
+): readonly { readonly value: string; readonly label: string; readonly badge: string }[] {
+  if (detachedCommit === undefined) return [];
+  return [
+    {
+      value: DETACHED_HEAD_START,
+      label: t("gitClientWindow.ui.currentCommit", { commit: detachedCommit.slice(0, 7) }),
+      badge: t("gitClientWindow.ui.current"),
+    },
+  ];
+}
+
 export function NewBranchDialog({
   branches,
   currentBranch,
+  detachedCommit,
+  blockedReason,
   busy,
   outcome,
   error,
@@ -49,16 +72,26 @@ export function NewBranchDialog({
 }: NewBranchDialogProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const initialBase =
-    branches.find((branch) => branch.name === currentBranch)?.name ?? branches[0]?.name ?? "";
+    detachedCommit === undefined
+      ? (branches.find((branch) => branch.name === currentBranch)?.name ?? branches[0]?.name ?? "")
+      : DETACHED_HEAD_START;
   const [branchName, setBranchName] = useState("");
-  const [baseBranchName, setBaseBranchName] = useState(initialBase);
+  const [selectedBase, setSelectedBase] = useState(initialBase);
+  // The dialog can outlive the state it opened on: a detached HEAD that attached again no longer
+  // offers its own commit. A start that is no longer offered falls back to the current one.
+  const offered = [
+    ...(detachedCommit === undefined ? [] : [DETACHED_HEAD_START]),
+    ...branches.map((branch) => branch.name),
+  ];
+  const baseBranchName = offered.includes(selectedBase) ? selectedBase : initialBase;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: inputRef });
 
   const trimmed = branchName.trim();
-  const canSubmit = trimmed.length > 0 && baseBranchName.length > 0 && !busy;
+  const canSubmit =
+    trimmed.length > 0 && baseBranchName.length > 0 && !busy && blockedReason === undefined;
 
   const dialog = (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the native dialog owns Escape handling while the shared hook owns Tab containment.
@@ -149,19 +182,29 @@ export function NewBranchDialog({
             mono
             sections={[
               {
-                options: branches.map((branch) => ({
-                  value: branch.name,
-                  label: branch.name,
-                  ...(branch.name === currentBranch
-                    ? { badge: t("gitClientWindow.ui.current") }
-                    : {}),
-                })),
+                options: [
+                  ...detachedStartOptions(detachedCommit, t),
+                  ...branches.map((branch) => ({
+                    value: branch.name,
+                    label: branch.name,
+                    ...(branch.name === currentBranch
+                      ? { badge: t("gitClientWindow.ui.current") }
+                      : {}),
+                  })),
+                ],
               },
             ]}
-            onValueChange={setBaseBranchName}
+            onValueChange={setSelectedBase}
           />
         </div>
-        <p style={SUBTLE_TEXT_STYLE}>{t("gitClientWindow.ui.branchHint")}</p>
+        <p style={SUBTLE_TEXT_STYLE}>
+          {t(
+            baseBranchName === DETACHED_HEAD_START
+              ? "gitClientWindow.ui.branchHintCommit"
+              : "gitClientWindow.ui.branchHint",
+          )}
+        </p>
+        {blockedReason === undefined ? null : <p role="alert">{blockedReason}</p>}
         {error !== null || (outcome !== null && outcome.status !== "succeeded") ? (
           <MutationOutcome outcome={outcome} error={error} testid="git-branch-outcome" />
         ) : null}

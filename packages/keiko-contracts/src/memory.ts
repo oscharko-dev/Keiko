@@ -45,8 +45,6 @@ export {
 
 // ─── Record types ─────────────────────────────────────────────────────────────
 export type {
-  AcceptMemoryProposalOptions,
-  MemoryCorrectionPredecessorsResponse,
   MemoryEdge,
   MemoryModelIdentity,
   MemoryProvenance,
@@ -60,8 +58,11 @@ export type {
   MemoryValidityInterval,
 } from "./memory-records.js";
 export {
+  MEMORY_LEARNING_SURFACES,
   MEMORY_STRUCTURED_PAYLOAD_KINDS,
   PROFILE_EXCLUDED_MEMORY_TAG,
+  UNCONFIRMED_MEMORY_UPDATE_REASON,
+  isUnconfirmedMemoryUpdate,
   STANDING_FACT_RETENTION_POLICY_KEY,
   evaluateMemorySuppression,
   isMemoryStatusRecallable,
@@ -70,8 +71,6 @@ export {
 
 // ─── Operation envelopes ──────────────────────────────────────────────────────
 export type {
-  MemoryAcceptance,
-  MemoryArchive,
   MemoryAuditAction,
   MemoryAuditInitiatorSurface,
   MemoryAuditRecord,
@@ -79,7 +78,6 @@ export type {
   MemoryForgetReason,
   MemoryPin,
   MemoryProposal,
-  MemoryRejection,
   MemoryRetrievalRequest,
   MemorySupersession,
   MemoryUnpin,
@@ -131,12 +129,9 @@ export {
 
 // ─── Operation validators ─────────────────────────────────────────────────────
 export {
-  validateMemoryAcceptance,
-  validateMemoryArchive,
   validateMemoryForget,
   validateMemoryPin,
   validateMemoryProposal,
-  validateMemoryRejection,
   validateMemorySupersession,
   validateMemoryUnpin,
   validateMemoryUpdate,

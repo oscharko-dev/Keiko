@@ -108,11 +108,12 @@ they are never edited by hand.
 
 - Activity Log-only CLI commands load the reader without loading `keiko-server`, which removes the
   server-graph load from their startup (measured in `docs/observability/README.md`).
-- The server and CLI consume one owned writer/store/reader implementation.
+- The server, CLI and standalone connector composition in [ADR-0186](
+  ADR-0186-standalone-connector-mcp-servers.md) consume one owned writer/store/reader
+  implementation. Standalone instances open the writer in their own private state directory.
 - The one-writer rule is enforced, not only documented: a second module graph, a foreign owner slot,
   and a worker thread are refused before any filesystem mutation.
-- The package is bundled in the product artifact; it is not a second customer installation or
-  runtime service.
+- The package remains private and is bundled into the product and standalone connector artifacts.
 - Supported historical reports use their exact bundled registry; unknown identities remain
   unsupported even when the on-disk event format is unchanged.
 

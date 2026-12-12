@@ -199,18 +199,10 @@ export const MEMORY_STATUSES: readonly MemoryStatus[] = [
 //    conflict-resolution job (#209) or a re-validation pass clears the condition.
 //  - "archived" can be restored to "accepted" or forgotten after separately acknowledged
 //    retention review — archival is non-destructive and never authorizes unattended deletion.
-//  - A "proposed" memory can also reach "expired" if its capture window elapses before
-//    review (proposal TTL is enforced by #207, not by this contract).
+//  - Stored proposals stay unused and retain their scope and status until explicit deletion.
 export const MEMORY_STATUS_TRANSITIONS: Readonly<Record<MemoryStatus, readonly MemoryStatus[]>> =
   Object.freeze({
-    proposed: Object.freeze([
-      "accepted",
-      "rejected",
-      "superseded",
-      "conflicted",
-      "expired",
-      "forgotten",
-    ] as const),
+    proposed: Object.freeze(["forgotten"] as const),
     accepted: Object.freeze([
       "superseded",
       "archived",

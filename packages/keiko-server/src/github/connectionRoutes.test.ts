@@ -5,7 +5,10 @@ import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { GitHubConnectionCustodyError } from "@oscharko-dev/keiko-connectors";
+import {
+  GitHubConnectionCustodyError,
+  GitHubConnectionStorageError,
+} from "@oscharko-dev/keiko-connectors";
 import type {
   GitHubConnectionFailureReason,
   GitHubConnectionView,
@@ -802,6 +805,77 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
     expect(f.fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it.each([0, 1])(
+    "proves no write dispatch when its authority ends at check %d",
+    async (checks) => {
+      const f = fixture();
+      await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+      const identity = readConnection(f.runtime);
+      const write = f.runtime.write;
+      if (write === undefined) throw new Error("Expected the production write transport");
+      const operation = {
+        kind: "reply-review-comment",
+        repositoryId: 8,
+        number: 2,
+        comment: 44,
+        body: "Synthetic reply",
+      } as const;
+      f.fetchImpl.mockClear();
+      const signal = new AbortController().signal;
+      let remaining = checks;
+      await expect(
+        write(identity, operation, {
+          correlationId: CORRELATION,
+          signal,
+          current: () => remaining-- > 0,
+        }),
+      ).resolves.toEqual({ kind: "stale-connection", notDispatched: true });
+      expect(f.fetchImpl).not.toHaveBeenCalled();
+      await expect(
+        write(identity, operation, { correlationId: CORRELATION, signal, current: () => true }),
+      ).resolves.toMatchObject({ kind: "response" });
+      expect(f.fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps non-dispatch evidence when write admission cannot read connection metadata", async () => {
+    const f = fixture();
+    await invoke(f, "POST", "", { baseUrl: URL, token: TOKEN });
+    const identity = readConnection(f.runtime);
+    const write = f.runtime.write;
+    if (write === undefined) throw new Error("Expected the production write transport");
+    const metadataPath = join(f.stateDir, "credentials", "github-connections.metadata.json");
+    const metadata = readFileSync(metadataPath);
+    f.fetchImpl.mockClear();
+    writeFileSync(metadataPath, "invalid fixture", { mode: 0o600 });
+    const operation = {
+      kind: "reply-review-comment",
+      repositoryId: 8,
+      number: 2,
+      comment: 44,
+      body: "Synthetic reply",
+    } as const;
+    const context = {
+      correlationId: CORRELATION,
+      signal: new AbortController().signal,
+      current: (): boolean => true,
+    };
+    try {
+      const result = await write(identity, operation, context);
+      expect(result).toMatchObject({
+        kind: "storage-unavailable",
+        notDispatched: true,
+      });
+      if (result.kind !== "storage-unavailable") throw new Error("Missing storage refusal");
+      expect(result.error).toBeInstanceOf(GitHubConnectionStorageError);
+      expect(f.fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      writeFileSync(metadataPath, metadata, { mode: 0o600 });
+    }
+    await expect(write(identity, operation, context)).resolves.toMatchObject({ kind: "response" });
+    expect(f.fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it.each<VerificationHttpFailure>([
     { status: 401, headers: {}, reason: "invalid-or-expired-token" },
     {
@@ -834,7 +908,8 @@ describe("GitHub Settings connection custody on the BFF routes", () => {
       headers: { location: `https://${ADVISORY_HOST}/` },
       reason: "redirect-refused",
     },
-    { status: 503, headers: {}, reason: "unreachable" },
+    { status: 409, headers: {}, reason: "unreachable" },
+    { status: 503, headers: {}, reason: "github-unavailable" },
     { status: 200, headers: {}, reason: "not-github-api" },
   ])(
     "returns the closed $reason result without returning upstream data or a credential",

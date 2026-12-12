@@ -18,7 +18,7 @@ function database(): DatabaseSync {
     CREATE TEMP TABLE chat_messages (
       id TEXT NOT NULL PRIMARY KEY, chat_id TEXT NOT NULL, role TEXT NOT NULL,
       content TEXT NOT NULL, timestamp INTEGER NOT NULL, memory_learning TEXT,
-      memory_learning_mode TEXT
+      memory_learning_mode TEXT, memory_learning_source TEXT
     ) STRICT;
     CREATE INDEX idx_messages_chat_id ON chat_messages(chat_id);
     CREATE INDEX idx_messages_chat_ts ON chat_messages(chat_id,timestamp);
@@ -42,7 +42,10 @@ function message(
   db.prepare("INSERT OR IGNORE INTO chats VALUES (?)").run(chat);
   return Number(
     db
-      .prepare("INSERT INTO chat_messages VALUES (?,?,?,'synthetic',?,?,NULL)")
+      .prepare(
+        `INSERT INTO chat_messages (id, chat_id, role, content, timestamp, memory_learning)
+        VALUES (?,?,?,'synthetic',?,?)`,
+      )
       .run(id, chat, role, timestamp, mark).lastInsertRowid,
   );
 }
@@ -101,7 +104,7 @@ describe("global pending-chat queue", () => {
       WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<127)
       INSERT INTO chats SELECT printf('c%03d',i) FROM n;
       WITH RECURSIVE turns(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM turns WHERE i<1023)
-      INSERT INTO chat_messages
+      INSERT INTO chat_messages (id, chat_id, role, content, timestamp, memory_learning, memory_learning_mode)
       SELECT printf('%s-%04d',c.id,t.i),c.id,'user','synthetic',t.i/4,'desktop',NULL
       FROM chats c CROSS JOIN turns t ORDER BY c.id,t.i;
       INSERT INTO chat_memory_learning
@@ -124,7 +127,7 @@ describe("global pending-chat queue", () => {
     db.exec(`
       WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<19999)
       INSERT INTO chats SELECT printf('c%05d',i) FROM n;
-      INSERT INTO chat_messages
+      INSERT INTO chat_messages (id, chat_id, role, content, timestamp, memory_learning, memory_learning_mode)
       SELECT id,id,'user','synthetic',-10,
         CASE WHEN CAST(substr(id,2) AS INTEGER)%1000=0 THEN 'voice' ELSE NULL END,NULL
       FROM chats;
@@ -143,7 +146,8 @@ describe("global pending-chat queue", () => {
     db.exec(`
       WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<256)
       INSERT INTO chats SELECT printf('c%03d',i) FROM n;
-      INSERT INTO chat_messages SELECT id,id,'user','synthetic',0,'desktop',NULL FROM chats;
+      INSERT INTO chat_messages (id, chat_id, role, content, timestamp, memory_learning)
+        SELECT id,id,'user','synthetic',0,'desktop' FROM chats;
       INSERT INTO chat_memory_learning
       SELECT chat_id,timestamp,rowid FROM chat_messages WHERE chat_id='c000';
     `);

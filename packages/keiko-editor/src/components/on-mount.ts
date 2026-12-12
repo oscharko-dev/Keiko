@@ -245,9 +245,9 @@ export interface WireEditorDiagnostics {
   readonly scheduler?: DiagnosticsScheduler | undefined;
   /** Content-free diagnostic-count observer for the status bar (Issue #1205). */
   readonly onSummary?: ((summary: EditorDiagnosticsSummary) => void) | undefined;
-  readonly onOverviewMarkers?: RegisterKeikoDiagnosticsArgs["onOverviewMarkers"] | undefined;
+  readonly onOverviewMarkers?: RegisterKeikoDiagnosticsArgs["onOverviewMarkers"];
   /** Issue #2213 (ADR-0126) — full per-diagnostic list for the workspace Problems panel. */
-  readonly onDiagnostics?: RegisterKeikoDiagnosticsArgs["onDiagnostics"] | undefined;
+  readonly onDiagnostics?: RegisterKeikoDiagnosticsArgs["onDiagnostics"];
 }
 
 /**

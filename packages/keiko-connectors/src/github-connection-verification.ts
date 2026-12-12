@@ -117,6 +117,16 @@ function integerHeader(value: string | null): number | undefined {
   return Number(value);
 }
 
+function retryDelaySeconds(headers: Pick<Headers, "get">): number | undefined {
+  const value = headers.get("retry-after");
+  if (value === null) return undefined;
+  const seconds = integerHeader(value);
+  if (seconds !== undefined) return seconds;
+  if (!value.endsWith(" GMT")) return undefined;
+  const date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, Math.ceil((date - Date.now()) / 1000)) : undefined;
+}
+
 function acceptedPermissions(header: string): readonly GitHubRepositoryPermission[] {
   const pairs = new Set(header.split(/[,;]/u).map((entry) => entry.trim()));
   return GITHUB_REPOSITORY_PERMISSIONS.filter(
@@ -127,29 +137,22 @@ function acceptedPermissions(header: string): readonly GitHubRepositoryPermissio
 function primaryRateLimit(headers: Pick<Headers, "get">): GitHubConnectionFailure | undefined {
   if (headers.get("x-ratelimit-remaining") !== "0") return undefined;
   const resetAt = integerHeader(headers.get("x-ratelimit-reset"));
+  const retryAfterSeconds = retryDelaySeconds(headers);
   return {
     status: "failed",
     reason: "primary-rate-limit",
+    ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
     ...(resetAt === undefined ? {} : { resetAt }),
   };
 }
 
-function githubForbidden(response: GitHubProbeResponse): GitHubConnectionFailure {
-  const { headers, body } = response;
-  const sso = headers.get("x-github-sso");
-  if (sso !== null && /^required(?:;|$)/iu.test(sso)) return failure("sso-authorization-required");
-  const primary = primaryRateLimit(headers);
-  if (primary !== undefined) return primary;
-  const retryAfterSeconds = integerHeader(headers.get("retry-after"));
-  const message = objectField(body, "message");
-  const secondary = typeof message === "string" && /secondary rate limit/iu.test(message);
-  if (response.status === 429 || retryAfterSeconds !== undefined || secondary) {
-    return {
-      status: "failed",
-      reason: "secondary-rate-limit",
-      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
-    };
-  }
+const IP_ALLOW_LIST_MESSAGE = /\bIP allow ?list\b/iu;
+
+function blockedByIpAllowList(message: unknown): boolean {
+  return typeof message === "string" && IP_ALLOW_LIST_MESSAGE.test(message);
+}
+
+function missingPermission(headers: Pick<Headers, "get">): GitHubConnectionFailure {
   const permissions = headers.get("x-accepted-github-permissions");
   return permissions === null
     ? failure("access-forbidden")
@@ -160,9 +163,40 @@ function githubForbidden(response: GitHubProbeResponse): GitHubConnectionFailure
       };
 }
 
+function githubForbidden(response: GitHubProbeResponse): GitHubConnectionFailure {
+  const { headers, body } = response;
+  const sso = headers.get("x-github-sso");
+  if (sso !== null && /^required(?:;|$)/iu.test(sso)) return failure("sso-authorization-required");
+  const primary = primaryRateLimit(headers);
+  if (primary !== undefined) return primary;
+  const retryAfterSeconds = retryDelaySeconds(headers);
+  const message = objectField(body, "message");
+  const secondary = typeof message === "string" && /secondary rate limit/iu.test(message);
+  if (response.status === 429 || retryAfterSeconds !== undefined || secondary) {
+    return {
+      status: "failed",
+      reason: "secondary-rate-limit",
+      ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+    };
+  }
+  // GitHub documents no code for an organization's IP allow list; its 403 says so in words. Only
+  // that wording is read, and anything else stays the generic refusal.
+  return blockedByIpAllowList(message)
+    ? failure("ip-allow-list-blocked")
+    : missingPermission(headers);
+}
+
 // GitHub answered, and what was asked for is not there for this token: not found, removed for
 // good, or withheld for legal reasons. None of them is a connection problem a retry could cure.
 const GONE_STATUSES: ReadonlySet<number> = new Set([404, 410, 451]);
+
+// GitHub answered with a fault of its own: nothing the person entered is wrong, and a later retry may work.
+const SERVER_FAULT_STATUSES: ReadonlySet<number> = new Set([500, 502, 503, 504]);
+
+function otherStatusFailure(status: number): GitHubConnectionFailure {
+  if (GONE_STATUSES.has(status)) return failure("repository-unavailable");
+  return failure(SERVER_FAULT_STATUSES.has(status) ? "github-unavailable" : "unreachable");
+}
 
 /** Project only closed failures and bounded header facts. Upstream messages and URLs stay private. */
 export function githubResponseFailure(
@@ -173,8 +207,7 @@ export function githubResponseFailure(
   if (result.status >= 300 && result.status < 400) return failure("redirect-refused");
   if (result.status === 401) return failure("invalid-or-expired-token");
   if (result.status === 403 || result.status === 429) return githubForbidden(result);
-  if (GONE_STATUSES.has(result.status)) return failure("repository-unavailable");
-  return failure("unreachable");
+  return otherStatusFailure(result.status);
 }
 
 function accountFromBody(body: unknown): GitHubAccount | undefined {

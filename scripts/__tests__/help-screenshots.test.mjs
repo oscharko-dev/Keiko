@@ -25,6 +25,7 @@ import {
   helpPayloadBudget,
 } from "../lib/help-screenshot-manifest.mjs";
 import {
+  HELP_GUIDE_SOURCES,
   HELP_WINDOW_ENTRIES,
   measureHelpScreenshotSources,
 } from "../lib/help-screenshot-sources.mjs";
@@ -78,12 +79,14 @@ beforeEach(() => {
     ...Object.keys(measured.sources),
     ...Object.keys(measured.harness),
     ...CATALOGS,
+    ...HELP_GUIDE_SOURCES,
     "docs/release/1209-bundle-evidence.json",
   ];
   for (const path of inputs) cpSync(join(repoRoot, path), join(root, path));
   writeImages();
   writeManifest();
-});
+  // Copying every source takes longer than the default hook timeout on a cold Windows disk.
+}, 60_000);
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
@@ -105,6 +108,13 @@ describe("help screenshot sources", () => {
   it("keeps the shell around the windows and the message catalogs out of the file digests", () => {
     for (const path of [`${DESKTOP}/AppShell.tsx`, ...CATALOGS]) {
       expect(measured.sources).not.toHaveProperty([path]);
+    }
+  });
+
+  it("counts the help button as part of the frame, but not the guide it opens", () => {
+    for (const sources of Object.values(measured.windowSources)) {
+      expect(sources).toContain(`${DESKTOP}/help/WindowHelpButton.tsx`);
+      for (const guide of HELP_GUIDE_SOURCES) expect(sources).not.toContain(guide);
     }
   });
 
@@ -165,6 +175,13 @@ describe("help screenshot freshness gate", () => {
 
   it("stays green for a message no guided window names", () => {
     replaceIn(CATALOGS[0], /\n\} /u, '\n  "unrelated.message": "Nothing shows this",\n} ');
+    expect(checkHelpScreenshots(root)).toEqual([]);
+  });
+
+  it("stays green when only a guide's own text changes", () => {
+    const [, content] = HELP_GUIDE_SOURCES;
+    writeFileSync(join(root, content), `${readFileSync(join(root, content), "utf8")}\n// edited\n`);
+    replaceIn(CATALOGS[2], '"Choose a model"', '"Pick a model"');
     expect(checkHelpScreenshots(root)).toEqual([]);
   });
 

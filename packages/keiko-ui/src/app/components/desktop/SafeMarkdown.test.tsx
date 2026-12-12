@@ -1189,3 +1189,11 @@ describe("SafeMarkdown — table cell wrapping", () => {
     }
   });
 });
+
+it("renders an inline code span inside a Markdown link label", () => {
+  render(<SafeMarkdown source={"[`synthetic/small.txt`](https://example.test/changes)"} />);
+  const link = screen.getByRole("link", { name: /synthetic\/small\.txt/u });
+  expect(link).toHaveAttribute("href", "https://example.test/changes");
+  expect(link.querySelector("code")).toHaveTextContent("synthetic/small.txt");
+  expect(link).not.toHaveTextContent("`");
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { readGitCiFailureContext } from "./git-ci-failure-context.js";
+import { readLegacyGitCiFailureContext as readGitCiFailureContext } from "../../../tests/support/github-cli-regression/test-support/observation-argv.test-support.js";
 import {
   ANNOTATION,
   BASE,
@@ -12,7 +12,7 @@ import {
   response,
   workflowFacts,
   workflowRunner,
-} from "./git-ci-failure-context-test-support.js";
+} from "../../../tests/support/github-cli-regression/test-support/git-ci-failure-context-test-support.js";
 import type { CommandResult } from "./types.js";
 
 function request(): {
@@ -234,8 +234,25 @@ describe("CI diagnostic pagination and content bounds", () => {
 });
 
 describe("malformed annotation data", () => {
+  it("reads GitHub's documented null message as an annotation without text", async () => {
+    const facts = failureFacts();
+    const base = failureRunner();
+    const run = (argv: readonly string[]): Promise<CommandResult> =>
+      argv[5]?.includes("/annotations?") === true
+        ? Promise.resolve(response([{ ...ANNOTATION, message: null }]))
+        : base(argv);
+    expect(
+      await readGitCiFailureContext({ facts, run, stillAuthorized: (): boolean => true }),
+    ).toMatchObject({
+      status: "observed",
+      context: {
+        entries: [{ kind: "check-summary" }, { kind: "annotation", path: ANNOTATION.path }],
+      },
+    });
+  });
   it.each([
-    { message: null },
+    { message: 1 },
+    { message: {} },
     { path: 1 },
     { startLine: 0 },
     { endLine: 1 },

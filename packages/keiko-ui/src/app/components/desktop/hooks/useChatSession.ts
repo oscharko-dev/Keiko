@@ -7,6 +7,7 @@ import {
   applyChatWriteApproval,
 } from "@/lib/chat-tool-events";
 import { watchChatToolConsent } from "@/lib/chat-tool-consent";
+import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import {
   restoredPendingToolTurn,
   restoredTurnSnapshot,
@@ -33,7 +34,7 @@ import {
   classifyAttachmentMime,
   MAX_ATTACHMENT_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
-import { useTranslate } from "@/lib/i18n";
+import { useLocale, useTranslate } from "@/lib/i18n";
 import { isSvgFile, SVG_TEXT_MIME } from "../composer/svgAttachment";
 import {
   clearChatScopeTransitions,
@@ -60,6 +61,7 @@ import {
   ApiError,
   StreamingUnavailableError,
   askGrounded,
+  clearProjectCache,
   createDesktopChat,
   cancelDesktopChatTurn,
   createProject,
@@ -80,12 +82,7 @@ import {
   updateChat,
 } from "@/lib/api";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
-import {
-  acceptMemoryProposal,
-  forgetMemory,
-  loadMemoryAutonomyMode,
-  rejectMemoryProposal,
-} from "@/lib/memory-session-api";
+import { forgetMemory, loadMemoryAutonomyMode } from "@/lib/memory-session-api";
 import {
   GATEWAY_CONFIG_UPDATED_EVENT,
   GATEWAY_MODEL_CATALOG_REFRESH_REQUESTED_EVENT,
@@ -777,6 +774,179 @@ export function notifyChatUpsert(chat: Chat): void {
   window.dispatchEvent(new CustomEvent(CHAT_UPSERT_EVENT, { detail: chat }));
 }
 
+const PROJECT_REMOVED_EVENT = "keiko:project-removed";
+
+/**
+ * A surface outside the Chat removed a registered project — the Coding Workbench's "Remove
+ * repository…" (#4666). The server has already deleted the project's chats. The session drops the
+ * project and, when it was the active one, its conversation, so no window starts in a project that
+ * is gone.
+ */
+export function notifyProjectRemoved(projectPath: string): void {
+  forgetRemovedProject(projectPath);
+  if (typeof window === "undefined") return;
+  shareProjectRemoval(projectPath);
+}
+
+function forgetRemovedProject(projectPath: string): void {
+  invalidateSharedBootstrap();
+  // The listeners below read the list again: not the one this tab read before the removal.
+  clearProjectCache();
+  sharedChatListInflight.delete(projectPath);
+  purgeCanonicalVoicePageOutboxProject(projectPath);
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(PROJECT_REMOVED_EVENT, { detail: { projectPath } }));
+}
+
+// The other tabs of this browser show the same workspace and the same windows (#4667): a project one
+// tab removes must leave every tab's session, or a window there keeps asking for a chat in it. The
+// key holds one removal for an instant; a storage event reaches only the other tabs, so the tab that
+// removed the project is never told twice. A nonce leads the value, so the same project removed
+// again (after it was added back) is still a change the other tabs hear.
+const PROJECT_REMOVED_STORAGE_KEY = "keiko:project-removed";
+
+function shareProjectRemoval(projectPath: string): void {
+  try {
+    window.localStorage.setItem(
+      PROJECT_REMOVED_STORAGE_KEY,
+      `${newClientCorrelationId()}\n${projectPath}`,
+    );
+    window.localStorage.removeItem(PROJECT_REMOVED_STORAGE_KEY);
+  } catch (error) {
+    // A browser that blocks site data cannot tell the other tabs; each drops the project when it
+    // next reads the project list, and a window there rebinds its new chat then.
+    reportClientDiagnostic("[keiko] project removal not shared with other tabs", {
+      kind: "other",
+      errorKind: "write-failed",
+      errorEvidence: clientErrorEvidence(error),
+    });
+  }
+}
+
+function sharedProjectRemoval(event: StorageEvent): string | undefined {
+  if (event.key !== PROJECT_REMOVED_STORAGE_KEY || event.newValue === null) return undefined;
+  const separator = event.newValue.indexOf("\n");
+  const projectPath = separator < 0 ? "" : event.newValue.slice(separator + 1);
+  return projectPath.length > 0 ? projectPath : undefined;
+}
+
+function onSharedProjectRemoval(event: StorageEvent): void {
+  const projectPath = sharedProjectRemoval(event);
+  if (projectPath === undefined) return;
+  reportClientDiagnostic("Project removal received from another tab.", {
+    correlationId: newClientCorrelationId(),
+    composerActivity: "project-removal-received",
+  });
+  forgetRemovedProject(projectPath);
+  // A removal always takes the repository's Coding tasks with it (the server refuses one that would
+  // keep them), so this tab's Coding History and task sessions let go of them as the removing tab's do.
+  notifyCodingHistoryRepositoryRemoved(projectPath);
+}
+
+let projectRemovalSubscriberCount = 0;
+
+function removedProjectPath(event: Event): string | undefined {
+  const detail = (event as CustomEvent<{ projectPath?: unknown } | null>).detail;
+  return typeof detail?.projectPath === "string" ? detail.projectPath : undefined;
+}
+
+/**
+ * Calls `listener` with the path of every project another surface removes, in this tab or another
+ * tab of the same browser, until the returned function is called. A window that lists repositories
+ * reads its list again (#4667).
+ */
+export function subscribeProjectRemoved(listener: (projectPath: string) => void): () => void {
+  const onProjectRemoved = (event: Event): void => {
+    const projectPath = removedProjectPath(event);
+    if (projectPath !== undefined) listener(projectPath);
+  };
+  window.addEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
+  projectRemovalSubscriberCount += 1;
+  if (projectRemovalSubscriberCount === 1)
+    window.addEventListener("storage", onSharedProjectRemoval);
+  return (): void => {
+    window.removeEventListener(PROJECT_REMOVED_EVENT, onProjectRemoved);
+    projectRemovalSubscriberCount -= 1;
+    if (projectRemovalSubscriberCount === 0)
+      window.removeEventListener("storage", onSharedProjectRemoval);
+  };
+}
+
+function sessionWithoutProject(previous: SessionState, projectPath: string): SessionState {
+  const projects = previous.projects.filter((project) => project.path !== projectPath);
+  if (previous.activeProject?.path !== projectPath) return { ...previous, projects };
+  return {
+    ...previous,
+    projects,
+    activeProject: undefined,
+    activeChat: undefined,
+    chats: [],
+    messages: [],
+  };
+}
+
+// The send in flight and the chat and project it was started in. The project is the send's own, not
+// the navigation target, which may already name another project while this answer still arrives.
+interface SendControllerOwner {
+  readonly kind: "composer" | "canonical-voice";
+  readonly conversationId: string;
+  readonly projectPath: string;
+}
+
+// A navigation still waiting for its messages when its project is removed would restore a
+// conversation that no longer exists. It is superseded here, and the active chat identity returns to
+// what is rendered (nothing, when the rendered chat belonged to the removed project); a navigation
+// into any other project keeps running. An answer this session is still receiving in the removed
+// project is stopped as well: the server has deleted its chat, so nothing it writes can land. Only
+// that answer: one started in another project keeps running while the person opens the removed one
+// (#4667). An answer without a controller (a restored pending tool turn) is the rendered chat's.
+function supersedeNavigationIntoRemovedProject(
+  projectPath: string,
+  refs: {
+    readonly navigationOwner: { readonly current: ChatNavigationOwner };
+    readonly navigationTargetProject: { current: string | undefined };
+    readonly activeChatId: { current: string | undefined };
+    readonly renderedChatId: { readonly current: string | undefined };
+    readonly activeProjectPath: { readonly current: string | undefined };
+    readonly sendOwner: { readonly current: SendControllerOwner | null };
+    readonly sessionState: { readonly current: SessionState };
+    readonly discardAttachmentsLocally: () => void;
+    readonly cancelSend: { readonly current: () => void };
+  },
+): void {
+  const sendProject =
+    refs.sendOwner.current?.projectPath ?? refs.sessionState.current.activeProject?.path;
+  if (sendProject === projectPath) refs.cancelSend.current();
+  if (refs.activeProjectPath.current === projectPath) refs.discardAttachmentsLocally();
+  if (refs.navigationTargetProject.current !== projectPath) return;
+  invalidateChatNavigation(refs.navigationOwner.current);
+  refs.navigationTargetProject.current = undefined;
+  refs.activeChatId.current =
+    refs.activeProjectPath.current === projectPath ? undefined : refs.renderedChatId.current;
+}
+
+// When the removed project was the one shown, the session opens another available one, so Chat
+// History does not read as wiped and a new chat has a project to start in. The session does this
+// itself, in every tab, not only the surface that removed it (#4667).
+function useRemovedProjectSync(
+  setState: (update: (previous: SessionState) => SessionState) => void,
+  refs: Parameters<typeof supersedeNavigationIntoRemovedProject>[1],
+  openProject: { readonly current: (project: ProjectWithAvailability) => Promise<void> },
+): void {
+  useEffect(
+    () =>
+      subscribeProjectRemoved((projectPath) => {
+        const { activeProject, projects } = refs.sessionState.current;
+        supersedeNavigationIntoRemovedProject(projectPath, refs);
+        setState((previous) => sessionWithoutProject(previous, projectPath));
+        if (activeProject?.path !== projectPath) return;
+        const next = projects.find((project) => project.path !== projectPath && project.available);
+        if (next !== undefined) void openProject.current(next);
+      }),
+    [setState, refs, openProject],
+  );
+}
+
 export function notifyChatDeleted(chatId: string): void {
   clearChatScopeTransitions(chatId);
   invalidateSharedBootstrap();
@@ -934,7 +1104,10 @@ export type ChatSessionApi = UseChatSessionResult;
 // decouples the send from the async draft state. The field is content-only (the committed transcript,
 // already equal to what a typed message carries) — it adds NO audio and NO new wire field, preserving
 // exact context equivalence with the typed path.
+type GitHubReviewPublication = Parameters<typeof sendDesktopChat>[0]["githubReviewPublication"];
+
 interface SendMessageOptions {
+  readonly githubReviewPublication?: GitHubReviewPublication;
   // When present, this text is sent instead of the current draft. Trimmed and empty-guarded identically
   // to the draft path. The user's independent typed draft is preserved across a spoken turn.
   readonly text?: string;
@@ -982,6 +1155,7 @@ interface CanonicalChatProjectTarget {
 }
 
 interface UngroundedSendRequest {
+  readonly githubReviewPublication?: GitHubReviewPublication;
   readonly retainPendingApproval: boolean;
   readonly expectedSkillSelectionRevision?: number | null | undefined;
   readonly chat: Chat;
@@ -1004,6 +1178,7 @@ function desktopChatInputForUngrounded(
     request;
   return {
     chatId: chat.id,
+    githubReviewPublication: request.githubReviewPublication,
     expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
     projectPath: project.path,
     content,
@@ -1022,6 +1197,7 @@ function desktopChatInputForUngrounded(
 }
 
 interface SendAttemptRequest {
+  readonly githubReviewPublication?: GitHubReviewPublication;
   readonly expectedSkillSelectionRevision?: number | null | undefined;
   readonly chat: Chat;
   readonly project: CanonicalChatProjectTarget;
@@ -1030,6 +1206,7 @@ interface SendAttemptRequest {
   readonly modelId: string;
   readonly signal: AbortSignal;
   readonly canonicalTarget: CanonicalVoiceSendTarget | undefined;
+  readonly attachmentSnapshot: readonly PendingAttachment[];
   readonly forceBuffered: boolean;
   readonly clientTurnId: string | undefined;
   readonly correlationId?: string;
@@ -1037,6 +1214,7 @@ interface SendAttemptRequest {
 
 interface GroundedSendRequest extends Pick<
   SendAttemptRequest,
+  | "githubReviewPublication"
   | "chat"
   | "content"
   | "optimisticId"
@@ -1319,6 +1497,17 @@ function purgeCanonicalVoicePageOutboxChat(chatId: string): void {
   clearSettledCanonicalVoiceDeliveries(chatId);
   if (removed.length === 0) return;
   removeCanonicalVoicePageOutboxItems(removed, { status: "failed", retryable: false });
+}
+
+// A removed project's chats are gone from the server, so a spoken turn still queued for one of them
+// could never be delivered. Every queued turn bound to that project leaves the outbox the way a
+// single deleted chat's does, including a suspension that only that turn held.
+function purgeCanonicalVoicePageOutboxProject(projectPath: string): void {
+  const chatIds = new Set<string>();
+  for (const item of canonicalVoicePageOutbox.queueRef.current) {
+    if (item.target.chat.projectPath === projectPath) chatIds.add(item.target.chat.id);
+  }
+  for (const chatId of chatIds) purgeCanonicalVoicePageOutboxChat(chatId);
 }
 
 // The local human's escape hatch from a wedged spoken turn. Terminal by intent: the identity is
@@ -1698,8 +1887,6 @@ export interface UseChatSessionResult {
   readonly setMemoryBudgetTokens: (next: number) => void;
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly clearLatestMemory: () => void;
-  readonly acceptMemoryCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectMemoryCandidate: (proposalId: string) => Promise<void>;
   readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
 }
 
@@ -3354,6 +3541,15 @@ async function refreshScopeRefusedChat(
   }
 }
 
+/** Card actions carry only their typed choice and leave the composer's files staged. */
+function attachmentsForSend(
+  options: SendMessageOptions | undefined,
+  pending: readonly PendingAttachment[],
+): readonly PendingAttachment[] {
+  if (options?.githubReviewPublication !== undefined) return [];
+  return options?.canonicalVoiceTarget?.attachments ?? pending;
+}
+
 function clearsComposerDraft(options: SendMessageOptions | undefined): boolean {
   return options?.text === undefined || options.clearDraftOnAdmission === true;
 }
@@ -3591,6 +3787,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // resolves the translator once and passes it down. Outside an I18nProvider this falls back to the
   // shipped English catalog rather than throwing, which keeps the pure-function tests provider-free.
   const t = useTranslate();
+  const uiLanguage = useLocale();
   const autoCreate = options.autoCreate ?? true;
   const loadMemoryAutonomyModeImpl = options.loadMemoryAutonomyModeImpl ?? loadMemoryAutonomyMode;
   const [state, setState] = useState<SessionState>(INITIAL_STATE);
@@ -3640,10 +3837,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     readonly chatId: string;
     readonly clientTurnId: string;
   } | null>(null);
-  const sendControllerOwnerRef = useRef<{
-    readonly kind: "composer" | "canonical-voice";
-    readonly conversationId: string;
-  } | null>(null);
+  const sendControllerOwnerRef = useRef<SendControllerOwner | null>(null);
   // Set only by the deliberate Voice interrupt, and read once by the attempt that owns this exact
   // signal. It is the proof of intent that makes the resulting cancellation terminal for the queue;
   // any other abort (chat switch, unmount, replacement) leaves it untouched and stays retryable.
@@ -3724,6 +3918,12 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     signal.aborted || activeChatIdRef.current !== id;
   const activeProjectPathRef = useRef<string | undefined>(renderedProjectIdentity);
   const navigationOwnerRef = useRef<ChatNavigationOwner>({ generation: 0, release: undefined });
+  // The project the navigation in flight is heading for; a removal of that project supersedes it.
+  const navTargetRef = useRef<string | undefined>(undefined);
+  const beginNavigationInto = (projectPath: string): (() => boolean) => {
+    navTargetRef.current = projectPath;
+    return beginChatNavigation(navigationOwnerRef, mountedRef);
+  };
   const renderedProjectPathRef = useRef(renderedProjectIdentity);
   synchronizeRenderedIdentity(
     activeProjectPathRef,
@@ -3829,6 +4029,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         setError(ATTACHMENT_CLEANUP_DEFERRED_ERROR);
       });
     }
+    setPendingAttachments((previous) => (previous.length === 0 ? previous : []));
+  }, []);
+
+  // A removed repository took its chat and that chat's staged images with it on the server, so the
+  // composer only forgets them and revokes their previews; a delete would find nothing (#4667).
+  const discardPendingAttachmentsLocally = useCallback(() => {
+    for (const attachment of pendingAttachmentsRef.current) revokeAttachmentPreview(attachment);
     setPendingAttachments((previous) => (previous.length === 0 ? previous : []));
   }, []);
 
@@ -3951,34 +4158,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     }),
     [memoryBudgetTokens, memoryEnabled, memoryMode],
   );
-
-  const acceptMemoryCandidate = useCallback(async (proposalId: string): Promise<void> => {
-    await acceptMemoryProposal(proposalId);
-    setLatestMemory((previous) =>
-      previous === undefined
-        ? previous
-        : {
-            ...previous,
-            actions: previous.actions.filter(
-              (action) => !(action.kind === "candidate" && action.proposalId === proposalId),
-            ),
-          },
-    );
-  }, []);
-
-  const rejectMemoryCandidate = useCallback(async (proposalId: string): Promise<void> => {
-    await rejectMemoryProposal(proposalId);
-    setLatestMemory((previous) =>
-      previous === undefined
-        ? previous
-        : {
-            ...previous,
-            actions: previous.actions.filter(
-              (action) => !(action.kind === "candidate" && action.proposalId === proposalId),
-            ),
-          },
-    );
-  }, []);
 
   const forgetMemoryAction = useCallback(async (memoryId: string): Promise<void> => {
     await forgetMemory(memoryId as MemoryId);
@@ -4305,6 +4484,27 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       }));
     });
   }, [chatDraft.controller]);
+  // cancelSend and openProject are defined further down; the removed-project sync reaches them
+  // through these refs.
+  const cancelSendRef = useRef<() => void>(() => undefined);
+  const openProjectRef = useRef<(project: ProjectWithAvailability) => Promise<void>>(() =>
+    Promise.resolve(),
+  );
+  const removedProjectRefs = useMemo(
+    () => ({
+      navigationOwner: navigationOwnerRef,
+      navigationTargetProject: navTargetRef,
+      activeChatId: activeChatIdRef,
+      renderedChatId: renderedActiveChatIdRef,
+      activeProjectPath: activeProjectPathRef,
+      sendOwner: sendControllerOwnerRef,
+      sessionState: sessionStateRef,
+      discardAttachmentsLocally: discardPendingAttachmentsLocally,
+      cancelSend: cancelSendRef,
+    }),
+    [discardPendingAttachmentsLocally],
+  );
+  useRemovedProjectSync(setState, removedProjectRefs, openProjectRef);
 
   useEffect(() => {
     const reconciliationControllers = reconciliationControllersRef.current;
@@ -4557,7 +4757,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       resetComposerForConversationSwitch();
       activeProjectPathRef.current = project.path;
       setState((previous) => ({ ...previous, activeProject: project }));
-      const ownsNavigation = beginChatNavigation(navigationOwnerRef, mountedRef);
+      const ownsNavigation = beginNavigationInto(project.path);
       const current = (): boolean =>
         ownsNavigation() && activeProjectPathRef.current === project.path;
       const load = startSharedChatListLoad(project.path);
@@ -4605,7 +4805,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const openChat = useCallback(
     async (chat: Chat): Promise<void> => {
-      const ownsNavigation = beginChatNavigation(navigationOwnerRef, mountedRef);
+      const ownsNavigation = beginNavigationInto(chat.projectPath);
       const current = (): boolean => ownsNavigation() && isStillActiveChat(chat.id);
       if (
         chatSelectionIsCurrent(
@@ -4862,6 +5062,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       });
       const requestBody = {
         chatId: chat.id,
+        uiLanguage,
+        githubReviewPublication: request.githubReviewPublication,
         expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
         projectPath: project.path,
         content,
@@ -4909,7 +5111,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         );
       });
     },
-    [buildStreamHandlers, removeTempMessage],
+    [buildStreamHandlers, removeTempMessage, uiLanguage],
   );
 
   // Issue #152 Layer 3 — non-streaming fallback path (canStream=false or
@@ -4959,7 +5161,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         updateOwnedSendStatus(signal, "contacting");
         // Issue #148 — byte-bounded document context on the request body.
         const result = await sendDesktopChat(
-          desktopChatInputForUngrounded(request),
+          { ...desktopChatInputForUngrounded(request), uiLanguage },
           signal,
           request.correlationId,
           ...pendingLeaseOptOut(request.retainPendingApproval),
@@ -4997,7 +5199,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         stopConsentWatch();
       }
     },
-    [updateOwnedSendStatus, watchBufferedConsent],
+    [uiLanguage, updateOwnedSendStatus, watchBufferedConsent],
   );
 
   const sendUngrounded = useCallback(
@@ -5042,6 +5244,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       correlationId,
       expectedSkillSelectionRevision,
       retainPendingApproval,
+      githubReviewPublication,
     }: GroundedSendRequest): Promise<SendAttemptOutcome> => {
       // Copilot PR #258 finding: clear the previous answer at the START of a new send so a
       // stale citation block doesn't briefly flash next to the new question.
@@ -5057,6 +5260,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         const result = await askGrounded(
           {
             chatId: chat.id,
+            uiLanguage,
+            githubReviewPublication,
             content,
             modelId,
             memory,
@@ -5128,18 +5333,17 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         stopConsentWatch();
       }
     },
-    [canonicalVoiceProjectionRef, updateOwnedSendStatus, watchBufferedConsent],
+    [canonicalVoiceProjectionRef, uiLanguage, updateOwnedSendStatus, watchBufferedConsent],
   );
 
   const executeSendAttempt = useCallback(
     async (request: SendAttemptRequest): Promise<SendAttemptExecution> => {
-      const { chat, canonicalTarget, signal } = request;
+      const { chat, canonicalTarget, signal, attachmentSnapshot: staged } = request;
       const grounded = hasGroundingScope(chat);
       // #2843 — the ONLY route without an attachment channel is the grounded one: it derives context
       // from the repository / Knowledge Pod scope instead. A spoken turn is not a second reason to
       // drop supplemental context; ADR-0154 D1/D5 require it to carry the same context a typed turn
       // would, and the queue-captured snapshot binds exactly the files staged at handoff.
-      const staged = canonicalTarget?.attachments ?? pendingAttachments;
       const documentBundle = grounded
         ? { entries: [] as readonly ConversationDocumentContextWire[], disclosures: [] }
         : await buildDocumentContext(staged, signal);
@@ -5156,34 +5360,27 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // part of it. Unconditional on purpose: whichever caller arrives here with staged files,
       // the user is told rather than silently ignored.
       if (grounded && staged.length > 0) setError(GROUNDED_ATTACHMENT_DROPPED_NOTICE);
-      if (hasGroundedRouteScope(chat)) {
-        const terminal = await sendGrounded({
-          retainPendingApproval: canonicalTarget === undefined,
-          chat,
-          expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
-          content: request.content,
-          optimisticId: request.optimisticId,
-          modelId: request.modelId,
-          signal,
-          memory,
-          clientTurnId: request.clientTurnId,
-          correlationId: request.correlationId,
-        });
-        return { terminal, disclosures: documentBundle.disclosures, consumedAttachmentIds };
-      }
-      const ungroundedRequest: UngroundedSendRequest = {
+      const delivery = {
         retainPendingApproval: canonicalTarget === undefined,
+        githubReviewPublication: request.githubReviewPublication,
         chat,
         expectedSkillSelectionRevision: request.expectedSkillSelectionRevision,
-        project: request.project,
         content: request.content,
         optimisticId: request.optimisticId,
         modelId: request.modelId,
         signal,
-        documentContext: documentBundle.entries,
-        attachments,
         memory,
         clientTurnId: request.clientTurnId,
+      };
+      if (hasGroundedRouteScope(chat)) {
+        const terminal = await sendGrounded({ ...delivery, correlationId: request.correlationId });
+        return { terminal, disclosures: documentBundle.disclosures, consumedAttachmentIds };
+      }
+      const ungroundedRequest: UngroundedSendRequest = {
+        ...delivery,
+        project: request.project,
+        documentContext: documentBundle.entries,
+        attachments,
         ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
       };
       const terminal =
@@ -5196,7 +5393,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       buildAttachmentDescriptors,
       buildDocumentContext,
       buildMemoryRequest,
-      pendingAttachments,
       sendGrounded,
       sendUngrounded,
       sendUngroundedBuffered,
@@ -5460,6 +5656,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   );
 
   useChatScopeCancellation(cancelSendForConversation);
+  cancelSendRef.current = cancelSend;
+  openProjectRef.current = openProject;
 
   // Issue #185 → #152: cancelGrounded is preserved as a thin alias so existing
   // call sites (ChatWindow.tsx grounded TypingBubble) keep working. New code
@@ -5536,6 +5734,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
 
   const sendMessage = useCallback(
     async (options?: SendMessageOptions): Promise<SendMessageOutcome> => {
+      const attachmentSnapshot = attachmentsForSend(options, pendingAttachments);
       const admission = admitCurrentSource(
         resolveSendMessageAdmission({
           options,
@@ -5544,7 +5743,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           selectedModel: state.selectedModel,
           models: state.models,
           selectionUnavailable,
-          pendingAttachmentCount: pendingAttachments.length,
+          pendingAttachmentCount: attachmentSnapshot.length,
           sendInFlight: isInFlight(sendStatusRef.current),
         }),
       );
@@ -5592,6 +5791,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       sendControllerOwnerRef.current = {
         kind: canonicalTarget === undefined ? "composer" : "canonical-voice",
         conversationId: chat.id,
+        projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
       setLatestMemory(undefined);
@@ -5604,7 +5804,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           modelId,
           signal: controller.signal,
           canonicalTarget,
+          attachmentSnapshot,
           forceBuffered: options?.forceBuffered === true,
+          githubReviewPublication: options?.githubReviewPublication,
           expectedSkillSelectionRevision,
           clientTurnId,
           ...(options?.correlationId === undefined ? {} : { correlationId: options.correlationId }),
@@ -6098,7 +6300,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       sendCanonicalIdentityRef.current = null;
       unconfirmedStopTargetRef.current = null;
       pendingToolStopOwnerRef.current = {};
-      sendControllerOwnerRef.current = { kind: "composer", conversationId: chat.id };
+      sendControllerOwnerRef.current = {
+        kind: "composer",
+        conversationId: chat.id,
+        projectPath: chat.projectPath,
+      };
       latestSendSignalRef.current = controller.signal;
       try {
         updateOwnedSendStatus(controller.signal, "contacting");
@@ -6258,8 +6464,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       setMemoryBudgetTokens,
       latestMemory,
       clearLatestMemory,
-      acceptMemoryCandidate,
-      rejectMemoryCandidate,
       forgetMemoryAction,
     }),
     [
@@ -6320,8 +6524,6 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       setMemoryBudgetTokens,
       latestMemory,
       clearLatestMemory,
-      acceptMemoryCandidate,
-      rejectMemoryCandidate,
       forgetMemoryAction,
     ],
   );

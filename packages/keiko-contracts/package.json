@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-contracts",
-  "version": "1.5.14",
+  "version": "1.5.15",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: shared Keiko contracts. Not published independently.",
@@ -79,14 +79,6 @@
       "types": "./dist/memory-fixtures.d.ts",
       "import": "./dist/memory-fixtures.js"
     },
-    "./memory-consolidation-wire": {
-      "types": "./dist/memory-consolidation-wire.d.ts",
-      "import": "./dist/memory-consolidation-wire.js"
-    },
-    "./memory-health-scan-wire": {
-      "types": "./dist/memory-health-scan-wire.d.ts",
-      "import": "./dist/memory-health-scan-wire.js"
-    },
     "./memory-workflow-port": {
       "types": "./dist/memory-workflow-port.d.ts",
       "import": "./dist/memory-workflow-port.js"
@@ -134,6 +126,10 @@
     "./runtime/chat-tool-authority": {
       "types": "./dist/chat-tool-authority.d.ts",
       "import": "./dist/chat-tool-authority.js"
+    },
+    "./runtime/chat-tool-server-question": {
+      "types": "./dist/chat-tool-server-question.d.ts",
+      "import": "./dist/chat-tool-server-question.js"
     },
     "./runtime/desktop-chat-stream-wire": {
       "types": "./dist/desktop-chat-stream-wire.d.ts",
@@ -578,14 +574,6 @@
     "./runtime/memory": {
       "types": "./dist/memory.d.ts",
       "import": "./dist/memory.js"
-    },
-    "./runtime/memory-consolidation-wire": {
-      "types": "./dist/memory-consolidation-wire.d.ts",
-      "import": "./dist/memory-consolidation-wire.js"
-    },
-    "./runtime/memory-health-scan-wire": {
-      "types": "./dist/memory-health-scan-wire.d.ts",
-      "import": "./dist/memory-health-scan-wire.js"
     },
     "./runtime/memory-workflow-port": {
       "types": "./dist/memory-workflow-port.d.ts",

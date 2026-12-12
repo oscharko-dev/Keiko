@@ -23,10 +23,23 @@ runs:
         # `playwright install --with-deps`, whose internal apt call this repository does not
         # control. Removing the source we do not use fixes the whole class at the one layer that
         # owns this job's apt configuration -- Keiko installs no Chrome from apt, Playwright
-        # downloads its own browser builds.
-        for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        # downloads its own browser builds. On 2026-12-10/11 the Microsoft feed for Ubuntu 26.04
+        # answered 403 and stopped `playwright install --with-deps` the same way (run 48778312797);
+        # Keiko installs nothing from it either. Only a dedicated one-line vendor file goes: a
+        # `.list` whose every active line is exactly a plain `deb` entry for one of these two
+        # hosts. Any other line -- another host or method, a comment after an entry, anything
+        # unrecognised -- keeps the file, and Deb822 `.sources` files are never touched, so the
+        # decision never approximates APT's grammar and Ubuntu's archive is never removed.
+        vendor_entry='^[[:space:]]*deb[[:space:]]+(\[[^]#]*\][[:space:]]+)?https://(dl\.google\.com|packages\.microsoft\.com)/[^[:space:]#]*([[:space:]]+[^[:space:]#]+)+[[:space:]]*$'
+        # The file names alone show afterwards which sources a refresh still sees.
+        ls -1 /etc/apt/sources.list.d/ || true
+        for source in /etc/apt/sources.list.d/*.list; do
           [ -f "${source}" ] || continue
-          if grep -q "dl\.google\.com" "${source}"; then
+          active="$(grep -Ev '^[[:space:]]*(#|$)' "${source}" || true)"
+          [ -n "${active}" ] || continue
+          # A here-string, not a pipe: `grep -q` stops at the first kept line, and under pipefail
+          # the writer's SIGPIPE would otherwise turn "keep" into "remove".
+          if ! grep -Evq "${vendor_entry}" <<<"${active}"; then
             echo "removing unused third-party apt source: ${source}"
             sudo rm -f "${source}"
           fi

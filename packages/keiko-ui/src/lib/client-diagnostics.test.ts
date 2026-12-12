@@ -290,6 +290,8 @@ describe("clientDiagnosticFailureFacts", () => {
     [{ moduleLoadFailure: "widget-locale" }, ["module:widget-locale"]],
     [{ moduleLoadFailure: "browser-approval" }, ["module:browser-approval"]],
     [{ moduleLoadFailure: "update-startup" }, ["module:update-startup"]],
+    [{ moduleLoadFailure: "task-workspace-binding" }, ["module:task-workspace-binding"]],
+    [{ moduleLoadFailure: "window-help-button" }, ["module:window-help-button"]],
     [{ failureStage: "files source preview" }, ["stage:files-source-preview"]],
     [{ failureStage: "jira human input" }, ["stage:jira-human-input"]],
   ] as const)("retains only the canonical closed context for %j", (meta, context) => {

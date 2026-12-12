@@ -80,3 +80,17 @@ export function isRegisteredLocalRoot(store: Pick<UiStore, "listProjects">, root
     return identity?.dev === rootIdentity.dev && identity.ino === rootIdentity.ino;
   });
 }
+
+/**
+ * True when two paths name the same directory: the same spelling, or the same device and file id.
+ * A path that no longer names a reachable directory matches only its own spelling, so a moved or
+ * unmounted folder never matches by accident. The one identity rule the registry, the removal of a
+ * registration and the managed workspaces share.
+ */
+export function isSameDirectory(first: string, second: string): boolean {
+  if (first === second) return true;
+  const firstIdentity = directoryIdentity(first, "no-match");
+  if (firstIdentity === undefined) return false;
+  const secondIdentity = directoryIdentity(second, "no-match");
+  return secondIdentity?.dev === firstIdentity.dev && secondIdentity.ino === firstIdentity.ino;
+}

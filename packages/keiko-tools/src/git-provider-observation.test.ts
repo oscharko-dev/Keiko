@@ -5,6 +5,7 @@ import {
   classifyGitProviderReadFailure,
   readGitProviderPages,
 } from "./git-provider-observation.js";
+import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 
 function response(value: unknown, extra: Partial<CommandResult> = {}): CommandResult {
   return {
@@ -80,6 +81,10 @@ describe("governed provider read failures", () => {
   });
 });
 
+function pageOperation(page: number): GitDeliveryObservationRead {
+  return { kind: "failure", repository: "fixture/repo", view: "jobs", id: 1, attempt: 1, page };
+}
+
 describe("explicit finite provider pagination", () => {
   it("does not return a completed read after cancellation during the last provider call", async () => {
     const controller = new AbortController();
@@ -88,7 +93,7 @@ describe("explicit finite provider pagination", () => {
         controller.abort();
         return Promise.resolve(response([]));
       },
-      argv: () => [],
+      operation: pageOperation,
       pageSize: 2,
       maxPages: 2,
       maxBytes: 100,
@@ -105,7 +110,7 @@ describe("explicit finite provider pagination", () => {
         input.maxPages = 5;
         return Promise.resolve(response([1, 2]));
       },
-      argv: (): readonly string[] => [],
+      operation: pageOperation,
       pageSize: 2,
       maxPages: 1,
       maxBytes: 100,
@@ -120,7 +125,7 @@ describe("explicit finite provider pagination", () => {
       .mockResolvedValueOnce(response([3]));
     const result = await readGitProviderPages({
       run,
-      argv: (page) => [String(page)],
+      operation: pageOperation,
       pageSize: 2,
       maxPages: 2,
       maxBytes: 100,
@@ -129,12 +134,12 @@ describe("explicit finite provider pagination", () => {
       values: [1, 2, 3],
       completeness: { complete: true, pages: 2, entries: 3 },
     });
-    expect(run.mock.calls).toEqual([[["1"]], [["2"]]]);
+    expect(run.mock.calls).toEqual([[pageOperation(1)], [pageOperation(2)]]);
   });
   it("does not call a full final page complete just because its JSON is valid", async () => {
     const result = await readGitProviderPages({
       run: () => Promise.resolve(response([1, 2])),
-      argv: () => [],
+      operation: pageOperation,
       pageSize: 2,
       maxPages: 1,
       maxBytes: 100,
@@ -155,7 +160,7 @@ describe("explicit finite provider pagination", () => {
         .mockResolvedValueOnce(response(second));
       const result = await readGitProviderPages({
         run,
-        argv: () => [],
+        operation: pageOperation,
         pageSize: 2,
         maxPages: 2,
         maxBytes: 100,
@@ -168,7 +173,7 @@ describe("explicit finite provider pagination", () => {
     }
     const result = await readGitProviderPages({
       run: () => Promise.resolve(response({ total: 2, values: [1, 2] })),
-      argv: () => [],
+      operation: pageOperation,
       pageSize: 2,
       maxPages: 1,
       maxBytes: 100,
@@ -186,7 +191,7 @@ describe("explicit finite provider pagination", () => {
     ]) {
       const result = await readGitProviderPages({
         run: () => Promise.resolve(page),
-        argv: () => [],
+        operation: pageOperation,
         pageSize: 2,
         maxPages: 2,
         maxBytes: 100,
@@ -199,7 +204,7 @@ describe("explicit finite provider pagination", () => {
     for (const bounds of [{ maxPages: 0 }, { pageSize: 101 }, { maxBytes: Infinity }]) {
       const result = await readGitProviderPages({
         run,
-        argv: () => [],
+        operation: pageOperation,
         maxPages: 2,
         pageSize: 2,
         maxBytes: 100,
@@ -209,7 +214,7 @@ describe("explicit finite provider pagination", () => {
     }
     const result = await readGitProviderPages({
       run,
-      argv: () => [],
+      operation: pageOperation,
       pageSize: 2,
       maxPages: 2,
       maxBytes: 100,
@@ -225,7 +230,7 @@ describe("explicit finite provider pagination", () => {
   it("stops pagination on a local Error, classified through the same local-failure vocabulary", async () => {
     const result = await readGitProviderPages({
       run: () => Promise.resolve(new Error("plain local failure, no HTTP status")),
-      argv: () => [],
+      operation: pageOperation,
       pageSize: 2,
       maxPages: 2,
       maxBytes: 100,

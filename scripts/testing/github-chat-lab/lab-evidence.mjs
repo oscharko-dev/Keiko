@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { URL } from "node:url";
 import { requireLab } from "./lab-session.mjs";
 
@@ -10,9 +11,12 @@ const OPERATIONS = new Set([
   "github-pod-browser",
   "github-settings-browser",
   "github-reads-browser",
+  "github-everyday-browser",
+  "github-release3-browser",
 ]);
 const LABEL_FIELDS = new Set([
   "reason",
+  "sourceFile",
   "code",
   "fixture",
   "state",
@@ -27,16 +31,31 @@ const NUMERIC_FIELDS = new Set([
   "sourceLine",
   "bindings",
   "toolCount",
+  "toolCatalogBytes",
   "itemCount",
   "nativeStatus",
   "filePageCounts",
   "hiddenCount",
   "outsideRequests",
+  "decisionCount",
   "successfulReads",
   "drilldowns",
   "reviewQueueCount",
   "fixturePullRequests",
   "fixtureReadChecks",
+  "failureEntryCount",
+  "logExcerptBytes",
+  "auditPullCount",
+  "auditFollowCount",
+  "auditLackCount",
+  "auditNoneCount",
+  "runAttemptBefore",
+  "runAttemptAfter",
+  "assetCount",
+  "notesByteCount",
+  "windowPullCount",
+  "windowMergedCount",
+  "windowReviewerCount",
 ]);
 const FLAG_FIELDS = new Set([
   "passed",
@@ -51,8 +70,28 @@ const FLAG_FIELDS = new Set([
   "hostileReadsBounded",
   "refusedBeforeScopeAddition",
   "cardsPersisted",
+  "baseAdvancedBeforeApproval",
+  "staleBaseRefused",
+  "notesDigestEqual",
 ]);
 const ROW_ARRAYS = new Set(["cases", "hiddenContent"]);
+const DIGEST_FIELDS = new Set(["headDigest", "fixtureDigest", "modelDigest"]);
+
+const VERIFIED_LAB_MODELS = new Set(["keiko-gemma4-31b-8bit", "keiko-qwen36-35b-8bit"]);
+const EVIDENCE_MODELS = new Set([...VERIFIED_LAB_MODELS, "scripted", "verified-local"]);
+
+export function labModelEvidence(model, scriptedModelId) {
+  requireLab(typeof model === "string" && model.length > 0, "missing-lab-model");
+  return checkedLabEvidence({
+    model:
+      model === scriptedModelId
+        ? "scripted"
+        : VERIFIED_LAB_MODELS.has(model)
+          ? model
+          : "verified-local",
+    modelDigest: createHash("sha256").update(model).digest("hex"),
+  });
+}
 
 function isCount(value) {
   return Number.isSafeInteger(value) && value >= 0;
@@ -63,7 +102,8 @@ function safeScalar(field, value) {
   if (NUMERIC_FIELDS.has(field)) return isCount(value);
   if (typeof value !== "string") return false;
   if (field === "operation") return OPERATIONS.has(value);
-  if (field === "headDigest" || field === "fixtureDigest") return /^[a-f0-9]{64}$/u.test(value);
+  if (field === "model") return EVIDENCE_MODELS.has(value);
+  if (DIGEST_FIELDS.has(field)) return /^[a-f0-9]{64}$/u.test(value);
   return LABEL_FIELDS.has(field) && value.length <= 100 && LABEL.test(value);
 }
 

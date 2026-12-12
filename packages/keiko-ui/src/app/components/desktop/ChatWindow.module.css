@@ -405,6 +405,17 @@ article.cmpUserMessage[data-role="user"][data-layout="turn"] > .cmpUserMessageBu
   }
 }
 
+/* A short request may have a full review and decision attached (GitHub, Git). */
+article.cmpUserMessage[data-separate-tools="true"] {
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.cmpSeparateTools {
+  align-self: stretch;
+  min-inline-size: 0;
+}
+
 /* #4371 — the stop control is its own element beside the inert Send, never Send re-styled in
    place: neutral chrome and a stop square say "stop"; the hover tints toward --feedback-danger. */
 .cmpStop {

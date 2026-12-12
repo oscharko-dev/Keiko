@@ -296,8 +296,8 @@ interface GitDeliveryAuthorityContinuityInput {
   readonly denialCapture?: GitDeliveryAuthorityContinuityDenialCapture | undefined;
 }
 
-// The continuity guard runs INSIDE the narrow remote adapter, right before the actual network/`gh api`
-// dispatch (see pushExecution.ts/prExecution.ts/mergeExecution.ts's authorityGuarded*Adapter). When it
+// The continuity guard runs INSIDE the narrow remote adapter, right before the actual network or GitHub
+// connection dispatch (see pushExecution.ts/prExecution.ts/mergeExecution.ts's authorityGuarded*Adapter). When it
 // denies, the adapter never spawns: it logs the F4 no-spawn marker (logGitDeliveryNoSpawnRefusal in
 // execution.ts) and resolves a synthetic, code-less "aborted" execution result instead of calling the
 // real adapter — so the gateway's execute phase has something to return. But that synthetic result is

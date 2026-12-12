@@ -32,12 +32,27 @@ function context(allowed = true): ManagedMcpInvocationContext {
     beforeEffect: () => allowed,
   };
 }
+/** Replaces or extends a real server's listing; an untouched listing passes through unchanged. */
+async function rewriteListing(
+  result: Response,
+  metadataOverride: unknown,
+  extraTool: unknown,
+): Promise<Response> {
+  if (metadataOverride === undefined && extraTool === undefined) return result;
+  const body = (await result.json()) as { result: { tools: unknown[] } };
+  body.result.tools = [
+    ...(metadataOverride === undefined ? body.result.tools : [metadataOverride]),
+    ...(extraTool === undefined ? [] : [extraTool]),
+  ];
+  return new Response(JSON.stringify(body), { status: result.status, headers: result.headers });
+}
 function fixture(
   failAfterEffect: boolean | "header-mismatch" = false,
   signal = new AbortController().signal,
   inputSchema: CatalogJsonObject = schema,
   outputSchema?: CatalogJsonObject,
   metadataOverride?: { readonly name: string; readonly inputSchema: CatalogJsonObject },
+  extraTool?: { readonly name: string; readonly inputSchema: CatalogJsonObject },
 ): {
   readonly connect: () => Promise<ExternalMcpConnection>;
   readonly calls: string[];
@@ -98,14 +113,8 @@ function fixture(
             if (rpc.method === "tools/call") sentHeaders.push(new Headers(request.headers));
             contexts.push(context?.invocationId);
             const result = await handler.fetch(request);
-            if (rpc.method === "tools/list" && metadataOverride !== undefined) {
-              const body = (await result.json()) as { result: { tools: unknown[] } };
-              body.result.tools = [metadataOverride];
-              return new Response(JSON.stringify(body), {
-                status: result.status,
-                headers: result.headers,
-              });
-            }
+            if (rpc.method === "tools/list")
+              return rewriteListing(result, metadataOverride, extraTool);
             if (rpc.method !== "tools/call") return result;
             if (failAfterEffect === true) throw new TypeError("synthetic lost response");
             if (failAfterEffect === "header-mismatch")
@@ -125,30 +134,66 @@ function fixture(
 }
 
 describe("external MCP SDK client", () => {
-  it("refuses unsafe external schemas during discovery before they reach a tool validator", async () => {
+  it("sets an unsafe external schema aside during discovery and never lets it reach a validator or a call", async () => {
     const f = fixture(false, new AbortController().signal, {
       ...schema,
       properties: { text: { type: "string", pattern: "^(a+)+$" } },
     });
-    await expect(f.connect()).rejects.toMatchObject({ reason: "protocol-error" });
+    const client = await f.connect();
+    expect(client.tools).toEqual([]);
+    expect(client.refusedTools).toEqual([
+      { name: "save_note", reason: "unsupported-input-schema" },
+    ]);
+    await expect(client.call("save_note", { text: "aaaa" }, context())).rejects.toMatchObject({
+      reason: "not-admitted",
+    });
     expect(f.effects()).toBe(0);
     expect(f.calls).not.toContain("tools/call");
     const events = f.lines.map((line) =>
       expectActivityLogProof("mcp.managed.lifecycle.line", line),
     );
     expect(events).toContainEqual(
-      expect.objectContaining({ phase: "failed", reason: "protocol-error", toolCount: 0 }),
+      expect.objectContaining({ phase: "listed", toolCount: 0, refusedToolCount: 1 }),
     );
     expect(f.lines.join("\n")).not.toContain("^(a+)+$");
+    expect(f.lines.join("\n")).not.toContain("save_note");
     expect(f.lines.join("\n")).not.toContain("synthetic.example.test");
   });
-  it("refuses unsafe external output schemas before the SDK lazily compiles them", async () => {
+  it("sets an unsafe external output schema aside before the SDK lazily compiles it", async () => {
     const f = fixture(false, new AbortController().signal, schema, {
       type: "object",
       properties: { text: { type: "string", pattern: "^(a+)+$" } },
     });
-    await expect(f.connect()).rejects.toMatchObject({ reason: "protocol-error" });
+    const client = await f.connect();
+    expect(client.tools).toEqual([]);
+    expect(client.refusedTools).toEqual([
+      { name: "save_note", reason: "unsupported-output-schema" },
+    ]);
     expect(f.effects()).toBe(0);
+  });
+  it("keeps every admitted tool usable when one tool of the same server is set aside", async () => {
+    const f = fixture(false, new AbortController().signal, schema, undefined, undefined, {
+      name: "unsafe_note",
+      inputSchema: { ...schema, properties: { text: { type: "string", pattern: "^(a|b)+$" } } },
+    });
+    const client = await f.connect();
+    expect(client.tools.map((tool) => tool.name)).toEqual(["save_note"]);
+    expect(client.refusedTools).toEqual([
+      { name: "unsafe_note", reason: "unsupported-input-schema" },
+    ]);
+    const result = await client.call("save_note", { text: "synthetic note" }, context());
+    expect(result).toMatchObject({ content: [{ type: "text", text: "synthetic note" }] });
+    await expect(client.call("unsafe_note", { text: "ab" }, context())).rejects.toMatchObject({
+      reason: "not-admitted",
+    });
+    expect(f.effects()).toBe(1);
+    const events = f.lines.map((line) =>
+      expectActivityLogProof("mcp.managed.lifecycle.line", line),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({ phase: "listed", toolCount: 1, refusedToolCount: 1 }),
+    );
+    expect(f.lines.join("\n")).not.toContain("unsafe_note");
   });
   it("negotiates the modern protocol and invokes the server through real SDK transport", async () => {
     const f = fixture();
@@ -502,7 +547,7 @@ it.each([
   { text: { type: "string", "x-mcp-header": "synthetic-private-header value" } },
   [{ type: "string", "x-mcp-header": "synthetic-private-header value" }],
 ])(
-  "refuses invalid header metadata before the SDK can print private tool and schema values",
+  "sets invalid header metadata aside before the SDK can print private tool and schema values",
   async (properties) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const f = fixture(false, new AbortController().signal, schema, undefined, {
@@ -513,14 +558,18 @@ it.each([
         additionalProperties: false,
       },
     });
-    const connection = await f.connect().then(
-      () => "connected",
-      (error: unknown) => error,
-    );
+    const connection = await f.connect();
     expect(warn).not.toHaveBeenCalled();
-    expect(connection).toMatchObject({ reason: "protocol-error" });
+    expect(connection.tools).toEqual([]);
+    expect(connection.refusedTools).toEqual([
+      { name: "synthetic-private-tool-name", reason: "unsupported-input-schema" },
+    ]);
+    await expect(
+      connection.call("synthetic-private-tool-name", {}, context()),
+    ).rejects.toMatchObject({ reason: "not-admitted" });
     expect(f.effects()).toBe(0);
-    const evidence = `${String(connection)} ${f.lines.join(" ")}`;
+    expect(f.calls).not.toContain("tools/call");
+    const evidence = f.lines.join(" ");
     expect(evidence).not.toContain("synthetic-private-tool-name");
     expect(evidence).not.toContain("synthetic-private-header value");
     for (const line of f.lines) expectActivityLogProof("mcp.managed.lifecycle.line", line);

@@ -31,14 +31,16 @@ import {
   type ActiveWorkspaceView,
 } from "@/lib/task-workspace-api";
 import {
-  bindVerifiedTaskWorkspace,
   restoreVerifiedActiveTaskWorkspace,
   TaskWorkspaceRestoreVerificationError,
-} from "@/lib/verified-task-workspace-binding";
+} from "@/lib/verified-task-workspace-restore";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import type { ActiveWorkspaceApi } from "../context/ActiveWorkspaceContext";
 
 // The opaque actor identity for this single-operator Studio session. Held constant so lock ownership
@@ -52,6 +54,8 @@ interface State {
   readonly loading: boolean;
   readonly switching: boolean;
   readonly error: string | null;
+  readonly errorCode: string | null;
+  readonly readFailed: boolean;
   readonly inventoryUnavailable: boolean;
 }
 
@@ -67,11 +71,17 @@ interface ReadCommit {
 // refused — dropping that refusal would leave the operator with no sign it happened (AGENTS.md §7).
 type ReloadMode = "settle" | "reconcile";
 
+// `read-failed` says the binding could not be read, so the one shown is no longer confirmed;
+// `refused` says only that a mutation was refused: the binding read last still stands (#4666).
 type Action =
   | { readonly kind: "load-start" }
   | { readonly kind: "mutate-start" }
   | ({ readonly kind: ReloadMode } & ReadCommit)
-  | { readonly kind: "fail"; readonly error: string };
+  | {
+      readonly kind: "read-failed" | "refused";
+      readonly error: string;
+      readonly errorCode: string | null;
+    };
 
 const INITIAL: State = {
   instances: [],
@@ -79,16 +89,21 @@ const INITIAL: State = {
   loading: true,
   switching: false,
   error: null,
+  errorCode: null,
+  readFailed: false,
   inventoryUnavailable: false,
 };
 
-function committed(read: ReadCommit, error: string | null): State {
+const NO_ERROR: Pick<State, "error" | "errorCode"> = { error: null, errorCode: null };
+
+function committed(read: ReadCommit, kept: Pick<State, "error" | "errorCode">): State {
   return {
     instances: read.instances,
     active: read.active,
     loading: false,
     switching: false,
-    error,
+    ...kept,
+    readFailed: false,
     inventoryUnavailable: read.inventoryUnavailable,
   };
 }
@@ -96,15 +111,23 @@ function committed(read: ReadCommit, error: string | null): State {
 function reducer(state: State, action: Action): State {
   switch (action.kind) {
     case "load-start":
-      return { ...state, loading: true, error: null };
+      return { ...state, loading: true, error: null, errorCode: null };
     case "mutate-start":
-      return { ...state, switching: true, error: null };
+      return { ...state, switching: true, error: null, errorCode: null };
     case "settle":
-      return committed(action, null);
+      return committed(action, NO_ERROR);
     case "reconcile":
-      return committed(action, state.error);
-    case "fail":
-      return { ...state, loading: false, switching: false, error: action.error };
+      return committed(action, { error: state.error, errorCode: state.errorCode });
+    case "read-failed":
+    case "refused":
+      return {
+        ...state,
+        loading: false,
+        switching: false,
+        error: action.error,
+        errorCode: action.errorCode,
+        readFailed: action.kind === "read-failed" || state.readFailed,
+      };
     default:
       return state;
   }
@@ -117,6 +140,33 @@ class TaskWorkspaceProvisionError extends Error {
   public constructor() {
     super("The task workspace could not be verified and activated.");
     this.name = "TaskWorkspaceProvisionError";
+  }
+}
+
+class TaskWorkspaceModuleLoadError extends Error {
+  public constructor() {
+    super("The task workspace setup could not be loaded.");
+    this.name = "TaskWorkspaceModuleLoadError";
+  }
+}
+
+// The bind sequence is fetched at the first provision, so a tab that outlived a Keiko update can
+// fail to load it. That failure is reported and said in the person's language; the loader's own
+// text ("Failed to load chunk …") never reaches the surface (#4667).
+async function loadTaskWorkspaceBinding(): Promise<
+  typeof import("@/lib/verified-task-workspace-binding")
+> {
+  try {
+    return await import("@/lib/verified-task-workspace-binding");
+  } catch (cause) {
+    reportClientDiagnostic("task-workspace:module-load-failed", {
+      kind: "other",
+      errorKind: "unavailable",
+      correlationId: newClientCorrelationId(),
+      moduleLoadFailure: "task-workspace-binding",
+      errorEvidence: clientErrorEvidence(cause),
+    });
+    throw new TaskWorkspaceModuleLoadError();
   }
 }
 
@@ -164,6 +214,28 @@ async function runMutation(action: () => Promise<unknown>): Promise<MutationOutc
   }
 }
 
+// Only the server's own answer that it refused a request proves the mutation changed nothing. A
+// request that failed in transport, a response that could not be read, a server failure or a step
+// after the request may have applied it, so the binding shown is no longer confirmed (#4667).
+function provenRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  return typeof error.code === "string" ? error.code : undefined;
+}
+
+// The server's closed code travels beside the message, so the surface that shows a refusal can say
+// it in the person's language from its own catalog (#4667).
+function failure(
+  kind: "read-failed" | "refused",
+  error: unknown,
+  t: I18nTranslate,
+): Extract<Action, { readonly kind: "read-failed" | "refused" }> {
+  return { kind, error: messageFor(error, t), errorCode: errorCodeOf(error) ?? null };
+}
+
 function messageFor(error: unknown, t: I18nTranslate): string {
   // The restore-verification sentinel is UI-authored text and must speak the operator's locale;
   // its Error message is only a non-localized safety net (review finding on #2841).
@@ -172,6 +244,9 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   }
   if (error instanceof TaskWorkspaceProvisionError) {
     return t("workspace.binding.provisionFailed");
+  }
+  if (error instanceof TaskWorkspaceModuleLoadError) {
+    return t("workspace.binding.moduleLoadFailed");
   }
   if (error instanceof TaskWorkspaceRepairOperatorRequiredError) {
     return t("workspace.binding.repairOperatorRequired");
@@ -247,7 +322,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       return operationSeqRef.current === operationSeq;
     } catch (error) {
       if (operationSeqRef.current !== operationSeq) return false;
-      dispatch({ kind: "fail", error: messageFor(error, t) });
+      dispatch(failure("read-failed", error, t));
       return false;
     }
   }, [reload, t]);
@@ -262,7 +337,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
         await reload(operationSeq, mode);
       } catch (error) {
         if (operationSeqRef.current === operationSeq) {
-          dispatch({ kind: "fail", error: messageFor(error, t) });
+          dispatch(failure("read-failed", error, t));
         }
       }
     },
@@ -283,6 +358,22 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
   // newer operation owns the state commit while any request is still executing, and the last one to
   // answer owns the final one. A reload that itself fails after an applied mutation surfaces as
   // `error` without denying that the mutation happened.
+  // A failed mutation is `false` either way. A proven refusal leaves the binding read last standing;
+  // an uncertain outcome marks it unconfirmed and reads it again, so the surface ends on what the
+  // server holds instead of a binding the failed request may already have replaced.
+  const settleFailedMutation = useCallback(
+    async (error: unknown, latest: boolean): Promise<false> => {
+      if (provenRefusal(error)) {
+        if (latest) dispatch(failure("refused", error, t));
+        return false;
+      }
+      if (latest) dispatch(failure("read-failed", error, t));
+      if (latest || inFlightMutationsRef.current === 0) await commitServerTruth("reconcile");
+      return false;
+    },
+    [commitServerTruth, t],
+  );
+
   const mutate = useCallback(
     async (action: () => Promise<unknown>): Promise<boolean> => {
       const mutationSeq = (mutationSeqRef.current += 1);
@@ -292,10 +383,9 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       const outcome = await runMutation(action);
       inFlightMutationsRef.current -= 1;
       if (!outcome.ok) {
-        if (mutationSeqRef.current === mutationSeq && operationSeqRef.current === operationSeq) {
-          dispatch({ kind: "fail", error: messageFor(outcome.error, t) });
-        }
-        return false;
+        const latest =
+          mutationSeqRef.current === mutationSeq && operationSeqRef.current === operationSeq;
+        return settleFailedMutation(outcome.error, latest);
       }
       // `mutationSeqRef` orders the CLIENT's commits; it cannot un-apply a request the server is
       // already executing. Two switches in flight settle in whatever order the server answers, so
@@ -309,7 +399,7 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       await commitServerTruth(superseded ? "reconcile" : "settle");
       return true;
     },
-    [commitServerTruth, t],
+    [commitServerTruth, settleFailedMutation],
   );
 
   const switchTo = useCallback(
@@ -368,6 +458,9 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
   const provision = useCallback(
     (input: { root: string; taskId: string; baseBranch: string }): Promise<boolean> =>
       mutate(async () => {
+        // Only the Coding Workbench provisions, so the shell keeps the bind sequence out of its
+        // first-load bundle and fetches it at the first provision (#4667).
+        const { bindVerifiedTaskWorkspace } = await loadTaskWorkspaceBinding();
         const result = await bindVerifiedTaskWorkspace({
           ...input,
           requestedBy: STUDIO_OPERATOR,
@@ -402,6 +495,8 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       loading: state.loading,
       switching: state.switching,
       error: state.error,
+      errorCode: state.errorCode,
+      readFailed: state.readFailed,
       inventoryUnavailable: state.inventoryUnavailable,
       refresh,
       switchTo,
@@ -417,6 +512,8 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       state.loading,
       state.switching,
       state.error,
+      state.errorCode,
+      state.readFailed,
       state.inventoryUnavailable,
       activeBinding,
       activeInstance,

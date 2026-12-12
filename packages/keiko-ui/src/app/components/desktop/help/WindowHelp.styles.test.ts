@@ -4,10 +4,10 @@ import { parse } from "postcss";
 import { describe, expect, it } from "vitest";
 
 function rulesHidingPorts(): readonly Record<string, string>[] {
-  const css = parse(readFileSync(join(import.meta.dirname, "WindowHelp.module.css"), "utf8"));
+  const css = parse(readFileSync(join(import.meta.dirname, "WindowFrameHelp.module.css"), "utf8"));
   const found: Record<string, string>[] = [];
   css.walkRules((rule) => {
-    if (!rule.selector.endsWith(" .cmpPort")) return;
+    if (!rule.selector.endsWith(" [data-window-port]")) return;
     const declarations: Record<string, string> = { selector: rule.selector };
     rule.walkDecls((declaration) => {
       declarations[declaration.prop] = declaration.value;
@@ -22,8 +22,8 @@ describe("window help button styles", () => {
     const rules = rulesHidingPorts();
     expect(rules).toHaveLength(1);
     const [rule] = rules;
-    expect(rule?.["selector"]).toContain(".cmpButton:hover");
-    expect(rule?.["selector"]).toContain(".cmpTooltip:hover");
+    // The help button's wrapper holds the button and its tooltip, so hovering either one counts.
+    expect(rule?.["selector"]).toContain(":has([data-window-help]:hover)");
     // A connect flow in progress keeps its ports.
     expect(rule?.["selector"]).toContain(":not([data-conn])");
     expect(rule?.["opacity"]).toBe("0");

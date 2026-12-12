@@ -264,6 +264,7 @@ const CLOSED_GIT_ERROR_KINDS: Readonly<Record<string, ActivityLogErrorKind>> = {
   "not-a-repository": "unavailable",
   "remote-unavailable": "unavailable",
   "untrusted-host-key": "unavailable",
+  "certificate-not-trusted": "unavailable",
   "repository-not-found": "unavailable",
 };
 

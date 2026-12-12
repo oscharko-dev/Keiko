@@ -1,7 +1,11 @@
 import { act, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
 import { createElement, useLayoutEffect, useRef, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { useFollowNewest } from "./useFollowNewest";
+import {
+  followAfterRowInLiveRegion,
+  revealRowInLiveRegion,
+  useFollowNewest,
+} from "./useFollowNewest";
 import { reportClientDiagnostic } from "./client-diagnostics";
 
 vi.mock("./client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
@@ -383,6 +387,45 @@ describe("useFollowNewest", () => {
     await waitFor(() => {
       expect(element.scrollTop).toBe(1_300);
     });
+  });
+
+  it("shows a row that waits on the reader from its start and keeps it there as content grows", async () => {
+    const { element, grow } = growingRegion(300);
+    const { result, rerender } = renderBound(element);
+    expect(element.scrollTop).toBe(700);
+    const row = document.createElement("section");
+    element.append(row);
+    Object.defineProperty(element, "getBoundingClientRect", { value: () => ({ top: 100 }) });
+    Object.defineProperty(row, "getBoundingClientRect", { value: () => ({ top: 40 }) });
+    let handled = false;
+    act(() => {
+      handled = revealRowInLiveRegion(row);
+    });
+    expect(handled).toBe(true);
+    expect(element.scrollTop).toBe(640);
+    expect(result.current.paused).toBe(true);
+    // The turn's progress line grows below the row: the row stays where the reader meets it.
+    grow(1_600);
+    element.append(document.createElement("p"));
+    rerender({ key: "b" });
+    await Promise.resolve();
+    expect(element.scrollTop).toBe(640);
+    // The reader decided: the region follows the turn again.
+    act(() => {
+      followAfterRowInLiveRegion(row);
+    });
+    expect(element.scrollTop).toBe(1_300);
+    expect(result.current.paused).toBe(false);
+  });
+
+  it("leaves a row outside any live region to reveal itself", () => {
+    const row = document.createElement("section");
+    document.body.append(row);
+    try {
+      expect(revealRowInLiveRegion(row)).toBe(false);
+    } finally {
+      row.remove();
+    }
   });
 
   it("leaves a row the reader opened where it is", async () => {

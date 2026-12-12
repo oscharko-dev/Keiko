@@ -1,4 +1,4 @@
-# Voice Session Recap — user-triggered memory capture from committed transcript with governed review
+# Voice Session Recap — user-triggered memory capture from committed speech
 
 **Audience:** maintainers of the historical #504 recap contract, operators, and security reviewers.
 
@@ -31,17 +31,17 @@ hook and component described by the original issue are not present in the curren
 > **existing** governed memory capture path (`extractCandidatesFromUserText`). The recap preserves
 > all governance: secrets are redacted, scope inference fails closed, sensitivity classification
 > applies, and the product-wide memory autonomy posture selects accepted versus proposed status.
-> Proposed candidates surface in the existing review queue for explicit user action.
+> Proposals appear as unused entries in the memory window, with their original scope.
 >
 > No raw audio, no unreviewed transcript text, and no assistant claims are stored. The user controls
 > whether recap runs through an explicit trigger; candidates not eligible for shared mode-aware
-> acceptance remain in the review queue.
+> acceptance retain their proposed status.
 
 ## 1. Scope and data-retention contract
 
 - **In scope:** the recap trigger mechanism; capability gating based on `voiceRecapAllowed`; memory
   candidate derivation via `extractCandidatesFromUserText` from committed transcript projection only;
-  content-free audit record; integration with the existing memory review queue; data-retention
+  content-free audit record; integration with the memory list; data-retention
   guarantees (what is retained locally, what is never stored by default).
 - **Out of scope (deferred to later issues):** visible session transcript display before recap trigger
   (see §10).
@@ -58,15 +58,14 @@ persists the settled final user message and its governed chat metadata under ADR
 
 ### Retained locally (with explicit user control)
 
-After a user triggers recap and capture governance accepts a candidate, either through the current
-mode or explicit review:
+When a user triggers recap, the server stores the following:
 
-- **Governed memory candidates** (in the vault under `status: "accepted"`): key phrases, facts,
+- **Governed memory candidates** (in the vault): key phrases, facts,
   corrections, and preferences extracted from the user's committed voice transcript via
   `extractCandidatesFromUserText`. These are never raw transcript excerpts; they are structured
   facts classified by sensitivity (public, sensitive, credentials redacted) and scope (project,
-  workspace, user). Proposed records require review; mode-eligible public records may be accepted at
-  capture time through the same policy as typed chat.
+  workspace, user). Mode-eligible public records can be accepted at capture time through the same
+  policy as typed chat. Candidates stored as `proposed` stay unused until the person deletes them.
 - **Content-free audit records** (in the evidence store): record that a recap was triggered, how many
   candidates were extracted, proposed, accepted, or rejected by policy, and the aggregate character
   count of the committed transcript — no transcript text, no audio, no assistant claims.
@@ -84,9 +83,6 @@ mode or explicit review:
 - **Assistant response text as user fact** — the assistant's conversational replies are context-only
   and never submitted to the memory extraction engine. `VoiceRecapAssistantTurnDescriptor` records
   only that an assistant turn occurred, not what was said.
-- **Unreviewed proposals** — recap candidates with `status: "proposed"` remain in the vault pending
-  explicit user action or the same mode-aware governed maintenance promotion used by other memory
-  capture surfaces. They are not presented as accepted while still proposed.
 
 ### Historical UI dormancy design when voice is unavailable
 
@@ -153,8 +149,8 @@ The original planned product flow was:
 4. For each persistable candidate, the server resolves the same memory autonomy posture as chat and
    applies the canonical promotion predicate before insertion.
 5. The server returns separate proposed, accepted, and rejected counts plus the corresponding ids.
-6. Proposed candidates appear in the existing memory review queue; accepted candidates are
-   immediately retrievable.
+6. Accepted candidates are immediately retrievable. Today the memory window shows each proposed
+   candidate as unused, with its original scope and a delete action.
 
 The route still implements the bounded server portion of this flow for an explicit caller, but there
 is no current product UI caller or legacy transcript-segment feed.
@@ -166,25 +162,13 @@ and a content-free count is recorded. The secret-containing text never reaches t
 not enter the proposal pool. This ensures that credentials, API keys, and provider tokens cannot
 leak into memory via voice recap.
 
-## 5. Memory review and deduplication
+## 5. Memory entries and deduplication
 
-### Proposed candidates surface in the existing review queue
+### Proposed candidates in MemoriaViva
 
-Recap records that remain `proposed` are automatically included in the response of
-`GET /api/memory/review-queue`, which filters for
-`status: ["proposed", "conflicted", "expired"]`. Mode-eligible accepted records do not appear as
-false proposals.
-
-The user reviews, edits, accepts, or rejects candidates using the existing endpoints:
-
-- Accept: `POST /api/memory/proposals/:id/accept`
-- Reject: `POST /api/memory/proposals/:id/reject`
-- Edit: `PATCH /api/memory/:id`
-- Forget (remove): `POST /api/memory/:id/forget`
-
-**No new governance endpoints, no new mutation surface.** The recap only inserts new governed
-candidates; it does not modify, accept, or reject existing records. Status selection reuses the
-product-wide memory policy rather than a recap-specific authority rule.
+The memory window labels stored proposals as unused and permits their deletion. They keep their
+original scope and status until deleted. Recall excludes them. When a later statement qualifies for
+capture, it creates its own record.
 
 ### Deduplication for STT dictation
 
@@ -199,12 +183,11 @@ For STT dictation sessions, the same text can produce candidates twice:
 1. **Vault scope+body dedup:** the memory vault detects proposals with identical `scope + body` and
    either merges them or raises a conflict marker, rather than creating exact duplicates. This is
    the existing vault behavior; recap relies on it without new code.
-2. **Review queue visibility:** if a near-duplicate reaches the queue, the user sees it and can
-   reject it explicitly.
+2. **Memory window visibility:** a person can find and delete an unused entry.
 
 **Architecture note:** The recap feature is primarily targeted at full-realtime sessions where
 `request.content` is empty (audio over WebRTC, not in the HTTP body), so double-proposal risk is low
-in the primary use case. For STT dictation, vault dedup and review-queue visibility provide the path
+in the primary use case. For STT dictation, vault dedup and the memory list provide the path
 to user control.
 
 ## 6. Historical #504 UI control and user agency
@@ -216,23 +199,16 @@ transcript contained at least one segment:
 
 - A "Review session" button would appear in the ChatWindow voice controls alongside dictation and
   realtime indicators.
-- On click, the button would trigger the recap build endpoint and navigate to the memory review queue,
-  filtered to show recap candidates.
+- On click, the button would trigger the recap build endpoint.
 - No modal, multi-step confirmation flow, or additional "confirm capture" prompt was planned.
 
 That component and hook are absent from the current tree.
 
 ### Post-trigger state
 
-In the historical UI design, after recap completed:
-
-- The client would receive proposed, accepted, and rejected counts plus proposal and accepted ids
-  (no candidate or transcript text).
-- The UI would navigate to the review queue with a filter or highlight showing the newly proposed
-  candidates.
-- The user could accept, reject, or edit candidates using the existing review UI.
-- Closing the review queue without action leaves candidates governed as `proposed`; any later
-  unattended promotion still requires the same configured product posture as other memory records.
+The route returns proposed, accepted, and rejected counts plus proposal and accepted ids. The
+response contains no candidate or transcript text. Accepted records are eligible for recall.
+MemoriaViva shows each proposed record under “Not used” until the person deletes it.
 
 ### Design-system tokens
 
@@ -391,7 +367,7 @@ transcript handoff (ADR-0154 D1/D5).
 | --- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | AC1 | Recap is dormant when voice is unavailable              | `voiceRecapAllowed(profile)` false for `none`/`speech-output`; empty spans → no-op                                               | Contract predicate and server-handler tests; there is no current UI caller  |
 | AC2 | Route input is bounded committed spans                  | Server parser accepts only the closed, bounded recap request shape; callers remain responsible for the committed-only projection | Contract, parser, and handler tests                                         |
-| AC3 | Candidates follow shared memory autonomy governance     | Canonical promotion selects accepted vs proposed; proposals use the existing queue                                               | Accepted/proposed server tests; existing memory endpoints unchanged         |
+| AC3 | Candidates follow shared memory autonomy governance     | Capture policy selects accepted or unused proposals                                                                              | Accepted/proposed server tests and scoped upgrade proofs                    |
 | AC4 | No raw audio / transcript text stored beyond extraction | Transient committedSpans; server never persists them; audit record is content-free                                               | Module forbidden-substring scan; server handler tests                       |
 | AC5 | Canonical text-chat authority remains unchanged         | Recap remains an additive review route and does not create an assistant-answer or message-persistence path                       | Canonical chat and route-boundary tests; exact PR-head run is authoritative |
 | AC6 | Secrets rejected before vault insert                    | `extractCandidatesFromUserText` runs `scanForSecrets` internally                                                                 | Eval fixture with credential string; rejected candidates not proposed       |
@@ -422,6 +398,6 @@ transcript handoff (ADR-0154 D1/D5).
 - [`packages/keiko-memory-capture/src/index.ts`](../../packages/keiko-memory-capture/src/index.ts) —
   `extractCandidatesFromUserText`; the governed capture entry point.
 - [`packages/keiko-server/src/memory-handlers.ts`](../../packages/keiko-server/src/memory-handlers.ts) —
-  existing review queue and mutation endpoints.
+  memory list and mutation endpoints.
 - Epic [#491](https://github.com/oscharko-dev/Keiko/issues/491), Issue
   [#504](https://github.com/oscharko-dev/Keiko/issues/504).

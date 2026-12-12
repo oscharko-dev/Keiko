@@ -92,7 +92,7 @@ export interface HostLanguageOperationOptions {
   readonly now?: (() => number) | undefined;
   readonly spawn?: LspSpawnFn | undefined;
   /** Test seam paired with the injected spawn; production callers leave this undefined. */
-  readonly prepareSpawn?: LspProcessManagerDeps["prepareSpawn"] | undefined;
+  readonly prepareSpawn?: LspProcessManagerDeps["prepareSpawn"];
   readonly privateRuntimeStateRoot?: string | undefined;
   readonly activationAuthorized?: boolean | undefined;
   /** Server-owned final trust recheck immediately before a managed pool entry can be acquired. */
@@ -467,7 +467,10 @@ async function waitForReady(
     const status = manager.getLspProcessStatus();
     if (status === "READY") return true;
     if (isTerminalLspStatus(status)) return false;
-    await delay(20, signal);
+    await /* NOSONAR typescript:S9382 -- a status poll waits before it reads again */ delay(
+      20,
+      signal,
+    );
   }
   return false;
 }

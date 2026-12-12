@@ -3,7 +3,8 @@ import {
   CODING_TASK_IMPORT_MAX_BYTES,
   type CodingTaskImportResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { CODING_HISTORY_CHANGED, importCodingTask } from "./coding-history-api";
+import { importCodingTask } from "./coding-history-api";
+import { CODING_HISTORY_CHANGED } from "./coding-history-events";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import { CORRELATION_HEADER } from "./bff-correlation";
 

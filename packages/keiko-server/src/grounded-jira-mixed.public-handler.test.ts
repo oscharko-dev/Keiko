@@ -2800,9 +2800,31 @@ it("preserves Data-only desktop refusal and offers grounded synthesis only the f
   const sent = JSON.parse(requests[0] ?? "{}") as {
     readonly tools?: readonly { readonly function?: { readonly name?: string } }[];
   };
-  expect(sent.tools?.map((tool) => tool.function?.name)).toEqual(["folder_files"]);
+  // The folder is still read through exactly one tool. The registered folder connected as a whole
+  // also carries the approval-gated Git write, which initializes Git in a folder without it (#4615);
+  // Git reads stay away because the folder is not a repository.
+  expect(sent.tools?.map((tool) => tool.function?.name)).toEqual(["folder_files", "git_write"]);
   expect(requests[0]).not.toContain("jira_");
   expect(requests[0]).not.toContain("you cannot invoke workspace tools");
+  expect(f.jiraRequests).toHaveLength(0);
+});
+
+it("offers a folder connected by file selection only the folder read", async () => {
+  const f = runtime();
+  f.deps.store.updateChat(f.chatId, {
+    jiraPodId: null,
+    connectedScope: { kind: "files", relativePaths: ["src/Feature.ts"], connectedAtMs: 0 },
+  });
+  const requests = provider(["answer"]);
+  const body = { chatId: f.chatId, content: "Explain src/Feature.ts", modelId: MODEL };
+  const response = await handleGroundedAsk(context(body), f.deps);
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
+  expect(requests).toHaveLength(1);
+  const sent = JSON.parse(requests[0] ?? "{}") as {
+    readonly tools?: readonly { readonly function?: { readonly name?: string } }[];
+  };
+  expect(sent.tools?.map((tool) => tool.function?.name)).toEqual(["folder_files"]);
+  expect(requests[0]).not.toContain("jira_");
   expect(f.jiraRequests).toHaveLength(0);
 });
 
@@ -3025,7 +3047,7 @@ it("rejects a bound mixed model without verified tool capability before any prov
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("keeps Memory capture governed when an empty-pack Jira turn has Full access", async () => {
+it("refuses routine Memory under the operator ceiling when an empty-pack Jira turn has Full access", async () => {
   const f = runtime(true);
   rmSync(join(f.root, "src"), { recursive: true });
   f.deps.store.updateChat(f.chatId, { toolMode: "autonomous-delivery" });
@@ -3033,9 +3055,8 @@ it("keeps Memory capture governed when an empty-pack Jira turn has Full access",
   const result = await handleGroundedAsk(
     context({
       chatId: f.chatId,
-      // Learned from natural conversation, so the operator's configured Memory ceiling holds it (#4206:
-      // only that restriction holds a private fact). A clear "remember" would
-      // be the person's own decision and act at once (ADR-0146 D4b).
+      // The configured ceiling refuses this routine fact. A clear private "remember" is the
+      // person's own decision and acts at once (ADR-0146 D4b).
       content: "My name is Ada Lovelace",
       modelId: MODEL,
       memory: {
@@ -3063,10 +3084,10 @@ it("keeps Memory capture governed when an empty-pack Jira turn has Full access",
   ).toBeUndefined();
   const vault = f.deps.memoryVault;
   if (vault === undefined) throw new Error("Missing Memory vault");
-  const memories = vault.listMemoriesAcrossScopes(vault.listMemoryScopes());
-  expect(memories.length).toBeGreaterThan(0);
-  expect(memories.every((memory) => memory.status === "proposed")).toBe(true);
-  expect((result.body as GroundedAnswer).memory?.context.memories).toEqual([]);
+  expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toEqual([]);
+  const memory = (result.body as GroundedAnswer).memory;
+  expect(memory?.context.memories).toEqual([]);
+  expect(memory?.actions).toEqual([{ kind: "rejected", reason: "operator-restriction" }]);
 });
 
 it("abstains from fabricated Jira facts after a rejected write with empty Data evidence", async () => {

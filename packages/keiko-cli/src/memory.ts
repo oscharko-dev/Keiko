@@ -22,6 +22,7 @@ import { redact } from "@oscharko-dev/keiko-security";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryRecord, MemoryScope } from "@oscharko-dev/keiko-contracts";
+import { mapWithConcurrency } from "@oscharko-dev/keiko-contracts/runtime/bounded-concurrency";
 import { cliActivityLogSink } from "./cli-activity-log.js";
 import { loadGatewayConfigFromFile } from "./gateway-config.js";
 // GEN-PERF-CLI-001 — server/evidence/gateway graphs load per subcommand at dispatch;
@@ -42,11 +43,9 @@ const USAGE = `Usage:
                                               use --force to re-embed every accepted memory instead.
 
 Opens the local memory vault (default $KEIKO_MEMORY_DIR or the platform state dir; override with
---memory-dir). \`maintain\` archives faded memories, expires un-reviewed faint proposals, forgets
-memories whose validity window elapsed, and reports unresolved consolidation review items (memory
-strength itself is derived live at retrieval; this pass never rewrites confidence). It never
-promotes a proposal to accepted: the CLI cannot read the MemoriaViva autonomy posture, so it fails
-closed to "Ask for approval" and leaves acceptance to the review queue. \`diagnostics\`
+--memory-dir). \`maintain\` archives faded memories, forgets eligible records whose validity window
+elapsed, and reports unresolved consolidation items. Stored proposals retain their status until
+explicit deletion. \`diagnostics\`
 prints schema version, generated time, scope/status counts, redacted storage path, and a bounded
 audit tail without memory body or payload content. \`reembed\` computes the embedding for each
 accepted memory that has none (bounded by --limit, default 200), so pre-existing memories become
@@ -258,9 +257,6 @@ async function runMaintain(
     // The pass writes audit evidence, so it needs the security layer's redactor by name — the API no
     // longer accepts a bare store and silently falls back to identity redaction.
     //
-    // No autonomyMode: the CLI opens the memory vault only and cannot read the operator's persisted
-    // MemoriaViva posture, so the pass fails closed to "Ask for approval" (ADR-0124 D2 / ADR-0146
-    // D2) and promotes nothing. Acceptance stays a decision made in the review queue.
     const counts = runMemoryMaintenance(
       vault,
       { evidenceStore, redactString: (input: string): string => redact(input) },
@@ -382,12 +378,11 @@ async function backfillEmbeddings(
   const totalMissingAtStart = vault.countAcceptedMemoriesMissingEmbedding();
   counts.skipped = Math.max(0, acceptedCountAtStart - totalMissingAtStart);
   const unembeddedIds = vault.listAcceptedMemoryIdsMissingEmbedding(limit);
-  for (const id of unembeddedIds) {
-    if (counts.embedded + counts.failed >= limit) break;
+  await mapWithConcurrency(unembeddedIds, 1, async (id): Promise<void> => {
+    if (counts.embedded + counts.failed >= limit) return;
     const record = vault.getMemory(id);
-    if (record === undefined) continue;
-    await embedOne(vault, embed, record, counts);
-  }
+    if (record !== undefined) await embedOne(vault, embed, record, counts);
+  });
   // PR-review follow-up (Codex thread 3772192294): the `remaining` count is the number of
   // accepted memories still missing an embedding after this pass — the operator's
   // "unattempted work" signal. Deriving it as totalMissingAtStart - embedded - failed

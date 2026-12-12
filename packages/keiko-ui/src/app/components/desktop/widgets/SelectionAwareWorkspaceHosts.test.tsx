@@ -3410,6 +3410,36 @@ describe("ChatWindowSessionHost target missing", () => {
     );
   });
 
+  it("tells a bound chat of a removed repository that its conversation is gone", async () => {
+    const remaining: ProjectWithAvailability = {
+      path: "/repo-remaining",
+      name: "Remaining",
+      favorite: false,
+      createdAt: 1,
+      lastOpenedAt: 1,
+      available: true,
+    };
+    const other = { ...chatFixture("chat-other", "Other", 2), projectPath: remaining.path };
+    // The window still names the chat and the repository that was removed with it (#4667).
+    const cfg = { chatId: "chat-removed", projectPath: "/repo-removed", title: "Removed" };
+    chatSessionState.activeProject = undefined;
+    chatSessionState.activeChat = undefined;
+    chatSessionState.projects = [remaining];
+    chatSessionState.chats = [other];
+    chatSessionState.error = undefined;
+    chatSessionState.loading = false;
+
+    render(
+      <I18nProvider>
+        <ChatWindowSessionHost cfg={cfg} ctx={context()} />
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Chat not found")).toBeInTheDocument();
+    expect(screen.queryByText("Could not open chat.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("surfaces a configured project restoration failure without reporting deletion", async () => {
     const projectA: ProjectWithAvailability = {
       path: "/repo-a",

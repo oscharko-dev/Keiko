@@ -14,11 +14,8 @@ import type {
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import { taskWorkspaceProvisioningSource } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 import type { ActiveWorkspaceApi } from "../../context/ActiveWorkspaceContext";
-import {
-  CODING_HISTORY_CHANGED,
-  fetchCodingTask,
-  updateCodingTask,
-} from "@/lib/coding-history-api";
+import { fetchCodingTask, updateCodingTask } from "@/lib/coding-history-api";
+import { CODING_HISTORY_CHANGED, removedRepositoryOf } from "@/lib/coding-history-events";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
@@ -134,6 +131,13 @@ interface TaskLoader {
   readonly load: LoadTask;
   /** What `retry` repeats: the last foreground operation that failed. */
   readonly retryOperation: { current: (() => void) | undefined };
+  /** The task read still under way, and the repository it reads in; none once it settled. */
+  readonly reading: { current: PendingTaskRead | undefined };
+}
+
+interface PendingTaskRead {
+  readonly taskId: string;
+  readonly root: string | undefined;
 }
 
 export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
@@ -151,6 +155,7 @@ export function useCodingTaskSession(options: SessionInput): CodingTaskSession {
   const { detail, pending, error, load } = controller;
   const scopeTasks = useScopeTasks(detail);
   useTaskUpdates(controller.setDetail);
+  useRemovedRepository(latest, controller, ignoredRun, scopeTasks);
   const newTask = useNewTask(latest, ignoredRun, awaitingRun, controller, scopeTasks);
   const { switchTo, syncScope } = useTaskSwitch(latest, controller);
   useSessionSelection(input, { load, switchTo, newTask }, ignoredRun, awaitingRun, scopeTasks);
@@ -398,8 +403,13 @@ function sessionRunVisible(
 ): boolean {
   if (input.active) return true;
   // A run that needs recovery stays in view so its panel is read, until the person leaves it with
-  // New task (F30): the run remains reachable from Coding History and never locks the window.
-  if (input.snapshot?.state === "recovery-required" && ignoredRun !== input.snapshot.runId) {
+  // New task (F30): the run remains reachable from Coding History and never locks the window. Only
+  // an acknowledged recovery can be left: until then no run can start, and the panel holds the only
+  // button that acknowledges it, so New task must not hide it.
+  if (
+    input.snapshot?.state === "recovery-required" &&
+    (ignoredRun !== input.snapshot.runId || input.snapshot.recoveryAcknowledged !== true)
+  ) {
     return true;
   }
   return (
@@ -437,12 +447,24 @@ function continuesInto(
   );
 }
 
-function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
+type TaskLoaderState = Pick<
+  TaskLoader,
+  "detail" | "setDetail" | "pending" | "setPending" | "error" | "setError"
+>;
+
+function useTaskLoaderState(): TaskLoaderState {
   const [detail, setDetail] = useState<CodingHistoryDetail | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
+  return { detail, setDetail, pending, setPending, error, setError };
+}
+
+function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
+  const state = useTaskLoaderState();
+  const { detail, setDetail, setPending, setError } = state;
   const sequence = useRef(0);
   const retryOperation = useRef<(() => void) | undefined>(undefined);
+  const reading = useRef<PendingTaskRead | undefined>(undefined);
   const shown = useRef(detail);
   shown.current = detail;
   const scopeRevision = useHistoryScope(latest, detail, setDetail, sequence);
@@ -450,6 +472,7 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
     async (id: string, activate: boolean, followed?: "initial" | "refresh"): Promise<void> => {
       const seq = ++sequence.current;
       const operation = historyLoad(id, scopeRevision.current.scope);
+      reading.current = { taskId: id, root: operation.scope.root };
       const background = followed === "refresh";
       // A failed read for another task must never leave the previous task's conversation id
       // attached to the composer. A refresh of the same task may retain its visible history.
@@ -472,22 +495,15 @@ function useTaskLoader(latest: { current: SessionInput }): TaskLoader {
         if (seq === sequence.current)
           reportLoadFailure(cause, operation, scopeRevision.current.scope, background, setError);
       } finally {
-        if (seq === sequence.current) setPending(false);
+        if (seq === sequence.current) {
+          setPending(false);
+          reading.current = undefined;
+        }
       }
     },
-    [latest, scopeRevision],
+    [latest, scopeRevision, setDetail, setPending, setError],
   );
-  return {
-    detail,
-    setDetail,
-    pending,
-    setPending,
-    error,
-    setError,
-    load,
-    sequence,
-    retryOperation,
-  };
+  return { ...state, load, sequence, retryOperation, reading };
 }
 
 interface TaskReadContext {
@@ -729,6 +745,86 @@ function useTaskUpdates(setDetail: TaskLoader["setDetail"]): void {
       window.removeEventListener(CODING_HISTORY_CHANGED, apply);
     };
   }, [setDetail]);
+}
+
+interface RemovedRepositoryRefs {
+  readonly latest: { current: SessionInput };
+  readonly shown: { current: CodingHistoryDetail | null };
+  readonly ignoredRun: { current: string | undefined };
+  readonly scopeTasks: ScopeTasks;
+  readonly controller: TaskLoader;
+}
+
+/**
+ * Lets go of the removed repository's tasks: the one shown, the one remembered, the one still being
+ * read, the run followed. A read under way for the removed repository is retired even while no task
+ * is shown (the first read of a window), so its late "not found" neither fails the window nor leaves
+ * a Retry that reads the deleted task again, and it no longer holds the window busy (#4667).
+ */
+function forgetRemovedRepository(removed: string, refs: RemovedRepositoryRefs): void {
+  const { latest, shown, ignoredRun, scopeTasks, controller } = refs;
+  const detail = shown.current;
+  const shownGone = detail !== null && detail.task.projectPath === removed;
+  const remembered = scopeTasks.current.get(removed)?.taskId;
+  const gone = new Set([remembered, shownGone ? detail.task.id : undefined]);
+  scopeTasks.current.delete(removed);
+  // A read under way for the removed repository reads one of its tasks, the first read of a window
+  // included, where nothing is shown or remembered yet.
+  const read = controller.reading.current;
+  const readGone = readsRemovedTask(read, removed, gone);
+  if (readGone) gone.add(read.taskId);
+  // The status the window last read may still name the removed task's run; following it again
+  // (after the active workspace changes, say) would read a task that is gone.
+  const snapshot = latest.current.snapshot;
+  if (snapshot?.conversationId !== undefined && gone.has(snapshot.conversationId))
+    ignoredRun.current = snapshot.runId;
+  if (shownGone || readGone) retireTaskRead(controller, shownGone);
+}
+
+function readsRemovedTask(
+  read: PendingTaskRead | undefined,
+  removed: string,
+  gone: ReadonlySet<string | undefined>,
+): read is PendingTaskRead {
+  return read !== undefined && (read.root === removed || gone.has(read.taskId));
+}
+
+// The read under way ends without a result: no failure, no Retry, nothing pending; the task shown
+// goes only when it was the removed repository's.
+function retireTaskRead(controller: TaskLoader, clearShown: boolean): void {
+  controller.sequence.current += 1;
+  controller.reading.current = undefined;
+  controller.retryOperation.current = undefined;
+  controller.setError(false);
+  controller.setPending(false);
+  if (clearShown) controller.setDetail(null);
+}
+
+/**
+ * A repository removed with its Coding History takes its tasks with it (#4667): the window stops
+ * showing and following them, so nothing reads a task that no longer exists and no failure is
+ * shown for a removal the person asked for.
+ */
+function useRemovedRepository(
+  latest: { current: SessionInput },
+  controller: TaskLoader,
+  ignoredRun: { current: string | undefined },
+  scopeTasks: ScopeTasks,
+): void {
+  const shown = useRef(controller.detail);
+  shown.current = controller.detail;
+  const refs = useRef<RemovedRepositoryRefs>({ latest, shown, ignoredRun, scopeTasks, controller });
+  refs.current = { latest, shown, ignoredRun, scopeTasks, controller };
+  useEffect(() => {
+    const apply = (event: Event): void => {
+      const removed = removedRepositoryOf(event);
+      if (removed !== undefined) forgetRemovedRepository(removed, refs.current);
+    };
+    window.addEventListener(CODING_HISTORY_CHANGED, apply);
+    return (): void => {
+      window.removeEventListener(CODING_HISTORY_CHANGED, apply);
+    };
+  }, []);
 }
 
 // `updateCodingTask` sends the server's record of the task; a plain history change carries none.

@@ -1,7 +1,12 @@
+import type {
+  GitHubEverydayWriteOperation,
+  GitHubReviewLanguage,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
   ManagedMcpInvocationContext,
   ManagedMcpProvider,
+  ManagedMcpTool,
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { ToolCatalogError, validateToolArguments } from "@oscharko-dev/keiko-tool-catalog";
@@ -20,8 +25,16 @@ import {
   type GitHubListSnapshot,
 } from "./fileListSnapshot.js";
 import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
+import { rememberGeneratedReleaseNotes } from "./releaseNotesLedger.js";
+import { createGitHubSearchWindow } from "./searchWindow.js";
+import { readGitHubCheckFailures } from "./checkFailures.js";
+import { checkFailuresResult } from "./checkFailureResult.js";
+import { pullTemplateResult, readGitHubPullRequestTemplate } from "./pullTemplate.js";
+import { isGitHubBranchName } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
+import { searchGitHubPod } from "./podSearch.js";
 import { fitGitHubResult } from "./resultFit.js";
 import {
+  GITHUB_RELEASE_NOTES_PERMISSION_RULE,
   githubReadRefusal as refusal,
   isGitHubReadRefusal,
   type GitHubReadRefusal,
@@ -37,19 +50,48 @@ import {
   githubPullVerificationRequest,
   GITHUB_READ_PAGE_SIZE,
   githubReadNeedsIdentityCheck,
+  validGitHubSearch,
+  githubSearchTool,
   githubRepositoryIdentityRequest,
   type GitHubOperationRequest,
 } from "./requests.js";
 import {
   resolveGitHubRepository,
+  unresolvedGitHubRepositoryReason,
   type GitHubRepository,
   type GitHubRepositoryScope,
 } from "./repositoryScope.js";
+import {
+  createGitHubReviewTemplateTool,
+  type GitHubTemplateSourceOptions,
+} from "./reviewTemplateTool.js";
+import {
+  createGitHubReviewAuditTool,
+  type GitHubReviewAuditObservation,
+} from "./reviewAuditTool.js";
+import {
+  createGitHubReviewSummaryTool,
+  type GitHubReviewFactsObservation,
+} from "./reviewSummaryTool.js";
+import {
+  gitHubJsonObject,
+  gitHubRefusalTiming,
+  type GitHubReviewRead,
+  type GitHubReviewReadTool,
+} from "./reviewPull.js";
+import { createGitHubReviewWorkflowTools, type GitHubReviewToolSession } from "./reviewTools.js";
+import {
+  createConfirmedGitHubOperations,
+  createGitHubWriteDispatcher,
+  type GitHubEverydayWriteInput,
+} from "./writeDispatcher.js";
+import { createGitHubReviewTurnState } from "./reviewTurnState.js";
 
-export type GitHubHttpReadResult =
+export type GitHubHttpReadResult = (
   | Exclude<GitHubProbeResult, GitHubProbeResponse>
   | { readonly kind: "stale-connection" }
-  | GitHubReadResponse;
+  | GitHubReadResponse
+) & { readonly notDispatched?: true; readonly timedOut?: true };
 
 /**
  * A read response. The transport keeps the credential; `exposesCredential` lets the projection ask
@@ -65,10 +107,13 @@ export interface GitHubReadBinding {
   readonly endpoints: GitHubConnectionEndpoints;
   readonly scope: GitHubRepositoryScope;
   readonly accountId: number;
+  /** Host identity of the Pod revision that owns saved review pages. */
+  readonly reviewScope?: string;
 }
 
 export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationContext> {
   readonly binding: (context: Context) => GitHubReadBinding | undefined;
+  readonly reserveSearch?: ReturnType<typeof createGitHubSearchWindow>;
   readonly maxTextBytes: (context: Context) => number;
   /**
    * The composing host may replace the requested arguments, for example with the exact arguments
@@ -78,8 +123,15 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
   readonly selectArguments?: (
     requested: CatalogJsonObject,
     context: Context,
-    operation: GitHubReadTool,
+    operation: GitHubReadTool | GitHubReviewReadTool,
   ) => CatalogJsonObject | null;
+  /**
+   * Set when the person linked a pull request that lives on another GitHub than the bound one:
+   * every read is then refused before any request, naming the host the Pod is bound to.
+   */
+  readonly foreignTarget?: (
+    context: Context,
+  ) => { readonly podHost: string; readonly linkHost: string } | undefined;
   /** Binds the pages of one changed-file list to each other; see `GitHubFileListBinding`. */
   readonly fileList?: GitHubFileListBinding<Context>;
   /** A composing Chat may project an add button only for a link the person supplied. */
@@ -90,6 +142,25 @@ export interface GitHubReadProviderOptions<Context extends ManagedMcpInvocationC
     context: Context,
   ) => Promise<GitHubHttpReadResult>;
   readonly activity: GitHubReadActivity;
+  readonly reviewTemplates?: (context: Context) => GitHubTemplateSourceOptions;
+  /** Standalone calls identify the template directly against the current source, without a Chat turn. */
+  readonly explicitReviewTemplates?: true;
+  readonly reviewLanguage?: (context: Context) => GitHubReviewLanguage;
+  /** Body-free counts of one review audit: the host writes them to its Activity Log. */
+  readonly recordReviewAudit?: (
+    correlationId: string,
+    observation: GitHubReviewAuditObservation,
+  ) => void;
+  readonly recordReviewFacts?: (correlationId: string, facts: GitHubReviewFactsObservation) => void;
+  readonly reviewSnapshotOwner?: (context: Context) => object | undefined;
+  /** Resolved by the host from an earlier result card belonging to this chat. */
+  readonly reviewPageReference?: (context: Context) => string | undefined;
+  readonly writeSurface?: "resolve-thread" | "confirmed-operations";
+  readonly everydayWrite?: (
+    input: GitHubEverydayWriteInput,
+    context: Context,
+  ) => Promise<ManagedMcpToolResult>;
+  readonly reviewSession?: (context: Context) => GitHubReviewToolSession | undefined;
 }
 
 type GitHubReadFailure =
@@ -100,6 +171,7 @@ type GitHubRequestEffect = (
 ) => Promise<GitHubHttpReadResult>;
 
 interface GitHubReadFacts {
+  readonly scopeMismatchCount?: number;
   readonly hiddenContentCount: number;
   readonly trimmed: boolean;
 }
@@ -111,6 +183,14 @@ export type GitHubReadObservation = GitHubReadFacts &
   );
 
 export interface GitHubReadActivity {
+  readonly recordWrite?: (
+    correlationId: string,
+    operation: GitHubEverydayWriteOperation,
+    outcome: "completed" | "refused" | "uncertain",
+    reason?: string,
+    /** The refusal was about a link to another GitHub; a closed marker, never a host. */
+    otherGitHub?: true,
+  ) => void;
   readonly recordRead: (
     correlationId: string,
     operation: GitHubReadTool,
@@ -120,7 +200,7 @@ export interface GitHubReadActivity {
 
 export function argumentsFor(
   value: CatalogJsonObject,
-  operation: GitHubReadOperation,
+  operation: Pick<GitHubReadOperation, "declaration">,
 ): CatalogJsonObject | undefined {
   try {
     const captured = validateToolArguments(value, operation.declaration.descriptor);
@@ -145,11 +225,20 @@ function observedRemoteFailure(
     return refusal("github-diff-unavailable", { nativeRefused: true });
   const failure = githubResponseFailure(response);
   if (failure === undefined) return undefined;
-  if (failure.reason === "primary-rate-limit" && failure.resetAt !== undefined)
-    return refusal(failure.reason, { resetAt: failure.resetAt });
-  if (failure.reason === "secondary-rate-limit" && failure.retryAfterSeconds !== undefined)
-    return refusal(failure.reason, { retryAfterSeconds: failure.retryAfterSeconds });
-  return refusal(failure.reason);
+  if (failure.reason === "primary-rate-limit" || failure.reason === "secondary-rate-limit") {
+    const { status: _status, reason, ...hints } = failure;
+    return refusal(reason, hints);
+  }
+  return permissionRule(tool, refusal(failure.reason));
+}
+
+/** Generating notes is a POST: GitHub's 403 asks for contents:write, not a read permission. */
+function permissionRule(tool: GitHubReadTool, refused: ManagedMcpToolResult): ManagedMcpToolResult {
+  const { reason } = refused.data;
+  return tool === "github.release-notes" &&
+    (reason === "missing-permission" || reason === "access-forbidden")
+    ? { ...refused, data: { ...refused.data, rule: GITHUB_RELEASE_NOTES_PERMISSION_RULE } }
+    : refused;
 }
 
 function budget(value: number): number {
@@ -245,6 +334,8 @@ function outsideScope<Context extends ManagedMcpInvocationContext>(
   requested: unknown,
   context: Context,
 ): ManagedMcpToolResult {
+  if (unresolvedGitHubRepositoryReason(requested) === "invalid-arguments")
+    return refusal("invalid-arguments");
   const scopeAdd = options.scopeAdd?.(requested, context);
   return refusal("repository-outside-scope", scopeAdd === undefined ? {} : { scopeAdd });
 }
@@ -313,7 +404,11 @@ function queueItems(body: unknown): readonly unknown[] | undefined {
 function queueItemClaim(item: unknown): { number: number; nodeId: string } | undefined {
   if (typeof item !== "object" || item === null) return undefined;
   const { number, node_id: nodeId } = item as { number?: unknown; node_id?: unknown };
-  return typeof number === "number" && Number.isSafeInteger(number) && typeof nodeId === "string"
+  return typeof number === "number" &&
+    Number.isSafeInteger(number) &&
+    number > 0 &&
+    typeof nodeId === "string" &&
+    nodeId.length > 0
     ? { number, nodeId }
     : undefined;
 }
@@ -329,20 +424,25 @@ function bodyNodeId(response: GitHubReadResponse): unknown {
 async function queueItemRefusal<Context extends ManagedMcpInvocationContext>(
   read: GitHubSlugRead<Context>,
   item: unknown,
+  tool: GitHubReadTool,
 ): Promise<ManagedMcpToolResult | undefined> {
   const { options, binding, repository, context, requestEffect } = read;
   const claim = queueItemClaim(item);
-  if (claim === undefined) return refusal("repository-unavailable");
+  if (claim === undefined) return refusal("repository-unavailable", { scopeMismatchCount: 1 });
   context.signal.throwIfAborted();
   if (!context.beforeEffect()) return refusal("authorization-changed");
-  const check = githubPullVerificationRequest(repository, claim.number);
+  const check = githubPullVerificationRequest(
+    repository,
+    claim.number,
+    tool === "github.search-issues" ? "issues" : "pulls",
+  );
   const response = await requestEffect(() => options.request(binding, check, context));
   if (response.kind === "stale-connection") return refusal("connection-changed");
-  const failure = observedRemoteFailure("github.review-queue", response);
+  const failure = observedRemoteFailure(tool, response);
   if (failure !== undefined) return failure;
-  return response.kind === "response" && bodyNodeId(response) === claim.nodeId
+  return confirmedSearchItem(response, claim.nodeId, tool)
     ? undefined
-    : refusal("repository-unavailable");
+    : refusal("repository-unavailable", { scopeMismatchCount: 1 });
 }
 
 /**
@@ -352,16 +452,43 @@ async function queueItemRefusal<Context extends ManagedMcpInvocationContext>(
 /** Verification reads of one search page run a few at a time, never as one burst. */
 const QUEUE_VERIFICATION_CONCURRENCY = 4;
 
+function confirmedSearchItem(
+  response: GitHubHttpReadResult,
+  nodeId: string,
+  tool: GitHubReadTool,
+): boolean {
+  if (response.kind !== "response" || bodyNodeId(response) !== nodeId) return false;
+  return (
+    tool !== "github.search-issues" || gitHubJsonObject(response.body)?.pull_request === undefined
+  );
+}
+
+function codePageRefusal(
+  items: readonly unknown[],
+  repository: GitHubRepository,
+): ManagedMcpToolResult | undefined {
+  const rows = items.map(gitHubJsonObject);
+  const scopeMismatchCount = rows.filter(
+    (row) => gitHubJsonObject(row?.repository)?.id !== repository.id,
+  ).length;
+  if (scopeMismatchCount > 0) return refusal("repository-unavailable", { scopeMismatchCount });
+  return rows.some((row) => typeof row?.path !== "string" || row.path.length === 0)
+    ? refusal("github-response-unavailable")
+    : undefined;
+}
+
 async function queueRefusal<Context extends ManagedMcpInvocationContext>(
   read: GitHubSlugRead<Context>,
   response: GitHubHttpReadResult,
+  tool: GitHubReadTool,
 ): Promise<ManagedMcpToolResult | undefined> {
   if (response.kind !== "response" || githubResponseFailure(response) !== undefined)
     return undefined;
   const items = queueItems(response.body);
-  if (items === undefined) return undefined;
+  if (items === undefined) return refusal("github-response-unavailable");
   // A page larger than the one asked for is not an answer to this request: nothing is dispatched.
   if (items.length > GITHUB_READ_PAGE_SIZE) return refusal("github-response-unavailable");
+  if (tool === "github.search-code") return codePageRefusal(items, read.repository);
   const state: { next: number; refused: ManagedMcpToolResult | undefined } = {
     next: 0,
     refused: undefined,
@@ -371,7 +498,7 @@ async function queueRefusal<Context extends ManagedMcpInvocationContext>(
     if (state.refused !== undefined || state.next >= items.length) return;
     const item = items[state.next];
     state.next += 1;
-    const refused = await queueItemRefusal(read, item);
+    const refused = await queueItemRefusal(read, item, tool);
     state.refused ??= refused;
     return work();
   };
@@ -386,13 +513,10 @@ function selectedArguments<Context extends ManagedMcpInvocationContext>(
   input: CatalogJsonObject,
   context: Context,
 ): CatalogJsonObject | undefined {
-  const verified = argumentsFor(input, operation);
-  if (verified === undefined) return undefined;
-  const selected = options.selectArguments?.(verified, context, operation.tool);
-  if (selected === null) return undefined;
-  return selected === undefined || selected === verified
-    ? verified
-    : argumentsFor(selected, operation);
+  // Chat may restore the exact arguments of a continued result from its trusted transcript.
+  // Validate the effective arguments before resolving scope or making any provider request.
+  const selected = options.selectArguments?.(input, context, operation.tool);
+  return selected === null ? undefined : argumentsFor(selected ?? input, operation);
 }
 
 type SnapshotOutcome = GitHubListSnapshot | { readonly refused: ManagedMcpToolResult };
@@ -468,6 +592,16 @@ function verifiedList<Context extends ManagedMcpInvocationContext>(
 
 // Everything after the target is established: the identity and snapshot reads a route needs, the
 // read itself and what its answer is checked against.
+/** The notes the person and the model were shown, so a draft carrying them can say so. */
+function rememberShownNotes(repositoryId: number, result: ManagedMcpToolResult): void {
+  const first: unknown = Array.isArray(result.data.items) ? result.data.items[0] : undefined;
+  const text = (first as { readonly text?: unknown } | undefined)?.text;
+  // Notes cut to the text budget are not the notes GitHub generated: a draft carrying the cut text
+  // must not be called generated.
+  if (result.isError !== true && result.data.truncated !== true && typeof text === "string")
+    rememberGeneratedReleaseNotes(repositoryId, text);
+}
+
 async function dispatch<Context extends ManagedMcpInvocationContext>(
   read: GitHubSlugRead<Context>,
   operation: GitHubReadOperation,
@@ -483,8 +617,9 @@ async function dispatch<Context extends ManagedMcpInvocationContext>(
   context.signal.throwIfAborted();
   if (!context.beforeEffect()) return refusal("authorization-changed");
   const response = await requestEffect(() => options.request(binding, request, context));
-  const unverified =
-    operation.tool === "github.review-queue" ? await queueRefusal(read, response) : undefined;
+  const unverified = githubSearchTool(operation.tool)
+    ? await queueRefusal(read, response, operation.tool)
+    : undefined;
   if (unverified !== undefined) return unverified;
   const projection = {
     repository,
@@ -494,6 +629,7 @@ async function dispatch<Context extends ManagedMcpInvocationContext>(
     maxTextBytes: budget(options.maxTextBytes(context)),
   };
   const result = operationResult(operation, response, projection, snapshot);
+  if (operation.tool === "github.release-notes") rememberShownNotes(repository.id, result);
   return verifiedList(read, { result, response }, snapshot, args.number);
 }
 
@@ -503,19 +639,108 @@ async function execute<Context extends ManagedMcpInvocationContext>(
   input: CatalogJsonObject,
   context: Context,
   requestEffect: GitHubRequestEffect,
+  quota: ReturnType<typeof createGitHubSearchWindow>,
 ): Promise<ManagedMcpToolResult> {
   const args = selectedArguments(options, operation, input, context);
-  if (args === undefined) return refusal("invalid-arguments");
+  if (args === undefined || !validGitHubSearch(operation.tool, args.query))
+    return refusal("invalid-arguments");
   const binding = options.binding(context);
   if (binding === undefined) return refusal("connector-scope-missing");
+  const read = (
+    repository: GitHubRepository,
+    parameters: CatalogJsonObject,
+  ): Promise<ManagedMcpToolResult> => {
+    const wait = operation.tool.startsWith("github.search-") ? quota(binding) : undefined;
+    if (wait !== undefined)
+      return Promise.resolve(refusal("search-window-limit", { retryAfterSeconds: wait }));
+    return dispatch(
+      { options, binding, repository, context, requestEffect },
+      operation,
+      parameters,
+    );
+  };
+  if (
+    operation.tool.startsWith("github.search-") &&
+    (args.cursor !== undefined ||
+      (args.repository === undefined && binding.scope.repositories.length > 1))
+  ) {
+    return searchGitHubPod(binding, operation, args, read);
+  }
   const repository = resolveGitHubRepository(binding.scope, args.repository);
-  if (repository === undefined) return outsideScope(options, args.repository, context);
-  return dispatch({ options, binding, repository, context, requestEffect }, operation, args);
+  return repository === undefined
+    ? outsideScope(options, args.repository, context)
+    : read(repository, args);
+}
+
+/**
+ * The repository a multi-read operation addresses and a read bound to this call's connection, or
+ * the refusal: every read checks the turn's signal and the connection before it is sent.
+ */
+function scopedRead<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  args: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+):
+  | { readonly read: GitHubReviewRead; readonly repository: GitHubRepository }
+  | { readonly result: ManagedMcpToolResult } {
+  const binding = options.binding(context);
+  if (binding === undefined) return { result: refusal("connector-scope-missing") };
+  const repository = resolveGitHubRepository(binding.scope, args.repository);
+  if (repository === undefined) return { result: outsideScope(options, args.repository, context) };
+  const read: GitHubReviewRead = (request) => {
+    context.signal.throwIfAborted();
+    if (!context.beforeEffect()) return Promise.resolve({ kind: "stale-connection" });
+    return requestEffect(() => options.request(binding, request, context));
+  };
+  return { read, repository };
+}
+
+/** The repository's pull request template on one branch, found through the same connection. */
+async function executePullTemplate<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  input: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+): Promise<ManagedMcpToolResult> {
+  const args = selectedArguments(options, operation, input, context);
+  if (args === undefined || !isGitHubBranchName(args.branch)) return refusal("invalid-arguments");
+  const scoped = scopedRead(options, args, context, requestEffect);
+  if ("result" in scoped) return scoped.result;
+  const { read, repository } = scoped;
+  const template = await readGitHubPullRequestTemplate(read, repository, args.branch);
+  return pullTemplateResult(repository, args.branch, template, {
+    maxTextBytes: budget(options.maxTextBytes(context)),
+    maxResultBytes: operation.declaration.descriptor.bounds.maxResultBytes,
+  });
+}
+
+/** Several bounded reads of one pull request's checks, assembled by the shared failure-context rules. */
+async function executeCheckFailures<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  input: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+): Promise<ManagedMcpToolResult> {
+  const args = selectedArguments(options, operation, input, context);
+  if (args === undefined || typeof args.number !== "number") return refusal("invalid-arguments");
+  const scoped = scopedRead(options, args, context, requestEffect);
+  if ("result" in scoped) return scoped.result;
+  const { read, repository } = scoped;
+  const failures = await readGitHubCheckFailures(read, repository, args.number);
+  if ("reason" in failures) return refusal(failures.reason, gitHubRefusalTiming(failures));
+  return checkFailuresResult(failures, {
+    maxTextBytes: budget(options.maxTextBytes(context)),
+    maxResultBytes: operation.declaration.descriptor.bounds.maxResultBytes,
+  });
 }
 
 function observeResult(result: ManagedMcpToolResult): GitHubReadObservation {
-  const { hiddenContentCount, truncated, reason } = result.data;
+  const { hiddenContentCount, truncated, reason, scopeMismatchCount } = result.data;
   const facts = {
+    ...(typeof scopeMismatchCount === "number" ? { scopeMismatchCount } : {}),
     hiddenContentCount: typeof hiddenContentCount === "number" ? hiddenContentCount : 0,
     trimmed: truncated === true,
   };
@@ -543,7 +768,8 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
   try {
     const result = await run(requestEffect);
     observation = observeResult(result);
-    return { ...result, data: { ...result.data, operation } };
+    const { scopeMismatchCount: _observed, ...data } = result.data;
+    return { ...result, data: { ...data, operation } };
   } catch (error) {
     if (error instanceof GitHubConnectionStorageError) thrownReason = "storage-unavailable";
     throw error;
@@ -561,21 +787,63 @@ export async function observeRead<Result extends ManagedMcpToolResult>(
   }
 }
 
+function readExecutor<Context extends ManagedMcpInvocationContext>(
+  options: GitHubReadProviderOptions<Context>,
+  operation: GitHubReadOperation,
+  args: CatalogJsonObject,
+  context: Context,
+  requestEffect: GitHubRequestEffect,
+  quota: ReturnType<typeof createGitHubSearchWindow>,
+): Promise<ManagedMcpToolResult> {
+  if (operation.tool === "github.check-failures")
+    return executeCheckFailures(options, operation, args, context, requestEffect);
+  if (operation.tool === "github.pull-request-template")
+    return executePullTemplate(options, operation, args, context, requestEffect);
+  return execute(options, operation, args, context, requestEffect, quota);
+}
+
 /** Stable managed declarations without a server or a configured connection at startup. */
 export function createGitHubReadProvider<Context extends ManagedMcpInvocationContext>(
   options: GitHubReadProviderOptions<Context>,
 ): ManagedMcpProvider<Context> {
-  const tools = Object.freeze(
-    githubPodReadOperations().map((operation) =>
-      Object.freeze({
-        ...operation.declaration,
-        execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
-          return observeRead(options.activity, operation.tool, context, (requestEffect) =>
-            execute(options, operation, args, context, requestEffect),
-          );
-        },
-      }),
-    ),
+  const quota = options.reserveSearch ?? createGitHubSearchWindow();
+  const reads = githubPodReadOperations().map((operation) =>
+    Object.freeze({
+      ...operation.declaration,
+      execute(args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> {
+        return observeRead(options.activity, operation.tool, context, (requestEffect) => {
+          const foreign = options.foreignTarget?.(context);
+          if (foreign !== undefined)
+            return Promise.resolve(refusal("repository-outside-scope", foreign));
+          return readExecutor(options, operation, args, context, requestEffect, quota);
+        });
+      },
+    }),
   );
+  const turn = createGitHubReviewTurnState();
+  const review =
+    options.reviewTemplates === undefined ? [] : [createGitHubReviewTemplateTool(options, turn)];
+  const { recordReviewAudit } = options;
+  const audit =
+    options.reviewTemplates === undefined
+      ? []
+      : [
+          createGitHubReviewAuditTool({
+            ...options,
+            ...(recordReviewAudit === undefined ? {} : { observe: recordReviewAudit }),
+          }),
+        ];
+  const summary =
+    options.recordReviewFacts === undefined ? [] : [createGitHubReviewSummaryTool(options, turn)];
+  const workflows =
+    options.reviewSession === undefined ? [] : createGitHubReviewWorkflowTools(options, turn);
+  let writes: readonly ManagedMcpTool<Context>[] = [];
+  if (options.everydayWrite !== undefined) {
+    writes =
+      options.writeSurface === "confirmed-operations"
+        ? createConfirmedGitHubOperations(options)
+        : [createGitHubWriteDispatcher(options)];
+  }
+  const tools = Object.freeze([...reads, ...review, ...audit, ...summary, ...workflows, ...writes]);
   return Object.freeze({ id: "github", tools: () => tools });
 }

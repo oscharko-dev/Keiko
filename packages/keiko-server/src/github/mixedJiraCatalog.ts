@@ -10,6 +10,10 @@ const DISCOVER_WHEN_MIXED = [
   "jira.report",
   "jira.create",
   "jira.edit",
+  "jira.create-fields",
+  "jira.edit-fields",
+  "jira.issue-types",
+  "jira.assignable-users",
 ];
 
 const MIXED_HIDDEN_ALIASES = new Set(

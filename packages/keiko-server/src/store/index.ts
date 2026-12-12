@@ -12,6 +12,7 @@ export type {
   CreateChatOptions,
   GroundedAnswer,
   GitHubIssueReaderAuthorizationRecord,
+  ProjectRemovalCleanup,
   MemoryAutonomyPolicyRecord,
   NewChatMessage,
   Project,
@@ -49,6 +50,7 @@ export {
 } from "./validation.js";
 export {
   assertUiDbOutsideProject,
+  uiDbOverlapsProject,
   resolveUiDbPath,
   UI_DB_FILENAME,
   UI_DB_DIRNAME,

@@ -69,19 +69,19 @@ export interface EditorSurfaceProps {
   readonly modifiedAt?: number | undefined;
   readonly maxSizeBytes?: number | undefined;
   readonly themeVariant?: EditorThemeVariant | undefined;
-  readonly editorPreferences?: KeikoCodeEditorProps["editorPreferences"] | undefined;
-  readonly modelRootKey?: KeikoCodeEditorProps["modelRootKey"] | undefined;
-  readonly modelViewStateKey?: KeikoCodeEditorProps["modelViewStateKey"] | undefined;
-  readonly modelRetentionProtection?: KeikoCodeEditorProps["modelRetentionProtection"] | undefined;
+  readonly editorPreferences?: KeikoCodeEditorProps["editorPreferences"];
+  readonly modelRootKey?: KeikoCodeEditorProps["modelRootKey"];
+  readonly modelViewStateKey?: KeikoCodeEditorProps["modelViewStateKey"];
+  readonly modelRetentionProtection?: KeikoCodeEditorProps["modelRetentionProtection"];
   readonly ariaLabel?: string | undefined;
   readonly onContentChange: (next: EditorContentDelta, origin: EditorChangeOrigin) => void;
   readonly onSaveRequested: (request: EditorSaveRequest) => void;
   readonly onSelectionChange?: ((selection: EditorRange | null) => void) | undefined;
   readonly onCursorChange?: ((position: EditorPosition) => void) | undefined;
-  readonly revealRequest?: KeikoCodeEditorProps["revealRequest"] | undefined;
+  readonly revealRequest?: KeikoCodeEditorProps["revealRequest"];
   readonly hostEditRequest?: EditorHostEditRequest | undefined;
   readonly onRuntimeError?: ((message: string) => void) | undefined;
-  readonly onLineEndingAdopted?: KeikoCodeEditorProps["onLineEndingAdopted"] | undefined;
+  readonly onLineEndingAdopted?: KeikoCodeEditorProps["onLineEndingAdopted"];
   /**
    * Host completion resolver (Issue #1199). When present, the editor registers a Monaco completion
    * provider that bridges to it; the host (EditorWidget) owns the BFF call. Absent for non-source
@@ -111,13 +111,12 @@ export interface EditorSurfaceProps {
   readonly provideDefinition?: EditorDefinitionResolver | undefined;
   readonly provideTypeDefinition?: EditorDefinitionResolver | undefined;
   readonly provideImplementation?: EditorDefinitionResolver | undefined;
-  readonly provideCallHierarchy?: KeikoCodeEditorProps["provideCallHierarchy"] | undefined;
-  readonly callHierarchyLabels?: KeikoCodeEditorProps["callHierarchyLabels"] | undefined;
-  readonly onRevealCallHierarchyLocation?:
-    KeikoCodeEditorProps["onRevealCallHierarchyLocation"] | undefined;
-  readonly provideInlayHints?: KeikoCodeEditorProps["provideInlayHints"] | undefined;
-  readonly semanticTokens?: KeikoCodeEditorProps["semanticTokens"] | undefined;
-  readonly uriForPath?: KeikoCodeEditorProps["uriForPath"] | undefined;
+  readonly provideCallHierarchy?: KeikoCodeEditorProps["provideCallHierarchy"];
+  readonly callHierarchyLabels?: KeikoCodeEditorProps["callHierarchyLabels"];
+  readonly onRevealCallHierarchyLocation?: KeikoCodeEditorProps["onRevealCallHierarchyLocation"];
+  readonly provideInlayHints?: KeikoCodeEditorProps["provideInlayHints"];
+  readonly semanticTokens?: KeikoCodeEditorProps["semanticTokens"];
+  readonly uriForPath?: KeikoCodeEditorProps["uriForPath"];
   readonly provideReferences?: EditorReferencesResolver | undefined;
   readonly provideCodeActions?: EditorCodeActionsResolver | undefined;
   readonly provideSignatureHelp?: EditorSignatureHelpResolver | undefined;
@@ -131,7 +130,7 @@ export interface EditorSurfaceProps {
    */
   readonly onLanguageIntelligence?: EditorLanguageIntelligenceReporter | undefined;
   /** Issue #2213 (ADR-0126) — full per-diagnostic list for the workspace Problems panel. */
-  readonly onDiagnostics?: KeikoCodeEditorProps["onDiagnostics"] | undefined;
+  readonly onDiagnostics?: KeikoCodeEditorProps["onDiagnostics"];
   /** Host handler for the F2 Rename Symbol command (Epic #2089, Issue #2105). */
   readonly onRenameSymbol?: (() => void) | undefined;
   /**
@@ -139,12 +138,12 @@ export interface EditorSurfaceProps {
    * `false` because it renders the unified {@link EditorStatusBar} as the single status surface.
    */
   readonly showStatusFooter?: boolean | undefined;
-  readonly editorGitGutter?: KeikoCodeEditorProps["editorGitGutter"] | undefined;
-  readonly editorBlame?: KeikoCodeEditorProps["editorBlame"] | undefined;
+  readonly editorGitGutter?: KeikoCodeEditorProps["editorGitGutter"];
+  readonly editorBlame?: KeikoCodeEditorProps["editorBlame"];
   /** Default-off governed debugging host, threaded without computing activation policy here. */
-  readonly debug?: KeikoCodeEditorProps["debug"] | undefined;
+  readonly debug?: KeikoCodeEditorProps["debug"];
   readonly gitGutterRefreshNonce?: number | undefined;
-  readonly editorConflicts?: KeikoCodeEditorProps["editorConflicts"] | undefined;
+  readonly editorConflicts?: KeikoCodeEditorProps["editorConflicts"];
 }
 
 // Resolves the effective load state: an unsupported runtime always reports its error, a

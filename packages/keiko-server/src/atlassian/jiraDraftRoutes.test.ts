@@ -36,7 +36,7 @@ function deps(
   store: JiraDraftStore | undefined,
   logs = createBufferedServerLogSink(),
 ): UiHandlerDeps {
-  return { jiraDraftStore: store, activityLog: logs } as unknown as UiHandlerDeps;
+  return { connectorDraftStore: store, activityLog: logs } as unknown as UiHandlerDeps;
 }
 function onlyLine(logs: ReturnType<typeof createBufferedServerLogSink>): string {
   const [event] = logs.events;

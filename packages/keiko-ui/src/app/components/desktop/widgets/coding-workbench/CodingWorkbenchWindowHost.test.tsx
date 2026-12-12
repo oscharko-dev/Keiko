@@ -8,7 +8,7 @@
 // they surfaced server-side as warn-level client failures for an ordinary pick.
 
 import { describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type { WorkspaceBinding } from "@oscharko-dev/keiko-contracts";
 import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
 import {
@@ -90,7 +90,7 @@ const BOUND: WorkspaceBinding = {
 };
 
 function workspaceState(
-  state: Partial<Pick<ActiveWorkspaceApi, "loading" | "error" | "activeBinding">>,
+  state: Partial<Pick<ActiveWorkspaceApi, "loading" | "error" | "readFailed" | "activeBinding">>,
 ): ActiveWorkspaceApi {
   const activeBinding = state.activeBinding ?? null;
   return {
@@ -101,6 +101,8 @@ function workspaceState(
     loading: state.loading ?? false,
     switching: false,
     error: state.error ?? null,
+    errorCode: null,
+    readFailed: state.readFailed ?? false,
     inventoryUnavailable: false,
   } as unknown as ActiveWorkspaceApi;
 }
@@ -259,7 +261,7 @@ describe("CodingWorkbenchWindowHost", () => {
       </ActiveWorkspaceProvider>,
     );
     view.rerender(
-      <ActiveWorkspaceProvider value={workspaceState({ error: "unavailable" })}>
+      <ActiveWorkspaceProvider value={workspaceState({ error: "unavailable", readFailed: true })}>
         <CodingWorkbenchWindowHost cfg={{}} context={context} />
       </ActiveWorkspaceProvider>,
     );
@@ -281,7 +283,7 @@ describe("CodingWorkbenchWindowHost", () => {
   });
 
   it("follows a binding that is present even while a later read is pending or failed", () => {
-    for (const state of [{ loading: true }, { error: "unavailable" }]) {
+    for (const state of [{ loading: true }, { error: "unavailable", readFailed: true }]) {
       windowRendered.mockClear();
       diagnostics.writes = [];
       const context = contextFixture({ selectedRoot: "/repos/shell", activeBinding: BOUND });
@@ -456,6 +458,36 @@ describe("CodingWorkbenchWindowHost", () => {
     });
     // A repository pick is local window state until Start, never a client failure.
     expect(diagnostics.writes).toEqual([]);
+  });
+
+  // Removing the window's repository ends its choice: an empty path is never stored (a later run
+  // and branch pick would carry "" along as if it named a repository), and the shell's seed that
+  // once named the repository must not bring it back.
+  it("stores no empty path when the window's repository was removed", () => {
+    windowRendered.mockClear();
+    const context = renderHost({ repositoryPath: "/repos/removed" });
+    act(() => {
+      windowRendered.mock.calls.at(-1)?.[0]?.onSelectRepository?.("");
+    });
+    expect(context.updateCfg).toHaveBeenCalledExactlyOnceWith({
+      repositoryPath: undefined,
+      targetBranch: undefined,
+      targetBranchRoot: undefined,
+    });
+    const patch = vi.mocked(context.updateCfg).mock.calls[0]?.[0];
+    expect(patch).toHaveProperty("repositoryPath", undefined);
+  });
+
+  it("does not seed a removed repository again from the shell", () => {
+    windowRendered.mockClear();
+    const context = contextFixture({ selectedRoot: "/repos/removed" });
+    render(<CodingWorkbenchWindowHost cfg={{}} context={context} />);
+    expect(windowRendered.mock.calls.at(-1)?.[0]?.selectedRoot).toBe("/repos/removed");
+    act(() => {
+      windowRendered.mock.calls.at(-1)?.[0]?.onSelectRepository?.("");
+    });
+    // The shell still names the removed repository: the window shows none.
+    expect(windowRendered.mock.calls.at(-1)?.[0]?.selectedRoot).toBeUndefined();
   });
 
   it("selecting a branch emits no client diagnostic either (#A)", () => {

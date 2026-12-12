@@ -21,7 +21,6 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties, Dispatch, ReactNode, SetStateAction } from "react";
 import {
-  ApiError,
   fetchGitDeliveryPrApprove,
   fetchGitDeliveryPrExecute,
   fetchGitDeliveryPrPreview,
@@ -49,12 +48,20 @@ import {
 import { PR_DESCRIPTION_LANGUAGES } from "@oscharko-dev/keiko-contracts/runtime/pr-description";
 
 import { Icons } from "../../Icons";
-import { GovernedEmpty, GovernedField, GovernedPolicyFacts } from "./governed-delivery-shared";
+import {
+  GovernedDeliveryOutcome,
+  GovernedEmpty,
+  GovernedField,
+  GovernedPolicyFacts,
+  formatGovernedDeliveryError,
+  governedDeliveryLiveText,
+  governedDeliveryOutcomeDetails,
+  useGovernedDeliveryPreview,
+} from "./governed-delivery-shared";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const GitIcon = Icons.git;
 const InfoIcon = Icons.info;
-const CheckIcon = Icons.check;
 
 // ─── Injected client (DI seam for tests) ────────────────────────────────────────────────────────
 
@@ -89,12 +96,6 @@ const DEFAULT_CLIENT: GovernedPullRequestClient = {
   prDescriptionApply: fetchGitDeliveryPrDescriptionApply,
   prDescriptionStatus: fetchGitDeliveryPrDescriptionStatus,
 };
-
-function formatError(err: unknown): string {
-  if (err instanceof ApiError) return `${err.message} (${err.code})`;
-  if (err instanceof Error) return err.message;
-  return "An unexpected error occurred.";
-}
 
 // ─── Shared inline-style tokens (CSS custom properties — globals.css untouched) ──────────────────
 
@@ -265,56 +266,39 @@ function withMintedPrApproval(
   }));
 }
 
+function withPrPreview(
+  state: PrAsyncState,
+  _input: GitDeliveryPrInput,
+  preview: GitDeliveryPrPreviewResponse,
+): PrAsyncState {
+  return { ...state, busy: false, preview };
+}
+
 function useGovernedPrActions(client: GovernedPullRequestClient): PrAsync {
-  const [state, setState] = useState<PrAsyncState>({
-    preview: null,
-    outcome: null,
-    error: null,
-    busy: false,
-  });
-  const seq = useRef(0);
-
-  const handleError = useCallback((err: unknown, token: number): void => {
-    if (token !== seq.current) return;
-    setState((s) => ({
-      ...s,
-      busy: false,
-      error: formatError(err),
-    }));
-  }, []);
-
-  const runPreview = useCallback(
-    async (input: GitDeliveryPrInput): Promise<GitDeliveryPrPreviewResponse | null> => {
-      const token = (seq.current += 1);
-      setState((s) => ({ ...s, busy: true, error: null }));
-      try {
-        const preview = await client.prPreview(input);
-        if (token !== seq.current) return null;
-        setState((s) => ({ ...s, busy: false, preview }));
-        return preview;
-      } catch (err) {
-        handleError(err, token);
-        return null;
-      }
-    },
-    [client, handleError],
+  const requestPreview = useCallback(
+    (input: GitDeliveryPrInput): Promise<GitDeliveryPrPreviewResponse> => client.prPreview(input),
+    [client],
   );
-
+  const { state, setState, begin, isCurrent, handleError, runPreview } = useGovernedDeliveryPreview<
+    GitDeliveryPrInput,
+    GitDeliveryPrPreviewResponse,
+    PrAsyncState
+  >({ preview: null, outcome: null, error: null, busy: false }, requestPreview, withPrPreview);
   const runExecute = useCallback(
     (input: GitDeliveryPrInput): void => {
-      const token = (seq.current += 1);
+      const token = begin();
       setState((s) => ({ ...s, busy: true, error: null, outcome: null }));
       void withMintedPrApproval(client, input)
         .then((executeInput) => client.prExecute(executeInput))
         .then((outcome) => {
-          if (token !== seq.current) return;
+          if (!isCurrent(token)) return;
           setState((s) => ({ ...s, busy: false, outcome }));
         })
         .catch((err: unknown) => {
           handleError(err, token);
         });
     },
-    [client, handleError],
+    [begin, client, handleError, isCurrent, setState],
   );
 
   return { ...state, runPreview, runExecute };
@@ -653,14 +637,7 @@ function outcomeCodes(outcome: GitDeliveryPrExecuteResponse): readonly string[] 
   return [
     ...(outcome.createdPrExternalId !== undefined ? [`pr: #${outcome.createdPrExternalId}`] : []),
     ...(outcome.blockReason !== undefined ? [`reason: ${outcome.blockReason}`] : []),
-    ...(outcome.preflightFindingCodes ?? []).map((c) => `preflight: ${c}`),
-    ...(outcome.requiredApprovers ?? []).map((a) => `approver: ${a}`),
-    ...(outcome.prRejectionReason !== undefined ? [`rejected: ${outcome.prRejectionReason}`] : []),
-    ...(outcome.recoveryDisposition !== undefined
-      ? [`recover: ${outcome.recoveryDisposition}`]
-      : []),
-    ...(outcome.recoveryActionHint !== undefined ? [`hint: ${outcome.recoveryActionHint}`] : []),
-    ...(outcome.executionErrorCode !== undefined ? [`error: ${outcome.executionErrorCode}`] : []),
+    ...governedDeliveryOutcomeDetails(outcome, outcome.prRejectionReason),
   ];
 }
 
@@ -671,33 +648,13 @@ function PrOutcome({
   readonly outcome: GitDeliveryPrExecuteResponse | null;
   readonly error: string | null;
 }): ReactNode {
-  if (error !== null) {
-    return (
-      <p role="alert" style={{ font: "var(--text-body-sm)", color: "var(--feedback-danger)" }}>
-        <InfoIcon size={12} /> {error}
-      </p>
-    );
-  }
-  if (outcome === null) return null;
-  const codes = outcomeCodes(outcome);
   return (
-    <div
-      data-testid="gpr-outcome"
-      style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}
-    >
-      <p style={{ font: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}>
-        <CheckIcon size={12} /> {outcome.actionKind}: {outcome.status}
-      </p>
-      {codes.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", font: "var(--text-caption)" }}>
-          {codes.map((code) => (
-            <li key={code} style={{ color: "var(--fg-muted)" }}>
-              {code}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
+    <GovernedDeliveryOutcome
+      testId="gpr-outcome"
+      result={outcome}
+      error={error}
+      details={outcome === null ? [] : outcomeCodes(outcome)}
+    />
   );
 }
 
@@ -934,7 +891,7 @@ function useGovernedPrDescriptionActions(
 
   const handleError = (err: unknown, token: number): void => {
     if (token !== seq.current) return;
-    setState((s) => ({ ...s, busy: false, error: formatError(err) }));
+    setState((s) => ({ ...s, busy: false, error: formatGovernedDeliveryError(err) }));
   };
 
   const runPreview = (input: GitDeliveryPrDescriptionPreviewInput): void => {
@@ -1480,15 +1437,6 @@ function PrDescriptionPanel({
 
 // ─── Card body ─────────────────────────────────────────────────────────────────────────────────────
 
-function liveTextFor(async: Pick<PrAsyncState, "busy" | "error" | "outcome" | "preview">): string {
-  if (async.busy) return "Pull request action running.";
-  if (async.error !== null) return `Pull request action failed: ${async.error}`;
-  if (async.outcome !== null) return `Pull request ${async.outcome.status}.`;
-  if (async.preview !== null)
-    return `Preview ready. Recommendation: ${async.preview.recommendation}.`;
-  return "";
-}
-
 interface GovernedPullRequestBodyProps {
   readonly client: GovernedPullRequestClient;
   readonly projectId: string;
@@ -1632,12 +1580,15 @@ function derivePrRenderState(
 ): PrRenderState {
   const { canPreview, canExecute } = derivePrFormFlags(form);
   const visible = derivePrVisibleState(async, previewedKey, actionKey, prTargetKeyOf(form));
-  const liveText = liveTextFor({
-    busy: async.busy,
-    error: visible.visibleError,
-    outcome: visible.visibleOutcome,
-    preview: visible.visiblePreview,
-  });
+  const liveText = governedDeliveryLiveText(
+    {
+      busy: async.busy,
+      error: visible.visibleError,
+      outcome: visible.visibleOutcome,
+      preview: visible.visiblePreview,
+    },
+    "Pull request",
+  );
   return { canPreview, canExecute, ...visible, liveText };
 }
 

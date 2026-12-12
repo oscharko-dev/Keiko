@@ -1,6 +1,6 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,15 +13,22 @@ test.afterAll(() => {
   }
 });
 
+// The server reports canonical paths (macOS resolves `/var/…` to `/private/var/…`), and the mocked
+// BFF compares roots exactly, so the fixtures live under the canonical temp directory, as
+// `e2eStateDir` does.
+function canonicalTempDir(): string {
+  return realpathSync(tmpdir());
+}
+
 function createProject(): string {
-  const root = mkdtempSync(join(tmpdir(), "keiko-e2e-git-"));
+  const root = mkdtempSync(join(canonicalTempDir(), "keiko-e2e-git-"));
   tempProjects.push(root);
   writeFileSync(join(root, "package.json"), '{"name":"old"}\n', "utf8");
   return root;
 }
 
 function createNestedProject(): { readonly parent: string; readonly nested: string } {
-  const parent = mkdtempSync(join(tmpdir(), "keiko-e2e-git-parent-"));
+  const parent = mkdtempSync(join(canonicalTempDir(), "keiko-e2e-git-parent-"));
   const nested = join(parent, "SpringAI Showcase");
   tempProjects.push(parent);
   mkdirSync(nested);
@@ -191,9 +198,10 @@ test(`Files window shows Git status and opens diff ${TAG}`, async ({ page }) => 
   // #2955 follow-up: the row's ACCESSIBLE NAME now spells the status out ("Git modified: …")
   // instead of repeating the bare "M" glyph, which is only the visible short form. Matching the
   // spelled-out name is both current and a stronger assertion — "M" alone also matches a file whose
-  // name happens to contain it.
+  // name happens to contain it. The row also carries the file size between the name and the
+  // status, so anchor on the spelled-out status phrase with its path rather than on adjacency.
   await expect(
-    filesWindow.getByRole("treeitem", { name: /package\.json Git modified/u }),
+    filesWindow.getByRole("treeitem", { name: /^package\.json .*Git modified: package\.json$/u }),
   ).toBeVisible();
 
   await filesWindow.getByRole("button", { name: "View Git diff for package.json" }).click();
@@ -218,7 +226,11 @@ test(`Files window recognizes Git after entering a nested project ${TAG}`, async
   await filesWindow.getByRole("treeitem", { name: "SpringAI Showcase" }).click();
 
   await expect(filesWindow.getByText(/Git main 1 changed file/u)).toBeVisible();
-  await expect(filesWindow.getByRole("treeitem", { name: /pom\.xml Git modified/u })).toBeVisible();
+  await expect(
+    filesWindow.getByRole("treeitem", {
+      name: /^pom\.xml .*Git modified: SpringAI Showcase\/pom\.xml$/u,
+    }),
+  ).toBeVisible();
 
   await filesWindow
     .getByRole("button", { name: "View Git diff for SpringAI Showcase/pom.xml" })

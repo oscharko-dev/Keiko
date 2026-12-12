@@ -318,7 +318,7 @@ describe("retrieveMemoryContext — AC4 stale suppression", () => {
     }
   });
 
-  it("omits proposed memories from retrieval results until accepted", () => {
+  it("omits proposed memories from retrieval results", () => {
     const accepted = buildRecord({ id: "accepted", body: "formatter is biome", updatedAt: now });
     const proposed = buildRecord({
       id: "proposed",

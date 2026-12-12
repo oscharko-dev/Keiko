@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { TARGET, PR, payload, response } from "./git-journey-test-support.js";
-import { readGitJourneyFacts } from "./git-journey-facts.js";
-import { buildGitJourneyReadArgv } from "./git-journey-read-argv.js";
+import {
+  TARGET,
+  PR,
+  payload,
+  response,
+} from "../../../tests/support/github-cli-regression/test-support/git-journey-test-support.js";
+import { readLegacyGitJourneyFacts as readGitJourneyFacts } from "../../../tests/support/github-cli-regression/test-support/observation-argv.test-support.js";
+import { buildGitJourneyReadArgv } from "../../../tests/support/github-cli-regression/test-support/journey-argv.test-support.js";
 import type { CommandResult } from "./types.js";
 
 function fixture(value = payload()): {

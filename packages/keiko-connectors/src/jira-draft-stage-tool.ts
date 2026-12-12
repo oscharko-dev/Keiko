@@ -73,7 +73,7 @@ export interface JiraDraftActivity {
 export interface JiraDraftToolDeps<Context extends ManagedMcpInvocationContext> {
   readonly store: JiraDraftStore;
   /** Binds a draft to the Chat that started it. */
-  readonly owner: (context: Context) => string;
+  readonly owner: (context: Context) => string | Promise<string>;
   readonly activity?: ((activity: JiraDraftActivity, context: Context) => void) | undefined;
   /** Prepares the exact reviewed fields and privately binds their source revisions before staging. */
   readonly prepareRequirements?:
@@ -496,7 +496,7 @@ export async function executeJiraDraftStageTool<Context extends ManagedMcpInvoca
     return fieldRefusalResult(firstField);
   }
   const appended = deps.store.append(
-    deps.owner(context),
+    await deps.owner(context),
     args.draftId,
     connectionFingerprint(connection),
     items,

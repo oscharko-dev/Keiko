@@ -1,30 +1,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
-  acceptMemoryProposal,
-  applyMemoryConsolidationReviewItem,
-  archiveMemory,
-  cancelMemoryConsolidationJob,
   correctMemory,
+  deleteAllWindowMemories,
   deleteMemory,
   editMemory,
   fetchMemories,
   fetchMemory,
-  fetchCorrectionPredecessors,
-  fetchMemoryConsolidationJob,
-  fetchMemoryReviewQueue,
   fetchRecentCaptures,
-  loadMemoryAutonomyMode,
   forgetMemory,
-  forgetMemories,
   pinMemory,
-  rejectMemoryProposal,
-  persistMemoryAutonomyMode,
-  resolveMemoryConflict,
-  startMemoryConsolidation,
   unpinMemory,
 } from "./memory-api";
-import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
+import { loadMemoryAutonomyMode, persistMemoryAutonomyMode } from "./memory-session-api";
+import {
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+  type ClientDiagnosticWriter,
+} from "./client-diagnostics";
 import {
   notifyCompletedChatMemoryChanges,
   subscribeMemoryVaultViewChanges,
@@ -37,129 +30,52 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe("memory consolidation API helpers", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("posts explicit settings when starting a consolidation job", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ job: { job: { id: "job-1", state: "queued" } } }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await startMemoryConsolidation({
-      jaccardThreshold: 0.9,
-      staleConfidenceThreshold: 0.2,
-      maxAgeMs: 1_000,
-      maxClustersPerRun: 25,
-      maxRecordsPerRun: 500,
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/consolidation/jobs",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({
-          settings: {
-            jaccardThreshold: 0.9,
-            staleConfidenceThreshold: 0.2,
-            maxAgeMs: 1_000,
-            maxClustersPerRun: 25,
-            maxRecordsPerRun: 500,
-          },
-        }),
-        headers: expect.objectContaining({
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-Keiko-CSRF": "1",
-        }),
-      }),
-    );
-  });
-
-  it("posts the reviewed consolidation preconditions and proposal body override", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockImplementation(() =>
-        Promise.resolve(jsonResponse({ application: { outcome: "applied" } })),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await applyMemoryConsolidationReviewItem("job 1", "item/2", [
-      { memoryId: "mem-1" as MemoryId, expectedUpdatedAt: 42 },
-    ]);
-    await acceptMemoryProposal("proposal 1", {
-      bodyOverride: "Reviewed body",
-      predecessorId: "predecessor-1" as MemoryId,
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/consolidation/jobs/job%201/review-items/item%2F2/apply",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({
-          preconditions: [{ memoryId: "mem-1", expectedUpdatedAt: 42 }],
-        }),
-      }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/proposals/proposal%201/accept",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({
-          bodyOverride: "Reviewed body",
-          predecessorId: "predecessor-1",
-        }),
-      }),
-    );
-  });
-
-  it("fetches a consolidation job by id", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ job: { job: { id: "job-2", state: "running" } } }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await fetchMemoryConsolidationJob("job 2");
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/consolidation/jobs/job%202",
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          Accept: "application/json",
-        }),
-      }),
-    );
-  });
-
-  it("posts to the cancel endpoint for a consolidation job", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ job: { job: { id: "job-3", state: "canceled" } } }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await cancelMemoryConsolidationJob("job/3");
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/consolidation/jobs/job%2F3/cancel",
-      expect.objectContaining({
-        method: "POST",
-        body: "{}",
-        headers: expect.objectContaining({
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-Keiko-CSRF": "1",
-        }),
-      }),
-    );
-  });
-});
-
 describe("memory governance API helpers", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+
+  const id = "private-memory" as MemoryId;
+  const failedMutation = vi.fn<() => Promise<never>>();
+  it.each([
+    ["memory entry deleted", (): Promise<unknown> => deleteMemory(id, failedMutation, 8)],
+    [
+      "memory entry corrected",
+      (): Promise<unknown> => correctMemory(id, { body: "private body" }, failedMutation),
+    ],
+    ["memory entry pinned", (): Promise<unknown> => pinMemory(id, failedMutation)],
+    ["memory entry unpinned", (): Promise<unknown> => unpinMemory(id, failedMutation)],
+    [
+      "memory entries cleared",
+      (): Promise<unknown> => deleteAllWindowMemories("private revision", failedMutation),
+    ],
+  ] as const)(
+    "reports failure and actual duration for %s without content",
+    async (stage, mutate) => {
+      const writer = vi.fn<ClientDiagnosticWriter>();
+      setClientDiagnosticWriter(writer);
+      writer.mockClear();
+      const clock = vi.spyOn(performance, "now").mockReturnValueOnce(125).mockReturnValueOnce(172);
+      failedMutation.mockRejectedValueOnce(new Error("private error"));
+      try {
+        await expect(mutate()).rejects.toThrow("private error");
+        expect(writer.mock.calls.map(([, meta]) => meta)).toEqual([
+          expect.objectContaining({ stageReport: { stage, phase: "started", ordinal: 1 } }),
+          expect.objectContaining({ kind: "other", failureStage: stage }),
+          expect.objectContaining({
+            stageReport: { stage, phase: "settled", ordinal: 1, durationMs: 47 },
+          }),
+        ]);
+        const [start, failure, settled] = writer.mock.calls.map(([, meta]) => meta?.correlationId);
+        expect(start).toBeTypeOf("string");
+        expect([failure, settled]).toEqual([start, start]);
+        expect(JSON.stringify(writer.mock.calls)).not.toContain("private");
+      } finally {
+        clock.mockRestore();
+        resetClientDiagnosticWriter();
+      }
+    },
+  );
 
   it("issues one removal for duplicate completed actions and leaves pending decisions alone", () => {
     const listener = vi.fn();
@@ -275,34 +191,6 @@ describe("memory governance API helpers", () => {
     }
   });
 
-  it("posts selector-based forget requests with explicit acknowledgement", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ forgotten: true, memoryIds: ["m-1"], count: 1 }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await forgetMemories({
-      selector: { kind: "by-type", scope: { kind: "global" }, type: "preference" },
-      reason: "remove global stale preferences",
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/forget",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({
-          acknowledged: true,
-          selector: { kind: "by-type", scope: { kind: "global" }, type: "preference" },
-        }),
-        headers: expect.objectContaining({
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-Keiko-CSRF": "1",
-        }),
-      }),
-    );
-  });
-
   it("sends delete requests as acknowledged tombstone deletions", async () => {
     const fetchMock = vi
       .fn()
@@ -351,42 +239,6 @@ describe("memory governance API helpers", () => {
     await deleteMemory("mem 1");
     expect(deleteMemory).toHaveProperty("length", 1);
   });
-
-  it("posts conflict-resolution requests to the literal conflict route", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse({
-        resolved: true,
-        winner: "m-new",
-        losers: ["m-old"],
-        supersessionEdgeIds: ["edge-1"],
-        transitions: [],
-      }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    await resolveMemoryConflict({
-      winner: "m-new" as MemoryId,
-      losers: ["m-old" as MemoryId],
-      reason: "reviewed by operator",
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/conflicts/resolve",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({
-          winner: "m-new",
-          losers: ["m-old"],
-          reason: "reviewed by operator",
-        }),
-        headers: expect.objectContaining({
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-Keiko-CSRF": "1",
-        }),
-      }),
-    );
-  });
 });
 
 describe("memory BFF boundary helpers", () => {
@@ -394,50 +246,29 @@ describe("memory BFF boundary helpers", () => {
     vi.unstubAllGlobals();
   });
 
-  it("encodes list, detail, lifecycle, correction, and proposal routes", async () => {
+  it("encodes the list, detail, edit, pin and forget routes", async () => {
     const fetchMock = vi.fn(() => Promise.resolve(jsonResponse({ memory: { id: "mem 1" } })));
     vi.stubGlobal("fetch", fetchMock);
 
     await fetchMemories({
       query: "atlas rust",
-      scope: ["global", "workspace"],
-      type: ["preference", "semantic-fact"],
-      status: ["accepted"],
-      sensitivity: ["public", "confidential"],
+      status: ["accepted", "proposed"],
       limit: 25,
       offset: 50,
     });
-    await fetchRecentCaptures({ since: 123, scope: ["project", "workspace"], limit: 10 });
-    await fetchMemoryReviewQueue();
-    await fetchCorrectionPredecessors("proposal 1");
+    await fetchRecentCaptures({ since: 123, limit: 10 });
     await fetchMemory("mem 1" as MemoryId);
-    await editMemory("mem 1" as MemoryId, {
-      body: "corrected preference",
-      tags: ["release", "rag"],
-      sensitivity: "confidential",
-    });
+    await editMemory("mem 1" as MemoryId, { body: "corrected preference" });
     await pinMemory("mem 1" as MemoryId);
     await unpinMemory("mem 1" as MemoryId);
-    await archiveMemory("mem 1" as MemoryId);
     await forgetMemory("mem 1" as MemoryId);
-    await correctMemory("mem 1" as MemoryId, "new canonical body");
-    await acceptMemoryProposal("proposal 1");
-    await rejectMemoryProposal("proposal 1", "not applicable");
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory?q=atlas+rust&scope=global%2Cworkspace&type=preference%2Csemantic-fact&status=accepted&sensitivity=public%2Cconfidential&limit=25&offset=50",
+      "/api/memory?view=personal&q=atlas+rust&status=accepted%2Cproposed&limit=25&offset=50",
       expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }),
     );
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory?since=123&order=desc&scope=project%2Cworkspace&limit=10",
-      expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/review-queue",
-      expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/proposals/proposal%201/correction-predecessors",
+      "/api/memory?view=personal&since=123&order=desc&limit=10",
       expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }),
     );
     expect(fetchMock).toHaveBeenCalledWith(
@@ -448,11 +279,7 @@ describe("memory BFF boundary helpers", () => {
       "/api/memory/mem%201",
       expect.objectContaining({
         method: "PATCH",
-        body: JSON.stringify({
-          body: "corrected preference",
-          tags: ["release", "rag"],
-          sensitivity: "confidential",
-        }),
+        body: JSON.stringify({ body: "corrected preference" }),
         headers: expect.objectContaining({ "X-Keiko-CSRF": "1" }),
       }),
     );
@@ -465,37 +292,11 @@ describe("memory BFF boundary helpers", () => {
       }),
     );
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/mem%201/archive",
-      expect.objectContaining({
-        method: "POST",
-        body: "{}",
-        headers: expect.objectContaining({ "X-Keiko-CSRF": "1" }),
-      }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
       "/api/memory/mem%201/forget",
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({ acknowledged: true }),
         headers: expect.objectContaining({ "X-Keiko-CSRF": "1" }),
-      }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/mem%201/correct",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ body: "new canonical body" }),
-      }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/proposals/proposal%201/accept",
-      expect.objectContaining({ method: "POST", body: "{}" }),
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/memory/proposals/proposal%201/reject",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ reason: "not applicable" }),
       }),
     );
   });

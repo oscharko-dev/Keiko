@@ -63,7 +63,7 @@ interface WorkflowManifestOptions {
   readonly governedHandoff?: EvidenceManifest["governedHandoff"];
   readonly includeDiff?: boolean | undefined;
   readonly redactString?: ((value: string) => string) | undefined;
-  readonly autonomy?: EvidenceManifest["autonomy"] | undefined;
+  readonly autonomy?: EvidenceManifest["autonomy"];
 }
 
 const KIND_TO_TASK_TYPE: Readonly<Record<WorkflowRunKind, TaskType>> = {

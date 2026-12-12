@@ -146,3 +146,10 @@
     display: none;
   }
 }
+
+.cmpToolDetails {
+  max-block-size: 15rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

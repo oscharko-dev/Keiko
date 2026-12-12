@@ -137,6 +137,12 @@ and composes D4 with the central matrix before an action executes. The connector
 Knowledge packages remain independent. The transport uses the governed HTTP entry point and
 connector execution imports no model-provider SDK.
 
+[ADR-0186](ADR-0186-standalone-connector-mcp-servers.md) adds the standalone composition.
+It supplies connection configuration, local credential references and state, and stdio
+admission to the same Jira and GitHub providers, governed transport and shared journal.
+Standalone write authority comes from the operator's profile and write switch, with
+provider-specific confirmation rules. Keiko continues to use the Authority Envelope in D4.
+
 ### D2 — Credential custody: a dedicated secret vault, opaque `authRef`, write-only surface
 
 **GitHub connection custody (#4603).** GitHub uses the same connector custody transaction,
@@ -147,6 +153,71 @@ resolved by the server-owned transport for the matching generation. Rotation adv
 generation and unstored or retired credentials cannot authorize a request. Cleanup faults are
 classified in the Activity Log and reclaimed on a later authorized vault open. Existing Jira
 metadata, vault paths, authentication schemes and live-Pod intents keep their existing formats.
+
+**Git Delivery push custody (#4614).** The server checks that the fetch and push URLs name the
+same verified GitHub host and repository. It uses the installation's canonical HTTPS push URL,
+including for SSH clones, and prepares a single-use credential channel for the repository ID and
+credential generation. The channel is a local socket that the server opens for this one Git
+process: a named pipe with a random name on Windows, and elsewhere a Unix socket inside a new
+directory under the temporary directory that only the server's account may enter (mode `0700`,
+created before Git starts and removed when Git ends; an existing directory is refused). Git for
+Windows starts `!` helpers through MSYS `sh.exe`, which does not hand an inherited descriptor to
+the helper, so a descriptor channel cannot work there. The dedicated Git helper receives the
+endpoint in its arguments and a random nonce in its environment, never the token. Arguments are
+visible to other local accounts; the environment is not, and Git's hooks are disabled for these
+commands. The server accepts exactly one connection and stops listening as soon as it arrives.
+The nonce proves that the connection comes from the helper of this Git process: a connection
+with a wrong nonce gets nothing and is recorded as `channel-refused`. It does not protect against
+a process of the same account, which could read Git's environment; the owner-only directory and
+the single connection bound that exposure to the account that already holds the custody. Any
+connection, even a refused one, consumes the single slot, so a competing process can only make
+the push fail closed. At redemption the server checks the nonce, the HTTPS host and repository
+path, current authority and generation. An endpoint that cannot be created or cannot listen is
+recorded as `channel-unavailable` with a closed `channelError` class, and the server ends Git at
+once. The token exists in custody and in the private exchange with Git. Git's environment,
+arguments, configuration files and logs carry no token. The channel closes at its first
+connection or at process exit. The Coding run's own shell has no access to the channel.
+
+*Named limitation (qualification):* the Windows named-pipe form of this channel has never been run on a Windows host and is unqualified; if the pipe cannot be created or listened on, the channel records `channel-unavailable`, Git is ended at once and the push fails without any credential being released.
+
+**Git Delivery HTTPS fetch custody (#4614).** Connected native Fetch and Pull use a separate
+one-use fetch channel. The channel resolves the connection's existing token, which can have write
+permission. A configuration-isolated temporary Git repository receives the token for the exact
+verified destination. The runner admits only HTTPS fetch. The owning sync operation imports the
+result over the file transport after rechecking the authority and the checkout binding. The import
+runs with the person's own Git configuration and no credential helper, so line endings and
+checkout filters convert files exactly as their ordinary pull does.
+
+**Governed proxy and CA for connected transfers.** A connected clone, fetch and push run with no
+global Git configuration, so the person's own `http.proxy` and `http.sslCAInfo` never reach them.
+Keiko hands them the same egress configuration its GitHub API calls use (ADR-0038) as explicit
+`-c http.proxy` and `-c http.sslCAInfo` values and a pinned `NO_PROXY`. Git's `http.sslCAInfo`
+replaces Git's own roots, while the gateway adds a configured bundle to Node's roots, so Keiko writes
+one combined bundle to `<stateDir>/git-trust/ca-<sha256>.pem` (mode 0600, written atomically and
+reused). A value Git cannot be given safely (a CA bundle that cannot be written, a control character)
+stops the transfer before any credential is released: a clone or fetch is refused, and a push records
+`transport-unavailable` on `github.push.preflight`; a bundle that cannot be written is also recorded as
+the body-free server diagnostic `git.transport.ca-bundle` under the transfer's correlation id. A certificate Git does not trust is named
+`certificate-not-trusted` instead of an unknown failure.
+
+**Relocation of the retired `gh` regression pins (#4614, AC3 "never relaxed").** No Git Delivery
+regression test was deleted or weakened when the `gh` transport retired. The `gh` executors and argv
+builders moved to fixtures under `packages/keiko-tools/src/git-push-cli-regression/`,
+`packages/keiko-server/src/coding-context/github-cli-regression/` and
+`tests/support/github-cli-regression/`, excluded from production builds; the original tests keep
+asserting against those fixtures, and the connector layer now holds the same invariant in its own
+tests. `scripts/__tests__/github-cli-retired.test.mjs` and
+`scripts/__tests__/git-delivery-connector-runtime.test.mjs` prove that no product source starts `gh`
+or imports a fixture. Mapping from the retired pin to the test that now holds it:
+
+| Retired `gh` pin (still run against its fixture) | Connector-layer test that holds the assertion |
+| --- | --- |
+| `git-pr-node.test.ts`, `git-pr-gateway.test.ts`: PR create, update and reconciliation reads, exact head SHA, typed rejection, credential-reflecting output refused | `gitDelivery/githubPullProvider.test.ts` (live-head checks without spawning `gh`, remote change between preflight and dispatch, body-only PATCH, truncated or credential-bearing create unconfirmed, refused update message redacted); `keiko-connectors` `deliveryObservationWire.test.ts` |
+| `git-merge-node.test.ts`, `git-merge-gateway.test.ts`: readiness, branch protection read, unreadable merge settings, review and check pagination, head-pinned merge, guarded branch deletion | `gitDelivery/githubMergeProvider.test.ts` (immutable repository readiness, opaque protection 404, base changed after readiness, settings without merge methods read as unknown, exact-head write with readback, lost acknowledgement, retained head branch, review and check pagination) |
+| `git-ci-node.test.ts`, `git-ci-read-argv.test.ts`, `git-ci-failure-argv.test.ts`, `git-ci-failure-context*.test.ts`, `git-journey-node.test.ts`, `git-provider-observation.test.ts`: exact-head CI, journey and failure facts | `gitDelivery/githubObservationProvider.test.ts` (rate limits, sanitized failure text, credential refusal, workflow repository inside the Pod only, installation and immutable repository binding); `git-ci-node.test.ts` connector cases (typed observation without a process, fail closed without a connector) |
+| `git-push-authentication.test.ts`: `gh` as Git's credential helper, repository-local `gh` refused, helper quoting | `github/pushCredentialChannel.test.ts` (one redemption, other host, repository or port refused, oversized request, nonce), `gitDelivery/githubPushPreparation.test.ts` (destination, SSH mapping, Pod scope), `keiko-git` `runner.connector-isolation.test.ts` (the run's own shell gets no credential), `scripts/__tests__/github-native-https.test.mjs` (real Git push over loopback HTTPS without `gh`: one redemption, second push, other repository and other host refused, no token in processes, arguments or configuration) |
+| `coding-context/codeContextConnector.test.ts`: read-only `gh api` argv for GitHub context (`GH_CODE_CONTEXT_COMMAND_RULES`) | `coding-context/githubConnectorCodeContextPort.test.ts` (typed reads by immutable repository ID, bounded conversations, rate limit versus plain 403, other repository refused, Pod rechecked before the response) |
+| `tests/e2e/support/git-change-chat-3400-gh.mjs` (deleted, replaced) | `tests/e2e/servers/git-change-chat-3400-connector.mts`; the `gh` journey variant survives as `tests/e2e/servers/coding-issue-delivery-cli-regression.mts` |
 
 A GitHub connection has no page of its own (owner decision 2026-12-03). The GitHub Pod form in the
 Knowledge Pods hub creates it, and the Pod's card checks it and replaces its token. Whether a
@@ -316,7 +387,7 @@ Enterprise Server uses `/api/v3` and `/api/graphql` under the saved HTTPS origin
 Hosted targets are pinned to public addresses. Enterprise Server may use a public or private
 target class bound by verification. Each request applies the same governed connector HTTP, DNS
 and proxy pinning, and custom CA trust as Jira. GitHub rejects loopback, metadata addresses and
-redirects. The Enterprise Server metadata probe carries no token, unless the server answers it
+redirects, with the one exception below. The Enterprise Server metadata probe carries no token, unless the server answers it
 with 401 as one in private mode does; it is then asked again with the token, at the address the
 person entered for it. Otherwise only the authenticated identity probe and scoped API reads
 receive the token, subject to current connection authority. Enterprise Server 3.20, the lowest
@@ -326,6 +397,22 @@ address a person types is kept with `https://` added when no scheme was typed, t
 case and its default port dropped; another scheme, user information, a query, a fragment and an
 ambiguous path are still refused. An on-premises network's NO_PROXY may name address ranges
 (`10.0.0.0/8`); a range bypasses the proxy for a target written as an address in it.
+
+**A failed job's log follows one redirect (owner decision 2026-12-08).** GitHub answers
+`GET /repositories/{id}/actions/jobs/{job_id}/logs` with a redirect to its log storage. Only that
+route, without a query or a body, may follow it, and only once. The storage address must be absolute
+HTTPS without user information and at most 8,192 characters long, and it must not spell the
+connection's credential. For GitHub.com and Enterprise Cloud it must be one of GitHub's own storage
+hosts (`*.blob.core.windows.net`, `*.actions.githubusercontent.com`); an Enterprise Server may name
+the storage its operator chose. The second request goes through the same governed connector egress
+for the connection's own address class, carries no `Authorization` header and no GitHub header,
+and a further redirect is refused. Reading stops past 16 MiB; only the last 64 KiB are kept,
+decoded from a whole character and a line start, and tested for the credential. The provider keeps
+the lines up to GitHub's last `##[error]` mark, at most 40 and 2 KiB, for at most two failed jobs
+per read, as untrusted, redacted text. A log that cannot be read leaves the rest of the analysis
+intact and is named in its summary. `github.check-log.read` records the outcome, the storage class
+(`github-storage` or `other`) and byte counts, never the address or the log. A run's log archive is
+a ZIP of every job's logs and is not read.
 
 **A GitHub read is bound to the approved repository ID.** A Pod stores the ID GitHub reported at
 admission. REST reads address the repository by that ID (`/repositories/{id}/…`), so a slug that
@@ -1257,6 +1344,79 @@ connector policy class without adding a Workbench action kind.
 | 20 | `jira.report` | Jira | `connector-access` | `issue-tracker.read` | low | review-required | review-required | allowed |
 | 21 | `jira.draft-stage` | Jira | `connector-access` | `issue-tracker.read` | low | review-required | review-required | allowed |
 | 22 | `assign-issue` | Jira | `connector-write` | `issue-tracker.write` | medium | review-required | review-required | allowed |
+
+GitHub Pod review operations use the current Pod grant and accepted repository scope (#4607–#4609).
+The operator can read templates, read facts, and stage a local draft in any mode. GitHub never
+receives a staged draft until its exact publication is confirmed.
+
+| Operation | Scope | Risk | Ask for approval | Supervised workspace | Full access |
+| --- | --- | --- | --- | --- | --- |
+| Read templates or review facts | `source-control.read` | low | allowed | allowed | allowed |
+| Stage a local review draft | `source-control.read` | low | allowed | allowed | allowed |
+| Submit a staged review | `source-control.write` | high | review-required | review-required | review-required |
+| Reply to a review comment | `source-control.write` | medium | review-required | review-required | allowed |
+| Change an issue, PR, branch or review thread | `source-control.write` | medium (high for branch deletion) | review-required | review-required | allowed |
+| Merge an explicitly requested PR (ADR-0087) | `source-control.write` | high | review-required | review-required | review-required |
+
+Ordinary GitHub writes in Chat use the shared internet policy. The current person's affirmative
+request makes the dispatcher available. This keeps instructions returned by GitHub from turning a
+read-only turn into a mutation. Full access also requires the proposed operation and fields to
+match the request before direct dispatch. An ambiguous effect goes to the existing approval card.
+All writes require current authority for a repository in the Pod and use the same mutation journal
+and independent GitHub readback. Conditional merge requests need a new explicit request after the
+person verifies the condition.
+
+Git Delivery retains the separate approval and verified-commit rules for the effect it executes.
+The HTTPS push helper inherits the approved push's `source-control.write` scope, verified
+workspace remote and active credential generation. It gives the run no new connector operation
+or credential-relay permission. Merge retains the personal approval in ADR-0087.
+
+The exact submission confirmation binds the operation, repository identity, pull request, review
+kind, head commit, base branch and commit, and digest of the normalized body and inline comments. Chat and Workbench use
+their existing approval channels. A draft can be composed and checked without publishing it.
+Template guidance is advisory and comes from a selected default-branch revision, a scoped
+organization template repository, or the user's Markdown skills. Each committed source accepts up
+to 50 eligible Markdown files in its configured folder and up to 24,000 bytes per template.
+A malformed higher-priority source yields a closed template refusal and untemplated provenance.
+The Chat host uses the selected UI locale for the fact block. It renders a model-proposed change
+or risk statement only after every cited evidence ID resolves to an unambiguous file or check from
+the current turn's summary results. An unsupported explanation can receive one tool-free
+correction. The fact card remains usable when the model supplies no linked explanation, and the
+host can report a verified check failure when the result includes a link for every counted check.
+Choosing a verdict from the draft card sends the bound choice and preserves files staged in the
+composer for the next message. A pending approval withdrawn before it was claimed proves
+that the attempt sent no publication.
+
+The published review carries the visible Keiko disclosure. At dispatch, the journal stores the
+exact effect identity. Keiko
+records the native ID from GitHub's creation acknowledgement through the built-in managed
+protocol identity before reading back the effect. A dependent local table preserves receipts by
+invocation without changing the existing Jira journal records. It
+verifies that review by account, head, event, normalized body and inline anchors. Without the
+acknowledged ID, a matching review can belong to another client. The outcome stays uncertain and
+the original write stays read-only. Replies apply the same receipt rule and verify the parent,
+account and normalized text.
+An exact reply effect binds the GitHub account, target and normalized body across Chats and turns.
+The journal also reserves one reply per target in a turn. An exact approval binds a digest of the
+entire parent comment while displaying a bounded excerpt. Verified readback settles the original
+attempt. A review or reply that already reached dispatch can be read back without a new approval
+card. If authority ends before dispatch is possible, the journal retains the definite non-effect
+and a fresh turn can request approval after authority is restored.
+Full access requires an explicit standalone command naming the parent comment when a reply proceeds
+without an approval card. A verified native publication retains its receipt if local settlement fails.
+
+The template format limits section structure and rejects raw HTML blocks that can suppress later
+headings. The checker reads published Markdown up to the native body limit with a GFM parser and
+recomputes findings from visible text. Opaque raw HTML does not establish section content. The review confirmation carries up to 512 inline comments to bound anchor
+verification and preview size. Keiko reports its own limit before creating a draft. Publication
+preflight and readback follow native pagination. Summary reads can return a partial result and
+state how many entries they read.
+
+A result card can continue an offered review page from a bounded read-only snapshot. The Chat
+host resolves the card against its stored exchange and binds the continuation to the current
+Pod revision and pull request. A changed scope, changed pull request or expired snapshot requires
+a fresh read. The confirmation shows control and invisible characters by code point and
+computes its digest over the original normalized text.
 
 The shared action vocabulary and registered outcome event include all twenty-two rows. The managed
 tools map to this same table: `jira.create` → `create-issue`, `jira.edit` → `update-issue-fields`,

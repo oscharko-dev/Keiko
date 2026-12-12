@@ -46,6 +46,9 @@ import {
 const cleanups: (() => void)[] = [];
 
 afterEach(() => {
+  // Several tests spy on the shared Timeout prototype and on globalThis.setTimeout. A spy left in
+  // place carries its call count into whichever test the shuffled order runs next.
+  vi.restoreAllMocks();
   while (cleanups.length > 0) cleanups.pop()?.();
 });
 

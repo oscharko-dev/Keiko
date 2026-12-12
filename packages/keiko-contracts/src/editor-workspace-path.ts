@@ -19,7 +19,7 @@ import { isContainedAgentPath } from "./editor-agent-path.js";
 // A root-relative POSIX file identifier: no leading slash, no drive/UNC prefix, no `..` segment,
 // no NUL — i.e. exactly what `isContainedAgentPath` accepts. The empty string is reserved for
 // "no active file" and is intentionally NOT a valid identifier.
-export type RootRelativeFileIdentifier = string;
+export type RootRelativeFileIdentifier = string; // NOSONAR typescript:S6564 -- the name is the contract
 
 // Outcome of resolving a candidate path against a workspace root.
 export type WorkspaceFileIdentifierResolution =

@@ -33,6 +33,7 @@ import type {
   GitDeliveryPrPreviewResponse,
   GitDeliveryPushPreviewResponse,
 } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import type { GitRepositoryStatusResponse } from "@/lib/types";
 import type { GitEditorDiffResponse } from "@oscharko-dev/keiko-contracts";
 import {
@@ -50,6 +51,7 @@ import { GitClientWindow } from "./GitClientWindow";
 import { parseUnifiedDiff } from "../shared/diffParser";
 import { notifyWorkspaceFileMutated } from "../workspace-file-events";
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
+import { notifyProjectRemoved } from "../../../hooks/useChatSession";
 import type { WindowCfgValue } from "../../../windows/types";
 
 // Issue #3400 — the "Connect to Chat" dialog calls fetchChats/connectGitChangeToChat directly
@@ -70,11 +72,14 @@ vi.mock("@/lib/api", async () => {
 
 const nativeFileDialogMock = vi.hoisted(() => ({
   pickWithNativeDialog: vi.fn(),
+  // The folder button asks when the hook has not answered yet; a platform without a chooser says no.
+  nativeFileDialogSupported: vi.fn(() => Promise.resolve(false)),
 }));
 
 vi.mock("@/lib/native-file-dialog", () => nativeFileDialogMock);
+const nativeFileDialogCapability = vi.hoisted(() => ({ supported: true }));
 vi.mock("../../../hooks/useNativeFileDialogCapability", () => ({
-  useNativeFileDialogCapability: (): boolean => true,
+  useNativeFileDialogCapability: (): boolean => nativeFileDialogCapability.supported,
 }));
 
 // ─── ResizeObserver stub (no global shim in vitest.setup.ts) ──────────────────
@@ -689,6 +694,49 @@ describe("GitClientWindow — repository list", () => {
     expect(screen.queryByRole("button", { name: /app/ })).not.toBeInTheDocument();
   });
 
+  // #4667 review: a person's repository whose parent became inaccessible is refused only because its
+  // name cannot be resolved. It stays listed like a gone folder, so it can be removed.
+  it("keeps listing a registration refused only for an unresolvable name", async () => {
+    const locked = {
+      ...makeRepo("/work/locked", "locked"),
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name" as const,
+    };
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects: [REPO_A, locked] })),
+    });
+    const user = userEvent.setup();
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    // It reads as unavailable, says where it is removed, and choosing it reconnects nothing.
+    const row = screen.getByRole("button", { name: /locked/ });
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveAccessibleDescription(/remove the repository in the Coding Workbench/u);
+    expect(row).toHaveTextContent("Unavailable");
+    await user.click(row);
+    expect(client.reconnectRepository).not.toHaveBeenCalled();
+  });
+
+  // An id built from the path split at a space into two references, so the note was no longer the
+  // row's description (#4667 review).
+  it("keeps the note as the description of an unavailable row whose path has a space", async () => {
+    const spaced = {
+      ...makeRepo("/work/My Repo", "My Repo"),
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name" as const,
+    };
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects: [REPO_A, spaced] })),
+    });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /My Repo/ })).toHaveAccessibleDescription(
+      /remove the repository in the Coding Workbench/u,
+    );
+  });
+
   // #3652: a transient repository-list failure left Recent repositories empty with an error and no
   // way to retry — the list was requested again only after an unrelated re-pair or a successful
   // add-repository flow, stranding the normal selection path.
@@ -710,6 +758,25 @@ describe("GitClientWindow — repository list", () => {
 
     expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /beta/ })).toBeInTheDocument();
+  });
+
+  // #4667: a repository removed in the Coding Workbench leaves an open Git window's list at once,
+  // instead of staying offered until a later reload.
+  it("drops a repository another surface removed from its list", async () => {
+    let projects = [REPO_A, REPO_B];
+    const client = makeClient({ listRepositories: vi.fn(() => Promise.resolve({ projects })) });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /beta/ })).toBeInTheDocument();
+
+    projects = [REPO_A];
+    act(() => {
+      notifyProjectRemoved(REPO_B.path);
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /beta/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /alpha/ })).toBeInTheDocument();
   });
 
   it("revalidates a repo without registering it again before persisting the path", async () => {
@@ -1538,6 +1605,57 @@ describe("GitClientWindow — repository list", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  // #4667: a list read after an unrelated removal keeps a failed switch and its Retry; a removal of
+  // the repository the switch failed for takes that failure with it.
+  it.each([
+    ["keeps a failed switch when another repository is removed", "/repos/gamma", true],
+    ["drops a failed switch when its repository is removed", REPO_B.path, false],
+  ])("%s", async (_case, removedPath, kept) => {
+    const user = userEvent.setup();
+    const gamma = makeRepo("/repos/gamma", "gamma");
+    let projects = [REPO_A, REPO_B, gamma];
+    let attempts = 0;
+    const client = makeClient({
+      listRepositories: vi.fn(() => Promise.resolve({ projects })),
+      reconnectRepository: vi.fn((path: string) => {
+        if (path !== REPO_B.path) return Promise.resolve(makeProjectResponse(REPO_A));
+        attempts += 1;
+        if (attempts === 1) return Promise.reject(new Error("folder moved"));
+        return Promise.resolve(makeProjectResponse(REPO_B));
+      }),
+    });
+    render(<GitClientWindow client={client} />);
+    await user.click(await screen.findByRole("button", { name: /beta/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Repository reconnection failed: folder moved",
+    );
+    const listReads = vi.mocked(client.listRepositories).mock.calls.length;
+
+    projects = projects.filter((project) => project.path !== removedPath);
+    act(() => {
+      notifyProjectRemoved(removedPath);
+    });
+    await waitFor(() =>
+      expect(vi.mocked(client.listRepositories).mock.calls).toHaveLength(listReads + 1),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /alpha/ })).toBeInTheDocument(),
+    );
+
+    if (!kept) {
+      expect(screen.queryByRole("alert")).toBeNull();
+      return;
+    }
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Repository reconnection failed: folder moved",
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(vi.mocked(client.getStatus).mock.calls.at(-1)?.[0]).toBe(REPO_B.path),
+    );
+    expect(attempts).toBe(2);
+  });
+
   // CodeRabbit on #4553: a list load that fails after a failed switch owns the shown error, so
   // Retry reloads the list instead of connecting the earlier repository.
   it("retries the repository list when it fails after a failed switch", async () => {
@@ -2250,10 +2368,85 @@ describe("GitClientWindow — add-repository dialog", () => {
           destinationPath: "/tmp/repo",
         },
         expect.any(String),
+        { onProgress: expect.any(Function), signal: expect.any(AbortSignal) },
       ),
     );
     await waitFor(() => expect(client.reconnectRepository).toHaveBeenCalledWith(REPO_A.path));
     expect(client.registerRepository).not.toHaveBeenCalled();
+  });
+
+  it("keeps a standing refusal when the chooser is cancelled and focuses a picked path", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      registerRepository: vi.fn(async () => {
+        throw new ApiError("PATH_NOT_FOUND", "The path does not exist.", 400);
+      }),
+    });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Connect repository" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Open local repository" }));
+    const field = within(dialog).getByLabelText("Local repository path");
+    await user.type(field, "/home/me/missing");
+    await user.click(within(dialog).getByRole("button", { name: "Open repository" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This folder does not exist.",
+    );
+    const choose = within(dialog).getByRole("button", { name: "Choose local repository" });
+    nativeFileDialogMock.pickWithNativeDialog.mockResolvedValueOnce({ kind: "cancelled" });
+    await user.click(choose);
+    await waitFor(() => expect(choose).not.toHaveAttribute("aria-disabled"));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("This folder does not exist.");
+    nativeFileDialogMock.pickWithNativeDialog.mockResolvedValueOnce({
+      kind: "picked",
+      paths: ["/home/me/existing-repo"],
+    });
+    await user.click(choose);
+    await waitFor(() => expect(field).toHaveValue("/home/me/existing-repo"));
+    expect(field).toHaveFocus();
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("clears a refusal when the person switches to the other way of adding", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      registerRepository: vi.fn(async () => {
+        throw new ApiError("PATH_NOT_FOUND", "The path does not exist.", 400);
+      }),
+    });
+    render(<GitClientWindow client={client} />);
+    expect(await screen.findByRole("button", { name: /alpha/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Connect repository" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Open local repository" }));
+    await user.type(within(dialog).getByLabelText("Local repository path"), "/home/me/missing");
+    await user.click(within(dialog).getByRole("button", { name: "Open repository" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "This folder does not exist.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Clone repository" }));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("says why the folder button does nothing where Keiko has no folder chooser", async () => {
+    const user = userEvent.setup();
+    nativeFileDialogCapability.supported = false;
+    try {
+      render(<GitClientWindow client={makeClient()} />);
+      await user.click(await screen.findByRole("button", { name: "Connect repository" }));
+      const dialog = screen.getByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Open local repository" }));
+      const choose = within(dialog).getByRole("button", { name: "Choose local repository" });
+      expect(choose).toHaveAttribute("aria-disabled", "true");
+      await user.click(choose);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+        "Folder selection is not available in this Keiko session.",
+      );
+      expect(nativeFileDialogMock.pickWithNativeDialog).not.toHaveBeenCalled();
+    } finally {
+      nativeFileDialogCapability.supported = true;
+    }
   });
 
   it("Open local mode picks a folder and calls registerRepository with {path}", async () => {
@@ -2294,7 +2487,10 @@ describe("GitClientWindow — add-repository dialog", () => {
   it.each([
     [{ kind: "busy" } as const, "Another folder chooser is already open."],
     [{ kind: "unsupported" } as const, "Folder selection is not available in this Keiko session."],
-    [{ kind: "error", message: "Picker failed" } as const, "Picker failed"],
+    [
+      { kind: "error", message: "Picker failed" } as const,
+      "The folder chooser could not be opened. Enter the folder path instead.",
+    ],
   ])("surfaces native picker outcome %#", async (outcome, expectedMessage) => {
     const user = userEvent.setup();
     nativeFileDialogMock.pickWithNativeDialog.mockResolvedValue(outcome);
@@ -2855,6 +3051,49 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
 
     expect(search).not.toHaveFocus();
     expect(screen.getByRole("menuitemradio", { name: /main/ })).toHaveFocus();
+  });
+
+  it("creates a branch at a detached HEAD's commit so the work on it stays", async () => {
+    const user = userEvent.setup();
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const detached = { detached: true, branch: undefined, headCommit: commit } as const;
+    const client = makeClient({
+      getStatus: vi.fn(async () => makeStatus({ ...makeStatusWithChanges(), ...detached })),
+      getSummary: vi.fn(async () => makeSummary(detached)),
+      listBranches: vi.fn(async () =>
+        makeBranchList({
+          branches: [
+            { name: "main", headRefHash: "aaa", current: false },
+            { name: "feat/x", headRefHash: "bbb", current: false },
+          ],
+        }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByText("README.md")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "New branch" }));
+    const dialog = screen.getByRole("dialog", { name: "New branch" });
+    expect(within(dialog).getByRole("combobox", { name: "Base branch" })).toHaveTextContent(
+      "Current commit 0123456",
+    );
+    expect(dialog).toHaveTextContent("The branch starts at this commit");
+    await user.type(within(dialog).getByLabelText("Branch name"), "keep-work");
+    await user.click(within(dialog).getByRole("button", { name: "Create branch" }));
+
+    await waitFor(() =>
+      expect(client.branchCreate).toHaveBeenCalledWith({
+        projectId: REPO_A.path,
+        branchName: "keep-work",
+        baseBranchName: "HEAD",
+        startPointRefHash: commit,
+        startPointKind: "revision",
+      }),
+    );
+    expect(client.branchSwitch).toHaveBeenCalledWith({
+      projectId: REPO_A.path,
+      branchName: "keep-work",
+    });
   });
 
   it("restores focus to the branch trigger when the popup is dismissed", async () => {
@@ -3782,6 +4021,75 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       expect(screen.getByRole("alert")).toHaveTextContent("Resolve conflicted files"),
     );
     expect(screen.getByRole("button", { name: "Run sync: Resolve conflicts" })).toBeDisabled();
+  });
+
+  it("keeps the conflicted files listed while the person's merge is in progress", async () => {
+    const client = makeClient({
+      getStatus: vi.fn(async () =>
+        makeStatus({ ...makeStatusRich(true), operationInProgress: "merge" }),
+      ),
+      getSummary: vi.fn(async () =>
+        makeSummary({ conflictedCount: 1, clean: false, operationInProgress: "merge" }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const files = await screen.findByRole("navigation", { name: "Changed files" });
+    expect(within(files).getByText("merge.ts")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("A merge is in progress");
+  });
+
+  it.each(["merge", "rebase"] as const)(
+    "offers no commit, no new branch and no branch switch while a %s is in progress",
+    async (operation) => {
+      const client = makeClient({
+        getStatus: vi.fn(async () =>
+          makeStatus({ ...makeStatusRich(true), branch: "main", operationInProgress: operation }),
+        ),
+        getSummary: vi.fn(async () =>
+          makeSummary({ conflictedCount: 0, clean: false, operationInProgress: operation }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      await screen.findByRole("navigation", { name: "Changed files" });
+      expect(await screen.findByRole("button", { name: "New branch" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: /^Branch:/ })).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Create branch first" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Commit/ })).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(/Finish it or abort it in a terminal/u);
+      expect(client.branchSwitch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("passes no detached commit to the branch dialog while an operation is in progress", async () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const detached = { detached: true, branch: undefined, headCommit: commit } as const;
+    const client = makeClient({
+      getStatus: vi.fn(async () =>
+        makeStatus({ ...makeStatusWithChanges(), ...detached, operationInProgress: "rebase" }),
+      ),
+      getSummary: vi.fn(async () => makeSummary({ ...detached, operationInProgress: "rebase" })),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("A rebase is in progress");
+    expect(screen.queryByText(/Create a branch here/u)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New branch" })).toBeDisabled();
+  });
+
+  it("lists the work on a detached HEAD so a branch can keep it", async () => {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    const detached = { detached: true, branch: undefined, headCommit: commit } as const;
+    const client = makeClient({
+      getStatus: vi.fn(async () => makeStatus({ ...makeStatusWithChanges(), ...detached })),
+      getSummary: vi.fn(async () => makeSummary(detached)),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    const files = await screen.findByRole("navigation", { name: "Changed files" });
+    expect(within(files).getByText("README.md")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Detached HEAD at 0123456");
   });
 });
 

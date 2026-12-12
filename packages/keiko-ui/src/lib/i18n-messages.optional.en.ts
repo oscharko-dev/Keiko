@@ -954,6 +954,156 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.writeApproval.unavailable": "Action approval is currently unavailable",
   "chat.jira.writeApproval.title": "Review Jira action",
   "chat.jira.writeApproval.pending": "Waiting for your decision",
+  "chat.git.write.confirm": "Confirm Git change",
+  "chat.git.write.git.stage": "Stage changes",
+  "chat.git.write.git.unstage": "Unstage changes",
+  "chat.git.write.git.commit": "Commit staged changes",
+  "chat.git.write.git.branch-create": "Create and switch to a branch",
+  "chat.git.write.git.branch-switch": "Switch branch",
+  "chat.git.write.git.fetch": "Fetch from the remote",
+  "chat.git.write.git.pull": "Pull from the remote",
+  "chat.git.write.git.pr-checkout": "Check out a pull request",
+  "chat.git.write.git.push": "Push to the remote",
+  "chat.git.write.git.init": "Initialize a Git repository",
+  "chat.git.write.files": "Files ({count})",
+  "chat.git.write.fileList": "Files of this change",
+  "chat.git.write.changeTotals": "{kept} added or changed, {deleted} deleted",
+  "chat.git.write.change.added": "new",
+  "chat.git.write.change.modified": "changed",
+  "chat.git.write.change.deleted": "deleted",
+  "chat.git.write.previewLimit": "Only the first {shown} of {total} files are listed.",
+  "chat.git.write.branch": "Branch",
+  "chat.git.write.remote": "Remote",
+  "chat.git.write.upstream": "Upstream branch",
+  "chat.git.write.destination": "Destination",
+  "chat.git.write.revision": "Commit",
+  "chat.git.write.startPoint": "Starts at",
+  "chat.git.write.strategy": "Joined by",
+  "chat.git.write.strategy.rebase": "Rebase onto the remote branch",
+  "chat.git.write.strategy.merge": "Merge the remote branch",
+  "chat.git.write.pullRequest": "Pull request",
+  "chat.git.write.message": "Commit message",
+  "chat.git.approval.expiredHint":
+    "The approval expired before anyone decided, so nothing was changed in the repository. Ask again and approve while the card is open.",
+  "chat.git.approval.revokedHint":
+    "The approval was revoked, so nothing was changed in the repository. Ask again if you still want the change, then approve it.",
+  "chat.git.approval.outcomeUnknownHint":
+    "This card cannot show whether the change ran. Its result shows the outcome; if there is none, ask for the Git status.",
+  "chat.git.write.tool": "Git change",
+  "chat.git.read.tool": "Git look-up",
+  "chat.git.details": "View Git result",
+  "chat.git.state.done": "Done",
+  "chat.git.state.notChanged": "Nothing changed",
+  "chat.git.state.notApproved": "Not approved, nothing changed",
+  "chat.git.state.failed": "Could not complete",
+  "chat.git.outcome.files": "Files",
+  "chat.git.outcome.upToDate": "Already up to date.",
+  "chat.git.reason.protectedBranch":
+    "This branch is protected. Create a branch for the change first.",
+  "chat.git.reason.nothingStaged": "Nothing is staged, so there is nothing to commit.",
+  "chat.git.reason.noChangesToStage": "There are no changes to stage.",
+  "chat.git.reason.nothingToUnstage": "There is nothing staged to unstage.",
+  "chat.git.reason.someUnchanged": "Some of these files have no changes to stage.",
+  "chat.git.reason.someNotStaged": "Some of these files are not staged.",
+  "chat.git.reason.pathNotFound": "There is no file or folder with this name.",
+  "chat.git.reason.messagePolicy":
+    "The commit message does not meet this repository's commit rules.",
+  "chat.git.reason.conflictMarkers": "Staged files still contain conflict markers.",
+  "chat.git.reason.branchExists": "A branch with this name already exists.",
+  "chat.git.reason.branchCreatedNotSwitched":
+    "The branch was created, but Keiko could not switch to it.",
+  "chat.git.reason.branchMissing": "There is no branch with this name.",
+  "chat.git.reason.noCommitYet": "The repository has no commit yet.",
+  "chat.git.reason.noBranch": "No branch is checked out.",
+  "chat.git.reason.noRemote":
+    "No remote can be used for this. If the repository has several, name the one to use.",
+  "chat.git.reason.noUpstream": "This branch does not follow a remote branch yet.",
+  "chat.git.reason.nothingToPush": "There is nothing new to push.",
+  "chat.git.reason.uncommittedChanges": "There are uncommitted changes. Commit them first.",
+  "chat.git.reason.pullFirst":
+    "The remote branch has commits this branch does not have yet. Pull them first.",
+  "chat.git.reason.permissionDenied": "The remote does not allow this account to push here.",
+  "chat.git.reason.diverged":
+    "This branch and the remote branch have both changed. Keiko only takes changes that apply cleanly.",
+  "chat.git.reason.branchChanged": "The branch changed while Keiko was working. Ask again.",
+  "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
+  "chat.git.reason.mergeInProgress":
+    "A merge is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
+  "chat.git.reason.rebaseInProgress":
+    "A rebase is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
+  "chat.git.reason.cherryPickInProgress":
+    "A cherry-pick is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
+  "chat.git.reason.revertInProgress":
+    "A revert is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
+  "chat.git.reason.startPointNotFound":
+    "The starting point is not a branch or commit of this repository. Nothing was changed.",
+  "chat.git.reason.pullConflicts":
+    "The pull would conflict with your local commits, so Keiko undid it. Nothing was changed. The answer names the conflicting files.",
+  "chat.git.reason.pullAbortFailed":
+    "The pull stopped on a conflict and Keiko could not fully undo it. Check the Git status before you go on.",
+  "chat.git.reason.ignoredFileOverwrite":
+    "A file Git ignores, such as a local settings file, would be overwritten. Move or remove it first. Nothing was changed.",
+  "chat.git.reason.upstreamBranchMissing":
+    "The remote no longer has the branch this one follows, often because it was merged and deleted. Switch to another branch or set a new upstream. Nothing was changed.",
+  "chat.git.reason.pullRequestNotFound":
+    "The remote has no pull request with this number. Nothing was changed.",
+  "chat.git.reason.operationInProgress":
+    "A merge, cherry-pick or revert is still in progress in this repository.",
+  "chat.git.reason.repositoryNotFound":
+    "The remote has no repository at this address, or the account cannot see it. Check the address.",
+  "chat.git.reason.signIn": "The remote did not accept the sign-in.",
+  "chat.git.reason.githubConnection":
+    "This remote needs a GitHub connection. Connect GitHub in Knowledge Pods.",
+  "chat.git.reason.hostKey": "Keiko does not trust this remote's host key.",
+  "chat.git.reason.certificate":
+    "This computer does not trust the remote server's certificate. If the company inspects network traffic, this computer must trust its certificate (the system's certificate store or Git's own settings).",
+  "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
+  "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
+  "chat.git.reason.checkoutTimedOut":
+    "The checkout took too long, so Keiko stopped it. Some files of the pull request may already be written. Check the Git status before you try again.",
+  "chat.git.reason.changedSinceReview":
+    "The repository changed after the card was shown. Ask again to see the current state.",
+  "chat.git.reason.alreadyInitialized": "This folder is already a Git repository.",
+  "chat.git.reason.tooMuchChanged": "Too much has changed to show it for review.",
+  "chat.git.reason.unrepresentablePath":
+    "This repository has a file name Keiko cannot show for review.",
+  "chat.git.reason.destinationTooLong": "The push address is too long to show for review.",
+  "chat.git.reason.destinationAmbiguous":
+    "The push address cannot be shown unambiguously for review.",
+  "chat.git.reason.protectedPathsStaged": "Some staged files cannot be shown for review.",
+  "chat.git.reason.unresolvedConflicts": "Some files still have unresolved conflicts.",
+  "chat.git.reason.intentToAdd": "Some files are only marked to be added. Stage them first.",
+  "chat.git.reason.repositoryUnavailable": "The connected folder is not available as a repository.",
+  "chat.git.reason.notAllowed": "This Chat may not make this change right now.",
+  "chat.git.reason.readNotAllowed": "This Chat may not read this repository right now.",
+  "chat.git.reason.baseBranchMissing": "The branch to start from does not exist.",
+  "chat.git.reason.signatureFailed": "Git could not sign the commit. Check the signing setup.",
+  "chat.git.reason.remoteRejected": "The remote refused this change.",
+  "chat.git.reason.gitMissing": "Git is not available on this computer.",
+  "chat.git.reason.unsafeRepository":
+    "Git does not work in this folder because it belongs to another user.",
+  "chat.git.reason.turnStopped": "The answer was stopped before Git made this change.",
+  "chat.git.reason.invalidRequest": "The requested change was incomplete. Nothing was changed.",
+  "chat.git.reason.invalidView": "The requested Git view was incomplete. Nothing was read.",
+  "chat.git.reason.pathDenied": "Keiko may not read this file.",
+  "chat.git.reason.tooLarge":
+    "The result was too large. Ask for a narrower view, such as one file.",
+  "chat.git.reason.policy": "This repository's delivery rules do not allow this change.",
+  "chat.git.reason.newApproval": "This change needs a new approval. Ask again to approve it.",
+  "chat.git.reason.notRun": "Git did not make this change.",
+  "chat.git.reason.answerCutOff": "Git's answer was cut off. Ask for the Git status.",
+  "chat.git.reason.other":
+    "Keiko cannot tell whether Git made this change. Ask for the Git status.",
+  "chat.git.reason.destinationNotAllowed":
+    "Keiko does not push to this address. Remove the login or password from the remote address, or use an address whose host Keiko can check.",
+  "chat.git.reason.readFailed": "The repository could not be read just now.",
+  "chat.processing.gitStatus": "Check Git status",
+  "chat.processing.gitSummary": "Read branch overview",
+  "chat.processing.gitBranches": "List branches",
+  "chat.processing.gitRemotes": "List remotes",
+  "chat.processing.gitHistory": "Read history",
+  "chat.processing.gitDiff": "Compare changes",
+  "chat.processing.gitBlame": "Read line history",
   "chat.jira.writeApproval.approved": "Approved for this action",
   "chat.jira.writeApproval.claimed": "Approval used for this action",
   "chat.jira.writeApproval.rejected": "Action declined",
@@ -2445,7 +2595,29 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.namePlaceholder": "e.g. Team repositories",
   "githubPods.baseUrlPlaceholder": "https://github.com",
   "githubPods.tokenHint":
-    "Create a personal access token in your GitHub settings. It is never shown again.",
+    "Create a fine-grained personal access token in your GitHub settings. It is never shown again.",
+  "githubPods.tokenGuide.summary": "Which token do I create?",
+  "githubPods.tokenGuide.type":
+    "Recommended: a fine-grained personal access token limited to the repositories this Pod needs. A classic token with the repo scope also works, but it reaches every repository you can see.",
+  "githubPods.tokenGuide.readHeading": "To read (required):",
+  "githubPods.tokenGuide.read.pullRequests": "Pull requests: Read-only",
+  "githubPods.tokenGuide.read.contents": "Contents: Read-only (files, commits, branches, releases)",
+  "githubPods.tokenGuide.read.issues": "Issues: Read-only",
+  "githubPods.tokenGuide.read.checks":
+    "Commit statuses and Actions: Read-only (commit statuses, workflow runs and why a check failed). Metadata: Read-only is added by GitHub.",
+  "githubPods.tokenGuide.checksNote":
+    "Check results: GitHub may refuse them to a fine-grained token. If it does, use a classic token with the repo scope.",
+  "githubPods.tokenGuide.writeHeading": "Only if Keiko should change things on GitHub:",
+  "githubPods.tokenGuide.write.pullRequests":
+    "Pull requests: Read and write (publish reviews and comments, open and update pull requests, request reviewers, resolve threads)",
+  "githubPods.tokenGuide.write.issues":
+    "Issues: Read and write (create, update and comment on issues and pull requests)",
+  "githubPods.tokenGuide.write.contents":
+    "Contents: Read and write (create and delete branches, merge pull requests, create and publish releases, generate release notes)",
+  "githubPods.tokenGuide.write.actions": "Actions: Read and write (re-run failed jobs)",
+  "githubPods.tokenGuide.access":
+    "Choose the account or organization that owns the repositories as the resource owner. If the organization has to approve tokens, the token reads only public data until an administrator approves it. A classic token for an organization with single sign-on needs Configure SSO after it is created.",
+  "githubPods.tokenGuide.create": "Create a token on GitHub",
   "githubPods.newConnection": "Add a new connection",
   "githubPods.verifyConnection": "Verify connection",
   "githubPods.verifying": "Verifying…",
@@ -2465,7 +2637,166 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.repositoryByNameFailed": "The repository could not be checked. Try again.",
   "githubPods.defaultRepository": "Default repository",
   "githubPods.templateSource": "Review template source",
-  "githubPods.defaultTemplate": "Default repository's template folder",
+  "githubPods.defaultTemplate": "Reviewed repository, then personal templates",
+  "githubPods.templateDirectory": "Review template folder",
+  "githubPods.templateDirectoryHint": "The default folder is .github/review-templates.",
+  "githubPods.templateDirectoryInvalid": "Enter a folder path relative to the repository root.",
+  "githubReview.summary": "Pull request summary",
+  "githubReview.templates": "Review templates",
+  "githubReview.openPullRequest": "Open pull request on GitHub",
+  "githubReview.noTemplate": "The review can continue without a template.",
+  "githubReview.templateErrors": "Templates with validation errors",
+  "githubReview.templateDiagnosticsShortened": "Some template validation errors were omitted.",
+  "githubReview.factsMissing": "GitHub could not supply some review facts.",
+  "githubReview.sourceRepository": "Pull request repository",
+  "githubReview.sourceOrganization": "Organization template repository",
+  "githubReview.sourcePersonal": "Personal templates",
+  "githubReview.templateUnavailable": "Keiko could not read the template source.",
+  "githubReview.pageExpired": "Open a new summary or template list to continue from GitHub.",
+  "githubReview.templateRetry":
+    "Try reading the template source again or choose to proceed without a template.",
+  "githubReview.templateListShortened":
+    "Showing {shown} of {total} templates. If you know the name, ask for that template directly.",
+  "githubReview.templateListIncomplete":
+    "Some template details were omitted. If you know the name, ask for that template directly.",
+  "githubReview.confirmBeforePublishing": "Confirm the exact review in Keiko before publication.",
+  "githubReview.publicationDeclined":
+    "The review was declined. Keiko did not publish anything on GitHub.",
+  "githubReview.confirmAgain": "Open the current draft and request confirmation again.",
+  "githubReview.permissionToPublish":
+    "This GitHub connection cannot write pull requests. Check the GitHub Pod's permissions and verify the connection.",
+  "githubReview.providerRejected":
+    "Check that the pull request is open and that your GitHub account can review it. Then open the draft again.",
+  "githubReview.pendingReview":
+    "You already have a pending review on GitHub. Finish or discard it there before retrying.",
+  "githubReview.ownReview":
+    "You can comment on your own pull request. GitHub only accepts approvals or requests for changes from other people.",
+  "githubReview.closedPull": "Reopen the pull request on GitHub before publishing a review.",
+  "githubReview.adjustInlineAnchor":
+    "An inline comment is outside the current diff. Update its file or line and stage the review again.",
+  "githubReview.movedHead":
+    "The pull request changed. Leave it as is, or read the new revision and prepare a fresh draft.",
+  "githubReview.movedHeadSince": "Since the staged revision: {commits} and {files} changed.",
+  "githubReview.movedHeadCommits": "{count} commits",
+  "githubReview.movedHeadCommitOne": "1 commit",
+  "githubReview.movedHeadFiles": "{count} files",
+  "githubReview.movedHeadFileOne": "1 file",
+  "githubReview.movedHeadFilesAtLeast": "at least {count} files",
+  "githubReview.movedHeadFilesAtLeastOne": "at least 1 file",
+  "githubReview.movedHeadRewritten":
+    "The branch history was rewritten: {count} commits of the reviewed line are no longer on the branch, so no count of changes is given.",
+  "githubReview.movedHeadRewrittenOne":
+    "The branch history was rewritten: 1 commit of the reviewed line is no longer on the branch, so no count of changes is given.",
+  "githubReview.movedHeadTooLarge": "The change since the staged revision is too large to count.",
+  "githubReview.alreadyPublished":
+    "This text is already on the pull request. Open GitHub to verify it.",
+  "githubReview.turnBlocked":
+    "Check whether the previous action reached GitHub before asking Keiko to publish again.",
+  "githubReview.turnCapacity": "Start a new Chat message to prepare the next review.",
+  "githubReview.storageUnavailable":
+    "Keiko could not save the action safely. Check local storage before retrying.",
+  "githubReview.needsSummary": "Add a short summary of the change before staging the review.",
+  "githubReview.lineBreaks":
+    "Some line breaks could not be read. Ask Keiko to prepare the draft again.",
+  "githubReview.shorterDraft": "Shorten the review text and stage it again.",
+  "githubReview.adjustDraft":
+    "Open the current draft and check the pull request and review details.",
+  "githubReview.replyTargetUnavailable": "Choose a top-level review comment on this pull request.",
+  "githubReview.inlineLimit":
+    "Keiko can verify and show up to {maximum} inline comments in one review. Split the draft into smaller reviews.",
+  "githubReview.refusedNextStep":
+    "Open the draft or pull request to check what changed before trying again.",
+  "githubReview.draft": "Staged GitHub review",
+  "githubReview.published": "GitHub review published",
+  "githubReview.revisionChangedAfterApproval": "The pull request revision changed after approval.",
+  "githubReview.publishedRevisionUnverified":
+    "Keiko could not verify the pull request's current revision.",
+  "githubReview.localReceiptUnavailable":
+    "GitHub confirmed the publication. Keiko could not update its local record.",
+  "githubReview.refused": "GitHub review action refused",
+  "githubReview.verifiedPrevious": "Earlier GitHub review verified",
+  "githubReview.verifiedPreviousReply": "Earlier GitHub reply verified",
+  "githubReview.replyPublished": "GitHub reply published",
+  "githubReview.confirm": "Publish this review?",
+  "githubReview.confirmReply": "Publish this reply?",
+  "githubReview.approvalExpiredState": "Confirmation expired.",
+  "githubReview.approvalRevokedState": "Confirmation withdrawn.",
+  "githubReview.approvalExpired":
+    "The approval expired before a decision. Keiko did not publish anything on GitHub.",
+  "githubReview.approvalRevoked":
+    "Keiko did not publish anything on GitHub. To try again, choose a verdict on the draft card.",
+  "githubReview.publicationOutcomeUnknown":
+    "Keiko could not verify the outcome. This draft stays locked. Check the pull request on GitHub. If nothing arrived, you can prepare a new draft.",
+  "githubReview.approvalOutcomeUnknown":
+    "Keiko could not verify the outcome. Check the pull request on GitHub before trying again.",
+  "githubReview.comment": "Comment only",
+  "githubReview.approve": "Approve the pull request",
+  "githubReview.requestChanges": "Request changes",
+  "githubReview.reply": "Reply to a comment by {author}",
+  "githubReview.head": "Reviewed commit",
+  "githubReview.commentOnly": "Comment only (no approval)",
+  "githubReview.exactText": "Exact text",
+  "githubReview.details": "Review details",
+  "githubReview.provenanceTemplate": "Review template",
+  "githubReview.provenanceRevision": "Template revision",
+  "githubReview.provenanceValidation": "Template validation",
+  "githubReview.provenanceDisclosure": "Disclosure",
+  "githubReview.provenanceNone": "None",
+  "githubReview.preparedByKeiko": "Prepared with Keiko",
+  "githubReview.fileComments": "File comments: {count}",
+  "githubReview.consequenceReview":
+    "After you confirm, this review appears on GitHub under your account.",
+  "githubReview.consequenceReply":
+    "After you confirm, this reply appears on GitHub under your account.",
+  "githubReview.summaryRisks": "Verified risks",
+  "githubReview.summaryNoRisks": "No risk with linked evidence was named.",
+  "githubReview.summaryOmittedRisks":
+    "Keiko left out risk statements without verifiable links ({count}).",
+  "githubReview.notPublished": "Not published",
+  "githubReview.publishReview": "Publish review",
+  "githubReview.publishReply": "Publish reply",
+  "githubReview.declinePublication": "Do not publish",
+  "githubReview.approvalWaiting": "Waiting for your decision.",
+  "githubReview.approvalAccepted": "Decision received. Preparing to publish.",
+  "githubReview.approvalSending": "Decision received. Sending to GitHub.",
+  "githubReview.approvalNotPublished": "You chose to leave this unpublished.",
+  "githubReview.approvalUnavailable":
+    "Keiko could not open this confirmation. Open the draft again.",
+  "githubReview.approvalWorking": "Checking your decision…",
+  "githubReview.publishStartFailed":
+    "Keiko could not open the confirmation. Try again from this draft.",
+  "githubReview.publicationVerified": "Publication verified on GitHub.",
+  "githubReview.matchFoundUnconfirmed":
+    "The outcome is unclear. The same text is on GitHub. Open the pull request to check it.",
+  "githubReview.templateProblem":
+    "Keiko could not use this template. You can continue with a review without a template.",
+  "githubReview.preview": "Rendered preview",
+  "githubReview.text": "Review text",
+  "githubReview.replyExcerpt": "Original comment excerpt",
+  "githubReview.replyExcerptShortened": "The original comment is shortened here.",
+  "githubReview.hiddenCharacters":
+    "The text contains {count} hidden characters. They are marked below as ‹U+…›.",
+  "githubReview.hiddenCharactersOne":
+    "The text contains 1 hidden character. It is marked below as ‹U+…›.",
+  "githubReview.digest": "Content digest",
+  "githubReview.inline": "Comment on line {line} in {path} ({side})",
+  "githubReview.inlineRange": "Comment on lines {start} to {line} in {path} ({side})",
+  "githubReview.inlineRangeSides":
+    "Comment on lines {start} ({startSide}) to {line} ({side}) in {path}",
+  "githubReview.replacesEarlierDraft":
+    "This draft replaces your earlier draft for this pull request. The earlier one can no longer be published.",
+  "githubReview.inlineFileWithoutDiff":
+    "GitHub shows no changes for one of the commented files (it is binary or too large, only renamed or changed in mode, or empty), so a comment cannot be placed on a line. Put the remark in the review text instead and stage the review again.",
+  "githubReview.left": "previous version",
+  "githubReview.right": "new version",
+  "githubReview.findings": "Template checklist",
+  "githubReview.omittedUntemplatedSections":
+    "Sections left out because the draft has no matching template: {count}",
+  "githubReview.omittedTemplatedDetails": "Freeform details omitted from the templated draft",
+  "githubReview.omittedUnknownSections":
+    "Sections left out because they do not match the template: {count}",
+  "githubReview.omittedDuplicateSections": "Repeated sections left out: {count}",
+  "githubReview.openPublished": "Open on GitHub",
   "githubPods.empty": "No GitHub Pods yet.",
   "githubPods.loadFailed": "GitHub Pods could not be loaded.",
   "githubPods.retry": "Retry",
@@ -2514,6 +2845,171 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Remove this GitHub Pod? Connected Chats are disconnected. The token is removed with it when no other Pod uses it.",
   "githubPods.removeUnusedConnection": "Remove unused connection",
   "githubPods.loading": "Loading…",
+  "githubResults.viewResult": "View GitHub result",
+  "githubResults.catalogChecking": "Checking available GitHub actions",
+  "githubResults.catalogChecked": "Keiko checked the available GitHub actions",
+  "githubChange.field.repository": "Repository",
+  "githubChange.field.number": "Issue or pull request number",
+  "githubChange.field.title": "Title",
+  "githubChange.field.body": "Text",
+  "githubChange.field.state": "State",
+  "githubChange.field.removedLabels": "Labels to remove",
+  "githubChange.field.removedAssignees": "Assignees to remove",
+  "githubChange.field.removedMilestoneTitle": "Milestone title",
+  "githubChange.removalSensitive":
+    "A label, assignee name, or milestone title may contain a credential. Review the removal on GitHub.",
+  "githubChange.field.removedMilestone": "Milestone to remove",
+  "githubChange.field.labels": "Labels",
+  "githubChange.field.assignees": "Assignees",
+  "githubChange.field.reviewers": "Reviewers",
+  "githubChange.field.teamReviewers": "Team reviewers",
+  "githubChange.field.milestone": "Milestone",
+  "githubChange.field.branch": "Branch",
+  "githubChange.field.head": "Source revision or branch",
+  "githubChange.field.base": "Target branch",
+  "githubChange.field.draft": "Draft",
+  "githubChange.field.commit": "Commit",
+  "githubChange.field.threadId": "Review thread ID",
+  "githubChange.field.strategy": "Merge strategy",
+  "githubChange.field.baseRef": "Target branch",
+  "githubChange.field.openPullCount":
+    "Open pull requests using this branch as their source (deleting it can close them)",
+  "githubChange.incompletePreflight":
+    "GitHub returned more pages than Keiko can verify. The change needs a complete check.",
+  "githubChange.branchDefault": "The default branch cannot be deleted.",
+  "githubChange.branchProtected": "This branch is protected and cannot be deleted.",
+  "githubChange.branchOpenBase":
+    "An open pull request targets this branch. Retarget or close it before deleting the branch.",
+  "githubChange.branchChanged":
+    "The branch or its open pull requests changed. Review the current impact before deleting it.",
+  "githubChange.field.baseSha": "Target commit",
+  "githubChange.field.headSha": "Source commit",
+  "githubChange.blocker.checks-failing": "Required checks have not passed.",
+  "githubChange.blocker.approvals-missing": "Required approvals are missing.",
+  "githubChange.blocker.conflicts": "The branches have merge conflicts.",
+  "githubChange.blocker.branch-protection": "Branch protection prevents this merge.",
+  "githubChange.blocker.merge-queue-position": "The repository requires its merge queue.",
+  "githubChange.blocker.provider-policy": "A repository rule prevents this merge.",
+  "githubChange.blocker.pr-not-open": "The pull request is closed.",
+  "githubChange.blocker.pr-already-merged": "The pull request is already merged.",
+  "githubChange.blocker.draft-pr": "The pull request is still a draft.",
+  "githubChange.blocker.strategy-unavailable": "The chosen merge strategy is unavailable.",
+  "githubChange.blocker.readiness-unknown": "GitHub could not verify merge readiness.",
+  "githubChange.blocker.provider-error": "GitHub could not verify the repository policy.",
+  "githubChange.create-issue": "Create issue",
+  "githubChange.update-issue": "Update issue or pull request",
+  "githubChange.comment-issue": "Add a comment",
+  "githubChange.create-pull-request": "Create pull request",
+  "githubChange.update-pull-request": "Update pull request",
+  "githubChange.mark-ready": "Mark pull request ready for review",
+  "githubChange.request-reviewers": "Request reviewers",
+  "githubChange.remove-reviewers": "Remove reviewers",
+  "githubChange.create-branch": "Create remote branch",
+  "githubChange.delete-branch": "Delete remote branch",
+  "githubChange.resolve-thread": "Resolve review thread",
+  "githubChange.reopen-thread": "Reopen review thread",
+  "githubChange.merge-pull-request": "Merge pull request",
+  "githubChange.field.tag": "Tag",
+  "githubChange.field.target": "Target branch or commit",
+  "githubChange.field.prerelease": "Pre-release",
+  "githubChange.field.tagExists": "Tag exists already",
+  "githubChange.field.bodyTruncated": "Text shortened on this card",
+  "githubChange.value.yes": "Yes",
+  "githubChange.value.no": "No",
+  "githubChange.field.assets": "Attached files",
+  "githubChange.field.pullTemplate": "Pull request template",
+  "githubChange.field.runId": "Workflow run ID",
+  "githubChange.field.workflow": "Workflow",
+  "githubChange.field.event": "Started by event",
+  "githubChange.field.attempt": "Current attempt",
+  "githubChange.value.pullTemplate.kept":
+    "The description keeps every section heading of the repository's template.",
+  "githubChange.value.pullTemplate.missing":
+    "The description lacks section headings of the repository's template ({count} missing). You can still create the pull request.",
+  "githubChange.value.pullTemplate.none": "The repository has no pull request template.",
+  "githubChange.value.pullTemplate.no-sections":
+    "The repository's pull request template has no section headings to compare, so Keiko cannot check the description against it.",
+  "githubChange.value.pullTemplate.unavailable":
+    "Keiko could not read the repository's pull request template.",
+  "githubChange.field.becomesLatest": "Becomes the latest release",
+  "githubChange.field.notesGenerated": "Notes generated by GitHub, unchanged",
+  "githubChange.value.noAssets": "None",
+  "githubChange.value.assetsMore": "{names} and {count} more",
+  "githubChange.field.releaseId": "Release ID",
+  "githubChange.create-release": "Create draft release",
+  "githubChange.publish-release": "Publish release (public)",
+  "githubChange.rerun-failed-jobs": "Re-run failed jobs",
+  "githubChange.rerunPermission":
+    "GitHub refused the re-run. The connection token needs the Actions permission set to Read and write.",
+  "githubChange.rerunChanged":
+    "Keiko did not re-run any jobs because the pull request or the run changed after the preview. Ask again to see the current state.",
+  "githubChange.rerunNotCurrent":
+    "Keiko did not re-run any jobs. This run belongs to an older commit of the pull request, and Keiko re-runs only runs of the pull request's current commit. Ask for the current run instead.",
+  "githubChange.rerunNotFailed":
+    "Keiko did not re-run any jobs. The run must have finished with a failure, a time-out or a cancellation, and it must belong to this pull request.",
+  "githubChange.rerunUnknown":
+    "GitHub did not confirm the re-run. Open the run on GitHub: if it shows a new attempt, the re-run started. If not, start it there with Re-run failed jobs, because Keiko does not repeat this attempt on its own.",
+  "githubResults.releases": "GitHub releases",
+  "githubResults.release": "GitHub release",
+  "githubResults.releaseByTag": "GitHub release by tag",
+  "githubResults.releaseAssets": "Files of a GitHub release",
+  "githubResults.releaseNotes": "Generated release notes",
+  "githubResults.releaseNotesPreview":
+    "This is a preview. Nothing was created on GitHub. Use the text in a draft release if you want it.",
+  "githubResults.digest": "Checksum {value}",
+  "githubResults.checkFailures": "Failed checks",
+  "githubReview.audit": "Review audit",
+  "githubChange.issue": "GitHub issue",
+  "githubChange.search-issues": "GitHub issue search",
+  "githubChange.search-pulls": "GitHub pull request search",
+  "githubChange.search-code": "GitHub code search",
+  "githubChange.branches": "GitHub branches",
+  "githubChange.commits": "GitHub commit history",
+  "githubChange.confirm": "Confirm GitHub change",
+  "githubChange.noChange": "This change was not sent to GitHub.",
+  "githubChange.change": "Change on GitHub",
+  "githubChange.verified": "Change verified on GitHub.",
+  "githubChange.verifiedNumber": "Change verified on GitHub for #{number}.",
+  "githubChange.approvalInvalid":
+    "The approval is no longer valid. Review the change again before sending it.",
+  "githubChange.confirmationUnavailable":
+    "Keiko could not obtain confirmation. The change was not sent to GitHub.",
+  "githubChange.invalidRequest":
+    "Keiko did not send the change. Check the repository, target and requested values.",
+  "githubChange.nativeRejection":
+    "GitHub rejected the change. Check the repository rules and current state before trying again.",
+  "githubChange.storageUnavailable":
+    "Keiko could not verify the local record of this change. Check GitHub before trying again.",
+  "githubChange.connectionChanged":
+    "The GitHub connection or its permissions changed. Check the current state on GitHub and reconnect the Pod.",
+  "githubChange.accessDenied":
+    "GitHub denied access to the requested change. Check the connected account’s repository permissions.",
+  "githubChange.unsafeConnection":
+    "Keiko stopped because it could not verify the connection or handle the response safely. Check the GitHub Pod connection.",
+  "githubChange.apiUnavailable":
+    "Keiko could not verify the response from the GitHub API. Check the current state on GitHub.",
+  "githubChange.turnBusy":
+    "This turn cannot start another change. Check the pending action in Chat.",
+  "githubChange.repeatBlocked":
+    "A previous action conflicts with this request. Check its result on GitHub before making another request.",
+  "githubChange.interrupted":
+    "The action was interrupted. Check the current state on GitHub before starting again.",
+  "githubChange.cannotVerify":
+    "Keiko could not verify the change. Check the current state on GitHub before trying again.",
+  "githubChange.targetChanged":
+    "The pull request changed after the preview. Keiko did not send the merge. Review the current revisions and request it again.",
+  "githubChange.unknown":
+    "GitHub did not confirm the outcome. Check the target before trying again.",
+  "githubChange.runInProgress":
+    "This workflow run has not finished yet, so it has no failed jobs to run again. Wait until it ends and ask again.",
+  "githubChange.mergeBlocked":
+    "Merge blocked by the current pull request checks or branch requirements.",
+  "githubChange.declined": "The change was declined.",
+  "githubChange.requireConfirmation":
+    "Request this change explicitly in Chat to review it before sending.",
+  "githubChange.labels": "Labels: {value}",
+  "githubChange.assignees": "Assignees: {value}",
+  "githubChange.milestone": "Milestone: {value}",
   "githubResults.read": "Read GitHub",
   "githubResults.pullRequest": "GitHub pull request",
   "githubResults.pullRequests": "GitHub pull requests",
@@ -2537,11 +3033,102 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.additions": "Added: {count}",
   "githubResults.deletions": "Removed: {count}",
   "githubResults.byteCount": "{count} bytes",
+  "githubResults.byteCountOne": "1 byte",
   "githubResults.line": "Line {count}",
   "githubResults.open": "Open",
   "githubResults.closed": "Closed",
   "githubResults.merged": "Merged",
   "githubResults.draft": "Draft",
+  "githubResults.prerelease": "Pre-release",
+  "githubResults.published": "Published",
+  "githubResults.releaseTag": "Tag {value}",
+  "githubResults.checksFailed": "{count} checks failed",
+  "githubResults.checkFailedOne": "1 check failed",
+  "githubResults.noFailedChecks": "No failed checks",
+  "githubResults.checksIncomplete": "Incomplete: more checks may have failed",
+  "githubResults.checkDetailsIncomplete": "Details are incomplete",
+  "githubResults.checkGapLeftOut":
+    "Some failure rows or text were left out to fit the size limit, so more may have failed.",
+  "githubResults.checkGapStatus":
+    "Commit statuses could not be read completely, so more checks may have failed.",
+  "githubResults.checkGapJobDetail":
+    "Workflow job steps could not be read with this connection's permissions.",
+  "githubResults.checkGapLog":
+    "Not every failed job's log could be excerpted, so some last log lines are missing.",
+  "githubResults.commitShort": "Commit {value}",
+  "githubResults.notSupported": "Not supported",
+  "githubResults.notSupportedDeferred":
+    "Keiko does not support this GitHub operation yet. It is planned for a later release.",
+  "githubResults.notSupportedNotPlanned": "Keiko does not plan to support this GitHub operation.",
+  "githubResults.notSupportedUnavailable":
+    "This GitHub operation is not available on this GitHub deployment.",
+  "githubResults.changeInside": "In this pull request's changes",
+  "githubResults.changeOutside": "Not in this pull request's changes",
+  "githubResults.changeUnknown": "Not known whether this file is in the pull request's changes",
+  "githubResults.statusDetails": "Details at {value}",
+  "githubResults.releaseId": "Release ID {value}",
+  "githubResults.auditFollows": "Follows {template}",
+  "githubResults.auditLacks": "Follows {template} but lacks: {sections}",
+  "githubResults.auditNone": "Follows no review template",
+  "githubResults.auditReordered": "Follows {template} but its sections are out of order",
+  "githubResults.auditLacksUnnamed": "Follows {template} but lacks sections",
+  "githubResults.auditUnjudged": "Could not be judged",
+  "githubResults.auditNoReviews": "No reviews",
+  "githubResults.auditIncomplete": "Not every review could be judged",
+  "githubResults.auditReviews": "Reviews audited: {count}",
+  "githubResults.auditSummaryPulls":
+    "{pulls} pull requests in the window: {merged} merged, {notMerged} not merged",
+  "githubResults.auditSummaryPullsOne":
+    "1 pull request in the window: {merged} merged, {notMerged} not merged",
+  "githubResults.auditSummaryFilters": "Window: {filters}",
+  "githubResults.auditFilterSince": "since {value}",
+  "githubResults.auditFilterUntil": "until {value}",
+  "githubResults.auditFilterMergedOnly": "merged only",
+  "githubResults.auditFilterAuthor": "author {value}",
+  "githubResults.auditFilterReviewer": "reviewed by {value}",
+  "githubResults.auditDecisionApproved": "Merged with an approval on the merged version: {count}",
+  "githubResults.auditDecisionChanges": "Merged with changes requested: {count}",
+  "githubResults.auditDecisionNone": "No approval on the merged commit: {count}",
+  "githubResults.auditDecisionUnverified":
+    "Could not be verified (reviews not fully read, or a decision whose standing is unclear): {count}",
+  "githubResults.auditTemplates": "Review template: {parts}",
+  "githubResults.auditTemplatesFollows": "{count} follow it",
+  "githubResults.auditTemplatesFollowsOne": "1 follows it",
+  "githubResults.auditTemplatesLacks": "{count} lack sections",
+  "githubResults.auditTemplatesLacksOne": "1 lacks sections",
+  "githubResults.auditTemplatesNone": "{count} follow none",
+  "githubResults.auditTemplatesNoneOne": "1 follows none",
+  "githubResults.auditReviewer":
+    "{login}: {pulls} pull requests (approved {approved}, changes requested {changes}, dismissed {dismissed}, comments only {comments})",
+  "githubResults.auditReviewerOne":
+    "{login}: 1 pull request (approved {approved}, changes requested {changes}, dismissed {dismissed}, comments only {comments})",
+  "githubResults.auditReviewersMore": "{count} more reviewers are not listed",
+  "githubResults.auditReviewersMoreOne": "1 more reviewer is not listed",
+  "githubResults.auditPartial":
+    "Not complete yet: {scanned} pull requests read so far. These counts cover only those.",
+  "githubResults.auditPlacedByMerged":
+    "A pull request is placed in the window by the date it was merged. A date without a time counts as a UTC day. Reviews of any date are included.",
+  "githubResults.auditPlacedByUpdated":
+    "A pull request is placed in the window by the date it was last updated. A date without a time counts as a UTC day. Reviews of any date are included.",
+  "githubResults.auditReviewsIncomplete":
+    "Pull requests whose reviews were read only in part: {count}. Their counts may be too low.",
+  "githubResults.auditReviewsIncompleteOne":
+    "1 pull request had its reviews read only in part. Its counts may be too low.",
+  "githubResults.auditReviewerUnknown":
+    "{count} pull requests could not be checked for this reviewer and are not counted.",
+  "githubResults.auditReviewerUnknownOne":
+    "1 pull request could not be checked for this reviewer and is not counted.",
+  "githubResults.auditOutsideDecisions":
+    "Merged pull requests with a decision by an account GitHub does not show as owner, member or collaborator: {count}. Those decisions were not counted in the merge decisions. GitHub hides a private organization membership from accounts that may not see it.",
+  "githubResults.auditOutsideDecisionsOne":
+    "1 merged pull request has a decision by an account GitHub does not show as owner, member or collaborator. That decision was not counted in the merge decisions. GitHub hides a private organization membership from accounts that may not see it.",
+  "githubResults.auditPartialOne":
+    "Not complete yet: 1 pull request read so far. These counts cover only that one.",
+  "githubResults.auditRowApproved": "Merged with an approval",
+  "githubResults.auditRowChanges": "Merged with changes requested",
+  "githubResults.auditRowNone": "No approval on the merged commit",
+  "githubResults.auditRowUnverified": "Merged, approval could not be verified",
+  "githubResults.auditRowNotMerged": "Not merged",
   "githubResults.passed": "Passed",
   "githubResults.failed": "Failed",
   "githubResults.cancelled": "Cancelled",
@@ -2560,8 +3147,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.newTab": "(opens in a new tab)",
   "githubResults.showDiff": "Show diff",
   "githubResults.showFullText": "Show full text",
+  "githubResults.logExcerpt": "Log excerpt",
+  "githubResults.showWholeLogExcerpt": "Show the whole excerpt",
   "githubResults.patchOmitted": "GitHub did not supply the patch for this file.",
   "githubResults.fileOmitted": "GitHub did not supply readable text for this file.",
+  "githubResults.otherGitHub":
+    "This pull request link belongs to a different GitHub than the one this Pod is bound to ({host}). Keiko did not read it. Open it in a Pod bound to that GitHub.",
+  "githubResults.otherGitHubNamed":
+    "This pull request link is on {linkHost}, a different GitHub than the one this Pod is bound to ({host}). Keiko did not read or change anything. Open it in a Pod bound to {linkHost}.",
   "githubResults.outsideScope": "This repository is outside the GitHub Pod's scope.",
   "githubResults.scopeMissing": "Connect a current GitHub Pod and try again.",
   "githubResults.patchTrimmed":
@@ -2591,13 +3184,24 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffFileMode": "The file mode of {path} changed from {from} to {to}.",
   "githubResults.diffRefused":
     "GitHub refused the combined diff. Ask for the file list and an individual file's patch.",
-  "githubResults.tokenExpired": "GitHub refused the token. Check the connection in Settings.",
+  "githubResults.tokenExpired":
+    "GitHub refused the token. Check the GitHub Pod's connection in Knowledge Pods.",
   "githubResults.permissionMissing": "The GitHub token lacks permission for this read.",
   "githubResults.rateLimit": "GitHub has limited requests. Try again after the rate limit resets.",
   "githubResults.repositoryUnavailable": "The GitHub token cannot reach this repository.",
-  "githubResults.ssoRequired": "Authorize the GitHub token for this organization's single sign-on.",
+  "githubResults.ssoRequired":
+    "The organization requires single sign-on. Authorize a classic token for it: in GitHub open Settings, Developer settings, Personal access tokens, select this token, choose Configure SSO and authorize the organization. A fine-grained token is authorized when it is created: create a new one with the organization as resource owner.",
+  "githubResults.githubUnavailable":
+    "GitHub reports a problem on its side. Nothing is wrong with your token. Try again in a few minutes.",
+  "githubResults.ipAllowList":
+    "The organization only allows approved IP addresses, and this computer's address is not on its list. Ask the organization's GitHub administrator to allow it.",
+  "githubResults.rateLimitReset": "The limit resets at {time}.",
+  "githubResults.rateLimitRetry": "Try again in {seconds} seconds.",
+  "githubResults.rateLimitRetryOne": "Try again in 1 second.",
   "githubResults.refused": "This GitHub read could not be completed.",
   "githubResults.morePages": "Only this page is shown. More results are available.",
+  "githubResults.morePagesAsk":
+    "Only this page is shown. More results are available; ask Keiko to continue.",
   "githubResults.showMore": "Show more GitHub results",
   "githubResults.followUpPrompt":
     "Read the next GitHub results using {operation} with these arguments: {parameters}.",
@@ -2606,6 +3210,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.nativeRefused": "GitHub omitted some file content or patches.",
   "githubResults.hidden": "Hidden content removed: {count}",
   "githubResults.empty": "No results.",
+  "githubResults.searchCoverage": "Searched {searched} of {total} repositories.",
+  "githubResults.searchCoverageOne": "Searched {searched} of 1 repository.",
+  "githubResults.searchWait": "Wait {seconds} seconds before continuing this search.",
+  "githubResults.searchWaitOne": "Wait 1 second before continuing this search.",
+  "githubResults.searchWindow":
+    "The local search window is full. Wait before continuing this search.",
   "githubResults.searchIncomplete":
     "GitHub could not finish the search. This list may be incomplete. Ask again or narrow the request.",
   "githubResults.compareFileCap":
@@ -2617,7 +3227,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The GitHub Pod changed. Select Add again to use its current settings.",
   "githubResults.scopeAddMissing": "This GitHub Pod no longer exists.",
   "githubResults.scopeAddDisconnected":
-    "Verify this GitHub Pod's connection in Settings before requesting the repository again.",
+    "Verify this GitHub Pod's connection in Knowledge Pods before requesting the repository again.",
   "githubResults.scopeAddFailed":
     "The repository could not be added. Check the GitHub Pod and its connection, then try the request again.",
   "chat.connectors.jiraAdministration": "Administer the Jira instance",
@@ -2633,8 +3243,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "atlassianConnectors.live.add": "Create Jira Pod",
   "chat.mcp.tool": "MCP action",
   "chat.mcp.writeApproval.title": "Approve MCP action",
+  "chat.mcp.serverQuestion.title": "The MCP server asks before it writes",
+  "chat.mcp.serverQuestion.label": "Question from the server",
   "chat.mcp.write.notDispatched": "Not sent to the MCP server",
   "chat.mcp.write.rejected": "MCP action rejected",
+  "chat.mcp.write.serverDeclined": "Not confirmed: the server was told not to write",
   "chat.mcp.write.succeeded": "Action confirmed",
   "chat.mcp.write.unconfirmed": "The server accepted the change; confirmation incomplete",
   "chat.mcp.write.unknown": "MCP action outcome unknown",
@@ -3304,7 +3917,80 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Folder selection is not available in this Keiko session.",
   "gitClientWindow.addRepository.cancel": "Cancel",
   "gitClientWindow.addRepository.adding": "Adding…",
-  "gitClientWindow.addRepository.failed": "Could not add repository",
+  "gitClientWindow.addRepository.refusal.repository-url-invalid":
+    "Enter an HTTPS or SSH address such as https://host/org/repo.git or git@host:org/repo.git, without a password in it.",
+  "gitClientWindow.addRepository.refusal.repository-host-unverified":
+    "Keiko could not verify this repository's server: it could not be found, or Keiko does not clone from addresses of this kind. Check the address.",
+  "gitClientWindow.addRepository.refusal.repository-host-key-untrusted":
+    "This computer does not trust the server's SSH key yet. Connect to it once with ssh to confirm the key.",
+  "gitClientWindow.addRepository.refusal.repository-clone-failed":
+    "Git could not clone this repository. Check the address and the destination.",
+  "gitClientWindow.addRepository.refusal.git-unavailable": "Git is not available on this computer.",
+  "gitClientWindow.addRepository.refusal.repository-access-refused":
+    "The repository was not found, or you have no access to it.",
+  "gitClientWindow.addRepository.refusal.repository-unreachable":
+    "The repository's server could not be reached. Try again later.",
+  "gitClientWindow.addRepository.refusal.destination-exists":
+    "A folder with this name already exists there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.destination-holds-clone":
+    "This folder already holds this repository. Add it with Open local repository instead of cloning it again.",
+  "gitClientWindow.addRepository.refusal.destination-invalid":
+    "Enter a full path inside a folder that exists.",
+  "gitClientWindow.addRepository.refusal.destination-denied":
+    "Keiko may not create a folder there. Choose another destination.",
+  "gitClientWindow.addRepository.refusal.folder-not-found": "This folder does not exist.",
+  "gitClientWindow.addRepository.refusal.folder-not-a-directory":
+    "This path is a file, not a folder.",
+  "gitClientWindow.addRepository.refusal.folder-invalid": "Enter the full path of a folder.",
+  "gitClientWindow.addRepository.refusal.folder-denied": "Keiko may not use this folder.",
+  "gitClientWindow.addRepository.code.authFailed":
+    "The server did not accept the sign-in for this repository. Check the GitHub connection in Knowledge Pods, or the sign-in for this server.",
+  "gitClientWindow.addRepository.code.timeout":
+    "Git reported no progress for 10 minutes, so Keiko stopped the clone. Check the network connection and try again.",
+  "gitClientWindow.addRepository.code.needsPod":
+    "Keiko could not open this repository. If it is private, connect GitHub and add the repository to a GitHub Pod in Knowledge Pods: Keiko does not use this computer's Git sign-in for GitHub.",
+  "gitClientWindow.addRepository.code.connectionUnavailable":
+    "Keiko could not use your GitHub connection for this repository. Check the connection in Knowledge Pods and try again.",
+  "gitClientWindow.addRepository.code.registrationFailed":
+    "The repository was cloned and kept in its folder, but Keiko could not add it. Use Open local repository to add that folder.",
+  "gitClientWindow.addRepository.code.publishFailed":
+    "The repository was cloned, but Keiko could not move it into the chosen folder because the folder is in use. The finished clone was kept at {location}. Close whatever uses it, or move that folder yourself, then add it with Open local repository.",
+  "gitClientWindow.addRepository.code.publishFailedOther":
+    "The repository was cloned, but Keiko could not move it into the chosen folder. The finished clone was kept at {location}. Move that folder yourself, then add it with Open local repository.",
+  "gitClientWindow.addRepository.code.publishFailedElsewhere":
+    "The repository was cloned, but Keiko could not move it into the chosen folder. The finished clone was kept next to the chosen folder, in a folder whose name starts with .keiko-clone-. Move it yourself, then add it with Open local repository.",
+  "gitClientWindow.addRepository.code.certificateNotTrusted":
+    "This computer does not trust the server's security certificate. If your company inspects network traffic, its certificate must be trusted: for a repository cloned through a GitHub Pod, in Keiko's trusted certificates (CA bundle); for any other repository, by this computer (the system's certificate store or Git's own settings). Ask your administrator, then try again.",
+  "gitClientWindow.addRepository.code.podAmbiguous":
+    "Two GitHub Pods hold this repository, so Keiko cannot tell which connection to use. Keep the repository in one Pod in Knowledge Pods and try again.",
+  "gitClientWindow.addRepository.notice.filtersSkipped":
+    "The repository was cloned. Your Git filters (for example Git LFS) were not run during this clone, so large files may still be pointer files. Fetch them in the folder with git lfs pull.",
+  "gitClientWindow.addRepository.done": "Done",
+  "gitClientWindow.addRepository.progress.starting": "Connecting to the repository…",
+  "gitClientWindow.addRepository.progress.preparing":
+    "The server is preparing the files… {percent}%",
+  "gitClientWindow.addRepository.progress.receiving": "Downloading the files… {percent}%",
+  "gitClientWindow.addRepository.progress.resolving": "Putting the history together… {percent}%",
+  "gitClientWindow.addRepository.progress.checkout": "Creating the files in the folder… {percent}%",
+  "gitClientWindow.addRepository.progress.phase.preparing": "The server is preparing the files…",
+  "gitClientWindow.addRepository.progress.phase.receiving": "Downloading the files…",
+  "gitClientWindow.addRepository.progress.phase.resolving": "Putting the history together…",
+  "gitClientWindow.addRepository.progress.phase.checkout": "Creating the files in the folder…",
+  "gitClientWindow.addRepository.code.unsafeRepository":
+    "Git refused to work in the destination folder because it belongs to another user. Choose another destination.",
+  "gitClientWindow.addRepository.code.cancelled": "The clone was cancelled before it finished.",
+  "gitClientWindow.addRepository.code.badRequest":
+    "Keiko could not read this request. Check the address and the folder, then try again.",
+  "gitClientWindow.addRepository.code.tooLarge":
+    "The request was too large. Use a shorter address or folder path.",
+  "gitClientWindow.addRepository.code.alreadyAdded": "This repository has already been added.",
+  "gitClientWindow.addRepository.code.identityChanged":
+    "The folder at this path is no longer the repository Keiko added before. Check the path.",
+  "gitClientWindow.addRepository.code.locationUnreadable":
+    "This folder may already be added from an earlier location that Keiko cannot read right now. Restore access to that location, or remove its entry with “Remove repository…” in the Coding Workbench, then add the folder again.",
+  "gitClientWindow.addRepository.code.generic": "Keiko could not add this repository. Try again.",
+  "gitClientWindow.addRepository.pickerFailed":
+    "The folder chooser could not be opened. Enter the folder path instead.",
   "gitClientWindow.repository.reconnectFailed": "Repository reconnection failed: {detail}",
   "gitClientWindow.repository.workspaceUnavailable":
     "This repository is not currently connected to a workspace. Connect it again to continue.",
@@ -3543,6 +4229,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commitComposer.action.createPullRequest": "Create pull request",
   "commitComposer.action.merge": "Merge…",
   "commitComposer.action.commit": "Commit",
+  "commitComposer.preview.operationTitle": "Unfinished Git operation",
   "commitComposer.action.commitTo": "Commit to {branch}",
   "commitComposer.action.createBranchFirst": "Create branch first",
   "commitComposer.action.useDraft": "Use commit draft",
@@ -3560,7 +4247,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commitComposer.preview.protectedBranchTitle": "Current branch is protected",
   "commitComposer.preview.protectedBranchDetail":
     "Create a branch from {branch}, commit there, then open a pull request.",
-  "commitComposer.preview.currentBranch": "the current branch",
+  "commitComposer.preview.noBranchTitle": "No branch is checked out",
+  "commitComposer.preview.noBranchDetail":
+    "Create a branch here, commit there, then open a pull request.",
   "commitComposer.preview.policyBlocked": "This commit is blocked by the repository policy.",
   "commitComposer.preview.summary": "{files} staged {fileNoun} across {areas} {areaNoun}{tests}",
   "commitComposer.preview.fileSingular": "file",
@@ -4812,14 +5501,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.memory.status": "Status",
   "chat.memory.confidence": "Confidence",
   "chat.memory.captured": "Captured",
-  "chat.memory.approvalRequired": "Approval required",
-  "chat.memory.proposedMemory": "Proposed memory",
-  "chat.memory.accept": "Accept",
-  "chat.memory.reject": "Reject",
-  "chat.memory.accepted": "MemoriaViva proposal accepted.",
-  "chat.memory.rejected": "MemoriaViva proposal rejected.",
-  "chat.memory.acceptError": "Unable to accept memory.",
-  "chat.memory.rejectError": "Unable to reject memory.",
+  "chat.memory.notUsed": "Keiko does not use this.",
   "chat.memory.updateDetected": "MemoriaViva update detected",
   "chat.memory.suggestedUpdate": "Suggested update: {body}",
   "chat.memory.suggestedUpdateFallback": "Suggested update.",
@@ -4840,136 +5522,100 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.memory.refusal.sensitive": "I did not save this because it is sensitive.",
   "chat.memory.refusal.notSaved": "I did not save this.",
   "chat.memory.actionNotCreated": "MemoriaViva action not created",
+  "memoria.actions.deleteLabel": "Delete this memory",
+  "memoria.enablement.label": "Allow memory",
+  "memoria.enablement.operatorOff": "Your operator has turned memory off.",
+  "memoria.enablement.operatorInvalid": "Memory is off because of an operator setting.",
+  "memoria.enablement.personUnreadable": "Your setting could not be read. Memory is off.",
+  "memoria.enablement.retry": "Reload memory setting",
+  "memoria.learned.title": "Where this comes from",
+  "memoria.learned.chat": "Learned in a chat on {date}",
+  "memoria.learned.workflow": "Learned in a workflow run on {date}",
+  "memoria.learned.other": "Learned on {date}",
+  "memoria.learned.unknownDate": "Learned some time ago",
+  "memoria.evidence.show": "Show what you said",
+  "memoria.evidence.hide": "Hide what you said",
+  "memoria.evidence.showEntry": "Show what you said: {preview}",
+  "memoria.evidence.hideEntry": "Hide what you said: {preview}",
+  "memoria.detailTitle": "Memory",
+  "memoria.unusedNote": "Keiko does not use this. Delete it, or tell Keiko again to keep it.",
+  "memoria.deleteEntry": "Delete: {preview}",
+  "memoria.error.delete": "This entry could not be deleted. Try again.",
+  "memoria.error.lineageLimit": "This memory has too many earlier values to delete in one step.",
+  "memoria.error.changed": "This entry was changed elsewhere. It has been reloaded.",
+  "memoria.error.unavailable": "Memory is not available right now. The status bar shows why.",
+  "memoria.error.generic": "Something went wrong. Try again.",
+  "memoria.more": "Show more",
+  "memoria.memoriesShown": "Showing {shown} of {total}",
+  "memoria.surface.plain": "Chat",
+  "memoria.surface.knowledge-pod": "Knowledge Pod",
+  "memoria.surface.connected-folder": "Connected folder",
+  "memoria.surface.hybrid": "Combined sources",
+  "memoria.surface.tool": "Chat with tools",
+  "memoria.surface.attachment": "Chat with an attachment",
+  "memoria.surface.voice": "Voice",
+  "memoria.surface.coding": "Coding Workbench",
+  "memoria.surface.editor-context": "Editor",
+  "memoria.surface.git-description": "Git change description",
+  "memoria.surface.workflow": "Workflow",
+  "memoria.scope.user": "Private",
+  "memoria.scope.project": "Project",
+  "memoria.scope.workspace": "Workspace",
+  "memoria.scope.workflow": "Workflow",
+  "memoria.scope.global": "Global",
+  "memoria.surface.unrecorded": "Source not recorded",
+  "memoria.replacedNote": "This value was replaced.",
+  "memoria.earlier.title": "Earlier entries",
+  "memoria.earlierNote": "Keiko no longer uses this. You can delete it.",
   "memoria.back": "Back",
   "memoria.backToMemoria": "Back to MemoriaViva",
   "memoria.pinned": "Pinned",
   "memoria.loadingMemory": "Loading memory...",
   "memoria.retry": "Retry",
   "memoria.removedTitle": "Memory removed",
-  "memoria.removedBody":
-    "The memory was forgotten or deleted and is no longer available in active recall.",
+  "memoria.removedBody": "The memory is deleted and Keiko will not use it again.",
   "memoria.notFoundTitle": "Memory not found",
   "memoria.notFoundBody": "This memory may have been deleted. Open a memory from the list instead.",
   "memoria.articleLabel": "Memory record: {preview}",
-  "memoria.headerTitle": "{type} memory",
   "memoria.content": "Content",
-  "memoria.details": "Details",
-  "memoria.provenance": "Provenance",
-  "memoria.validity": "Validity",
-  "memoria.tags": "Tags",
   "memoria.actions": "Actions",
   "memoria.memoryBody": "Memory body",
   "memoria.id": "ID",
-  "memoria.scope": "Scope",
-  "memoria.type": "Type",
-  "memoria.status": "Status",
-  "memoria.created": "Created",
-  "memoria.updated": "Updated",
-  "memoria.staleReason": "Stale reason",
-  "memoria.sourceKind": "Source kind",
-  "memoria.capturedAt": "Captured at",
-  "memoria.confidence": "Confidence",
-  "memoria.sensitivity": "Sensitivity",
-  "memoria.rationale": "Rationale",
-  "memoria.model": "Model",
-  "memoria.validFrom": "Valid from",
-  "memoria.validUntil": "Valid until",
-  "memoria.noExpiry": "No expiry",
-  "memoria.noTags": "No tags",
-  "memoria.reviewQueue": "Review queue",
-  "memoria.awaitingReview": "{count} awaiting review",
-  "memoria.reviewRegion": "Memories awaiting review",
-  "memoria.loadingReviewQueue": "Loading review queue...",
-  "memoria.queueClearTitle": "Queue is clear",
-  "memoria.queueClearBody":
-    "No memories are waiting for review. Proposed, conflicted, and stale memories appear here.",
-  "memoria.stale": "Stale",
-  "memoria.staleWithReason": "Stale: {reason}",
-  "memoria.viewDetails": "View details",
-  "memoria.viewDetailsFor": "View details for memory {id}: {preview}",
-  "memoria.approve": "Approve",
-  "memoria.approving": "Approving...",
-  "memoria.editProposal": "Edit proposal",
-  "memoria.cancelEdit": "Cancel edit",
-  "memoria.proposalText": "Proposal text",
-  "memoria.approveEditedProposal": "Approve edited proposal",
-  "memoria.correctionPredecessor": "Memory being corrected",
-  "memoria.selectCorrectionPredecessor": "Select the memory to supersede",
-  "memoria.correctionPredecessorMissing":
-    "No eligible predecessor remains. Reject and resubmit this as a standalone memory, or restore an accepted memory before approving.",
-  "memoria.correctionPredecessorInvalid":
-    "Correction predecessors could not be verified. Retry before approving.",
-  "memoria.reject": "Reject",
-  "memoria.rejecting": "Rejecting...",
-  "memoria.archiveConflict": "Archive conflict",
-  "memoria.archiveStale": "Archive stale",
-  "memoria.archiving": "Archiving...",
-  "memoria.memoryApproved": "Memory approved",
-  "memoria.memoryArchived": "Memory archived",
-  "memoria.memoryRejected": "Memory rejected",
-  "memoria.scope.user": "User",
-  "memoria.scope.workspace": "Workspace",
-  "memoria.scope.project": "Project",
-  "memoria.scope.workflow": "Workflow",
-  "memoria.scope.global": "Global",
-  "memoria.type.episodic": "Episodic",
-  "memoria.type.semanticFact": "Fact",
-  "memoria.type.procedural": "Procedural",
-  "memoria.type.preference": "Preference",
-  "memoria.type.correction": "Correction",
-  "memoria.type.decision": "Decision",
-  "memoria.type.negative": "Negative",
-  "memoria.type.pinned": "Pinned",
-  "memoria.status.proposed": "Proposed",
-  "memoria.status.accepted": "Accepted",
-  "memoria.status.rejected": "Rejected",
-  "memoria.status.superseded": "Superseded",
-  "memoria.status.archived": "Archived",
-  "memoria.status.forgotten": "Forgotten",
-  "memoria.status.conflicted": "Conflicted",
-  "memoria.status.expired": "Expired",
   "memoria.source.explicit": "You asked Keiko to remember it",
   "memoria.source.correction": "Your correction",
   "memoria.source.workflow": "A workflow result",
   "memoria.source.consolidation": "Combined by Keiko",
   "memoria.source.learned": "Learned from your chat",
   "memoria.source.keiko": "Keiko",
-  "memoria.sensitivity.public": "Public",
-  "memoria.sensitivity.confidential": "Confidential",
-  "memoria.sensitivity.restricted": "Restricted",
-  "memoria.forget.title": "Forget this memory?",
-  "memoria.delete.title": "Delete this memory record?",
-  "memoria.forget.body":
-    "This removes the memory from active recall and writes a tombstone so the same body is suppressed if it appears again. Audit metadata may still record that the forget action happened.",
-  "memoria.delete.body":
-    "This removes the memory record and writes an audit tombstone. Existing backups or audit metadata may still reflect that a deletion happened.",
-  "memoria.contentToRemove": "Memory content to be removed",
   "memoria.cancel": "Cancel",
-  "memoria.forgetting": "Forgetting...",
-  "memoria.deleting": "Deleting...",
-  "memoria.forgetMemory": "Forget memory",
-  "memoria.deleteRecord": "Delete record",
-  "memoria.filterBy": "Filter by {label}",
-  "memoria.filters": "Memory filters",
+  "memoria.profileTitle": "What Keiko knows about you",
+  "memoria.profileChatBudget": "A chat can use fewer of these memories.",
+  "memoria.notUsed": "Not used",
+  "memoria.deleteAll": "Delete everything",
+  "memoria.confirmDeleteAll": "Delete all private memories and unused proposals?",
+  "memoria.clearEntryCount":
+    "{count} entries will be deleted, including pinned and earlier entries.",
+  "memoria.clearOneEntry": "1 entry will be deleted.",
+  "memoria.nothingToDelete": "There are no memories or unused proposals to delete.",
+  "memoria.deletedAll": "The memories and unused proposals have been deleted.",
+  "memoria.deleteRecord": "Delete",
+  "memoria.searchRegion": "Search memories",
   "memoria.search": "Search",
   "memoria.searchPlaceholder": "Search memories",
   "memoria.noMemoriesFound": "No memories found",
-  "memoria.emptyFiltered": "Try removing some filters to see more memories.",
+  "memoria.emptyFiltered": "Nothing matches your search.",
   "memoria.emptyFresh":
-    "Memories will appear here once the system captures them from your conversations and workflows.",
-  "memoria.sourceMeta": "Source {source}",
-  "memoria.sensitivityMeta": "Sensitivity {sensitivity}",
-  "memoria.confidenceMeta": "{confidence}% confidence",
+    "Keiko has not learned anything about you yet. What it learns from your chats appears here.",
   "memoria.memoryRecords": "Memory records",
   "memoria.memoryList": "Memory list",
+  "memoria.memoryFound": "1 memory found",
   "memoria.memoriesFound": "{count} memories found",
   "memoria.loadingMemories": "Loading memories…",
   "memoria.backToWorkspace": "Back to Workspace",
-  "memoria.consolidation": "Consolidation",
   "memoria.journal.open": "Journal",
   "memoria.journal.title": "Memory Journal",
   "memoria.journal.description":
-    "A recent, reversible record of what Keiko learned from your conversations.",
+    "What Keiko recently learned from your conversations. You can delete anything here.",
   "memoria.journal.loading": "Loading recent captures…",
   "memoria.journal.loaded": "{count} recent captures loaded",
   "memoria.journal.emptyTitle": "No recent captures",
@@ -4978,9 +5624,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.journal.list": "Recent memory captures",
   "memoria.journal.contentUnavailable": "Memory content is unavailable",
   "memoria.journal.refusedBody": "Capture refused by policy. No content was retained.",
-  "memoria.journal.forgottenBody": "You asked Keiko to forget a memory. It was deleted.",
+  "memoria.journal.forgottenBody": "You deleted an entry.",
   "memoria.journal.surface": "Surface {surface}",
-  "memoria.journal.surface.conversationCenter": "Conversation",
+  "memoria.journal.surface.unknown": "Source not recorded",
+  "memoria.journal.surface.memoryWindow": "MemoriaViva",
   "memoria.journal.surface.voice": "Voice",
   "memoria.journal.source": "Source {source}",
   "memoria.journal.reason": "Why: {reason}",
@@ -4992,173 +5639,43 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "memoria.journal.why.thirdParty": "It was about another person.",
   "memoria.journal.why.protectedTopic": "It touched a protected topic, such as health.",
   "memoria.journal.why.instruction": "It tried to change how Keiko works.",
-  "memoria.journal.why.forgottenBefore": "You had asked Keiko to forget this before.",
-  "memoria.journal.why.forgotten": "You asked Keiko to forget it.",
+  "memoria.journal.why.forgottenBefore": "You had deleted this before.",
+  "memoria.journal.why.forgotten": "You deleted it.",
   "memoria.journal.why.kept": "Keiko keeps it for you.",
-  "memoria.journal.why.review": "It waits for your review.",
   "memoria.journal.why.unsure": "Keiko was not sure enough to keep it yet.",
+  "memoria.journal.why.operatorRestriction": "Your installation settings restrict memory capture.",
+  "memoria.journal.why.modeRestriction": "This mode does not save team or project memories.",
+  "memoria.journal.why.unverifiedVoice": "Keiko could not verify the source of the spoken text.",
   "memoria.journal.why.rules": "Keiko's memory rules decided this.",
   "memoria.journal.capturedAt": "Captured {time}",
-  "memoria.journal.mode.governedAssist": "Ask for approval",
-  "memoria.journal.mode.supervisedCoding": "Supervised workspace",
-  "memoria.journal.mode.autonomousDelivery": "Full access",
-  "memoria.journal.mode.unknown": "Mode unavailable",
-  "memoria.journal.indicator.proposed": "Awaiting review",
-  "memoria.journal.indicator.auto": "Auto-captured",
-  "memoria.journal.indicator.kept": "Kept",
   "memoria.journal.indicator.refused": "Refused",
-  "memoria.journal.indicator.forgotten": "Forgotten",
-  "memoria.journal.keep": "Keep",
-  "memoria.journal.keeping": "Keeping…",
-  "memoria.journal.forget": "Forget",
-  "memoria.journal.forgetting": "Forgetting…",
-  "memoria.journal.kept": "Memory kept",
-  "memoria.journal.forgotten": "Memory forgotten",
-  "memoria.journal.keepError": "The memory could not be kept. Retry the action.",
-  "memoria.journal.forgetError": "The memory could not be forgotten. Retry the action.",
-  "memoria.actions.approveProposal": "Approve this memory proposal",
-  "memoria.actions.rejectProposal": "Reject this memory proposal",
-  "memoria.actions.edit": "Edit",
-  "memoria.actions.editLabel": "Edit memory body, tags, or sensitivity",
+  "memoria.journal.indicator.forgotten": "Deleted",
+  "memoria.journal.forget": "Delete",
+  "memoria.journal.forgetting": "Deleting…",
+  "memoria.journal.forgotten": "Entry deleted",
   "memoria.actions.correct": "Correct",
-  "memoria.actions.correctLabel": "Create a correction proposal for this memory",
+  "memoria.actions.correctLabel": "Correct this memory",
   "memoria.actions.pin": "Pin",
-  "memoria.actions.pinLabel": "Pin this memory for priority retrieval",
-  "memoria.actions.pinning": "Pinning...",
+  "memoria.actions.pinEntry": "Pin {entry}",
   "memoria.actions.unpin": "Unpin",
-  "memoria.actions.unpinLabel": "Unpin this memory",
-  "memoria.actions.unpinning": "Unpinning...",
-  "memoria.actions.archive": "Archive",
-  "memoria.actions.archiveLabel": "Archive this memory",
-  "memoria.actions.correctionSubmitted": "Correction submitted for review: {body}",
+  "memoria.actions.unpinEntry": "Unpin {entry}",
   "memoria.dialog.correctTitle": "Correct memory",
-  "memoria.dialog.editTitle": "Edit memory",
-  "memoria.dialog.correctedBody": "Corrected body",
-  "memoria.dialog.body": "Body",
+  "memoria.dialog.body": "What Keiko knows",
+  "memoria.dialog.metadata": "Tags and sensitivity",
   "memoria.dialog.tags": "Tags",
-  "memoria.dialog.commaSeparated": "(comma-separated)",
+  "memoria.dialog.sensitivity": "Sensitivity",
+  "memoria.dialog.sensitivity.public": "Public",
+  "memoria.dialog.sensitivity.confidential": "Confidential",
+  "memoria.dialog.sensitivity.restricted": "Restricted",
   "memoria.dialog.save": "Save",
   "memoria.dialog.editConflict":
     "This memory changed while you were editing. Your draft is still here. Copy it before reopening the current memory.",
   "memoria.dialog.saving": "Saving...",
-  "memoria.dialog.submitCorrection": "Submit correction",
-  "memoria.dialog.submitting": "Submitting...",
   "memoria.dialog.bodyRequired": "Body cannot be empty.",
-  "memoria.settings.region": "MemoriaViva request settings",
-  "memoria.settings.title": "Request settings",
-  "memoria.settings.description":
-    "Controls how MemoriaViva contributes memory context to chat requests.",
   "memoria.settings.budget": "Memory context budget",
   "memoria.settings.budgetUnit": "tokens",
   "memoria.settings.budgetHelp":
     "Limits the MemoriaViva memory context attached to the next chat request.",
-  "memoria.settings.mode.label": "Memory autonomy",
-  "memoria.settings.mode.help":
-    "Keiko uses new routine memories right away, in every mode. The mode only applies to memories that still wait for review.",
-  "memoria.settings.mode.helpHeld":
-    "Your administrator holds new routine memories for review. Keiko uses them once they are approved.",
-  "memoria.settings.mode.group": "Memory autonomy mode",
-  "memoria.settings.mode.governedAssist.label": "Ask for approval",
-  "memoria.settings.mode.governedAssist.description":
-    "Waiting memories stay proposals until you approve them.",
-  "memoria.settings.mode.supervisedCoding.label": "Supervised workspace",
-  "memoria.settings.mode.supervisedCoding.description":
-    "Keiko may accept waiting routine memories.",
-  "memoria.settings.mode.autonomousDelivery.label": "Full access",
-  "memoria.settings.mode.autonomousDelivery.description":
-    "Keiko may accept waiting routine memories within the deployment ceiling.",
-  "memoria.settings.mode.clamped":
-    "The deployment ceiling currently enforces {effectiveMode} for waiting memories.",
-  "memoria.consolidation.title": "MemoriaViva Consolidation",
-  "memoria.consolidation.description":
-    "Start a bounded consolidation job, inspect its output, and cancel it while it is still queued or running.",
-  "memoria.consolidation.settings": "Consolidation settings",
-  "memoria.consolidation.jaccardThreshold": "Jaccard threshold",
-  "memoria.consolidation.staleConfidenceThreshold": "Stale confidence threshold",
-  "memoria.consolidation.maxAgeDays": "Max age (days)",
-  "memoria.consolidation.maxClustersPerRun": "Max clusters per run",
-  "memoria.consolidation.maxRecordsPerRun": "Max records per run",
-  "memoria.consolidation.help.jaccard": "Similarity floor for near-duplicate detection.",
-  "memoria.consolidation.help.staleConfidence":
-    "Memories at or below this confidence are flagged stale.",
-  "memoria.consolidation.help.maxAge": "Memories older than this are checked for staleness.",
-  "memoria.consolidation.help.maxClusters":
-    "Hard bound on duplicate clusters inspected in one run.",
-  "memoria.consolidation.help.maxRecords": "Hard bound on accepted records admitted to one scan.",
-  "memoria.consolidation.start": "Start consolidation",
-  "memoria.consolidation.starting": "Starting...",
-  "memoria.consolidation.refreshStatus": "Refresh status",
-  "memoria.consolidation.refreshing": "Refreshing...",
-  "memoria.consolidation.cancelJob": "Cancel job",
-  "memoria.consolidation.canceling": "Canceling...",
-  "memoria.consolidation.jobStatus": "Consolidation job status",
-  "memoria.consolidation.noJob": "No consolidation job started yet.",
-  "memoria.consolidation.state": "State",
-  "memoria.consolidation.jobId": "Job ID",
-  "memoria.consolidation.started": "Started",
-  "memoria.consolidation.completed": "Completed",
-  "memoria.consolidation.clustersInspected": "Clusters inspected",
-  "memoria.consolidation.elapsed": "Elapsed",
-  "memoria.consolidation.recordsInspected": "Records inspected",
-  "memoria.consolidation.truncated": " (truncated)",
-  "memoria.consolidation.memoriesLoaded": "Memories loaded",
-  "memoria.consolidation.results": "Consolidation results",
-  "memoria.consolidation.reviewItems": "Review items",
-  "memoria.consolidation.noReviewItems": "No review items returned.",
-  "memoria.consolidation.staleFlags": "Stale flags",
-  "memoria.consolidation.noStaleFlags": "No stale flags returned.",
-  "memoria.consolidation.proposedEdges": "Proposed edges",
-  "memoria.consolidation.noEdges": "No edges proposed.",
-  "memoria.consolidation.noAutomaticAction": "No automatic action proposed.",
-  "memoria.consolidation.mergeInto": "Merge into",
-  "memoria.consolidation.replace": "replace",
-  "memoria.consolidation.supersede": "Supersede",
-  "memoria.consolidation.with": "with",
-  "memoria.consolidation.resolveConflict": "Resolve conflict",
-  "memoria.consolidation.resolvingConflict": "Resolving...",
-  "memoria.consolidation.conflictResolved": "Conflict resolved.",
-  "memoria.consolidation.applyProposal": "Apply proposal",
-  "memoria.consolidation.applying": "Applying...",
-  "memoria.consolidation.proposalApplied": "Consolidation proposal applied.",
-  "memoria.consolidation.localExcerpts": "Bounded local memory excerpts",
-  "memoria.consolidation.excerptTruncated": " (truncated)",
-  "memoria.consolidation.reviewItem.one": "review item",
-  "memoria.consolidation.reviewItem.many": "review items",
-  "memoria.consolidation.staleFlag.one": "stale flag",
-  "memoria.consolidation.staleFlag.many": "stale flags",
-  "memoria.consolidation.proposedEdge.one": "proposed edge",
-  "memoria.consolidation.proposedEdge.many": "proposed edges",
-  "memoria.consolidation.bodyUpdate.one": "body update",
-  "memoria.consolidation.bodyUpdate.many": "body updates",
-  "memoria.consolidation.fallback.one": "fallback",
-  "memoria.consolidation.fallback.many": "fallbacks",
-  "memoria.consolidation.summary.notConfiguredWithUpdates":
-    "Model-assisted summaries were not configured; deterministic union fallback proposed {count} for review.",
-  "memoria.consolidation.summary.notConfiguredNone":
-    "Model-assisted summaries were not configured for this run; no body updates were proposed.",
-  "memoria.consolidation.summary.configuredNone":
-    "Model-assisted summaries were configured; no merge clusters needed body updates.",
-  "memoria.consolidation.summary.configuredWithUpdates":
-    "Model-assisted summaries proposed {count}{suffix}",
-  "memoria.consolidation.summary.fallbackSuffix": "; {count} preserved source text.",
-  "memoria.consolidation.advisory.label": "AI-generated suggestion:",
-  "memoria.consolidation.advisory.keep": "Keep",
-  "memoria.healthScan": "Health scan",
-  "memoria.healthScan.region": "Memory health scan findings",
-  "memoria.healthScan.loading": "Loading health scan findings...",
-  "memoria.healthScan.findingsCount": "{count} findings",
-  "memoria.healthScan.emptyTitle": "No issues found",
-  "memoria.healthScan.emptyBody":
-    "The last health scan found no orphaned memories, missing cross-references, staleness, or dangling review issues.",
-  "memoria.healthScan.recordsInspected": "{count} records inspected",
-  "memoria.healthScan.truncated": "Results truncated",
-  "memoria.healthScan.reason": "Reason",
-  "memoria.healthScan.memories": "Memories",
-  "memoria.healthScan.viewMemory": "View memory {id}",
-  "memoria.healthScan.kind.orphanMemory": "Orphan memory",
-  "memoria.healthScan.kind.missingCrossReference": "Missing cross-reference",
-  "memoria.healthScan.kind.staleNotArchived": "Stale, not archived",
-  "memoria.healthScan.kind.danglingReviewItem": "Dangling review item",
   "chat.grounded.cancel": "Cancel grounded request",
   "attachment.rejection.textOnly":
     "The selected model cannot see images. Choose a model that takes images, or describe the picture in your message.",
@@ -5480,6 +5997,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "taskWorkspace.loading": "Loading workspaces…",
   "taskWorkspace.status.updating": "Updating task workspace…",
   "taskWorkspace.status.reconciled": "Task workspaces refreshed.",
+  "taskWorkspace.error.runActive":
+    "A Coding run is still active or waits for you to acknowledge its recovery. Open that run in the Coding Workbench and choose “Acknowledge recovery” or “Stop run”, then try again.",
   "taskWorkspace.reason.busy": "Another workspace action is in progress.",
   "taskWorkspace.reason.switchUnavailable":
     "Only active, paused, handoff-ready, or recovery-required workspaces can be switched to.",
@@ -6173,9 +6692,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.result.noUpstream": "no upstream branch is configured",
   "gitClientWindow.sync.result.detachedHead": "HEAD is detached",
   "gitClientWindow.sync.result.dirtyWorktree": "local changes would be overwritten",
+  "gitClientWindow.sync.result.ignoredFileOverwrite": "an ignored file would be overwritten",
+  "gitClientWindow.sync.result.upstreamBranchMissing":
+    "the remote no longer has the upstream branch (it may have been merged and deleted)",
   "gitClientWindow.sync.result.notFastForward": "the branches have diverged",
   "gitClientWindow.sync.result.authFailed": "the credentials were rejected",
   "gitClientWindow.sync.result.untrustedHostKey": "the host key is not trusted",
+  "gitClientWindow.sync.result.certificateNotTrusted": "the server's certificate is not trusted",
   "gitClientWindow.sync.result.remoteUnavailable": "the remote could not be reached",
   "gitClientWindow.sync.result.timeout": "it did not finish in time",
   "gitClientWindow.sync.result.outputTruncated": "it was stopped at the output limit",
@@ -6192,8 +6715,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.fetchFirst": "the remote has newer commits",
   "gitClientWindow.sync.rejection.noUpstream": "no upstream branch is configured",
   "gitClientWindow.sync.rejection.authFailed": "the credentials were rejected",
+  "gitClientWindow.sync.rejection.githubConnectionRequired":
+    "a GitHub connection in Knowledge Pods is required",
   "gitClientWindow.sync.rejection.permissionDenied": "access to the remote was refused",
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
+  "gitClientWindow.sync.rejection.certificateNotTrusted": "the server's certificate is not trusted",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
   "gitClientWindow.sync.rejection.unknown": "the remote rejected the push",
   "gitClientWindow.sync.hint.retry": "Try again.",
@@ -6247,6 +6773,18 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.notGitRepo": "This folder is not a Git repository.",
   "gitClientWindow.ui.detachedHead":
     "Detached HEAD. Switch to an existing branch or create a branch before committing or syncing.",
+  "gitClientWindow.ui.detachedHeadAt":
+    "Detached HEAD at {commit}. Create a branch here to keep your work, or switch to an existing branch, before committing or syncing.",
+  "gitClientWindow.ui.operation.merge":
+    "A merge is in progress. Finish it or abort it in a terminal. Keiko does not commit, switch branches or create branches until it is done.",
+  "gitClientWindow.ui.operation.rebase":
+    "A rebase is in progress. Finish it or abort it in a terminal. Keiko does not commit, switch branches or create branches until it is done.",
+  "gitClientWindow.ui.operation.cherry-pick":
+    "A cherry-pick is in progress. Finish it or abort it in a terminal. Keiko does not commit, switch branches or create branches until it is done.",
+  "gitClientWindow.ui.operation.revert":
+    "A revert is in progress. Finish it or abort it in a terminal. Keiko does not commit, switch branches or create branches until it is done.",
+  "gitClientWindow.sync.detachedAt": "Detached HEAD at {commit}",
+  "gitClientWindow.sync.operationInProgress": "Unfinished Git operation",
   "gitClientWindow.ui.loadingRepos": "Loading repositories…",
   "gitClientWindow.ui.noReposYet": "No repositories yet. Connect or clone one to get started.",
   "gitClientWindow.ui.noRepoConnected": "No repository connected",
@@ -6275,6 +6813,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.current": "current",
   "gitClientWindow.ui.branchHint":
     "The branch starts from the selected base branch. Commit hashes stay internal.",
+  "gitClientWindow.ui.currentCommit": "Current commit {commit}",
+  "gitClientWindow.ui.branchHintCommit":
+    "The branch starts at this commit and keeps the work on it.",
   "gitClientWindow.ui.createBranch": "Create branch",
   "gitClientWindow.ui.searchBranches": "Search branches",
   "gitClientWindow.ui.branches": "Branches",
@@ -6283,6 +6824,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.openFiles": "Open Files",
   "gitClientWindow.ui.selectRepository": "Select a repository",
   "gitClientWindow.ui.noBranch": "No branch",
+  "gitClientWindow.ui.loadingBranches": "Loading branches",
+  "gitClientWindow.ui.branchTrigger": "Branch: {branch}",
   "gitClientWindow.ui.repository": "Repository",
   "gitClientWindow.ui.currentBranch": "Current branch",
   "gitClientWindow.ui.boundWorkspace": "Bound active workspace",
@@ -6323,6 +6866,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.highRiskHint":
     "This merge is policy-gated as high risk. Confirm explicitly before merging; the server still enforces the approval token.",
   "governedDelivery.ui.mergePr": "Merge Pull Request",
+  "governedDelivery.ui.mergeUnconfirmed":
+    "GitHub accepted the merge. Refresh the pull request with Preview to confirm its state.",
+  "governedDelivery.ui.mergeOutcomeUnknown":
+    "Keiko could not confirm whether GitHub merged the pull request. Refresh it with Preview to check its state.",
   "governedDelivery.ui.selectProjectMerge": "Select a project to open a merge.",
   "governedDelivery.ui.draftState": "Draft state",
   "governedDelivery.ui.noChange": "No change",
@@ -6480,6 +7027,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "runtimeHub.ui.containers": "Containers",
   "gitClientWindow.ui.new": "New",
   "gitClientWindow.ui.recent": "Recent",
+  "gitClientWindow.ui.repositoryUnavailable": "Unavailable",
+  "gitClientWindow.ui.repositoryUnreadableNote":
+    "Keiko cannot read where this folder is right now. Restore access to it, or remove the repository in the Coding Workbench.",
   "gitClientWindow.ui.error": "Error",
   "gitClientWindow.ui.commitLateError":
     "The commit was recorded, although Git reported a late error. Check the repository state before you commit again.",
@@ -6583,6 +7133,436 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "editor.ui.breadcrumbs": "Editor breadcrumbs",
   "editor.ui.fileSymbols": "Current file symbols",
   "editor.ui.dropTab": "Drop tab {zone}",
+  "workspaceTrust.title": "Workspace Trust",
+  "workspaceTrust.restrictedMode": "Restricted Mode",
+  "workspaceTrust.trustedMode": "Trusted workspace",
+  "workspaceTrust.unavailable": "Workspace Trust unavailable",
+  "workspaceTrust.manage": "Manage Workspace Trust",
+  "workspaceTrust.loading": "Loading server-owned trust state…",
+  "workspaceTrust.retry": "Retry",
+  "workspaceTrust.loadFailed":
+    "Workspace Trust could not be read safely. Execution capabilities remain unavailable.",
+  "workspaceTrust.updateFailed":
+    "The server did not confirm the trust change. This workspace remains restricted.",
+  "workspaceTrust.updateFailedTrusted":
+    "The server did not confirm the trust change. This workspace remains trusted.",
+  "workspaceTrust.errorCode": "Error code: {code}",
+  "workspaceTrust.supportId": "Support ID: {correlationId}",
+  "workspaceTrust.banner.editor":
+    "Workspace scripts, language servers, and agent execution remain unavailable for this root.",
+  "workspaceTrust.banner.commands":
+    "Repository-authored commands remain disabled until this root is trusted.",
+  "workspaceTrust.banner.languages":
+    "Managed language servers remain disabled until this root is trusted.",
+  "workspaceTrust.reason.humanGrant": "Trust was granted explicitly for the current workspace.",
+  "workspaceTrust.reason.derivedFromTrustedRoot": "Derived from the trusted repository.",
+  "workspaceTrust.reason.humanRevocation": "Trust was revoked explicitly for this workspace.",
+  "workspaceTrust.reason.identityChanged": "Trust expired because the workspace identity changed.",
+  "workspaceTrust.reason.manifestChanged": "Trust expired because the workspace manifest changed.",
+  "workspaceTrust.reason.trustBasisChanged":
+    "Trust expired because the workspace manifest changed.",
+  "workspaceTrust.reason.policy": "Deployment policy requires this workspace to stay restricted.",
+  "workspaceTrust.reason.stateUnavailable":
+    "No current server-validated trust grant is available for this workspace.",
+  "workspaceTrust.dialog.grantTitle": "Trust this workspace?",
+  "workspaceTrust.dialog.grantBody":
+    "Trusting allows workspace scripts, language servers, and agent execution for this root. Repository-authored code may run with the authority allowed by policy.",
+  "workspaceTrust.dialog.revokeTitle": "Revoke trust for this workspace?",
+  "workspaceTrust.dialog.revokeBody":
+    "Revoking trust stops or disables workspace scripts, language servers, and agent execution for this root.",
+  "workspaceTrust.dialog.cancel": "Cancel",
+  "workspaceTrust.dialog.trust": "Trust workspace",
+  "workspaceTrust.dialog.revoke": "Revoke trust",
+  "workspaceTrust.dialog.waiting": "Waiting for server…",
+  "workspaceTrust.action.trust": "Trust",
+  "workspaceTrust.action.revoke": "Revoke",
+  "workspaceTrust.management.description":
+    "Review every registered root and make an explicit trust decision. Trust decisions are stored and enforced by the local server.",
+  "workspaceTrust.management.digestHelp":
+    "A grant is bound to the current workspace identity and manifest. Keiko returns to Restricted Mode when either changes.",
+  "workspaceTrust.management.empty": "No registered workspace roots are available.",
+  "workspaceTrust.settings.description":
+    "Review or revoke the execution trust assigned to registered workspace roots.",
+  "workspaceTrust.settings.open": "Open Workspace Trust",
+  "help.button.aria": "Help for {label}",
+  "help.guide.eyebrow": "Guide · {label}",
+  "help.guide.contents": "Steps in this guide",
+  "help.guide.figure": "Fig. {number} · {caption}",
+  "help.guide.noteLabel": "Good to know.",
+  "help.guide.otherTopics": "Other guides",
+  "help.guide.askChat": "Ask in a chat",
+  "help.guide.chooseTitle": "Choose a guide",
+  "help.topic.chat.title": "Chatting with Keiko",
+  "help.topic.chat.lead":
+    "The Chat window is a conversation with a model you activated. Keiko can ground the answer in Knowledge Pods or in a connected Files window and shows where the answer comes from.",
+  "help.topic.chat.step1.title": "Choose a model",
+  "help.topic.chat.step1.body":
+    "Open the model button in the composer (Change model) and pick one of your activated models. Without an activated model the chat points you to Settings > Models.",
+  "help.topic.chat.step1.caption": "A chat with the composer at the bottom",
+  "help.topic.chat.step2.title": "Choose the sources",
+  "help.topic.chat.step2.body":
+    "In the source menu choose Model only, Live Files context or a ready Knowledge Pod or Pod Set. Live Files context is available once a Files window is connected to the chat.",
+  "help.topic.chat.step3.title": "Attach files if needed",
+  "help.topic.chat.step3.body":
+    "Use Attach file or drop files onto the composer. Keiko reads the text of documents for models that cannot read the format themselves; images need a model that reads images.",
+  "help.topic.chat.step4.title": "Ask and send",
+  "help.topic.chat.step4.body":
+    "Type your question into Ask Keiko... and send it. While the answer is being written you can stop it with Cancel response.",
+  "help.topic.chat.step4.caption": "The composer with the model button and the send button",
+  "help.topic.chat.step5.title": "Work with the answer",
+  "help.topic.chat.step5.body":
+    "Check the cited sources, ask a follow-up question or use Regenerate response for a new answer.",
+  "help.topic.chat.note":
+    "Connectors such as MCP servers or Jira and GitHub Pods are switched on in the Connectors menu. Its Access setting decides whether Keiko asks before a connector acts. A switched-off connector is never offered to the model.",
+  "help.topic.files.title": "Browsing and opening files",
+  "help.topic.files.lead":
+    "The Files window shows the tree of a folder on your computer. You preview files read-only, manage files and folders, and hand a file to the Editor when you want to change it.",
+  "help.topic.files.step1.title": "Open a folder",
+  "help.topic.files.step1.body":
+    "Enter the folder path in the path field and choose Open. The tree of that folder appears.",
+  "help.topic.files.step1.caption": "The Files window with a folder tree",
+  "help.topic.files.step2.title": "Preview a file",
+  "help.topic.files.step2.body":
+    "Expand folders and click a file. The preview is read-only, so nothing changes by looking.",
+  "help.topic.files.step3.title": "Edit in the Editor",
+  "help.topic.files.step3.body": "Choose Open in editor to change the file in an Editor window.",
+  "help.topic.files.step4.title": "Manage files",
+  "help.topic.files.step4.body":
+    "Use New file, New folder and Refresh folder in the toolbar. The file actions menu offers Rename, Duplicate and Delete; Keiko asks before it deletes.",
+  "help.topic.files.step5.title": "Connect it to a chat",
+  "help.topic.files.step5.body":
+    "Connect the Files window to a Chat window so the chat can use Live Files context as a source.",
+  "help.topic.files.note":
+    "Secret and generated paths such as .env files, keys, node_modules or .git are never shown. Large folders show the first entries first, and long files are previewed only up to a size limit.",
+  "help.topic.chatHistory.title": "Finding and managing chats",
+  "help.topic.chatHistory.lead":
+    "The Chat history lists your conversations. You find a chat by its title, model or branch, open it again, and tidy up the list.",
+  "help.topic.chatHistory.step1.title": "Search",
+  "help.topic.chatHistory.step1.body":
+    "Type into Search. The list matches the title, the model name and the branch.",
+  "help.topic.chatHistory.step1.caption": "The Chat History with the search field above the list",
+  "help.topic.chatHistory.step2.title": "Choose a tab",
+  "help.topic.chatHistory.step2.body":
+    "Active shows your current chats, Deleted the chats you removed. Each tab shows how many chats it holds.",
+  "help.topic.chatHistory.step3.title": "Open a chat",
+  "help.topic.chatHistory.step3.body":
+    "Click a chat to continue it in a Chat window. New starts a new chat.",
+  "help.topic.chatHistory.step4.title": "Rename",
+  "help.topic.chatHistory.step4.body":
+    "Choose Rename, change the title and confirm with Save or Enter. Esc cancels.",
+  "help.topic.chatHistory.step5.title": "Delete and restore",
+  "help.topic.chatHistory.step5.body":
+    "Delete moves a chat to the Deleted tab. Select several chats to delete them together. On the Deleted tab choose Restore, or delete the chat permanently.",
+  "help.topic.chatHistory.note":
+    "Deleting from the Active tab can be undone. Deleting permanently from the Deleted tab asks first and removes the chat and its stored messages for good.",
+  "help.topic.codingHistory.title": "Continuing coding tasks",
+  "help.topic.codingHistory.lead":
+    "The Coding History lists the tasks you gave the coding agent. You open a task again, rename it, or move it between computers as an export.",
+  "help.topic.codingHistory.step1.title": "Search and filter",
+  "help.topic.codingHistory.step1.body":
+    "Type into Search coding tasks; the list matches the title, the project path and the branch. Active and Completed narrow the list.",
+  "help.topic.codingHistory.step1.caption":
+    "The Coding History with the search field and both tabs",
+  "help.topic.codingHistory.step2.title": "Continue a task",
+  "help.topic.codingHistory.step2.body":
+    "Click a task to open it in the Coding Workbench. New task starts a fresh one.",
+  "help.topic.codingHistory.step3.title": "Rename",
+  "help.topic.codingHistory.step3.body":
+    "Choose Rename and give the task a clear title of up to 100 characters.",
+  "help.topic.codingHistory.step4.title": "Export",
+  "help.topic.codingHistory.step4.body":
+    "Export as JSON or Export as Markdown saves a redacted copy on your computer. Nothing is uploaded.",
+  "help.topic.codingHistory.step5.title": "Import",
+  "help.topic.codingHistory.step5.body":
+    "Import task reads a Keiko JSON export or an OpenCode transcript into the open workspace. Refresh reloads the list.",
+  "help.topic.codingHistory.note":
+    "An import stays on your computer and needs an open workspace. Keiko refuses files that are too large, invalid or made by a newer Keiko version, and may leave out older messages of a long task.",
+  "help.topic.memoria.title": "Checking what Keiko remembers",
+  "help.topic.memoria.lead":
+    "MemoriaViva is Keiko's governed memory. It shows what Keiko learned from your conversations, and you decide what stays, what changes and what is deleted.",
+  "help.topic.memoria.step1.title": "Find memories",
+  "help.topic.memoria.step1.body":
+    "What Keiko knows about you shows the facts Keiko can take into your chats. The other memories are listed below; Search memories finds a particular one.",
+  "help.topic.memoria.step1.caption": "MemoriaViva with the search field above the memories",
+  "help.topic.memoria.step2.title": "Open a memory",
+  "help.topic.memoria.step2.body":
+    "Click a memory to see where it comes from. If what you said is still available, Show what you said displays it.",
+  "help.topic.memoria.step3.title": "Correct a memory",
+  "help.topic.memoria.step3.body":
+    "Choose Correct, change the text and save it. Under Tags and sensitivity you can also adjust both.",
+  "help.topic.memoria.step4.title": "Pin what matters",
+  "help.topic.memoria.step4.body":
+    "Pin keeps a memory at the top of What Keiko knows about you. Unpin takes it out of that section; the memory itself stays.",
+  "help.topic.memoria.step5.title": "Delete memories",
+  "help.topic.memoria.step5.body":
+    "Delete removes a single memory and Keiko no longer uses it. Delete everything asks first and removes all private memories and unused proposals.",
+  "help.topic.memoria.step6.title": "Allow or stop memory",
+  "help.topic.memoria.step6.body":
+    "With Allow memory you turn memory on or off. The Journal shows what Keiko recently learned, refused or deleted.",
+  "help.topic.memoria.note":
+    "When you clearly tell Keiko in a chat to remember or forget something, it acts at once in every mode. Entries under Not used are not used by Keiko. Your operator can turn memory off for the whole installation.",
+  "help.topic.quality.title": "Generating and reviewing test cases",
+  "help.topic.quality.lead":
+    "Quality Intelligence turns requirements, files, folders or Knowledge Pods into test cases. Each run opens as a QI run where you review the test cases and export the approved ones.",
+  "help.topic.quality.step1.title": "Choose the source",
+  "help.topic.quality.step1.body":
+    "Under New run pick the Source type: requirements, folder, file, Knowledge Pod or Knowledge Pod Set. Paste the requirements or choose the path with Browse.",
+  "help.topic.quality.step1.caption": "A new run with pasted requirements",
+  "help.topic.quality.step2.title": "Set the options",
+  "help.topic.quality.step2.body":
+    "Optionally name the source and choose a Policy profile and a Seed for repeatable results.",
+  "help.topic.quality.step3.title": "Generate",
+  "help.topic.quality.step3.body":
+    "Choose Generate test cases. While the run works the button cancels it; when it is done, the QI run opens.",
+  "help.topic.quality.step4.title": "Review",
+  "help.topic.quality.step4.body":
+    "Enter a display name for audit notes, then approve, reject or request changes for each test case. Reopen undoes a final decision.",
+  "help.topic.quality.step5.title": "Export",
+  "help.topic.quality.step5.body":
+    "Under Export choose a format and Download or Preview. Approved only is selected by default.",
+  "help.topic.quality.note":
+    "Runs are deleted automatically after a retention period, and only the newest runs are kept; you set this under the retention policy for new runs. Exports to Jira, qTest, Xray, Polarion or Quality Center are previews until a connector is configured.",
+  "help.topic.promptEnhancer.title": "Improving a prompt",
+  "help.topic.promptEnhancer.lead":
+    "The Prompt Enhancer turns a rough task description into a structured prompt and checks it before you use it. It works without a model; a model can improve the result further.",
+  "help.topic.promptEnhancer.step1.title": "Describe the task",
+  "help.topic.promptEnhancer.step1.body": "Type your rough prompt into Raw prompt.",
+  "help.topic.promptEnhancer.step1.caption": "The Prompt Enhancer with a rough prompt",
+  "help.topic.promptEnhancer.step2.title": "Choose how it is improved",
+  "help.topic.promptEnhancer.step2.body":
+    "Optionally choose a Profile and decide whether missing information becomes clarifying questions or explicit assumptions.",
+  "help.topic.promptEnhancer.step3.title": "Choose a model if you want one",
+  "help.topic.promptEnhancer.step3.body":
+    "Under Enhancement model keep Deterministic only, or choose a model. If the model fails, Keiko falls back to the deterministic result.",
+  "help.topic.promptEnhancer.step4.title": "Improve and check",
+  "help.topic.promptEnhancer.step4.body":
+    "Choose Enhance prompt. Read the safety review: a prompt marked for review needs a person to check it, and a rejected prompt must not be used.",
+  "help.topic.promptEnhancer.step5.title": "Copy the result",
+  "help.topic.promptEnhancer.step5.body":
+    "Copy rendered prompt puts the result on the clipboard. Clear starts over.",
+  "help.topic.promptEnhancer.note":
+    "Nothing in this window is saved; Clear or closing the window discards it. To ground the prompt in files, connect a Files window.",
+  "help.topic.coding.title": "Working in the Coding Workbench",
+  "help.topic.coding.lead":
+    "The Coding Workbench gives a coding agent a task in a repository or folder you choose. The mode you pick decides what the agent may do without asking; you review its approvals, changes and outcome.",
+  "help.topic.coding.step1.title": "Bind the workspace",
+  "help.topic.coding.step1.body":
+    "Under Code setup choose the repository and the branch, then choose Bind workspace.",
+  "help.topic.coding.step1.caption": "The Coding Workbench with a bound repository",
+  "help.topic.coding.step2.title": "Choose a model",
+  "help.topic.coding.step2.body":
+    "Pick the Coding model and, if offered, the reasoning level. The model must have passed the tool-calling check.",
+  "help.topic.coding.step3.title": "Choose the run authority",
+  "help.topic.coding.step3.body":
+    "Under Run authority choose Ask for approval, Supervised workspace or Full access. Modes above your installation's limit are unavailable.",
+  "help.topic.coding.step4.title": "Describe the task and start",
+  "help.topic.coding.step4.body":
+    "Describe what Keiko should do in this project and choose Start coding run.",
+  "help.topic.coding.step4.caption": "The task field with the model and the run authority below it",
+  "help.topic.coding.step5.title": "Answer approvals",
+  "help.topic.coding.step5.body":
+    "When the agent needs permission, an approval card appears. Choose Approve once or Deny.",
+  "help.topic.coding.step6.title": "Finish",
+  "help.topic.coding.step6.body":
+    "Follow the run and its Changes. When you are done, complete the task or start a new one; the Coding History keeps it.",
+  "help.topic.coding.note":
+    "Secret files and files outside the workspace are never accessible in any mode. Keiko, not the agent, commits, pushes and opens pull requests; a merge always needs a separate approval. A folder without Git allows no commits or pushes.",
+  "help.topic.governedGit.title": "Committing, pushing and opening pull requests",
+  "help.topic.governedGit.lead":
+    "The Git window is the control center of a repository. You review changes, commit them, sync with the remote, and open the Pull Request and Merge panels. Each step is checked against policy.",
+  "help.topic.governedGit.step1.title": "Connect a repository",
+  "help.topic.governedGit.step1.body":
+    "If no repository is connected, choose Connect repository or Clone from URL.",
+  "help.topic.governedGit.step2.title": "Stage changes",
+  "help.topic.governedGit.step2.body":
+    "On the Changes tab select the files you want to commit, or choose Stage all.",
+  "help.topic.governedGit.step2.caption": "The Git window with one staged and one open change",
+  "help.topic.governedGit.step3.title": "Commit",
+  "help.topic.governedGit.step3.body":
+    "Write a Summary, or let Keiko draft one with Generate with Keiko, then commit to the current branch. On a protected branch, create a branch first.",
+  "help.topic.governedGit.step4.title": "Push",
+  "help.topic.governedGit.step4.body":
+    "Choose Push, or Publish upstream for a new branch. Keiko never force-pushes and checks every push against policy.",
+  "help.topic.governedGit.step5.title": "Open a pull request",
+  "help.topic.governedGit.step5.body":
+    "Choose Create pull request, check the Preview and the Title, and create or update the pull request. Each create or update asks for your approval.",
+  "help.topic.governedGit.step6.title": "Merge",
+  "help.topic.governedGit.step6.body":
+    "Choose Merge, enter the pull request number, check the Preview, pick a Strategy and merge. A high-risk merge needs your explicit confirmation.",
+  "help.topic.governedGit.note":
+    "Switching branches and pulling ask before they act. Drafting a commit message needs an activated model. Your repository may require signed commits or block pushes to protected branches.",
+  "help.topic.editor.title": "Editing files",
+  "help.topic.editor.lead":
+    "The Editor is a file editor for one project folder. You edit files yourself, split the view, and keep a local file history with restore points.",
+  "help.topic.editor.step1.title": "Open a folder",
+  "help.topic.editor.step1.body":
+    "Choose Select folder, or enter the project folder path and choose Open.",
+  "help.topic.editor.step2.title": "Pick a file",
+  "help.topic.editor.step2.body":
+    "Choose a file in the project tree. Show or hide project tree toggles the tree.",
+  "help.topic.editor.step2.caption": "The Editor with the project tree and an open file",
+  "help.topic.editor.step3.title": "Edit and save",
+  "help.topic.editor.step3.body":
+    "Make your changes and choose Save. More file actions offers Format and Reload.",
+  "help.topic.editor.step4.title": "Split the view",
+  "help.topic.editor.step4.body":
+    "Split a file to the right or down to work on two places at once.",
+  "help.topic.editor.step5.title": "Use the file history",
+  "help.topic.editor.step5.body":
+    "Open file history to compare an earlier version with the current one, or restore it. Before a restore Keiko saves the current file as a restore point.",
+  "help.topic.editor.note":
+    "Closing a file with unsaved edits asks whether to save, discard or cancel. If a file changes on disk while it is open, you choose which version to keep. Workspace Trust can restrict workspace scripts.",
+  "help.topic.localKnowledge.title": "Creating and using Knowledge Pods",
+  "help.topic.localKnowledge.lead":
+    "Local Knowledge is where you create and maintain Knowledge Pods: indexed local folders or documents that Chat and Quality Intelligence can use as a source. The Knowledge Pod window picks one ready pod or Pod Set as a source.",
+  "help.topic.localKnowledge.step1.title": "Create a pod",
+  "help.topic.localKnowledge.step1.body":
+    "Choose Create Knowledge Pod, give it a name and confirm. The pod's details open.",
+  "help.topic.localKnowledge.step1.caption": "Local Knowledge with a Knowledge Pod",
+  "help.topic.localKnowledge.step2.title": "Connect a source",
+  "help.topic.localKnowledge.step2.body":
+    "Under Connect knowledge source choose a folder or documents and choose Connect.",
+  "help.topic.localKnowledge.step3.title": "Index",
+  "help.topic.localKnowledge.step3.body":
+    "Choose Index now. The state shows Ready once the pod can be used.",
+  "help.topic.localKnowledge.step4.title": "Combine pods",
+  "help.topic.localKnowledge.step4.body":
+    "Create a Knowledge Pod Set to use several pods together, or add a pod to the workspace as a card.",
+  "help.topic.localKnowledge.step5.title": "Use it as a source",
+  "help.topic.localKnowledge.step5.body":
+    "In a Chat choose the pod as a source. In the Knowledge Pod window pick it from the source list.",
+  "help.topic.localKnowledge.note":
+    "Pods are stored locally. Jira and GitHub Pods are also created here. Removing a source or deleting a set asks first, and deleting a pod asks you to type its name.",
+  "help.topic.figma.title": "Capturing Figma screens",
+  "help.topic.figma.lead":
+    "The Figma Snapshot window captures the screens of a Figma board section as a stored snapshot that does not change afterwards. You look at single screens and use them as a source for Quality Intelligence.",
+  "help.topic.figma.step1.title": "Copy the link in Figma",
+  "help.topic.figma.step1.body":
+    "In Figma select a frame or section and copy its link with Copy link to selection.",
+  "help.topic.figma.step2.title": "Paste the board link",
+  "help.topic.figma.step2.body":
+    "Paste the link into Board link. Before the first snapshot of a board, confirm that the configured Figma token is read-only.",
+  "help.topic.figma.step2.caption": "The Figma window with the board link field",
+  "help.topic.figma.step3.title": "Take the snapshot",
+  "help.topic.figma.step3.body": "Choose Snapshot. Large boards can take a few minutes.",
+  "help.topic.figma.step4.title": "Inspect a screen",
+  "help.topic.figma.step4.body":
+    "Click a screen to open it in a Figma view. There you can inspect or copy its JSON, or drag it out as a separate JSON or image window.",
+  "help.topic.figma.step5.title": "Use it as a source",
+  "help.topic.figma.step5.body":
+    "Choose Add to workspace to make a screen a Quality Intelligence source. Snapshot again captures the current state of the board.",
+  "help.topic.figma.note":
+    "Keiko needs a read-only Figma access token, which you enter in the model gateway setup. The token stays on the server and never reaches the page. Generated code is only a proposal and is never applied automatically.",
+  "help.topic.settings.title": "Setting up Keiko",
+  "help.topic.settings.lead":
+    "Settings is where you connect Keiko to your models and tools and adjust how it behaves. Each tab covers one area.",
+  "help.topic.settings.step1.title": "Connect models",
+  "help.topic.settings.step1.body":
+    "On the Models tab connect your model gateway with its address and access token, check readiness and activate the models you want to use. Credentials are stored locally and never sent back to the page.",
+  "help.topic.settings.step1.caption": "The Models tab with an activated model",
+  "help.topic.settings.step2.title": "Add MCP servers",
+  "help.topic.settings.step2.body":
+    "On the MCP tab add MCP servers or import them as JSON. Chat and the Coding Workbench can then use them.",
+  "help.topic.settings.step3.title": "Adjust general options",
+  "help.topic.settings.step3.body":
+    "On the General tab choose the language, the assistant voice, the workspace background and how updates are handled.",
+  "help.topic.settings.step4.title": "Set up the editor",
+  "help.topic.settings.step4.body":
+    "The Editor, Languages and Debugging tabs hold editor settings, keyboard shortcuts, snippets, language servers and debugging.",
+  "help.topic.settings.step5.title": "Check security",
+  "help.topic.settings.step5.body":
+    "On the Security tab manage browser approvals, set the autonomy mode under Autonomy and governance and open Workspace Trust. A mode above your deployment's limit cannot be chosen.",
+  "help.topic.settings.note":
+    "Knowledge Pods and their Jira and GitHub connections are not set up here but in Local Knowledge. An activated model stays activated across restarts as long as its configuration does not change.",
+  "help.tooltip.eyebrow": "Help · {label}",
+  "help.tooltip.heading": "What can I do here?",
+  "help.tooltip.open": "Click for the full guide",
+  "help.topic.chat.summary":
+    "Talk with a model, optionally grounded in your Knowledge Pods or files.",
+  "help.topic.chat.point1": "Ask questions and get answers",
+  "help.topic.chat.point2": "Ground answers in pods or connected files",
+  "help.topic.chat.point3": "Attach documents and images",
+  "help.topic.files.summary": "Browse a folder, preview files and open them in the editor.",
+  "help.topic.files.point1": "Open any folder and browse its tree",
+  "help.topic.files.point2": "Preview files read-only",
+  "help.topic.files.point3": "Create, rename and delete files",
+  "help.topic.chatHistory.summary": "Find, open, rename, delete and restore your chats.",
+  "help.topic.chatHistory.point1": "Search all your chats",
+  "help.topic.chatHistory.point2": "Open a chat where you left off",
+  "help.topic.chatHistory.point3": "Delete and restore chats",
+  "help.topic.codingHistory.summary":
+    "Find a coding task again, continue it, or export and import it.",
+  "help.topic.codingHistory.point1": "Search your coding tasks",
+  "help.topic.codingHistory.point2": "Continue a task in the Coding Workbench",
+  "help.topic.codingHistory.point3": "Export and import tasks",
+  "help.topic.memoria.summary":
+    "See, correct and delete what Keiko remembers from your conversations.",
+  "help.topic.memoria.point1": "See what Keiko knows about you",
+  "help.topic.memoria.point2": "Correct, pin or delete a memory",
+  "help.topic.memoria.point3": "Turn memory on or off",
+  "help.topic.quality.summary":
+    "Generate test cases from requirements, files or Knowledge Pods and review them.",
+  "help.topic.quality.point1": "Generate test cases from a source",
+  "help.topic.quality.point2": "Review each test case",
+  "help.topic.quality.point3": "Export the approved test cases",
+  "help.topic.promptEnhancer.summary":
+    "Turn a rough prompt into a structured prompt with a safety check.",
+  "help.topic.promptEnhancer.point1": "Structure a rough prompt",
+  "help.topic.promptEnhancer.point2": "Get clarifying questions or explicit assumptions",
+  "help.topic.promptEnhancer.point3": "Copy the result",
+  "help.topic.coding.summary":
+    "Give a coding agent a task in a repository and review what it does.",
+  "help.topic.coding.point1": "Bind a repository and branch",
+  "help.topic.coding.point2": "Choose how much the agent may do",
+  "help.topic.coding.point3": "Review approvals and changes",
+  "help.topic.governedGit.summary":
+    "Review changes, commit, push and open or merge pull requests under policy.",
+  "help.topic.governedGit.point1": "Review and stage changes",
+  "help.topic.governedGit.point2": "Commit and push",
+  "help.topic.governedGit.point3": "Open and merge pull requests",
+  "help.topic.editor.summary":
+    "Open a project folder, edit files and go back to an earlier version.",
+  "help.topic.editor.point1": "Open a project folder",
+  "help.topic.editor.point2": "Edit and save files",
+  "help.topic.editor.point3": "Compare and restore earlier versions",
+  "help.topic.localKnowledge.summary":
+    "Index local folders and documents as Knowledge Pods for Chat and Quality Intelligence.",
+  "help.topic.localKnowledge.point1": "Create a Knowledge Pod",
+  "help.topic.localKnowledge.point2": "Connect folders or documents and index them",
+  "help.topic.localKnowledge.point3": "Use pods as a source",
+  "help.topic.figma.summary":
+    "Capture the screens of a Figma board as a stored snapshot and use them as a source.",
+  "help.topic.figma.point1": "Snapshot a Figma frame or section",
+  "help.topic.figma.point2": "Inspect a screen as image or structure",
+  "help.topic.figma.point3": "Use screens as a Quality Intelligence source",
+  "help.topic.settings.summary":
+    "Connect models and MCP servers and set language, editor and security options.",
+  "help.topic.settings.point1": "Connect and activate models",
+  "help.topic.settings.point2": "Add MCP servers",
+  "help.topic.settings.point3": "Set language, editor and security",
+  "grounded.files.capabilityUnattached":
+    "This model does not reliably add citations itself. No evidence citations were attached to this answer.",
+  "grounded.files.inspection": "Connected evidence inspection",
+  "grounded.files.inspect": "Inspect files",
+  "grounded.files.assembled": "Files assembled for this answer",
+  "grounded.files.omitted": "Omitted files",
+  "grounded.files.path": "Scope-relative file",
+  "grounded.files.lines": "Lines",
+  "grounded.files.bytes": "Excerpt bytes",
+  "grounded.files.reason": "Reason",
+  "grounded.files.scope": "Scope: {scope}",
+  "grounded.files.root": "Connected root folder",
+  "grounded.files.loading": "Loading evidence…",
+  "grounded.files.failed": "Unable to load evidence. Close and reopen this section to retry.",
+  "grounded.files.manifestBoundary":
+    "These are the files recorded by retrieval before prompt fitting. The prompt counter above records how many files actually reached the model.",
+  "grounded.files.boundedDetail":
+    "The manifest retains a bounded list of omissions. The summary reports the full recorded total.",
+  "grounded.files.capability": "This model does not add citations itself; Keiko attaches evidence.",
+  "grounded.files.copy": "Copy",
+  "grounded.files.copyPath": "Copy path: {path}",
+  "grounded.files.copied": "Path copied.",
+  "grounded.files.copyFailed": "Copy failed. Select the path and copy it manually.",
 } as const;
 
 export type OptionalWidgetMessageKey = keyof typeof OPTIONAL_WIDGET_EN_MESSAGES;

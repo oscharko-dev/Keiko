@@ -25,7 +25,8 @@ inputs again and compares them with the manifest, and it fails when
 
 - a source a window renders from changed. These sources are the import graph that starts at the
   window's component (`HELP_WINDOW_ENTRIES` in `scripts/lib/help-screenshot-sources.mjs`), plus the
-  window frame, the global styles and the design tokens;
+  window frame, the global styles and the design tokens. The guide texts do not count, because no image
+  shows the guide itself;
 - a message those sources name changed, per language. Other messages in the shared catalogs do not
   count;
 - the producer, its fixtures or a figure's declaration changed;

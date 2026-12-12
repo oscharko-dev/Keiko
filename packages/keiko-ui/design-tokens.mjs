@@ -2,7 +2,7 @@ import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import postcss from "postcss";
 
-export const PRODUCT_TOKEN_SOURCES = new Set(
+const SOURCE_NAMES = new Set(
   ["tokens", "semantic-tokens", "editor-tokens", "ai", "data", "dataviz", "inputs", "nav"].map(
     (name) => `design-system/keiko-${name}.css`,
   ),
@@ -23,7 +23,7 @@ function referenceKey(selector, conditions, property) {
 }
 
 function sourceDeclarations(root, source) {
-  if (!PRODUCT_TOKEN_SOURCES.has(source)) throw new Error("Unknown canonical token source");
+  if (!SOURCE_NAMES.has(source)) throw new Error("Unknown canonical token source");
   const index = new Map();
   postcss.parse(readFileSync(join(root, source), "utf8")).walkRules((rule) => {
     rule.walkDecls((declaration) => {

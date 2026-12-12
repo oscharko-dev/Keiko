@@ -8,6 +8,31 @@ import {
   readJiraMarkdownDescription,
   JIRA_DESCRIPTION_INPUT_SCHEMA,
 } from "./jira-description-sections.js";
+
+it.each(["\u00a0", "\f", "\u3000"] as const)(
+  "recognizes Jira headings after a fence closed with trailing %j",
+  (space) => {
+    for (const fence of ["```", "~~~"]) {
+      expect(
+        readJiraDescriptionSections([fence, "code", fence + space, "## Goal", "text"].join("\n")),
+      ).toEqual([{ level: 2, title: "Goal", hasContent: true }]);
+    }
+  },
+);
+
+it.each(["\t---", " \t---", "\u00a0---", "---\u00a0", "---\f", "---\u3000"] as const)(
+  "reads and converts a Jira setext heading using delimiter %j",
+  (delimiter) => {
+    const source = `Goal\n${delimiter}\ntext`;
+    expect(readJiraDescriptionSections(source)).toEqual([
+      { level: 2, title: "Goal", hasContent: true },
+    ]);
+    expect(serializeJiraDescriptionHeadings(source)).toEqual({
+      text: "h2. Goal\ntext",
+      convertedHeadingCount: 1,
+    });
+  },
+);
 import { parseJiraIssueTemplate } from "./jira-issue-template.js";
 
 function summary(text: string): readonly string[] {

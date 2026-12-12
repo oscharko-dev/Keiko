@@ -39,6 +39,8 @@ import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/c
 import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-model-use-policy";
 import { composeCodingContextConnectors } from "./coding-context/codingContextRoutes.js";
 import { gitHubCodeContextPortFor } from "./coding-context/githubIssueReaderAuthorization.js";
+import * as draftDeliveryComposition from "./coding-runtime/productionDraftDeliveryDependencies.js";
+import * as codingIssueIntake from "./coding-context/codingRuntimeIssueIntake.js";
 import {
   resolveMemoryCaptureAutonomyMode,
   resolvePersistedMemoryAutonomyMode,
@@ -1274,6 +1276,33 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     }
   });
 
+  // The removal of a repository ends its registration; a workspace that outlived it (a worktree that
+  // held changes, a second window) must not register it again by being switched to or re-read.
+  it("registers the worktree's own identity but never the repository when told not to", () => {
+    const repositoryRoot = tmp("managed-root-no-register-source-");
+    const managedRoot = tmp("managed-root-no-register-target-");
+    const instance = managedWorkspaceInstance(repositoryRoot, managedRoot);
+    const store = createInMemoryUiStore();
+    const workspaceScriptTrust = createWorkspaceScriptTrustService({ store });
+    const events: ServerLogEvent[] = [];
+    const activityLog = { write: (event: ServerLogEvent): void => void events.push(event) };
+
+    try {
+      ensureManagedTaskWorkspaceIdentity({
+        uiStore: store,
+        workspaceScriptTrust,
+        instance,
+        activityLog,
+        registerRepository: false,
+      });
+
+      expect(store.listProjects().map((project) => project.path)).toEqual([managedRoot]);
+      expect(events).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
   it("reconnects a recreated managed root before the editor can use its stale manifest", () => {
     const repositoryRoot = tmp("managed-root-reconnect-source-");
     const managedRoot = tmp("managed-root-reconnect-target-");
@@ -1878,6 +1907,49 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     void deps.dispose?.();
   });
 
+  it("shares the mounted GitHub connection and Pod owners with Workbench issue intake and delivery", async () => {
+    const delivery = vi.spyOn(
+      draftDeliveryComposition,
+      "createProductionDraftDeliveryDependencies",
+    );
+    const intake = vi.spyOn(codingIssueIntake, "createProductionCodingRuntimeIssueIntake");
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-runtime-github-connector-"),
+      env: { KEIKO_OS_KEYCHAIN: "off" },
+      uiDbPath: join(tmp("ui-runtime-github-connector-"), "keiko-ui.db"),
+      codingRuntimeServerPrincipal: () => "synthetic-workbench-principal",
+      codingRuntimeStartConfirmationConsumer: { consume: () => undefined },
+      codingRuntimeProductionPorts: {
+        backend: {
+          createRun: (): never => {
+            throw new Error("backend must not be reached");
+          },
+        },
+        secureWorkspaceTextRead: {
+          readText: () => Promise.resolve({ ok: false, reason: "denied" }),
+        },
+        editorAgentClient: {
+          action: () => Promise.reject(new Error("editor must not be reached")),
+        },
+      },
+    });
+    try {
+      expect(deps.codingRuntimeHostQualified).toBe(true);
+      expect(deps.githubConnections).toBeDefined();
+      expect(deps.githubPods).toBeDefined();
+      for (const owner of [delivery.mock.lastCall?.[0], intake.mock.lastCall?.[0]]) {
+        expect(owner?.githubConnections).toBe(deps.githubConnections);
+        expect(owner?.githubPods).toBe(deps.githubPods);
+        expect(owner?.serverPrincipal).toBe(deps.serverPrincipal);
+      }
+    } finally {
+      delivery.mockRestore();
+      intake.mockRestore();
+      await deps.dispose?.();
+    }
+  });
+
   // Review repair (#3399/#3400 production-wiring, description-production-wiring item): the
   // description authority minted for the composed production runtime must reach BOTH of its
   // production consumers -- prDescriptionRoutes.ts under `gitDeliveryDescriptionAuthority` and
@@ -2314,37 +2386,12 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
 
     try {
       expect(deps.codingContextGitHubPort).toBeUndefined();
-      expect(gitHubCodeContextPortFor(projectDir, {})).toBeDefined();
+      expect(gitHubCodeContextPortFor(projectDir, deps)).toBeDefined();
       // A repository the caller never names still yields no port.
-      expect(gitHubCodeContextPortFor(undefined, {})).toBeUndefined();
+      expect(gitHubCodeContextPortFor(undefined, deps)).toBeUndefined();
     } finally {
       await deps.dispose?.();
     }
-  });
-
-  it("runs the GitHub connector with the composed environment", async () => {
-    const injectedBin = tmp("coding-context-injected-bin-");
-    const ambientBin = tmp("coding-context-ambient-bin-");
-    const writeGhStub = (directory: string, source: string): void => {
-      const executable = join(directory, "gh");
-      writeFileSync(executable, `#!/bin/sh\nprintf '{"source":"${source}"}'\n`, "utf8");
-      chmodSync(executable, 0o700);
-    };
-    writeGhStub(injectedBin, "injected");
-    writeGhStub(ambientBin, "ambient");
-    vi.stubEnv("PATH", ambientBin);
-    // The port is now built per request rather than at assembly, so the environment invariant is
-    // asserted on the factory both composition sites call: the composed environment wins over the
-    // ambient PATH, which is what keeps a stray `gh` on the operator's machine out of the read path.
-    const port = gitHubCodeContextPortFor(tmp("coding-context-env-project-"), {
-      GH_TOKEN: "test-injected-token",
-      HOME: tmp("coding-context-env-home-"),
-      PATH: injectedBin,
-    });
-
-    await expect(port?.readJson(["api", "repos/example/project/issues/1"])).resolves.toEqual({
-      source: "injected",
-    });
   });
 
   // #3385 relocated this pin rather than dropping it. Its invariant is "an unauthorized deployment
@@ -2665,7 +2712,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
   it("seeds memory audit transition state before the first post-restart mutation (#3189)", () => {
     const memoryDir = tmp("memory-audit-restart-");
     const evidenceDir = tmp("memory-audit-restart-evidence-");
-    const fixture = memoryAuditFixture();
+    const fixture: MemoryRecord = { ...memoryAuditFixture(), status: "accepted" };
     const activityLog = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink: activityLog, level: "info" }));
     const first = buildUiHandlerDeps({
@@ -2694,7 +2741,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       vault.updateMemory(fixture.id, { tags: ["metadata-change"] }, fixture.updatedAt + 2);
 
       expect(memoryAuditEvents(restarted).map((event) => event.kind)).toEqual([
-        "memory:proposed",
+        "memory:accepted",
         "memory:archived",
         "memory:updated",
       ]);

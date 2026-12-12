@@ -7,19 +7,16 @@
 // route or its tests without a new ADR flipping that Status.
 //
 // A recap is the capture-side sibling of the live realtime memory recall: it turns the COMMITTED
-// spoken transcript of a full-realtime (or dictation) voice session into governed, reviewable memory
+// spoken transcript of a full-realtime (or dictation) voice session into governed memory
 // candidates. Even though chat-handlers.ts's captureMemoryActions now runs
 // extractCandidatesFromUserText against every request.content, WebRTC audio still does not flow
 // through request.content in every profile path, so this route remains the intended long-running
 // coverage for spoken transcripts once the UI wires it back in.
 //
-// It reuses the EXISTING governed capture entry point (`extractCandidatesFromUserText`) unchanged —
-// same secret scanner, scope inference, sensitivity classification, and `buildProposal` as typed
-// chat — and the EXISTING persistence + review surface: candidates land as `status: "proposed"` and
-// are reviewed through the existing MemoriaViva review-queue endpoints. No new extractor, no new
-// mutation surface, no new governance (ADR-0109 D3/D4).
+// The shared capture policy admits eligible, server-attested speech before insertion. Refusals
+// count toward the content-free recap. Historical proposal fields remain empty for compatibility.
 //
-// Invariants preserved:
+//// Invariants preserved:
 //  - Capability is checked against the DEPLOYMENT profile, never a client-claimed one (the #503
 //    lesson). Dormant (503) when `voiceRecapAllowed(profile)` is false.
 //  - Empty committed spans → dormant, no side effect (AC1).
@@ -57,6 +54,7 @@ import {
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { validateProjectPath } from "./store/validation.js";
 import { currentAuditRedactString, currentGatewayConfig, type UiHandlerDeps } from "./deps.js";
+import { memoryEffectivelyEnabled, memoryOffRefusal } from "./memory-enablement.js";
 import { errorBody, type RouteContext, type RouteResult } from "./routes.js";
 import { isVoiceDisabledByPolicy } from "./read-handlers.js";
 import { desktopChatErrorResult } from "./chat-handlers.js";
@@ -66,12 +64,9 @@ import {
 } from "./memory-conversation-context.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
 import {
-  isPersistableMemoryCandidate,
-  memoryCaptureAutoAcceptEligible,
+  admitFreshMemoryCapture,
   memoryCapturePolicyForDeps,
-  promoteEligibleMemoryRecord,
   resolvePersistedMemoryAutonomyMode,
-  SENSITIVE_MEMORY_REJECTION_REASON,
 } from "./memory-capture-policy.js";
 import { createMemoryTargetResolver } from "./memory-target-resolver.js";
 import { buildMemoryRecordFromProposal } from "./memory-record-builders.js";
@@ -269,6 +264,7 @@ function serverVoiceProfile(deps: UiHandlerDeps): VoiceProfile {
 function buildCaptureContext(runtime: ConversationMemoryRuntimeContext): CaptureContext {
   return {
     userId: runtime.userId,
+    sourceSurface: "voice",
     nowMs: Date.now(),
     newMemoryId: () => randomUUID() as MemoryId,
     newProposalId: () => randomUUID() as MemoryProposalId,
@@ -278,30 +274,22 @@ function buildCaptureContext(runtime: ConversationMemoryRuntimeContext): Capture
   };
 }
 
-function recapMemoryAuditEvent(
-  status: "proposed" | "accepted",
-  memoryId: MemoryId,
-  scope: MemoryScope,
-): MemoryAuditEvent {
+function recapMemoryAuditEvent(memoryId: MemoryId, scope: MemoryScope): MemoryAuditEvent {
   return {
     schemaVersion: "1",
-    kind: status === "accepted" ? "memory:accepted" : "memory:proposed",
+    kind: "memory:accepted",
     eventId: randomUUID(),
     occurredAt: Date.now(),
     // User-triggered capture from a live conversation → the conversation-center surface (the recap
     // reuses the same provenance surface as per-turn capture; ADR-0109 D3 adds no new surface tag).
     initiatorSurface: "conversation-center",
-    summary:
-      status === "accepted"
-        ? "Accepted a memory from a reviewed voice session recap."
-        : "Proposed a memory from a reviewed voice session recap.",
+    summary: "Accepted a memory from a reviewed voice session recap.",
     memoryId,
     scope,
   };
 }
 
 interface RecapPersistResult {
-  readonly proposed: readonly { readonly id: MemoryId; readonly scope: MemoryScope }[];
   readonly accepted: readonly { readonly id: MemoryId; readonly scope: MemoryScope }[];
   readonly extracted: number;
   readonly rejected: number;
@@ -313,70 +301,71 @@ interface RecapDecision {
   readonly correlationId: string;
 }
 
-interface RecapPersistedMemory {
-  readonly id: MemoryId;
-  readonly scope: MemoryScope;
-  readonly accepted: boolean;
-}
+type RecapCandidate = Extract<CaptureOutcome, { readonly kind: "candidate" }>;
+type RecapCandidateSettlement =
+  | { readonly kind: "accepted"; readonly id: MemoryId; readonly scope: MemoryScope }
+  | { readonly kind: "rejected"; readonly reason: RejectionReason }
+  | { readonly kind: "existing" };
 
-async function persistRecapOutcome(
-  deps: UiHandlerDeps,
-  vault: MemoryVaultStore,
-  outcome: CaptureOutcome,
-  decision: RecapDecision,
-  autoAcceptEligible: boolean,
-): Promise<RecapPersistedMemory | null> {
-  const { mode, correlationId } = decision;
-  if (!isPersistableMemoryCandidate(outcome)) return null;
-  const proposalId = outcome.proposal.proposalId as unknown as MemoryId;
-  const record = buildMemoryRecordFromProposal(proposalId, outcome);
-  if (exactCaptureSuppressionReason(vault, record) !== null) return null;
-  const candidate =
-    autoAcceptEligible && memoryCaptureAutoAcceptEligible(deps, mode, outcome)
-      ? promoteEligibleMemoryRecord(record)
-      : record;
-  const result = persistCapturedMemory(vault, candidate, true);
-  if (!result.inserted && !result.promoted) return null;
+async function persistRecapCandidate(
+  run: RecapPersistRun,
+  outcome: RecapCandidate,
+): Promise<RecapCandidateSettlement> {
+  const {
+    deps,
+    vault,
+    autoAcceptEligible,
+    decision: { mode, correlationId },
+  } = run;
+  const record = buildMemoryRecordFromProposal(
+    outcome.proposal.proposalId as unknown as MemoryId,
+    outcome,
+  );
+  const admission = admitFreshMemoryCapture(deps, mode, outcome, record);
+  if (admission.kind === "rejected") return admission;
+  if (!autoAcceptEligible) return { kind: "rejected", reason: "unattested-recap" };
+  const suppressed = exactCaptureSuppressionReason(vault, record);
+  if (suppressed !== null) return { kind: "rejected", reason: suppressed };
+  const result = persistCapturedMemory(vault, admission.record, true);
+  if (!result.inserted) return { kind: "existing" };
   const inserted = result.memory;
-  if (result.inserted) await embedAndStoreMemory(deps, vault, inserted.id, inserted.body);
-  if (inserted.status === "accepted")
-    recordAutoAcceptedMemoryCaptureDecision(deps, mode, "voice", inserted, correlationId);
-  return { id: inserted.id, scope: inserted.scope, accepted: inserted.status === "accepted" };
-}
-
-// Persist only the persistable candidate outcomes as `proposed`, mirroring the chat capture path:
-// forget-tombstone suppression, `buildMemoryRecordFromProposal`, best-effort embed-on-capture.
-// Everything else (rejected, sensitive/approval-gated candidates, governance-action kinds) is
-// COUNTED but never written — surfaced as `candidatesRejected` in the content-free response.
-// Why a recap outcome was not kept, when that reason is one the person reads in the Journal (#4206).
-function recapRefusal(
-  outcome: CaptureOutcome,
-): { readonly reason: RejectionReason; readonly sourceKind: MemorySourceKind } | null {
-  if (outcome.kind === "rejected") {
-    const sourceKind =
-      outcome.statement === "remember" ? "explicit-user-instruction" : "system-default";
-    return { reason: outcome.reason, sourceKind };
-  }
-  if (outcome.kind !== "candidate") return null;
-  // Read before the guard: a refused candidate narrows to nothing it could still be.
-  const { sourceKind } = outcome.proposal.provenance;
-  if (isPersistableMemoryCandidate(outcome)) return null;
-  return { reason: SENSITIVE_MEMORY_REJECTION_REASON, sourceKind };
+  await embedAndStoreMemory(deps, vault, inserted.id, inserted.body);
+  recordAutoAcceptedMemoryCaptureDecision(deps, mode, "voice", inserted, correlationId);
+  return { kind: "accepted", id: inserted.id, scope: inserted.scope };
 }
 
 function journalRecapRefusal(
-  deps: UiHandlerDeps,
-  decision: RecapDecision,
-  scopes: readonly MemoryScope[],
-  outcome: CaptureOutcome,
+  run: RecapPersistRun,
+  sourceKind: MemorySourceKind,
+  reason: RejectionReason,
 ): void {
-  const refusal = recapRefusal(outcome);
-  if (refusal === null) return;
+  const { decision, scopes } = run;
   recordRefusedCaptureDecision(
-    deps,
-    { mode: decision.mode, surface: "voice", scopes, ...refusal },
+    run.deps,
+    { mode: decision.mode, surface: "voice", scopes, reason, sourceKind },
     decision.correlationId,
   );
+}
+
+async function settleRecapOutcome(run: RecapPersistRun, outcome: CaptureOutcome): Promise<void> {
+  if (outcome.kind === "candidate") {
+    const settled = await persistRecapCandidate(run, outcome);
+    if (settled.kind === "accepted") {
+      run.accepted.push({ id: settled.id, scope: settled.scope });
+    } else {
+      run.rejected += 1;
+      if (settled.kind === "rejected") {
+        journalRecapRefusal(run, outcome.proposal.provenance.sourceKind, settled.reason);
+      }
+    }
+    return;
+  }
+  run.rejected += 1;
+  if (outcome.kind === "rejected") {
+    const sourceKind =
+      outcome.statement === "remember" ? "explicit-user-instruction" : "system-default";
+    journalRecapRefusal(run, sourceKind, outcome.reason);
+  }
 }
 
 interface RecapPersistRun {
@@ -386,7 +375,6 @@ interface RecapPersistRun {
   readonly decision: RecapDecision;
   readonly autoAcceptEligible: boolean;
   readonly scopes: readonly MemoryScope[];
-  readonly proposed: { id: MemoryId; scope: MemoryScope }[];
   readonly accepted: { id: MemoryId; scope: MemoryScope }[];
   rejected: number;
 }
@@ -394,21 +382,8 @@ interface RecapPersistRun {
 // Persists one outcome after another, in order: each write may supersede the one before.
 async function persistRecapOutcomeAt(run: RecapPersistRun, index: number): Promise<void> {
   const outcome = run.outcomes[index];
-  if (outcome === undefined) return;
-  const persisted = await persistRecapOutcome(
-    run.deps,
-    run.vault,
-    outcome,
-    run.decision,
-    run.autoAcceptEligible,
-  );
-  if (persisted === null) {
-    run.rejected += 1;
-    journalRecapRefusal(run.deps, run.decision, run.scopes, outcome);
-  } else {
-    const memory = { id: persisted.id, scope: persisted.scope };
-    (persisted.accepted ? run.accepted : run.proposed).push(memory);
-  }
+  if (outcome === undefined || !memoryEffectivelyEnabled(run.deps)) return;
+  await settleRecapOutcome(run, outcome);
   await persistRecapOutcomeAt(run, index + 1);
 }
 
@@ -428,13 +403,12 @@ async function persistRecapOutcomes(
     decision,
     autoAcceptEligible,
     scopes,
-    proposed: [],
     accepted: [],
     rejected: 0,
   };
   await persistRecapOutcomeAt(run, 0);
-  const { proposed, accepted, rejected } = run;
-  return { proposed, accepted, extracted: outcomes.length, rejected };
+  const { accepted, rejected } = run;
+  return { accepted, extracted: outcomes.length, rejected };
 }
 
 function recordRecapAudits(
@@ -444,10 +418,7 @@ function recordRecapAudits(
   persisted: RecapPersistResult,
   startedAtMs: number,
 ): void {
-  const events = [
-    ...persisted.proposed.map(({ id, scope }) => recapMemoryAuditEvent("proposed", id, scope)),
-    ...persisted.accepted.map(({ id, scope }) => recapMemoryAuditEvent("accepted", id, scope)),
-  ];
+  const events = persisted.accepted.map(({ id, scope }) => recapMemoryAuditEvent(id, scope));
   if (events.length > 0) {
     recordMemoryAudits(
       {
@@ -468,7 +439,7 @@ function recordRecapAudits(
     committedChars,
     candidatesExtracted: persisted.extracted,
     candidatesRejected: persisted.rejected,
-    candidatesProposed: persisted.proposed.length,
+    candidatesProposed: 0,
     candidatesAccepted: persisted.accepted.length,
     triggeredByUser: true,
     durationMs: Math.max(0, Date.now() - startedAtMs),
@@ -513,9 +484,9 @@ async function buildRecapResponse(
     autoAcceptEligible,
     candidatesExtracted: persisted.extracted,
     candidatesRejected: persisted.rejected,
-    candidatesProposed: persisted.proposed.length,
+    candidatesProposed: 0,
     candidatesAccepted: persisted.accepted.length,
-    proposalIds: persisted.proposed.map(({ id }) => String(id)),
+    proposalIds: [],
     acceptedIds: persisted.accepted.map(({ id }) => String(id)),
   };
 }
@@ -581,6 +552,20 @@ function recapCorrelationId(ctx: RouteContext): string {
   return ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
 }
 
+function voiceRecapVault(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+): MemoryVaultStore | RouteResult {
+  const memoryOff = memoryOffRefusal(deps, correlationId);
+  if (memoryOff !== undefined) return memoryOff;
+  return (
+    deps.memoryVault ?? {
+      status: 409,
+      body: errorBody("MEMORY_UNAVAILABLE", "MemoriaViva is not available for this deployment."),
+    }
+  );
+}
+
 export async function handleBuildVoiceRecap(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -594,13 +579,8 @@ export async function handleBuildVoiceRecap(
   if (!voiceRecapAllowed(profile)) {
     return unavailableVoiceRecapResponse();
   }
-  const vault = deps.memoryVault;
-  if (vault === undefined) {
-    return {
-      status: 409,
-      body: errorBody("MEMORY_UNAVAILABLE", "MemoriaViva is not available for this deployment."),
-    };
-  }
+  const vault = voiceRecapVault(deps, ctx.correlationId);
+  if (isRouteResult(vault)) return vault;
   if (request.committedSpans.length === 0) {
     return dormantResponse();
   }

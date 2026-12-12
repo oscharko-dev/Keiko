@@ -1572,6 +1572,8 @@ describe("server-resolved git query action (#2298)", () => {
 
   it("keeps successful aspects when a diff layer is unavailable", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-agent-git-partial-"));
+    // The runner below answers as a repository, so its metadata folder exists as Git's would.
+    mkdirSync(join(root, ".git"));
     const store = createInMemoryUiStore();
     store.createProject(root, "fixture");
     writeWorkspaceFile(root, "src/a.ts", "const a = 1;\n");

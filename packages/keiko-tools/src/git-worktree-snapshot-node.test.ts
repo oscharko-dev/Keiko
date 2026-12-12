@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { gitEnv } from "@oscharko-dev/keiko-git";
+import { gitEnv, networkGitEnv } from "@oscharko-dev/keiko-git";
 import { PathDeniedError, type WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
@@ -26,6 +26,7 @@ import {
 import { recordingSpawn } from "./_support.js";
 import { nodeSpawnFn, type SpawnFn } from "./exec.js";
 import {
+  GIT_INDEX_UNMERGED,
   GIT_WORKTREE_READ_COMMAND_RULES,
   GitLazyFetchGuardUnsupportedError,
   GitWorktreeReadError,
@@ -37,6 +38,7 @@ import {
   readGitStagedChangeSummary,
   readGitStagedDiff,
   readGitBlobTextWithin,
+  readGitFetchRemoteUrl,
   readGitPushRemoteUrls,
   readGitWorktreeSnapshot,
   readStagedConflictMarkerFileCount,
@@ -450,6 +452,24 @@ describe("readGitWorktreeSnapshot", () => {
     expect((await readGitWorktreeSnapshot(deps())).stagedTreeDigest).not.toBe(stagedDigest);
   });
 
+  // An unresolved conflict keeps several versions of one path in the index: there is no single tree
+  // to bind, and the reader says so by name instead of failing on the index listing.
+  it("names an index with unresolved conflicts instead of binding it", async () => {
+    writeFileSync(join(root, "a.txt"), "base\n", "utf8");
+    git(["add", "a.txt"]);
+    git(["commit", "-m", "base"]);
+    git(["checkout", "-b", "side"]);
+    writeFileSync(join(root, "a.txt"), "side\n", "utf8");
+    git(["commit", "-am", "side"]);
+    git(["checkout", "main"]);
+    writeFileSync(join(root, "a.txt"), "main\n", "utf8");
+    git(["commit", "-am", "main"]);
+    expect(() => git(["merge", "side"])).toThrow();
+    await expect(readGitWorktreeSnapshot(deps())).rejects.toThrow(GIT_INDEX_UNMERGED);
+    git(["add", "a.txt"]);
+    expect((await readGitWorktreeSnapshot(deps())).stagedTreeDigest).toMatch(/^[a-f0-9]{64}$/u);
+  });
+
   // #4068 (W7): without core.longpaths Git for Windows left a file below MAX_PATH out of the status
   // read and still exited 0, so the snapshot counted no untracked file in a dirty worktree.
   it.runIf(process.platform === "win32")(
@@ -849,6 +869,59 @@ describe("effective push destination inspection", () => {
     git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
     await expect(
       readGitPushRemoteUrls(
+        { ...deps(), policy: { ...DEFAULT_SANDBOX_POLICY, maxOutputBytes: 8 } },
+        "origin",
+      ),
+    ).rejects.toThrow("truncated");
+  });
+});
+
+describe("effective fetch destination inspection", () => {
+  it("reads the one address a fetch reaches, never a push URL", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    git(["config", "--add", "remote.origin.pushurl", "https://github.com/owner/push-only.git"]);
+    expect(await readGitFetchRemoteUrl(deps(), "origin")).toBe(CONFIGURED_REMOTE_URL);
+  });
+  it("names the first of several URLs, the only one Git fetches from", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    git(["config", "--add", "remote.origin.url", "https://github.com/owner/second.git"]);
+    expect(await readGitFetchRemoteUrl(deps(), "origin")).toBe(CONFIGURED_REMOTE_URL);
+  });
+  it("observes the user's URL rewrite the network fetch applies", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    const home = makeRewritingConfigDir("home", "https://elsewhere.example/");
+    const input = { ...deps(), processEnv: { PATH: process.env.PATH, HOME: home } };
+    expect(await readGitFetchRemoteUrl(input, "origin")).toBe(
+      "https://elsewhere.example/alicedev-team/App.git",
+    );
+  });
+  it("reads the address in the config scope the network fetch itself uses", async () => {
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    const home = makeRewritingConfigDir("home", "https://elsewhere.example/");
+    const processEnv = { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, "xdg") };
+    const reads: (NodeJS.ProcessEnv | undefined)[] = [];
+    const spawn: SpawnFn = (command, args, options) => {
+      if (args.includes("get-url")) reads.push(options.env);
+      return nodeSpawnFn(command, args, options);
+    };
+    expect(await readGitFetchRemoteUrl({ ...deps(), processEnv, spawn }, "origin")).toBe(
+      "https://elsewhere.example/alicedev-team/App.git",
+    );
+    // A system-scope rewrite the fetch ignores would otherwise put an address on the card that the
+    // fetch never reaches.
+    const fetch = networkGitEnv(processEnv);
+    expect(reads).toHaveLength(1);
+    for (const key of ["HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"])
+      expect(reads[0]?.[key], key).toBe(fetch[key]);
+  });
+  it("fails closed on a missing remote, an unsafe alias and truncated metadata", async () => {
+    await expect(readGitFetchRemoteUrl(deps(), "origin")).rejects.toThrow();
+    await expect(readGitFetchRemoteUrl(deps(), "--upload-pack=x")).rejects.toThrow(
+      "remote alias is unsafe",
+    );
+    git(["remote", "add", "origin", CONFIGURED_REMOTE_URL]);
+    await expect(
+      readGitFetchRemoteUrl(
         { ...deps(), policy: { ...DEFAULT_SANDBOX_POLICY, maxOutputBytes: 8 } },
         "origin",
       ),

@@ -1,15 +1,15 @@
 "use client";
 
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useTranslate } from "@/lib/i18n";
+import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../Icons";
-import { HELP_CONTENT, type HelpTopic } from "./helpTopics";
+import { HelpTooltip } from "./HelpTooltip";
+import type { HelpTopic } from "./helpTopics";
 import styles from "./WindowHelp.module.css";
 
 const HelpIcon = Icons.help;
-const CheckIcon = Icons.check;
 
-interface WindowHelpButtonProps {
+export interface WindowHelpButtonProps {
   readonly topic: HelpTopic;
   readonly windowTitle: string;
   readonly onOpen: (topic: HelpTopic) => void;
@@ -21,7 +21,7 @@ interface WindowHelpButtonProps {
  * Escape hides the explanation until the pointer or focus leaves (WCAG 1.4.13 dismissible).
  */
 export function WindowHelpButton({ topic, windowTitle, onOpen }: WindowHelpButtonProps): ReactNode {
-  const t = useTranslate();
+  const t = useOptionalWidgetTranslate();
   const tooltipId = useId();
   const [dismissed, setDismissed] = useState(false);
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
@@ -30,7 +30,11 @@ export function WindowHelpButton({ topic, windowTitle, onOpen }: WindowHelpButto
     setDismissed(true);
   };
   return (
-    <div className={styles.cmpAnchor} data-dismissed={dismissed ? "true" : undefined}>
+    <div
+      className={styles.cmpAnchor}
+      data-window-help
+      data-dismissed={dismissed ? "true" : undefined}
+    >
       <button
         type="button"
         className={styles.cmpButton}
@@ -53,36 +57,6 @@ export function WindowHelpButton({ topic, windowTitle, onOpen }: WindowHelpButto
         <HelpIcon size={17} />
       </button>
       <HelpTooltip id={tooltipId} topic={topic} windowTitle={windowTitle} />
-    </div>
-  );
-}
-
-interface HelpTooltipProps {
-  readonly id: string;
-  readonly topic: HelpTopic;
-  readonly windowTitle: string;
-}
-
-function HelpTooltip({ id, topic, windowTitle }: HelpTooltipProps): ReactNode {
-  const t = useTranslate();
-  const content = HELP_CONTENT[topic];
-  return (
-    <div id={id} role="tooltip" className={styles.cmpTooltip}>
-      <div className={styles.cmpEyebrow}>{t("help.tooltip.eyebrow", { label: windowTitle })}</div>
-      <div className={styles.cmpHeading}>{t("help.tooltip.heading")}</div>
-      <p className={styles.cmpSummary}>{t(content.summaryKey)}</p>
-      <ul className={styles.cmpPoints}>
-        {content.pointKeys.map((key) => (
-          <li key={key}>
-            <CheckIcon size={14} />
-            <span>{t(key)}</span>
-          </li>
-        ))}
-      </ul>
-      <div className={styles.cmpFooter}>
-        <span>{t("help.tooltip.open")}</span>
-        <kbd className={styles.cmpKbd}>F1</kbd>
-      </div>
     </div>
   );
 }

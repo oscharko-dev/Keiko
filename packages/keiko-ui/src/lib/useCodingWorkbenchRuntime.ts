@@ -35,7 +35,13 @@ export type { CodingWorkbenchRuntimeActions } from "./coding-workbench-runtime-a
 export interface UseCodingWorkbenchRuntimeInput {
   readonly workspace: Pick<
     ActiveWorkspaceApi,
-    "activeBinding" | "activeInstance" | "loading" | "switching" | "error" | "refresh"
+    | "activeBinding"
+    | "activeInstance"
+    | "loading"
+    | "switching"
+    | "error"
+    | "readFailed"
+    | "refresh"
   >;
   readonly initialRequestedMode?: CodingWorkbenchMode | undefined;
   readonly initialRuntimePreference?: CodingWorkbenchRuntimePreference | undefined;
@@ -66,7 +72,7 @@ function useModelIntent(): RefObject<CodingWorkbenchModelIntent> {
 export function useCodingWorkbenchRuntime(
   input: UseCodingWorkbenchRuntimeInput,
 ): UseCodingWorkbenchRuntimeResult {
-  const { activeBinding, activeInstance, error, loading, switching } = input.workspace;
+  const { activeBinding, activeInstance, error, readFailed, loading, switching } = input.workspace;
   const [state, dispatch] = useReducer(codingWorkbenchRuntimeReducer, undefined, () =>
     createInitialCodingWorkbenchRuntimeState(
       input.initialRequestedMode,
@@ -86,10 +92,11 @@ export function useCodingWorkbenchRuntime(
   useCodingWorkbenchSessionRenewalEffect(dispatch);
   const intent = useModelIntent();
   useCodingWorkbenchRuntimeRefreshEffects({ state, ...resources, intent });
+  // Only an unreadable binding fails the workspace resource; a refused mutation left it standing.
   useCodingWorkbenchWorkspaceEffect({
     activeBinding,
     activeInstance,
-    error,
+    error: readFailed ? error : null,
     loading,
     switching,
     dispatch,

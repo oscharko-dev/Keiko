@@ -47,12 +47,21 @@ export interface CodingRuntimeRunOperation {
   readonly expectedRevision: number;
 }
 
+/** Composed at the native send boundary when the context depends on a live setting. */
+export type CodingRuntimeInitialContext = string | (() => string | undefined);
+
+export function resolveCodingRuntimeInitialContext(
+  context: CodingRuntimeInitialContext | undefined,
+): string | undefined {
+  return typeof context === "function" ? context() : context;
+}
+
 export interface CodingRuntimeTaskDispatchRequest extends CodingRuntimeRunOperation {
   readonly taskIntent: string;
   /** Request-scoped diagnostic join; never persisted or forwarded to the model. */
   readonly correlationId?: string | undefined;
   /** Transient server-owned context; never user intent, persistence or skill authorization. */
-  readonly initialContext?: string | undefined;
+  readonly initialContext?: CodingRuntimeInitialContext | undefined;
   /**
    * The primary agent the turn runs under. Absent keeps the run's current agent (the default
    * `build` for a run that never named one), exactly as before.

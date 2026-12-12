@@ -1,18 +1,22 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { CommandResult } from "@oscharko-dev/keiko-tools";
 import {
   readGitCiFacts,
   type GitCiProviderReader,
   type GitCiFactsResult,
 } from "../../../packages/keiko-tools/src/git-ci-facts.js";
-import {
-  buildGitCiReadArgv,
-  GIT_CI_READ_KINDS,
-  type GitCiReadKind,
-  type GitCiReadTarget,
-} from "../../../packages/keiko-tools/src/git-ci-read-argv.js";
+import type {
+  GitCiReadKind,
+  GitCiReadTarget,
+} from "../../../packages/keiko-tools/src/git-ci-read-operation.js";
 import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
-import { ciProviderPath, type CiProviderState } from "../support/coding-issue-ci.js";
+import { writeJsonFileAtomically } from "../support/atomic-json-file.js";
+import {
+  ciProviderPath,
+  readCiMode,
+  type CiFixtureMode,
+  type CiProviderState,
+} from "../support/coding-issue-ci.js";
 import { deliveryProviderState, DELIVERY_REPOSITORY } from "../support/coding-issue-delivery.js";
 import type { DeliveryProviderState } from "./coding-issue-delivery-transport.mjs";
 
@@ -29,10 +33,19 @@ function response(value: unknown, exitCode = 0, stderr = ""): CommandResult {
     truncated: false,
   };
 }
-function readState(stateDir: string): CiProviderState {
-  return JSON.parse(readFileSync(ciProviderPath(stateDir), "utf8")) as CiProviderState;
+// The server-owned counters with the spec-owned mode read beside them.
+type CiFixtureState = CiProviderState & { readonly mode: CiFixtureMode };
+function readState(stateDir: string): CiFixtureState {
+  const counters = JSON.parse(readFileSync(ciProviderPath(stateDir), "utf8")) as CiProviderState;
+  return { ...counters, mode: readCiMode(stateDir) };
 }
-function checks(pr: GitPullRequestIdentity, state: CiProviderState): unknown {
+function writeCounters(stateDir: string, state: CiProviderState): void {
+  writeJsonFileAtomically(ciProviderPath(stateDir), {
+    reads: state.reads,
+    rejectedTargets: state.rejectedTargets,
+  });
+}
+function checks(pr: GitPullRequestIdentity, state: CiFixtureState): unknown {
   const common = {
     headSha: pr.headSha,
     appId: 7,
@@ -54,7 +67,7 @@ function checks(pr: GitPullRequestIdentity, state: CiProviderState): unknown {
     ],
   };
 }
-function checkOutcome(mode: CiProviderState["mode"]): {
+function checkOutcome(mode: CiFixtureMode): {
   readonly status: string;
   readonly conclusion: string | null;
 } {
@@ -62,10 +75,7 @@ function checkOutcome(mode: CiProviderState["mode"]): {
   return { status: "completed", conclusion: mode === "failed" ? "failure" : "success" };
 }
 
-function values(
-  pr: GitPullRequestIdentity,
-  state: CiProviderState,
-): Record<GitCiReadKind, unknown> {
+function values(pr: GitPullRequestIdentity, state: CiFixtureState): Record<GitCiReadKind, unknown> {
   const identity = {
     ...pr,
     ...(state.mode === "wrong-pr" ? { number: pr.number + 1 } : {}),
@@ -112,23 +122,24 @@ export function createCiFixtureReader(stateDir: string): GitCiProviderReader {
         (candidate) => String(candidate.number) === target.prExternalId,
       );
       if (pr === undefined || !exactTarget(pr, target)) {
-        writeFileSync(
-          ciProviderPath(stateDir),
-          JSON.stringify({ ...state, rejectedTargets: state.rejectedTargets + 1 }),
-        );
+        writeCounters(stateDir, { ...state, rejectedTargets: state.rejectedTargets + 1 });
         throw new Error("ci-fixture-target-denied");
       }
-      writeFileSync(ciProviderPath(stateDir), JSON.stringify({ ...state, reads: state.reads + 1 }));
+      writeCounters(stateDir, { ...state, reads: state.reads + 1 });
       const payloads = values(pr, state);
       return readGitCiFacts({
         target,
-        run: (argv): Promise<CommandResult> => {
-          const kind = GIT_CI_READ_KINDS.find(
-            (candidate) =>
-              JSON.stringify(buildGitCiReadArgv(candidate, target, 1)) === JSON.stringify(argv),
-          );
-          if (kind === undefined)
+        run: (operation): Promise<CommandResult> => {
+          if (
+            operation.kind !== "ci" ||
+            operation.repository !== target.ownerAndRepo ||
+            operation.pull !== target.prExternalId ||
+            operation.branch !== target.baseBranchName ||
+            operation.head !== target.headSha ||
+            operation.page !== 1
+          )
             return Promise.resolve(response(null, 73, "fixture-target-denied"));
+          const kind = operation.view;
           if (kind === "branch-protection" && state.mode === "visibility-unknown")
             return Promise.resolve(response(null, 1, "gh: Not Found (HTTP 404)"));
           return Promise.resolve(response(payloads[kind]));

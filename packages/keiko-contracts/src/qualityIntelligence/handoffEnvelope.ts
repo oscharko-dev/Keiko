@@ -36,7 +36,7 @@ export type QualityIntelligenceHandoffPromptedAction =
  * declares the chat-side branded types). The QI runtime resolves the ref against
  * the chat store at handoff time.
  */
-export type QualityIntelligenceHandoffChatMessageRef = string;
+export type QualityIntelligenceHandoffChatMessageRef = string; // NOSONAR typescript:S6564 -- named ref
 
 export interface QualityIntelligenceConversationCenterHandoff {
   /** Stable id minted by the Conversation Center at the moment of the handoff. */

@@ -1,4 +1,5 @@
 import { isReadinessSnapshot, type ReadinessSnapshot } from "./git-ci-readiness.js";
+import { GIT_DELIVERY_MAX_RETRY_AFTER_MS } from "./git-delivery-observation.js";
 import {
   isGitCiFailureContextResult,
   type GitCiFailureContextResult,
@@ -26,8 +27,14 @@ export type CodingRuntimeCiResult =
       readonly retryAfterMs: number;
     };
 const REASONS: ReadonlySet<string> = new Set(CODING_RUNTIME_CI_UNAVAILABLE_REASONS);
+/** The CI observation's own bound: a rate limit may hold polls back until GitHub's reset. */
 function validBackoff(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 30_000;
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= GIT_DELIVERY_MAX_RETRY_AFTER_MS
+  );
 }
 function closedResult(data: Record<string, unknown>): boolean {
   const keys =

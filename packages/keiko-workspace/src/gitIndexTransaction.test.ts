@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PathDeniedError } from "./errors.js";
 import { nodeWorkspaceFs } from "./fs.js";
@@ -25,6 +25,7 @@ import {
   GIT_SEQUENCER_STATE_UNAVAILABLE,
   GIT_HEAD_AUTHORITY_LAPSED,
   assertGitStageFileUnchanged,
+  gitOperationInProgressKind,
   gitSequencerOperationInProgress,
   inspectGitStageFile,
   observeGitIndexTransactions,
@@ -998,5 +999,97 @@ describe("gitSequencerOperationInProgress", () => {
     await expect(gitSequencerOperationInProgress(root, unreadable)).rejects.toThrow(
       GIT_SEQUENCER_STATE_UNAVAILABLE,
     );
+  });
+});
+
+describe("gitOperationInProgressKind", () => {
+  it.each([
+    ["MERGE_HEAD", "merge"],
+    ["CHERRY_PICK_HEAD", "cherry-pick"],
+    ["REVERT_HEAD", "revert"],
+  ])("names %s as a %s in progress", async (name, kind) => {
+    await expect(gitOperationInProgressKind(root)).resolves.toBeUndefined();
+    writeFileSync(join(root, ".git", name), "not a commit id\n");
+    await expect(gitOperationInProgressKind(root)).resolves.toBe(kind);
+  });
+
+  it.each(["rebase-merge", "rebase-apply"])("names a %s folder as a rebase", async (name) => {
+    mkdirSync(join(root, ".git", name));
+    await expect(gitOperationInProgressKind(root)).resolves.toBe("rebase");
+  });
+
+  it.each(["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"])(
+    "names a rebase, not the %s beside its state folder (rebase.rebaseMerges stops on a step)",
+    async (head) => {
+      mkdirSync(join(root, ".git", "rebase-merge"));
+      writeFileSync(join(root, ".git", head), "not a commit id\n");
+      await expect(gitOperationInProgressKind(root)).resolves.toBe("rebase");
+    },
+  );
+
+  it("fails closed when the entry cannot be examined", async () => {
+    const statFails = {
+      ...nodeWorkspaceFs,
+      stat: (path: string): ReturnType<typeof nodeWorkspaceFs.stat> => {
+        if (path.endsWith("MERGE_HEAD"))
+          throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+        return nodeWorkspaceFs.stat(path);
+      },
+    };
+    await expect(gitOperationInProgressKind(root, statFails)).rejects.toThrow(
+      GIT_SEQUENCER_STATE_UNAVAILABLE,
+    );
+  });
+});
+
+describe("gitOperationInProgressKind in a repository whose .git is a pointer file", () => {
+  it("reads a submodule's git directory outside the workspace", async () => {
+    const sub = realpathSync(mkdtempSync(join(tmpdir(), "keiko-index-sub-")));
+    try {
+      git(["init", "-qb", "dev"], sub);
+      git(["config", "user.name", "Test"], sub);
+      git(["config", "user.email", "t@example.com"], sub);
+      writeFileSync(join(sub, "a.txt"), "a\n");
+      git(["add", "a.txt"], sub);
+      git(["commit", "-qm", "init"], sub);
+      git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "mod"]);
+      const work = join(root, "mod");
+      expect(readFileSync(join(work, ".git"), "utf8")).toMatch(/^gitdir: /u);
+      await expect(gitOperationInProgressKind(work)).resolves.toBeUndefined();
+      await expect(gitSequencerOperationInProgress(work)).resolves.toBe(false);
+      const gitdir = git(["rev-parse", "--absolute-git-dir"], work);
+      writeFileSync(join(gitdir, "MERGE_HEAD"), "not a commit id\n");
+      await expect(gitOperationInProgressKind(work)).resolves.toBe("merge");
+      await expect(gitSequencerOperationInProgress(work)).resolves.toBe(true);
+    } finally {
+      rmSync(sub, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a --separate-git-dir repository", async () => {
+    const holder = realpathSync(mkdtempSync(join(tmpdir(), "keiko-index-sep-")));
+    try {
+      const work = join(holder, "work");
+      const gitdir = join(holder, "sep.git");
+      git(["init", "-qb", "dev", `--separate-git-dir=${gitdir}`, work], holder);
+      await expect(gitOperationInProgressKind(work)).resolves.toBeUndefined();
+      mkdirSync(join(gitdir, "rebase-merge"));
+      await expect(gitOperationInProgressKind(work)).resolves.toBe("rebase");
+    } finally {
+      rmSync(holder, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a pointer that names no Git directory", async () => {
+    rmSync(join(root, ".git"), { recursive: true, force: true });
+    mkdirSync(join(root, "..", `${basename(root)}-plain`));
+    writeFileSync(join(root, ".git"), `gitdir: ../${basename(root)}-plain\n`);
+    try {
+      await expect(gitOperationInProgressKind(root)).rejects.toThrow(
+        GIT_SEQUENCER_STATE_UNAVAILABLE,
+      );
+    } finally {
+      rmSync(join(root, "..", `${basename(root)}-plain`), { recursive: true, force: true });
+    }
   });
 });

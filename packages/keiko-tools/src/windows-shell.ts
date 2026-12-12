@@ -128,7 +128,7 @@ const CMD_SHIM_PATH = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i;
 // rejecting it made an allowlisted `npm`/`.cmd` run fail on Windows for a TSV/JSON/diff argument
 // that passes untouched on every other platform (review 5058571583 finding 4).
 // eslint-disable-next-line no-control-regex -- intentionally matches control chars to REJECT them
-const LINE_BREAKING_CHARACTER = /[\u0000\n\r]/;
+const LINE_BREAKING_CHARACTER = /[\u0000\n\r]/; // NOSONAR typescript:S6324
 
 // cmd.exe performs %NAME% environment expansion in an EARLY parse phase, before caret processing —
 // so no escaping this module can emit keeps a percent-carrying argument literal on the wrapped

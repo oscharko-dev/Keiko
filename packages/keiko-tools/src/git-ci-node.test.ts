@@ -2,10 +2,14 @@ import type { ChildProcess } from "node:child_process";
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { makeFakeChild, makeWorkspace } from "./_support.js";
-import { createNodeGitCiReader, type NodeGitCiReaderDeps } from "./git-merge-node.js";
+import {
+  createNodeGitCiReader,
+  type NodeGitCiReaderDeps,
+} from "../../../tests/support/github-cli-regression/test-support/merge-transport.test-support.js";
+import { createGitHubCiReader } from "./git-merge-node.js";
 import type { SpawnFn } from "./exec.js";
 
-import { failureFacts } from "./git-ci-failure-context-test-support.js";
+import { failureFacts } from "../../../tests/support/github-cli-regression/test-support/git-ci-failure-context-test-support.js";
 
 const TARGET = {
   ownerAndRepo: "owner/repo",
@@ -81,6 +85,60 @@ function fixture(onRespond?: () => void, stderr?: string): Fixture {
   return { deps, calls, onTerminated };
 }
 describe("CI facts through the existing Node governed command boundary", () => {
+  it("fails closed without a typed observation connector even when given a spawn seam", async () => {
+    const test = fixture();
+    const reader = createGitHubCiReader(test.deps);
+    expect(await reader.readFacts(TARGET)).toMatchObject({
+      status: "unavailable",
+      failure: { reason: "provider-unavailable" },
+    });
+    expect(test.calls).toHaveLength(0);
+  });
+
+  it("uses the typed connector observation for every exact-head read without launching a process", async () => {
+    const test = fixture();
+    const observe = vi.fn<NonNullable<NodeGitCiReaderDeps["observe"]>>((operation) => {
+      if (operation.kind !== "ci") throw new Error("Unexpected observation");
+      const byView = {
+        "pull-request": PR,
+        branch: { name: "dev", protected: true, sha: PR.identity.baseSha },
+        "branch-protection": { checks: null, reviewCount: 0, strict: false },
+        "branch-rules": [],
+        "check-runs": { total: 0, values: [] },
+        "commit-statuses": [],
+        "workflow-runs": { total: 0, values: [] },
+        reviews: [],
+      };
+      return Promise.resolve({
+        command: "github-connector",
+        args: [],
+        exitCode: 0,
+        signal: null,
+        stdout: JSON.stringify(byView[operation.view]),
+        stderr: "",
+        timedOut: false,
+        truncated: false,
+        durationMs: 1,
+      });
+    });
+    const reader = createNodeGitCiReader({ ...test.deps, observe });
+    expect(await reader.readFacts(TARGET)).toMatchObject({ status: "observed" });
+    expect(observe.mock.calls.map(([operation]) => operation)).toEqual(
+      expect.arrayContaining([
+        {
+          kind: "ci",
+          view: "check-runs",
+          repository: "owner/repo",
+          pull: "17",
+          branch: "dev",
+          head: TARGET.headSha,
+          page: 1,
+        },
+      ]),
+    );
+    expect(test.calls).toHaveLength(0);
+  });
+
   it("preserves exact-head CI facts when parent context repeats repository and branch identities", async () => {
     const test = fixture();
     const reader = createNodeGitCiReader({

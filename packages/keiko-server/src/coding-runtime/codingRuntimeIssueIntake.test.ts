@@ -250,6 +250,46 @@ describe("admitCodingRuntimeIssue — durable-binding reattach (#3390)", () => {
     }
   });
 
+  it("neither refuses nor re-binds a request that names another issue than the prior binding", async () => {
+    const other = { ...ISSUE_BINDING, issueNumber: 3391, bindingDigest: "8".repeat(64) };
+    const otherAttachment = { ...ISSUE_ATTACHMENT, issueNumber: 3391, text: "[untrusted] 3391" };
+    // The context follows the binding it is given, so a context built from the prior binding shows.
+    const port = intake({
+      resolve: () => Promise.resolve({ ok: true, binding: other }),
+      buildContext: ({ binding }) =>
+        Promise.resolve({
+          ok: true,
+          attachment: binding.issueNumber === 3391 ? otherAttachment : ISSUE_ATTACHMENT,
+        }),
+    });
+
+    const result = await admitCodingRuntimeIssue({
+      request: { ...REQUEST, issueRef: "3391" },
+      active: ACTIVE,
+      runId: "run-2",
+      priorBinding: ISSUE_BINDING,
+      intake: port,
+    });
+
+    expect(port.buildContext).toHaveBeenCalledWith(expect.objectContaining({ binding: other }));
+    expect(result).toEqual({ ok: true, binding: other, attachment: otherAttachment });
+  });
+
+  it("still refuses the same issue when its identity changed since the prior binding", async () => {
+    const changed = { ...ISSUE_BINDING, issueIdDigest: "9".repeat(64) };
+    const port = intake({ resolve: () => Promise.resolve({ ok: true, binding: changed }) });
+
+    const result = await admitCodingRuntimeIssue({
+      request: { ...REQUEST, issueRef: "3390" },
+      active: ACTIVE,
+      runId: "run-2",
+      priorBinding: ISSUE_BINDING,
+      intake: port,
+    });
+
+    expect(result).toMatchObject({ ok: false, issueBindingFailure: "issue-unavailable" });
+  });
+
   it("happy path unchanged: no issueRef and no prior binding starts with no issue involved", async () => {
     const result = await admitCodingRuntimeIssue({
       request: { ...REQUEST, issueRef: undefined },

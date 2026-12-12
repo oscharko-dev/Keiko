@@ -124,7 +124,8 @@ export function shellWords(segment: string): readonly string[] | undefined {
 
 const WRAPPER_PROGRAMS = new Set(["env", "command", "exec", "nice", "nohup", "time"]);
 /** Wrapper options that take a separate argument (`env -u NAME`, `nice -n 10`). */
-const WRAPPER_OPTIONS_WITH_VALUE = new Set([
+export const WRAPPER_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
+  "-a",
   "-u",
   "--unset",
   "-n",
@@ -149,7 +150,8 @@ const SAFE_WRAPPER_OPTIONS = new Set([
  */
 const SAFE_ASSIGNMENT =
   /^(?:CI|NODE_ENV|FORCE_COLOR|NO_COLOR|TZ|TERM|COLUMNS|LANG|LC_[A-Z]+|RUST_BACKTRACE|RUST_LOG|CGO_ENABLED|DEBUG)=/u;
-const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+/** `NAME=`, `NAME+=` and the array forms `NAME[index]=`: a prefix assignment, never the program. */
+export const ASSIGNMENT_WORD = /^[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=/u;
 
 interface StrippedInvocation {
   readonly tokens: readonly string[];
@@ -172,7 +174,7 @@ function stripWrapper(tokens: readonly string[]): StrippedInvocation {
 function stripOnce(tokens: readonly string[]): StrippedInvocation | undefined {
   const [first] = tokens;
   if (first === undefined) return undefined;
-  if (ASSIGNMENT.test(first))
+  if (ASSIGNMENT_WORD.test(first))
     return { tokens: tokens.slice(1), clean: SAFE_ASSIGNMENT.test(first) };
   return WRAPPER_PROGRAMS.has(basename(first)) ? stripWrapper(tokens) : undefined;
 }
@@ -189,10 +191,29 @@ function stripInvocationPrefix(tokens: readonly string[]): StrippedInvocation {
   return { tokens: current, clean };
 }
 
+/**
+ * The name a program goes by: its basename (either separator), and for Git, gh and hub read
+ * without case or a trailing `.exe`, so `/usr/bin/Git.exe` is `git` and `hub` is `git` too.
+ */
+export function programIdentity(written: string): string {
+  const tail = written.slice(Math.max(written.lastIndexOf("/"), written.lastIndexOf("\\")) + 1);
+  const lowered = tail.toLowerCase().replace(/\.exe$/u, "");
+  if (lowered === "hub") return "git";
+  return lowered === "git" || lowered === "gh" ? lowered : tail;
+}
+
+/** The subcommand a dashed Git built-in names: `/usr/lib/git-core/git-push` is `git push`. */
+export function dashedGitSubcommand(written: string): string | undefined {
+  const tail = written.slice(Math.max(written.lastIndexOf("/"), written.lastIndexOf("\\")) + 1);
+  return /^git-(.+)$/iu.exec(tail.replace(/\.exe$/iu, ""))?.[1]?.toLowerCase();
+}
+
 /** `[program, ...args]` with the program read by its basename, so `/usr/bin/git push` is `git push`. */
 function withBasenameProgram(tokens: readonly string[]): readonly string[] {
   const [program, ...rest] = tokens;
-  return program === undefined ? [] : [program.slice(program.lastIndexOf("/") + 1), ...rest];
+  if (program === undefined) return [];
+  const dashed = dashedGitSubcommand(program);
+  return dashed === undefined ? [programIdentity(program), ...rest] : ["git", dashed, ...rest];
 }
 
 /**
@@ -425,7 +446,7 @@ function specOf(program: string): ToolSpec | undefined {
 }
 
 /** Git global options that consume the next token (`git -C <path> push`, `git -c k=v push`). */
-const GIT_OPTIONS_WITH_VALUE = set(
+export const GIT_OPTIONS_WITH_VALUE: ReadonlySet<string> = set(
   "-C",
   "-c",
   "--git-dir",
@@ -434,10 +455,15 @@ const GIT_OPTIONS_WITH_VALUE = set(
   "--exec-path",
   "--super-prefix",
   "--config-env",
+  "--attr-source",
 );
+
+/** gh options that precede the subcommand and take a value (`gh -R x/y pr merge`). */
+export const GH_OPTIONS_WITH_VALUE: ReadonlySet<string> = set("-R", "--repo", "--hostname");
 
 function valueOptionsOf(program: string | undefined): ReadonlySet<string> {
   if (program === "git") return GIT_OPTIONS_WITH_VALUE;
+  if (program === "gh") return GH_OPTIONS_WITH_VALUE;
   return (program === undefined ? undefined : specOf(program))?.valueOptions ?? NO_OPTIONS;
 }
 
@@ -676,7 +702,7 @@ function firstOperandVetted(parsed: ParsedArgs | undefined, allowed: ReadonlySet
 
 function makeVetted(args: readonly string[], root: string): boolean {
   const targets = (parseArgs(args, MAKE, root)?.operands ?? []).filter(
-    (operand) => !ASSIGNMENT.test(operand),
+    (operand) => !ASSIGNMENT_WORD.test(operand),
   );
   return targets.length > 0 && targets.every((target) => MAKE_TARGETS.has(target));
 }
@@ -853,6 +879,12 @@ const VETTED_PROGRAMS: Readonly<Record<string, Vet>> = {
   cd: ({ args }, root) => cdVetted(args, root),
 };
 
+/** A program the vetting tables know by name other than Git itself: it reads its words as data. */
+export function isOrdinaryProgram(program: string): boolean {
+  if (program === "git") return false;
+  return Object.hasOwn(VETTED_PROGRAMS, program) || Object.hasOwn(INSPECTION_TOOLS, program);
+}
+
 function vettedProgram(invocation: Invocation, root: string): boolean {
   const { program, args } = invocation;
   if (Object.hasOwn(VETTED_PROGRAMS, program))
@@ -892,4 +924,705 @@ export function pathOptionLeavesWorkspace(tokens: readonly string[]): boolean {
 
 function valueLeavesWorkspace(value: string): boolean {
   return value.startsWith("/") || value.startsWith("~") || value.split("/").includes("..");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Expansion-aware reading: the commands a line may run and which of their words the shell builds
+// ---------------------------------------------------------------------------------------------
+
+/** One word of a command as the shell reads it, before expansion has run. */
+export interface ShellWord {
+  /** The word without quotes when it is static; its source text when `dynamic`. */
+  readonly text: string;
+  /** The shell builds this word at run time: expansion, substitution, glob, brace or `$'…'`. */
+  readonly dynamic: boolean;
+  /** Dynamic and unquoted: word splitting or globbing may turn it into several words. */
+  readonly splits: boolean;
+}
+
+export interface ShellCommand {
+  readonly words: readonly ShellWord[];
+  /** `name() …` or the like: later words are no longer what they seem. */
+  readonly definition: boolean;
+  /** The text a here-document or here-string feeds to the command, when it is known. */
+  readonly stdin: string | undefined;
+}
+
+export interface ShellProgram {
+  /** Every command the text may run, nested substitutions and sub-shells included. */
+  readonly commands: readonly ShellCommand[];
+  /** False when the text could not be read to its end (open quote, here-document, nesting). */
+  readonly complete: boolean;
+}
+
+/** Nested substitutions deeper than this are not read; the text counts as incomplete. */
+const MAX_NESTING = 8;
+const NAME_CHARACTER = /\w/u;
+
+/** Whether the text holds a brace expansion: an innermost `{…}` with a comma or a `..` range. */
+function hasBraceExpansion(text: string): boolean {
+  let open = -1;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text.charAt(index);
+    if (char === "{") open = index;
+    else if (char === "}" && open >= 0) {
+      const inner = text.slice(open + 1, index);
+      if (inner.includes(",") || inner.includes("..")) return true;
+      open = -1;
+    }
+  }
+  return false;
+}
+const DESCRIPTOR = /^\d+$/u;
+/** `{name}` glued to a redirection operator: the shell opens a new descriptor and stores it in `name`. */
+const NAMED_DESCRIPTOR = /^\{\w+\}$/u;
+const BRACKET_WORD = /^\[\[?$/u;
+
+interface MutableCommand {
+  words: ShellWord[];
+  definition: boolean;
+  stdin: string | undefined;
+  /** How many redirections of standard input the command has had so far; the last one wins. */
+  stdinSources: number;
+}
+
+interface WordBuilder {
+  text: string;
+  /** Only the characters that were unquoted and unescaped. */
+  bare: string;
+  started: boolean;
+  dynamic: boolean;
+  splits: boolean;
+  quoted: boolean;
+}
+
+type Capture = "none" | "target" | "here-string" | "heredoc" | "heredoc-strip";
+
+interface Heredoc {
+  readonly command: MutableCommand;
+  readonly delimiter: string;
+  readonly quoted: boolean;
+  readonly strip: boolean;
+  /** Its place among the command's redirections of standard input; undefined for another descriptor. */
+  readonly stdinOrder: number | undefined;
+}
+
+interface Shared {
+  readonly commands: MutableCommand[];
+  complete: boolean;
+}
+
+interface Source {
+  readonly text: string;
+  pos: number;
+  depth: number;
+  readonly shared: Shared;
+  readonly pending: Heredoc[];
+}
+
+/** Where a `case` statement is: after `case` (subject next), after the subject (`in` next). */
+type CasePhase = "none" | "subject" | "in";
+
+interface ListState {
+  command: MutableCommand;
+  word: WordBuilder;
+  capture: Capture;
+  /** Whether the redirection being captured replaces standard input. */
+  captureFeedsStdin: boolean;
+  /** Open `case` statements of this list; their patterns end at a `)` that closes no list. */
+  caseDepth: number;
+  casePhase: CasePhase;
+  /** Reading the patterns of a `case` clause, up to the `)` that ends them. */
+  inPattern: boolean;
+  /** Open parentheses of an extended glob inside the pattern being read. */
+  patternParens: number;
+}
+
+/** Words a command may start with before the command proper (`then case …`, `! (( … ))`). */
+const LEADING_WORDS = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "do",
+  "while",
+  "until",
+  "!",
+  "{",
+  "time",
+]);
+const ARITHMETIC_LEADERS = new Set([...LEADING_WORDS, "for"]);
+
+const REDIRECTIONS: readonly (readonly [string, Capture])[] = [
+  ["<<<", "here-string"],
+  ["<<-", "heredoc-strip"],
+  ["<<", "heredoc"],
+  [">>", "target"],
+  ["<&", "target"],
+  [">&", "target"],
+  [">|", "target"],
+  ["<>", "target"],
+  ["<", "target"],
+  [">", "target"],
+];
+
+function newCommand(): MutableCommand {
+  return { words: [], definition: false, stdin: undefined, stdinSources: 0 };
+}
+
+function newWord(): WordBuilder {
+  return { text: "", bare: "", started: false, dynamic: false, splits: false, quoted: false };
+}
+
+function markDynamic(word: WordBuilder, raw: string, splits: boolean): void {
+  word.text += raw;
+  word.started = true;
+  word.dynamic = true;
+  word.splits ||= splits;
+}
+
+function charAt(source: Source, offset = 0): string {
+  return source.text.charAt(source.pos + offset);
+}
+
+function incomplete(source: Source): void {
+  source.shared.complete = false;
+}
+
+/** Everything up to the next unescaped backtick, with the escapes a backtick body undoes removed. */
+function readBacktick(source: Source): string {
+  let index = source.pos + 1;
+  while (index < source.text.length && source.text.charAt(index) !== "`")
+    index += source.text.charAt(index) === "\\" ? 2 : 1;
+  if (index >= source.text.length) incomplete(source);
+  const body = source.text.slice(source.pos + 1, Math.min(index, source.text.length));
+  source.pos = Math.min(index + 1, source.text.length);
+  return body.replaceAll(/\\([`$\\])/gu, "$1");
+}
+
+function readNested(source: Source, text: string): void {
+  const nested: Source = {
+    text,
+    pos: 0,
+    depth: source.depth,
+    shared: source.shared,
+    pending: [],
+  };
+  readList(nested, false);
+}
+
+function backtick(source: Source, word: WordBuilder, inDouble: boolean): void {
+  const start = source.pos;
+  const body = readBacktick(source);
+  readNested(source, body);
+  markDynamic(word, source.text.slice(start, source.pos), !inDouble);
+}
+
+/**
+ * Index just past the `))` that ends an arithmetic expansion whose opening `((` ends at `from`, or
+ * -1 when the text is not one: the parenthesis opened by the second `(` must be closed by a `)` that
+ * a second `)` follows at once, otherwise the shell reads `$(` plus a sub-shell.
+ */
+function arithmeticEnd(text: string, from: number): number {
+  let depth = 1;
+  let index = from;
+  while (index < text.length) {
+    const char = text.charAt(index);
+    if (char === "(") depth += 1;
+    if (char === ")") {
+      depth -= 1;
+      if (depth === 0) return text.charAt(index + 1) === ")" ? index + 2 : -1;
+    }
+    index = afterArithmeticChar(text, index);
+  }
+  return -1;
+}
+
+/** The index after the character at `index`, a backslash escape or a whole quoted stretch. */
+function afterArithmeticChar(text: string, index: number): number {
+  const char = text.charAt(index);
+  if (char === "\\") return index + 2;
+  if (char !== "'" && char !== '"') return index + 1;
+  const close = text.indexOf(char, index + 1);
+  return close < 0 ? text.length : close + 1;
+}
+
+/**
+ * The inside of an arithmetic expansion or command up to `end`: its operators (`<<`, `*`, `(`) are
+ * not shell syntax, but a substitution or backtick inside it still runs a command.
+ */
+function readArithmetic(source: Source, end: number): void {
+  const scratch = newWord();
+  while (source.pos < end - 2) {
+    const char = charAt(source);
+    if (char === "$") dollar(source, scratch, true);
+    else if (char === "`") backtick(source, scratch, true);
+    else source.pos += char === "\\" ? 2 : 1;
+  }
+  source.pos = end;
+}
+
+/** At `$(`: an arithmetic expansion when `$((` closes with `))`, otherwise a command substitution. */
+function parenthesised(source: Source): void {
+  const end = charAt(source, 2) === "(" ? arithmeticEnd(source.text, source.pos + 3) : -1;
+  if (end >= 0) {
+    source.pos += 3;
+    readArithmetic(source, end);
+  } else {
+    source.pos += 2;
+    readList(source, true);
+  }
+}
+
+/** Reads one construct inside `${…}` and returns the change in brace depth it causes. */
+function braceStep(source: Source): number {
+  const char = charAt(source);
+  if (char === "$" && charAt(source, 1) === "(") {
+    parenthesised(source);
+    return 0;
+  }
+  if (char === '"') readDouble(source, newWord(), true);
+  else if (char === "'") singleQuoted(source, newWord());
+  else if (char === "`") readNested(source, readBacktick(source));
+  else {
+    source.pos += char === "\\" ? 2 : 1;
+    if (char === "{") return 1;
+    return char === "}" ? -1 : 0;
+  }
+  return 0;
+}
+
+/** `${…}` up to its matching brace; substitutions inside it are commands too. */
+function skipBraced(source: Source): void {
+  let depth = 1;
+  while (depth > 0 && source.pos < source.text.length) depth += braceStep(source);
+  if (depth > 0) incomplete(source);
+}
+
+function ansiQuoted(source: Source): void {
+  source.pos += 2;
+  while (source.pos < source.text.length && charAt(source) !== "'")
+    source.pos += charAt(source) === "\\" ? 2 : 1;
+  if (source.pos >= source.text.length) incomplete(source);
+  source.pos += 1;
+}
+
+function parameterName(source: Source): void {
+  source.pos += 1;
+  if (/[A-Za-z_]/u.test(charAt(source))) {
+    while (NAME_CHARACTER.test(charAt(source))) source.pos += 1;
+  } else if (charAt(source) !== "") source.pos += 1;
+}
+
+/** A `$` outside single quotes: parameter, `${…}`, `$(…)`, `$'…'` or a lone dollar sign. */
+function dollar(source: Source, word: WordBuilder, inDouble: boolean): void {
+  const start = source.pos;
+  const next = charAt(source, 1);
+  if (next === "(") {
+    parenthesised(source);
+  } else if (next === "{") {
+    source.pos += 2;
+    skipBraced(source);
+  } else if (next === "'" && !inDouble) ansiQuoted(source);
+  else if (next === '"' && !inDouble) {
+    source.pos += 1;
+    return;
+  } else if (next === "" || /[\s"'`;|&<>()]/u.test(next)) {
+    word.text += "$";
+    word.started = true;
+    source.pos += 1;
+    return;
+  } else parameterName(source);
+  markDynamic(word, source.text.slice(start, source.pos), !inDouble);
+}
+
+function doubleEscape(source: Source, word: WordBuilder): void {
+  const next = charAt(source, 1);
+  if (next === "\n") source.pos += 2;
+  else if ('"\\$`'.includes(next) && next !== "") {
+    word.text += next;
+    source.pos += 2;
+  } else {
+    word.text += "\\";
+    source.pos += 1;
+  }
+}
+
+/** The inside of double quotes (or of an unquoted here-document when `toQuote` is false). */
+function readDouble(source: Source, word: WordBuilder, toQuote: boolean): void {
+  if (toQuote) source.pos += 1;
+  word.started = true;
+  word.quoted ||= toQuote;
+  while (source.pos < source.text.length) {
+    const char = charAt(source);
+    if (char === '"' && toQuote) {
+      source.pos += 1;
+      return;
+    }
+    if (char === "\\") doubleEscape(source, word);
+    else if (char === "$") dollar(source, word, true);
+    else if (char === "`") backtick(source, word, true);
+    else {
+      word.text += char;
+      source.pos += 1;
+    }
+  }
+  if (toQuote) incomplete(source);
+}
+
+function singleQuoted(source: Source, word: WordBuilder): void {
+  const close = source.text.indexOf("'", source.pos + 1);
+  if (close < 0) incomplete(source);
+  const end = close < 0 ? source.text.length : close;
+  word.text += source.text.slice(source.pos + 1, end);
+  word.started = true;
+  word.quoted = true;
+  source.pos = Math.min(end + 1, source.text.length);
+}
+
+function escaped(source: Source, state: ListState): void {
+  const next = charAt(source, 1);
+  source.pos += next === "" ? 1 : 2;
+  if (next === "" || next === "\n") return;
+  state.word.text += next;
+  state.word.started = true;
+  state.word.quoted = true;
+}
+
+function finishWord(source: Source, state: ListState): void {
+  const built = state.word;
+  if (!built.started) return;
+  state.word = newWord();
+  const brace = hasBraceExpansion(built.bare);
+  const dynamic = !BRACKET_WORD.test(built.text) && (built.dynamic || brace);
+  const word: ShellWord = { text: built.text, dynamic, splits: dynamic && (built.splits || brace) };
+  absorb(source, state, word, built.quoted);
+}
+
+function atCommandStart(command: MutableCommand): boolean {
+  return command.words.every((word) => !word.dynamic && LEADING_WORDS.has(word.text));
+}
+
+/**
+ * A word of the command being read. The keywords of a `case` statement are not commands: `case`, its
+ * subject and `in` are dropped, the patterns that follow are collected until their `)` and then
+ * discarded, and `esac` closes the statement.
+ */
+function caseHeaderWord(state: ListState, word: ShellWord): void {
+  const opened = state.casePhase === "in" && !word.dynamic && word.text === "in";
+  state.casePhase = state.casePhase === "subject" ? "in" : "none";
+  if (!opened) return;
+  state.caseDepth += 1;
+  state.inPattern = true;
+}
+
+function pushWord(state: ListState, word: ShellWord): void {
+  if (state.casePhase !== "none") {
+    caseHeaderWord(state, word);
+    return;
+  }
+  const keyword = !word.dynamic && atCommandStart(state.command) ? word.text : "";
+  if (keyword === "case") state.casePhase = "subject";
+  else if (keyword === "esac" && state.caseDepth > 0) {
+    state.caseDepth -= 1;
+    state.inPattern = false;
+  } else state.command.words.push(word);
+}
+
+/**
+ * Records a redirection that replaces standard input. The shell applies redirections in source
+ * order, so the last one is what the command reads: its text is known only for a static
+ * here-string, and for a here-document once its body is read (`readHeredocs`). A file, a
+ * duplicated descriptor or a dynamic here-string leaves it unknown.
+ */
+function claimStdin(command: MutableCommand, text: string | undefined): number {
+  command.stdinSources += 1;
+  command.stdin = text;
+  return command.stdinSources;
+}
+
+function absorb(source: Source, state: ListState, word: ShellWord, quoted: boolean): void {
+  const { capture, captureFeedsStdin: feeds, command } = state;
+  state.capture = "none";
+  if (capture === "none") {
+    pushWord(state, word);
+    return;
+  }
+  if (capture === "target" || capture === "here-string") {
+    const known = capture === "here-string" && !word.dynamic;
+    if (feeds) claimStdin(command, known ? word.text : undefined);
+    return;
+  }
+  source.pending.push({
+    command,
+    delimiter: word.text,
+    quoted,
+    strip: capture === "heredoc-strip",
+    stdinOrder: feeds ? claimStdin(command, undefined) : undefined,
+  });
+}
+
+function finishCommand(source: Source, state: ListState): void {
+  finishWord(source, state);
+  const { command } = state;
+  if (!state.inPattern && (command.words.length > 0 || command.definition))
+    source.shared.commands.push(command);
+  state.command = newCommand();
+  state.capture = "none";
+}
+
+function heredocBody(source: Source, heredoc: Heredoc): string {
+  const lines: string[] = [];
+  while (source.pos < source.text.length) {
+    const end = source.text.indexOf("\n", source.pos);
+    const stop = end < 0 ? source.text.length : end;
+    const line = source.text.slice(source.pos, stop);
+    source.pos = Math.min(stop + 1, source.text.length);
+    if ((heredoc.strip ? line.replace(/^\t+/u, "") : line) === heredoc.delimiter)
+      return lines.join("\n");
+    lines.push(line);
+  }
+  incomplete(source);
+  return lines.join("\n");
+}
+
+/** After a newline the bodies of the here-documents opened on the line just ended follow. */
+function readHeredocs(source: Source): void {
+  for (const heredoc of source.pending.splice(0)) {
+    const body = heredocBody(source, heredoc);
+    if (heredoc.stdinOrder === heredoc.command.stdinSources) heredoc.command.stdin = body;
+    if (heredoc.quoted) continue;
+    readDouble(
+      { text: body, pos: 0, depth: source.depth, shared: source.shared, pending: [] },
+      newWord(),
+      false,
+    );
+  }
+}
+
+function newline(source: Source, state: ListState): void {
+  finishCommand(source, state);
+  source.pos += 1;
+  readHeredocs(source);
+}
+
+/**
+ * The descriptor a redirection operator is glued to, which is no word of the command: a number
+ * (`2>`), or `"named"` for `{name}>`, a descriptor of its own that is never standard input.
+ */
+function takeDescriptor(source: Source, state: ListState): number | "named" | undefined {
+  const { word } = state;
+  const glued = word.started && !word.quoted;
+  if (glued && (DESCRIPTOR.test(word.text) || NAMED_DESCRIPTOR.test(word.text))) {
+    state.word = newWord();
+    return DESCRIPTOR.test(word.text) ? Number(word.text) : "named";
+  }
+  finishWord(source, state);
+  return undefined;
+}
+
+function redirection(source: Source, state: ListState): void {
+  const next = charAt(source, 1);
+  if (next === "(") {
+    source.pos += 2;
+    readList(source, true);
+    markDynamic(state.word, "<(", false);
+    return;
+  }
+  const descriptor = takeDescriptor(source, state);
+  const matched = REDIRECTIONS.find(([operator]) => source.text.startsWith(operator, source.pos));
+  state.capture = matched?.[1] ?? "target";
+  // An input operator without a descriptor, or any operator on descriptor 0.
+  state.captureFeedsStdin = descriptor === undefined ? charAt(source) === "<" : descriptor === 0;
+  source.pos += matched?.[0].length ?? 1;
+}
+
+/** A `(` inside the patterns of a `case` clause: the optional leading one, or an extended glob. */
+function patternParenthesis(source: Source, state: ListState): void {
+  if (state.command.words.length > 0 || state.word.started) state.patternParens += 1;
+  source.pos += 1;
+}
+
+/** `((` where a command may start, closed by `))`: arithmetic, not two sub-shells. */
+function arithmeticCommand(source: Source, state: ListState): boolean {
+  if (charAt(source, 1) !== "(") return false;
+  if (!state.command.words.every((word) => !word.dynamic && ARITHMETIC_LEADERS.has(word.text)))
+    return false;
+  const end = arithmeticEnd(source.text, source.pos + 2);
+  if (end < 0) return false;
+  source.pos += 2;
+  readArithmetic(source, end);
+  return true;
+}
+
+/** `name()` right after a single word is a function definition; any other `(` opens a sub-shell. */
+function openParenthesis(source: Source, state: ListState): void {
+  if (state.inPattern) {
+    patternParenthesis(source, state);
+    return;
+  }
+  finishWord(source, state);
+  if (arithmeticCommand(source, state)) return;
+  const closing = /^\s*\)/u.exec(source.text.slice(source.pos + 1));
+  if (state.command.words.length === 1 && closing !== null) {
+    state.command.definition = true;
+    source.pos += 1 + closing[0].length;
+    return;
+  }
+  finishCommand(source, state);
+  source.pos += 1;
+  readList(source, true);
+}
+
+/** Length of the `;;`, `;&` or `;;&` that ends a `case` clause at the current position, else 0. */
+function caseTerminator(source: Source): number {
+  if (source.text.startsWith(";;&", source.pos)) return 3;
+  return source.text.startsWith(";;", source.pos) || source.text.startsWith(";&", source.pos)
+    ? 2
+    : 0;
+}
+
+function separator(source: Source, state: ListState): void {
+  if (charAt(source) === "&" && charAt(source, 1) === ">") {
+    source.pos += 1;
+    redirection(source, state);
+    return;
+  }
+  const terminator = state.caseDepth > 0 && !state.inPattern ? caseTerminator(source) : 0;
+  finishCommand(source, state);
+  source.pos += Math.max(terminator, 1);
+  if (terminator > 0) state.inPattern = true;
+}
+
+function bareCharacter(source: Source, state: ListState): void {
+  const word = state.word;
+  const char = charAt(source);
+  if (char === "#" && !word.started) {
+    const end = source.text.indexOf("\n", source.pos);
+    source.pos = end < 0 ? source.text.length : end;
+    return;
+  }
+  word.text += char;
+  word.bare += char;
+  word.started = true;
+  if (char === "*" || char === "?" || (char === "[" && word.text.length > 1)) {
+    word.dynamic = true;
+    word.splits = true;
+  }
+  source.pos += 1;
+}
+
+function blank(source: Source, state: ListState): void {
+  finishWord(source, state);
+  source.pos += 1;
+}
+
+type Handler = (source: Source, state: ListState) => void;
+
+const HANDLERS: ReadonlyMap<string, Handler> = new Map<string, Handler>([
+  ["\\", escaped],
+  [
+    "'",
+    (source, state): void => {
+      singleQuoted(source, state.word);
+    },
+  ],
+  [
+    '"',
+    (source, state): void => {
+      readDouble(source, state.word, true);
+    },
+  ],
+  [
+    "$",
+    (source, state): void => {
+      dollar(source, state.word, false);
+    },
+  ],
+  [
+    "`",
+    (source, state): void => {
+      backtick(source, state.word, false);
+    },
+  ],
+  [" ", blank],
+  ["\t", blank],
+  ["\n", newline],
+  [";", separator],
+  ["|", separator],
+  ["&", separator],
+  ["<", redirection],
+  [">", redirection],
+  ["(", openParenthesis],
+]);
+
+/** A `)` inside a `case` clause's patterns closes an extended glob or the pattern list itself. */
+function endPattern(source: Source, state: ListState): void {
+  source.pos += 1;
+  if (state.patternParens > 0) {
+    state.patternParens -= 1;
+    return;
+  }
+  state.word = newWord();
+  state.command = newCommand();
+  state.capture = "none";
+  state.inPattern = false;
+}
+
+/** Reads one construct; false once the closing parenthesis of a `$(…)` or sub-shell is consumed. */
+function step(source: Source, state: ListState, closer: boolean): boolean {
+  const char = charAt(source);
+  if (char === ")") finishWord(source, state);
+  if (char === ")" && state.inPattern) {
+    endPattern(source, state);
+    return true;
+  }
+  if (char === ")") {
+    finishCommand(source, state);
+    source.pos += 1;
+    return !closer;
+  }
+  (HANDLERS.get(char) ?? bareCharacter)(source, state);
+  return true;
+}
+
+function newListState(): ListState {
+  return {
+    command: newCommand(),
+    word: newWord(),
+    capture: "none",
+    captureFeedsStdin: false,
+    caseDepth: 0,
+    casePhase: "none",
+    inPattern: false,
+    patternParens: 0,
+  };
+}
+
+function readList(source: Source, closer: boolean): void {
+  source.depth += 1;
+  if (source.depth > MAX_NESTING) {
+    incomplete(source);
+    source.pos = source.text.length;
+  } else {
+    const state = newListState();
+    let open = true;
+    while (open && source.pos < source.text.length) open = step(source, state, closer);
+    finishCommand(source, state);
+    if ((open && closer) || state.caseDepth > 0 || state.casePhase !== "none") incomplete(source);
+  }
+  source.depth -= 1;
+}
+
+/**
+ * Every command a shell text may run, read the way the shell reads it up to expansion: quotes and
+ * escapes are removed from static words, and a word the shell builds at run time (parameter,
+ * substitution, `$'…'`, glob, brace list) is marked `dynamic`. Substitutions, sub-shells, process
+ * substitutions and here-documents are read as commands of their own. Nothing is executed or
+ * evaluated: the result says only which words are known and which are not.
+ */
+export function parseShellProgram(text: string): ShellProgram {
+  const shared: Shared = { commands: [], complete: true };
+  readList({ text, pos: 0, depth: 0, shared, pending: [] }, false);
+  return { commands: shared.commands, complete: shared.complete };
 }

@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  CODING_HISTORY_CHANGED,
-  fetchCodingHistory,
-  fetchCodingTask,
-  updateCodingTask,
-} from "./coding-history-api";
+import { fetchCodingHistory, fetchCodingTask, updateCodingTask } from "./coding-history-api";
+import { CODING_HISTORY_CHANGED } from "./coding-history-events";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import { CORRELATION_HEADER } from "./bff-correlation";
 

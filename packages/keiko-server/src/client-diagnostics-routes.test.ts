@@ -336,6 +336,7 @@ describe("POST /api/diagnostics/client", () => {
     "skill-connection-unavailable",
     "chat-navigation-superseded",
     "chat-catalog-reconciled",
+    "project-removal-received",
   ])("records %s as correlated body-free composer evidence", async (composerActivity) => {
     const sink = captureServerLog();
     await handleClientDiagnosticIngest(
@@ -1364,6 +1365,33 @@ describe("POST /api/diagnostics/client", () => {
       gitClientOperation: "status-read",
       gitClientOperationOutcome: "retry-failed",
       gitClientOperationReason: "git-error",
+    });
+  });
+
+  // #4616: the closed refusal of a failed repository addition reaches the failure line, never the
+  // address, the path or the server's sentence.
+  it("preserves the closed refusal of a failed repository addition", async () => {
+    const sink = captureServerLog();
+    const body = JSON.stringify({
+      message: "git-client: add-repository repository-clone failed",
+      clientTs: CLIENT_TS,
+      correlationId: "ui_repo-refusal-0001",
+      errorKind: "conflict",
+      kind: "other",
+      gitClientOperation: {
+        operation: "repository-clone",
+        outcome: "failed",
+        refusal: "destination-exists",
+      },
+    });
+
+    expect(await handleClientDiagnosticIngest(context(body))).toEqual({ status: 204, body: null });
+    expect(clientDiagnosticLine(sink)).toMatchObject({
+      op: "client.diagnostic",
+      correlationId: "ui_repo-refusal-0001",
+      gitClientOperation: "repository-clone",
+      gitClientOperationOutcome: "failed",
+      gitClientOperationRefusal: "destination-exists",
     });
   });
 
@@ -4237,6 +4265,34 @@ it.each([
   ["chat connector refresh", "settled", "chat-connector-refresh"],
   ["chat memory profile disclosure", "started", "chat-memory-profile-disclosure"],
   ["chat memory profile disclosure", "settled", "chat-memory-profile-disclosure"],
+  ["memory window opened", "started", "memory-window-opened"],
+  ["memory window opened", "settled", "memory-window-opened"],
+  ["memory search changed", "started", "memory-search-changed"],
+  ["memory search changed", "settled", "memory-search-changed"],
+  ["memory entry corrected", "started", "memory-entry-corrected"],
+  ["memory entry corrected", "settled", "memory-entry-corrected"],
+  ["memory entry deleted", "started", "memory-entry-deleted"],
+  ["memory entry deleted", "settled", "memory-entry-deleted"],
+  ["memory entries cleared", "started", "memory-entries-cleared"],
+  ["memory entries cleared", "settled", "memory-entries-cleared"],
+  ["memory evidence shown", "started", "memory-evidence-shown"],
+  ["memory evidence shown", "settled", "memory-evidence-shown"],
+  ["memory entry pinned", "started", "memory-entry-pinned"],
+  ["memory entry pinned", "settled", "memory-entry-pinned"],
+  ["memory entry unpinned", "started", "memory-entry-unpinned"],
+  ["memory entry unpinned", "settled", "memory-entry-unpinned"],
+  ["memory earlier entries opened", "started", "memory-earlier-entries-opened"],
+  ["memory earlier entries opened", "settled", "memory-earlier-entries-opened"],
+  ["memory page extended", "started", "memory-page-extended"],
+  ["memory page extended", "settled", "memory-page-extended"],
+  ["memory journal opened", "started", "memory-journal-opened"],
+  ["memory journal opened", "settled", "memory-journal-opened"],
+  ["memory entry opened", "started", "memory-entry-opened"],
+  ["memory entry opened", "settled", "memory-entry-opened"],
+  ["memory clear requested", "started", "memory-clear-requested"],
+  ["memory clear requested", "settled", "memory-clear-requested"],
+  ["memory clear cancelled", "started", "memory-clear-cancelled"],
+  ["memory clear cancelled", "settled", "memory-clear-cancelled"],
   ["memory vault view change", "started", "memory-vault-view-change"],
   ["memory vault view change", "settled", "memory-vault-view-change"],
 ] as const)(

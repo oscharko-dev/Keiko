@@ -1,35 +1,77 @@
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitProcessResult } from "@oscharko-dev/keiko-git";
+import { GIT_CLIENT_CLONE_REFUSAL_BY_CODE } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
   classifyCloneOutcome,
   createCloneRepositoryHandler as createCloneHandler,
   type CloneRepositoryRunner,
 } from "./gitRepositoryRoutes.js";
-import type { RouteContext } from "./routes.js";
+import { STREAMING, type RouteContext, type RouteResult } from "./routes.js";
 import { createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createInMemoryUiStore, UiStoreError, type UiStore } from "./store/index.js";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
 import { writeNodeExecutableFixture } from "./editor/lsp/testing/executableFixture.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
 
 function createCloneRepositoryHandler(
   ...args: Parameters<typeof createCloneHandler>
-): ReturnType<typeof createCloneHandler> {
-  return createCloneHandler(
+): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
+  const handler = createCloneHandler(
     args[0],
     args[1],
     args[2] ??
       ((): Promise<readonly { readonly address: string }[]> =>
         Promise.resolve([{ address: "203.0.113.4" }])),
   );
+  return async (context, handlerDeps): Promise<RouteResult> => {
+    const outcome = await handler(context, handlerDeps);
+    if (outcome === STREAMING) throw new Error("a JSON clone request must not stream");
+    return outcome;
+  };
 }
+
+// The clone run every handler call hands its runner: at least its cancellation signal.
+function withAbortSignal(): unknown {
+  const signal: unknown = expect.any(AbortSignal);
+  return expect.objectContaining({ signal });
+}
+
+// The private staging folder a clone runs in: a sibling of the destination, named by this run.
+function stagingOf(_destination: string): unknown {
+  return expect.stringMatching(/[\\/]\.keiko-clone-[0-9a-f-]{36}$/u);
+}
+
+function fakeResponse(): ServerResponse {
+  return Object.assign(new EventEmitter(), {
+    writableFinished: false,
+  }) as unknown as ServerResponse;
+}
+
+// Built at run time so no credential-shaped literal sits in the source.
+const SSH_GIT_USER_WITH_PASSWORD = ((): string => {
+  const url = new URL("ssh://git@203.0.113.4/team/repo.git");
+  url.password = "x";
+  return url.href;
+})();
 
 let tmp: string;
 let store: UiStore;
@@ -56,7 +98,7 @@ function ctx(body: unknown): RouteContext {
   return {
     correlationId: undefined,
     req,
-    res: {} as ServerResponse,
+    res: fakeResponse(),
     params: {},
     url: new URL("http://127.0.0.1/api/repositories/clone"),
   };
@@ -68,10 +110,16 @@ function ctxRaw(rawBody: string): RouteContext {
   return {
     correlationId: undefined,
     req,
-    res: {} as ServerResponse,
+    res: fakeResponse(),
     params: {},
     url: new URL("http://127.0.0.1/api/repositories/clone"),
   };
+}
+
+function parentFile(): string {
+  const file = join(tmp, "not-a-folder");
+  writeFileSync(file, "");
+  return file;
 }
 
 beforeEach(() => {
@@ -105,7 +153,10 @@ describe("git repository routes", () => {
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ correlationId }));
     expect(JSON.stringify(record.mock.calls)).not.toContain("private-host");
     expect(result.body).toMatchObject({ error: { correlationId } });
-    expect(result).toMatchObject({ status: 403, body: { error: { code: "DENIED" } } });
+    expect(result).toMatchObject({
+      status: 403,
+      body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } },
+    });
     expect(JSON.stringify(result)).not.toContain("private-host");
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -128,7 +179,10 @@ describe("git repository routes", () => {
         deps(),
       );
       await vi.advanceTimersByTimeAsync(2_001);
-      expect(await result).toMatchObject({ status: 403 });
+      expect(await result).toMatchObject({
+        status: 403,
+        body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } },
+      });
       expect(cloneRunner).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
@@ -139,7 +193,7 @@ describe("git repository routes", () => {
     const handler = createCloneRepositoryHandler(cloneRunner);
     const request = ctxRaw("invalid private body");
     const result = await handler(request, deps(false));
-    expect(result.status).toBe(403);
+    expect(result).toMatchObject({ status: 403, body: { error: { code: "DENIED" } } });
     expect(request.req.readableFlowing).toBeNull();
     expect(cloneRunner).not.toHaveBeenCalled();
     expect(store.listProjects()).toEqual([]);
@@ -161,16 +215,14 @@ describe("git repository routes", () => {
       Promise.resolve([{ address }]),
     );
     expect(
-      (
-        await handler(
-          ctx({
-            repositoryUrl: "https://alias.example.invalid/repo.git",
-            destinationPath: join(tmp, "app"),
-          }),
-          deps(),
-        )
-      ).status,
-    ).toBe(403);
+      await handler(
+        ctx({
+          repositoryUrl: "https://alias.example.invalid/repo.git",
+          destinationPath: join(tmp, "app"),
+        }),
+        deps(),
+      ),
+    ).toMatchObject({ status: 403, body: { error: { code: "REPOSITORY_HOST_UNVERIFIED" } } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
   it("preserves an authorized enterprise DNS host on a private address", async () => {
@@ -194,7 +246,7 @@ describe("git repository routes", () => {
   it("clones a repository into a destination folder and registers it", async () => {
     const destination = join(tmp, "app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath);
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       return Promise.resolve(null);
     });
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -219,10 +271,13 @@ describe("git repository routes", () => {
     });
     expect(cloneRunner).toHaveBeenCalledWith(
       "https://github.com/acme/app.git",
-      destination,
+      // The clone runs in a private staging folder beside the destination and is published by one
+      // rename (#4659 finding 23); the destination itself is never claimed or removed.
+      stagingOf(destination),
       // The handler now hands the clone the OBSERVED network runner, so a failed clone
       // reports itself on the activity log under this request's correlation id.
       expect.any(Function),
+      withAbortSignal(),
     );
     expect(store.listProjects()).toContainEqual(
       expect.objectContaining({ path: destination, name: "Customer App" }),
@@ -235,7 +290,7 @@ describe("git repository routes", () => {
     // by Unicode code point and must not misclassify it as a control character (codes < 32 or 127).
     const destination = join(tmp, "app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath);
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       return Promise.resolve(null);
     });
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -252,10 +307,11 @@ describe("git repository routes", () => {
     expect(result.status).toBe(201);
     expect(cloneRunner).toHaveBeenCalledWith(
       "https://github.com/acme/app-😀.git",
-      destination,
+      stagingOf(destination),
       // The handler now hands the clone the OBSERVED network runner, so a failed clone
       // reports itself on the activity log under this request's correlation id.
       expect.any(Function),
+      withAbortSignal(),
     );
   });
 
@@ -269,7 +325,7 @@ describe("git repository routes", () => {
       [
         'const fs = require("node:fs");',
         `fs.writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ args: process.argv.slice(2), env: process.env }));`,
-        "fs.mkdirSync(process.argv.at(-1), { recursive: true });",
+        'fs.mkdirSync(require("node:path").join(process.argv.at(-1), ".git"), { recursive: true });',
         "process.exit(0);",
       ].join("\n"),
     );
@@ -292,12 +348,15 @@ describe("git repository routes", () => {
         readonly args: readonly string[];
         readonly env: NodeJS.ProcessEnv;
       };
-      expect(capture.args.slice(-4)).toEqual([
+      expect(capture.args.slice(-5, -1)).toEqual([
         "clone",
+        "--progress",
         "--",
         "https://github.com/acme/app.git",
-        destination,
       ]);
+      // The clone runs in a staging sibling and is published by one rename.
+      expect(capture.args.at(-1)).toMatch(/[\\/]\.keiko-clone-[0-9a-f-]{36}$/u);
+      expect(existsSync(destination)).toBe(true);
       expect(capture.args).toContain("protocol.ext.allow=never");
       expect(capture.args).toContain("credential.helper=");
       expect(capture.env.GIT_TERMINAL_PROMPT).toBe("0");
@@ -342,6 +401,28 @@ describe("git repository routes", () => {
     }
   });
 
+  it("clones an ssh address that names the git user, as Bitbucket Data Center hands it out", async () => {
+    const destination = join(tmp, "app");
+    const repositoryUrl = "ssh://git@bitbucket.example.test:7999/team/repo.git";
+    const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
+      return Promise.resolve(null);
+    });
+
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl, destinationPath: destination }),
+      deps(),
+    );
+
+    expect(result.status).toBe(201);
+    expect(cloneRunner).toHaveBeenCalledWith(
+      repositoryUrl,
+      stagingOf(destination),
+      expect.any(Function),
+      withAbortSignal(),
+    );
+  });
+
   it("rejects repository URLs that embed credentials", async () => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));
     const handler = createCloneRepositoryHandler(cloneRunner);
@@ -356,7 +437,7 @@ describe("git repository routes", () => {
 
     expect(result.status).toBe(400);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "REPOSITORY_URL_INVALID" },
     });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -372,7 +453,33 @@ describe("git repository routes", () => {
     const result = await handler(ctx({ repositoryUrl, destinationPath: join(tmp, "app") }), deps());
 
     expect(result.status).toBe(400);
-    expect(result.body).toMatchObject({ error: { code: "BAD_REQUEST" } });
+    expect(result.body).toMatchObject({ error: { code: "REPOSITORY_URL_INVALID" } });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "ftp://10.1.2.3/team/repo.git",
+    "https://token@10.1.2.3/team/repo.git",
+    "ssh://other@203.0.113.4/team/repo.git",
+    SSH_GIT_USER_WITH_PASSWORD,
+    "https://git@203.0.113.4/team/repo.git",
+    // ssh contacts the host after the last "@", where `new URL` sees the one before "#" or "?".
+    "ssh://git@public.example#@127.0.0.1/team/repo.git",
+    "ssh://public.example#@10.0.0.5/team/repo.git",
+    "ssh://git@public.example?@127.0.0.1/team/repo.git",
+    "git@public.example@127.0.0.1:team/repo.git",
+    // Git ends an scp host at the "]" after the first "@[" anywhere in the address.
+    "git@public.example:a@[127.0.0.1]:team/repo.git",
+    "git@public.example:@[127.0.0.1]:team/repo.git",
+    "git@public.example:team/x@[10.0.0.5]:repo.git",
+  ])("names %s an invalid address before judging its host", async (repositoryUrl) => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl, destinationPath: join(tmp, "app") }),
+      deps(),
+    );
+    expect(result.status).toBe(400);
+    expect(result.body).toMatchObject({ error: { code: "REPOSITORY_URL_INVALID" } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 
@@ -382,7 +489,9 @@ describe("git repository routes", () => {
     "ssh://git@192.168.1.10/acme/app.git",
     "git@172.16.0.9:acme/app.git",
     "https://localhost/acme/app.git",
-  ])("rejects private or local repository clone target %s", async (repositoryUrl) => {
+    "https://127.0.0.1:1/team/project.git",
+    "https://10.1.2.3/team/repo.git",
+  ])("refuses private or local repository clone target %s for its host", async (repositoryUrl) => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));
     const handler = createCloneRepositoryHandler(cloneRunner);
 
@@ -394,9 +503,10 @@ describe("git repository routes", () => {
       deps(),
     );
 
-    expect(result.status).toBe(400);
+    // A well-formed address refused for its host says so; it is not a malformed address.
+    expect(result.status).toBe(403);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "REPOSITORY_HOST_UNVERIFIED" },
     });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
@@ -415,17 +525,92 @@ describe("git repository routes", () => {
       deps(),
     );
 
-    expect(result.status).toBe(400);
+    expect(result.status).toBe(409);
     expect(result.body).toMatchObject({
-      error: { code: "BAD_REQUEST" },
+      error: { code: "DESTINATION_EXISTS" },
     });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a relative destination", (): string => "relative/app"],
+    ["a destination under a missing parent", (): string => join(tmp, "missing", "app")],
+    ["a destination under a file", (): string => join(parentFile(), "app")],
+  ])("refuses %s as DESTINATION_INVALID before invoking git", async (_name, destination) => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl: "git@example.test:acme/app.git", destinationPath: destination() }),
+      deps(),
+    );
+    expect(result).toMatchObject({ status: 400, body: { error: { code: "DESTINATION_INVALID" } } });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
+
+  it("refuses a denied destination as DESTINATION_DENIED before invoking git", async () => {
+    const cloneRunner = vi.fn(() => Promise.resolve(null));
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl: "git@example.test:acme/app.git", destinationPath: join(tmp, ".ssh") }),
+      deps(),
+    );
+    expect(result).toMatchObject({ status: 403, body: { error: { code: "DESTINATION_DENIED" } } });
+    expect(cloneRunner).not.toHaveBeenCalled();
+  });
+
+  // A destination Keiko cannot inspect is no proof of a free one: it is refused before git starts.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "refuses a destination it cannot inspect before invoking git",
+    async () => {
+      const sealed = join(tmp, "sealed");
+      mkdirSync(sealed);
+      chmodSync(sealed, 0o600);
+      try {
+        const cloneRunner = vi.fn(() => Promise.resolve(null));
+        const result = await createCloneRepositoryHandler(cloneRunner)(
+          ctx({
+            repositoryUrl: "git@example.test:acme/app.git",
+            destinationPath: join(sealed, "app"),
+          }),
+          deps(),
+        );
+        expect(result).toMatchObject({
+          status: 403,
+          body: { error: { code: "DESTINATION_DENIED" } },
+        });
+        expect(cloneRunner).not.toHaveBeenCalled();
+      } finally {
+        chmodSync(sealed, 0o700);
+      }
+    },
+  );
+
+  it.each([
+    ["inside Keiko's own data folder", join("app-data", "repo"), join("app-data", "keiko-ui.db")],
+    ["around Keiko's own data", "repo", join("repo", "state", "keiko-ui.db")],
+  ])(
+    "refuses a destination %s as DESTINATION_DENIED before invoking git",
+    async (_name, destination, database) => {
+      mkdirSync(join(tmp, "app-data"));
+      const cloneRunner = vi.fn(() => Promise.resolve(null));
+      const result = await createCloneRepositoryHandler(cloneRunner)(
+        ctx({
+          repositoryUrl: "git@example.test:acme/app.git",
+          destinationPath: join(tmp, destination),
+        }),
+        { ...deps(), uiDbPath: join(tmp, database) },
+      );
+      expect(result).toMatchObject({
+        status: 403,
+        body: { error: { code: "DESTINATION_DENIED" } },
+      });
+      expect(cloneRunner).not.toHaveBeenCalled();
+      expect(store.listProjects()).toHaveLength(0);
+    },
+  );
+
   it("preserves PROJECT_EXISTS after a successful clone", async () => {
     const destination = join(tmp, "registered-app");
     const cloneRunner = vi.fn((_repositoryUrl: string, destinationPath: string) => {
-      mkdirSync(destinationPath);
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
       return Promise.resolve(null);
     });
     const baseDeps = deps();
@@ -539,6 +724,43 @@ function cloneCode(result: GitProcessResult): string | undefined {
 }
 
 describe("classifyCloneOutcome", () => {
+  // The Add-repository dialog reads each clone refusal through the contract's table (#4616): a code
+  // missing there would show the server's English sentence in every language.
+  it.each([
+    ["a missing Git", { exitCode: 127 }],
+    ["refused credentials", { stderr: "fatal: Authentication failed for 'https://x/'" }],
+    ["refused access", { stderr: "remote: Permission to acme/app.git denied to user." }],
+    ["a missing repository", { stderr: "ERROR: Repository not found." }],
+    ["an unreachable host", { stderr: "fatal: unable to access 'x': Could not resolve host: x" }],
+    ["an untrusted host key", { stderr: "Host key verification failed." }],
+    [
+      "an untrusted certificate",
+      {
+        stderr:
+          "fatal: unable to access 'https://x/': SSL certificate problem: self-signed certificate",
+      },
+    ],
+    ["a timeout", { truncated: true, timedOut: true }],
+    ["an output cap", { truncated: true }],
+    ["an unsafe destination", { stderr: "fatal: detected dubious ownership in repository" }],
+    ["any other failure", { stderr: "fatal: something else", exitCode: 1 }],
+  ] as const)("answers %s with a code the dialog names in plain words", (_case, result) => {
+    const code = cloneCode(cloneResult(result));
+    expect(code).toBeDefined();
+    expect(Object.hasOwn(GIT_CLIENT_CLONE_REFUSAL_BY_CODE, code ?? "")).toBe(true);
+  });
+
+  it("names the class of every code the clone route answers beyond git's own failures", () => {
+    for (const code of [
+      "GIT_CLONE_PRIVATE_NEEDS_POD",
+      "GIT_CLONE_CONNECTION_UNAVAILABLE",
+      "GIT_CLONE_REGISTRATION_FAILED",
+      "GIT_CLONE_PUBLISH_FAILED",
+      "GIT_CLONE_POD_AMBIGUOUS",
+    ])
+      expect(GIT_CLIENT_CLONE_REFUSAL_BY_CODE[code], code).not.toBeUndefined();
+  });
+
   it("returns no failure for a clean clone", () => {
     expect(classifyCloneOutcome(cloneResult({ exitCode: 0 }))).toBeNull();
   });
@@ -580,6 +802,14 @@ describe("classifyCloneOutcome", () => {
     expect(cloneCode(cloneResult({ stderr: "Host key verification failed." }))).toBe(
       "GIT_CLONE_HOST_KEY_UNTRUSTED",
     );
+    expect(
+      cloneCode(
+        cloneResult({
+          stderr:
+            "fatal: unable to access 'https://x/': SSL certificate problem: self-signed certificate",
+        }),
+      ),
+    ).toBe("GIT_CLONE_CERTIFICATE_NOT_TRUSTED");
   });
 
   it("still falls back to the generic failure for an unrecognized non-zero exit", () => {
@@ -616,6 +846,30 @@ describe("clone route activity log (AGENTS.md §8 Rule 1)", () => {
   function ctxWithCorrelation(body: unknown, correlationId: string): RouteContext {
     return { ...ctx(body), correlationId };
   }
+
+  it("logs an oversized clone body's rejection under the request's correlation id", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const cloneRunner = vi.fn<CloneRepositoryRunner>();
+      const handler = createCloneRepositoryHandler(cloneRunner);
+      const result = await handler(
+        ctxWithCorrelation({ repositoryUrl: "x".repeat(40_000) }, "corr-clone-oversized-01"),
+        deps(),
+      );
+      expect(result).toMatchObject({ status: 413, body: { error: { code: "PAYLOAD_TOO_LARGE" } } });
+      expect(cloneRunner).not.toHaveBeenCalled();
+      // The rejection line joins the request that answered 413, not the unknown correlation.
+      expect(sink.events).toContainEqual(
+        expect.objectContaining({
+          op: "http.request.body.rejected",
+          correlationId: "corr-clone-oversized-01",
+        }),
+      );
+    } finally {
+      resetServerLogger();
+    }
+  });
 
   it("reports a failed clone under the request's correlation id, with no git output in the line", async () => {
     const activity = captureActivityLog();
@@ -656,5 +910,120 @@ describe("clone route activity log (AGENTS.md §8 Rule 1)", () => {
     // The source path is in the argv the observed runner was handed and in git's own stderr; the
     // line records the subcommand and the exit status, and neither of those.
     expect(JSON.stringify(failures[0])).not.toContain("no-such-source");
+  });
+});
+
+describe("clone route cancellation, cleanup and progress", () => {
+  const url = "https://github.com/acme/app.git";
+
+  it("removes the folder a failed clone left behind, and only that folder", async () => {
+    const sibling = join(tmp, "keep-me");
+    mkdirSync(sibling);
+    const destination = join(tmp, "app");
+    const cloneRunner = vi.fn((_url: string, destinationPath: string) => {
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
+      return Promise.resolve({ status: 409, body: {} });
+    });
+    const result = await createCloneRepositoryHandler(cloneRunner)(
+      ctx({ repositoryUrl: url, destinationPath: destination }),
+      deps(),
+    );
+    expect(result.status).toBe(409);
+    expect(existsSync(destination)).toBe(false);
+    expect(existsSync(sibling)).toBe(true);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("stops git and removes the partial folder when the connection closes", async () => {
+    const destination = join(tmp, "app");
+    const context = ctx({ repositoryUrl: url, destinationPath: destination });
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
+      started();
+      return new Promise((resolve) => {
+        run?.signal?.addEventListener("abort", () => {
+          resolve({ status: 499, body: {} });
+        });
+      });
+    };
+    const pending = createCloneRepositoryHandler(cloneRunner)(context, deps());
+    await running;
+    context.res.emit("close");
+    expect((await pending).status).toBe(499);
+    expect(existsSync(destination)).toBe(false);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("does not register a clone that finished only after the person cancelled", async () => {
+    const destination = join(tmp, "app");
+    const context = ctx({ repositoryUrl: url, destinationPath: destination });
+    const cloneRunner: CloneRepositoryRunner = (_url, destinationPath) => {
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
+      context.res.emit("close");
+      return Promise.resolve(null);
+    };
+    const result = await createCloneRepositoryHandler(cloneRunner)(context, deps());
+    expect(result.status).toBe(499);
+    expect(existsSync(destination)).toBe(false);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("streams progress and the project when the client asks for an event stream", async () => {
+    const destination = join(tmp, "app");
+    const context = ctx({ repositoryUrl: url, destinationPath: destination });
+    context.req.headers.accept = "text/event-stream";
+    const written: string[] = [];
+    const emitter = new EventEmitter();
+    const res = Object.assign(emitter, {
+      writableFinished: false,
+      destroyed: false,
+      writableEnded: false,
+      writeHead: vi.fn(),
+      flushHeaders: vi.fn(),
+      write: (chunk: string): boolean => {
+        written.push(chunk);
+        return true;
+      },
+      end: (): void => {
+        Object.assign(res, { writableFinished: true, writableEnded: true });
+      },
+    }) as unknown as ServerResponse;
+    const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
+      mkdirSync(join(destinationPath, ".git"), { recursive: true });
+      run?.onProgress?.({ phase: "receiving", percent: 7 });
+      return Promise.resolve(null);
+    };
+    const outcome = await createCloneHandler(cloneRunner, undefined, () =>
+      Promise.resolve([{ address: "203.0.113.4" }]),
+    )({ ...context, res }, deps());
+    expect(outcome).toBe(STREAMING);
+    const text = written.join("");
+    expect(text).toContain('event: progress\ndata: {"phase":"receiving","percent":7}');
+    expect(text).toContain("event: result");
+    expect(text).toContain(destination);
+    expect(res.writableEnded).toBe(true);
+  });
+
+  it("answers a GitHub refusal with the Pod hint code, other hosts with the plain one", () => {
+    const refused = cloneResult({ stderr: "ERROR: Repository not found." });
+    expect(classifyCloneOutcome(refused, true)?.body).toMatchObject({
+      error: { code: "GIT_CLONE_PRIVATE_NEEDS_POD" },
+    });
+    expect(classifyCloneOutcome(refused, false)?.body).toMatchObject({
+      error: { code: "GIT_CLONE_NOT_FOUND" },
+    });
+    // A network failure is not an access question, whatever the host.
+    expect(
+      classifyCloneOutcome(cloneResult({ stderr: "Could not resolve host: x" }), true)?.body,
+    ).toMatchObject({ error: { code: "GIT_CLONE_REMOTE_UNAVAILABLE" } });
+  });
+
+  it("names the silence bound, not a total limit, when git goes quiet", () => {
+    const outcome = classifyCloneOutcome(cloneResult({ truncated: true, timedOut: true }));
+    expect(JSON.stringify(outcome?.body)).toContain("no progress");
   });
 });

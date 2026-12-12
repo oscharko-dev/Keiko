@@ -54,7 +54,8 @@ export const MEMORY_FORGET_SELECTOR_KINDS = [
   "by-source-conversation",
   "by-time-window",
   "statement",
-] as const satisfies readonly (ForgetSelector["kind"] | "statement")[];
+  "all-in-window",
+] as const satisfies readonly (ForgetSelector["kind"] | "statement" | "all-in-window")[];
 
 // The registration needs closed literals, so the scope kinds are listed here; the test of this module
 // compares them with the contract's own list, so a sixth scope kind fails there instead of rejecting

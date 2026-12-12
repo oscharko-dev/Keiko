@@ -50,6 +50,7 @@ import type {
   ProjectWithAvailability,
 } from "@/lib/types";
 import type { WindowCfgValue } from "../../../windows/types";
+import { listedRegistration } from "../../../windows/listedRegistration";
 import type { OpenEditorFileRequest } from "../../../hooks/useWorkspace.types";
 import { DEFAULT_GIT_CLIENT, formatGitError, useGitActions } from "./git-client-seam";
 import {
@@ -86,7 +87,7 @@ import { ChangesPane } from "./ChangesPane";
 import type { ChangesTab } from "./ChangesPane";
 import { CommitComposer, useCommitDraftController } from "./CommitComposer";
 import { DiffPane } from "./DiffPane";
-import { NewBranchDialog } from "./NewBranchDialog";
+import { DETACHED_HEAD_START, NewBranchDialog } from "./NewBranchDialog";
 import {
   WorktreeMutationConfirmDialog,
   type WorktreeMutationConfirmation,
@@ -100,6 +101,7 @@ import {
 import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-events";
 import { requestEditorBufferReconciliation } from "../editor-buffer-reconciliation-events";
 import { restoreModalTriggerFocus } from "../../../hooks/useModalInteractionLock";
+import { subscribeProjectRemoved } from "../../../hooks/useChatSession";
 import { useCommitDraftRevision } from "./commitDraftRevision";
 import {
   BODY_STYLE,
@@ -291,6 +293,25 @@ function inferBaseBranch(
     distinctUpstreamBranch(currentBranch, upstreamBranch) ??
     preferredIntegrationBranch(currentBranch, branches)
   );
+}
+
+/**
+ * Where a new branch starts: a local branch's tip, or a detached HEAD's own commit, which names no
+ * local branch and so travels as a revision start.
+ */
+function branchStartOf(
+  baseBranchName: string,
+  branches: readonly GitBranchListEntry[],
+  status: GitRepositoryStatusResponse | null,
+): { readonly startPointRefHash: string; readonly startPointKind?: "revision" } | undefined {
+  if (baseBranchName === DETACHED_HEAD_START) {
+    const commit = status?.detached === true ? status.headCommit : undefined;
+    return commit === undefined
+      ? undefined
+      : { startPointRefHash: commit, startPointKind: "revision" };
+  }
+  const base = branches.find((branch) => branch.name === baseBranchName);
+  return base === undefined ? undefined : { startPointRefHash: base.headRefHash };
 }
 
 function useRightPaneFocus(
@@ -1359,6 +1380,13 @@ interface RepositoryRetryActions {
   readonly reloadList: () => void;
 }
 
+// A list read after another surface removed a repository says nothing about a failed switch to, or
+// hand-off of, a different repository: that failure and its Retry stay. One about the removed
+// repository goes with it, and a list failure goes because the list is read again (#4667).
+function survivesRemoval(failure: RepositoryFailure, removedPath: string): boolean {
+  return failure.retry.kind !== "reload-list" && failure.retry.path !== removedPath;
+}
+
 function repositoryFailureMessage(failure: RepositoryFailure | null): string | null {
   return failure === null ? null : failure.message;
 }
@@ -1392,6 +1420,26 @@ const INDEX_MAY_HAVE_CHANGED: ReadonlySet<GitMutationOutcome["status"]> = new Se
 
 function branchListOf(response: GitBranchListResponse | null): readonly GitBranchListEntry[] {
   return response?.available === true ? response.branches : EMPTY_BRANCHES;
+}
+
+type WindowStatus = GitRepositoryStatusResponse | null | undefined;
+
+// Git cannot commit onto a new branch, switch or create one during an unfinished merge, rebase,
+// cherry-pick or revert: the window offers none of them until the operation is done.
+function unlessOperationIn<T>(status: WindowStatus, value: T): T | undefined {
+  return status?.operationInProgress === undefined ? value : undefined;
+}
+
+function detachedStartOf(status: WindowStatus): string | undefined {
+  return status?.detached === true ? unlessOperationIn(status, status.headCommit) : undefined;
+}
+
+function operationBlockedReason(
+  status: WindowStatus,
+  t: OptionalWidgetTranslate,
+): string | undefined {
+  const operation = status?.operationInProgress;
+  return operation === undefined ? undefined : t(`gitClientWindow.ui.operation.${operation}`);
 }
 
 export function GitClientWindow({
@@ -1592,32 +1640,49 @@ export function GitClientWindow({
   // A re-pair without a page load reads every Git view again (F65): the reads of a managed task
   // workspace are answered only for a paired browser (PR #3452 review).
 
+  const readRepositoryList = useCallback(
+    (keep: (failure: RepositoryFailure) => boolean): void => {
+      reposRequestSequenceRef.current += 1;
+      const requestSequence = reposRequestSequenceRef.current;
+      setReposLoading(true);
+      setReposFailure((current) => (current !== null && keep(current) ? current : null));
+      setReposListFailed(false);
+      void client.listRepositories().then(
+        (res) => {
+          if (reposRequestSequenceRef.current !== requestSequence) return;
+          // A root the read surface refuses as Keiko's own (its program files, ADR-0121 D9) has no Git
+          // view. An inaccessible repository stays listed, so it never vanishes without a word: it
+          // reads as unavailable and names the Coding Workbench's list it is removed from (#4667).
+          setRepositories(res.projects.filter(listedRegistration));
+          setReposLoading(false);
+        },
+        (err: unknown) => {
+          if (reposRequestSequenceRef.current !== requestSequence) return;
+          setRepositories([]);
+          setReposLoading(false);
+          setReposListFailed(true);
+          setReposFailure(repositoryFailure(formatGitError(err)));
+        },
+      );
+    },
+    [client],
+  );
   const loadRepositories = useCallback((): void => {
-    reposRequestSequenceRef.current += 1;
-    const requestSequence = reposRequestSequenceRef.current;
-    setReposLoading(true);
-    setReposFailure(null);
-    setReposListFailed(false);
-    void client.listRepositories().then(
-      (res) => {
-        if (reposRequestSequenceRef.current !== requestSequence) return;
-        // A root the read surface refuses (Keiko's own program files, ADR-0121 D9) has no Git view.
-        setRepositories(res.projects.filter((project) => project.readable !== false));
-        setReposLoading(false);
-      },
-      (err: unknown) => {
-        if (reposRequestSequenceRef.current !== requestSequence) return;
-        setRepositories([]);
-        setReposLoading(false);
-        setReposListFailed(true);
-        setReposFailure(repositoryFailure(formatGitError(err)));
-      },
-    );
-  }, [client]);
+    readRepositoryList(() => false);
+  }, [readRepositoryList]);
 
   useEffect(() => {
     loadRepositories();
   }, [loadRepositories, redemptions]);
+  // A repository removed elsewhere (the Coding Workbench) leaves this window's list at once instead
+  // of staying offered until the next reload; a window showing it then says it is unavailable.
+  useEffect(
+    () =>
+      subscribeProjectRemoved((removedPath) => {
+        readRepositoryList((failure) => survivesRemoval(failure, removedPath));
+      }),
+    [readRepositoryList],
+  );
 
   useRightPaneFocus(rightPaneMode, rightPaneRef);
 
@@ -2250,11 +2315,13 @@ export function GitClientWindow({
 
   const switchBranch = useCallback(
     (branchName: string, trigger: HTMLButtonElement): void => {
-      if (selectedPath === null) return;
+      // Git cannot switch during an unfinished merge, rebase, cherry-pick or revert; the control is
+      // disabled, and a late call still never starts one.
+      if (selectedPath === null || activeStatus?.operationInProgress !== undefined) return;
       worktreeConfirmationReturnFocusRef.current = trigger;
       setWorktreeConfirmation({ kind: "branch-switch", branchName });
     },
-    [selectedPath],
+    [selectedPath, activeStatus?.operationInProgress],
   );
 
   const runConfirmedBranchSwitch = useCallback(
@@ -2287,14 +2354,14 @@ export function GitClientWindow({
       readonly baseBranchName: string;
     }): void => {
       if (selectedPath === null) return;
-      const baseBranch = activeBranches.find((branch) => branch.name === baseBranchName);
-      if (baseBranch === undefined) return;
+      const start = branchStartOf(baseBranchName, activeBranches, activeStatus);
+      if (start === undefined) return;
       branchActions.runMutation(async () => {
         const created = await client.branchCreate({
           projectId: selectedPath,
           branchName,
           baseBranchName,
-          startPointRefHash: baseBranch.headRefHash,
+          ...start,
         });
         if (created.status !== "succeeded") return created;
         // #3645: the branch is durably created from this point on regardless of what the
@@ -2328,6 +2395,7 @@ export function GitClientWindow({
     },
     [
       activeBranches,
+      activeStatus,
       branchActions,
       client,
       mutationRepositoryRoot,
@@ -2481,7 +2549,8 @@ export function GitClientWindow({
       layout={useCommitWorkspace ? "workspace" : "sidebar"}
       onPreview={previewCommitDraft}
       onCommit={commitChanges}
-      onCreateBranch={openNewBranchDialog}
+      onCreateBranch={unlessOperationIn(activeStatus, openNewBranchDialog)}
+      operationInProgress={activeStatus?.operationInProgress}
       onCreatePullRequest={() => openRightPane("pull-request")}
       onMerge={() => openRightPane("merge")}
     />
@@ -2661,6 +2730,8 @@ export function GitClientWindow({
           currentBranch={
             activeStatus?.branch ?? activeBranches.find((branch) => branch.current)?.name ?? ""
           }
+          detachedCommit={detachedStartOf(activeStatus)}
+          blockedReason={operationBlockedReason(activeStatus, optionalT)}
           busy={branchActions.flow.busy}
           outcome={branchOutcome}
           error={branchActions.flow.error}

@@ -245,21 +245,31 @@ function compileManagedCatalog<Consumer extends CatalogConsumer>(
 export async function createManagedProviderCatalog<Consumer extends CatalogConsumer>(
   input: ManagedProviderCatalogInput<Consumer>,
 ): Promise<ManagedProviderCatalog<Consumer>> {
-  const host = createManagedMcpHost<CatalogHandlerContext<Consumer>>({
-    providers: input.providers,
-    log: input.log.primary,
-  });
+  let host: ManagedMcpHost<CatalogHandlerContext<Consumer>> | undefined;
   try {
+    // Built inside the guard: a tool definition the host refuses is reported, not only thrown.
+    host = createManagedMcpHost<CatalogHandlerContext<Consumer>>({
+      providers: input.providers,
+      log: input.log.primary,
+    });
     await host.admit(input.correlationId);
     return compileManagedCatalog(host, input);
   } catch (error) {
     reportManagedCatalogFailure(input, error);
-    try {
-      await host.close();
-    } catch (cleanupError) {
-      reportManagedCatalogFailure(input, cleanupError);
-    }
+    await closeAfterFailure(host, input);
     throw error;
+  }
+}
+
+async function closeAfterFailure<Consumer extends CatalogConsumer>(
+  host: ManagedMcpHost<CatalogHandlerContext<Consumer>> | undefined,
+  input: ManagedProviderCatalogInput<Consumer>,
+): Promise<void> {
+  if (host === undefined) return;
+  try {
+    await host.close();
+  } catch (cleanupError) {
+    reportManagedCatalogFailure(input, cleanupError);
   }
 }
 

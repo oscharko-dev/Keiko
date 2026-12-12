@@ -759,6 +759,34 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
       expect(await axe(container)).toHaveNoViolations();
     });
 
+    it("names the commit of a detached HEAD and the operation in progress", async () => {
+      const commit = "0123456789abcdef0123456789abcdef01234567";
+      const detachedClient = makeClient({
+        getStatus: vi.fn(async () =>
+          makeStatus({ detached: true, branch: undefined, headCommit: commit }),
+        ),
+        getSummary: vi.fn(async () =>
+          makeSummary({ detached: true, branch: undefined, headCommit: commit }),
+        ),
+      });
+      const { rerender } = render(
+        <GitClientWindow projectId={REPO_A.path} client={detachedClient} />,
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent("Detached HEAD at 0123456");
+      expect(
+        screen.getByRole("button", { name: "Run sync: Detached HEAD at 0123456" }),
+      ).toBeDisabled();
+
+      const mergeClient = makeClient({
+        getStatus: vi.fn(async () => makeStatus({ operationInProgress: "merge" })),
+        getSummary: vi.fn(async () => makeSummary({ operationInProgress: "merge" })),
+      });
+      rerender(<GitClientWindow projectId={REPO_A.path} client={mergeClient} />);
+      await waitFor(() =>
+        expect(screen.getByRole("alert")).toHaveTextContent("A merge is in progress"),
+      );
+    });
+
     it("detached and conflicted states expose alert guidance and disabled sync actions", async () => {
       const detachedClient = makeClient({
         getStatus: vi.fn(async () => makeStatus({ detached: true, branch: undefined })),

@@ -1,7 +1,7 @@
 // Voice session recap route tests (ADR-0109 Artifact B). The route must stay a thin bridge into the
 // existing governed capture path: it validates the DEPLOYMENT voice capability, extracts candidates
 // from committed spoken spans with `extractCandidatesFromUserText`, persists only persistable
-// candidates as `proposed`, rejects secrets, is dormant on empty input, and returns content-free
+// attested candidates when permitted, rejects secrets, is dormant on empty input, and returns content-free
 // counts + proposal ids (never transcript text).
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -225,6 +225,26 @@ describe("handleBuildVoiceRecap", () => {
     expect(result.status).toBe(409);
   });
 
+  // #4214: a recap writes memories, so it stops with the operator's and the person's switches.
+  it.each([
+    ["operator off", { memoryOperatorSwitch: "off" as const }, false],
+    ["operator invalid", { memoryOperatorSwitch: "invalid" as const }, false],
+    ["person off", {}, true],
+  ])("refuses a recap and stores nothing when %s", async (_name, extra, personOff) => {
+    const chat = createChat();
+    if (personOff) store.writeMemoryPersonSetting(false);
+    const result = await handleBuildVoiceRecap(
+      ctx(recapBody(chat, ["remember that I prefer dark mode"])),
+      { ...deps(), ...extra },
+    );
+    expect(result.status).toBe(403);
+    expect(result.body).toMatchObject({ error: { code: "MEMORY_DISABLED" } });
+    expect(proposedCount()).toBe(0);
+    expect(
+      vault.listMemoriesAcrossScopes(vault.listMemoryScopes(), { includeExpired: true }),
+    ).toEqual([]);
+  });
+
   it("is dormant with no side effect on empty committed spans (AC1)", async () => {
     const chat = createChat();
     const result = await handleBuildVoiceRecap(ctx(recapBody(chat, [])), deps());
@@ -242,7 +262,7 @@ describe("handleBuildVoiceRecap", () => {
     expect(proposedCount()).toBe(0);
   });
 
-  it("proposes governed candidates from committed spoken spans and reviews them via the queue", async () => {
+  it("counts every refused spoken span without keeping any transcript text", async () => {
     const chat = createChat();
     const result = await handleBuildVoiceRecap(
       ctx(
@@ -253,44 +273,25 @@ describe("handleBuildVoiceRecap", () => {
       ),
       deps(),
     );
-    expect(result.status).toBe(200);
-    const body = result.body as RecapResponseBody;
-    expect(body.candidatesProposed).toBe(2);
-    expect(body.proposalIds).toHaveLength(2);
-    // Candidates land as `proposed` in the vault — reachable by the existing review-queue endpoint.
-    const scopes = vault.listMemoryScopes();
-    const proposed = vault.listMemoriesAcrossScopes(scopes, {
-      status: ["proposed"],
-      includeExpired: true,
+    expect(result).toMatchObject({
+      status: 200,
+      body: { candidatesProposed: 0, candidatesRejected: 2, proposalIds: [] },
     });
-    expect(proposed).toHaveLength(2);
-    expect(proposed.every((memory) => memory.status === "proposed")).toBe(true);
-
-    // Governance audit (ADR-0109 D1): a content-free recap roll-up is persisted, and a
-    // memory:proposed event is recorded per proposed candidate — both content-free (no transcript
-    // text). This fails if the put, the recordMemoryAudits call, or the roll-up validation regresses.
-    const entries = evidenceStore.list().map((runId) => ({ runId, raw: evidenceStore.get(runId) }));
-    const rollupEntry = entries.find((entry) => entry.runId.startsWith("voice-recap-"));
-    expect(rollupEntry).toBeDefined();
-    const rollup = JSON.parse(rollupEntry?.raw ?? "{}") as Record<string, unknown>;
-    expect(rollup.schemaVersion).toBe(VOICE_SESSION_RECAP_SCHEMA_VERSION);
-    expect(rollup.candidatesProposed).toBe(2);
-    expect(rollup.triggeredByUser).toBe(true);
-    // Content-free: the committed transcript text never enters the audit artifact.
-    expect(rollupEntry?.raw ?? "").not.toContain("dark mode");
-    expect(rollupEntry?.raw ?? "").not.toContain("staging");
-
-    const proposedEvents = entries
-      .filter((entry) => !entry.runId.startsWith("voice-recap-"))
-      .flatMap((entry) => {
-        const parsed = JSON.parse(entry.raw ?? "[]") as unknown;
-        return Array.isArray(parsed) ? (parsed as readonly { kind?: string }[]) : [];
-      })
-      .filter((event) => event.kind === "memory:proposed");
-    expect(proposedEvents).toHaveLength(2);
+    expect(vault.listMemoryScopes()).toEqual([]);
+    const runId = evidenceStore.list().find((id) => id.startsWith("voice-recap-"));
+    expect(runId).toBeDefined();
+    const raw = evidenceStore.get(runId ?? "") ?? "";
+    expect(JSON.parse(raw)).toMatchObject({
+      schemaVersion: VOICE_SESSION_RECAP_SCHEMA_VERSION,
+      candidatesProposed: 0,
+      candidatesRejected: 2,
+      triggeredByUser: true,
+    });
+    expect(raw).not.toContain("dark mode");
+    expect(raw).not.toContain("staging");
   });
 
-  it("keeps unattested recap memories review-gated even in an auto-accept posture", async () => {
+  it("refuses unattested recap memories even in an auto-accept posture", async () => {
     const chat = createChat();
     store.updateMemoryAutonomyPolicy("supervised-coding", 0);
     const result = await handleBuildVoiceRecap(
@@ -304,23 +305,20 @@ describe("handleBuildVoiceRecap", () => {
       provenance: "unattested",
       autoAcceptEligible: false,
       candidatesAccepted: 0,
-      candidatesProposed: 1,
+      candidatesProposed: 0,
+      candidatesRejected: 1,
       acceptedIds: [],
+      proposalIds: [],
     });
-    expect(body.proposalIds).toHaveLength(1);
-    const proposed = vault.listMemoriesAcrossScopes(vault.listMemoryScopes(), {
-      status: ["proposed"],
-      includeExpired: true,
-    });
-    expect(proposed).toHaveLength(1);
-    expect(body.proposalIds).toEqual(proposed.map(({ id }) => String(id)));
+    expect(vault.listMemoryScopes()).toEqual([]);
 
     const entries = evidenceStore.list().map((runId) => ({ runId, raw: evidenceStore.get(runId) }));
     const rollupEntry = entries.find((entry) => entry.runId.startsWith("voice-recap-"));
     expect(rollupEntry).toBeDefined();
     expect(JSON.parse(rollupEntry?.raw ?? "{}")).toMatchObject({
       candidatesAccepted: 0,
-      candidatesProposed: 1,
+      candidatesProposed: 0,
+      candidatesRejected: 1,
     });
     const auditEvents = entries
       .filter((entry) => !entry.runId.startsWith("voice-recap-"))
@@ -329,7 +327,9 @@ describe("handleBuildVoiceRecap", () => {
         return Array.isArray(parsed) ? (parsed as readonly { kind?: string }[]) : [];
       });
     expect(auditEvents.filter((event) => event.kind === "memory:accepted")).toHaveLength(0);
-    expect(auditEvents.filter((event) => event.kind === "memory:proposed")).toHaveLength(1);
+    expect(auditEvents.filter((event) => event.kind === "memory:proposed")).toHaveLength(0);
+    expect(JSON.stringify(entries)).toContain("unattested-recap");
+    expect(JSON.stringify(entries)).not.toContain("dark mode");
   });
 
   it("auto-accepts only spans attested by the server-observed speech-to-text path", async () => {
@@ -454,6 +454,7 @@ describe("handleBuildVoiceRecap", () => {
     async (scenario) => {
       let nowMs = 1_000;
       const chat = createChat();
+      store.updateMemoryAutonomyPolicy("supervised-coding", 0);
       const attestations = createVoiceRecapContentAttestationStore(() => nowMs);
       const spans = ["remember that I prefer dark mode"];
       const body = attestedRecapBody(
@@ -469,7 +470,7 @@ describe("handleBuildVoiceRecap", () => {
       if (scenario === "replayed") {
         const first = await handleBuildVoiceRecap(
           ctx(body),
-          deps({ config: speechToTextConfig(), attestations }),
+          deps({ config: speechToTextConfig(), mode: "supervised-coding", attestations }),
         );
         expect(first.status).toBe(200);
       }
@@ -477,11 +478,14 @@ describe("handleBuildVoiceRecap", () => {
 
       const result = await handleBuildVoiceRecap(
         ctx(body),
-        deps({ config: speechToTextConfig(), attestations }),
+        deps({ config: speechToTextConfig(), mode: "supervised-coding", attestations }),
       );
 
       expect(result.status).toBe(403);
-      expect(proposedCount()).toBe(scenario === "replayed" ? 1 : 0);
+      expect(proposedCount()).toBe(0);
+      expect(
+        vault.listMemoriesAcrossScopes(vault.listMemoryScopes(), { status: ["accepted"] }),
+      ).toHaveLength(scenario === "replayed" ? 1 : 0);
     },
   );
 
@@ -526,7 +530,11 @@ describe("handleBuildVoiceRecap", () => {
     );
 
     expect(result.status).toBe(200);
-    expect(result.body).toMatchObject({ candidatesAccepted: 0, candidatesProposed: 1 });
+    expect(result.body).toMatchObject({
+      candidatesAccepted: 0,
+      candidatesProposed: 0,
+      candidatesRejected: 1,
+    });
   });
 
   it("rejects a secret in committed text before it reaches the vault (AC6)", async () => {

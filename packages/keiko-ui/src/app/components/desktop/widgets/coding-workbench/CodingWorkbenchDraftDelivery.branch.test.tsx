@@ -85,6 +85,35 @@ describe("repository delivery of an issue-free branch push", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("shows Knowledge Pods remediation for a refused GitHub branch push", () => {
+    render(
+      <CodingWorkbenchDraftDelivery
+        snapshot={branchPushSnapshot("recovery-required", "github-connection-required")}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Add or verify the GitHub connection in Knowledge Pods before pushing again.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says which setting opens a pull request when the GitHub grant is missing", () => {
+    render(
+      <CodingWorkbenchDraftDelivery
+        snapshot={branchPushSnapshot("recovery-required", "github-access-required")}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Opening a pull request needs GitHub issue access. Turn it on for this repository in Settings before trying again.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      translateCodingWorkbench("de", "codingWorkbench.draftDelivery.reason.github-access-required"),
+    ).toContain("GitHub-Issue-Zugriff");
+  });
+
   it("names the remote in both locales", () => {
     expect(translateCodingWorkbench("en", "codingWorkbench.draftDelivery.remoteName")).toBe(
       "Remote",

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { errorKindOf, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import {
   activityLogErrorKindOr,
@@ -5,6 +6,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   requestGatewayGitHubRead,
+  requestGatewayGitHubWrite,
   verifyGatewayGitHubConnection,
   type GitHubGatewayHttpOptions,
 } from "@oscharko-dev/keiko-connector-runtime";
@@ -17,9 +19,12 @@ import {
   type GitHubConnectionExecution,
   type GitHubStoredConnection,
 } from "@oscharko-dev/keiko-connectors";
-import type {
-  GitHubHttpReadResult,
-  GitHubOperationRequest,
+import {
+  createGitHubSearchWindow,
+  type GitHubHttpReadResult,
+  type GitHubOperationRequest,
+  type GitHubReviewWriteRequest,
+  type GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import type { LocalSecretVault } from "@oscharko-dev/keiko-security/secret-vault";
 import {
@@ -31,7 +36,14 @@ import {
   createGitHubConnectionMetadataStore,
   withGitHubConnectionStorage,
 } from "./connectionStore.js";
+import { correlationIdOrUnknown } from "../correlation.js";
 import { recordGitHubConnectionActivity } from "./connectionActivity.js";
+import {
+  createGitHubPushCredentialChannel,
+  type GitHubPushCredentialChannel,
+} from "./pushCredentialChannel.js";
+import type { GitHubWorkspaceBinding } from "./workspaceBinding.js";
+import { nativeFetchScratchRoot, sweepGitHubFetchScratch } from "./nativeFetchScratch.js";
 
 type Identity = Pick<GitHubStoredConnection["view"], "id" | "generation">;
 interface ReadContext {
@@ -41,6 +53,7 @@ interface ReadContext {
 }
 
 export interface GitHubConnectionRuntime {
+  readonly reserveSearch: ReturnType<typeof createGitHubSearchWindow>;
   readonly withPodWriteLease: <T>(operation: () => T) => T;
   /** Inside `withPodWriteLease` only: retires a connection that no Pod uses any more. */
   readonly retireWithinPodWriteLease: (connectionId: string, correlationId: string) => boolean;
@@ -56,12 +69,28 @@ export interface GitHubConnectionRuntime {
   ) => boolean;
   readonly custody: GitHubConnectionCustody;
   readonly activityLog: ServerLogSink;
+  readonly nativeFetchScratch?: string | undefined;
+  readonly listNativeSyncWebUrls?:
+    ((correlationId?: string) => readonly string[] | undefined) | undefined;
+  readonly preparePushCredential?: (
+    binding: GitHubWorkspaceBinding,
+    context: ReadContext,
+  ) => GitHubPushCredentialChannel;
+  readonly prepareFetchCredential?: (
+    binding: GitHubWorkspaceBinding,
+    context: ReadContext,
+  ) => GitHubPushCredentialChannel;
   readonly read: (identity: Identity) => GitHubStoredConnection | undefined;
   readonly request: (
     identity: Identity,
     operation: GitHubOperationRequest,
     context: ReadContext,
   ) => Promise<GitHubHttpReadResult>;
+  readonly write?: (
+    identity: Identity,
+    operation: GitHubReviewWriteRequest,
+    context: ReadContext,
+  ) => Promise<GitHubReviewWriteResult>;
 }
 
 interface GitHubRuntimeOptions extends OpenConnectorCredentialVaultOptions {
@@ -146,6 +175,77 @@ function createConnectionRequest(
   };
 }
 
+function createConnectionWrite(
+  options: GitHubRuntimeOptions,
+  execution: GitHubConnectionExecution,
+): NonNullable<GitHubConnectionRuntime["write"]> {
+  return async (identity, operation, context): Promise<GitHubReviewWriteResult> => {
+    let connection: ReturnType<GitHubConnectionExecution["read"]>;
+    try {
+      connection = execution.read(identity);
+    } catch (error) {
+      if (error instanceof GitHubConnectionStorageError)
+        return { kind: "storage-unavailable", error, notDispatched: true };
+      throw error;
+    }
+    if (connection === undefined || !context.current())
+      return { kind: "stale-connection", notDispatched: true };
+    const endpoints = githubConnectionEndpoints(connection.view.baseUrl);
+    if (endpoints === undefined)
+      return { kind: "transport-failure", reason: "target-refused", notDispatched: true };
+    return requestGatewayGitHubWrite(
+      gatewayOptions(
+        options,
+        () =>
+          context.current()
+            ? execution.resolveForExecution(identity, context.correlationId)
+            : undefined,
+        context.signal,
+        context.correlationId,
+      ),
+      { endpoints, addressClass: connection.addressClass },
+      operation,
+    );
+  };
+}
+
+function nativeGitCredentialChannel(
+  options: GitHubRuntimeOptions,
+  execution: GitHubConnectionExecution,
+  binding: GitHubWorkspaceBinding,
+  context: ReadContext,
+  action: "push-credential" | "fetch-credential",
+): GitHubPushCredentialChannel {
+  const { owner, name } = binding.repository;
+  return createGitHubPushCredentialChannel({
+    destination: new URL(`${binding.endpoints.webUrl}/${owner}/${name}.git`),
+    current: () => context.current() && binding.current() && !context.signal.aborted,
+    resolve: () => execution.resolveForExecution(binding.connection, context.correlationId),
+    record: (outcome, channelError): void => {
+      if (outcome === "redeemed") {
+        recordGitHubConnectionActivity(
+          options.activityLog,
+          context.correlationId,
+          action,
+          "completed",
+        );
+      } else {
+        recordGitHubConnectionActivity(
+          options.activityLog,
+          context.correlationId,
+          action,
+          "refused",
+          outcome,
+          outcome === "storage-unavailable" || outcome === "channel-unavailable"
+            ? "unavailable"
+            : "authority-denied",
+          { channelError },
+        );
+      }
+    },
+  });
+}
+
 // A retirement intent is written before the metadata it protects, so a journal that cannot be
 // written fails the request as connection storage, like the metadata write it precedes.
 function retirementJournal(
@@ -163,11 +263,48 @@ function retirementJournal(
   };
 }
 
+function reportCleanupFailure(log: ServerLogSink, correlationId: string, error: unknown): void {
+  const kind = errorKindOf(error);
+  const reason =
+    kind === "metadata-missing" || kind === "storage-busy" ? kind : "storage-unavailable";
+  recordGitHubConnectionActivity(
+    log,
+    correlationId,
+    "cleanup",
+    "refused",
+    reason,
+    cleanupErrorKind(error),
+  );
+}
+
+function readNativeSyncWebUrls(
+  metadata: ReturnType<typeof createGitHubConnectionMetadataStore>,
+  log: ServerLogSink,
+  correlationId: string | undefined,
+): readonly string[] | undefined {
+  try {
+    // Staged and expired credentials confer no authority. Their instances still must not
+    // fall through to the account's Git helpers.
+    return metadata.list().map(({ view }) => view.baseUrl);
+  } catch (error) {
+    recordGitHubConnectionActivity(
+      log,
+      correlationIdOrUnknown(correlationId),
+      "list",
+      "refused",
+      "storage-unavailable",
+      error instanceof GitHubConnectionStorageError ? error.kind : "read-failed",
+    );
+    return undefined;
+  }
+}
+
 export function createGitHubConnectionRuntime(
   options: GitHubRuntimeOptions,
 ): GitHubConnectionRuntime {
+  const metadata = createGitHubConnectionMetadataStore(options.configPath);
   const { custody, execution } = createGitHubConnectionCustody({
-    metadata: createGitHubConnectionMetadataStore(options.configPath),
+    metadata,
     vault: lazyVault(options),
     retirementJournal: retirementJournal(options.configPath),
     verify: (baseUrl, resolveToken, expectedAddressClass, signal, correlationId) =>
@@ -176,18 +313,8 @@ export function createGitHubConnectionRuntime(
         baseUrl,
         expectedAddressClass,
       }),
-    recordCleanupFailure: (correlationId, error) => {
-      const kind = errorKindOf(error);
-      const reason =
-        kind === "metadata-missing" || kind === "storage-busy" ? kind : "storage-unavailable";
-      recordGitHubConnectionActivity(
-        options.activityLog,
-        correlationId,
-        "cleanup",
-        "refused",
-        reason,
-        cleanupErrorKind(error),
-      );
+    recordCleanupFailure: (correlationId, error): void => {
+      reportCleanupFailure(options.activityLog, correlationId, error);
     },
     recordCleanupCompleted: (correlationId, recoveredCount) => {
       recordGitHubConnectionActivity(
@@ -197,19 +324,49 @@ export function createGitHubConnectionRuntime(
         "completed",
         undefined,
         undefined,
-        recoveredCount,
+        { recoveredCount },
       );
     },
   });
   return {
     custody,
+    reserveSearch: createGitHubSearchWindow(),
     activityLog: options.activityLog,
+    nativeFetchScratch: openNativeFetchScratch(options),
     read: execution.read,
+    listNativeSyncWebUrls: (correlationId): readonly string[] | undefined =>
+      readNativeSyncWebUrls(metadata, options.activityLog, correlationId),
+    preparePushCredential: (binding, context) =>
+      nativeGitCredentialChannel(options, execution, binding, context, "push-credential"),
+    prepareFetchCredential: (binding, context) =>
+      nativeGitCredentialChannel(options, execution, binding, context, "fetch-credential"),
     withPodWriteLease: execution.withCustodyLease,
     retireWithinPodWriteLease: execution.retireWithinLease,
     promoteWithinPodWriteLease: execution.promoteWithinLease,
     request: createConnectionRequest(options, execution),
+    write: createConnectionWrite(options, execution),
   };
+}
+
+function openNativeFetchScratch(options: GitHubRuntimeOptions): string {
+  const root = nativeFetchScratchRoot(options.configPath);
+  const correlationId = randomUUID();
+  try {
+    const removed = sweepGitHubFetchScratch(root, Date.now());
+    if (removed > 0)
+      recordGitHubConnectionActivity(
+        options.activityLog,
+        correlationId,
+        "cleanup",
+        "completed",
+        undefined,
+        undefined,
+        { recoveredCount: removed },
+      );
+  } catch (error) {
+    reportCleanupFailure(options.activityLog, correlationId, error);
+  }
+  return root;
 }
 
 function cleanupErrorKind(error: unknown): ActivityLogErrorKind {

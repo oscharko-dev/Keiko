@@ -215,7 +215,8 @@ describe("POST /api/git/agent/operations", () => {
     const runner = vi
       .fn<GitProcessRunner>()
       .mockResolvedValueOnce(ok(`${root}\n`))
-      .mockResolvedValueOnce(ok("## main\0"));
+      .mockResolvedValueOnce(ok("## main\0"))
+      .mockResolvedValueOnce(ok(`${"a".repeat(40)}\n`));
     const result = await handleGitAgentOperation(ctx(request()), deps(runner));
 
     expect(result.status).toBe(200);
@@ -694,7 +695,8 @@ describe("agent facade — autonomy admission (fail-closed)", () => {
       const runner = vi
         .fn<GitProcessRunner>()
         .mockResolvedValueOnce(ok(`${root}\n`))
-        .mockResolvedValueOnce(ok("## main\0"));
+        .mockResolvedValueOnce(ok("## main\0"))
+        .mockResolvedValueOnce(ok(`${"a".repeat(40)}\n`));
       const body =
         mode === "read"
           ? request()

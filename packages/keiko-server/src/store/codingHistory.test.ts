@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -65,6 +65,29 @@ describe("Coding History on the existing conversation store", () => {
       expect(codingHistory().get(task.id)?.modelId).toBe(modelId);
     },
   );
+
+  it("stores a task of the repository's canonical root under its alias registration", () => {
+    // The repository was registered through a symlinked parent, so the registration keeps that
+    // spelling; a run names the canonical root, which must reach the same registration.
+    const real = join(root, "real", "repo");
+    mkdirSync(real, { recursive: true });
+    symlinkSync(join(root, "real"), join(root, "link"));
+    const registered = store.createProject(join(root, "link", "repo"));
+    const canonical = realpathSync(real);
+    const task = codingHistory().create({
+      projectPath: canonical,
+      title: "Alias task",
+      modelId: "coding",
+      workspaceId: "ws_alias",
+      taskId: "task_alias",
+      branch: "keiko/task/alias",
+      operatorDigest: "a".repeat(64),
+    });
+    expect(task.projectPath).toBe(registered.path);
+    expect(store.listProjects().filter((project) => project.path === registered.path)).toHaveLength(
+      1,
+    );
+  });
 
   it("registers an accepted workspace repository before storing its first coding task", () => {
     store.deleteProject(root);

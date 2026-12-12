@@ -36,6 +36,47 @@ describe("coding workbench Git repository catalog", () => {
     expect(fetchGitSummary).not.toHaveBeenCalled();
   });
 
+  it("never offers Keiko's own program folder or any other folder the read surface refuses", async () => {
+    fetchProjects.mockResolvedValue({
+      projects: [
+        project("/repos/ready"),
+        { ...project("/opt/keiko/app"), readable: false },
+        { ...project("/repos/gone", false), readable: true },
+      ],
+    });
+
+    expect((await selectableRepositories()).map((entry) => entry.path)).toEqual([
+      "/repos/ready",
+      "/repos/gone",
+    ]);
+  });
+
+  // #4667 review: a refusal only because the operating system could not name the folder (a parent
+  // that became inaccessible) may hide a person's own repository. It stays listed, unavailable, so it
+  // can be removed, and is never selectable for a run.
+  it("keeps an inaccessible registration listed and removable, never selectable", async () => {
+    const inaccessible: ProjectWithAvailability = {
+      ...project("/repos/locked", false),
+      readable: false,
+      readDenial: "unresolvable-name",
+    };
+    fetchProjects.mockResolvedValue({
+      projects: [
+        project("/repos/ready"),
+        inaccessible,
+        { ...project("/opt/keiko/app"), readable: false, readDenial: "program-folder" },
+        { ...project("/state/keiko"), readable: false, readDenial: "deny-list" },
+      ],
+    });
+
+    expect((await selectableRepositories()).map((entry) => entry.path)).toEqual([
+      "/repos/ready",
+      "/repos/locked",
+    ]);
+    expect(await repositorySelectable("/repos/locked")).toBe(false);
+    expect(fetchGitSummary).not.toHaveBeenCalled();
+  });
+
   it("refuses a path that is absent from Git's registered project catalog", async () => {
     expect(await repositorySelectable("/repos/unregistered")).toBe(false);
     expect(fetchGitSummary).not.toHaveBeenCalled();

@@ -37,6 +37,9 @@ export type RejectionReason =
   | "restricted-sensitivity"
   // Legacy/server-side hard rejection reason for surfaces that cannot offer a review queue.
   | "sensitive-memory-requires-approval"
+  | "operator-restriction"
+  | "mode-restriction"
+  | "unattested-recap"
   // The same canonical body was already forgotten in this scope. Suppress re-capture without
   // echoing the body back to the caller.
   | "suppressed-by-forget"

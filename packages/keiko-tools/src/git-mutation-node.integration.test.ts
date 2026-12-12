@@ -1244,6 +1244,27 @@ describe("node git mutation adapter — successful local mutations", () => {
     expect(git(["rev-parse", "--abbrev-ref", "HEAD"]).trim()).not.toBe(startBranch);
   });
 
+  it("never overwrites an ignored file when switching to a branch that tracks it", async () => {
+    writeFileSync(join(root, "a.txt"), "hello\n", "utf8");
+    writeFileSync(join(root, ".gitignore"), ".env\n", "utf8");
+    const ad = adapter();
+    await ad.stage({ pathspecs: ["a.txt", ".gitignore"] });
+    await ad.commit({ message: "base", allowEmpty: false });
+    const startBranch = git(["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+    git(["switch", "--create", "tracks-env"]);
+    writeFileSync(join(root, ".env"), "tracked\n", "utf8");
+    git(["add", "--force", ".env"]);
+    git(["commit", "--message", "track env"]);
+    git(["switch", startBranch]);
+    writeFileSync(join(root, ".env"), "SECRET=mine\n", "utf8");
+
+    const switched = await ad.switchBranch({ branchName: "tracks-env" });
+
+    expect(switched.outcome).toBe("failed");
+    expect(readFileSync(join(root, ".env"), "utf8")).toBe("SECRET=mine\n");
+    expect(git(["rev-parse", "--abbrev-ref", "HEAD"]).trim()).toBe(startBranch);
+  });
+
   it("reports precondition-failed when switching to a non-existent branch (#475)", async () => {
     writeFileSync(join(root, "a.txt"), "hello\n", "utf8");
     const ad = adapter();

@@ -31,8 +31,9 @@ A change that alters such behaviour updates that document, not this one.
 ## 1. What Keiko is (and the one rule you cannot break)
 
 Keiko is a **governed, local-first agentic workspace** for regulated engineering and knowledge
-work. It is a TypeScript monorepo (npm workspaces, Node >=26.13.1 <27) that ships as one bundled
-product.
+work. It is a TypeScript monorepo (npm workspaces, Node >=26.13.1 <27). The product bundle
+contains both connectors. A separate npm distribution provides standalone Jira and GitHub
+MCP servers for other clients (ADR-0186).
 
 **The human-control invariant — non-negotiable:**
 
@@ -40,8 +41,8 @@ product.
 > server-owned deployment ceiling. Keiko may then act inside that validated, bounded authority
 > without per-action approval when policy says `allowed`. For accepted repository work targeting
 > `dev`, agents may commit, push their feature branch, and maintain the pull request. Only the
-> repository owner account `oscharko` may authorize and execute integration into `dev`, including
-> enabling native auto-merge. Agents acting under that account operate within the owner's explicit
+> repository owner account `oscharko` and the integrator account `HendrikD2005` may authorize and
+> execute integration into `dev`, including enabling native auto-merge. Agents acting under that account operate within the owner's explicit
 > authorization. Integration additionally requires the app-bound required checks to succeed on the
 > exact current head and every review conversation to be resolved. Direct pushes to `dev`, force
 > pushes, gate bypasses, and authority widening remain denied or separately approved.
@@ -67,7 +68,7 @@ semantics of
   or delivery.
 - **Full access** (`autonomous-delivery`) allows file and internet work inside the validated
   Authority Envelope without per-action approval. Accepted `dev` delivery follows ADR-0135 and is
-  integrated only by `oscharko` once the preconditions above hold. (`allowed` is a policy ceiling:
+  integrated only by `oscharko` or `HendrikD2005` once the preconditions above hold. (`allowed` is a policy ceiling:
   a surface still needs an implemented execution path before it can act — ADR-0138 D4.)
 
 Hard denials remain mode-independent: invalid or expired authority, workspace escape, denied
@@ -77,8 +78,8 @@ restrictions fail closed.
 This shapes the product _and_ how you work on it:
 
 - For an accepted Keiko task or epic, agents may commit, push the assigned non-`dev` branch, open or
-  update its PR, and repair deterministic findings. Only `oscharko` may merge into `dev` or arm
-  native auto-merge for that target; an agent acting under that account needs the owner's explicit
+  update its PR, and repair deterministic findings. Only `oscharko` and `HendrikD2005` may merge into `dev` or
+  arm native auto-merge for that target; an agent acting under that account needs the owner's explicit
   authorization. Acceptance of a contributor's task does not grant `dev` integration authority.
   Close the issue only after verified merge. Never push directly to `dev`,
   force-push, bypass a required check, dismiss a finding to obtain green status, or merge outside
@@ -130,6 +131,15 @@ before you change that area.
   the left rail (New chat, Files, then the histories).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
+- **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the
+  `keiko-memory-*` packages or the server's `memory-*.ts` modules behind ports; `chat-handlers.ts`
+  and `grounded-qa.ts` call them and decide nothing about memory themselves (#4637).
+- **Second `dev` integrator (2026-12-04):** `HendrikD2005` may merge into `dev` and arm native
+  auto-merge under the same preconditions as `oscharko`; releases and review dismissal stay with
+  `oscharko`, and no other account integrates (ADR-0135).
+- **Failed-check logs (2026-12-08):** a failed job's log follows GitHub's one redirect to its log
+  storage: HTTPS, no credential, governed egress for the connection's address class, only the log's
+  bounded end; no second redirect, no run log archives (ADR-0128 D3).
 - **Pods are configured in one place (2026-12-03):** Jira and GitHub Pods and their connections
   are created and managed only in the Knowledge Pods hub; Settings has no connections tab and keeps
   MCP servers only (ADR-0128 D2).
@@ -221,9 +231,10 @@ npm run gates:sonar
 It runs a real SonarJS analyzer against your diff in a digest-pinned local container and never
 contacts sonarcloud.io; the installed pre-push hook runs it on every push. It is mandatory because
 `npm run check:sonar-rules` (the `ci` step on changed files) uses `eslint-plugin-sonarjs`, which
-lacks hundreds of analyzer rules (for example `S7786`, `S7755`, `S7778`, `S7776`). The full
-SonarCloud analysis runs only on `dev` after integration and demands zero issues, so one such
-finding turns `dev` red (ADR-0131). See [`docs/qa/local-sonar.md`](docs/qa/local-sonar.md).
+lacks hundreds of analyzer rules (for example `S7786`, `S7755`, `S7778`, `S7776`). A pull request
+targeting `dev` is analysed by SonarCloud on its changed files only after the coverage shards, and
+the full analysis runs on `dev` after integration; both demand zero issues and zero scanner
+warnings (ADR-0131). See [`docs/qa/local-sonar.md`](docs/qa/local-sonar.md).
 
 There is deliberately **no aggregate pre-PR wrapper** (ADR-0145): run the minimum-loop commands that
 can see your change, `npm run gates:sonar`, and any touched-area gate below.
@@ -519,7 +530,7 @@ growing this always-loaded file. Reviewers use the existing
 
 - **Signed commits are required** — configure commit signing before you commit.
 - **`dev` is the integration branch** and the PR base (not `main`): linear history, signed squash
-  merges. Only `oscharko` may merge into `dev` or enable auto-merge; required checks must be green on
+  merges. Only `oscharko` and `HendrikD2005` may merge into `dev` or enable auto-merge; required checks must be green on
   the exact current head and every review conversation resolved (ADR-0135). Contributors cannot
   authorize integration: green gates and settled threads are necessary, not merge authority. No
   additional approving review is required for `dev`.

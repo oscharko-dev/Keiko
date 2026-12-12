@@ -1,5 +1,11 @@
 import type { CaptureOutcome } from "@oscharko-dev/keiko-memory-capture";
-import type { MemoryId, MemoryProposal, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
+import type { ConversationMemoryActionWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type {
+  MemoryId,
+  MemoryProposal,
+  MemoryRecord,
+  MemoryScope,
+} from "@oscharko-dev/keiko-contracts/memory";
 
 export function buildMemoryRecordFromProposal(
   proposalId: MemoryId,
@@ -30,5 +36,35 @@ export function buildMemoryRecordFromProposal(
     pinned: false,
     createdAt: proposal.proposedAt,
     updatedAt: proposal.proposedAt,
+  };
+}
+
+function scopeLabel(scope: MemoryScope): string {
+  switch (scope.kind) {
+    case "user":
+      return "User memory";
+    case "workspace":
+      return "Workspace memory";
+    case "project":
+      return "Project memory";
+    case "workflow":
+      return "Workflow memory";
+    case "global":
+      return "Global memory";
+  }
+}
+
+export function acceptedMemoryAction(
+  memory: MemoryRecord,
+  explicit = false,
+): ConversationMemoryActionWire {
+  return {
+    kind: "candidate",
+    proposalId: String(memory.id),
+    body: memory.body,
+    scopeLabel: scopeLabel(memory.scope),
+    requiresApproval: false,
+    status: "accepted",
+    ...(explicit ? { explicitStatement: true } : {}),
   };
 }

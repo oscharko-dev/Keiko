@@ -97,7 +97,9 @@ describe("QiHubPanel — automatic-deletion disclosure", () => {
     render(
       <QiHubPanel openRun={vi.fn()} fetchRunsImpl={fakeFetch([makeRun("qi-run-aaaa1111")])} />,
     );
-    expect(await screen.findByText(/qi-run-aaaa1111/)).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /^open run qi-run-aaaa1111, /i }),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("qi-runs-retention")).not.toBeInTheDocument();
   });
 });

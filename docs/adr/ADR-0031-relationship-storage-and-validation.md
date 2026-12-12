@@ -170,7 +170,7 @@ Considered for storage. **Rejected** because O(N) per-row queries break the boun
 
 ### G. Co-host relationships inside `memory_edges`
 
-Considered: extend `memory_edges` with cross-domain endpoint types. **Rejected** because (a) it would weaken `MemoryEdgeId`'s per-vault identity brand; (b) the `FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE` contract at [`packages/keiko-memory-vault/src/schema.ts:71`](../../packages/keiko-memory-vault/src/schema.ts) is intentional and cannot be widened without dropping FK enforcement; (c) `memory_edges` is consumed by the memory consolidation and retrieval layers under specific semantic assumptions that cross-domain edges would break.
+Considered: extend `memory_edges` with cross-domain endpoint types. **Rejected** because (a) it would weaken `MemoryEdgeId`'s per-vault identity brand; (b) the `FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE` contract of the `memory_edges` table in [`packages/keiko-memory-vault/src/schema.ts`](../../packages/keiko-memory-vault/src/schema.ts) is intentional and cannot be widened without dropping FK enforcement; (c) `memory_edges` is consumed by the memory consolidation and retrieval layers under specific semantic assumptions that cross-domain edges would break.
 
 ## Migration
 

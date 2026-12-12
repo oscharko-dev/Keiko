@@ -2,6 +2,10 @@ import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import { isCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type { ConversationMemoryCaptureSurfaceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  MEMORY_LEARNING_SURFACES,
+  type MemoryProvenance,
+} from "@oscharko-dev/keiko-contracts/runtime/memory";
 import { invalidRequest } from "./errors.js";
 
 // #4213: Keiko learns from a Chat later, in passes. The text stays where it is, in the Chat's own
@@ -12,6 +16,7 @@ import { invalidRequest } from "./errors.js";
 export interface MemoryLearningMark {
   readonly surface: ConversationMemoryCaptureSurfaceWire;
   readonly mode?: CodingWorkbenchMode | undefined;
+  readonly sourceSurface?: MemoryProvenance["sourceSurface"];
 }
 
 /** The order of a Chat's messages: by timestamp, then by insertion. */
@@ -28,6 +33,8 @@ export interface PendingLearningMessage {
   readonly position: MemoryLearningPosition;
   /** Present only when memory was on when the message was written. */
   readonly mark?: MemoryLearningMark | undefined;
+  /** The switch blocked learning from this mark. Explicit forget replay still acts on it. */
+  readonly learningSuppressed?: true;
 }
 
 export interface PendingLearningChat {
@@ -45,6 +52,7 @@ export interface PreviousUserStatement {
 export interface ChatMemoryLearningStore {
   /** Records that memory was on for this message. Returns false for no such message. */
   readonly markMessage: (messageId: string, mark: MemoryLearningMark) => boolean;
+  readonly suppressPendingLearning: () => void;
   readonly readPosition: (chatId: string) => MemoryLearningPosition | undefined;
   readonly listPending: (chatId: string, limit: number) => readonly PendingLearningMessage[];
   /** Whether marked user work remains after this Chat's durable position; reads metadata only. */
@@ -74,9 +82,19 @@ interface PendingRow {
   readonly position_rowid: number;
   readonly memory_learning: string | null;
   readonly memory_learning_mode: string | null;
+  readonly memory_learning_source: string | null;
+  readonly memory_learning_suppressed: number;
 }
 
-const SQL_MARK = `UPDATE chat_messages SET memory_learning = ?, memory_learning_mode = ? WHERE id = ?`;
+const SQL_MARK = `UPDATE chat_messages SET memory_learning = ?, memory_learning_mode = ?,
+  memory_learning_source = COALESCE(memory_learning_source, ?) WHERE id = ?`;
+const SQL_SUPPRESS_PENDING = `
+UPDATE chat_messages AS m SET memory_learning_suppressed = 1
+WHERE m.memory_learning IS NOT NULL AND m.role = 'user' AND m.memory_learning_suppressed = 0
+  AND NOT EXISTS (
+    SELECT 1 FROM chat_memory_learning l WHERE l.chat_id = m.chat_id
+      AND (m.timestamp, m.rowid) <= (l.learned_timestamp, l.learned_rowid)
+  )`;
 const SQL_READ_POSITION = `SELECT learned_timestamp, learned_rowid FROM chat_memory_learning WHERE chat_id = ?`;
 // Seek directly to each pending range in the Chat's (timestamp, rowid) order. Keeping equal
 // timestamps separate also bounds work when an import gave every message the same timestamp.
@@ -96,7 +114,7 @@ WITH cursor AS (
   ORDER BY timestamp, position_rowid LIMIT ?2
 )
 SELECT page.position_rowid, m.id, m.role, m.content, page.timestamp, m.memory_learning,
-  m.memory_learning_mode
+  m.memory_learning_mode, m.memory_learning_source, m.memory_learning_suppressed
 FROM page JOIN chat_messages m ON m.rowid = page.position_rowid
 ORDER BY page.timestamp, page.position_rowid`;
 const SQL_HAS_PENDING_MARKED_USER = `
@@ -119,7 +137,8 @@ SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM cursor) THEN EXISTS (
 // Find the immediately preceding user by rowid within this timestamp, then by earlier timestamp.
 // Inspect the mark on that row only: an unmarked user turn is a consent barrier.
 const SQL_READ_PREVIOUS_USER_TEXT = `
-SELECT CASE WHEN previous.memory_learning IS NOT NULL THEN previous.content END AS content
+SELECT CASE WHEN previous.memory_learning IS NOT NULL AND previous.memory_learning_suppressed = 0
+  THEN previous.content END AS content
 FROM chat_messages current
 JOIN chat_messages previous ON previous.rowid = COALESCE(
   (SELECT p.rowid FROM chat_messages p
@@ -196,7 +215,14 @@ function storedMark(row: PendingRow): MemoryLearningMark | undefined {
     row.memory_learning_mode !== null && isCodingWorkbenchMode(row.memory_learning_mode)
       ? row.memory_learning_mode
       : undefined;
-  return { surface: row.memory_learning, ...(mode === undefined ? {} : { mode }) };
+  const sourceSurface = MEMORY_LEARNING_SURFACES.find(
+    (surface) => surface === row.memory_learning_source,
+  );
+  return {
+    surface: row.memory_learning,
+    ...(mode === undefined ? {} : { mode }),
+    ...(sourceSurface === undefined ? {} : { sourceSurface }),
+  };
 }
 
 function pendingMessage(row: PendingRow): PendingLearningMessage {
@@ -207,6 +233,7 @@ function pendingMessage(row: PendingRow): PendingLearningMessage {
     content: row.content,
     position: { timestamp: row.timestamp, rowid: row.position_rowid },
     ...(mark === undefined ? {} : { mark }),
+    ...(row.memory_learning_suppressed === 1 && { learningSuppressed: true }),
   };
 }
 
@@ -245,6 +272,17 @@ function readPreviousStatement(
   return newest?.content === currentContent ? rows[1] : newest;
 }
 
+function markLearningSource(
+  db: DatabaseSync,
+  messageId: string,
+  mark: MemoryLearningMark,
+): boolean {
+  const result = db
+    .prepare(SQL_MARK)
+    .run(mark.surface, mark.mode ?? null, mark.sourceSurface ?? null, messageId);
+  return Number(result.changes) > 0;
+}
+
 export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearningStore {
   let pendingPage: StatementSync | undefined;
   let pendingMarkedUser: StatementSync | undefined;
@@ -264,8 +302,8 @@ export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearn
     return pendingChats;
   };
   return {
-    markMessage: (messageId, mark): boolean =>
-      Number(db.prepare(SQL_MARK).run(mark.surface, mark.mode ?? null, messageId).changes) > 0,
+    markMessage: (messageId, mark) => markLearningSource(db, messageId, mark),
+    suppressPendingLearning: suppressPendingLearning.bind(undefined, db),
     readPosition: (chatId) => readPosition(db, chatId),
     listPending: (chatId, limit): readonly PendingLearningMessage[] => {
       assertLimit(limit);
@@ -294,4 +332,8 @@ export function createChatMemoryLearningStore(db: DatabaseSync): ChatMemoryLearn
       listPendingChats(pendingChatsStatement, limit).map(({ chatId }) => chatId),
     listPendingChats: (limit, after) => listPendingChats(pendingChatsStatement, limit, after),
   };
+}
+
+export function suppressPendingLearning(db: DatabaseSync): void {
+  db.exec(SQL_SUPPRESS_PENDING);
 }

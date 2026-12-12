@@ -23,6 +23,7 @@ interface WorkflowMemoryPortOptions {
   readonly runId: string;
   readonly redactString: (input: string) => string;
   readonly now?: (() => number) | undefined;
+  readonly isEnabled?: (() => boolean) | undefined;
 }
 
 function buildRetrievedAudit(
@@ -181,6 +182,9 @@ function createWorkflowContextGetter(
     queryText?: string,
     budgetTokens?: number,
   ): Promise<MemoryWorkflowContext> => {
+    if (options.isEnabled?.() === false) {
+      return Promise.resolve({ text: "", includedMemoryIds: [] });
+    }
     const result = retrieveMemoryContext(
       {
         scopes,
@@ -211,9 +215,11 @@ export function createWorkflowMemoryPort(options: WorkflowMemoryPortOptions): Me
   return {
     getContextForWorkflow: createWorkflowContextGetter(options, now, queryPort),
     onMemoryUsed(event): void {
+      if (options.isEnabled?.() === false) return;
       recordWorkflowUsedAudit(options, now, event);
     },
     onMemoryOmitted(event): void {
+      if (options.isEnabled?.() === false) return;
       recordWorkflowOmittedAudit(options, now, {
         memoryId: event.memoryId,
         reason: event.reason,

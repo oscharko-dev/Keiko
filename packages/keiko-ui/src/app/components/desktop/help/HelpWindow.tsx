@@ -1,16 +1,15 @@
 "use client";
 
 import { useRef, type ReactNode } from "react";
-import { useLocale, useTranslate, type I18nTranslate } from "@/lib/i18n";
+import { useLocale } from "@/lib/i18n";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate,
+} from "@/lib/optional-widget-i18n";
 import { Icons } from "../Icons";
 import { localizedWindowTitle } from "../windows/WindowsRegistry";
-import {
-  HELP_CONTENT,
-  HELP_TOPICS,
-  isHelpTopic,
-  type HelpStep,
-  type HelpTopic,
-} from "./helpTopics";
+import { HELP_CONTENT, type HelpStep } from "./helpContent";
+import { HELP_TOPICS, isHelpTopic, type HelpTopic } from "./helpTopics";
 import styles from "./HelpWindow.module.css";
 
 const InfoIcon = Icons.info;
@@ -23,7 +22,7 @@ interface HelpWindowProps {
 
 /** The Help window: the shipped guide for one window, with real screenshots of the product. */
 export function HelpWindow({ topic, onTopicChange, onAskChat }: HelpWindowProps): ReactNode {
-  const t = useTranslate();
+  const t = useOptionalWidgetTranslate();
   if (!isHelpTopic(topic)) {
     return (
       <div className={styles.cmpGuide}>
@@ -44,7 +43,7 @@ export function HelpWindow({ topic, onTopicChange, onAskChat }: HelpWindowProps)
 }
 
 interface HelpGuideProps {
-  readonly t: I18nTranslate;
+  readonly t: OptionalWidgetTranslate;
   readonly topic: HelpTopic;
   readonly onTopicChange: (topic: HelpTopic) => void;
   readonly onAskChat: () => void;
@@ -98,7 +97,7 @@ function HelpGuide({ t, topic, onTopicChange, onAskChat }: HelpGuideProps): Reac
 }
 
 interface GuideContentsProps {
-  readonly t: I18nTranslate;
+  readonly t: OptionalWidgetTranslate;
   readonly steps: readonly HelpStep[];
   readonly onJump: (index: number) => void;
 }
@@ -123,7 +122,7 @@ function GuideContents({ t, steps, onJump }: GuideContentsProps): ReactNode {
 }
 
 interface GuideStepProps {
-  readonly t: I18nTranslate;
+  readonly t: OptionalWidgetTranslate;
   readonly step: HelpStep;
   readonly index: number;
   readonly stepRef: (node: HTMLElement | null) => void;
@@ -162,7 +161,7 @@ function GuideStep({ t, step, index, stepRef }: GuideStepProps): ReactNode {
 }
 
 interface TopicSwitcherProps {
-  readonly t: I18nTranslate;
+  readonly t: OptionalWidgetTranslate;
   readonly current: HelpTopic | null;
   readonly onTopicChange: (topic: HelpTopic) => void;
 }

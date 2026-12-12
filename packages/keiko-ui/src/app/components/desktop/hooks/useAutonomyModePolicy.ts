@@ -140,7 +140,6 @@ export interface AutonomyModePolicy {
   readonly effectiveMode: CodingWorkbenchMode | null;
   readonly deploymentCeiling: CodingWorkbenchMode | null;
   // Whether the operator's ceiling holds new routine facts for review (#4206); false until known.
-  readonly routineFactsHeldForReview: boolean;
   readonly pending: boolean;
   readonly error: AutonomyModePolicyError;
   readonly change: (mode: CodingWorkbenchMode) => void;
@@ -160,7 +159,6 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
   const [pending, setPending] = useState(true);
   const [error, setError] = useState<AutonomyModePolicyError>(null);
   const [deploymentCeiling, setDeploymentCeiling] = useState<CodingWorkbenchMode | null>(null);
-  const [routineFactsHeldForReview, setRoutineFactsHeldForReview] = useState(false);
   const sequence = useRef(0);
   const mounted = useRef(true);
 
@@ -183,7 +181,6 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
           setMemoryMode(policy.requestedMode);
         }
         setDeploymentCeiling(policy.deploymentCeiling);
-        setRoutineFactsHeldForReview(policy.routineFactsHeldForReview === true);
         setError(null);
       })
       .catch((): void => {
@@ -234,7 +231,6 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
             return;
           }
           setDeploymentCeiling(policy.deploymentCeiling);
-          setRoutineFactsHeldForReview(policy.routineFactsHeldForReview === true);
         })
         .finally((): void => {
           if (mounted.current && request === sequence.current) setPending(false);
@@ -250,7 +246,6 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
         ? null
         : resolveEffectiveCodingWorkbenchMode(memoryMode, deploymentCeiling),
     deploymentCeiling,
-    routineFactsHeldForReview,
     pending,
     error,
     change,

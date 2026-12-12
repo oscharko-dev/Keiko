@@ -2,16 +2,20 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { DE_MESSAGES as de } from "@/lib/i18n-messages.de";
-import { EN_MESSAGES as en, type MessageKey } from "@/lib/i18n-messages.en";
-import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
+import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
 import {
-  HELP_CONTENT,
-  HELP_COVERAGE,
+  OPTIONAL_WIDGET_EN_MESSAGES as en,
+  type OptionalWidgetMessageKey,
+} from "@/lib/i18n-messages.optional.en";
+import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
+import { HELP_CONTENT } from "./helpContent";
+import {
+  HELP_EXCLUSIONS,
   HELP_TOPICS,
+  RELATED_WINDOW_TOPICS,
   helpTopicForWindow,
   isHelpTopic,
-  type HelpTopicContent,
+  type HelpTopic,
 } from "./helpTopics";
 import {
   HELP_FIGURE_LOCALES,
@@ -29,11 +33,12 @@ function pngSize(bytes: Buffer): { readonly width: number; readonly height: numb
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
-function guideKeys(content: HelpTopicContent): readonly MessageKey[] {
+function guideKeys(topic: HelpTopic): readonly OptionalWidgetMessageKey[] {
+  const content = HELP_CONTENT[topic];
   return [
-    content.titleKey,
     content.summaryKey,
     ...content.pointKeys,
+    content.titleKey,
     content.leadKey,
     ...content.steps.flatMap((step) => [
       step.titleKey,
@@ -45,25 +50,17 @@ function guideKeys(content: HelpTopicContent): readonly MessageKey[] {
 }
 
 describe("help coverage (#4650)", () => {
-  it.each(WINDOW_TYPES)("decides whether the %s window has a guide", (type) => {
-    const coverage = HELP_COVERAGE[type] as (typeof HELP_COVERAGE)[WindowType] | undefined;
-    expect(coverage).toBeDefined();
+  const exclusions: Readonly<Partial<Record<WindowType, string>>> = HELP_EXCLUSIONS;
+
+  it.each(WINDOW_TYPES)("gives the %s window a guide or a reason, never both", (type) => {
+    const topic = helpTopicForWindow(type);
+    if (topic === null) expect(exclusions[type]).toMatch(/^\w+$/);
+    else expect(exclusions[type]).toBeUndefined();
   });
 
   it("lists only real window types", () => {
-    expect(Object.keys(HELP_COVERAGE).sort()).toEqual([...WINDOW_TYPES].sort());
-  });
-
-  it("gives a reason for every window without a guide", () => {
-    for (const type of WINDOW_TYPES) {
-      const coverage = HELP_COVERAGE[type];
-      if (coverage.kind === "excluded") {
-        expect(coverage.reason.length, type).toBeGreaterThan(0);
-        expect(helpTopicForWindow(type), type).toBeNull();
-      } else {
-        expect(isHelpTopic(coverage.topic), type).toBe(true);
-        expect(helpTopicForWindow(type), type).toBe(coverage.topic);
-      }
+    for (const type of [...Object.keys(HELP_EXCLUSIONS), ...Object.keys(RELATED_WINDOW_TOPICS)]) {
+      expect(WINDOW_TYPES).toContain(type);
     }
   });
 
@@ -95,7 +92,7 @@ describe("help guides", () => {
     expect(content.pointKeys.length).toBeGreaterThanOrEqual(2);
     expect(content.steps.length).toBeGreaterThanOrEqual(3);
     expect(content.steps.length).toBeLessThanOrEqual(6);
-    const keys = guideKeys(content);
+    const keys = guideKeys(topic);
     expect(new Set(keys).size).toBe(keys.length);
     for (const key of keys) {
       expect(key.startsWith(`help.topic.${topic}.`), key).toBe(true);

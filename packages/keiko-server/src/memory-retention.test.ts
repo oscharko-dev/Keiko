@@ -313,7 +313,7 @@ describe("applyMemoryRetention — maxRecordsPerScope", () => {
 // ── expireProposalsAfterMs ───────────────────────────────────────────────────
 
 describe("applyMemoryRetention — expireProposalsAfterMs", () => {
-  it("expires only proposed records past the threshold", () => {
+  it("preserves stored proposals under the legacy proposal-expiration setting", () => {
     const vault = makeVault();
     insertRecord(vault, {
       id: "stale-proposal",
@@ -332,9 +332,8 @@ describe("applyMemoryRetention — expireProposalsAfterMs", () => {
     });
     const policy: MemoryRetentionPolicy = { expireProposalsAfterMs: 7 * ONE_DAY_MS };
     const result = applyMemoryRetention({ vault, scopes: [SCOPE], policy, nowMs: NOW });
-    expect(result.forgotten).toHaveLength(1);
-    expect(result.forgotten[0]?.memoryId).toBe(brandedMemoryId("stale-proposal"));
-    expect(result.byReason["expire-proposal"]).toBe(1);
+    expect(result.forgotten).toEqual([]);
+    expect(vault.getMemory(brandedMemoryId("stale-proposal"))?.status).toBe("proposed");
     expect(vault.getMemory(brandedMemoryId("stale-accepted"))).toBeDefined();
     expect(vault.getMemory(brandedMemoryId("fresh-proposal"))).toBeDefined();
   });

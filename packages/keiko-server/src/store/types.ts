@@ -87,6 +87,11 @@ export interface MemoryAutonomyPolicyRecord {
   readonly revision: number;
 }
 
+export interface MemoryPersonSettingRecord {
+  readonly enabled: boolean;
+  readonly invalid?: true;
+}
+
 /**
  * Issue #3385: whether the GitHub issue reader is authorized for ONE repository, identified by the
  * content-free id the task workspace derives. No credential, path, remote URL or owner/name pair is
@@ -96,6 +101,12 @@ export interface GitHubIssueReaderAuthorizationRecord {
   readonly repositoryId: string;
   readonly authorized: boolean;
   readonly revision: number;
+}
+
+/** What a repository's removal ends in the same write as its rows. */
+export interface ProjectRemovalCleanup {
+  /** The grants to withdraw: `deriveRepositoryId` of each canonical root the registration names. */
+  readonly githubIssueReaderRepositoryIds?: readonly string[] | undefined;
 }
 
 export type ChatTurnAdmission =
@@ -166,9 +177,20 @@ export interface UiStore {
   readonly codingHistory?: CodingHistoryStore | undefined;
   readonly listProjects: () => readonly Project[];
   readonly createProject: (path: string, name?: string, correlationId?: string) => Project;
-  readonly reconnectProject: (path: string) => Project;
+  readonly reconnectProject: (path: string, correlationId?: string) => Project;
   readonly updateProject: (path: string, patch: UpdateProjectPatch) => Project;
-  readonly deleteProject: (path: string) => void;
+  /**
+   * Removes a project and everything that cascades from it. `beforeDelete` runs once the project is
+   * known to be removable (it is not one root of a multi-root workspace) and before any row goes,
+   * so content kept outside SQLite can be staged first and a failure there removes nothing. The
+   * function it returns runs only after the rows are committed away: an irreversible deletion never
+   * happens for a removal that then fails to commit.
+   */
+  readonly deleteProject: (
+    path: string,
+    beforeDelete?: () => (() => void) | undefined,
+    cleanup?: ProjectRemovalCleanup,
+  ) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
   readonly findChatById: (id: string) => Chat | undefined;
@@ -292,6 +314,8 @@ export interface UiStore {
   ) => ChatMessage;
 
   readonly readMemoryAutonomyPolicy: () => MemoryAutonomyPolicyRecord | undefined;
+  readonly readMemoryPersonSetting: () => MemoryPersonSettingRecord | undefined;
+  readonly writeMemoryPersonSetting: (enabled: boolean) => void;
   readonly updateMemoryAutonomyPolicy: (
     mode: CodingWorkbenchMode,
     expectedRevision: number,
@@ -324,7 +348,10 @@ export interface UiStore {
   readonly findWorkspaceManifestRecordByProject: (
     projectPath: string,
   ) => WorkspaceManifestRecordRow | undefined;
-  readonly replaceWorkspaceManifest: (input: WorkspaceManifestMutationInput) => boolean;
+  readonly replaceWorkspaceManifest: (
+    input: WorkspaceManifestMutationInput,
+    correlationId?: string,
+  ) => boolean;
 
   readonly close: () => void;
 }

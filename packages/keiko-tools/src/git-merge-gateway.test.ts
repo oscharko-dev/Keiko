@@ -15,11 +15,13 @@ import {
   buildMergeReadinessArgv,
   buildPullRequestReviewsArgv,
   buildRepoMergeConfigArgv,
-  classifyGitMergeRejection,
-  evaluateGitMergeEffectivePolicy,
   GIT_MERGE_ALLOWED_SUBCOMMANDS,
   GitMergeArgvError,
   gitMergeArgvIsGoverned,
+} from "../../../tests/support/github-cli-regression/test-support/merge-argv.test-support.js";
+import {
+  classifyGitMergeRejection,
+  evaluateGitMergeEffectivePolicy,
   mapRawMergeReadiness,
   runGitMerge,
   type GitMergeAdapter,
@@ -260,6 +262,7 @@ describe("classifyGitMergeRejection (ordering invariant)", () => {
 
   it("prefers rate-limited over the generic 403 permission classification", () => {
     expect(classifyGitMergeRejection("HTTP 403: API rate limit exceeded")).toBe("rate-limited");
+    expect(classifyGitMergeRejection("HTTP 429")).toBe("rate-limited");
   });
 
   it("prefers already-merged and head-modified over the generic not-mergeable classification", () => {

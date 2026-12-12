@@ -7,6 +7,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type { MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
@@ -26,7 +27,9 @@ import {
   planLearningTurns,
 } from "./memory-learning.js";
 import type { PendingLearningMessage } from "./store/chatMemoryLearning.js";
-import { forgetStatementNotLearned } from "./memory-handlers.js";
+import { forgetStatementNotLearned, handleDeleteMemory } from "./memory-handlers.js";
+import { API_ROUTES, type RouteContext } from "./routes.js";
+import { mockRequest, mockResponse } from "./_support.js";
 import { learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import {
@@ -235,6 +238,77 @@ function bodies(deps: UiHandlerDeps, chat: ChatFixture): readonly string[] {
     .sort();
 }
 
+function memoryRoute(id: string, operation: string, body: object): RouteContext {
+  return {
+    req: mockRequest({ body: JSON.stringify(body) }),
+    res: mockResponse().res,
+    params: { id },
+    url: new URL(`http://localhost/api/memory/${id}${operation}`),
+    correlationId: "memory-correction-test",
+  };
+}
+
+function replayLearnedTurn(
+  deps: UiHandlerDeps,
+  chat: ChatFixture,
+  turn: ReturnType<typeof writeTurn>,
+  content: string,
+): ReturnType<typeof learnStoredTurn> {
+  return learnStoredTurn(
+    deps,
+    {
+      request: { content, sourceMessageId: turn.userId, memory: { enabled: true } },
+      context: {
+        userId: "local-operator" as never,
+        workspaceId: chat.projectPath as never,
+        projectId: chat.projectPath as never,
+        conversationId: chat.chatId as never,
+      },
+      modelId: "gpt-test",
+      assistantText: "Noted.",
+      surface: "desktop",
+      correlationId: turn.assistantId,
+      parentCorrelationId: turn.assistantId,
+    },
+    new AbortController().signal,
+  );
+}
+
+it("forgets both wordings after correcting a learned fact through the window route", async () => {
+  const deps = makeDeps({ evidenceStore: createInMemoryEvidenceStore() });
+  const chat = makeChat(deps);
+  const original = "I write Atlas in Rust.";
+  const turn = writeTurn(deps, chat, original);
+  await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+  const [first] = learned(deps, chat);
+  if (first === undefined) throw new Error("Missing learned fact");
+  expect(first.body).toBe(original);
+  const correct = API_ROUTES.find(
+    ({ method, pattern }) => method === "POST" && pattern === "/api/memory/:id/correct",
+  );
+  expect(correct).toBeDefined();
+  if (correct === undefined) throw new Error("Missing correction route");
+  const reply = await correct.handler(
+    memoryRoute(first.id, "/correct", {
+      body: "I write Atlas in Swift.",
+      expectedUpdatedAt: first.updatedAt,
+    }),
+    deps,
+  );
+  expect(reply).toMatchObject({ status: 201, body: { correction: { status: "accepted" } } });
+  const [latest] = learned(deps, chat);
+  if (latest === undefined) throw new Error("Missing corrected fact");
+  expect(latest.id).not.toBe(first.id);
+  expect(vaultOf(deps).getMemory(first.id)?.status).toBe("superseded");
+  expect(
+    (await handleDeleteMemory(memoryRoute(latest.id, "", { acknowledged: true }), deps)).body,
+  ).toMatchObject({ count: 2 });
+  expect(vaultOf(deps).listTombstonesByScope(first.scope)).toHaveLength(2);
+  await replayLearnedTurn(deps, chat, turn, original);
+  writeTurn(deps, chat, original);
+  await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+  expect(bodies(deps, chat)).toEqual([]);
+});
 describe("planLearningTurns", () => {
   const row = (id: string, role: string, position: number): PendingLearningMessage => ({
     id,
@@ -313,6 +387,51 @@ describe("chat memory learning store", () => {
 });
 
 describe("memory learning passes", () => {
+  it("does not learn pending turns again after the person switches memory off and back on", async () => {
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    expect(deps.store.memoryLearning?.hasPendingMarkedUser(chat.chatId)).toBe(true);
+    deps.store.writeMemoryPersonSetting(false);
+    writeTurn(deps, chat, "I use Vim.");
+    deps.store.writeMemoryPersonSetting(true);
+    writeTurn(deps, chat, "I prefer tables for numbers.");
+    await expect(memoryLearningRuntime(deps).runPass("inactivity", undefined)).resolves.toBe(
+      "completed",
+    );
+    expect(learner.calls()).toBe(1);
+    expect(bodies(deps, chat)).toEqual(["I prefer tables for numbers."]);
+  });
+
+  // An unreadable setting is a fault, not the person's decision: nothing is learned while it lasts,
+  // and nothing waiting is given up because of it.
+  it("keeps pending learning while the person's memory setting cannot be read", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const learner = fakeLearner();
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    const learning = deps.store.memoryLearning;
+    if (learning === undefined) throw new Error("memory learning store missing");
+    const suppress = vi.spyOn(learning, "suppressPendingLearning");
+    const unreadable = vi.spyOn(deps.store, "readMemoryPersonSetting").mockImplementation(() => {
+      throw new Error("The settings database is busy.");
+    });
+    const runtime = memoryLearningRuntime(deps);
+    runtime.start();
+    expect(suppress).not.toHaveBeenCalled();
+    writeTurn(deps, chat, "I live in Hamburg.");
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("unavailable");
+    expect(learner.calls()).toBe(0);
+    expect(learning.hasPendingMarkedUser(chat.chatId)).toBe(true);
+
+    unreadable.mockRestore();
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
+    expect(learner.calls()).toBe(2);
+    expect(bodies(deps, chat)).toEqual(["I live in Hamburg.", "I write Atlas in Rust."]);
+  });
+
   it("learns nothing at message time and the stated fact after the pause", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const learner = fakeLearner();
@@ -660,62 +779,46 @@ describe("memory learning passes", () => {
     expect(records[0]?.provenance.sourceMessageIds).toEqual([user.id]);
   });
 
-  // Chat messages are never edited in place: a corrected statement is the person's next turn. It
-  // replaces the learned fact through the ordinary supersession rules, whether the earlier turn was
-  // learned already or is learned in the same pass. A private fact needs no approval in any mode
-  // (#4206), so the replacement is made at once even in Ask for approval; only an operator's
-  // configured restriction keeps it waiting as a proposal beside the fact it would replace.
+  // Chat corrections arrive as the person's next turn and use the same supersession graph.
   const FULL_ACCESS_CEILING = { codingRuntimeDeploymentCeiling: "autonomous-delivery" } as const;
-  const OPERATOR_RESTRICTION = {
-    memoryDeploymentCeiling: "governed-assist",
-    memoryDeploymentCeilingConfigured: true,
-  } as const;
   it.each([
-    [
-      "after the first statement was learned",
-      true,
-      "autonomous-delivery",
-      FULL_ACCESS_CEILING,
-      "accepted",
-    ],
-    [
-      "while both statements were still pending",
-      false,
-      "autonomous-delivery",
-      FULL_ACCESS_CEILING,
-      "accepted",
-    ],
-    ["at once in Ask for approval", true, "governed-assist", FULL_ACCESS_CEILING, "accepted"],
-    [
-      "as a proposal under an operator restriction",
-      true,
-      "autonomous-delivery",
-      OPERATOR_RESTRICTION,
-      "proposed",
-    ],
-  ] as const)(
-    "replaces a corrected fact %s",
-    async (_name, learnBetween, mode, ceiling, status) => {
-      const deps = makeDeps(ceiling);
-      const chat = makeChat(deps);
-      const runtime = memoryLearningRuntime(deps);
-      writeTurn(deps, chat, "I use PostgreSQL 14.", true, mode);
-      if (learnBetween) await runtime.runPass("inactivity", undefined);
-      writeTurn(deps, chat, "I use PostgreSQL 16.", true, mode);
-      await runtime.runPass("inactivity", undefined);
-      const byStatus = (wanted: MemoryRecord["status"]): readonly string[] =>
-        learned(deps, chat, [wanted]).map((record) => record.body);
-      expect(byStatus(status)).toContain("I use PostgreSQL 16.");
-      if (status === "accepted") {
-        expect(byStatus("accepted")).toEqual(["I use PostgreSQL 16."]);
-        expect(byStatus("superseded")).toEqual(["I use PostgreSQL 14."]);
-      } else {
-        // Nothing is replaced before the person approves: the earlier fact still stands.
-        expect(bodies(deps, chat)).toEqual(["I use PostgreSQL 14.", "I use PostgreSQL 16."]);
-        expect(byStatus("superseded")).toEqual([]);
-      }
-    },
-  );
+    ["after the first statement was learned", true, "autonomous-delivery"],
+    ["while both statements were still pending", false, "autonomous-delivery"],
+    ["at once in Ask for approval", true, "governed-assist"],
+  ] as const)("replaces a corrected fact %s", async (_name, learnBetween, mode) => {
+    const deps = makeDeps(FULL_ACCESS_CEILING);
+    const chat = makeChat(deps);
+    const runtime = memoryLearningRuntime(deps);
+    writeTurn(deps, chat, "I use PostgreSQL 14.", true, mode);
+    if (learnBetween) await runtime.runPass("inactivity", undefined);
+    writeTurn(deps, chat, "I use PostgreSQL 16.", true, mode);
+    await runtime.runPass("inactivity", undefined);
+    expect(learned(deps, chat, ["accepted"]).map(({ body }) => body)).toEqual([
+      "I use PostgreSQL 16.",
+    ]);
+    expect(learned(deps, chat, ["superseded"]).map(({ body }) => body)).toEqual([
+      "I use PostgreSQL 14.",
+    ]);
+    expect(learned(deps, chat, ["proposed"])).toEqual([]);
+  });
+
+  it("keeps the previous fact when the operator restricts learning its replacement", async () => {
+    const deps = makeDeps(FULL_ACCESS_CEILING);
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I use PostgreSQL 14.", true, "autonomous-delivery");
+    await memoryLearningRuntime(deps).runPass("inactivity", undefined);
+    const restricted: UiHandlerDeps = {
+      ...deps,
+      memoryDeploymentCeiling: "governed-assist",
+      memoryDeploymentCeilingConfigured: true,
+    };
+    writeTurn(restricted, chat, "I use PostgreSQL 16.", true, "autonomous-delivery");
+    await memoryLearningRuntime(restricted).runPass("inactivity", undefined);
+    expect(learned(deps, chat, ["accepted"]).map(({ body }) => body)).toEqual([
+      "I use PostgreSQL 14.",
+    ]);
+    expect(learned(deps, chat, ["proposed", "superseded"])).toEqual([]);
+  });
 
   it("reports a failing pass, frees the runtime and retries later", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

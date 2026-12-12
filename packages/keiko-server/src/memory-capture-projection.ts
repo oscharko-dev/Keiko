@@ -16,6 +16,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { isPersonForgetterSurface } from "@oscharko-dev/keiko-memory-vault";
+import type { MemoryJournalForgetterSurfaceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { RejectionReason, SalienceDropReason } from "@oscharko-dev/keiko-memory-capture";
 import { auditRunIdFor, RUNID_PREFIX, verifyMemoryAuditHashChain } from "./memory-audit-handler.js";
 import { memoryScopeKey, sanitizeMemoryScope } from "./memory-scope-sanitizer.js";
@@ -59,6 +60,9 @@ const CAPTURE_REJECTION_REASONS = [
   "suppressed-by-forget",
   "suppressed-by-rejection",
   "scope-not-resolvable",
+  "operator-restriction",
+  "mode-restriction",
+  "unattested-recap",
 ] as const satisfies readonly RejectionReason[];
 
 const CAPTURE_SETTLEMENT_REASONS = [
@@ -95,6 +99,8 @@ export const CAPTURE_DECISION_REASONS: readonly MemoryCaptureDecisionReason[] = 
 ];
 
 export interface MemoryCaptureDecisionProvenance {
+  readonly sourceSurface?: MemoryRecord["provenance"]["sourceSurface"];
+  readonly forgetterSurface?: MemoryJournalForgetterSurfaceWire;
   readonly initiatorSurface: MemoryAuditInitiatorSurface;
   readonly sourceKind: MemorySourceKind;
 }
@@ -113,12 +119,10 @@ export interface MemoryCaptureDecision {
   readonly occurredAt: number;
   readonly reason: MemoryCaptureDecisionReason;
   readonly memoryId?: string;
-  // The record's CURRENT status, not the capture-time one. `outcome` is audit history and is never
-  // rewritten; a record proposed at capture can afterwards be accepted (review queue, detail view,
-  // maintenance sweep), archived, or superseded. Present exactly when `memoryId` is — a decision
-  // without a live record is either a record-free rejection or already dropped. Body-free: a
-  // contract enum, no record content.
+  // Live status is read separately from the immutable capture-time audit outcome. Older
+  // installations can already contain accepted records whose original capture was proposed.
   readonly currentStatus?: MemoryStatus;
+  readonly currentUpdatedAt?: number;
 }
 
 export interface BuildMemoryCaptureDecisionAuditEventInput {
@@ -280,18 +284,24 @@ function buildProjectedDecision(
   event: CaptureAuditEvent,
   parsed: ParsedCaptureDecisionSummary,
   memoryId: string | undefined,
-  currentStatus: MemoryStatus | undefined,
+  live: MemoryRecord | undefined,
 ): MemoryCaptureDecision {
   return {
     eventId: event.eventId,
     outcome: parsed.outcome,
     scope: sanitizeMemoryScope(event.scope, (value) => value),
     mode: parsed.mode,
-    provenance: { initiatorSurface: event.initiatorSurface, sourceKind: parsed.sourceKind },
+    provenance: {
+      initiatorSurface: event.initiatorSurface,
+      sourceKind: parsed.sourceKind,
+      ...(live?.provenance.sourceSurface === undefined
+        ? {}
+        : { sourceSurface: live.provenance.sourceSurface }),
+    },
     occurredAt: event.occurredAt,
     reason: parsed.reason,
     ...(memoryId === undefined ? {} : { memoryId }),
-    ...(currentStatus === undefined ? {} : { currentStatus }),
+    ...(live === undefined ? {} : { currentStatus: live.status, currentUpdatedAt: live.updatedAt }),
   };
 }
 
@@ -306,7 +316,8 @@ function projectForgetEvent(
   ledgerOrder: number,
   allowedScopeKeys: ReadonlySet<string>,
 ): IndexedDecision | null {
-  if (!event.tombstoned || !isPersonForgetterSurface(event.forgetterSurface)) return null;
+  const { forgetterSurface } = event;
+  if (!event.tombstoned || !isPersonForgetterSurface(forgetterSurface)) return null;
   if (!allowedScopeKeys.has(auditScopeKey(event.scope))) return null;
   return {
     decision: {
@@ -316,6 +327,7 @@ function projectForgetEvent(
       provenance: {
         initiatorSurface: event.initiatorSurface,
         sourceKind: "explicit-user-instruction",
+        forgetterSurface,
       },
       occurredAt: event.occurredAt,
       reason: "forgotten-by-person",
@@ -355,7 +367,7 @@ function projectCaptureEvent(
   if (memoryId === null) return null;
   const live = memoryId === undefined ? undefined : liveById.get(event.memoryId);
   return {
-    decision: buildProjectedDecision(event, parsed, memoryId, live?.status),
+    decision: buildProjectedDecision(event, parsed, memoryId, live),
     ledgerOrder,
   };
 }

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import type {
   GitChangedFile,
+  GitOperationInProgress,
   GitDiffScope,
   GitEditorBlameRequest,
   GitEditorBlameResponse,
@@ -26,6 +27,7 @@ import {
 import {
   GIT_REPOSITORY_SCHEMA_VERSION,
   isSafeGitRefName,
+  isGitObjectId,
 } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { isRootRelativeFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import {
@@ -38,9 +40,11 @@ import {
   type GitProcessResult,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
+import { gitOperationInProgressKind } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import { errorBody } from "./route-error.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   isCapTerminatedTruncation,
   observedGitRunner,
@@ -59,6 +63,7 @@ import {
   metadataIsSafe,
   requiresManagedRootAuthority,
   resolveRequestRoot,
+  resolveRoot,
   runFilesHandler,
 } from "./files.js";
 import { DENIED_MESSAGE } from "./files-deny.js";
@@ -159,7 +164,7 @@ export interface GitBranchListResponse {
   readonly repositoryRoot?: string | undefined;
   readonly available: boolean;
   readonly state: "available" | "unavailable" | "unsafe";
-  readonly reason?: GitRepositoryStatusResponse["reason"] | undefined;
+  readonly reason?: GitRepositoryStatusResponse["reason"];
   readonly message?: string | undefined;
   readonly branches: readonly GitBranchListEntry[];
   /** The branch HEAD names when that branch has no commit yet (a fresh `git init`); it is in no list. */
@@ -392,6 +397,29 @@ export async function resolveRepository(
   if (await lacksManagedRootReadAuthority(deps, ctx, selectedRoot.realRoot)) {
     return genericUnavailable(selectedRoot.root, "unknown");
   }
+  return resolveAuthorizedGitRepository(selectedRoot, options);
+}
+
+export async function resolveConnectedGitRepository(
+  root: string,
+  correlationId: string,
+  deps: UiHandlerDeps,
+  options: NormalizedGitRouteOptions,
+): Promise<RepositoryContext | GitRepositoryStatusResponse> {
+  if (requestsManagedRootAuthority(deps, root)) return genericUnavailable(root, "unknown");
+  const selected = await resolveRoot(deps.store, root, deps.redactor, correlationId);
+  if (await isResolvedManagedRoot(deps.managedTaskWorkspaceRoot, selected.realRoot))
+    return genericUnavailable(root, "unknown");
+  const repository = await resolveAuthorizedGitRepository(selected, options);
+  return "available" in repository || repository.selectedRootPrefix === ""
+    ? repository
+    : repositoryRootOutsideRoot(selected.root);
+}
+
+async function resolveAuthorizedGitRepository(
+  selectedRoot: { readonly root: string; readonly realRoot: string },
+  options: NormalizedGitRouteOptions,
+): Promise<RepositoryContext | GitRepositoryStatusResponse> {
   const membership = await resolveGitMembership(selectedRoot.realRoot, options.runner, {
     timeoutMs: options.timeoutMs,
     ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
@@ -424,6 +452,35 @@ export async function resolveRepository(
   };
 }
 
+export type GitReadParameter =
+  "includeIgnored" | "path" | "scope" | "startLine" | "maxLines" | "limit" | "skip";
+
+export interface GitReadRequest {
+  readonly correlationId: RouteContext["correlationId"];
+  readonly exactDiffPath?: true;
+  readonly parameter: (name: GitReadParameter) => string | null;
+  readonly resolve: (options: NormalizedGitRouteOptions) => ReturnType<typeof resolveRepository>;
+}
+
+export function gitHttpReadRequest(ctx: RouteContext, deps: UiHandlerDeps): GitReadRequest {
+  return {
+    correlationId: ctx.correlationId,
+    parameter: (name) => ctx.url.searchParams.get(name),
+    resolve: (options) => resolveRepository(ctx, deps, options),
+  };
+}
+
+export function gitHttpReadHandler(
+  read: (
+    ctx: GitReadRequest,
+    deps: UiHandlerDeps,
+    options?: GitRouteOptions,
+  ) => Promise<RouteResult>,
+): (ctx: RouteContext, deps: UiHandlerDeps, options?: GitRouteOptions) => Promise<RouteResult> {
+  return (ctx, deps, options): Promise<RouteResult> =>
+    read(gitHttpReadRequest(ctx, deps), deps, options);
+}
+
 const WHITESPACE = /\s/u;
 
 // Strips a trailing whitespace-run-then-`[...]` tracking annotation (e.g. " [ahead 1]") by
@@ -443,7 +500,10 @@ function stripTrackingSuffix(value: string): string {
   return value;
 }
 
-function parseBranch(header: string): { readonly branch?: string; readonly detached: boolean } {
+function parseBranch(header: string): {
+  readonly branch?: string;
+  readonly detached: boolean;
+} {
   if (header.includes("HEAD (no branch)") || header.includes("HEAD detached")) {
     return { detached: true };
   }
@@ -841,35 +901,42 @@ async function readUnbornBranch(
   return name.length > 0 && isSafeGitRefName(name) ? name : undefined;
 }
 
-export async function handleGitBranches(
-  ctx: RouteContext,
+export const handleGitBranches = gitHttpReadHandler(readGitBranches);
+
+function listGitBranches(
+  repo: RepositoryContext,
+  options: NormalizedGitRouteOptions,
+): Promise<GitProcessResult> {
+  return options.runner(
+    [
+      ...GIT_BASE_ARGS,
+      "-C",
+      repo.repositoryRoot,
+      "for-each-ref",
+      "--format=%(refname:short)%00%(objectname)%00%(HEAD)%00",
+      "refs/heads",
+    ],
+    gitProcessOptions(repo, options, options.maxStatusBytes),
+  );
+}
+
+export async function readGitBranches(
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions?: GitRouteOptions,
 ): Promise<RouteResult> {
   return runFilesHandler(async () => {
     const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
-    const repo = await resolveRepository(ctx, deps, options);
+    const repo = await ctx.resolve(options);
     if ("available" in repo) {
       return { status: 200, body: redacted(deps, unavailableBranchList(repo)) };
     }
-    const result = await options.runner(
-      [
-        ...GIT_BASE_ARGS,
-        "-C",
-        repo.repositoryRoot,
-        "for-each-ref",
-        "--format=%(refname:short)%00%(objectname)%00%(HEAD)%00",
-        "refs/heads",
-      ],
-      {
-        cwd: repo.repositoryRoot,
-        maxBytes: options.maxStatusBytes,
-        timeoutMs: options.timeoutMs,
-        ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
-      },
-    );
+    const result = await listGitBranches(repo, options);
     if (result.exitCode !== 0) {
-      return { status: 200, body: redacted(deps, branchListFailure(repo, result)) };
+      return {
+        status: 200,
+        body: redacted(deps, branchListFailure(repo, result)),
+      };
     }
     const branches = parseBranches(result.stdout);
     const unbornBranch = branches.some((entry) => entry.current)
@@ -1244,13 +1311,24 @@ async function runUntrackedDiff(
   return runSnapshotDiff(options, gitRelativePath, snapshot, maxBytes);
 }
 
+function diffPathArgs(path: string | undefined, exact: boolean): readonly string[] {
+  if (path === undefined) return [];
+  const args = ["--", literalGitPathspec(path)];
+  // Git descends directory pathspecs even in literal mode. Exclude children while keeping
+  // the exact leaf, including a deleted file that cannot be checked on the current disk.
+  if (exact) args.push(`:(exclude,literal)${path}/`);
+  return args;
+}
+
 async function runDiff(
   repo: RepositoryContext,
   options: NormalizedGitRouteOptions,
   staged: boolean,
   path: string | undefined,
-  maxBytes = options.maxDiffBytes,
+  bounds: { readonly maxBytes?: number; readonly exactPath?: true } = {},
 ): Promise<GitProcessResult> {
+  const maxBytes = bounds.maxBytes ?? options.maxDiffBytes;
+  const relativePath = gitPath(repo.selectedRootPrefix, path);
   const args = [
     ...GIT_BASE_ARGS,
     "-C",
@@ -1259,10 +1337,9 @@ async function runDiff(
     "--no-ext-diff",
     "--no-textconv",
     "--no-color",
+    ...(staged ? ["--cached"] : []),
+    ...diffPathArgs(relativePath, bounds.exactPath === true),
   ];
-  if (staged) args.push("--cached");
-  const relativePath = gitPath(repo.selectedRootPrefix, path);
-  if (relativePath !== undefined) args.push("--", literalGitPathspec(relativePath));
   const result = byteCapCutAsBoundedDiff(
     await options.runner(args, {
       ...gitProcessOptions(repo, options, maxBytes),
@@ -1282,9 +1359,11 @@ async function runDiff(
   return runUntrackedDiff(repo, options, relativePath, path, result, maxBytes);
 }
 
+export const handleGitStatus = gitHttpReadHandler(readGitStatus);
+
 // eslint-disable-next-line max-lines-per-function
-export async function handleGitStatus(
-  ctx: RouteContext,
+export async function readGitStatus(
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions?: GitRouteOptions,
 ): Promise<RouteResult> {
@@ -1292,12 +1371,9 @@ export async function handleGitStatus(
     // eslint-disable-next-line max-lines-per-function
     async () => {
       const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
-      const includeIgnored = parseBooleanOption(
-        ctx.url.searchParams.get("includeIgnored"),
-        "includeIgnored",
-      );
-      const path = validatePath(ctx.url.searchParams.get("path"));
-      const repo = await resolveRepository(ctx, deps, options);
+      const includeIgnored = parseBooleanOption(ctx.parameter("includeIgnored"), "includeIgnored");
+      const path = validatePath(ctx.parameter("path"));
+      const repo = await ctx.resolve(options);
       if ("available" in repo) {
         const body = { ...repo, maxChanges: options.maxChanges };
         return { status: 200, body: redacted(deps, body) };
@@ -1342,7 +1418,10 @@ export async function handleGitStatus(
             ? "Git blocked this repository because its ownership is unsafe."
             : "Git status is unavailable for this folder.",
         );
-        return { status: 200, body: redacted(deps, { ...body, maxChanges: options.maxChanges }) };
+        return {
+          status: 200,
+          body: redacted(deps, { ...body, maxChanges: options.maxChanges }),
+        };
       }
       const body = parseStatus(
         status.stdout,
@@ -1356,8 +1435,14 @@ export async function handleGitStatus(
       const untrackedDirectories = includeIgnored
         ? await untrackedDirectoryMetadata(repo, options, body)
         : undefined;
+      const headState = await readHeadState(
+        repo,
+        options,
+        operationStateReporter(ctx, deps, "/api/git/status"),
+      );
       const redactedBody = redacted(deps, {
         ...body,
+        ...headState,
         ...(untrackedDirectories === undefined ? {} : { untrackedDirectories }),
       });
       const pathFiltered = path !== undefined;
@@ -1367,6 +1452,78 @@ export async function handleGitStatus(
       };
     },
   );
+}
+
+/**
+ * Records, with the route's correlation id, a repository whose operation state Keiko could not
+ * read. The read itself goes on without the fact; every write refuses on the same state.
+ */
+export function operationStateReporter(
+  ctx: Pick<RouteContext, "correlationId">,
+  deps: UiHandlerDeps,
+  routeTemplate: string,
+): (error: unknown) => void {
+  return (error) => {
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+        operation: `GET ${routeTemplate}`,
+        source: "git-routes",
+        error,
+        redact: (value): string => String(deps.redactor(value)),
+      }),
+    );
+  };
+}
+
+/**
+ * The merge, rebase, cherry-pick or revert the repository is in the middle of. A state Keiko cannot
+ * read is reported and left out of the read; the write paths refuse on the same state.
+ */
+export async function readOperationInProgress(
+  repositoryRoot: string,
+  reportUnreadable: (error: unknown) => void,
+): Promise<GitOperationInProgress | undefined> {
+  try {
+    return await gitOperationInProgressKind(repositoryRoot);
+  } catch (error) {
+    reportUnreadable(error);
+    return undefined;
+  }
+}
+
+/**
+ * The commit HEAD names and the operation the repository is in the middle of. The v1 status header
+ * carries neither, so they are read apart; a read that fails leaves the field out.
+ */
+async function readHeadState(
+  repo: RepositoryContext,
+  options: NormalizedGitRouteOptions,
+  reportUnreadable: (error: unknown) => void,
+): Promise<{
+  readonly headCommit?: string;
+  readonly operationInProgress?: GitOperationInProgress;
+}> {
+  const [head, operationInProgress] = await Promise.all([
+    options.runner(
+      [...GIT_BASE_ARGS, "-C", repo.repositoryRoot, "rev-parse", "--verify", "--quiet", "HEAD"],
+      {
+        cwd: repo.repositoryRoot,
+        maxBytes: 1024,
+        timeoutMs: options.timeoutMs,
+        // An unborn branch has no commit: exit 1 is the answer, not a failed run.
+        expectedExitCodes: [1],
+        ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
+      },
+    ),
+    readOperationInProgress(repo.repositoryRoot, reportUnreadable),
+  ]);
+  const headCommit = head.exitCode === 0 ? head.stdout.trim() : "";
+  return {
+    ...(isGitObjectId(headCommit) ? { headCommit } : {}),
+    ...(operationInProgress === undefined ? {} : { operationInProgress }),
+  };
 }
 
 // The identity of what is staged: Git's raw listing of the staged changes names each path with its
@@ -1415,7 +1572,7 @@ async function stagedChangesDigest(
 }
 
 function prepareDiffContext<Scope>(
-  ctx: RouteContext,
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions: GitRouteOptions | undefined,
   scopeParser: (value: string | null) => Scope,
@@ -1426,13 +1583,13 @@ function prepareDiffContext<Scope>(
   readonly repository: ReturnType<typeof resolveRepository>;
 } {
   const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
-  const scope = scopeParser(ctx.url.searchParams.get("scope"));
-  const path = validatePath(ctx.url.searchParams.get("path"));
-  return { options, scope, path, repository: resolveRepository(ctx, deps, options) };
+  const scope = scopeParser(ctx.parameter("scope"));
+  const path = validatePath(ctx.parameter("path"));
+  return { options, scope, path, repository: ctx.resolve(options) };
 }
 
 function diffViewLog(
-  ctx: RouteContext,
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions: GitRouteOptions | undefined,
 ): DiffViewLog {
@@ -1440,9 +1597,11 @@ function diffViewLog(
   return { sink, correlationId: ctx.correlationId };
 }
 
+export const handleGitDiff = gitHttpReadHandler(readGitDiff);
+
 // eslint-disable-next-line max-lines-per-function
-export async function handleGitDiff(
-  ctx: RouteContext,
+export async function readGitDiff(
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions?: GitRouteOptions,
 ): Promise<RouteResult> {
@@ -1475,13 +1634,14 @@ export async function handleGitDiff(
       }
       await assertOptionalContainedGitPath(repo, path);
 
+      const bounds = ctx.exactDiffPath === true ? { exactPath: true as const } : undefined;
       const runs =
         scope === "all"
           ? await Promise.all([
-              runDiff(repo, options, true, path),
-              runDiff(repo, options, false, path),
+              runDiff(repo, options, true, path, bounds),
+              runDiff(repo, options, false, path, bounds),
             ])
-          : [await runDiff(repo, options, scope === "staged", path)];
+          : [await runDiff(repo, options, scope === "staged", path, bounds)];
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
         const reason = classifyFailure(failed);
@@ -1547,7 +1707,11 @@ export async function handleGitDiff(
 function boundedProcessOutput(
   result: GitProcessResult,
   maxBytes: number,
-): { readonly text: string; readonly totalBytes: number; readonly truncated: boolean } {
+): {
+  readonly text: string;
+  readonly totalBytes: number;
+  readonly truncated: boolean;
+} {
   const bytes = Buffer.byteLength(result.stdout, "utf8");
   return {
     text:
@@ -1563,7 +1727,11 @@ function isUnavailableReadFailure(result: GitProcessResult): boolean {
   return classifyGitFailure(result) === "unsafe-repository";
 }
 
-function correlatedGitError(ctx: RouteContext, code: string, message: string): RouteResult {
+function correlatedGitError(
+  ctx: Pick<RouteContext, "correlationId">,
+  code: string,
+  message: string,
+): RouteResult {
   return {
     status: 500,
     body: errorBody(code, message, ctx.correlationId ?? randomUUID()),
@@ -1591,7 +1759,7 @@ export const GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE = "/api/git/diff/structured";
 // route registered without path parameters can never leak one, and a future dynamic segment on
 // one of these routes could not smuggle a customer-chosen value through this diagnostic either.
 function gitReadErrorBody(
-  ctx: RouteContext,
+  ctx: Pick<RouteContext, "correlationId">,
   deps: UiHandlerDeps,
   error: unknown,
   code: string,
@@ -1615,7 +1783,7 @@ function gitReadErrorBody(
 }
 
 async function runGitDiffHandler(
-  ctx: RouteContext,
+  ctx: Pick<RouteContext, "correlationId">,
   deps: UiHandlerDeps,
   work: () => Promise<RouteResult>,
   routeTemplate: string,
@@ -1688,26 +1856,28 @@ export async function handleGitStructuredDiff(
     deps,
     async () => {
       const { options, scope, path, repository } = prepareDiffContext(
-        ctx,
+        gitHttpReadRequest(ctx, deps),
         deps,
         rawOptions,
         parseStructuredScope,
       );
       const repo = await repository;
       if ("available" in repo) {
-        return { status: 200, body: redacted(deps, unavailableStructuredDiff(scope)) };
+        return {
+          status: 200,
+          body: redacted(deps, unavailableStructuredDiff(scope)),
+        };
       }
       if (path !== undefined) await assertContainedGitPath(repo, path);
-      const result = await runDiff(
-        repo,
-        options,
-        scope === "staged",
-        path,
-        GIT_EDITOR_DIFF_MAX_BYTES,
-      );
+      const result = await runDiff(repo, options, scope === "staged", path, {
+        maxBytes: GIT_EDITOR_DIFF_MAX_BYTES,
+      });
       if (result.exitCode !== 0) {
         if (isUnavailableReadFailure(result)) {
-          return { status: 200, body: redacted(deps, unavailableStructuredDiff(scope)) };
+          return {
+            status: 200,
+            body: redacted(deps, unavailableStructuredDiff(scope)),
+          };
         }
         return correlatedGitError(
           ctx,
@@ -1715,18 +1885,21 @@ export async function handleGitStructuredDiff(
           "Git diff is unavailable for this folder.",
         );
       }
-      return { status: 200, body: redacted(deps, structuredDiffBody(scope, repo, result)) };
+      return {
+        status: 200,
+        body: redacted(deps, structuredDiffBody(scope, repo, result)),
+      };
     },
     GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE,
   );
 }
 
-function parseBlameRequest(ctx: RouteContext): GitEditorBlameRequest {
+function parseBlameRequest(ctx: GitReadRequest): GitEditorBlameRequest {
   const request = {
     schemaVersion: GIT_EDITOR_SCHEMA_VERSION,
-    path: requiredPath(ctx.url.searchParams.get("path")),
-    startLine: parsePositiveInteger(ctx.url.searchParams.get("startLine"), "startLine"),
-    maxLines: parsePositiveInteger(ctx.url.searchParams.get("maxLines"), "maxLines"),
+    path: requiredPath(ctx.parameter("path")),
+    startLine: parsePositiveInteger(ctx.parameter("startLine"), "startLine"),
+    maxLines: parsePositiveInteger(ctx.parameter("maxLines"), "maxLines"),
   };
   const parsed = parseGitEditorBlameRequest(request);
   if (!parsed.ok) {
@@ -1789,15 +1962,17 @@ function blameBody(
   };
 }
 
-export async function handleGitBlame(
-  ctx: RouteContext,
+export const handleGitBlame = gitHttpReadHandler(readGitBlame);
+
+export async function readGitBlame(
+  ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions?: GitRouteOptions,
 ): Promise<RouteResult> {
   return runFilesHandler(async () => {
     const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
     const request = parseBlameRequest(ctx);
-    const repo = await resolveRepository(ctx, deps, options);
+    const repo = await ctx.resolve(options);
     if ("available" in repo) {
       return { status: 200, body: redacted(deps, unavailableBlame(request)) };
     }

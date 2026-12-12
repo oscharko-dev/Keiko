@@ -1828,7 +1828,7 @@ describe("combined Jira review admission parity", () => {
       jiraAction: { canonicalId: "keiko.jira.draft", arguments: () => reference },
     });
     const jira = useDraftRemote(f);
-    const store = f.deps.jiraDraftStore;
+    const store = f.deps.connectorDraftStore;
     const staged = store?.append(f.chatId, undefined, store.connectionOf(f.chatId) ?? "unbound", [
       { ref: "epic", projectId: "10000", issueTypeId: "10001", fields: { summary: "Epic" } },
       {
@@ -1934,7 +1934,7 @@ describe("combined Jira review admission parity", () => {
         { timeout: 8_000, interval: 10 },
       );
       if (approval === undefined) throw new TypeError("Missing draft approval");
-      const stored = f.deps.jiraDraftStore?.peek(String(reference(f).draftId), f.chatId);
+      const stored = f.deps.connectorDraftStore?.peek(String(reference(f).draftId), f.chatId);
       expect(JSON.stringify(stored)).toContain("Goal (Spec A.pdf · page 2).");
       expect(JSON.stringify(stored)).not.toContain("Goal [1]");
       expect(stored?.digest).toBe(reference(f).draftDigest);

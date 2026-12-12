@@ -20,6 +20,20 @@ function template(frontMatter: readonly string[], body = "# Story\n\n## Context\
 const MINIMAL = ["keiko: jira-issue-template", "version: 1", "project: abc", "issueType: Story"];
 const VALID = [...MINIMAL, "activateOn: [create]"];
 
+it.each([
+  ["intro\n\tMARKER", true],
+  ["\n---\nproject: A\n---\n    MARKER", true],
+  ["````\ncode\n```\nMARKER\n````", true],
+  ["~~~\ncode\n```\nMARKER", true],
+  ["```\ncode\n``` js\nMARKER", true],
+  ["```x```\nMARKER", false],
+  ["\t```\nMARKER", false],
+] as const)("preserves Jira's misplaced marker policy for %j", (source, detected) => {
+  expect(
+    mentionsJiraIssueTemplateMarker(source.replace("MARKER", "keiko: jira-issue-template")),
+  ).toBe(detected);
+});
+
 describe("guided Jira template metadata", () => {
   it("reads blank draft selections and preserves unrelated block rules and comments during edits", () => {
     const frontMatter = [

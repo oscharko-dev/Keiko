@@ -13,6 +13,7 @@ import type {
   CodingWorkbenchRuntimeDelegationUsage,
   EditorAgentGovernedAuthorityReference,
 } from "@oscharko-dev/keiko-contracts";
+import type { ConnectedRepositoryChatToolAuthoritySubject } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { Chat } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { UiHandlerDeps } from "./deps.js";
 import type { AcceptedJiraChatTurn } from "./atlassian/jiraChatAuthority.js";
@@ -26,6 +27,7 @@ import { chatToolTurnBudget } from "./chat-tool-turn-budget.js";
 export type LocalChatSourceSubject =
   | KnowledgeChatToolAuthoritySubject
   | ConnectedFolderChatToolAuthoritySubject
+  | ConnectedRepositoryChatToolAuthoritySubject
   | GitHubChatToolAuthoritySubject;
 export type LocalChatSourceScope = "knowledge.read" | "folder.read" | "source-control.read";
 
@@ -44,7 +46,7 @@ export type LocalChatSourceEnvelope<
   Scope extends LocalChatSourceScope,
 > = ChatToolAuthorityEnvelope & {
   readonly subject: Subject;
-  readonly connectorScopes: readonly [Scope];
+  readonly connectorScopes: readonly [Scope] | readonly [Scope, "source-control.write"];
 };
 
 export interface LocalChatSourceAuthorityFailure {
@@ -154,11 +156,20 @@ function isSourceEnvelope<
   source: LocalChatSource<Subject, Scope>,
   envelope: ChatToolAuthorityEnvelope,
 ): envelope is LocalChatSourceEnvelope<Subject, Scope> {
+  const expected = sourceScopes(source);
   return (
     envelope.subject.kind === source.kind &&
-    envelope.connectorScopes.length === 1 &&
-    envelope.connectorScopes[0] === source.scope
+    envelope.connectorScopes.length === expected.length &&
+    expected.every((scope, index) => envelope.connectorScopes[index] === scope)
   );
+}
+
+function sourceScopes<Subject extends LocalChatSourceSubject, Scope extends LocalChatSourceScope>(
+  source: LocalChatSource<Subject, Scope>,
+): LocalChatSourceEnvelope<Subject, Scope>["connectorScopes"] {
+  return source.kind === "github-pod" || source.kind === "connected-repository"
+    ? [source.scope, "source-control.write"]
+    : [source.scope];
 }
 
 function prepare<Subject extends LocalChatSourceSubject, Scope extends LocalChatSourceScope>(
@@ -179,7 +190,7 @@ function prepare<Subject extends LocalChatSourceSubject, Scope extends LocalChat
       turn.correlationId,
     );
   const requestedMode = deps.store.findChatById(turn.chatId)?.toolMode ?? CHAT_TOOL_DEFAULT_MODE;
-  const scopes: readonly [Scope] = [source.scope];
+  const scopes = sourceScopes(source);
   return {
     ok: true,
     envelope: acceptedChatToolAuthorityEnvelope(
@@ -246,7 +257,7 @@ function resolve<Subject extends LocalChatSourceSubject, Scope extends LocalChat
       { subject, readiness: "mode-changed" },
       correlationId,
     );
-  const scopes: readonly [Scope] = [source.scope];
+  const scopes = sourceScopes(source);
   return recordChatAuthorityResult(
     "current-state",
     { ok: true, envelope: { ...envelope, subject: envelope.subject, connectorScopes: scopes } },
@@ -255,7 +266,7 @@ function resolve<Subject extends LocalChatSourceSubject, Scope extends LocalChat
   );
 }
 
-/** One lifecycle for a read-only Chat source. */
+/** Shared authority lifecycle for Chat sources. */
 export function createLocalChatSourceAuthority<
   Subject extends LocalChatSourceSubject,
   Scope extends LocalChatSourceScope,

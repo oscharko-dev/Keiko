@@ -31,10 +31,12 @@ function pendingApproval(
   draftItemRefs?: readonly string[],
 ): ChatWriteApprovalEntry {
   const subject = facts.envelope.subject;
+  const { reciprocalLink, ...reviewed } = action;
   return {
     subject,
     authority,
     approvalProofDigest: null,
+    ...(reciprocalLink === true ? { reciprocalLink } : {}),
     ...(draftItemRefs === undefined ? {} : { draftItemRefs }),
     approval: {
       kind: "jira-chat-write",
@@ -42,10 +44,22 @@ function pendingApproval(
       podId: subject.podId,
       bindingGeneration: subject.bindingGeneration,
       authenticationGeneration: subject.authenticationGeneration,
-      ...action,
+      ...reviewed,
       ...chatWriteApprovalTiming(facts, now),
     },
   };
+}
+
+/** The two native destinations of a reciprocal link each need a person-confirmed write. */
+export function jiraChatWriteDisposition(
+  operation: JiraChatWriteActionIdentity["operation"],
+  envelope: JiraChatAuthorityEnvelope,
+  reciprocalLink: boolean,
+): "denied" | "allowed" | "review-required" {
+  const policy = decideAtlassianEnvelopeAction(JIRA_MANAGED_ACTION_TYPES[operation], envelope);
+  if (policy.kind === "allowed" && reciprocalLink && operation === "jira.upsert-remote-link")
+    return "review-required";
+  return policy.kind === "allowed" || policy.kind === "review-required" ? policy.kind : "denied";
 }
 
 const owner = createChatWriteApprovalOwner<
@@ -58,11 +72,11 @@ const owner = createChatWriteApprovalOwner<
   matchesEntry: (entry) => entry.approval.kind === "jira-chat-write",
   policy: (entry, envelope) => {
     if (entry.approval.kind !== "jira-chat-write") return "denied";
-    const policy = decideAtlassianEnvelopeAction(
-      JIRA_MANAGED_ACTION_TYPES[entry.approval.operation],
+    return jiraChatWriteDisposition(
+      entry.approval.operation,
       envelope,
+      entry.reciprocalLink === true,
     );
-    return policy.kind === "allowed" || policy.kind === "review-required" ? policy.kind : "denied";
   },
   pending: pendingApproval,
 });

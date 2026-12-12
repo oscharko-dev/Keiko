@@ -76,7 +76,7 @@ async function mockModelList(
 async function openChatModelDropdown(page: Page): Promise<void> {
   await page.goto(`/${launcherPairingFragment("dropdown-tooltips")}`);
   await runVisibleReadiness(page);
-  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page
     .getByRole("dialog", { name: "New Chat window" })
     .getByRole("button", { name: "Open Chat" })
@@ -90,7 +90,7 @@ async function openChatModelDropdown(page: Page): Promise<void> {
 }
 
 async function createFreshChatWindow(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "New chat" }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page
     .getByRole("dialog", { name: "New Chat window" })
     .getByRole("button", { name: "Open Chat" })
