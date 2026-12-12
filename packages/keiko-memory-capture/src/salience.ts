@@ -832,7 +832,8 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     const option = chosenOption(claim);
     if (option === undefined) return [];
     const evidence = CHOICE_CONDITION_RE.test(clause.slice(claim.length)) ? clause : claim;
-    const comparison = admittedComparison(clauses[index - 1], option, input);
+    const comparison = admittedComparison(clauses[index - 1], option.key, input);
+    if (!option.clear && comparison === undefined) return [];
     if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);
     return [{ claim, evidence }];
   });

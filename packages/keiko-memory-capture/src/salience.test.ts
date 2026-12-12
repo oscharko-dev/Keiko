@@ -376,6 +376,46 @@ describe("extractSalientMemories", () => {
 
   it.each([
     {
+      earlier: "I compared the workshop in Bonn and independent study",
+      variants: "I compared the workshop in Bonn and the workshop in Ulm",
+      choice: "I chose the workshop in Ulm",
+      ambiguous: "I chose the workshop",
+    },
+    {
+      earlier: "Ich habe den Kurs in Bonn und ein Selbststudium verglichen",
+      variants: "Ich habe den Kurs in Bonn und den Kurs in Ulm verglichen",
+      choice: "Ich wähle den Kurs in Ulm",
+      ambiguous: "Ich wähle den Kurs",
+    },
+  ])("retains qualifiers that distinguish two options ($choice)", async (row) => {
+    expect(await learn(`${row.earlier}. ${row.choice}.`, [])).toEqual([]);
+    const [selected] = candidates(await learn(`${row.variants}. ${row.choice}.`, []));
+    expect(selected?.proposal.body).toBe(row.choice);
+    expect(selected?.proposal.payload).toMatchObject({
+      entries: [
+        { key: "decision", value: row.choice },
+        { key: "comparison", value: row.variants },
+      ],
+    });
+    expect(await learn(`${row.variants}. ${row.ambiguous}.`, [])).toEqual([]);
+  });
+
+  it.each([
+    [
+      "I picked up a parcel before lunch. I picked up groceries for the weekend.",
+      "I picked the smaller kit rather than the larger kit",
+    ],
+    ["Ich nehme morgens den Bus. Ich nehme einen Umweg nach Hause.", "Ich nehme Filz statt Wolle"],
+  ])(
+    "treats a routine action as a decision only with a stated choice (%s)",
+    async (routine, decision) => {
+      expect(await learn(routine, [])).toEqual([]);
+      expect(bodies(await learn(`${decision}.`, []))).toEqual([decision]);
+    },
+  );
+
+  it.each([
+    {
       previous: "I have a new rule for my invoices.",
       text: "They must always show the currency.",
       body: "My invoices must always show the currency",

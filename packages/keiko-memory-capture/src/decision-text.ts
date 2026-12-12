@@ -5,27 +5,36 @@ const LEADING_CONJUNCTION_RE = /^(?:and|und|but|aber|doch)\s+/iu;
 
 const CHOICE_OPENERS = [
   /^i\s+(?:have\s+)?(?:decided\s+(?:on|to)|chosen)\s+/iu,
-  /^i\s+(?:chose|choose|opted\s+for|went\s+with)\s+/iu,
-  /^i\s+(?:select(?:ed)?|pick(?:ed)?|settled\s+on)\s+/iu,
-  /^ich\s+(?:(?:entscheide|entschied)\s+mich\s+für|wähle|wählte|nehme|nahm)\s+/iu,
+  /^i\s+(?:chose|choose|opted\s+for|went\s+with|settled\s+on)\s+/iu,
+  /^ich\s+(?:(?:entscheide|entschied)\s+mich\s+für|wähle|wählte)\s+/iu,
 ];
+const ENGLISH_ACTION_OPENER = /^i\s+(?:select(?:ed)?|pick(?:ed)?)\s+/iu;
+const GERMAN_ACTION_OPENER = /^ich\s+(?:nehme|nahm)\s+/iu;
+const PICKUP_OPENER = /^i\s+pick(?:ed)?\s+up\b/iu;
 const GERMAN_PERFECT_OPENER = /^ich\s+habe\s+mich\s+für\s+/iu;
 const GERMAN_PERFECT_CLOSER = /\bentschieden\b/iu;
 
-function finiteChoiceOpening(text: string): string | undefined {
-  for (const pattern of CHOICE_OPENERS) {
-    const opener = pattern.exec(text)?.[0];
-    if (opener !== undefined) return opener;
-  }
-  return undefined;
+interface ChoiceOpening {
+  readonly text: string;
+  readonly clear: boolean;
 }
 
-export function choiceOpening(text: string): string | undefined {
+function finiteChoiceOpening(text: string): ChoiceOpening | undefined {
+  for (const pattern of CHOICE_OPENERS) {
+    const opener = pattern.exec(text)?.[0];
+    if (opener !== undefined) return { text: opener, clear: true };
+  }
+  if (PICKUP_OPENER.test(text)) return;
+  const action = ENGLISH_ACTION_OPENER.exec(text)?.[0] ?? GERMAN_ACTION_OPENER.exec(text)?.[0];
+  return action === undefined ? undefined : { text: action, clear: false };
+}
+
+function choiceOpening(text: string): ChoiceOpening | undefined {
   const finite = finiteChoiceOpening(text);
   if (finite !== undefined) return finite;
   const perfect = GERMAN_PERFECT_OPENER.exec(text)?.[0];
   return perfect !== undefined && GERMAN_PERFECT_CLOSER.test(text.slice(perfect.length))
-    ? perfect
+    ? { text: perfect, clear: true }
     : undefined;
 }
 
@@ -86,7 +95,7 @@ export function decisionClauseForEvidence(sentence: string, evidence: string): s
 }
 
 const OPTION_ARTICLE = /^(?:an?|the|ein(?:e|en|em|er|es)?|d(?:er|ie|as|en|em))\s+/iu;
-const OPTION_QUALIFIER = /(?<!\s)\s+(?:for|für|fuer|in|at|an|am|auf|im|zum|zur)\s+/iu;
+const OPTION_QUALIFIER = /^ (?:for|für|fuer|in|at|an|am|auf|im|zum|zur) /u;
 const TRAILING_GERMAN_VERB = /(?<!\s)\s+(?:entschieden|verglichen|abgewogen)$/iu;
 const COMPARISON_JOIN = /(?<!\s)\s+(?:and|und|with|mit|against|gegen|versus)\s+/iu;
 const COMPARISON_OPENER = /^(?:i\s+(?:compared|weighed)|ich\s+(?:verglich|wog))\s+/iu;
@@ -94,8 +103,7 @@ const COMPARISON_PERFECT_OPENER = /^ich\s+habe\s+/iu;
 const COMPARISON_PERFECT_CLOSER = /\b(?:verglichen|abgewogen)$/iu;
 
 function optionKey(text: string): string {
-  const option = text.split(OPTION_QUALIFIER, 1)[0] ?? "";
-  return option
+  return text
     .trim()
     .replace(TRAILING_GERMAN_VERB, "")
     .replace(OPTION_ARTICLE, "")
@@ -104,10 +112,26 @@ function optionKey(text: string): string {
     .replaceAll(/\s+/gu, " ");
 }
 
-export function chosenOption(claim: string): string | undefined {
+const UNAMBIGUOUS_ALTERNATIVE = /\S\s+(?:rather\s+than|instead\s+of|(?:an)?statt|gegenüber)\s+\S/iu;
+
+export function chosenOption(
+  claim: string,
+): { readonly key: string; readonly clear: boolean } | undefined {
   const opener = choiceOpening(claim);
   if (opener === undefined) return;
-  return optionKey(claim.slice(opener.length)) || undefined;
+  const key = optionKey(claim.slice(opener.text.length));
+  return key === ""
+    ? undefined
+    : { key, clear: opener.clear || UNAMBIGUOUS_ALTERNATIVE.test(claim) };
+}
+
+// Keep the full qualifiers in each alternative. A shorter reference can resolve to one
+// immediately preceding option only if its complete wording names exactly one of them.
+function namesOption(chosen: string, available: string): boolean {
+  return (
+    available === chosen ||
+    (available.startsWith(chosen) && OPTION_QUALIFIER.test(available.slice(chosen.length)))
+  );
 }
 
 export function comparisonIncludesOption(comparison: string, option: string): boolean {
@@ -121,6 +145,6 @@ export function comparisonIncludesOption(comparison: string, option: string): bo
     first !== "" &&
     second !== "" &&
     first !== second &&
-    options.includes(option)
+    options.filter((available) => namesOption(option, available)).length === 1
   );
 }

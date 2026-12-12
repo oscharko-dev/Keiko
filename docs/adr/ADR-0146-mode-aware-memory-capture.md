@@ -276,8 +276,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   person's words in the clause for that fact. A stated end that has passed means the fact is over,
   so nothing is stored.
   A settled comparison keeps both options in the decision's words or in its key-value payload
-  when the person explicitly compared the same option in the immediately preceding clause of the
-  same turn. Each part passes admission. Recall uses the comparison terms in the existing lexical
+  when the person explicitly compared that option in the immediately preceding clause of the
+  same turn. Option identifiers keep their qualifiers, and a shorter reference must uniquely name
+  one alternative. Each part passes admission. Recall uses the comparison terms in the existing lexical
   ranking and fits each detail within the existing budget. A comparison that supplied a lexical
   match gets the first chance to fit.
   A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
@@ -428,7 +429,8 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   repeat or replaces a reversed or negated one; any other sentence is left to the model, so it never
   stores a second, possibly contradicting preference (Issue #4228).
 - **Paired statements.** A complete, explicitly stated choice from a comparison or from two decision
-  clauses passes the same admission and relation checks even if the model misses part of it. A
+  clauses passes the same admission and relation checks even if the model misses part of it.
+  An ordinary action verb needs an unambiguous alternative or an admitted comparison. A
   concrete rule after an owned-topic announcement can use that topic to bind its pronoun, so an
   empty extraction or repeat produces the same procedural fact. An announcement without a concrete
   rule contributes no fact. These candidates share the existing per-message candidate allowance.

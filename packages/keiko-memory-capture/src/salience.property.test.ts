@@ -171,8 +171,13 @@ it("links only a full option from the comparison", async () => {
       english: random.pick(["dark", "light", "smooth"]),
       german: random.pick(["dunklen", "hellen", "glatten"]),
       join: random.pick([". ", "; "]),
+      places: random.pick([
+        ["Bonn", "Ulm"],
+        ["Kiel", "Fulda"],
+        ["Köln", "Jena"],
+      ] as const),
     }),
-    property: async ({ english, german, join }) => {
+    property: async ({ english, german, join, places: [first, second] }) => {
       const inputs = [
         [
           `I compared ${english} cork and linen`,
@@ -184,6 +189,16 @@ it("links only a full option from the comparison", async () => {
           `Ich wähle ${german} Kork`,
           `Ich wähle ${german} Schiefer`,
         ],
+        [
+          `I compared the class in ${first} and the class in ${second}`,
+          `I chose the class in ${second}`,
+          "I chose the class",
+        ],
+        [
+          `Ich habe den Kurs in ${first} und den Kurs in ${second} verglichen`,
+          `Ich wähle den Kurs in ${second}`,
+          "Ich wähle den Kurs",
+        ],
       ];
       for (const [comparison = "", matched = "", different = ""] of inputs) {
         expect(await learn(comparison + join + matched + ".", [])).toMatchObject([
@@ -194,5 +209,5 @@ it("links only a full option from the comparison", async () => {
       }
     },
   });
-  expect(checked).toBe(4 * runs);
+  expect(checked).toBe(8 * runs);
 });
