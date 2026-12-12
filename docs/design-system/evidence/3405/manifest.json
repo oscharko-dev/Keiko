@@ -1,7 +1,7 @@
 {
   "issue": 3405,
   "epic": 3403,
-  "generatedAt": "2026-12-12T11:55:57.412Z",
+  "generatedAt": "2026-12-12T12:18:30.031Z",
   "command": "npm run test:e2e:update-ui-1696",
   "requiredCiCommand": "npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage",
   "artifacts": [
@@ -24,7 +24,7 @@
     "manifest.json"
   ],
   "routeLedger": {
-    "updatePreflightGets": 23,
+    "updatePreflightGets": 22,
     "updatePreflightChecks": 0,
     "sessionStarts": 2,
     "remediationActions": 1
