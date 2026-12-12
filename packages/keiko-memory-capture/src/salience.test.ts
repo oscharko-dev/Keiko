@@ -607,6 +607,30 @@ describe("extractSalientMemories", () => {
     expect(learned?.proposal.provenance.sensitivity).toBe("confidential");
   });
 
+  it.each([
+    {
+      text: "I always write reports in English. I chose ash over oak. I chose cork over slate. I chose linen over wool.",
+      rule: ["Always writes reports in English", "I always write reports in English"],
+      choice: "I chose ash over oak",
+    },
+    {
+      text: "Ich schreibe Berichte immer auf Englisch. Ich wähle Esche statt Eiche. Ich wähle Kork statt Schiefer. Ich wähle Leinen statt Wolle.",
+      rule: ["Schreibt Berichte immer auf Englisch", "Ich schreibe Berichte immer auf Englisch"],
+      choice: "Ich wähle Esche statt Eiche",
+    },
+  ])("keeps the model's valid facts ahead of fallback-only choices ($choice)", async (row) => {
+    const [ruleBody = "", ruleEvidence = ""] = row.rule;
+    const learned = bodies(
+      await learn(row.text, [
+        fact(ruleBody, ruleEvidence, { type: "procedural" }),
+        fact(row.choice, row.choice, { type: "decision" }),
+      ]),
+    );
+    expect(learned).toHaveLength(3);
+    expect(learned).toContain(ruleEvidence);
+    expect(learned).toContain(row.choice);
+  });
+
   it("carries an English decision's reason and leaves other types without a payload", async () => {
     const [decision] = candidates(
       await learn("I decided on a local queue because it works offline.", [

@@ -946,6 +946,19 @@ function finishesStatedFact(item: RawSalienceItem, outcome: SalienceOutcome): bo
   );
 }
 
+function withFallbackOnly(
+  accepted: readonly SalienceOutcome[],
+  fallbackOnly: readonly SalienceOutcome[],
+): readonly SalienceOutcome[] {
+  const outcomes = [...accepted];
+  for (const outcome of fallbackOnly) {
+    if (outcomes.length >= MAX_CANDIDATES) break;
+    const evidence = evidenceOf(outcome);
+    if (evidence === null || !isRepeatInTurn(evidence, outcomes)) outcomes.push(outcome);
+  }
+  return outcomes;
+}
+
 function settleItems(
   items: readonly RawSalienceItem[],
   turn: LearningTurn,
@@ -957,10 +970,19 @@ function settleItems(
   readonly statedPreferenceCount: number;
 } {
   const stated = takeStatedItems(turn, sentences, choices, items);
+  // A stated fact the model also proposed keeps its place; facts only the fallback found take the
+  // places the model's own valid facts leave, so they never crowd one out (#4684).
+  const enriched = stated.filter((outcome) =>
+    items.some((item) => finishesStatedFact(item, outcome)),
+  );
   const pending = items.filter(
     (item) => !stated.some((outcome) => finishesStatedFact(item, outcome)),
   );
-  const outcomes = collectOutcomes(pending, turn, stated);
+  const fromModel = collectOutcomes(pending, turn, enriched);
+  const outcomes = withFallbackOnly(
+    fromModel,
+    stated.filter((outcome) => !enriched.includes(outcome)),
+  );
   if (outcomes.length > 0)
     return { outcomes, statedFactCount: stated.length, statedPreferenceCount: 0 };
   const preferences = collectOutcomes(statedPreferenceItems(turn.input.userText, turn.known), {
