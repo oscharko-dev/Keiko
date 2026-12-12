@@ -19,6 +19,7 @@ import { protectMarkdownSkillRequest } from "./markdown-skill-admission.js";
 import { gatewayAssemblyOutputAllocation } from "./chat-prompt-budget.js";
 import { beginAppSessionOperation } from "./coding-app-session/appSessionReadAuthority.js";
 import {
+  admitChatTurnAttempt,
   chatTurnBrowserSessionEnded,
   chatTurnBrowserSessionRefusal,
   withChatTurnBrowserSession,
@@ -1101,16 +1102,21 @@ function sessionGuardedStreamCall(
 ): StreamCall {
   const ended = deps.chatTurnBrowserSessionEnded;
   if (ended === undefined) return call;
-  const check = (): void => {
-    if (!ended()) return;
+  const refuse = (): void => {
     chatTurnBrowserSessionRefusal(deps, correlationId, STREAM_OP);
     controller.abort();
     controller.signal.throwIfAborted();
   };
-  // Checked at the call and again on every physical attempt, a gateway transport retry included.
+  // Checked at the call; each physical attempt, a gateway transport retry included, is checked
+  // again and counted for the turn.
   return (request, signal) => {
-    check();
-    return call(withAttemptCheck(request, check), signal);
+    if (ended()) refuse();
+    return call(
+      withAttemptCheck(request, () => {
+        if (!admitChatTurnAttempt(deps)) refuse();
+      }),
+      signal,
+    );
   };
 }
 
