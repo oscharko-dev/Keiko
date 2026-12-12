@@ -718,6 +718,12 @@ describe("OpenAiAdapter.callStream through a LiteLLM proxy", () => {
       false,
     ],
     [
+      "a rejection under the usage policies without a status",
+      { message: "This request violates our usage policies." },
+      ModelRefusalError,
+      false,
+    ],
+    [
       "a policy violation code without a status",
       { message: "Request rejected.", code: "content_policy_violation" },
       ModelRefusalError,

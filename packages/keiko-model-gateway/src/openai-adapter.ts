@@ -1462,7 +1462,7 @@ function contextOverflowError(
   return error;
 }
 
-const MODEL_REFUSAL_SIGNAL = /content[_ -]?filter|refus|safety|policy/;
+const MODEL_REFUSAL_SIGNAL = /content[_ -]?filter|refus|safety|polic(?:y|ies)/;
 
 function isModelRefusal(payload: unknown): boolean {
   return MODEL_REFUSAL_SIGNAL.test(errorSignal(payload));

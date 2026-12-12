@@ -1607,7 +1607,11 @@ function ChatPendingTurn({
       <div className="chat-turn chat-turn-pending">
         <div className="chat-turn-cell chat-turn-prompt" />
         <div className={`chat-turn-cell chat-turn-answer ${styles.modelSpeedRow}`}>
-          {tool ?? <ModelSpeedIndicator view={modelSpeed} />}
+          {tool === null ? (
+            <ModelSpeedIndicator view={modelSpeed} />
+          ) : (
+            <WaitStatusRegion>{tool}</WaitStatusRegion>
+          )}
         </div>
       </div>
     );
@@ -1618,6 +1622,16 @@ function ChatPendingTurn({
       notice={tool ?? <ChatModelProgressNotice view={modelSpeed} retrying={modelServiceRetrying} />}
       onCancelGrounded={hasGroundingScope(activeChat) ? onCancelGrounded : undefined}
     />
+  );
+}
+
+// The calm wait sentences appear seconds after the row: a polite status region that is already in
+// the page when they do, so a screen reader announces them (their per-second clock is hidden).
+function WaitStatusRegion({ children }: { readonly children: ReactNode }): ReactNode {
+  return (
+    <span className="chatw-wait-status" role="status" aria-live="polite">
+      {children}
+    </span>
   );
 }
 
@@ -1637,7 +1651,7 @@ function ChatTypingRow({
       <div className="chat-turn-cell chat-turn-answer">
         <div className="chatw-typing-row">
           {typing ? <TypingBubble /> : null}
-          {notice}
+          <WaitStatusRegion>{notice}</WaitStatusRegion>
           {onCancelGrounded === undefined ? null : (
             <button
               type="button"

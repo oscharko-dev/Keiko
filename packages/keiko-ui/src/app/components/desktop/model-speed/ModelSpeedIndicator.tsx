@@ -76,18 +76,18 @@ function speedDetails(
       });
 }
 
-/**
- * A small pill beside the answer while the model streams: the rolling rate, coloured and shaped by
- * its level, the level's word, and the details (time to the first token too) on hover and as its
- * accessible name. Nothing while the model has not started, no rate can be told yet, or the text has
- * not grown for `MODEL_SPEED_QUIET_MS` (the model runs a tool or thinks, and is not slow).
- */
 /** Whether the indicator shows: the model streams, a rate is known and the text grew lately. */
 export function modelSpeedShown(view: ModelSpeedView | undefined): view is ModelSpeedView {
   if (view?.phase !== "streaming" || view.tokensPerSecond === undefined) return false;
   return view.lastTextAt !== undefined && view.now - view.lastTextAt <= MODEL_SPEED_QUIET_MS;
 }
 
+/**
+ * A small pill beside the answer while the model streams: the rolling rate, coloured and shaped by
+ * its level, the level's word, and the details (time to the first token too) on hover and as its
+ * accessible name. Nothing while the model has not started, no rate can be told yet, or the text has
+ * not grown for `MODEL_SPEED_QUIET_MS` (the model runs a tool or thinks, and is not slow).
+ */
 export function ModelSpeedIndicator({
   view,
 }: {
@@ -142,13 +142,6 @@ export function ModelWaitNotice({
   );
 }
 
-/**
- * The Chat's waiting row before any text is shown: the model's speed once it produces (one long
- * paragraph is published only at its end), else the calm wait notice. Only a failure before any
- * published text is retried, so while the service is retried the row says so instead of a speed:
- * output the failed attempt produced (reasoning, held-back text) was never shown. Once a retry
- * answers, the step's count goes on from what the failed attempt had produced.
- */
 // A step whose measurement has not started yet: nothing produced, no time counted.
 const NO_MODEL_OUTPUT: ModelSpeedView = {
   elapsedMs: 0,
@@ -160,6 +153,13 @@ const NO_MODEL_OUTPUT: ModelSpeedView = {
   now: 0,
 };
 
+/**
+ * The Chat's waiting row before any text is shown: the model's speed once it produces (one long
+ * paragraph is published only at its end), else the calm wait notice. Only a failure before any
+ * published text is retried, so while the service is retried the row says so instead of a speed:
+ * output the failed attempt produced (reasoning, held-back text) was never shown. Once a retry
+ * answers, the step's count goes on from what the failed attempt had produced.
+ */
 export function ChatModelProgressNotice({
   view,
   retrying,

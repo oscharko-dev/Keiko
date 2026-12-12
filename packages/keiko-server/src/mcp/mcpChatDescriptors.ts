@@ -21,10 +21,9 @@ import type { McpChatCatalogTool } from "./mcpChatCatalogConsumer.js";
 // Owner decision 2026-12-12: a call may work as long as the external client lets it (30 min). Before
 // its call cap starts, the client waits its bounded turn behind other calls' declaration checks on
 // the same connection and then re-checks the declarations under one listing deadline across all
-// pages, so both
-// phases count too and never eat into the call's own thirty minutes. The settlement grace on top
-// lets the client's own timeout answer first, so a slow server ends as that typed client failure
-// instead of the catalog's generic deadline.
+// pages, so both phases count too and never eat into the call's own thirty minutes. The settlement
+// grace on top lets the client's own timeout answer first, so a slow server ends as that typed
+// client failure instead of the catalog's generic deadline.
 const MCP_CHAT_CALL_MS =
   MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS +
   MCP_EXTERNAL_LIST_TIMEOUT_MS +

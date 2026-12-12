@@ -77,4 +77,25 @@ describe("watchBufferedModelStatus", () => {
       report.mock.calls.map(([message, meta]) => ({ message, meta })),
     );
   });
+
+  it("reports one diagnostic per run of failed reads, not one every poll", async () => {
+    vi.useFakeTimers();
+    const report = vi
+      .spyOn(diagnostics, "reportClientDiagnostic")
+      .mockImplementation(() => undefined);
+    const failure = new api.ApiError("INTERNAL", "HTTP 500", 500);
+    const read = vi
+      .spyOn(api, "readDesktopChatModelStatus")
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce({ state: "waiting" })
+      .mockRejectedValue(failure);
+    const stop = watchBufferedModelStatus(new AbortController().signal, vi.fn());
+    await vi.advanceTimersByTimeAsync(BUFFERED_MODEL_STATUS_POLL_MS * 6);
+    stop();
+    expect(read).toHaveBeenCalledTimes(6);
+    // Three failed reads, a good one, two failed again: two runs, two diagnostics.
+    expect(report).toHaveBeenCalledTimes(2);
+  });
 });

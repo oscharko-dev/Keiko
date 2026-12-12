@@ -85,8 +85,6 @@ import {
 } from "@/lib/api";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
 
-/** Counts only: the model step of a live streamed turn and the characters it produced so far. */
-export type ChatModelProgressView = DesktopChatStreamModelProgressEvent["data"];
 import { forgetMemory, loadMemoryAutonomyMode } from "@/lib/memory-session-api";
 import {
   GATEWAY_CONFIG_UPDATED_EVENT,
@@ -131,6 +129,9 @@ import {
   removeConversationMemorySettings,
   useConversationMemorySettings,
 } from "./memorySettings";
+
+/** Counts only: the model step of a live streamed turn and the characters it produced so far. */
+export type ChatModelProgressView = DesktopChatStreamModelProgressEvent["data"];
 
 // ─── Attachment types (Issue #147) ────────────────────────────────────────────
 //

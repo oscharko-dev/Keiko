@@ -138,6 +138,27 @@ describe("the first prompt's wait for the run's MCP servers (Codex review #6)", 
     expect(h.lines()).toEqual([expect.objectContaining({ outcome: "timed-out", pendingCount: 2 })]);
   });
 
+  it("holds a status read that ignores its signal to the bound and to Stop", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const ignoring = (): Promise<never> => new Promise<never>(() => undefined);
+    const h = harness([[]], { listServers: ignoring });
+    let settled = false;
+    const waiting = awaitOpenCodeMcpReadiness(h.input).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(OPENCODE_MCP_READINESS_MAX_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(waiting).resolves.toBe("timed-out");
+
+    const stop = new AbortController();
+    const stopped = harness([[]], { listServers: ignoring, signal: stop.signal });
+    const cancelled = awaitOpenCodeMcpReadiness(stopped.input);
+    await vi.advanceTimersByTimeAsync(0);
+    stop.abort();
+    await expect(cancelled).resolves.toBe("cancelled");
+  });
+
   it("ends at once when Stop aborts the wait", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const stop = new AbortController();

@@ -28,6 +28,7 @@ export function holdQueuedChatStream(
 ): QueuedStreamHold {
   let opened = false;
   let stopHeartbeat: (() => void) | undefined;
+  const heldSince = Date.now();
   const timer = setTimeout(() => {
     if (controller.signal.aborted || ctx.res.headersSent || isDetachedRequestResponse(ctx.res))
       return;
@@ -37,7 +38,8 @@ export function holdQueuedChatStream(
       controller,
       ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
     });
-    recordQueuedChatStream(ctx.correlationId, openAfterMs, log);
+    // The measured wait: a timer that fires late under load says so.
+    recordQueuedChatStream(ctx.correlationId, Math.max(0, Date.now() - heldSince), log);
   }, openAfterMs);
   return {
     opened: (): boolean => opened,

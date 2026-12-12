@@ -80,6 +80,26 @@ describe("a streamed Chat turn queued behind the same chat", () => {
     ).toEqual(expect.objectContaining({ state: "opened", waitedMs: QUEUED_STREAM_OPEN_MS }));
   });
 
+  it("records the wait it measured when its timer fires late under load", async () => {
+    vi.useFakeTimers();
+    const lines: ServerLogEvent[] = [];
+    const hold = holdQueuedChatStream(
+      routeContext(response()),
+      new AbortController(),
+      QUEUED_STREAM_OPEN_MS,
+      { write: (line: ServerLogEvent): void => void lines.push(line) },
+    );
+    // A busy event loop: the clock moves on 5 s without the timer getting its turn.
+    vi.setSystemTime(Date.now() + 5_000);
+    await vi.advanceTimersByTimeAsync(QUEUED_STREAM_OPEN_MS);
+    hold.settle();
+    const [line] = lines;
+    if (line === undefined) throw new Error("expected one Activity Log line");
+    expect(
+      expectActivityLogProof("chat.stream.queued.emitted-line", formatActivityLogProofLine(line)),
+    ).toEqual(expect.objectContaining({ waitedMs: QUEUED_STREAM_OPEN_MS + 5_000 }));
+  });
+
   it("leaves the headers to the turn that starts before the hold's time", async () => {
     vi.useFakeTimers();
     const res = response();

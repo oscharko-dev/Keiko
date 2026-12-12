@@ -23,22 +23,28 @@ export function watchBufferedModelStatus(
   const combined = AbortSignal.any([signal, stop.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let previous = false;
+  // One diagnostic per run of failed reads: a status route that is down for the minutes a request
+  // waits must not report every two seconds.
+  let failing = false;
   const poll = async (): Promise<void> => {
     if (combined.aborted) return;
     try {
       const retrying = (await readDesktopChatModelStatus(statusKey, combined)).state === "retrying";
+      failing = false;
       if (!combined.aborted && retrying !== previous) {
         previous = retrying;
         publish(retrying);
       }
     } catch (error) {
-      if (!combined.aborted)
+      if (!combined.aborted && !failing) {
+        failing = true;
         reportClientDiagnostic("Chat model status observation failed.", {
           kind: "other",
           correlationId: error instanceof ApiError ? error.correlationId : undefined,
           errorKind: bffRequestErrorKind(error),
           errorEvidence: clientErrorEvidence(error),
         });
+      }
     } finally {
       if (!combined.aborted)
         timer = setTimeout(() => {

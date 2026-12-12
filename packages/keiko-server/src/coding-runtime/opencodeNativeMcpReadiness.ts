@@ -95,12 +95,34 @@ async function readPending(
   const timer = setTimeout(() => {
     deadline.abort();
   }, leftMs);
+  const signal = AbortSignal.any([input.signal, deadline.signal]);
   try {
-    const listed = await input.listServers(AbortSignal.any([input.signal, deadline.signal]));
+    // Raced against the signal too: a status reader that ignored it still ends at the bound.
+    const listed = await untilAborted(input.listServers(signal), signal);
     return pendingServers(admitted, listed);
   } finally {
     clearTimeout(timer);
     progress.readTimedOut = deadline.signal.aborted;
+  }
+}
+
+/** `work`'s answer, or the signal's reason as soon as it aborts first. */
+async function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = (): void => {
+      const { reason } = signal as { readonly reason: unknown };
+      reject(
+        reason instanceof Error ? reason : new DOMException("status read aborted", "AbortError"),
+      );
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
   }
 }
 
