@@ -2894,8 +2894,8 @@ describe("Knowledge Pods selected for a Coding run", () => {
     expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleSetId: "a" })).toBe(
       "capsule-set:a",
     );
-    expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleId: "a" })).toBe(
-      undefined,
-    );
+    expect(
+      codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleId: "a" }),
+    ).toBeUndefined();
   });
 });

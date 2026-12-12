@@ -1770,20 +1770,19 @@ function knowledgeScopeId(value: unknown): string | undefined {
     : undefined;
 }
 
+// Each selection kind names exactly one id field next to `kind`.
+const KNOWLEDGE_SCOPE_ID_FIELD = { capsule: "capsuleId", "capsule-set": "capsuleSetId" } as const;
+
 /** The canonical key of one Knowledge Pod selection, or `undefined` for a malformed entry. */
 export function codingWorkbenchKnowledgeScopeKey(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const entry = value as Record<string, unknown>;
-  const keys = Object.keys(entry).sort().join(",");
-  if (entry.kind === "capsule" && keys === "capsuleId,kind") {
-    const id = knowledgeScopeId(entry.capsuleId);
-    return id === undefined ? undefined : `capsule:${id}`;
-  }
-  if (entry.kind === "capsule-set" && keys === "capsuleSetId,kind") {
-    const id = knowledgeScopeId(entry.capsuleSetId);
-    return id === undefined ? undefined : `capsule-set:${id}`;
-  }
-  return undefined;
+  const kind = entry.kind;
+  if (kind !== "capsule" && kind !== "capsule-set") return undefined;
+  const field = KNOWLEDGE_SCOPE_ID_FIELD[kind];
+  if (Object.keys(entry).length !== 2 || !(field in entry)) return undefined;
+  const id = knowledgeScopeId(entry[field]);
+  return id === undefined ? undefined : `${kind}:${id}`;
 }
 
 function validateKnowledgeScopes(value: unknown, errors: string[]): void {
@@ -1793,7 +1792,7 @@ function validateKnowledgeScopes(value: unknown, errors: string[]): void {
     return;
   }
   const keys = value.map(codingWorkbenchKnowledgeScopeKey);
-  if (keys.some((key) => key === undefined) || new Set(keys).size !== keys.length)
+  if (keys.includes(undefined) || new Set(keys).size !== keys.length)
     errors.push("knowledgeScopes is invalid");
 }
 

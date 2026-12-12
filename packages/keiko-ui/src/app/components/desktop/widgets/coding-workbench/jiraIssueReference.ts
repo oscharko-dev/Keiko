@@ -24,15 +24,47 @@ const NOT_A_PROJECT = new Set([
   "TLS",
   "UTF",
 ]);
-// A link to one issue on a Jira site: `/browse/KEY-1` or a board's `selectedIssue=KEY-1`.
+// A link to one issue on a Jira site: `/browse/KEY-1` or a board's `selectedIssue=KEY-1`. Links are
+// found by a single linear scan and read by the URL parser, so no pattern can backtrack.
 const ISSUE_SCAN_MAX_CHARS = 4096;
-const ISSUE_LINK =
-  /\bhttps?:\/\/[^\s<>"')\]]+?(?:\/browse\/|[?&]selectedIssue=)([A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8})\b/u;
+const LINK_CANDIDATE = /\bhttps?:\/\/[^\s<>"')\]]+/gu;
+const EXACT_ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8}$/u;
+const BROWSE_PREFIX = "/browse/";
+
+interface IssueLink {
+  readonly url: string;
+  readonly key: string;
+}
+
+function issueKeyOf(url: URL): string | undefined {
+  const browse = url.pathname.lastIndexOf(BROWSE_PREFIX);
+  const segment =
+    browse < 0
+      ? undefined
+      : withoutTrailingSlashes(url.pathname.slice(browse + BROWSE_PREFIX.length));
+  const key = segment ?? url.searchParams.get("selectedIssue") ?? undefined;
+  return key !== undefined && EXACT_ISSUE_KEY.test(key) ? key : undefined;
+}
+
+function firstIssueLink(text: string): IssueLink | undefined {
+  for (const match of text.matchAll(LINK_CANDIDATE)) {
+    const parsed = URL.parse(match[0]);
+    const key = parsed === null ? undefined : issueKeyOf(parsed);
+    if (key !== undefined) return { url: match[0], key };
+  }
+  return undefined;
+}
 
 function siteOf(url: string): string | undefined {
   const parsed = URL.parse(url);
   if (parsed === null) return undefined;
-  return `${parsed.origin}${parsed.pathname.replace(/\/+$/u, "")}`.toLowerCase();
+  return `${parsed.origin}${withoutTrailingSlashes(parsed.pathname)}`.toLowerCase();
+}
+
+function withoutTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end -= 1;
+  return path.slice(0, end);
 }
 
 function podForLink(link: string, pods: readonly PodChoice[]): PodChoice | undefined {
@@ -59,10 +91,10 @@ export function jiraIssueSuggestion(
   // Only the start of a long draft is scanned: an issue a task names comes early, and the scan
   // stays linear for any paste.
   const head = draft.slice(0, ISSUE_SCAN_MAX_CHARS);
-  const link = ISSUE_LINK.exec(head);
-  if (link?.[1] !== undefined) {
-    const pod = podForLink(link[0], ready);
-    return pod === undefined ? undefined : { key: link[1], pod, fromLink: true };
+  const link = firstIssueLink(head);
+  if (link !== undefined) {
+    const pod = podForLink(link.url, ready);
+    return pod === undefined ? undefined : { key: link.key, pod, fromLink: true };
   }
   const only = ready.length === 1 ? ready[0] : undefined;
   const key = bareIssueKey(head);
