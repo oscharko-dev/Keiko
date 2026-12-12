@@ -210,7 +210,8 @@ function createWorkflowContextGetter(
 
 export function createWorkflowMemoryPort(options: WorkflowMemoryPortOptions): MemoryWorkflowPort {
   const now = options.now ?? Date.now;
-  const queryPort = vaultAsQueryPort(options.vault);
+  // A Workbench run's events carry its run id as their correlation id.
+  const queryPort = vaultAsQueryPort(options.vault, options.runId);
 
   return {
     getContextForWorkflow: createWorkflowContextGetter(options, now, queryPort),

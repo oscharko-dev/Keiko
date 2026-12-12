@@ -37,6 +37,7 @@ import {
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import { extractCandidatesFromUserText } from "./capture.js";
+import { chosenOption, decisionClauses } from "./decision-text.js";
 import { admitProposedFact } from "./fact-admission.js";
 import { factReplacedByStatement, statesChangedFact, statesSameFact } from "./fact-relation.js";
 import {
@@ -211,6 +212,25 @@ function wordsOf(text: string): Set<string> {
 // fallback learns from their words when the model's items give no fact.
 const STATED_PREFERENCE_OPENING_RE =
   /(?:^|[.!?]\s+|\n)(?:ich\s+bevorzuge|i\s+prefer|i\s+would\s+prefer|i['’]d\s+prefer)\s/iu;
+
+// A sentence that states a decision with an explicit decision verb ("I decided to", "ich wähle"),
+// which the stated-decision fallback learns from the person's words. The opening is the one the
+// production reader recognises, never a restated list.
+function opensStatedFact(userText: string): boolean {
+  return (
+    STATED_PREFERENCE_OPENING_RE.test(userText) ||
+    userText
+      .split(/[.!?]+\s*|\n/u)
+      .flatMap(decisionClauses)
+      .some((clause) => chosenOption(clause.trim())?.clear === true)
+  );
+}
+
+function expectStatedDecision(outcome: SalienceOutcome): void {
+  if (outcome.kind !== "candidate") return;
+  expect(outcome.proposal.type).toBe("decision");
+  expect(chosenOption(outcome.proposal.provenance.evidenceSpan ?? "")?.clear).toBe(true);
+}
 
 function expectOwnWords(outcome: SalienceOutcome, userText: string, earlier: string): void {
   if (outcome.kind !== "candidate") return;
@@ -431,9 +451,12 @@ describe("memory capture properties", () => {
           const alone = await learn(inputOf(turn, turn.assistantText), reply([]));
           expect(outcomes).toEqual(alone.outcomes);
           for (const outcome of outcomes) expectOwnWords(outcome, userText, "");
-          if (!STATED_PREFERENCE_OPENING_RE.test(userText)) {
+          if (!opensStatedFact(userText)) {
             withoutOpening += 1;
             expect(outcomes).toEqual([]);
+          } else if (!STATED_PREFERENCE_OPENING_RE.test(userText)) {
+            // Only the stated decision itself is learned, never anything else in the message.
+            for (const outcome of outcomes) expectStatedDecision(outcome);
           }
         },
       });
@@ -447,6 +470,26 @@ describe("memory capture properties", () => {
         );
     },
   );
+
+  // A fixed oracle for the exception above, independent of the production reader: a plain statement
+  // of what the person uses or likes is no decision, and "decided to use" is one.
+  it.each([
+    ["I use Python.", false],
+    ["We work with bullet lists.", false],
+    ["I like dark mode.", false],
+    ["Ich nutze Excel.", false],
+    ["Ich arbeite mit Tabellen.", false],
+    ["I decided to use Python.", true],
+  ] as const)("learns a decision from %s only when one is stated", async (userText, decision) => {
+    const { outcomes } = await learn(
+      inputOf({ userText, previousUserText: "", known: [], items: [] }),
+      reply([]),
+    );
+    const decisions = outcomes.filter(
+      (outcome) => outcome.kind === "candidate" && outcome.proposal.type === "decision",
+    );
+    expect(decisions).toHaveLength(decision ? 1 : 0);
+  });
 
   it(
     "does not change what it learns when the assistant's text changes",

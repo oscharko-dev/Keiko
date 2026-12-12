@@ -19,10 +19,14 @@ import {
   isFirstPersonTaskRequest,
   isInsideCode,
   isOtherPersonsProposition,
+  opensWithRuleAnnouncement,
   ruleAnnouncementTopic,
+  ruleSubjectTopic,
+  isDativePluralTopic,
   singleQuoteRole,
 } from "./fact-admission-guards.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
+import { pronounAgreesWithSubject, ruleMayBePlural } from "./rule-antecedent.js";
 
 export const FACT_DROP_REASONS = [
   "no-evidence",
@@ -1200,7 +1204,7 @@ function isDeniedByPrefix(prefix: string): boolean {
 }
 
 // The part of the evidence that states the claim, without its reason, condition or time.
-function claimClause(evidence: string): string {
+export function claimClause(evidence: string): string {
   const ends = CLAIM_END_RES.map((pattern) => pattern.exec(evidence)?.index ?? evidence.length);
   return evidence.slice(0, Math.min(...ends));
 }
@@ -1561,7 +1565,7 @@ function spanDropReason(evidence: string, text: string): FactDropReason | null {
 // "Sie beginnen immer mit einer Zusammenfassung" after "… meine Berichte": the claim's subject is the
 // person's own thing only when the model's statement names it and the person named exactly that
 // thing as theirs just before. "Diese" and "These" open a noun phrase and stand for nothing.
-const THING_PRONOUN_RE = /\b(?:Sie|Es|They|It)\s+/gu;
+const THING_PRONOUN_RE = /\b(?:sie|es|they|it)\s+/giu;
 
 // The extraction prompt needs the preceding message only when admission could bind a clause to it.
 export function mayResolvePreviousTurn(text: string): boolean {
@@ -1586,51 +1590,80 @@ const SUBJECT_POSSESSIVE: Readonly<Record<string, string>> = {
 interface OwnThing {
   readonly possessive: string;
   readonly noun: string;
+  // The possessive as the person wrote it, which still tells one thing from several.
+  readonly written: string;
 }
 
 function ownThings(earlier: string): ReadonlyMap<string, OwnThing> {
   const things = new Map<string, OwnThing>();
   for (const match of earlier.matchAll(OWN_THING_GLOBAL_RE)) {
-    const possessive = SUBJECT_POSSESSIVE[(match[1] ?? "").toLowerCase()] ?? "";
+    const written = match[1] ?? "";
+    const possessive = SUBJECT_POSSESSIVE[written.toLowerCase()] ?? "";
     const noun = match[2] ?? "";
-    things.set(noun.toLowerCase(), { possessive, noun });
+    things.set(noun.toLowerCase(), { possessive, noun, written });
   }
   return things;
 }
 
 // A rule announcement names exactly one owned topic. Only a model that names its whole
 // multiword subject can resolve the later pronoun. All supplied words come from the two turns.
+// The words the model wrote for the subject, after its possessive or article.
+function namedSubjectWords(body: string): readonly string[] {
+  return body
+    .normalize("NFC")
+    .trim()
+    .replace(/^(?:mein(?:e|em|en|er|es)?|my|die|der|das|the)\s+/iu, "")
+    .split(/\s+/u);
+}
+
 function compoundRuleSubject(body: string, topic: readonly string[]): string | null {
   const [owner, ...words] = topic;
   const possessive = SUBJECT_POSSESSIVE[owner?.toLowerCase() ?? ""];
   if (possessive === undefined || namesOtherPerson(`${possessive} ${words.at(-1) ?? ""}`))
     return null;
-  const named = body
-    .normalize("NFC")
-    .trim()
-    .replace(/^(?:mein(?:e|em|en|er|es)?|my|die|der|das|the)\s+/iu, "")
-    .split(/\s+/u);
+  const named = namedSubjectWords(body);
   return words.every((word, index) => word.toLowerCase() === named[index]?.toLowerCase())
     ? `${possessive} ${words.join(" ")}`
     : null;
 }
 
-// The model must name which of the person's things the pronoun stands for: a pronoun alone may
-// mean anyone, so a kept pronoun never resolves. The noun is taken from the person's own words.
-function referent(body: string, earlier: string): string | null {
-  const topic = ruleAnnouncementTopic(earlier);
-  if (topic !== undefined && topic.length > 2) return compoundRuleSubject(body, topic);
-  const named = LEADING_WORDS_RE.exec(body.normalize("NFC").trim())?.[1];
-  const thing = named === undefined ? undefined : ownThings(earlier).get(named.toLowerCase());
-  return thing === undefined ? null : `${thing.possessive} ${thing.noun}`;
+interface Referent {
+  readonly subject: string;
+  // The person's own words for it, read for grammatical agreement with the pronoun.
+  readonly written: readonly string[];
 }
 
+// The model must name which of the person's things the pronoun stands for: a pronoun alone may
+// mean anyone, so a kept pronoun never resolves. The noun is taken from the person's own words.
+function referent(body: string, earlier: string): Referent | null {
+  const written = ruleAnnouncementTopic(earlier);
+  const topic =
+    written === undefined
+      ? undefined
+      : ruleSubjectTopic(earlier, namedSubjectWords(body)[written.length - 2]);
+  if (topic !== undefined && topic.length >= 2) {
+    const subject = compoundRuleSubject(body, topic);
+    return subject === null ? null : { subject, written: topic };
+  }
+  // An announcement with several possible topics cannot resolve to whichever the model guessed.
+  if (topic === undefined && opensWithRuleAnnouncement(earlier)) return null;
+  const named = LEADING_WORDS_RE.exec(body.normalize("NFC").trim())?.[1];
+  const thing = named === undefined ? undefined : ownThings(earlier).get(named.toLowerCase());
+  return thing === undefined
+    ? null
+    : { subject: `${thing.possessive} ${thing.noun}`, written: [thing.written, thing.noun] };
+}
+
+// A pronoun resolves only to a subject it can refer to, whichever source proposed the claim (#4684).
 function resolvedClaim(body: string, evidence: string, context: AdmissionContext): string {
   const pronoun = evidence.matchAll(THING_PRONOUN_RE).next().value;
-  const earlier = context.previousUserText?.normalize("NFC");
-  if (pronoun?.index !== 0 || earlier === undefined) return evidence;
+  const earlier = context.previousUserText?.normalize("NFC").trim();
+  // A question announces nothing ("I have a rule for my printer?"), as on the stated-rule path.
+  if (pronoun?.index !== 0 || earlier === undefined || earlier.endsWith("?")) return evidence;
   const thing = referent(body, earlier);
-  return thing === null ? evidence : `${thing} ${evidence.slice(pronoun[0].length)}`;
+  if (thing === null || !pronounAgreesWithSubject(evidence, thing.written)) return evidence;
+  if (isDativePluralTopic(earlier) && !ruleMayBePlural(evidence)) return evidence;
+  return `${thing.subject} ${evidence.slice(pronoun[0].length)}`;
 }
 
 function dropped(reason: FactDropReason): FactAdmission {

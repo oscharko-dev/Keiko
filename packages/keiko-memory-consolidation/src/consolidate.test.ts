@@ -1,5 +1,9 @@
 import { observedFailureQuery } from "../../../tests/support/observed-failure-query.js";
 import { describe, expect, it } from "vitest";
+import {
+  activityLogLossCounters,
+  resetActivityLogLossCountersForTests,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import { JACCARD_DEFAULT, MAX_AGE_MS_DEFAULT, STALE_CONFIDENCE_DEFAULT } from "./_constants.js";
 import { FIXED_NOW_MS, makeEdgeIdFactory, makeIdFactory, makeRecord, must } from "./_support.js";
@@ -476,6 +480,49 @@ describe("runConsolidation - stale flag integration", () => {
 });
 
 describe("runConsolidation - end-to-end mixed input", () => {
+  it("counts an unwired preservation event without changing the decisions", () => {
+    resetActivityLogLossCountersForTests();
+    try {
+      const result = runConsolidation(
+        [
+          makeRecord({ id: "m-a", body: "I chose cork for the walls", type: "decision" }),
+          makeRecord({ id: "m-b", body: "I chose slate for the floor", type: "decision" }),
+        ],
+        baseOptions({ jaccardThreshold: 0 }),
+      );
+      expect(result.reviewItems).toEqual([]);
+      expect(result.edgesProposed).toEqual([]);
+      expect(activityLogLossCounters()["port-unwired"]).toBe(1);
+    } finally {
+      resetActivityLogLossCountersForTests();
+    }
+  });
+  it("logs the count of preserved decision pairs without their contents", () => {
+    const records = [
+      makeRecord({ id: "m-a", body: "I chose cork for the walls", type: "decision" }),
+      makeRecord({ id: "m-b", body: "I chose slate for the floor", type: "decision" }),
+    ];
+    const events: ConsolidationLogEvent[] = [];
+    const result = runConsolidation(
+      records,
+      baseOptions({
+        jaccardThreshold: 0,
+        logSink: { write: (event) => events.push(event) },
+      }),
+    );
+    expect(result.reviewItems).toEqual([]);
+    expect(result.edgesProposed).toEqual([]);
+    const [event] = events;
+    if (event === undefined) throw new Error("expected a preservation line");
+    expect(event.op).toBe("consolidation.decisions.preserved");
+    expect(event.errorKind).toBeUndefined();
+    const line = formatActivityLogProofLine(event);
+    expect(expectActivityLogProof("consolidation.decisions.preserved.line", line)).toMatchObject({
+      pairCount: 1,
+    });
+    expect(line).not.toContain("cork");
+  });
+
   it("populates all three result categories in one run and reports counters independently", () => {
     const stale = makeRecord({
       id: "m-stale",

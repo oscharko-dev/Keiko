@@ -1371,6 +1371,171 @@ describe("list filters", () => {
     v.close();
   });
 
+  it("reads a memory's scope without decoding its content", () => {
+    const dir = freshDir();
+    const v = openVault(dir);
+    const userScope = { kind: "user" as const, userId: "u-1" as UserId };
+    v.insertMemory(makeMemory({ id: "scoped-row" as MemoryId, body: "private body marker" }));
+    v.close();
+    const db = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
+    try {
+      db.prepare("UPDATE memories SET body = ? WHERE id = ?").run("kv1.not-valid", "scoped-row");
+    } finally {
+      db.close();
+    }
+    const reopened = openVault(dir);
+    try {
+      expect(reopened.getMemoryScope("scoped-row" as MemoryId)).toEqual(userScope);
+      expect(reopened.getMemoryScope("missing-row" as MemoryId)).toBeUndefined();
+      // Outside the caller's scopes the scoped read decodes nothing, so a broken row stays unread.
+      expect(reopened.getMemory("scoped-row" as MemoryId, [{ kind: "global" }])).toBeUndefined();
+    } finally {
+      reopened.close();
+    }
+  });
+
+  it("adds a confirming message to a memory's sources without losing the kept ones", () => {
+    const v = openVault(freshDir());
+    try {
+      const sourced = (
+        id: string,
+        sourceMessageIds: readonly string[],
+        detailSources?: MemoryRecord["provenance"]["detailSources"],
+      ): MemoryRecord => {
+        const base = makeMemory({ id: id as MemoryId, type: "decision", body: `body ${id}` });
+        const provenance = { ...base.provenance, sourceMessageIds };
+        if (detailSources === undefined) return { ...base, provenance };
+        const entries = [
+          { key: "decision", value: base.body },
+          { key: "reason", value: "it is quiet" },
+        ];
+        return {
+          ...base,
+          payload: { kind: "key-value", entries },
+          provenance: { ...provenance, detailSources },
+        };
+      };
+      const sources = (id: string): readonly string[] | undefined =>
+        v.getMemory(id as MemoryId)?.provenance.sourceMessageIds;
+      v.insertMemory(sourced("one", ["m-1"]));
+      const before = v.getMemory("one" as MemoryId);
+      expect(v.recordConfirmingSource("one" as MemoryId, "m-2")).toBe("recorded");
+      expect(sources("one")).toEqual(["m-1", "m-2"]);
+      // The content, revision and timestamps stay; the message index follows the sources.
+      expect(v.getMemory("one" as MemoryId)?.updatedAt).toBe(before?.updatedAt);
+      expect(
+        v.listMemoriesByScope(before?.scope ?? { kind: "global" }, { sourceMessageId: "m-2" }),
+      ).toHaveLength(1);
+      // Once is enough, and nothing is invented or pushed out.
+      expect(v.recordConfirmingSource("one" as MemoryId, "m-2")).toBe("already-present");
+      v.insertMemory(makeMemory({ id: "bare" as MemoryId, body: "bare body" }));
+      expect(v.recordConfirmingSource("bare" as MemoryId, "m-2")).toBe("no-sources");
+      expect(sources("bare")).toBeUndefined();
+      const full = Array.from({ length: 16 }, (_, index) => `f-${String(index)}`);
+      // A full list lets its oldest source give way, never the first one nor a detail's source.
+      v.insertMemory(sourced("full", full, [{ detail: "reason", sourceMessageId: "f-1" }]));
+      expect(v.recordConfirmingSource("full" as MemoryId, "f-new")).toBe("recorded-evicting");
+      expect(sources("full")).toEqual(["f-0", "f-1", ...full.slice(3), "f-new"]);
+      expect(v.getMemory("full" as MemoryId)?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: "f-1" },
+      ]);
+      // A message the provenance contract does not admit stays out, and says so.
+      v.insertMemory(sourced("kept", full));
+      expect(v.recordConfirmingSource("kept" as MemoryId, "m".repeat(200))).toBe("refused");
+      expect(sources("kept")).toEqual(full);
+      expect(v.recordConfirmingSource("missing" as MemoryId, "m-2")).toBe("missing");
+    } finally {
+      v.close();
+    }
+  });
+
+  it("keeps a confirmed memory's sources that link it to a live companion", () => {
+    const v = openVault(freshDir());
+    try {
+      const sourced = (
+        id: string,
+        sourceMessageIds: readonly string[],
+        status: MemoryRecord["status"] = "accepted",
+      ): MemoryRecord => {
+        const base = makeMemory({ id: id as MemoryId, type: "decision", body: `body ${id}` });
+        return { ...base, status, provenance: { ...base.provenance, sourceMessageIds } };
+      };
+      const sources = (id: string): readonly string[] | undefined =>
+        v.getMemory(id as MemoryId)?.provenance.sourceMessageIds;
+      const full = Array.from({ length: 16 }, (_, index) => `m-${String(index)}`);
+      v.insertMemory(sourced("a", full));
+      // B was stated together with A in m-1 and m-2, so A's oldest own message is m-3.
+      v.insertMemory(sourced("b", ["m-1", "m-2"]));
+      // A companion that is no longer live, or lives in another scope, does not hold a source back.
+      v.insertMemory(sourced("old", ["m-3"], "superseded"));
+      v.insertMemory(sourced("no", ["m-3"], "rejected"));
+      v.insertMemory({
+        ...sourced("elsewhere", ["m-3"]),
+        scope: { kind: "user", userId: "u-2" as UserId },
+      });
+      expect(v.recordConfirmingSource("a" as MemoryId, "m-new")).toBe("recorded-evicting");
+      expect(sources("a")).toEqual(["m-0", "m-1", "m-2", ...full.slice(4), "m-new"]);
+      // When every other source links a live companion, the list stays as it is.
+      const linked = Array.from({ length: 16 }, (_, index) => `x-${String(index)}`);
+      v.insertMemory(sourced("c", linked));
+      v.insertMemory(sourced("d", linked.slice(1)));
+      expect(v.recordConfirmingSource("c" as MemoryId, "x-new")).toBe("refused");
+      expect(sources("c")).toEqual(linked);
+    } finally {
+      v.close();
+    }
+  });
+
+  it("stores the source of each decision detail and refuses one the record does not rest on", () => {
+    const v = openVault(freshDir());
+    try {
+      const decision = makeMemory({ id: "d" as MemoryId, type: "decision", body: "chose cork" });
+      const base: MemoryRecord = {
+        ...decision,
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: "chose cork" },
+            { key: "reason", value: "it is quiet" },
+            { key: "comparison", value: "cork or felt" },
+          ],
+        },
+      };
+      const provenance = {
+        ...base.provenance,
+        sourceMessageIds: ["m-1", "m-2"],
+        detailSources: [
+          { detail: "reason", sourceMessageId: "m-2" },
+          { detail: "comparison", sourceMessageId: "m-1" },
+        ],
+      };
+      v.insertMemory({ ...base, provenance });
+      expect(v.getMemory("d" as MemoryId)?.provenance.detailSources).toEqual(
+        provenance.detailSources,
+      );
+      const stray = {
+        ...provenance,
+        detailSources: [{ detail: "reason", sourceMessageId: "m-9" }],
+      };
+      expect(() => v.insertMemory({ ...base, id: "e" as MemoryId, provenance: stray })).toThrow();
+      const twice = {
+        ...provenance,
+        detailSources: [
+          { detail: "reason", sourceMessageId: "m-1" },
+          { detail: "reason", sourceMessageId: "m-2" },
+        ],
+      };
+      expect(() => v.insertMemory({ ...base, id: "f" as MemoryId, provenance: twice })).toThrow();
+      // Only a decision names the messages of its details, and only of details it holds.
+      const { payload: _payload, ...bare } = base;
+      expect(() => v.insertMemory({ ...bare, id: "g" as MemoryId, provenance })).toThrow();
+      const fact = { ...base, id: "h" as MemoryId, type: "semantic-fact" as const, provenance };
+      expect(() => v.insertMemory(fact)).toThrow();
+    } finally {
+      v.close();
+    }
+  });
+
   it("names the unreadable row id when a corrupt memory row breaks scoped listing", () => {
     const dir = freshDir();
     const v = openVault(dir);
@@ -2044,6 +2209,7 @@ describe("exact body lookup by the keyed fingerprint index (v17)", () => {
     const raw = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
     raw.exec("DROP INDEX idx_memories_scope_body_hash");
     raw.exec("DROP INDEX idx_memories_body_hash_pending");
+    raw.exec("ALTER TABLE memories DROP COLUMN detail_sources_json");
     raw.exec("ALTER TABLE memories DROP COLUMN source_surface");
     raw.exec("ALTER TABLE memories DROP COLUMN body_hash");
     raw.exec("PRAGMA user_version = 16");

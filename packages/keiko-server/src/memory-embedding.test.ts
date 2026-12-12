@@ -717,6 +717,23 @@ describe("insertSalienceMemoryWithNoveltyGate (#204, O-F1)", () => {
     expectInserted(await insertSalienceMemoryWithNoveltyGate(deps, vault, changed), changed.id);
   });
 
+  it.each([
+    ["I chose cork for the walls", "I chose rounded slate tiles for the damp floor"],
+    ["Ich wähle Kork an den Wänden", "Ich wähle abgerundete Schieferplatten am feuchten Boden"],
+  ])(
+    "retains distinct decisions when the embedder returns the same vector (%s)",
+    async (first, second) => {
+      const deps = makeDeps();
+      const vault = makeVault();
+      const a = { ...makeRecord(first, "id-first"), type: "decision" } as const;
+      const b = { ...makeRecord(second, "id-second"), type: "decision" } as const;
+      expectInserted(await insertSalienceMemoryWithNoveltyGate(deps, vault, a), a.id);
+      expectInserted(await insertSalienceMemoryWithNoveltyGate(deps, vault, b), b.id);
+      expect(vault.getMemory(a.id)?.body).toBe(first);
+      expect(vault.getMemory(b.id)?.body).toBe(second);
+    },
+  );
+
   it("keeps using and liking one tool as two facts through the semantic gate (#4212)", async () => {
     // One fixed vector for every input: only the predicate class can tell the two apart.
     const deps = makeDeps();

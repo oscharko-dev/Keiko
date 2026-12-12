@@ -18,6 +18,8 @@
 
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 
+import { decisionDetailOf } from "./decision-details.js";
+
 import type {
   AssembledContext,
   IncludedMemory,
@@ -87,6 +89,13 @@ export interface AssembleContextOptions {
   readonly maxIncluded: number;
   /** The superseded values a record replaced, nearest first; asked only for records considered. */
   readonly earlierValuesOf?: (record: MemoryRecord) => readonly string[];
+  /**
+   * Render stored decision reasons and comparisons. Only a caller whose records already passed a
+   * detail policy sets it (retrieveMemoryContext does); otherwise no detail is rendered.
+   */
+  readonly renderDecisionDetails?: boolean;
+  readonly onDecisionDetailsIncluded?: (count: number) => void;
+  readonly prioritizeComparison?: (record: MemoryRecord) => boolean;
 }
 
 // One earlier value is a past statement of the same fact, so a short excerpt carries it.
@@ -338,6 +347,58 @@ interface AssemblyStep {
   readonly used: number;
 }
 
+const REASON_FIRST = ["reason", "comparison"] as const;
+const AFTER_MATCH = ["reason"] as const;
+
+function fitDecisionDetail(
+  entries: MemoryContextBlockEntry[],
+  index: number,
+  record: MemoryRecord,
+  key: "reason" | "comparison",
+  budgetTokens: number,
+): boolean {
+  const detail = decisionDetailOf(record, key);
+  const fitted = entries[index];
+  if (detail === "" || fitted === undefined) return false;
+  const label = key === "reason" ? "reason: " : "";
+  entries[index] = { ...fitted, bodyExcerpt: `${fitted.bodyExcerpt} (${label}${detail})` };
+  if (renderedCost(entries) <= budgetTokens) return true;
+  entries[index] = fitted;
+  return false;
+}
+
+interface DetailedEntry {
+  readonly index: number;
+  readonly record: MemoryRecord;
+  readonly matched: boolean;
+}
+
+// A comparison that supplied the query match is fitted for every selected entry before any optional
+// detail, so an earlier entry's reason never takes the room a later entry's match needs (#4684).
+function withDecisionDetails(
+  entries: readonly MemoryContextBlockEntry[],
+  recordById: ReadonlyMap<MemoryId, MemoryRecord>,
+  options: AssembleContextOptions,
+): readonly MemoryContextBlockEntry[] {
+  const enriched = [...entries];
+  if (options.renderDecisionDetails !== true) return enriched;
+  const eligible = entries.flatMap((entry, index): DetailedEntry[] => {
+    const record = recordById.get(entry.memoryId);
+    if (record?.body !== entry.bodyExcerpt) return [];
+    return [{ index, record, matched: options.prioritizeComparison?.(record) === true }];
+  });
+  const detailed = new Set<number>();
+  const fit = ({ index, record }: DetailedEntry, key: "reason" | "comparison"): void => {
+    if (fitDecisionDetail(enriched, index, record, key, options.budgetTokens)) detailed.add(index);
+  };
+  for (const entry of eligible) if (entry.matched) fit(entry, "comparison");
+  for (const entry of eligible) {
+    for (const key of entry.matched ? AFTER_MATCH : REASON_FIRST) fit(entry, key);
+  }
+  if (detailed.size > 0) options.onDecisionDetailsIncluded?.(detailed.size);
+  return enriched;
+}
+
 function greedyAssemble(
   ranked: readonly IncludedMemory[],
   recordById: ReadonlyMap<MemoryId, MemoryRecord>,
@@ -381,7 +442,11 @@ function greedyAssemble(
     included.push(rank);
     entries.push(fitted);
   }
-  const withValues = withHistory(entries, history, options.budgetTokens);
+  const withValues = withDecisionDetails(
+    withHistory(entries, history, options.budgetTokens),
+    recordById,
+    options,
+  );
   return { included, entries: withValues, omitted, used: renderedCost(withValues) };
 }
 

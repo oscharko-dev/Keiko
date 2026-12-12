@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   UNCONFIRMED_MEMORY_UPDATE_REASON,
+  validateMemoryProvenance,
   type MemoryEdgeId,
   type MemoryId,
   type MemoryRecord,
@@ -15,6 +16,7 @@ import {
   supersededValidity,
 } from "@oscharko-dev/keiko-memory-governance";
 import { standingProfileSuccession } from "@oscharko-dev/keiko-memory-retrieval";
+import type { FactChangeBasis } from "@oscharko-dev/keiko-memory-capture";
 import type { MemoryGraphPrecondition, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
 const LEARNED_SUPERSESSION_REASON = "A newer statement by the person replaced this fact.";
@@ -88,6 +90,134 @@ export function supersedeMemoryFact(
   return { record: inserted, superseded, edgeId };
 }
 
+// A fact restated with a new end date or, for a decision, a reason or comparison it lacked is
+// still the same fact: it keeps its pin and tags and the messages it came from (#4684). Only new
+// details also keep the old end date; a new end date is the change itself. `linked` names the
+// messages another live memory also rests on.
+export function withRetainedFactState(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+  basis: "details-added" | "validity-changed",
+  linked: ReadonlySet<string> = new Set(),
+): MemoryRecord {
+  const validUntil =
+    basis === "details-added"
+      ? (record.validity.validUntil ?? predecessor.validity.validUntil)
+      : record.validity.validUntil;
+  const keepsEnd = validUntil !== undefined && validUntil > record.validity.validFrom;
+  // Learned records carry no tags of their own, so the person's tags move over unchanged.
+  const tags = record.tags.length === 0 ? predecessor.tags : record.tags;
+  return {
+    ...record,
+    pinned: record.pinned || predecessor.pinned,
+    tags,
+    ...(keepsEnd ? { validity: { ...record.validity, validUntil } } : {}),
+    provenance: withCombinedSources(record, predecessor, linked),
+  };
+}
+
+type DetailSource = NonNullable<MemoryRecord["provenance"]["detailSources"]>[number];
+
+const DETAIL_KEYS = ["comparison", "reason"] as const;
+
+function detailValue(record: MemoryRecord, key: string): string {
+  const payload = record.payload;
+  if (payload?.kind !== "key-value") return "";
+  return payload.entries.find((entry) => entry.key === key)?.value ?? "";
+}
+
+// The message a record names for one of its details. A record written before detail sources were
+// stored (schema v19) learned its details from the message it was first learned from, so that
+// message stands for them (#4684).
+function detailSourceOf(record: MemoryRecord, key: string): DetailSource | undefined {
+  const stored = record.provenance.detailSources;
+  if (stored !== undefined) return stored.find((entry) => entry.detail === key);
+  const first = record.provenance.sourceMessageIds?.[0];
+  return first === undefined ? undefined : { detail: key, sourceMessageId: first };
+}
+
+/**
+ * A learned decision names the message each of its details was stated in: the message it was
+ * learned from (#4684). A later write keeps that message for as long as it keeps the detail.
+ */
+export function withOwnDetailSources(record: MemoryRecord): MemoryRecord {
+  const source = record.provenance.sourceMessageIds?.[0];
+  const { detailSources: _stale, ...provenance } = record.provenance;
+  if (record.type !== "decision" || source === undefined) return { ...record, provenance };
+  const detailSources = DETAIL_KEYS.filter((key) => detailValue(record, key) !== "").map(
+    (detail) => ({ detail, sourceMessageId: source }),
+  );
+  if (detailSources.length === 0) return { ...record, provenance };
+  return { ...record, provenance: { ...provenance, detailSources } };
+}
+
+// The sources of a successor's details: a detail it keeps unchanged keeps the message its
+// predecessor names for it, a new one the message it is stated in now.
+function successorDetailSources(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): readonly DetailSource[] {
+  return DETAIL_KEYS.flatMap((key) => {
+    const value = detailValue(record, key);
+    if (value === "") return [];
+    const kept = value === detailValue(predecessor, key);
+    const source = detailSourceOf(kept ? predecessor : record, key);
+    return source === undefined ? [] : [{ detail: key, sourceMessageId: source.sourceMessageId }];
+  });
+}
+
+// The source messages that the provenance contract admits. The message the decision was first
+// learned from stays, the message this write rests on stays, and so does each message that
+// supplied a detail the record keeps, since it ties the decision to the others stated there
+// (#4684). Of the rest the oldest give way first, a message a live companion also rests on last.
+// Both lists come from records the Vault already validated and a decision names at most two
+// detail sources, so the combined list always fits.
+function withCombinedSources(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+  linked: ReadonlySet<string>,
+): MemoryRecord["provenance"] {
+  const details = successorDetailSources(record, predecessor);
+  const { detailSources: _own, ...base } = record.provenance;
+  const inherited = predecessor.provenance.sourceMessageIds ?? [];
+  const own = base.sourceMessageIds ?? [];
+  const reserved = details.map((entry) => entry.sourceMessageId);
+  // A reserved message an earlier write already let go of comes back.
+  const restored = reserved.filter((id) => !inherited.includes(id));
+  const combined = [...inherited, ...restored, ...own];
+  const original = combined[0];
+  if (original === undefined) return base;
+  // A message cited again counts at its newest place, so it is not the first to give way.
+  const rest = combined.filter(
+    (id, index) => id !== original && combined.lastIndexOf(id) === index,
+  );
+  const fixed = new Set([...reserved, ...own]);
+  const unfixed = rest.filter((id) => !fixed.has(id));
+  const droppable = [
+    ...unfixed.filter((id) => !linked.has(id)),
+    ...unfixed.filter((id) => linked.has(id)),
+  ];
+  const named = details.length === 0 ? {} : { detailSources: details };
+  for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
+    const gone = new Set(droppable.slice(0, dropped));
+    const sourceMessageIds = [original, ...rest.filter((id) => !gone.has(id))];
+    const provenance = { ...base, sourceMessageIds, ...named };
+    if (validateMemoryProvenance(provenance).ok) return provenance;
+  }
+  return base;
+}
+
+// The messages the predecessor rests on that another live memory in the scope also rests on.
+function linkedSources(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): ReadonlySet<string> {
+  const sources = predecessor.provenance.sourceMessageIds ?? [];
+  const excluded = [predecessor.id, record.id];
+  return new Set(vault.listSharedSourceMessageIds(predecessor.scope, sources, excluded));
+}
+
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
 // We can keep a weaker statement independently at its original confidence.
 export function applyLearnedSupersession(
@@ -95,6 +225,7 @@ export function applyLearnedSupersession(
   record: MemoryRecord,
   predecessorId: MemoryId,
   seen: SeenFact | undefined,
+  basis?: FactChangeBasis,
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
   if (seen === undefined || !isReplaceable(predecessor)) {
@@ -106,5 +237,9 @@ export function applyLearnedSupersession(
       record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
     };
   }
-  return supersedeMemoryFact(vault, record, predecessor, seen);
+  const successor =
+    basis === "details-added" || basis === "validity-changed"
+      ? withRetainedFactState(record, predecessor, basis, linkedSources(vault, record, predecessor))
+      : record;
+  return supersedeMemoryFact(vault, successor, predecessor, seen);
 }

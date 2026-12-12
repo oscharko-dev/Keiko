@@ -14,11 +14,25 @@ import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import {
+  chosenOption,
+  comparisonIncludesOption,
+  choiceAmbiguousIn,
+  isLimitOccasion,
+  isOneOffChoice,
+  isOneOffOpening,
+  opensWithOneOffPhrase,
+  decisionClauseForEvidence,
+  decisionClauses,
+} from "./decision-text.js";
+import { pronounAgreesWithSubject, ruleMayBePlural } from "./rule-antecedent.js";
+import {
   admitProposedFact,
+  claimClause,
   mayResolvePreviousTurn,
   namesOtherPerson,
   reasonNamesOtherPerson,
 } from "./fact-admission.js";
+import { isDativePluralTopic, ruleSubjectTopic } from "./fact-admission-guards.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -27,6 +41,7 @@ import {
   statesPreference,
   statesSameFact,
   type FactRelationLabel,
+  type KnownDecisionDetail,
   type KnownFact,
 } from "./fact-relation.js";
 import { applyPolicy } from "./policy.js";
@@ -46,6 +61,7 @@ import type {
 } from "./types.js";
 import {
   STANDING_FACT_RETENTION_POLICY_KEY,
+  validateMemoryStructuredPayload,
   type MemoryId,
   type MemoryProposal,
   type MemoryStructuredPayload,
@@ -88,10 +104,10 @@ export const SALIENCE_SYSTEM_PROMPT = `You extract few durable facts about the p
 
 Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null}]}
 
-evidence: the person's exact words for this one fact, copied character for character, one clause only.
-body: one short statement of that fact in the person's language, using their words, without filler; name what a leading pronoun stands for.
-about: "self" for the person, "team" for their team or project as a whole.
-relation and related: how the fact relates to the numbered known facts, with the number of that fact, or "new" and null.
+evidence: copy one clause character for character. Keep both options in a settled comparison, and give each decision its own item.
+body: state the fact briefly in the person's language. Resolve a leading pronoun using the prior topic.
+about: "self" for the person, "team" for their own team or project.
+relation and related: relation and number of the known fact, or "new" and null.
 
 Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
 
@@ -363,30 +379,76 @@ function isDeniedContent(texts: readonly string[], policy: CapturePolicyOptions)
   );
 }
 
+function knownDetail(
+  known: KnownFact | undefined,
+  key: KnownDecisionDetail["key"],
+): string | undefined {
+  return known?.decisionDetails?.find((detail) => detail.key === key)?.value;
+}
+
+// A decision the person repeats keeps the details already stored for it unless they now state
+// another one; `known` is passed only for that same decision.
 function decisionPayload(
-  type: MemoryType,
-  body: string,
-  sentence: string,
-  policy: CapturePolicyOptions,
+  fact: AdmittedFact,
+  turn: LearningTurn,
+  known?: KnownFact,
 ): MemoryStructuredPayload | undefined {
-  if (type !== "decision") return undefined;
-  const reason = statedReason(sentence);
+  if (fact.type !== "decision") return undefined;
+  const reason = firstStorableDetail(fact.body, "reason", [
+    safeDecisionReason(decisionClauseForEvidence(fact.sentence, fact.evidence), turn.policy),
+    knownDetail(known, "reason"),
+  ]);
+  const comparison = firstStorableDetail(fact.body, "comparison", [
+    turn.comparisons.get(fact.evidence.trim().normalize("NFC")),
+    knownDetail(known, "comparison"),
+  ]);
+  const details = [reason, comparison].filter((detail) => detail !== undefined);
+  if (details.length === 0) return undefined;
+  return { kind: "key-value", entries: [{ key: "decision", value: fact.body }, ...details] };
+}
+
+// A newly stated detail replaces the stored one only when the Vault would keep it; otherwise the
+// stored detail stays (#4684).
+function firstStorableDetail(
+  body: string,
+  key: "reason" | "comparison",
+  values: readonly (string | null | undefined)[],
+): { readonly key: string; readonly value: string } | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && storableDetail(body, { key, value })) return { key, value };
+  }
+  return undefined;
+}
+
+// A detail the Vault would refuse is left out, so it never fails the decision it belongs to or the
+// rest of the turn (#4684).
+function storableDetail(
+  body: string,
+  detail: { readonly key: string; readonly value: string },
+): boolean {
+  return validateMemoryStructuredPayload({
+    kind: "key-value",
+    entries: [{ key: "decision", value: body }, detail],
+  }).ok;
+}
+
+function payloadDetails(payload: MemoryStructuredPayload | undefined): readonly string[] {
+  if (payload?.kind !== "key-value") return [];
+  return payload.entries.filter(({ key }) => key !== "decision").map(({ value }) => value);
+}
+
+function safeDecisionReason(clause: string, policy: CapturePolicyOptions): string | null {
+  const reason = statedReason(clause);
   if (
     reason === null ||
     namesOtherPerson(reason) ||
-    reasonNamesOtherPerson(sentence) ||
+    reasonNamesOtherPerson(clause) ||
     looksLikePersonalIdentifier(reason) ||
     memoryTextCaptureRejectionReason(reason, policy) !== null
   ) {
-    return undefined;
+    return null;
   }
-  return {
-    kind: "key-value",
-    entries: [
-      { key: "decision", value: body },
-      { key: "reason", value: reason },
-    ],
-  };
+  return reason;
 }
 
 interface LearningTurn {
@@ -395,6 +457,7 @@ interface LearningTurn {
   readonly policy: CapturePolicyOptions;
   readonly shown: readonly KnownFact[];
   readonly known: readonly KnownFact[];
+  readonly comparisons: ReadonlyMap<string, string>;
   readonly drop: (reason: SalienceDropReason) => void;
 }
 
@@ -408,6 +471,93 @@ interface AdmittedFact {
   readonly validUntil: number | null;
   readonly subject: "self" | "team";
   readonly confidence: number;
+}
+
+// When an admitted fact stops holding: null for no stated end, "ended" for one already over. A
+// choice for this one occasion ("this time", "nur heute") ends as it is made, whichever path proposed
+// it: a model item, a choice beside another, or one stated against an alternative.
+// The person's whole choice from the model's span on, with what follows it in the same decision
+// clause ("I chose the blue mug, just this once for the demonstration") and a time limit fronted
+// before it ("This time, I chose …"), so a clipped span keeps its time limit; a reason after it
+// ("because …") is not part of it.
+function choiceWithModifiers(admission: {
+  readonly evidence: string;
+  readonly sentence: string;
+}): string {
+  const at = admission.sentence.indexOf(admission.evidence);
+  const rest = at < 0 ? admission.evidence : admission.sentence.slice(at);
+  const choice = choiceWithTimeLimit(claimClause(decisionClauses(rest)[0] ?? rest));
+  const fronted = at > 0 ? frontedWords(admission.sentence.slice(0, at)) : "";
+  return isOneOffOpening(fronted) ? `${fronted} ${choice}` : choice;
+}
+
+// A decision clause up to its first break, with the time limit the breaks after it set off, an
+// occasion before that limit included (", for the demo, just this once"): an aside or a relative
+// clause after the choice ("…, which works well this month") does not limit it.
+function choiceWithTimeLimit(clause: string): string {
+  const [head] = segmentEnds(clause);
+  return clause.slice(0, timeLimitEnd(clause) ?? head);
+}
+
+// Where each segment of a clause ends, a comma or dash closing every segment but the last.
+function segmentEnds(clause: string): readonly number[] {
+  const breaks = [...clause.matchAll(new RegExp(QUALIFIER_BREAK_RE.source, "gu"))];
+  return [...breaks.map((found) => found.index), clause.length];
+}
+
+// The end of the time limit set off after a choice: the segments after the first one, while each is
+// a time limit or an occasion, up to the last time limit among them.
+function timeLimitEnd(clause: string): number | undefined {
+  const ends = segmentEnds(clause);
+  let end: number | undefined;
+  for (let index = 1; index < ends.length; index += 1) {
+    const segment = clause.slice((ends[index - 1] ?? 0) + 1, ends[index]);
+    if (isTimeQualifier(segment)) end = ends[index];
+    else if (!isLimitOccasion(segment)) break;
+  }
+  return end;
+}
+
+// The words right before a choice in its sentence: "Dieses Mal" in "Dieses Mal habe ich …", or the
+// segment a comma or dash sets off, "This time" in "This time, I chose …".
+function frontedWords(prefix: string): string {
+  const segments = prefix.split(QUALIFIER_BREAK_RE).map((segment) => segment.trim());
+  const last = segments.at(-1) ?? "";
+  return last === "" ? (segments.at(-2) ?? "") : last;
+}
+
+// A comma or dash may set off a time limit of the choice itself (", just this once", "–
+// ausnahmsweise", ", just this once for the demonstration"). A longer aside or a relative clause
+// (", which works well this month", ", der diesen Monat passt", ", a material that suits this trip")
+// says something about the option, not about how long the choice holds.
+const QUALIFIER_BREAK_RE = /[,–—]| - /u;
+const RELATIVE_OPENING_RE = /^(?:which|that|who|der|die|das|welche[rsnm]?)\b/iu;
+const QUALIFIER_WORDS_MAX = 4;
+
+function isTimeQualifier(segment: string): boolean {
+  const words = segment.trim().split(/\s+/u);
+  if (RELATIVE_OPENING_RE.test(segment.trim())) return false;
+  return (
+    opensWithOneOffPhrase(segment) ||
+    (words.length <= QUALIFIER_WORDS_MAX && isOneOffChoice(segment))
+  );
+}
+
+function admittedEnd(
+  type: MemoryType,
+  admission: {
+    readonly evidence: string;
+    readonly sentence: string;
+    readonly validityClause: string;
+  },
+  turn: LearningTurn,
+): number | null | "ended" {
+  if (type === "decision" && isOneOffChoice(choiceWithModifiers(admission))) return "ended";
+  const validUntil = statedDateEnd(
+    admission.validityClause,
+    turn.input.sourceTimestampMs ?? turn.context.nowMs,
+  );
+  return validUntil !== null && validUntil <= turn.context.nowMs ? "ended" : validUntil;
 }
 
 function admitItem(
@@ -431,11 +581,8 @@ function admitItem(
     turn.drop(admission.reason);
     return null;
   }
-  const validUntil = statedDateEnd(
-    admission.validityClause,
-    turn.input.sourceTimestampMs ?? turn.context.nowMs,
-  );
-  if (validUntil !== null && validUntil <= turn.context.nowMs) {
+  const validUntil = admittedEnd(type, admission, turn);
+  if (validUntil === "ended") {
     turn.drop("past-statement");
     return null;
   }
@@ -475,18 +622,20 @@ function learnedCandidate(
   fact: AdmittedFact,
   relation: LearnedFactRelation,
   turn: LearningTurn,
+  known?: KnownFact,
 ): SalienceOutcome | null {
   // A team's fact belongs to its project and is not learned outside one.
   const scopeKind = fact.subject === "team" ? "project" : "user";
   const scope = inferScopeFromContext(turn.context, { scopeKind });
   if (scope === null) return null;
-  const decision = applyPolicy(fact.evidence, {
+  const payload = decisionPayload(fact, turn, known);
+  // A stored reason or comparison is recalled with the decision, so the whole record is classified.
+  const decision = applyPolicy([fact.evidence, ...payloadDetails(payload)].join("\n"), {
     ...(turn.policy.defaultSensitivity !== undefined && {
       defaultSensitivity: turn.policy.defaultSensitivity,
     }),
   });
   const { validUntil } = fact;
-  const payload = decisionPayload(fact.type, fact.body, fact.sentence, turn.policy);
   const proposal = buildProposal(
     {
       context: turn.context,
@@ -533,15 +682,32 @@ function confirmationOf(
     known !== undefined &&
     known.fixed !== true &&
     known.validUntil !== validUntil;
-  if (newEnd) {
-    const relation = {
-      kind: "supersede",
-      memoryId: factId as MemoryId,
-      basis: "validity-changed",
-    } as const;
-    return learnedCandidate(fact, relation, turn);
+  const basis = newEnd ? "validity-changed" : addedDecisionDetails(fact, known, turn);
+  if (basis !== undefined) {
+    const relation = { kind: "supersede", memoryId: factId as MemoryId, basis } as const;
+    return learnedCandidate(fact, relation, turn, known);
   }
   return { kind: "confirmation", memoryId: factId as MemoryId, relationLabel: fact.item.relation };
+}
+
+// A learned decision said again with a reason or comparison it lacks is replaced by one that carries
+// it, through the same governed, revision-checked replacement as a new end date.
+function addedDecisionDetails(
+  fact: AdmittedFact,
+  known: KnownFact | undefined,
+  turn: LearningTurn,
+): "details-added" | undefined {
+  if (fact.type !== "decision" || known === undefined || known.fixed === true) return undefined;
+  // A detail counts as stored only under its own key: a comparison whose text equals the stored
+  // reason is still missing.
+  const detailKey = ({ key, value }: { readonly key: string; readonly value: string }): string =>
+    `${key}\u0000${value}`;
+  const stored = new Set(known.decisionDetails?.map(detailKey));
+  const payload = decisionPayload(fact, turn);
+  const stated = payload?.kind === "key-value" ? payload.entries : [];
+  return stated.some((entry) => entry.key !== "decision" && !stored.has(detailKey(entry)))
+    ? "details-added"
+    : undefined;
 }
 
 function outcomeForItem(
@@ -592,14 +758,25 @@ function isRepeatInTurn(evidence: string, accepted: readonly SalienceOutcome[]):
 function collectOutcomes(
   items: readonly RawSalienceItem[],
   turn: LearningTurn,
-): readonly SalienceOutcome[] {
-  const accepted: SalienceOutcome[] = [];
+  initial: readonly SalienceOutcome[] = [],
+): SalienceOutcome[] {
+  const accepted = [...initial];
   for (const item of items) {
     if (accepted.length >= MAX_CANDIDATES) break;
     const outcome = outcomeForItem(item, turn, accepted);
-    if (outcome !== null) accepted.push(outcome);
+    if (outcome !== null && !repeatsConfirmation(outcome, accepted)) accepted.push(outcome);
   }
   return accepted;
+}
+
+function repeatsConfirmation(
+  outcome: SalienceOutcome,
+  accepted: readonly SalienceOutcome[],
+): boolean {
+  return (
+    outcome.kind === "confirmation" &&
+    accepted.some((prior) => prior.kind === "confirmation" && prior.memoryId === outcome.memoryId)
+  );
 }
 
 function emitExtractionDiagnostics(
@@ -757,6 +934,283 @@ function statedPreferenceItems(
     }));
 }
 
+const CHOICE_ALTERNATIVE_RE =
+  /\S\s+(?:over|rather\s+than|instead\s+of|(?:an)?statt|gegenüber)\s+\S/iu;
+const RULE_FOLLOW_UP_RE = /^(?:it|they|es|sie)\s+(?=\S)/iu;
+const RULE_WORD_RE =
+  /(?:^|[^\p{L}])(?:must|always|never|muss|müssen|soll(?:en)?|immer|nie)(?![\p{L}\p{N}])/iu;
+const CHOICE_CONDITION_RE =
+  /(?:^|[^\p{L}])(?:wenn|falls|sobald|if|when|while|unless|although|obwohl)(?![\p{L}\p{N}])/iu;
+
+function statedItem(
+  evidence: string,
+  type: "decision" | "procedural",
+  body = evidence,
+): RawSalienceItem {
+  return { body, evidence, about: "self", type, relation: "new", related: null };
+}
+
+interface StatedChoices {
+  readonly items: readonly RawSalienceItem[];
+  readonly comparisons: ReadonlyMap<string, string>;
+}
+
+function admittedComparison(
+  source: string | undefined,
+  option: string,
+  input: SalienceInput,
+): string | undefined {
+  if (
+    source === undefined ||
+    !comparisonIncludesOption(claimClause(source), option) ||
+    !balanced(source) ||
+    isDeniedContent([source], input.policy ?? {})
+  )
+    return;
+  const admission = admitProposedFact(statedItem(source, "decision"), input.userText);
+  return admission.admitted && !admission.subjectless ? admission.claim : undefined;
+}
+
+// The choice a claim states: a comma or dash may set off an aside about the option (", which works
+// well this month") or a statement of its own (", this week we confirmed the budget"), which is not
+// part of it. The claim stays whole where the break sets off the choice's own time limit or where
+// the choice comes only after the break ("Ich habe mich entschieden, ausnahmsweise …").
+function statedClaim(claim: string): string {
+  const [headEnd] = segmentEnds(claim);
+  if (headEnd === undefined || headEnd === claim.length || timeLimitEnd(claim) !== undefined)
+    return claim;
+  const choice = claim.slice(0, headEnd).trimEnd();
+  return chosenOption(choice) === undefined ? claim : choice;
+}
+
+// The clauses a choice is made against: those beside it, up to the previous and the next choice. A
+// comparison beyond another choice is about that one.
+function comparisonContext(clauses: readonly string[], index: number): readonly string[] {
+  const claims = clauses.map((clause) => claimClause(clause));
+  const isChoice = (at: number): boolean => chosenOption(claims[at]?.trimEnd() ?? "") !== undefined;
+  let start = index;
+  while (start > 0 && !isChoice(start - 1)) start -= 1;
+  let end = index + 1;
+  while (end < claims.length && !isChoice(end)) end += 1;
+  return [...claims.slice(start, index), ...claims.slice(index + 1, end)];
+}
+
+function statedChoices(sentences: readonly string[], input: SalienceInput): StatedChoices {
+  const clauses = sentences.flatMap(decisionClauses).map((clause) => clause.trim());
+  const comparisons = new Map<string, string>();
+  const choices = clauses.flatMap((clause, index) => {
+    if (!balanced(clause)) return [];
+    const whole = claimClause(clause).trimEnd();
+    const claim = statedClaim(whole);
+    const option = chosenOption(claim);
+    if (option === undefined) return [];
+    const evidence = CHOICE_CONDITION_RE.test(clause.slice(whole.length)) ? clause : claim;
+    const comparison = admittedComparison(clauses[index - 1], option.key, input);
+    if (!option.clear && comparison === undefined) return [];
+    if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);
+    // An explicit decision verb ("I decided to", "I chose", "ich wähle") states a lasting decision
+    // on its own; "I picked" or "ich nehme" does only beside another choice, an alternative or a
+    // comparison. A choice for this one time ("this time", "diesmal") is no lasting decision, and a
+    // choice that could mean either option of a comparison in the turn ("the course" of two courses)
+    // says too little.
+    if (comparisonContext(clauses, index).some((other) => choiceAmbiguousIn(other, option.key)))
+      return [];
+    const standsAlone = option.clear && !isOneOffChoice(claim);
+    return [{ claim, evidence, standsAlone }];
+  });
+  const items = choices
+    .filter(
+      ({ claim, evidence, standsAlone }) =>
+        standsAlone ||
+        choices.length > 1 ||
+        CHOICE_ALTERNATIVE_RE.test(claim) ||
+        comparisons.has(evidence.normalize("NFC")),
+    )
+    .map(({ evidence }) => statedItem(evidence, "decision"));
+  return { items, comparisons };
+}
+
+function statedRuleItem(
+  sentences: readonly string[],
+  turn: LearningTurn,
+): RawSalienceItem | undefined {
+  const sentence = sentences[0];
+  if (sentence === undefined || !balanced(sentence) || !RULE_WORD_RE.test(sentence)) return;
+  const opener = RULE_FOLLOW_UP_RE.exec(sentence)?.[0];
+  if (opener === undefined) return;
+  const topic = ownedRuleTopic(turn);
+  if (topic === undefined || !ruleAgreesWithTopic(sentence, topic, turn)) return;
+  return statedItem(sentence, "procedural", `${topic.join(" ")} ${sentence.slice(opener.length)}`);
+}
+
+// A dative plural topic ("zu meinen Vorlagen") names many things, so its rule must speak of many.
+function ruleAgreesWithTopic(
+  sentence: string,
+  topic: readonly string[],
+  turn: LearningTurn,
+): boolean {
+  if (!pronounAgreesWithSubject(sentence, topic)) return false;
+  return !isDativePluralTopic(turn.input.previousUserText ?? "") || ruleMayBePlural(sentence);
+}
+
+function ownedRuleTopic(turn: LearningTurn): readonly string[] | undefined {
+  const earlier = turn.input.previousUserText?.trim();
+  if (earlier === undefined || earlier.endsWith("?") || isDeniedContent([earlier], turn.policy))
+    return;
+  const topic = ruleSubjectTopic(earlier);
+  return topic !== undefined && topic.length >= 2 ? topic : undefined;
+}
+
+function takeStatedItems(
+  turn: LearningTurn,
+  sentences: readonly string[],
+  choices: readonly RawSalienceItem[],
+  modelItems: readonly RawSalienceItem[],
+): SalienceOutcome[] {
+  const rule = statedRuleItem(sentences, turn);
+  const items = rule === undefined ? choices : [...ruleCandidates(rule, modelItems), ...choices];
+  return collectOutcomes(items, { ...turn, drop: () => undefined });
+}
+
+function ruleCandidates(
+  rule: RawSalienceItem,
+  modelItems: readonly RawSalienceItem[],
+): readonly RawSalienceItem[] {
+  const bodyKey = withoutClosingStop(rule.body).toLowerCase();
+  const complete = modelItems.find(
+    (item) =>
+      item.type === rule.type &&
+      withoutClosingStop(item.evidence.trim()) === rule.evidence &&
+      withoutClosingStop(item.body.trim()).toLowerCase() === bodyKey,
+  );
+  return complete === undefined ? [rule] : [{ ...rule, evidence: complete.evidence }, rule];
+}
+
+function finishesStatedFact(item: RawSalienceItem, outcome: SalienceOutcome): boolean {
+  if (outcome.kind !== "candidate") return false;
+  const evidence = outcome.proposal.provenance.evidenceSpan;
+  const drafted = item.evidence.trim();
+  if (evidence === undefined || drafted.length === 0) return false;
+  if (evidence.includes(drafted)) return true;
+  return (
+    outcome.proposal.type === "decision" &&
+    withoutClosingStop(claimClause(evidence)) === withoutClosingStop(claimClause(drafted))
+  );
+}
+
+function withFallbackOnly(
+  accepted: readonly SalienceOutcome[],
+  fallbackOnly: readonly SalienceOutcome[],
+): readonly SalienceOutcome[] {
+  const outcomes = [...accepted];
+  for (const outcome of fallbackOnly) {
+    if (outcomes.length >= MAX_CANDIDATES) break;
+    if (repeatsConfirmation(outcome, outcomes)) continue;
+    const evidence = evidenceOf(outcome);
+    if (evidence === null || !isRepeatInTurn(evidence, outcomes)) outcomes.push(outcome);
+  }
+  return outcomes;
+}
+
+// The model's valid items keep their order. An item that drafts exactly one fact the person stated
+// takes that stated fact, with its full evidence, in its place. An item whose span several stated
+// facts share, or that repeats an earlier such span, takes no place, so a partial span never
+// pushes the model's later items out. Facts only the fallback found take the places left (#4684).
+// The stated facts an item drafts, or undefined when an earlier item already drafted from its span.
+function draftedStatedFacts(
+  item: RawSalienceItem,
+  stated: readonly SalienceOutcome[],
+  draftedSpans: Set<string>,
+): readonly SalienceOutcome[] | undefined {
+  const drafted = stated.filter((outcome) => finishesStatedFact(item, outcome));
+  if (drafted.length === 0) return drafted;
+  const span = spanKey(item.evidence);
+  if (draftedSpans.has(span)) return undefined;
+  draftedSpans.add(span);
+  // A complete clause ("I chose cork") that another stated fact happens to contain ("I chose cork
+  // tiles for the entry") names its own fact, not both.
+  const exact = drafted.filter((outcome) => spanKey(evidenceOf(outcome) ?? "") === span);
+  return exact.length === 1 ? exact : drafted;
+}
+
+function spanKey(evidence: string): string {
+  return withoutClosingStop(evidence.normalize("NFC").trim()).toLowerCase();
+}
+
+// An item that names a known fact ("update" of fact 1) keeps that link when it takes the stated
+// fact: the stated words, with the full evidence, go through the same relation checks as any model
+// item. Where those checks settle nothing, the stated fact stands as the fallback found it.
+function withModelRelation(
+  item: RawSalienceItem,
+  stated: SalienceOutcome,
+  turn: LearningTurn,
+  accepted: readonly SalienceOutcome[],
+): SalienceOutcome {
+  const evidence = evidenceOf(stated);
+  if (item.relation === "new" || item.related === null || evidence === null) return stated;
+  if (stated.kind !== "candidate") return stated;
+  // The stated words decide what kind of fact this is: a model that labels a stated decision a
+  // plain fact still links it, but does not turn it into one.
+  const linked = outcomeForItem(
+    { ...item, evidence, type: stated.proposal.type },
+    { ...turn, drop: () => undefined },
+    accepted,
+  );
+  return linked ?? stated;
+}
+
+function selectOutcomes(
+  items: readonly RawSalienceItem[],
+  turn: LearningTurn,
+  stated: readonly SalienceOutcome[],
+): { readonly outcomes: readonly SalienceOutcome[]; readonly fromModel: number } {
+  const accepted: SalienceOutcome[] = [];
+  const taken = new Set<SalienceOutcome>();
+  const draftedSpans = new Set<string>();
+  for (const item of items) {
+    if (accepted.length >= MAX_CANDIDATES) break;
+    const drafted = draftedStatedFacts(item, stated, draftedSpans);
+    if (drafted === undefined) continue;
+    if (drafted.length === 0) {
+      const outcome = outcomeForItem(item, turn, accepted);
+      if (outcome !== null && !repeatsConfirmation(outcome, accepted)) accepted.push(outcome);
+      continue;
+    }
+    const [match] = drafted;
+    if (drafted.length === 1 && match !== undefined && !taken.has(match)) {
+      taken.add(match);
+      accepted.push(withModelRelation(item, match, turn, accepted));
+    }
+  }
+  const fromModel = accepted.length;
+  const outcomes = withFallbackOnly(
+    accepted,
+    stated.filter((outcome) => !taken.has(outcome)),
+  );
+  return { outcomes, fromModel };
+}
+
+function settleItems(
+  items: readonly RawSalienceItem[],
+  turn: LearningTurn,
+  sentences: readonly string[],
+  choices: readonly RawSalienceItem[],
+): {
+  readonly outcomes: readonly SalienceOutcome[];
+  readonly statedFactCount: number;
+  readonly statedPreferenceCount: number;
+} {
+  const stated = takeStatedItems(turn, sentences, choices, items);
+  const { outcomes, fromModel } = selectOutcomes(items, turn, stated);
+  if (outcomes.length > 0)
+    return { outcomes, statedFactCount: outcomes.length - fromModel, statedPreferenceCount: 0 };
+  const preferences = collectOutcomes(statedPreferenceItems(turn.input.userText, turn.known), {
+    ...turn,
+    drop: () => undefined,
+  });
+  return { outcomes: preferences, statedFactCount: 0, statedPreferenceCount: preferences.length };
+}
+
 // ─── Public entry point ──────────────────────────────────────────────────────
 export async function extractSalientMemories(
   input: SalienceInput,
@@ -768,6 +1222,8 @@ export async function extractSalientMemories(
   const shown = mostSimilarFacts(input.userText, input.knownFacts, MAX_KNOWN_FACTS_SHOWN);
   const raw = await callSalienceModel(input, shown, deps);
   const items = parseSalienceItems(raw);
+  const sentences = sentencesOf(input.userText).map(withoutClosingStop);
+  const choices = statedChoices(sentences, input);
   const droppedByReason = new Map<SalienceDropReason, number>();
   const turn: LearningTurn = {
     input,
@@ -775,26 +1231,33 @@ export async function extractSalientMemories(
     policy: input.policy ?? {},
     shown,
     known: input.knownFacts,
+    comparisons: choices.comparisons,
     drop: (reason) => {
       droppedByReason.set(reason, (droppedByReason.get(reason) ?? 0) + 1);
     },
   };
-  const outcomes = collectOutcomes(items, turn);
-  // Drops of the person's own sentences are not dropped model items, so they are not counted as such.
-  const stated =
-    outcomes.length === 0
-      ? collectOutcomes(statedPreferenceItems(input.userText, input.knownFacts), {
-          ...turn,
-          drop: () => undefined,
-        })
-      : [];
-  emitExtractionDiagnostics(deps, items, outcomes.length, droppedByReason);
+  const { outcomes, statedFactCount, statedPreferenceCount } = settleItems(
+    items,
+    turn,
+    sentences,
+    choices.items,
+  );
+  const acceptedCount = outcomes.length - statedFactCount - statedPreferenceCount;
+  emitExtractionDiagnostics(deps, items, acceptedCount, droppedByReason);
+  const decisionReasonCount = outcomes.filter(
+    (outcome) =>
+      outcome.kind === "candidate" &&
+      outcome.proposal.payload?.kind === "key-value" &&
+      outcome.proposal.payload.entries.some(({ key }) => key === "reason"),
+  ).length;
   deps.onDiagnostic?.({
     kind: "extraction-summary",
     rawItemCount: items.length,
-    acceptedCount: outcomes.length,
+    acceptedCount,
     knownFactCount: input.knownFacts.length,
-    ...(stated.length === 0 ? {} : { statedPreferenceCount: stated.length }),
+    ...(decisionReasonCount === 0 ? {} : { decisionReasonCount }),
+    ...(statedFactCount === 0 ? {} : { statedFactCount }),
+    ...(statedPreferenceCount === 0 ? {} : { statedPreferenceCount }),
   });
-  return outcomes.length === 0 ? stated : outcomes;
+  return outcomes;
 }

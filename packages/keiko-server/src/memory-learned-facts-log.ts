@@ -10,6 +10,7 @@ import type {
   FactRelationLabel,
   SalienceDropReason,
 } from "@oscharko-dev/keiko-memory-capture";
+import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
 import { getServerLogger } from "./observability/index.js";
 
@@ -35,6 +36,8 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
     knownFactCount: { type: "integer", dataClass: "count", required: true },
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
     statedPreferenceCount: { type: "integer", dataClass: "count", required: false },
+    decisionReasonCount: { type: "integer", dataClass: "count", required: false },
+    statedFactCount: { type: "integer", dataClass: "count", required: false },
   },
   proofIds: ["memory.learn.extraction.line"],
 });
@@ -46,11 +49,35 @@ export function logLearnedExtraction(
     readonly knownFactCount: number;
     readonly sourceMessageCount: number;
     readonly statedPreferenceCount?: number;
+    readonly decisionReasonCount?: number;
+    readonly statedFactCount?: number;
   },
   correlationId: string,
 ): void {
   getServerLogger().info(
     activityLogEvent(MEMORY_LEARN_EXTRACTION_OPERATION, { correlationId }, fields),
+  );
+}
+
+const MEMORY_DECISION_DETAILS_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "memory.retrieval.decision-details",
+  category: "memory",
+  owner: "keiko-server",
+  emitter: "memory-learned-facts-log.logDecisionDetailsIncluded",
+  fields: { count: { type: "integer", dataClass: "count", required: true } },
+  causal: "none",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["memory-learned-facts"],
+  proofIds: ["memory.retrieval.decision-details.line"],
+  releaseImpact: "patch",
+});
+
+export function logDecisionDetailsIncluded(count: number, correlationId: string): void {
+  getServerLogger().info(
+    activityLogEvent(MEMORY_DECISION_DETAILS_OPERATION, { correlationId }, { count }),
   );
 }
 
@@ -138,7 +165,23 @@ export const MEMORY_LEARN_CHANGE_BASES = [
   "slot-changed",
   "stated-change",
   "validity-changed",
+  "details-added",
 ] as const satisfies readonly FactChangeBasis[];
+
+export type ConfirmingSourceOutcome = ReturnType<MemoryVaultStore["recordConfirmingSource"]>;
+
+// What became of the message a decision was said again in: joined its sources, joined after the
+// oldest gave way, or stayed out, and why (#4684).
+// The typecheck holds this list equal to the Vault's outcomes (memory-learned-facts.test.ts).
+export const MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES = [
+  "recorded",
+  "recorded-evicting",
+  "missing",
+  "no-sources",
+  "already-present",
+  "changed",
+  "refused",
+] as const satisfies readonly ConfirmingSourceOutcome[];
 
 const MEMORY_LEARN_RELATION_OPERATION = defineActivityLogOperation({
   ...MEMORY_LEARN_OPERATION_BASE,
@@ -164,6 +207,12 @@ const MEMORY_LEARN_RELATION_OPERATION = defineActivityLogOperation({
       values: MEMORY_LEARN_CHANGE_BASES,
     },
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
+    confirmingSource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES,
+    },
   },
   proofIds: ["memory.learn.relation.line"],
 });
@@ -174,6 +223,7 @@ export function logLearnedRelation(
     readonly decision: LearnedRelationDecision;
     readonly basis?: FactChangeBasis;
     readonly sourceMessageCount: number;
+    readonly confirmingSource?: ConfirmingSourceOutcome;
   },
   correlationId: string,
 ): void {
