@@ -343,7 +343,7 @@ describe("startRegistryEgressProxy", () => {
       return Promise.resolve();
     });
     const proxy = { url: "http://127.0.0.1:4873", credential: "c".repeat(64) };
-    const userconfig = writeRegistryEgressUserconfig(parent, proxy);
+    const userconfig = writeRegistryEgressUserconfig(parent, proxy).path;
     expect(userconfig.startsWith(join(parent, ".keiko-npm-"))).toBe(true);
     expect(readFileSync(userconfig, "utf8")).toBe(
       `proxy=http://keiko:${"c".repeat(64)}@127.0.0.1:4873/\n` +
@@ -384,7 +384,7 @@ describe("startRegistryEgressProxy", () => {
       platform: "win32",
       protectDirectory,
       inspect: fakeInspection(),
-    });
+    }).path;
     expect(protectedDirectories).toEqual([{ directory: dirname(userconfig), fileExisted: false }]);
     expect(readFileSync(userconfig, "utf8")).toContain(proxy.credential);
   });
@@ -521,6 +521,47 @@ describe("startRegistryEgressProxy", () => {
       ),
     ).toThrow("registry-egress-userconfig-custody-refused");
     expect(readdirSync(parent)).toEqual([]);
+  });
+
+  it("removes the user configuration after the install only while it is still that folder", () => {
+    const parent = userconfigParent();
+    const proxy = { url: "http://127.0.0.1:4873", credential: "a".repeat(64) };
+    const kept = writeRegistryEgressUserconfig(parent, proxy, { platform: "linux" });
+    kept.remove();
+    expect(readdirSync(parent)).toEqual([]);
+
+    const swapped = writeRegistryEgressUserconfig(parent, proxy, { platform: "linux" });
+    const folder = dirname(swapped.path);
+    const other = `${folder}-other`;
+    mkdirSync(other);
+    rmSync(folder, { recursive: true });
+    renameSync(other, folder);
+    expect(() => {
+      swapped.remove();
+    }).toThrow("registry-egress-userconfig-folder-replaced");
+    expect(existsSync(folder)).toBe(true);
+  });
+
+  it("leaves a fresh folder whose identity cannot be read, holding no credential", () => {
+    const parent = userconfigParent();
+    const unreadable = new Error("identity unavailable");
+    const removeDirectory = vi.fn();
+    expect(() =>
+      writeRegistryEgressUserconfig(
+        parent,
+        { url: "http://127.0.0.1:4873", credential: "a".repeat(64) },
+        {
+          platform: "linux",
+          removeDirectory,
+          identifyFolder: () => {
+            throw unreadable;
+          },
+        },
+      ),
+    ).toThrow(unreadable);
+    expect(removeDirectory).not.toHaveBeenCalled();
+    const [folder] = readdirSync(parent);
+    expect(readdirSync(join(parent, folder ?? ""))).toEqual([]);
   });
 
   it("leaves a POSIX user configuration to its owner-only modes", () => {

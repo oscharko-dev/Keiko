@@ -36,30 +36,40 @@ export interface RegistryEgressUserconfigOptions {
   readonly protectDirectory?: typeof protectWindowsOwnerPrivateFile | undefined;
   /** Test seam: Keiko's owner-private descriptor inspection. */
   readonly inspect?: typeof inspectWindowsOwnerPrivateFiles | undefined;
-  /** Test seam: removes the folder of a user configuration that could not be written. */
+  /** Test seam: removes the user configuration's folder, once it is known to be that folder. */
   readonly removeDirectory?: ((directory: string) => void) | undefined;
+  /** Test seam: reads the identity of the folder `mkdtemp` just made. */
+  readonly identifyFolder?: ((directory: string) => WindowsOpenedFileIdentity) | undefined;
+}
+
+/** The install's npm user configuration, bound to the identity of the folder that holds it. */
+export interface RegistryEgressUserconfig {
+  /** The path npm reads as its user configuration. */
+  readonly path: string;
+  /**
+   * Removes the folder, only while it is still the folder that was made; a replaced folder is
+   * left where it is and the removal throws `registry-egress-userconfig-folder-replaced`.
+   */
+  remove(): void;
 }
 
 /**
  * Writes the install's npm user configuration, owner-only, in a fresh owner-only folder under
- * `parent` (the install's execution root, the only place its step may read), and returns its path.
- * On Windows the folder gets Keiko's owner-private DACL, inherited by the file, before the
- * credential is written, and both are inspected before the file is handed to npm. A folder whose
- * custody or write fails is removed, if it is still the folder that was made, and the failure kept.
+ * `parent` (the install's execution root, the only place its step may read), and returns it with
+ * an identity-checked removal. On Windows the folder gets Keiko's owner-private DACL, inherited by
+ * the file, before the credential is written, and both are inspected before the file is handed to
+ * npm. A folder whose custody or write fails is removed, if it is still the folder that was made,
+ * and the failure kept. A folder whose identity cannot be read holds no credential yet and is left
+ * in place rather than removed by path alone.
  */
 export function writeRegistryEgressUserconfig(
   parent: string,
   proxy: Pick<RegistryEgressProxy, "url" | "credential">,
   options: RegistryEgressUserconfigOptions = {},
-): string {
+): RegistryEgressUserconfig {
   const directory = mkdtempSync(join(parent, ".keiko-npm-"));
-  let made: WindowsOpenedFileIdentity;
-  try {
-    made = identityOf(lstatSync(directory, { bigint: true }));
-  } catch (error) {
-    removeFolder(directory);
-    throw error;
-  }
+  const made = (options.identifyFolder ?? identifyFolder)(directory);
+  const remove = options.removeDirectory ?? removeFolder;
   const userconfig = join(directory, ".npmrc");
   try {
     const windows = (options.platform ?? process.platform) === "win32";
@@ -74,10 +84,20 @@ export function writeRegistryEgressUserconfig(
     });
     assertSameFolder(directory, made);
   } catch (error) {
-    removeUnwrittenUserconfig(directory, made, error, options.removeDirectory ?? removeFolder);
+    removeUnwrittenUserconfig(directory, made, error, remove);
     throw error;
   }
-  return userconfig;
+  return {
+    path: userconfig,
+    remove: (): void => {
+      assertSameFolder(directory, made);
+      remove(directory);
+    },
+  };
+}
+
+function identifyFolder(directory: string): WindowsOpenedFileIdentity {
+  return identityOf(lstatSync(directory, { bigint: true }));
 }
 
 function identityOf(stat: BigIntStats): WindowsOpenedFileIdentity {
