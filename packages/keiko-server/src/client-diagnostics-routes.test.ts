@@ -1202,7 +1202,7 @@ describe("POST /api/diagnostics/client", () => {
 
   // Retain the loss-preservation pin across server throttling: a 429 leaves counts with the
   // browser until a later report is admitted, rather than acknowledging unbounded input.
-  it.each(["routine", "failure"])(
+  it.each(["routine", "failure"] as const)(
     "preserves refused loss for later %s admission",
     async (budget) => {
       const sink = captureServerLog();
