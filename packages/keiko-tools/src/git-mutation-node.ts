@@ -273,14 +273,27 @@ function failureFromExit(
 const SIGNING_FAILURE_PATTERN =
   /(?:gpg failed to sign|failed to sign|couldn.t sign|couldn.t load public key|no signing key|user\.signingkey|ssh-keygen)/iu;
 
+// Git's own refusal while another operation holds the index lock, under the pinned C locale
+// ("Unable to create '<git-dir>/index.lock': File exists."). Like the verified lanes'
+// `isGitIndexLockHeld`, it is a `conflict` the person can retry once that operation is done.
+const INDEX_LOCK_HELD_PATTERN = /index\.lock['"]?: File exists/u;
+
 function failureFromGitExit(
   result: CommandResult,
   durationMs: number,
   stepIndex: number,
   argv: readonly string[],
 ): GitDeliveryExecutionResult {
-  const errorCode = gitSigningFailure(argv, result) ? "signature-failed" : "precondition-failed";
-  return failureFromExit(durationMs, stepIndex, errorCode);
+  return failureFromExit(durationMs, stepIndex, gitExitErrorCode(result, argv));
+}
+
+function gitExitErrorCode(
+  result: CommandResult,
+  argv: readonly string[],
+): GitDeliveryExecutionErrorCode {
+  if (gitSigningFailure(argv, result)) return "signature-failed";
+  if (!result.truncated && INDEX_LOCK_HELD_PATTERN.test(result.stderr)) return "conflict";
+  return "precondition-failed";
 }
 
 function gitSigningFailure(argv: readonly string[], result: CommandResult): boolean {

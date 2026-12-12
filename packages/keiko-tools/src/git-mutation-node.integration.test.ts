@@ -1377,6 +1377,33 @@ describe("node git mutation adapter — verified unstage", () => {
     expect(readFileSync(join(root, ".git", "index")).equals(index)).toBe(true);
   });
 
+  // Codex review of #4681: the Git Client's ordinary Stage and Unstage (no review attached) reported
+  // a held index lock as `precondition-failed`, so the person never saw the retry message.
+  it.each(["stage", "unstage"] as const)(
+    "answers a conflict for an ordinary %s while another Git operation holds the index",
+    async (operation) => {
+      await reviewedState();
+      writeFileSync(join(root, "c.txt"), "new\n", "utf8");
+      const lock = join(root, ".git", "index.lock");
+      writeFileSync(lock, "other");
+      const index = readFileSync(join(root, ".git", "index"));
+      const result =
+        operation === "stage"
+          ? await adapter().stage({ pathspecs: ["c.txt"] })
+          : await adapter().unstage({ pathspecs: ["b.txt"] });
+      expect(result.outcome).toBe("failed");
+      expect(result.errorCode).toBe("conflict");
+      expect(readFileSync(lock, "utf8")).toBe("other");
+      expect(readFileSync(join(root, ".git", "index")).equals(index)).toBe(true);
+      rmSync(lock);
+      const retried =
+        operation === "stage"
+          ? await adapter().stage({ pathspecs: ["c.txt"] })
+          : await adapter().unstage({ pathspecs: ["b.txt"] });
+      expect(retried.outcome).toBe("succeeded");
+    },
+  );
+
   it.each(Object.keys(DRIFTS))(
     "changes nothing when the %s moved after the review",
     async (drift) => {

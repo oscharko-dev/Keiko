@@ -9,7 +9,7 @@
 //     prove evidence is recorded and the mutation never bypasses the kernel.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -904,6 +904,50 @@ describe("local mutation routes — real specs through the route group (direct h
     );
     expect((unstaged.body as { status: string }).status).toBe("succeeded");
     expect(a2.calls()).toEqual(["unstage"]);
+  });
+
+  // Codex review of #4681: the Git Client's ordinary Stage reported a held index lock as
+  // `precondition-failed`, so the UI skipped its "another Git operation is running" message.
+  it("answers a conflict through the Git Client's Stage while another Git operation holds the index", async () => {
+    const git = (args: readonly string[]): void => {
+      execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: projectId });
+    };
+    git(["init", "-q", "-b", "main"]);
+    git([
+      "-c",
+      "user.email=t@example.invalid",
+      "-c",
+      "user.name=T",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "base",
+    ]);
+    writeFileSync(join(projectId, "a.txt"), "new\n", "utf8");
+    const lock = join(projectId, ".git", "index.lock");
+    writeFileSync(lock, "other");
+    const stage = (): Promise<RouteResult> =>
+      handlerFor(STAGE, seams({ processEnv: { PATH: process.env.PATH ?? "" } }))(
+        ctxFor(STAGE, {
+          schemaVersion: "1",
+          projectId,
+          pathspecs: ["a.txt"],
+          includeUntracked: true,
+        }),
+        deps(),
+      );
+
+    const refused = await stage();
+    // `recovery-required` + `conflict` is the pair the Git Client words as "another Git operation".
+    expect(refused.body).toMatchObject({
+      status: "recovery-required",
+      executionErrorCode: "conflict",
+    });
+    expect(readFileSync(lock, "utf8")).toBe("other");
+
+    rmSync(lock);
+    expect((await stage()).body).toMatchObject({ status: "succeeded" });
   });
 
   it("400s when a required field is missing or malformed", async () => {
