@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -144,6 +144,7 @@ function localCheckout(
   evidenceStore: EvidenceStore,
   admission: CodingRunAdmission,
 ): CheckoutFixture {
+  mkdirSync(managedRoot);
   const workspaceOwners = createFunctionalTaskWorkspaceOwners(managedRoot, evidenceStore);
   disposals.push(() => workspaceOwners.db.close());
   const ledger = createCodingRuntimeRunStore(workspaceOwners.db);
