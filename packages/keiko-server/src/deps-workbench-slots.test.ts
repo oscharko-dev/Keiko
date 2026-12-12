@@ -163,7 +163,7 @@ function seedUnrelatedRemovalSelection(deps: UiHandlerDeps, root: string): strin
   return selection.instance.workspaceId;
 }
 
-async function seedManagedRemovalSelection(deps: UiHandlerDeps, root: string): Promise<string> {
+function initializeRepository(root: string): void {
   mkdirSync(root);
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
   execFileSync(
@@ -181,6 +181,10 @@ async function seedManagedRemovalSelection(deps: UiHandlerDeps, root: string): P
     ],
     { cwd: root },
   );
+}
+
+async function seedManagedRemovalSelection(deps: UiHandlerDeps, root: string): Promise<string> {
+  initializeRepository(root);
   deps.store.createProject(root);
   const provisioned = await deps.workspaceProvisioning?.provision({
     repositoryRequestPath: root,
@@ -198,6 +202,105 @@ async function seedManagedRemovalSelection(deps: UiHandlerDeps, root: string): P
     });
   }
   return workspaceId;
+}
+
+const RETIRED_LOCAL_RUN = "run-retired-local-checkout";
+const TEST_OPERATOR = "test-operator";
+
+async function seedRetiredLocalRun(
+  uiDbPath: string,
+  roots: readonly [protectedCheckout: string, unrelatedCheckout: string],
+  retainWorkspaceId: boolean,
+): Promise<string | undefined> {
+  const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" };
+  const initial = compose(env, false, uiDbPath);
+  for (const root of roots) {
+    initializeRepository(root);
+    execFileSync("git", ["branch", "topic"], { cwd: root });
+    initial.store.createProject(root);
+  }
+  const view = initial.workbenchSelection?.(4);
+  const bound = view?.workspaceLifecycle?.selectLocal?.({
+    root: roots[0],
+    branch: "main",
+    requestedBy: TEST_OPERATOR,
+  });
+  const snapshots = view?.codingRuntimeSnapshotStore;
+  if (bound === undefined || snapshots === undefined) throw new Error("Expected a Local binding");
+  const { workspaceId, ...binding } = runtimeWorkspaceBindingFacts(bound);
+  snapshots.create({
+    ...liveRun(RETIRED_LOCAL_RUN),
+    ...binding,
+    ...(retainWorkspaceId ? { workspaceId } : {}),
+  });
+  await initial.dispose?.();
+  return retainWorkspaceId ? workspaceId : undefined;
+}
+
+function localBranch(root: string): string {
+  return execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" }).trim();
+}
+
+async function withRetiredLocalRun(
+  retainWorkspaceId: boolean,
+  probe: (scenario: {
+    readonly root: string;
+    readonly unrelated: string;
+    readonly select: (checkout: string, branch: string) => Promise<Response>;
+    readonly acknowledge: () => Promise<Response>;
+  }) => Promise<void>,
+): Promise<void> {
+  const state = tmp("keiko-local-recovery-");
+  const uiDbPath = join(state, "keiko-ui.db");
+  const root = join(state, "protected");
+  const unrelated = join(state, "unrelated");
+  const workspaceId = await seedRetiredLocalRun(uiDbPath, [root, unrelated], retainWorkspaceId);
+  const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "1" };
+  const restarted = compose(env, false, uiDbPath);
+  expect(restarted.workbenchSelection).toBeUndefined();
+  expect(restarted.codingRuntimeSnapshotStore?.get(RETIRED_LOCAL_RUN)?.workspaceId).toBe(
+    workspaceId,
+  );
+  const browser = createPairedBrowserFixture();
+  const staticRoot = join(state, "static");
+  mkdirSync(staticRoot);
+  const { server, port } = await startUiTestServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    handlerDeps: { ...restarted, codingAppSessionChannel: browser.channel },
+  });
+  const base = `http://${UI_HOST}:${String(port)}`;
+  const run = `${base}/api/coding-workbench/runtime/runs/${RETIRED_LOCAL_RUN}`;
+  const post = (url: string, body: unknown): Promise<Response> =>
+    browser.fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+      body: JSON.stringify(body),
+    });
+  try {
+    const recovery = await browser.fetch(run);
+    expect(recovery.status).toBe(200);
+    expect(await recovery.json()).toMatchObject({
+      runId: RETIRED_LOCAL_RUN,
+      state: "recovery-required",
+    });
+    await probe({
+      root,
+      unrelated,
+      select: (checkout, branch): Promise<Response> =>
+        post(`${base}/api/task-workspaces/local`, {
+          root: checkout,
+          branch,
+          requestedBy: TEST_OPERATOR,
+        }),
+      acknowledge: (): Promise<Response> =>
+        post(`${run}/recovery-ack`, { requestId: RETIRED_LOCAL_RUN, acknowledged: true }),
+    });
+  } finally {
+    await closeUiTestServer(server);
+    await disposeComposedWorkbenches();
+    rmSync(state, { recursive: true, force: true });
+  }
 }
 
 function removeFixtureProject(deps: UiHandlerDeps, root: string): Promise<RouteResult> {
@@ -550,6 +653,35 @@ describe("parallel Coding Workbench slots", () => {
       } finally {
         await closeUiTestServer(server);
       }
+    },
+  );
+
+  it.each([
+    ["digest only", false],
+    ["workspace ID and digest", true],
+  ] as const)(
+    "protects a retired run's Local checkout during recovery with %s",
+    async (_label, retainWorkspaceId) => {
+      await withRetiredLocalRun(
+        retainWorkspaceId,
+        async ({ root, unrelated, select, acknowledge }) => {
+          expect((await select(root, "main")).status).toBe(200);
+          expect(localBranch(root)).toBe("main");
+          expect((await select(unrelated, "topic")).status).toBe(200);
+          expect(localBranch(unrelated)).toBe("topic");
+
+          const refused = await select(root, "topic");
+          expect({ status: refused.status, branch: localBranch(root) }).toEqual({
+            status: 409,
+            branch: "main",
+          });
+          expect(await refused.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+
+          expect((await acknowledge()).status).toBe(200);
+          expect((await select(root, "topic")).status).toBe(200);
+          expect(localBranch(root)).toBe("topic");
+        },
+      );
     },
   );
 

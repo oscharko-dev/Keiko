@@ -4772,6 +4772,7 @@ function composePersistenceTaskWorkspaceServices(
   const evidence = {
     ...localCheckoutEvidence(options, evidenceStore, redactString),
     branchChangeInProgress: codingRunAdmission.branchChangeInProgress,
+    checkoutInUse: persistence.codingRuntimeRunStore?.hasBlockingWorkspaceRun,
   };
   return {
     workspaceScriptTrust,

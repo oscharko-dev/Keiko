@@ -53,6 +53,7 @@ import type {
 
 export interface LocalCheckoutEvidenceDeps extends WorkspaceSelectionEvidenceDeps {
   readonly branchChangeInProgress?: ((workspaceRoot: string) => boolean) | undefined;
+  readonly checkoutInUse?: ((workspaceDigest: string) => boolean) | undefined;
 }
 
 const LOCAL_PREFIX = LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX;
@@ -354,8 +355,17 @@ function requireAvailableBranchObjects(root: string, branch: string): void {
     );
 }
 
-function switchLocalBranch(root: string, branch: string, correlationId: string | undefined): void {
+function switchLocalBranch(
+  request: LocalSelectionRequest,
+  checkoutInUse: LocalCheckoutEvidenceDeps["checkoutInUse"],
+): void {
+  const { root, branch, correlationId } = request;
   if (currentBranch(root) === branch) return;
+  if (checkoutInUse?.(digest(root)) === true)
+    throw new TaskWorkspaceError(
+      "RUN_ACTIVE",
+      "A coding run in another Workbench is still using this workspace.",
+    );
   // The switch rewrites the worktree synchronously, so it cannot wait in the native-write gate: while
   // a runtime revert write of this checkout is queued or running it refuses (retryable).
   if (isNativeWorkspaceWriteRunning(root)) {
@@ -457,12 +467,13 @@ function activateLocalCheckout(
   instances: WorkspaceInstanceStore,
   pointerStore: ActiveWorkspacePointerStore,
   getActive: (correlationId?: string) => ActiveWorkspaceView | undefined,
+  checkoutInUse: LocalCheckoutEvidenceDeps["checkoutInUse"],
 ): ActiveWorkspaceView {
   // An unborn branch has no tree to hydrate and nothing to switch to: the checkout already stands
   // on it and its first commit is made through the verified-commit lane (#4491).
   if (!isUnbornCurrentBranch(request.root, request.branch)) {
     requireAvailableBranchObjects(request.root, request.branch);
-    switchLocalBranch(request.root, request.branch, request.correlationId);
+    switchLocalBranch(request, checkoutInUse);
   }
   const head = verifiedLocalHead(request.root, identity);
   const atIso = new Date().toISOString();
@@ -494,7 +505,14 @@ function selectLocalCheckout(
     if (deps.branchChangeInProgress?.(request.root) === true)
       throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
     requireLocalBranch(request.root, request.branch);
-    const active = activateLocalCheckout(request, identity, instances, pointerStore, getActive);
+    const active = activateLocalCheckout(
+      request,
+      identity,
+      instances,
+      pointerStore,
+      getActive,
+      deps.checkoutInUse,
+    );
     recordLocalSelection(deps, request, identity, {
       startedAt,
       fromState,
