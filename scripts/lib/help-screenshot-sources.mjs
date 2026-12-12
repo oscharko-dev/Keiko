@@ -87,7 +87,6 @@ const CATALOG_PATHS = new Set(Object.values(MESSAGE_CATALOGS).flat());
 
 const RESOLUTION_SUFFIXES = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
 const SCRIPT_FILE = /\.tsx?$/u;
-const STYLE_FILE = /\.css$/u;
 
 export function sha256(content) {
   return createHash("sha256").update(content).digest("hex");
@@ -146,7 +145,8 @@ function resolveImport(repoRoot, importer, specifier) {
 
 function moduleSpecifier(node) {
   if (ts.isImportDeclaration(node)) {
-    return node.importClause?.isTypeOnly === true ? null : node.moduleSpecifier;
+    const typeOnly = node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
+    return typeOnly ? null : node.moduleSpecifier;
   }
   if (ts.isExportDeclaration(node)) return node.isTypeOnly ? null : (node.moduleSpecifier ?? null);
   const dynamicImport =
@@ -178,7 +178,7 @@ function readStylesheet(source) {
 
 function readFacts(repoRoot, path) {
   if (SCRIPT_FILE.test(path)) return readScript(path, readSource(repoRoot, path));
-  if (STYLE_FILE.test(path)) return readStylesheet(readSource(repoRoot, path));
+  if (path.endsWith(".css")) return readStylesheet(readSource(repoRoot, path));
   return { imports: [], literals: new Set(), prefixes: new Set() };
 }
 
