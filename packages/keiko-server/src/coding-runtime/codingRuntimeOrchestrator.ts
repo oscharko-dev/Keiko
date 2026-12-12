@@ -902,7 +902,8 @@ export type RepositoryRemovalOutcome<T> =
 
 /** What refuses a task-workspace selection, by closed cause and the run that holds the slot. */
 export interface WorkspaceSelectionBlock {
-  readonly cause: "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
+  readonly cause:
+    "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
   readonly runId: string;
 }
 
@@ -955,7 +956,7 @@ const CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION = defineActivityLogOp
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["run-executing", "recovery-unacknowledged", "runtime-slot-held"],
+      values: ["run-starting", "run-executing", "recovery-unacknowledged", "runtime-slot-held"],
     },
     runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
   },
@@ -1496,6 +1497,8 @@ type StartScopeGap =
   | "no-principal"
   | "conversation-not-admitted"
   | "prior-run-missing"
+  // Another Workbench holds the continued task, live or still starting (#4681).
+  | "task-held-elsewhere"
   | "workspace-selection-mismatch"
   // The request states no repository (a stale window): the selection guard cannot run, so the start
   // stays refused.
@@ -1537,8 +1540,13 @@ function recordStartScopeGap(
 
 function startScopeFailureCode(
   gap: StartScopeGap,
-): "expected-workspace-missing" | "workspace-selection-mismatch" | "authority-resolution-failed" {
+):
+  | "expected-workspace-missing"
+  | "workspace-selection-mismatch"
+  | "authority-resolution-failed"
+  | "active-run-conflict" {
   if (gap === "expected-workspace-missing") return "expected-workspace-missing";
+  if (gap === "task-held-elsewhere") return "active-run-conflict";
   if (gap === "workspace-selection-mismatch" || gap === "no-active-workspace")
     return "workspace-selection-mismatch";
   return "authority-resolution-failed";
@@ -2408,6 +2416,12 @@ const ABANDONED_START = {
 export class CodingRuntimeOrchestrator {
   private tail: Promise<void> = Promise.resolve();
   private activeRunId: string | undefined;
+  /**
+   * The start in preparation, from the turn its scope is captured until it is active or refused:
+   * its task is held and its workspace is busy before any run exists, so another Workbench can
+   * neither continue the same task nor switch the checkout under it.
+   */
+  private starting: { readonly runId: string; readonly taskId: string | undefined } | undefined;
   private startup:
     | {
         readonly runId: string;
@@ -2816,6 +2830,7 @@ export class CodingRuntimeOrchestrator {
    * recovery is not acknowledged, or a runtime slot the manager still holds without one.
    */
   workspaceSelectionBlock(): WorkspaceSelectionBlock | undefined {
+    if (this.starting !== undefined) return { cause: "run-starting", runId: this.starting.runId };
     const current = this.current();
     if (current !== undefined) {
       if (current.state !== "recovery-required")
@@ -4902,6 +4917,7 @@ export class CodingRuntimeOrchestrator {
   // A run whose undo window is closing still retains its session, so its task stays live until
   // the stop finished; a schedule change accepted meanwhile would be overwritten.
   private liveTaskId(): string | undefined {
+    if (this.starting?.taskId !== undefined) return this.starting.taskId;
     const runId = this.activeRunId ?? this.undoWindow.heldRunId() ?? this.undoWindow.endingRunId();
     return runId === undefined ? undefined : this.deps.history?.forRun(runId)?.id;
   }
@@ -4970,7 +4986,6 @@ export class CodingRuntimeOrchestrator {
     recovery: ReleasedRecovery,
     correlationId?: string,
   ): Promise<CodingRuntimeStartResult> {
-    const predecessorRunId = recovery.runId;
     const parsed = parseCodingWorkbenchRuntimeStartRequest(input);
     if (!parsed.ok || this.activeRunId)
       return this.fail(parsed.ok ? "active-run-conflict" : "invalid-intent");
@@ -4979,9 +4994,29 @@ export class CodingRuntimeOrchestrator {
     // start cannot resolve right now — fail closed, never launch against an unproven workspace.
     const scope = this.historyStartScope(parsed.value, correlationId);
     if ("gap" in scope) return this.refuseStartScope(scope, correlationId);
+    const taskId = scope.request.conversationId;
+    // Checked and claimed in one synchronous turn: two Workbenches cannot both pass it.
+    if (taskId !== undefined && this.deps.taskHeldElsewhere?.(taskId) === true) {
+      return this.refuseStartScope({ gap: "task-held-elsewhere" }, correlationId);
+    }
+    const runId = this.newRunId();
+    this.starting = { runId, taskId };
+    try {
+      return await this.launchClaimedStart(scope, runId, recovery, correlationId);
+    } finally {
+      this.starting = undefined;
+    }
+  }
+
+  private async launchClaimedStart(
+    scope: Exclude<ReturnType<CodingRuntimeOrchestrator["historyStartScope"]>, { gap: unknown }>,
+    runId: string,
+    recovery: ReleasedRecovery,
+    correlationId: string | undefined,
+  ): Promise<CodingRuntimeStartResult> {
+    const predecessorRunId = recovery.runId;
     const { active, principal } = scope;
     let { request } = scope;
-    const runId = this.newRunId();
     const lineage = this.sameTaskRecovery(recovery, active, request);
     const issue = await this.admitIssue(request, active, runId, lineage);
     if (!issue.ok) return { ...issue, runId };

@@ -20294,7 +20294,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["run-executing", "recovery-unacknowledged", "runtime-slot-held"],
+        values: ["run-starting", "run-executing", "recovery-unacknowledged", "runtime-slot-held"],
       },
       runId: {
         type: "string",

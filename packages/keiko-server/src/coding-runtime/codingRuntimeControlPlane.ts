@@ -239,8 +239,8 @@ export interface CodingRuntimeControlPlaneInput {
    */
   readonly workbenchSlot?: number | undefined;
   /**
-   * The tasks further Workbenches hold live (slot 0 only): a scheduled wake never starts one of
-   * them here, which would run one task in two Workbenches at once.
+   * The tasks the other Workbenches hold live or are starting: neither a start nor slot 0's
+   * scheduled wake begins one of them here, which would run one task in two Workbenches at once.
    */
   readonly liveTaskIdsElsewhere?: (() => readonly string[]) | undefined;
 }
@@ -433,7 +433,14 @@ function createControlPlaneOrchestrator(
     ...hostRunFacts(input.runtimeHost),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
     ...(input.activityLog ? { activityLog: input.activityLog } : {}),
+    taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
   });
+}
+
+function taskHeldElsewhereOf(
+  elsewhere: (() => readonly string[]) | undefined,
+): ((taskId: string) => boolean) | undefined {
+  return elsewhere === undefined ? undefined : (taskId): boolean => elsewhere().includes(taskId);
 }
 
 /**

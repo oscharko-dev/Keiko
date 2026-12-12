@@ -5945,7 +5945,7 @@ function assembleUiHandlerRuntimeServices(
     codingRuntimeCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
     mutationPorts: createRuntimeMutationPorts(),
     channel: codingAppSessionChannelBase(args),
-    furtherWorkbenchLiveTasks: [],
+    workbenchLiveTasks: new Map(),
   };
   const primary = buildWorkbenchSlotServices(args, shared, 0);
   return {
@@ -5974,8 +5974,11 @@ interface WorkbenchSlotSharedServices {
   readonly codingRuntimeCeiling: ReturnType<typeof resolveCodingRuntimeDeploymentCeiling>;
   readonly mutationPorts: RuntimeMutationPorts;
   readonly channel: CodingAppSessionChannelBase;
-  /** The task each further Workbench holds live, read by slot 0's scheduled wakes. */
-  readonly furtherWorkbenchLiveTasks: (() => string | undefined)[];
+  /**
+   * The task each Workbench holds live or is starting, by slot: read by every other Workbench's
+   * starts and by slot 0's scheduled wakes, so one task never runs in two Workbenches.
+   */
+  readonly workbenchLiveTasks: Map<number, () => string | undefined>;
 }
 
 /** One Coding Workbench: today's Workbench services over the slot's own workspace and run stores. */
@@ -6013,8 +6016,9 @@ function buildWorkbenchSlotServices(
     runtimeComposition.runtimeVersion,
     { workbenchSlot: slot, liveTaskIdsElsewhere: liveTaskIdsElsewhere(shared, slot) },
   );
-  if (slot !== 0 && codingRuntimeControlPlane !== undefined) {
-    shared.furtherWorkbenchLiveTasks.push(
+  if (codingRuntimeControlPlane !== undefined) {
+    shared.workbenchLiveTasks.set(
+      slot,
       codingRuntimeControlPlane.orchestrator.scheduledWakeHost().liveTaskId,
     );
   }
@@ -6126,16 +6130,16 @@ function resolveAssemblyCodingRuntimeHost(
   );
 }
 
-// Slot 0 wakes retained sessions for every Workbench; it never starts a task a further Workbench
-// holds live, which would run one task twice (owner decision 2026-12-12).
+// No Workbench starts a task another Workbench holds live or is starting, and slot 0's wakes of
+// retained sessions never start one either: that would run one task twice (owner decision
+// 2026-12-12). Read at call time, so Workbenches composed later are seen too.
 function liveTaskIdsElsewhere(
   shared: WorkbenchSlotSharedServices,
   slot: number,
-): (() => readonly string[]) | undefined {
-  if (slot !== 0) return undefined;
+): () => readonly string[] {
   return (): readonly string[] =>
-    shared.furtherWorkbenchLiveTasks.flatMap((read) => {
-      const taskId = read();
+    [...shared.workbenchLiveTasks].flatMap(([other, read]) => {
+      const taskId = other === slot ? undefined : read();
       return taskId === undefined ? [] : [taskId];
     });
 }
