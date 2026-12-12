@@ -3166,7 +3166,6 @@ export function parseWorkbenchSlot(raw: string | null | undefined): number | und
   if (raw === undefined || raw === null || !/^\d{1,2}$/u.test(raw)) return undefined;
   const slot = Number.parseInt(raw, 10);
   return slot < MAX_PARALLEL_SESSION_LIMIT ? slot : undefined;
-
 }
 
 /**

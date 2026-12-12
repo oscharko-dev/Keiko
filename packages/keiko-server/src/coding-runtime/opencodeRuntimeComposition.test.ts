@@ -490,6 +490,7 @@ interface OpenCodeRuntimeCompositionModule {
       readonly ingest: (signal: CodingSafeActivitySignal) => boolean;
       readonly captureMessages?: (messages: readonly CodingHistoryMessage[]) => boolean;
       readonly recordDrops: (count: number) => void;
+      readonly observeStartingMcpServers?: (count: number) => void;
       readonly settleTool: (input: {
         readonly actionId: string;
         readonly delegateStarted?: true;
