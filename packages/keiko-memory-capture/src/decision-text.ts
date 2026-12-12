@@ -114,11 +114,26 @@ const LISTED_OPTION = /,\s*(?!(?:which|that|who|der|die|das|welche[rsnm]?)\b)\p{
 // The aside itself ("…, which is cheap,") says something about the option, so an option is named
 // without it: "felt, which is cheap" is the option "felt". An aside ends the text or closes before
 // the next join, so "cork, which is cheap, felt and wool" stays a list of three.
-const OPTION_ASIDE =
-  /,\s*(?:which|that|who|der|die|das|welche[rsnm]?)\s+[^,]+(?:,(?=\s*(?:and|und|with|mit|against|gegen|versus|verglichen|abgewogen)\b)|$)/giu;
+const ASIDE_OPENING = /^\s*(?:which|that|who|der|die|das|welche[rsnm]?)\s+\S/iu;
+const ASIDE_CLOSING = /^\s*(?:and|und|with|mit|against|gegen|versus|verglichen|abgewogen)\b/iu;
+
+function withoutAsides(text: string): string {
+  const parts = text.split(",");
+  let kept = parts[0] ?? "";
+  for (let index = 1; index < parts.length; index += 1) {
+    const part = parts[index] ?? "";
+    const next = parts[index + 1];
+    if (!ASIDE_OPENING.test(part)) kept += `,${part}`;
+    else if (next !== undefined && ASIDE_CLOSING.test(next)) {
+      kept += next;
+      index += 1;
+    } else if (next !== undefined) kept += `,${part}`;
+  }
+  return kept;
+}
 
 function comparedOptions(comparison: string): readonly string[] {
-  const text = comparison.replaceAll(OPTION_ASIDE, "");
+  const text = withoutAsides(comparison);
   const strong = text.split(STRONG_COMPARISON_JOIN);
   // A comma left before the join ("felt, that, and wool") closes a list item, not an aside.
   const first = strong[0] ?? "";
@@ -204,16 +219,58 @@ function namesOptionWithSharedPurpose(options: readonly string[], option: string
 // A choice made for this one occasion, which the person does not mean to keep.
 // "today" and "tonight" count only lowercase and not as a possessive, so "the Today view" or "today's
 // report format" stay lasting decisions. A reason after the choice never makes it one-off.
-const ONE_OFF_RE =
-  /\b(?:this\s+(?:time|one\s+time|trip|week|month|sprint|morning|afternoon|evening|weekend)|one\s+time\s+only|just\s+(?:this\s+)?once|only\s+once|for\s+(?:now|the\s+moment|the\s+time\s+being)|temporarily)\b|(?:^|\s)(?:diesmal|dieses\s+mal|nur\s+(?:dieses\s+)?einmal|(?:nur\s+)?dieses\s+eine\s+mal|nur\s+ein\s+mal|einmalig|ausnahmsweise|vorerst|vorübergehend|für\s+(?:jetzt|den\s+moment)|(?:für\s+)?(?:diese|dieser|diesen)\s+(?:woche|monat|reise|sprint|wochenende)|gerade\s+eben)(?=$|[\s.,;:!?])/iu;
+const ONE_OFF_PHRASES: readonly (readonly string[])[] = [
+  ...["time", "one time", "trip", "week", "month", "sprint", "morning", "afternoon"].map((rest) => [
+    "this",
+    ...rest.split(" "),
+  ]),
+  ["this", "evening"],
+  ["this", "weekend"],
+  ["one", "time", "only"],
+  ["just", "once"],
+  ["just", "this", "once"],
+  ["only", "once"],
+  ["for", "now"],
+  ["for", "the", "moment"],
+  ["for", "the", "time", "being"],
+  ["temporarily"],
+  ["diesmal"],
+  ["dieses", "mal"],
+  ["nur", "einmal"],
+  ["nur", "dieses", "einmal"],
+  ["dieses", "eine", "mal"],
+  ["nur", "ein", "mal"],
+  ["einmalig"],
+  ["ausnahmsweise"],
+  ["vorerst"],
+  ["vorübergehend"],
+  ["für", "jetzt"],
+  ["für", "den", "moment"],
+  ["gerade", "eben"],
+  ...["diese", "dieser", "diesen"].flatMap((article) =>
+    ["woche", "monat", "reise", "sprint", "wochenende"].map((noun) => [article, noun]),
+  ),
+];
+
+function containsPhrase(words: readonly string[], phrase: readonly string[]): boolean {
+  return words.some((_, start) => phrase.every((word, offset) => words[start + offset] === word));
+}
 const LOWERCASE_DAY_RE = /\b(?:today|tonight)\b(?!['’]s)/u;
 // "heute" counts lowercase or opening the claim, so "das Heute Restaurant" names no day.
-const GERMAN_DAY_RE =
-  /(?:^(?:H|h)|(?<=\s)h)eute(?:\s+(?:morgen|abend|nachmittag))?(?=$|[\s.,;:!?])/u;
+const GERMAN_DAY_RE = /(?:^[Hh]|(?<=\s)h)eute(?=$|[\s.,;:!?])/u;
 
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
 export function isOneOffChoice(claim: string): boolean {
-  return ONE_OFF_RE.test(claim) || LOWERCASE_DAY_RE.test(claim) || GERMAN_DAY_RE.test(claim);
+  const words =
+    claim
+      .normalize("NFC")
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
+  return (
+    ONE_OFF_PHRASES.some((phrase) => containsPhrase(words, phrase)) ||
+    LOWERCASE_DAY_RE.test(claim) ||
+    GERMAN_DAY_RE.test(claim)
+  );
 }
 
 function comparisonOptions(comparison: string): readonly string[] | undefined {

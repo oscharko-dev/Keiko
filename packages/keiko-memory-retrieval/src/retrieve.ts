@@ -678,8 +678,7 @@ function standsForDecision(words: readonly string[], index: number): boolean {
   return STANDS_ALONE_FOLLOWERS.has(words[index + 1] ?? "");
 }
 
-function asksForCompanion(queryText: string | undefined): boolean {
-  const text = queryText ?? "";
+function asksForCompanion(text = ""): boolean {
   const words = text.toLowerCase().split(/[^\p{L}]+/u);
   const sameMessage = SAME_MESSAGE_RE.test(text);
   return words.some(
