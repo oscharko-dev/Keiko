@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "target": "coding-runtime",
   "policy": "observed-maximum-plus-full-range-v1",
-  "calibrationSha256": "c5314df809426992d5c8fdc07e32fbaba07a02d7710111709ead33b1f64efebf",
+  "calibrationSha256": "cf43e10540203a00d6242e40e3e4a54333d9313c83f8d8226469d198de4dd7c8",
   "maximumP95Ms": {
     "coldStartMs": 1744.0082930000062,
     "readinessMs": 0.6952069999897503,
