@@ -56,6 +56,7 @@ import {
   withLocalCheckout,
   type LocalCheckoutLifecycle,
 } from "../task-workspace/local-checkout.js";
+import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeEditorMutationLeaseBroker } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
 import type { CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
@@ -328,37 +329,36 @@ describe("production OpenCode backend functional pipeline", () => {
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] five independent native OpenCode runs overlap in one production BFF",
     async () => {
-      const log = recordActivityLog();
-      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-five-native-runs-")));
-      roots.push(root);
+      const root = parallelTestRoot();
       const checkouts = Array.from({ length: 5 }, (_, slot) => parallelCheckout(root, slot));
-      const observedReads = new Map<number, readonly number[]>();
-      const base = await bootParallelDiscovery(root, checkouts, observedReads);
-      await assertLiveReadiness(base);
-      await Promise.all(checkouts.map((checkout) => selectParallelCheckout(base, checkout)));
-      const runIds = await Promise.all(
-        checkouts.map((checkout) => startParallelRun(base, checkout)),
+      const scenario = await setupParallelNativeRuns(root, checkouts);
+      await Promise.all(
+        checkouts.map((checkout) => selectParallelCheckout(scenario.base, checkout)),
       );
-      expect(new Set(runIds).size).toBe(checkouts.length);
+      await proveParallelNativeRuns(scenario, checkouts);
+    },
+    180_000,
+  );
 
-      // A genuine runtime question holds each native turn open until the test answers it.
-      await vi.waitFor(() => Promise.all(runIds.map((runId) => parallelQuestion(base, runId))), {
-        timeout: 60_000,
-        interval: 200,
-      });
-      expect(checkouts.map(({ slot }) => observedReads.get(slot))).toEqual(
-        checkouts.map(({ slot }) => [slot]),
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] five native OpenCode runs overlap on one shared Local checkout",
+    async () => {
+      const root = parallelTestRoot();
+      const shared = parallelCheckout(root, 0);
+      const checkouts = Array.from({ length: 5 }, (_, slot) => ({
+        ...shared,
+        slot,
+        task: parallelTask(slot),
+      }));
+      const originalWorktrees = git(shared.root, ["worktree", "list", "--porcelain"]);
+      const scenario = await setupParallelNativeRuns(root, checkouts);
+      const workspaceIds = await Promise.all(
+        checkouts.map((checkout) => selectParallelLocalCheckout(scenario.base, checkout)),
       );
-      for (const runId of runIds) {
-        expect(orderedSubsequence(readinessPhases(log, runId), ATTESTED_SERVICE_PHASES)).toBe(true);
-      }
-
-      const [first, ...peers] = runIds;
-      if (first === undefined) throw new Error("native-parallel-run-missing");
-      await answerParallelQuestion(base, first);
-      await waitForParallelSuccess(base, [first]);
-      await Promise.all(peers.map((runId) => answerParallelQuestion(base, runId)));
-      await waitForParallelSuccess(base, peers);
+      expect(new Set(workspaceIds).size).toBe(1);
+      await proveParallelNativeRuns(scenario, checkouts);
+      expect(git(shared.root, ["worktree", "list", "--porcelain"])).toBe(originalWorktrees);
+      expect(git(shared.root, ["status", "--porcelain"])).toBe("");
     },
     180_000,
   );
@@ -378,6 +378,22 @@ interface ParallelCheckout {
   readonly task: string;
 }
 
+interface ParallelNativeRuns {
+  readonly base: string;
+  readonly log: BufferedServerLogSink;
+  readonly observedReads: ReadonlyMap<number, readonly string[]>;
+}
+
+function parallelTestRoot(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-five-native-runs-")));
+  roots.push(root);
+  return root;
+}
+
+function parallelTask(slot: number): string {
+  return `Read the source for native concurrency task ${String(slot)}.`;
+}
+
 function parallelCheckout(parent: string, slot: number): ParallelCheckout {
   const root = join(parent, `repository-${String(slot)}`);
   const marker = `parallel-native-content-${String(slot)}-end`;
@@ -393,14 +409,52 @@ function parallelCheckout(parent: string, slot: number): ParallelCheckout {
     root,
     slot,
     marker,
-    task: `Read the source for native concurrency task ${String(slot)}.`,
+    task: parallelTask(slot),
   };
+}
+
+async function setupParallelNativeRuns(
+  root: string,
+  checkouts: readonly ParallelCheckout[],
+): Promise<ParallelNativeRuns> {
+  const log = recordActivityLog();
+  const observedReads = new Map<number, readonly string[]>();
+  const base = await bootParallelDiscovery(root, checkouts, observedReads);
+  await assertLiveReadiness(base);
+  return { base, log, observedReads };
+}
+
+async function proveParallelNativeRuns(
+  { base, log, observedReads }: ParallelNativeRuns,
+  checkouts: readonly ParallelCheckout[],
+): Promise<void> {
+  const runIds = await Promise.all(checkouts.map((checkout) => startParallelRun(base, checkout)));
+  expect(new Set(runIds).size).toBe(checkouts.length);
+
+  // A genuine runtime question holds each native turn open until the test answers it.
+  await vi.waitFor(() => Promise.all(runIds.map((runId) => parallelQuestion(base, runId))), {
+    timeout: 60_000,
+    interval: 200,
+  });
+  expect(checkouts.map(({ slot }) => observedReads.get(slot))).toEqual(
+    checkouts.map(({ marker }) => [marker]),
+  );
+  for (const runId of runIds) {
+    expect(orderedSubsequence(readinessPhases(log, runId), ATTESTED_SERVICE_PHASES)).toBe(true);
+  }
+
+  const [first, ...peers] = runIds;
+  if (first === undefined) throw new Error("native-parallel-run-missing");
+  await answerParallelQuestion(base, first);
+  await waitForParallelSuccess(base, [first]);
+  await Promise.all(peers.map((runId) => answerParallelQuestion(base, runId)));
+  await waitForParallelSuccess(base, peers);
 }
 
 async function bootParallelDiscovery(
   root: string,
   checkouts: readonly ParallelCheckout[],
-  observedReads: Map<number, readonly number[]>,
+  observedReads: Map<number, readonly string[]>,
 ): Promise<string> {
   mkdirSync(join(root, "ui-db"), { mode: 0o700 });
   writeFileSync(
@@ -424,7 +478,7 @@ async function bootParallelDiscovery(
     await deps.codingRuntimeOrchestrator?.shutdown();
     await deps.dispose?.();
   });
-  for (const { root: repository } of checkouts)
+  for (const repository of new Set(checkouts.map((checkout) => checkout.root)))
     deps.store.createProject(repository, "native fixture");
   Object.assign(
     deps,
@@ -467,7 +521,7 @@ function parallelDiscoveryDeps(root: string, port: number, runtimePort: number):
 function parallelModel(
   request: GatewayRequest,
   checkouts: readonly ParallelCheckout[],
-  observedReads: Map<number, readonly number[]>,
+  observedReads: Map<number, readonly string[]>,
 ): NormalizedResponse {
   const transcript = scriptedTranscript(request);
   const checkout = checkouts.find(({ task }) => transcript.includes(task));
@@ -497,7 +551,9 @@ function parallelModel(
     const toolResult = JSON.stringify(results);
     observedReads.set(
       checkout.slot,
-      checkouts.filter(({ marker }) => toolResult.includes(marker)).map(({ slot }) => slot),
+      [...new Set(checkouts.map(({ marker }) => marker))].filter((marker) =>
+        toolResult.includes(marker),
+      ),
     );
   }
   return scriptedResponse({ mode: "discovery", calls: results.length, old: "", next: "" });
@@ -529,6 +585,24 @@ async function selectParallelCheckout(base: string, checkout: ParallelCheckout):
     acquireLock: false,
   });
   expect(selected.status, await selected.clone().text()).toBe(200);
+}
+
+async function selectParallelLocalCheckout(
+  base: string,
+  checkout: ParallelCheckout,
+): Promise<string> {
+  const selected = await post(base, parallelSlotPath("/api/task-workspaces/local", checkout), {
+    root: checkout.root,
+    branch: "main",
+    requestedBy: "native-concurrency-operator",
+  });
+  expect(selected.status, await selected.clone().text()).toBe(200);
+  const { active } = (await selected.json()) as { readonly active: ActiveWorkspaceView };
+  expect(active).toMatchObject({
+    instance: { executionLocation: "local", repositoryRoot: checkout.root },
+    binding: { activeRoot: checkout.root },
+  });
+  return active.instance.workspaceId;
 }
 
 async function startParallelRun(base: string, checkout: ParallelCheckout): Promise<string> {
