@@ -23,6 +23,12 @@ import {
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import {
+  DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
 import type { NpmLaneOpenCodeTarget, NpmLaneRuntimeApproval } from "./npmLaneRuntimeApprovals.js";
 import {
   openCodeRuntimeVersionPin,
@@ -247,6 +253,8 @@ export interface OpenCodeRuntimeAdmissionInput {
   readonly compiled: NpmLaneRuntimeApproval;
   readonly log: ServerLogSink;
   readonly correlationId?: string | undefined;
+  /** Receives the redacted diagnostic of an approval file that could not be read. */
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** Hermetic test seam; production always trusts the keys compiled into keiko-security. */
   readonly trustedKeys?: readonly OpenCodeRuntimeApprovalTrustedKey[] | undefined;
 }
@@ -279,12 +287,23 @@ type ApprovalDocument =
   | { readonly kind: "read"; readonly document: unknown }
   | { readonly kind: "unreadable" };
 
-function approvalDocument(runtimeRoot: string): ApprovalDocument {
+function approvalDocument(input: OpenCodeRuntimeAdmissionInput): ApprovalDocument {
   try {
-    const document = readApprovalDocument(join(runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE));
+    const document = readApprovalDocument(join(input.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE));
     return document === undefined ? { kind: "absent" } : { kind: "read", document };
-  } catch {
-    // A link, an oversized file or text that is not JSON approves nothing; the refusal is logged.
+  } catch (error) {
+    // A link, an oversized file or text that is not JSON approves nothing. Why it could not be
+    // read is evidence of its own; the refusal line follows.
+    emitServerDiagnostic(
+      input.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: input.correlationId ?? UNKNOWN_CORRELATION_ID,
+        operation: "coding-runtime.signed-runtime-admission",
+        source: "coding.runtime.discovery",
+        error,
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
     return { kind: "unreadable" };
   }
 }
@@ -322,7 +341,7 @@ export interface NpmLanePackageApproval {
 export function npmLaneApprovalForPackage(
   input: OpenCodeRuntimeAdmissionInput,
 ): NpmLanePackageApproval {
-  const read = approvalDocument(input.runtimeRoot);
+  const read = approvalDocument(input);
   if (read.kind === "absent") return { approval: input.compiled };
   const verified =
     read.kind === "read"

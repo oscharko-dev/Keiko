@@ -219,6 +219,7 @@ export function discoverNpmLaneOpenCode(
       compiled: approval,
       log: input.activityLog ?? processServerLogSink(),
       correlationId: input.correlationId,
+      diagnostics: input.diagnostics,
       trustedKeys: input.runtimeApprovalTrustedKeys,
     });
     // The latest discovery decides: a version admitted earlier stays approved only while the

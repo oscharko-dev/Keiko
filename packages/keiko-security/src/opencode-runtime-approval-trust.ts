@@ -112,13 +112,10 @@ function trustedPublicKey(
 ): KeyObject | undefined {
   const candidate = trustedKeys.find((key) => key.keyId === keyId);
   if (candidate === undefined) return undefined;
-  try {
-    if (portableReleaseTrustKeyId(candidate.publicKeyPem) !== keyId) return undefined;
-    return createPublicKey(candidate.publicKeyPem);
-  } catch {
-    // A configured key that does not parse trusts nothing; the caller reports key-untrusted.
-    return undefined;
-  }
+  // A trusted key is compiled in or handed in by a test; one that does not parse is a defect of
+  // that list and throws rather than quietly trusting nothing.
+  if (portableReleaseTrustKeyId(candidate.publicKeyPem) !== keyId) return undefined;
+  return createPublicKey(candidate.publicKeyPem);
 }
 
 /** The key id an approval names: SHA-256 of the public key's SPKI DER, as for release keys. */

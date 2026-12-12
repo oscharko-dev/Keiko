@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f2c3d6c4c432a6fa0af1e17773dd19144ecc31655c326914ccf435cb18dc0450",
+    "catalogDigest": "bce64475af6cebecfa2374bd1930fb84b36ce444cd87764da03b8ea4aff2f213",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -19548,8 +19548,8 @@
         "failureClasses": ["coding-runtime-signed-admission"],
         "proofIds": ["coding-runtime.signed-runtime-admission.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:52",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:90"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:59",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:97"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -142502,8 +142502,15 @@
     },
     {
       "op": "coding-runtime.signed-runtime-admission",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:301",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "coding-runtime.signed-runtime-admission",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:55",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:62",
       "package": "keiko-server"
     },
     {
@@ -142881,14 +142888,14 @@
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:226",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:244",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:277",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:295",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
