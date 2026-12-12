@@ -154,11 +154,11 @@ describe("native OpenCode context interface", () => {
     expect(native).toContain(JSON.stringify(OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM));
     expect(OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM).toContain(OPENCODE_RESPONSE_LANGUAGE_RULE);
     expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain(
-      "Reply to the operator in German if the task is in German",
+      "Reply to the operator in German if they write German",
     );
     expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("else in English");
     expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain(
-      "never use another language or switch mid-run",
+      "never use another language or switch on your own",
     );
     expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("AGENTS.md");
     expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("Files keep their language.");
