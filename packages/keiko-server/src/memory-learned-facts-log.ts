@@ -35,6 +35,7 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
     knownFactCount: { type: "integer", dataClass: "count", required: true },
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
     statedPreferenceCount: { type: "integer", dataClass: "count", required: false },
+    decisionReasonCount: { type: "integer", dataClass: "count", required: false },
   },
   proofIds: ["memory.learn.extraction.line"],
 });
@@ -46,6 +47,7 @@ export function logLearnedExtraction(
     readonly knownFactCount: number;
     readonly sourceMessageCount: number;
     readonly statedPreferenceCount?: number;
+    readonly decisionReasonCount?: number;
   },
   correlationId: string,
 ): void {

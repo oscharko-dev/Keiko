@@ -293,6 +293,40 @@ describe("extractSalientMemories", () => {
   });
 
   it.each([
+    {
+      first: "I chose cork for the walls",
+      firstReason: "it absorbs echoes",
+      second: "I chose slate for the floor",
+      secondReason: "it handles spills",
+      causal: " because ",
+      join: "; ",
+    },
+    {
+      first: "Ich entscheide mich für Kork an den Wänden",
+      firstReason: "er den Schall dämpft",
+      second: "ich entscheide mich für Schiefer am Boden",
+      secondReason: "er leicht zu reinigen ist",
+      causal: ", weil ",
+      join: ", und ",
+    },
+  ])("keeps each decision with its own stated reason ($first)", async (row) => {
+    const text = `${row.first}${row.causal}${row.firstReason}${row.join}${row.second}${row.causal}${row.secondReason}.`;
+    const outcomes = candidates(
+      await learn(
+        text,
+        [row.first, row.second].map((claim) => fact(claim, claim, { type: "decision" })),
+      ),
+    );
+    expect(
+      outcomes.map(
+        ({ proposal }) =>
+          proposal.payload?.kind === "key-value" &&
+          proposal.payload.entries.find(({ key }) => key === "reason")?.value,
+      ),
+    ).toEqual([row.firstReason, row.secondReason]);
+  });
+
+  it.each([
     [
       "Ich nutze Slack bis März 2027.",
       "ich nutze Slack",

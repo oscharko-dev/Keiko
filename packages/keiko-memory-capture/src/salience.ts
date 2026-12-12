@@ -404,7 +404,7 @@ interface AdmittedFact {
   readonly body: string;
   // The person's verbatim words the fact rests on, as admission settled them.
   readonly evidence: string;
-  readonly sentence: string;
+  readonly clause: string;
   readonly validUntil: number | null;
   readonly subject: "self" | "team";
   readonly confidence: number;
@@ -454,7 +454,7 @@ function admitItem(
     type,
     body,
     evidence: admission.evidence,
-    sentence: admission.sentence,
+    clause: admission.validityClause,
     validUntil,
     subject: admission.subject,
     confidence: admission.confidence,
@@ -486,7 +486,7 @@ function learnedCandidate(
     }),
   });
   const { validUntil } = fact;
-  const payload = decisionPayload(fact.type, fact.body, fact.sentence, turn.policy);
+  const payload = decisionPayload(fact.type, fact.body, fact.clause, turn.policy);
   const proposal = buildProposal(
     {
       context: turn.context,
@@ -789,11 +789,15 @@ export async function extractSalientMemories(
         })
       : [];
   emitExtractionDiagnostics(deps, items, outcomes.length, droppedByReason);
+  const decisionReasonCount = outcomes.filter(
+    (outcome) => outcome.kind === "candidate" && outcome.proposal.payload !== undefined,
+  ).length;
   deps.onDiagnostic?.({
     kind: "extraction-summary",
     rawItemCount: items.length,
     acceptedCount: outcomes.length,
     knownFactCount: input.knownFacts.length,
+    ...(decisionReasonCount === 0 ? {} : { decisionReasonCount }),
     ...(stated.length === 0 ? {} : { statedPreferenceCount: stated.length }),
   });
   return outcomes.length === 0 ? stated : outcomes;

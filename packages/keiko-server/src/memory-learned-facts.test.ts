@@ -1246,6 +1246,42 @@ describe("a replacement that cannot complete", () => {
 });
 
 describe("learning leaves body-free evidence", () => {
+  it("counts reasons retained with related decisions without recording their words", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const vault = makeVault();
+    const first = "I chose cork for the walls";
+    const second = "I chose slate for the floor";
+    const correlationId = "reason-capture-fixture";
+    await captureSalientFromTurn(
+      makeDeps(
+        vault,
+        [first, second].map((claim) => ({ ...stated(claim), type: "decision" })),
+      ),
+      {
+        content: `${first} because it absorbs echoes; ${second} because it handles spills.`,
+        memory: { enabled: true },
+      },
+      context(),
+      "gpt-test",
+      "ok",
+      "desktop",
+      correlationId,
+    );
+
+    const event = sink.events.find((line) => line.op === "memory.learn.extraction");
+    if (event === undefined) throw new Error("expected an extraction line");
+    expect(event).toMatchObject({ correlationId });
+    expect(event.errorKind).toBeUndefined();
+    const line = formatActivityLogProofLine(event);
+    expect(expectActivityLogProof("memory.learn.extraction.line", line)).toMatchObject({
+      admittedCount: 2,
+      decisionReasonCount: 2,
+    });
+    expect(line).not.toContain("absorbs echoes");
+    expect(line).not.toContain("handles spills");
+  });
+
   it("counts the person's message the fact came from", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));

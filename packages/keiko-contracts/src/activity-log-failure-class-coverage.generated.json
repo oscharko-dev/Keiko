@@ -47804,6 +47804,12 @@
               "required": true
             },
             {
+              "name": "decisionReasonCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "knownFactCount",
               "type": "integer",
               "dataClass": "count",
