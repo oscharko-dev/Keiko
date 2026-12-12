@@ -160,6 +160,8 @@ import {
   type RepositoryBranchState,
 } from "../../hooks/useRepositoryBranchState";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
+import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
+import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import {
   PanelTitle,
   TaskStartSection,
@@ -880,6 +882,18 @@ export function newTaskReferenceRoot(
   return (belongs ? liveWorkspaceRootOf(workspace) : null) ?? repositoryRoot;
 }
 
+/**
+ * The root a diff's file paths are relative to: the run's own workspace while one is bound, else
+ * the workspace the next run would use.
+ */
+function openFileRoot(
+  runWorkspace: CodingWorkbenchRunWorkspaceBinding,
+  workspace: WorkbenchWorkspaceApi,
+  repositoryRoot: string | null,
+): string | null {
+  return runWorkspace.bound?.root ?? newTaskReferenceRoot(workspace, repositoryRoot);
+}
+
 /** The workspace root the composer's `@` picker searches: the live run's own, else the next run's. */
 function composerReferenceRoot(
   state: CodingWorkbenchRuntimeState,
@@ -1295,6 +1309,7 @@ export function CodingWorkbenchWindow({
   onOpenSettings,
   leftRun,
   onLeftRun,
+  onOpenEditorFile,
 }: {
   /** The Workbench window's own id, which keys its private composer draft. */
   readonly draftKey?: string | undefined;
@@ -1318,6 +1333,9 @@ export function CodingWorkbenchWindow({
   readonly onPinRepository?: ((root: string) => void) | undefined;
   /** Where the window took its repository from: names an automatic activation's trigger. */
   readonly activationTrigger?: ClientCodingWorkbenchActivationTrigger | undefined;
+  /** Opens a file of the run's workspace in the Editor; a diff's file header uses it. */
+  readonly onOpenEditorFile?:
+    ((request: OpenEditorFileRequest) => OpenEditorFileResult) | undefined;
 }): ReactNode {
   const workspaceContext = useOptionalActiveWorkspace();
   const activeWorkspace = workspaceContext ?? EMPTY_WORKSPACE;
@@ -1487,43 +1505,48 @@ export function CodingWorkbenchWindow({
     void actions.decideApproval(decision);
   };
   return (
-    <ActivityWaitingContext.Provider value={activityWaitingValue}>
-      <WorkbenchContent
-        history={history}
-        onOpenHistory={onOpenHistory}
-        state={state}
-        actions={actions}
-        activeWorkspace={activeWorkspace}
-        selectedRoot={selectedRoot}
-        selectedBranch={selectedBranch}
-        taskIntent={taskIntent}
-        draftOwner={draftOwner}
-        onTaskIntentChange={activeRunConflict.onTaskIntentChange}
-        activeRunElsewhere={activeRunConflict.visible}
-        focusRef={focusRef}
-        alert={alert}
-        modelReadiness={modelReadiness}
-        modelActivation={modelActivation}
-        onOpenSettings={onOpenSettings}
-        workbenchLabel={workbenchLabel}
-        onDecision={decideApproval}
-        research={research}
-        skills={skills}
-        codingModels={codingModels}
-        onSelectedModelChange={modelSelection.onChange}
-        authority={authority}
-        onOpenGit={onOpenGit}
-        onSelectRepository={onSelectRepository}
-        onSelectBranch={onSelectBranch}
-        location={location}
-        locationState={locationState}
-        onSelectLocation={onSelectLocation}
-        runWorkspace={runWorkspace}
-        repositoryRoot={repositoryRoot}
-        runIsActive={runIsActive}
-        taskBranchMove={taskBranchMove}
-      />
-    </ActivityWaitingContext.Provider>
+    <CodingWorkbenchOpenFileProvider
+      root={openFileRoot(runWorkspace, activeWorkspace, repositoryRoot)}
+      openEditorFile={onOpenEditorFile}
+    >
+      <ActivityWaitingContext.Provider value={activityWaitingValue}>
+        <WorkbenchContent
+          history={history}
+          onOpenHistory={onOpenHistory}
+          state={state}
+          actions={actions}
+          activeWorkspace={activeWorkspace}
+          selectedRoot={selectedRoot}
+          selectedBranch={selectedBranch}
+          taskIntent={taskIntent}
+          draftOwner={draftOwner}
+          onTaskIntentChange={activeRunConflict.onTaskIntentChange}
+          activeRunElsewhere={activeRunConflict.visible}
+          focusRef={focusRef}
+          alert={alert}
+          modelReadiness={modelReadiness}
+          modelActivation={modelActivation}
+          onOpenSettings={onOpenSettings}
+          workbenchLabel={workbenchLabel}
+          onDecision={decideApproval}
+          research={research}
+          skills={skills}
+          codingModels={codingModels}
+          onSelectedModelChange={modelSelection.onChange}
+          authority={authority}
+          onOpenGit={onOpenGit}
+          onSelectRepository={onSelectRepository}
+          onSelectBranch={onSelectBranch}
+          location={location}
+          locationState={locationState}
+          onSelectLocation={onSelectLocation}
+          runWorkspace={runWorkspace}
+          repositoryRoot={repositoryRoot}
+          runIsActive={runIsActive}
+          taskBranchMove={taskBranchMove}
+        />
+      </ActivityWaitingContext.Provider>
+    </CodingWorkbenchOpenFileProvider>
   );
 }
 

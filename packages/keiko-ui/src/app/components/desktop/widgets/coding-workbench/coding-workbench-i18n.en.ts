@@ -816,6 +816,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diffWindow.notice":
     "This diff is large: {rows} lines in {files} files, {size} in total. Only one file and up to {page} of its lines are shown at a time, and nothing is left out. Choose a file or a page to read the rest.",
   "codingWorkbench.diffWindow.files": "Files in this diff",
+  "codingWorkbench.diff.openInEditor": "Open {path} in the Editor",
   "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} lines",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binary file",
   "codingWorkbench.diffWindow.position": "File {file} of {files}, lines {from} to {to} of {rows}",

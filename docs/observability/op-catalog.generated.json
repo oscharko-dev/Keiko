@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "bef380adbb127ea23e0806dec1e577fbb756e2ad20df5cd8c4192c75f325428b",
+    "catalogDigest": "468e54bf5daa35f255b2d146dbb08a648d6626a073dc8e391ac5cf08877736b2",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -7079,6 +7079,7 @@
               "repository-reconnected",
               "bridge-registration-refused",
               "diff-windowed",
+              "file-opened-in-editor",
               "notice-held",
               "run-identity-observed",
               "delivery-step-shown",

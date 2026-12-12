@@ -2523,6 +2523,9 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // A diff above the window threshold switched to the windowed view: one file and one page of its
   // lines at a time. Counts and the closed surface only, never a path or diff text (#4108).
   "diff-windowed",
+  // A person opened a file of a Workbench diff in the Editor from its header. The closed surface
+  // and whether the Editor took it only, never the path.
+  "file-opened-in-editor",
   // An unpaired window held one of its secondary notices: the run status sentence names the
   // missing pairing once instead of every surface reporting its own failure. Closed notice only
   // (#3880).
@@ -2800,6 +2803,11 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly totalLineCount: number;
       readonly totalByteCount: number;
     }
+  | {
+      readonly interaction: "file-opened-in-editor";
+      readonly surface: ClientCodingWorkbenchDiffSurface;
+      readonly opened: boolean;
+    }
   | { readonly interaction: "notice-held"; readonly notice: ClientCodingWorkbenchHeldNotice }
   | {
       readonly interaction: "run-identity-observed";
@@ -2917,6 +2925,10 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
       isBoundedNonNegativeInteger(value, CLIENT_CODING_WORKBENCH_DIFF_LINE_COUNT_MAX),
     totalByteCount: (value) =>
       isBoundedNonNegativeInteger(value, CLIENT_CODING_WORKBENCH_DIFF_BYTE_COUNT_MAX),
+  },
+  "file-opened-in-editor": {
+    surface: (value) => isSetMember(value, CODING_WORKBENCH_DIFF_SURFACE_SET),
+    opened: (value) => typeof value === "boolean",
   },
   "notice-held": { notice: (value) => isSetMember(value, CODING_WORKBENCH_HELD_NOTICE_SET) },
   "run-identity-observed": {

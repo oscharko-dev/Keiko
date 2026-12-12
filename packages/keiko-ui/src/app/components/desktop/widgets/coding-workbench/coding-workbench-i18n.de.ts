@@ -852,6 +852,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diffWindow.notice":
     "Dieses Diff ist groß: {rows} Zeilen in {files} Dateien, insgesamt {size}. Es wird jeweils nur eine Datei mit bis zu {page} ihrer Zeilen angezeigt, nichts wird ausgelassen. Wähle eine Datei oder eine Seite, um den Rest zu lesen.",
   "codingWorkbench.diffWindow.files": "Dateien in diesem Diff",
+  "codingWorkbench.diff.openInEditor": "{path} im Editor öffnen",
   "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} Zeilen",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binärdatei",
   "codingWorkbench.diffWindow.position":

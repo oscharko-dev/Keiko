@@ -23,6 +23,11 @@ import {
   useWorkspaceConnectorWindows,
 } from "../../connector-windows-context";
 
+/** Keeps the repository a run works in as this window's own. */
+function pinRepository(context: WindowRenderContext, repositoryPath: string): void {
+  context.updateCfg({ repositoryPath, repositoryPinned: true });
+}
+
 function openGit(context: WindowRenderContext, target: CodingWorkbenchGitTarget): void {
   const { root, binding, repositoryDialog, descriptionReview } = target;
   if (root !== null && descriptionReview !== undefined) {
@@ -270,11 +275,10 @@ export function CodingWorkbenchWindowHost({
         onSelectBranch={(branch, shownRoot) => {
           context.updateCfg(branchSelectionPatch(branch, root, shownRoot));
         }}
-        onPinRepository={(repositoryPath) =>
-          context.updateCfg({ repositoryPath, repositoryPinned: true })
-        }
+        onPinRepository={(repositoryPath) => pinRepository(context, repositoryPath)}
         onSelectLocation={(executionLocation) => context.updateCfg({ executionLocation })}
         onOpenGit={(target) => openGit(context, target)}
+        onOpenEditorFile={context.openEditorFile}
       />
     </ConnectorWindowsProvider>
   );

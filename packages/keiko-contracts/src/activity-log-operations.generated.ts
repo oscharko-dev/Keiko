@@ -6812,6 +6812,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "repository-reconnected",
           "bridge-registration-refused",
           "diff-windowed",
+          "file-opened-in-editor",
           "notice-held",
           "run-identity-observed",
           "delivery-step-shown",

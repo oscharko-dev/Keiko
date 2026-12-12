@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { EDITOR_AGENT_CHANGESET_MAX_PATCH_BYTES } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
 import {
   isClientDiagnosticIngestRequest,
@@ -24,6 +24,8 @@ import {
 import { diffLabels } from "./CodingWorkbenchChanges";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
 import { ChangesetReviewPanel } from "./CodingWorkbenchWindow";
+import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
+import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { translateCodingWorkbench } from "./coding-workbench-i18n";
 
 const labels = diffLabels((key, values) => translateCodingWorkbench("en", key, values));
@@ -468,4 +470,167 @@ describe("windowing evidence (#4108, AGENTS.md section 8)", () => {
       expect(JSON.stringify(report)).not.toContain("module-000");
     },
   );
+});
+
+describe("opening a diff's file in the Editor", () => {
+  function opener(ok = true): Mock<(request: OpenEditorFileRequest) => OpenEditorFileResult> {
+    return vi.fn((_request: OpenEditorFileRequest): OpenEditorFileResult =>
+      ok ? { ok: true, windowId: "editor-1" } : { ok: false, message: "no" },
+    );
+  }
+
+  const DELETED = [
+    "diff --git a/src/gone.ts b/src/gone.ts",
+    "deleted file mode 100644",
+    "--- a/src/gone.ts",
+    "+++ /dev/null",
+    "@@ -1,1 +0,0 @@",
+    "-export const gone = 1;",
+    "",
+  ].join("\n");
+
+  it("shows the path as text when the window provides no Editor target", () => {
+    const { files } = parse(syntheticPatch(1, 1, 3));
+    render(
+      <CodingWorkbenchDiffFiles
+        surface="run-changes"
+        files={files}
+        idPrefix="t-no"
+        labels={labels}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+    expect(screen.getByText("src/generated/module-000.ts")).toBeDefined();
+  });
+
+  it("opens the file at its first changed line, relative to the run's root", async () => {
+    const user = userEvent.setup();
+    const open = opener();
+    const { files } = parse(syntheticPatch(1, 2, 3));
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={files}
+          idPrefix="t-open"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Open src/generated/module-000.ts in the Editor" }),
+    );
+    expect(open).toHaveBeenCalledWith({
+      root: "/work/task",
+      path: "src/generated/module-000.ts",
+      lineStart: 1,
+    });
+  });
+
+  it("offers no button for a deleted file and none without a root", () => {
+    const open = opener();
+    const { files } = parse(DELETED);
+    const view = render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={files}
+          idPrefix="t-del"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+    view.rerender(
+      <CodingWorkbenchOpenFileProvider root={null} openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(syntheticPatch(1, 1, 3)).files}
+          idPrefix="t-del"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+  });
+
+  it("offers the button in the windowed view too", async () => {
+    const user = userEvent.setup();
+    const open = opener();
+    const { files } = parse(syntheticPatch(3, 3, 700));
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="changeset-review"
+          files={files}
+          idPrefix="t-win"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Open src/generated/module-000.ts in the Editor" }),
+    );
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])(
+    "reports a body-free interaction with whether the Editor took it (%s)",
+    async (ok) => {
+      const user = userEvent.setup();
+      const writer = vi.fn();
+      setClientDiagnosticWriter(writer);
+      const { files } = parse(syntheticPatch(1, 1, 3));
+      render(
+        <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={opener(ok)}>
+          <CodingWorkbenchDiffFiles
+            surface="answer-diff"
+            files={files}
+            idPrefix="t-ev"
+            labels={labels}
+          />
+        </CodingWorkbenchOpenFileProvider>,
+      );
+      await user.click(screen.getByRole("button", { name: /in the Editor$/u }));
+      const reports = writer.mock.calls.filter((call) =>
+        JSON.stringify(call[1]).includes('"interaction":"file-opened-in-editor"'),
+      );
+      const interaction = {
+        interaction: "file-opened-in-editor",
+        surface: "answer-diff",
+        opened: ok,
+      };
+      expect(reports).toEqual([
+        [
+          "[keiko] coding workbench interaction: file-opened-in-editor",
+          { codingWorkbenchInteraction: interaction, correlationId: undefined },
+        ],
+      ]);
+      expect(
+        isClientDiagnosticIngestRequest({
+          message: "[keiko] coding workbench interaction: file-opened-in-editor",
+          clientTs: "2026-12-12T00:00:00.000Z",
+          codingWorkbenchInteraction: interaction,
+        }),
+      ).toBe(true);
+      const serialized = JSON.stringify(writer.mock.calls);
+      expect(serialized).not.toContain("module-000");
+      expect(serialized).not.toContain("/work/task");
+    },
+  );
+
+  it("has no axe violations with the open buttons", async () => {
+    const { files } = parse(syntheticPatch(2, 1, 3));
+    const { container } = render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={opener()}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={files}
+          idPrefix="t-axe"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    expect(await axe(container)).toHaveNoViolations();
+  });
 });

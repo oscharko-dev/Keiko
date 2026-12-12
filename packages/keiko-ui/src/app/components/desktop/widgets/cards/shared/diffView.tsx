@@ -25,6 +25,7 @@ import {
   type DiffViewLabels,
 } from "./diffLineContent";
 import selectableTextStyles from "./selectableText.module.css";
+import openFileStyles from "./diffOpenFile.module.css";
 export type { DiffViewLabels } from "./diffLineContent";
 import type {
   GitEditorDiffFile as DiffFile,
@@ -163,6 +164,46 @@ interface DiffFileSectionProps {
   readonly showFileTruncated?: boolean;
   /** Layout and marking beyond the default; nothing changes for a surface that passes none. */
   readonly presentation?: DiffPresentation;
+  /**
+   * Opens the file in the Editor from its header, at the first changed line. A surface that passes
+   * none shows the path as text; a deleted file is never offered.
+   */
+  readonly openFile?: DiffOpenFile | undefined;
+}
+
+/** Where a diff's file header sends the person, and how the button names that. */
+export interface DiffOpenFile {
+  readonly open: (path: string, line: number | undefined) => void;
+  readonly label: (path: string) => string;
+}
+
+/** The first line of the file's new side that a hunk shows; none for a file without hunks. */
+export function firstChangedLine(file: DiffFile): number | undefined {
+  const start = file.hunks[0]?.newStart;
+  return start === undefined || start < 1 ? undefined : start;
+}
+
+function DiffFilePath({
+  file,
+  openFile,
+}: {
+  readonly file: DiffFile;
+  readonly openFile: DiffOpenFile | undefined;
+}): ReactNode {
+  if (openFile === undefined || file.status === "deleted") {
+    return <span className="rv-path">{file.path}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className={`rv-path ${openFileStyles["cmp-diff-open-file"] ?? ""}`}
+      aria-label={openFile.label(file.path)}
+      title={openFile.label(file.path)}
+      onClick={() => openFile.open(file.path, firstChangedLine(file))}
+    >
+      {file.path}
+    </button>
+  );
 }
 
 // A surface that asks for it gets the syntax of the file's real language and plain text for a
@@ -192,6 +233,7 @@ export function DiffFileSection({
   windowHunks,
   showFileTruncated = true,
   presentation,
+  openFile,
 }: DiffFileSectionProps): ReactNode {
   const hunks = windowHunks ?? file.hunks;
   const fileLabel = useTranslate(translate);
@@ -206,7 +248,7 @@ export function DiffFileSection({
       ref={sectionRef}
     >
       <h3 id={`${idPrefix}-${index}-h`} className="rv-file mono" data-diff-part="file">
-        <span className="rv-path">{file.path}</span>
+        <DiffFilePath file={file} openFile={openFile} />
         {file.oldPath !== undefined && (
           <span className="rv-oldpath">
             {labels?.previousPath(file.oldPath) ?? ` (was ${file.oldPath})`}

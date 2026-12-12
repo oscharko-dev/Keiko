@@ -1,0 +1,26 @@
+/* A diff file's path as a button that opens the file in the Editor. It reads as the path it was:
+   same font and colour, an underline only on hover and focus, and the shared focus ring. */
+.cmp-diff-open-file {
+  appearance: none;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.cmp-diff-open-file:hover,
+.cmp-diff-open-file:focus-visible {
+  color: var(--fg);
+  text-decoration: underline;
+}
+
+.cmp-diff-open-file:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
