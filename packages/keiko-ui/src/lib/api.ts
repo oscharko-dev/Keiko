@@ -230,7 +230,7 @@ import {
   isBoundedText,
   isRecordValue,
 } from "./api-shared-primitives";
-import { withWorkbenchSlot, type WorkbenchSlot } from "./workbench-slot";
+import { withWorkbenchSlot } from "./workbench-slot";
 
 export { ApiError, GITHUB_ISSUE_BINDING_ID_MAX_CHARS, isBoundedText, isRecordValue };
 export { SHA256_HEX } from "./api-shared-primitives";
@@ -3106,7 +3106,7 @@ export async function requestEditorRenameApply(
 export async function postEditorAgentSessionSnapshot(
   snapshot: EditorAgentSessionSnapshot,
   bridgeDecisionCapability?: string,
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<EditorAgentSnapshotResponse> {
   return fetchJson(
     "/api/editor/agent/snapshot",

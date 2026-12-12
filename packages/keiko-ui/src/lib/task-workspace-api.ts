@@ -9,7 +9,7 @@
 import { ApiError, fetchGitStatus } from "./api";
 import { runtimeIssueFailure } from "./coding-workbench-issue-errors";
 import { bffFetchJson } from "./http";
-import { withWorkbenchSlot, type WorkbenchSlot } from "./workbench-slot";
+import { withWorkbenchSlot } from "./workbench-slot";
 import type {
   TaskWorkspaceDriftMarker,
   CodingWorkbenchIssueBindingFailure,
@@ -60,7 +60,7 @@ async function taskWorkspaceFetch<T>(
   path: string,
   init?: RequestInit,
   correlationId?: string,
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<T> {
   return bffFetchJson<T>(path, withWorkbenchSlot(init, workbenchSlot), {
     ...(correlationId === undefined ? {} : { correlationId }),
@@ -92,7 +92,7 @@ export type TaskWorkspaceProvisionSource =
 
 /** The Coding Workbench a task-workspace request acts for; absent is the first one (slot 0). */
 export interface WorkbenchSlotScope {
-  readonly workbenchSlot?: WorkbenchSlot | undefined;
+  readonly workbenchSlot?: number | undefined;
 }
 
 export type TaskWorkspaceProvisionInput = TaskWorkspaceProvisionSource &
@@ -140,7 +140,7 @@ export async function reconcileTaskWorkspaces(
 // repository's when a root is.
 export async function listTaskWorkspaces(
   root?: string,
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<readonly WorkspaceInstance[]> {
   const path =
     root === undefined
@@ -156,7 +156,7 @@ export async function listTaskWorkspaces(
 }
 
 export async function getActiveTaskWorkspace(
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<ActiveWorkspaceView | null> {
   const body = await taskWorkspaceFetch<{ active: ActiveWorkspaceView | null }>(
     "/api/task-workspaces/active",
@@ -221,7 +221,7 @@ export async function selectFolderWorkspace(
   return body.active;
 }
 
-export async function clearActiveTaskWorkspace(workbenchSlot?: WorkbenchSlot): Promise<void> {
+export async function clearActiveTaskWorkspace(workbenchSlot?: number): Promise<void> {
   await taskWorkspaceFetch<{ active: null }>(
     "/api/task-workspaces/active",
     { method: "DELETE" },

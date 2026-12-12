@@ -5,11 +5,7 @@
 // before; every further one holds its own, so binding a repository there never moves the shell's
 // or another Workbench's, and every request below names the window's slot.
 import { useEffect, type ReactNode } from "react";
-import {
-  PRIMARY_WORKBENCH_SLOT,
-  WorkbenchSlotProvider,
-  type WorkbenchSlot,
-} from "@/lib/workbench-slot";
+import { PRIMARY_WORKBENCH_SLOT, WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { ActiveWorkspaceProvider } from "../../context/ActiveWorkspaceContext";
 import { useActiveWorkspaceState } from "../../hooks/useActiveWorkspaceState";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
@@ -19,7 +15,7 @@ import styles from "./CodingWorkbenchWindow.module.css";
 export const WORKBENCH_SLOT_UNAVAILABLE = "WORKBENCH_SLOT_UNAVAILABLE";
 
 interface SlotScopeProps {
-  readonly slot: WorkbenchSlot;
+  readonly slot: number;
   readonly children: ReactNode;
 }
 
@@ -40,13 +36,13 @@ function FurtherWorkbenchScope({ slot, children }: SlotScopeProps): ReactNode {
 
 // A Workbench restored above the limit the server serves explains itself once, in place, instead of
 // failing every request: the person closes it and works on in another Workbench.
-function SlotUnavailable({ slot }: { readonly slot: WorkbenchSlot }): ReactNode {
+function SlotUnavailable({ slot }: { readonly slot: number }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
     <div className={styles.emptySession}>
       <section
         className={styles.card}
-        role="status"
+
         aria-labelledby={`workbench-slot-${String(slot)}`}
       >
         <h2 id={`workbench-slot-${String(slot)}`}>

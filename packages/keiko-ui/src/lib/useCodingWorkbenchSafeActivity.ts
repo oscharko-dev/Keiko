@@ -38,7 +38,7 @@ import {
   type CodingWorkbenchAnswers,
   type UseCodingWorkbenchModelTextsResult,
 } from "./useCodingWorkbenchAnswers";
-import { useWorkbenchSlot, type WorkbenchSlot } from "./workbench-slot";
+import { useWorkbenchSlot } from "./workbench-slot";
 
 const RESYNC_DEBOUNCE_MS = 400;
 const STREAM_BATCH_MS = 32;
@@ -215,7 +215,7 @@ interface ActivityConnectionInput {
   readonly setConnectionWaiting: (waiting: boolean) => void;
   /** The shown run has reached a terminal state. */
   readonly settled: boolean;
-  readonly workbenchSlot: WorkbenchSlot;
+  readonly workbenchSlot: number;
 }
 
 function snapshotPublisher(
@@ -363,7 +363,7 @@ async function connectActivity(
   runStateRef: RefObject<CodingWorkbenchRuntimeStateName | undefined>,
   onWaiting: (waiting: boolean) => void,
   settle: AbortSignal,
-  workbenchSlot: WorkbenchSlot,
+  workbenchSlot: number,
 ): Promise<void> {
   await codingAppSessionPairingSettled();
   if (controller.signal.aborted) return;
@@ -410,7 +410,7 @@ interface ActivityStreamInput {
   readonly enqueue: (snapshot: CodingAppSessionChannelSnapshot) => void;
   readonly onWaiting: (waiting: boolean) => void;
   readonly closing: AbortSignal;
-  readonly workbenchSlot: WorkbenchSlot;
+  readonly workbenchSlot: number;
 }
 
 // Each reopen waits for the previous stream to give its slot up, so the loop is a chain, not a race.
@@ -588,7 +588,7 @@ function useSettledActivityConfirmation(input: {
   readonly runState: CodingWorkbenchRuntimeStateName | undefined;
   readonly state: CodingWorkbenchSafeActivityState;
   readonly setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>;
-  readonly workbenchSlot: WorkbenchSlot;
+  readonly workbenchSlot: number;
 }): void {
   const { runId, runState, setState, state, workbenchSlot } = input;
   const unconfirmed =
@@ -628,7 +628,7 @@ async function confirmSettledActivity(
     readonly signal: AbortSignal;
     readonly runId: string;
     readonly runState: CodingWorkbenchRuntimeStateName | undefined;
-    readonly workbenchSlot: WorkbenchSlot;
+    readonly workbenchSlot: number;
   },
   setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>,
 ): Promise<boolean> {

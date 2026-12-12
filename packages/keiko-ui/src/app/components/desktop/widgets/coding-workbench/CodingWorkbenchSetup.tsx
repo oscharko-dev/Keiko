@@ -58,7 +58,7 @@ import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { cx, runtimeUnavailableMessageKey } from "./codingWorkbenchLabels";
 import styles from "./CodingWorkbenchWindow.module.css";
-import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot, type WorkbenchSlot } from "@/lib/workbench-slot";
+import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot } from "@/lib/workbench-slot";
 // The opaque single-operator actor identity, mirroring useActiveWorkspaceState. The server treats
 // it as an opaque id only — never a credential.
 const STUDIO_OPERATOR = "studio-operator";
@@ -235,7 +235,7 @@ interface BindInput {
   readonly onPhase: (phase: SetupPhase) => void;
   readonly collisionSuffix: string;
   /** The Workbench this window owns: the bind moves only that slot's active pointer. */
-  readonly workbenchSlot: WorkbenchSlot | undefined;
+  readonly workbenchSlot: number | undefined;
 }
 
 // Drive provision → reconcile → activate as one operator action. `onPhase` advances the surfaced
@@ -437,7 +437,7 @@ function useSetupActions(params: SetupActionsInput): SetupActions {
 function setupSubmitAction(
   params: SetupActionsInput,
   start: () => SetupPublish,
-  attempt: { readonly collisionSuffix: string; readonly workbenchSlot: WorkbenchSlot | undefined },
+  attempt: { readonly collisionSuffix: string; readonly workbenchSlot: number | undefined },
 ): SetupActions["onSubmit"] {
   const { collisionSuffix, workbenchSlot } = attempt;
   const { repositoryPath, targetBranch, refreshWorkspace, onBoundRepository, status } = params;

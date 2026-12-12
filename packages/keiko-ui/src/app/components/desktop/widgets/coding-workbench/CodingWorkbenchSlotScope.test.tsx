@@ -40,7 +40,7 @@ describe("a further Coding Workbench's slot scope", () => {
       </CodingWorkbenchSlotScope>,
     );
     expect(screen.queryByText("workbench body")).not.toBeInTheDocument();
-    const notice = screen.getByRole("status", { name: "Coding Workbench 7 is not available" });
+    const notice = screen.getByRole("region", { name: "Coding Workbench 7 is not available" });
     expect(notice).toHaveTextContent("Close this window and continue in another Workbench.");
     expect(await axe(container)).toHaveNoViolations();
   });

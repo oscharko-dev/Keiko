@@ -41,7 +41,7 @@ import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client"
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
-import { PRIMARY_WORKBENCH_SLOT, type WorkbenchSlot } from "@/lib/workbench-slot";
+import { PRIMARY_WORKBENCH_SLOT } from "@/lib/workbench-slot";
 import type { ActiveWorkspaceApi } from "../context/ActiveWorkspaceContext";
 
 // The opaque actor identity for this single-operator Studio session. Held constant so lock ownership
@@ -265,7 +265,7 @@ function messageFor(error: unknown, t: I18nTranslate): string {
  * 2026-12-12), so binding a repository there never moves the shell's or another Workbench's.
  */
 export function useActiveWorkspaceState(
-  workbenchSlot: WorkbenchSlot = PRIMARY_WORKBENCH_SLOT,
+  workbenchSlot: number = PRIMARY_WORKBENCH_SLOT,
 ): ActiveWorkspaceApi {
   const [state, dispatch] = useReducer(reducer, INITIAL);
   const t = useTranslate();

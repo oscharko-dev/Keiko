@@ -6145,8 +6145,8 @@ function buildUiCodingRuntimeControlPlane(
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
   codingRuntimeHost: NonNullable<BuildHandlerDepsOptions["codingRuntimeHost"]> | undefined,
   memoryVault: MemoryVaultStore | undefined,
-  runtimeVersion?: CodingWorkbenchRuntimeVersion,
-  slot: ControlPlaneSlot = { workbenchSlot: 0 },
+  runtimeVersion: CodingWorkbenchRuntimeVersion | undefined,
+  slot: ControlPlaneSlot,
 ): ReturnType<typeof createCodingRuntimeControlPlane> | undefined {
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
   const projectMemory =
@@ -7573,8 +7573,9 @@ function productionRuntimeResolver(
   editorSettingsControl: PeripheralManagers["editorSettingsControl"],
   runtimeEvidence: Pick<CodingRuntimeEvidenceAggregator, "observe">,
   deploymentCeiling: CodingWorkbenchMode,
-  slot: RuntimeSlotInput = { workbenchSlot: 0 },
+  runtimeSlot?: RuntimeSlotInput,
 ): ProductionRuntimeComposition {
+  const slot = runtimeSlot ?? { workbenchSlot: 0 };
   const workspaceLifecycle = args.bundle.workspaceLifecycle;
   const managedTaskWorkspaceRoot = args.bundle.managedTaskWorkspaceRoot;
   if (workspaceLifecycle === undefined || managedTaskWorkspaceRoot === undefined) {

@@ -71,7 +71,7 @@ import {
 import type { ClientCodingRuntimeCall } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { ApiError } from "./api";
 import { bffFetchJson, bffRequestErrorKind, newClientCorrelationId } from "./http";
-import { withWorkbenchSlot, type WorkbenchSlot } from "./workbench-slot";
+import { withWorkbenchSlot } from "./workbench-slot";
 import {
   repairLocalCodingAppSessionWithEvidence,
   reportCodingAppSessionUnpairedRead,
@@ -379,7 +379,7 @@ function postSnapshot<T>(
   body: T,
   signal?: AbortSignal,
   repairedCorrelationId?: string,
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   return sendBounded(
     call,
@@ -419,7 +419,7 @@ async function retryStartAfterSessionRepair(
   input: CodingWorkbenchRuntimeStartRequest,
   denied: ApiError,
   signal: AbortSignal | undefined,
-  workbenchSlot: WorkbenchSlot | undefined,
+  workbenchSlot: number | undefined,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   const repair = await repairLocalCodingAppSessionWithEvidence(signal);
   signal?.throwIfAborted();
@@ -490,7 +490,7 @@ export interface CodingWorkbenchRuntimeLifecycleBody {
 // routes find their slot by the run.
 export function getCodingWorkbenchRuntimeReadiness(
   requestedMode: CodingWorkbenchMode,
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeReadiness> {
   const query = new URLSearchParams({ requestedMode });
   return sendBounded("readiness", undefined, (signal, correlationId) =>
@@ -503,7 +503,7 @@ export function getCodingWorkbenchRuntimeReadiness(
 }
 
 export function getCodingWorkbenchRuntimeStatus(
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   return sendBounded("status", undefined, (signal, correlationId) =>
     bffFetchJson(
@@ -539,7 +539,7 @@ function runSnapshotPost<Body>(
 export async function startCodingWorkbenchRuntime(
   input: CodingWorkbenchRuntimeStartRequest,
   signal?: AbortSignal,
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   try {
     return await postSnapshot(

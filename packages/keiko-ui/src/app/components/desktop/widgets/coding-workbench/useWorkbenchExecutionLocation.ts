@@ -17,7 +17,7 @@ import { reportCodingWorkbenchActivationRequested } from "@/lib/coding-workbench
 import { ApiError, fetchGitStatus, fetchProjects } from "@/lib/api";
 import { selectFolderWorkspace, selectLocalCheckout } from "@/lib/task-workspace-api";
 import { bindVerifiedTaskWorkspace } from "@/lib/verified-task-workspace-binding";
-import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot, type WorkbenchSlot } from "@/lib/workbench-slot";
+import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot } from "@/lib/workbench-slot";
 import { secureRandomId } from "@/lib/secure-random";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -108,7 +108,7 @@ async function bindWorktree(
   root: string,
   branch: string,
   correlationId: string,
-  workbenchSlot: WorkbenchSlot | undefined,
+  workbenchSlot: number | undefined,
 ): Promise<void> {
   const taskId = codingWorkbenchSetupTaskId(branch);
   const input = {
@@ -200,7 +200,7 @@ interface LocationInput {
   /** Where the window took its repository from; only names an automatic activation's trigger. */
   readonly activationTrigger?: ClientCodingWorkbenchActivationTrigger | undefined;
   /** The Workbench this window owns: every binding request moves only that slot's pointer. */
-  readonly workbenchSlot?: WorkbenchSlot | undefined;
+  readonly workbenchSlot?: number | undefined;
   readonly refresh: () => Promise<boolean>;
 }
 

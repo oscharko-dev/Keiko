@@ -465,6 +465,32 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
   };
 }
 
+/**
+ * A singleton type's open window brought to the front with the incoming cfg merged, or `undefined`
+ * when none is open or the request asks for a further Coding Workbench.
+ */
+function focusedSingleton(
+  list: readonly AppWindow[],
+  type: WindowType,
+  cfg: AppWindow["cfg"] | undefined,
+  zc: RefObject<number>,
+): { readonly id: string; readonly windows: AppWindow[] } | undefined {
+  if (opensNewWorkbench(type, cfg)) return undefined;
+  const existing = topmostWindowOfType(list, type);
+  if (existing === undefined) return undefined;
+  const windows = list.map((w) =>
+    w.id === existing.id
+      ? {
+          ...w,
+          cfg: cfg === undefined ? w.cfg : { ...w.cfg, ...cfg },
+          minimized: false,
+          z: ++zc.current,
+        }
+      : w,
+  );
+  return { id: existing.id, windows };
+}
+
 /** The open window of `type` the person used last: with several Workbenches, the one in front. */
 export function topmostWindowOfType(
   list: readonly AppWindow[],
@@ -573,21 +599,10 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
       const vp = worldVP();
       if (vp === null) return ws;
       const list = ws ?? [];
-      if (t.singleton === true && !opensNewWorkbench(type, cfg)) {
-        const existing = topmostWindowOfType(list, type);
-        if (existing !== undefined) {
-          createdId = existing.id;
-          return list.map((w) =>
-            w.id === existing.id
-              ? {
-                  ...w,
-                  cfg: cfg === undefined ? w.cfg : { ...w.cfg, ...cfg },
-                  minimized: false,
-                  z: ++zc.current,
-                }
-              : w,
-          );
-        }
+      const focused = t.singleton === true ? focusedSingleton(list, type, cfg, zc) : undefined;
+      if (focused !== undefined) {
+        createdId = focused.id;
+        return focused.windows;
       }
       // Epic #270 — QI run cards are identified by runId: opening a run that already has a card
       // focuses it instead of stacking a duplicate (the per-run "n+1" model is per-run, not per-click).

@@ -150,13 +150,13 @@ async function submitDecisionWithRetry(
   action: EditorAgentAction,
   status: "succeeded" | "failed",
   message: string | undefined,
+  attempt = 0,
 ): Promise<DecisionOutcome> {
-  for (const delay of DECISION_RETRY_DELAYS_MS) {
-    const outcome = await attemptDecision(action, status, message);
-    if (outcome.delivered) return outcome;
-    await wait(delay);
-  }
-  return attemptDecision(action, status, message);
+  const outcome = await attemptDecision(action, status, message);
+  const delay = DECISION_RETRY_DELAYS_MS[attempt];
+  if (outcome.delivered || delay === undefined) return outcome;
+  await wait(delay);
+  return submitDecisionWithRetry(action, status, message, attempt + 1);
 }
 
 // Reconnect delays: long enough for the disabled-effect's cleanup (unsubscribe, close the SSE

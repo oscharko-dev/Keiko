@@ -10,30 +10,28 @@ import {
   WORKBENCH_SLOT_QUERY_PARAM,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
-export type WorkbenchSlot = number;
+export const PRIMARY_WORKBENCH_SLOT = 0;
 
-export const PRIMARY_WORKBENCH_SLOT: WorkbenchSlot = 0;
-
-const WorkbenchSlotContext = createContext<WorkbenchSlot>(PRIMARY_WORKBENCH_SLOT);
+const WorkbenchSlotContext = createContext<number>(PRIMARY_WORKBENCH_SLOT);
 
 export function WorkbenchSlotProvider({
   slot,
   children,
 }: {
-  readonly slot: WorkbenchSlot;
+  readonly slot: number;
   readonly children: ReactNode;
 }): ReactNode {
   return <WorkbenchSlotContext.Provider value={slot}>{children}</WorkbenchSlotContext.Provider>;
 }
 
 /** The slot of the Coding Workbench window the calling component renders in (0 outside one). */
-export function useWorkbenchSlot(): WorkbenchSlot {
+export function useWorkbenchSlot(): number {
   return useContext(WorkbenchSlotContext);
 }
 
 /** The request headers that name a Workbench slot; none for slot 0. */
 export function workbenchSlotHeaders(
-  slot: WorkbenchSlot = PRIMARY_WORKBENCH_SLOT,
+  slot: number = PRIMARY_WORKBENCH_SLOT,
 ): Record<string, string> {
   return slot === PRIMARY_WORKBENCH_SLOT ? {} : { [WORKBENCH_SLOT_HEADER]: String(slot) };
 }
@@ -44,7 +42,7 @@ export function workbenchSlotHeaders(
  */
 export function withWorkbenchSlot<T extends RequestInit | undefined>(
   init: T,
-  slot: WorkbenchSlot = PRIMARY_WORKBENCH_SLOT,
+  slot: number = PRIMARY_WORKBENCH_SLOT,
 ): T | RequestInit {
   if (slot === PRIMARY_WORKBENCH_SLOT) return init;
   const headers = new Headers(init?.headers);
@@ -55,7 +53,7 @@ export function withWorkbenchSlot<T extends RequestInit | undefined>(
 /** `path` with the slot as a query parameter, for a request that cannot carry a header. */
 export function withWorkbenchSlotQuery(
   path: string,
-  slot: WorkbenchSlot = PRIMARY_WORKBENCH_SLOT,
+  slot: number = PRIMARY_WORKBENCH_SLOT,
 ): string {
   if (slot === PRIMARY_WORKBENCH_SLOT) return path;
   const separator = path.includes("?") ? "&" : "?";

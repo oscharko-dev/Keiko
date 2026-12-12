@@ -24,7 +24,7 @@ import {
   CORRELATION_HEADER,
 } from "./http";
 
-import { withWorkbenchSlot, workbenchSlotHeaders, type WorkbenchSlot } from "./workbench-slot";
+import { withWorkbenchSlot, workbenchSlotHeaders } from "./workbench-slot";
 
 const CHANNEL_PATH = "/api/coding-workbench/app-session/channel";
 const CHANNEL_STREAM_PATH = `${CHANNEL_PATH}/stream`;
@@ -56,7 +56,7 @@ function channelValidator(path: string, value: unknown): CodingAppSessionChannel
 /** Read the latest authenticated activity projection without putting authority in a URL. */
 export function getCodingAppSessionChannelSnapshot(
   signal?: AbortSignal,
-  workbenchSlot?: WorkbenchSlot,
+  workbenchSlot?: number,
 ): Promise<CodingAppSessionChannelSnapshot> {
   return bffFetchJson(
     CHANNEL_PATH,
@@ -141,7 +141,7 @@ export interface CodingAppSessionStreamInput {
   readonly onSnapshot: (snapshot: CodingAppSessionChannelSnapshot) => void;
   readonly fetchImpl?: typeof globalThis.fetch;
   /** The Coding Workbench whose activity this stream follows; absent is the first one. */
-  readonly workbenchSlot?: WorkbenchSlot;
+  readonly workbenchSlot?: number;
 }
 
 /**

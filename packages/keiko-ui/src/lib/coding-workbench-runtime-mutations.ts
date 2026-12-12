@@ -44,7 +44,7 @@ import { clientErrorEvidence } from "./client-error-evidence";
 import { correlationIdOf } from "./client-error-summary";
 import { bffRequestErrorKind } from "./http";
 import { getActiveTaskWorkspace } from "./task-workspace-api";
-import { PRIMARY_WORKBENCH_SLOT, type WorkbenchSlot } from "./workbench-slot";
+import { PRIMARY_WORKBENCH_SLOT } from "./workbench-slot";
 import {
   offeredCodingWorkbenchAgents,
   type CodingWorkbenchRuntimeState,
@@ -64,7 +64,7 @@ function correlationFields(error: unknown): { readonly correlationId?: string } 
   return correlationId === undefined ? {} : { correlationId };
 }
 
-async function requireServerActiveWorkspace(workbenchSlot: WorkbenchSlot): Promise<void> {
+async function requireServerActiveWorkspace(workbenchSlot: number): Promise<void> {
   let active: Awaited<ReturnType<typeof getActiveTaskWorkspace>>;
   try {
     active = await getActiveTaskWorkspace(workbenchSlot);
@@ -206,7 +206,7 @@ export function createStartMutation(
   taskIntent: string,
   current: CodingWorkbenchRuntimeState,
   options: CodingWorkbenchStartOptions,
-  workbenchSlot: WorkbenchSlot = PRIMARY_WORKBENCH_SLOT,
+  workbenchSlot: number = PRIMARY_WORKBENCH_SLOT,
 ): CodingWorkbenchMutationCommand {
   if (!current.canStart)
     throw codingWorkbenchRuntimeActionError("The runtime is not ready to start.");
