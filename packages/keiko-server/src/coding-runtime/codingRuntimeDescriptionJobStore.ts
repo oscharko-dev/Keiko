@@ -486,6 +486,16 @@ function cancelDispatch(
   return true;
 }
 
+function* pruneOrphanedOnStartup(
+  statement: Statements["pruneOrphanBatch"],
+): Iterable<PrunedDescriptionJob> {
+  let batch: readonly PrunedDescriptionJob[];
+  do {
+    batch = statement.all(STARTUP_PRUNE_BATCH_SIZE) as unknown as PrunedDescriptionJob[];
+    yield* batch;
+  } while (batch.length === STARTUP_PRUNE_BATCH_SIZE);
+}
+
 export function createCodingRuntimeDescriptionJobStore(
   db: DatabaseSync,
   maxConcurrentDispatches = DEFAULT_MAX_CONCURRENT_DESCRIPTION_DISPATCHES,
@@ -506,15 +516,8 @@ export function createCodingRuntimeDescriptionJobStore(
       if (removed === undefined || !cancelDispatch(live, runId, removed.revision)) return undefined;
       return removed.generation_version;
     },
-    *pruneOrphanedOnStartup(): Iterable<PrunedDescriptionJob> {
-      let batch: readonly PrunedDescriptionJob[];
-      do {
-        batch = statements.pruneOrphanBatch.all(
-          STARTUP_PRUNE_BATCH_SIZE,
-        ) as unknown as PrunedDescriptionJob[];
-        yield* batch;
-      } while (batch.length === STARTUP_PRUNE_BATCH_SIZE);
-    },
+    pruneOrphanedOnStartup: (): Iterable<PrunedDescriptionJob> =>
+      pruneOrphanedOnStartup(statements.pruneOrphanBatch),
     settle: (scope, generationVersion, revision, status, nowIso): boolean =>
       settle(statements, scope, generationVersion, revision, status, nowIso),
     recordBlocked(scope, reason, generationVersion, revision, nowIso): boolean {

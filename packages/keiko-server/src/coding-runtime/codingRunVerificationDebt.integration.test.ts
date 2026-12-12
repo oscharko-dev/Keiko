@@ -16,9 +16,16 @@ import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
 import * as runtimeControl from "./codingRuntimeControlPlane.js";
 import type { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
-import type { CodingRuntimeManager, CodingRuntimeRunResult } from "./codingRuntimeManager.js";
+import type {
+  CodingRuntimeManager,
+  CodingRuntimeRunResult,
+  CodingRuntimeStopResult,
+} from "./codingRuntimeManager.js";
 import { codingVerificationTargetDigest } from "./productionManagedWorktreeTools.js";
-import type { CodingRuntimeTaskOutcome } from "./productionCodingRuntimeHost.js";
+import type {
+  CodingRuntimeTaskDispatchResult,
+  CodingRuntimeTaskOutcome,
+} from "./productionCodingRuntimeHost.js";
 
 const output = { byteCount: 0, lineCount: 0, sha256: "a".repeat(64), truncated: false };
 
@@ -30,7 +37,7 @@ function fixtureManager(): CodingRuntimeManager {
   const results = new Map<string, CodingRuntimeRunResult["status"]>();
   return {
     start: ({ runId }) => ({ ok: true, runId, status: "ready" }),
-    stop: (runId, status = "cancelled") => {
+    stop: (runId, status = "cancelled"): Promise<CodingRuntimeStopResult> => {
       results.set(runId, status);
       return Promise.resolve({ ok: true, status: "stopped" });
     },
@@ -41,7 +48,7 @@ function fixtureManager(): CodingRuntimeManager {
     reconcile: unexpectedManagerOperation,
     health: () => ({ status: "stopped" }),
     pendingApprovalReview: () => undefined,
-    result: (runId) => {
+    result: (runId): CodingRuntimeRunResult | undefined => {
       const status = results.get(runId);
       return status === undefined ? undefined : { status, exitCode: null, output, error: output };
     },
@@ -81,7 +88,7 @@ function fixtureRuntimeHost(
     approvalAuthority: { issue: unexpectedManagerOperation },
     cancellationRegistry: { signalFor: () => undefined },
     taskDispatcher: {
-      dispatch: ({ runId, origin }) => {
+      dispatch: ({ runId, origin }): Promise<CodingRuntimeTaskDispatchResult> => {
         if (origin === "verification-continuation") return Promise.resolve({ ok: false });
         const complete = deferred<CodingRuntimeTaskOutcome>();
         register(runId, complete);
@@ -278,9 +285,13 @@ async function leaveUncheckedEdit(
   const run = await scenario.start(requestId, undefined, slot);
   run.actor.observeEditOutcome(run.runId, { kind: "applied", changedPaths: ["src/fixture.ts"] });
   expect(await scenario.settle(run)).toMatchObject({ state: "succeeded" });
+  return { runId: run.runId, taskId: historyTaskId(run) };
+}
+
+function historyTaskId(run: Started): string {
   const taskId = run.actor.getHistory()?.forRun(run.runId)?.id;
   if (taskId === undefined) throw new Error("Expected the fixture's Coding History task");
-  return { runId: run.runId, taskId };
+  return taskId;
 }
 
 async function verify(run: Started, status: "passed" | "failed"): Promise<void> {
@@ -335,7 +346,7 @@ async function recoverThroughWorkbench(
 ): Promise<Started> {
   const original = await leaveUncheckedEdit(scenario, "unchecked-before-recovery");
   const interrupted = await scenario.start("interrupt-follow-up", original.taskId);
-  expect(interrupted.actor.getHistory()?.forRun(interrupted.runId)?.id).toBe(original.taskId);
+  expect(historyTaskId(interrupted)).toBe(original.taskId);
   if (passed) await verify(interrupted, "passed");
   await requireRecovery(scenario, interrupted);
   expect(scenario.recoveryCarriedDebt(interrupted.runId)).toBe(!passed);
@@ -343,7 +354,7 @@ async function recoverThroughWorkbench(
   switch (next) {
     case "start":
       replacement = await scenario.start("continue-from-recovery", original.taskId);
-      expect(replacement.actor.getHistory()?.forRun(replacement.runId)?.id).toBe(original.taskId);
+      expect(historyTaskId(replacement)).toBe(original.taskId);
       break;
     case "retry":
       replacement = await scenario.retry(interrupted.runId, "retry-from-recovery");
@@ -351,9 +362,7 @@ async function recoverThroughWorkbench(
       break;
     case "fork":
       replacement = await scenario.fork("fork-from-recovery", original.taskId);
-      expect(replacement.actor.getHistory()?.forRun(replacement.runId)?.id).not.toBe(
-        original.taskId,
-      );
+      expect(historyTaskId(replacement)).not.toBe(original.taskId);
       break;
   }
   expect(replacement.actor).not.toBe(interrupted.actor);
@@ -383,7 +392,7 @@ describe("verification debt across Workbench run actors", () => {
       });
 
       const followUp = await scenario.start("check-retained-predecessor", first.taskId);
-      expect(followUp.actor.getHistory()?.forRun(followUp.runId)?.id).toBe(first.taskId);
+      expect(historyTaskId(followUp)).toBe(first.taskId);
       await verify(followUp, "failed");
       expect(await scenario.settle(followUp)).toMatchObject({
         state: "failed",
@@ -419,8 +428,7 @@ describe("verification debt across Workbench run actors", () => {
           changedPaths: ["src/fixture.ts"],
         });
         expect(await settle(first)).toMatchObject({ state: "succeeded" });
-        const task = first.actor.getHistory()?.forRun(first.runId)?.id;
-        if (task === undefined) throw new Error("Expected the fixture's Coding History task");
+        const task = historyTaskId(first);
         const second = await start("verification-follow-up", continued ? task : undefined);
         expect(second.actor).not.toBe(first.actor);
         const nextTask = second.actor.getHistory()?.forRun(second.runId)?.id;
