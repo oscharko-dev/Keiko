@@ -1,0 +1,55 @@
+// Parallel Coding Workbenches (owner decision 2026-12-12): up to the parallel-session limit of
+// Coding Workbench windows are open at once, each bound to its own server slot. The first one is
+// slot 0 with the window id "coding" it always had; every further one takes the lowest free slot.
+import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
+import type { WindowType } from "../windows/WindowsRegistry";
+import type { AppWindow } from "../windows/types";
+
+/**
+ * The one-shot cfg marker that asks `add("coding", …)` for a further Workbench instead of focusing
+ * the open one. It is consumed when the window is allocated and never persisted.
+ */
+export const NEW_WORKBENCH_CFG_KEY = "newWorkbench";
+
+export function isCodingWorkbenchSlot(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value < MAX_PARALLEL_SESSION_LIMIT
+  );
+}
+
+/** The server slot a Coding Workbench window owns; a window from before slots is the first one. */
+export function codingWindowSlot(win: Pick<AppWindow, "cfg">): number {
+  const slot = win.cfg["workbenchSlot"];
+  return isCodingWorkbenchSlot(slot) ? slot : 0;
+}
+
+/** True when this `add` asks for a further Coding Workbench rather than the open one. */
+export function opensNewWorkbench(type: WindowType, cfg: AppWindow["cfg"] | undefined): boolean {
+  return type === "coding" && cfg?.[NEW_WORKBENCH_CFG_KEY] === true;
+}
+
+/** The lowest slot below `limit` no open Coding Workbench window holds, or null when all are held. */
+export function lowestFreeWorkbenchSlot(list: readonly AppWindow[], limit: number): number | null {
+  const held = new Set(list.filter((win) => win.type === "coding").map(codingWindowSlot));
+  const bound = Math.min(limit, MAX_PARALLEL_SESSION_LIMIT);
+  for (let slot = 0; slot < bound; slot += 1) {
+    if (!held.has(slot)) return slot;
+  }
+  return null;
+}
+
+/**
+ * The id and cfg of a newly allocated Coding Workbench window in `slot`: the one-shot request marker
+ * is dropped and the slot recorded, so the window and every request it sends name the same slot.
+ */
+export function allocatedCodingWindow(
+  slot: number,
+  cfg: AppWindow["cfg"] | undefined,
+): { readonly id: string; readonly cfg: AppWindow["cfg"] } {
+  const { [NEW_WORKBENCH_CFG_KEY]: _request, ...rest } = cfg ?? {};
+  return { id: codingWorkbenchWindowId(slot), cfg: { ...rest, workbenchSlot: slot } };
+}

@@ -144,7 +144,7 @@ describe("production coding runtime BFF", () => {
     } as unknown as UiHandlerDeps);
     const baseUrl = `http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime`;
 
-    const statusWithoutGrant = await fetch(`${baseUrl}/status`);
+    const statusWithoutGrant = await fetch(`${baseUrl}/status`, { headers: { cookie } });
     grantVisible = true;
     const unpairedStatus = await fetch(`${baseUrl}/status`);
     const pairedStatus = await fetch(`${baseUrl}/status`, { headers: { cookie } });
@@ -158,9 +158,14 @@ describe("production coding runtime BFF", () => {
       ),
     );
 
-    expect(bodies[1]).toEqual(bodies[0]);
+    // ADR-0141: an unpaired browser meets the ingress refusal on both routes, never a grant.
+    expect(unpairedStatus.status).toBe(401);
+    expect(unpairedResearch.status).toBe(401);
+    for (const refused of [bodies[1], bodies[3]]) {
+      expect(refused).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
+      expect(JSON.stringify(refused)).not.toContain("grant");
+    }
     expect(bodies[2]).toEqual(bodies[0]);
-    expect(bodies[3]).toEqual({ session: "unpaired" });
     expect(bodies[4]).toEqual({
       session: "active",
       grant,
@@ -285,7 +290,13 @@ describe("production coding runtime BFF", () => {
         }),
       },
     );
-    expect(unpaired.status).toBe(403);
+    expect(unpaired.status).toBe(401);
+    // The ingress states that it refused before any handler or body read, which is what lets the
+    // browser replay this one start after repairing its session (#4673).
+    expect(await unpaired.json()).toMatchObject({
+      error: { code: "BROWSER_SESSION_REQUIRED" },
+      preBodySessionDenied: true,
+    });
     expect(order).toEqual([]);
 
     const forged = await post(

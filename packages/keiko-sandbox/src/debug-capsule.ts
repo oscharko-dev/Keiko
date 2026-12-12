@@ -253,32 +253,37 @@ function containerPlan(
   if (!isDigestPinnedDebugCapsuleImage(input.containerImage.normalize())) {
     throw new StrictDebugCapsulePlanError();
   }
-  return freezePlan(
-    input,
-    input.platform === "win32" ? "windowsContainer" : "oci",
-    command,
-    executableDigest,
-    [
-      "run",
-      "--rm",
-      "--pull=never",
-      "--init",
-      "--network=none",
-      "--read-only",
-      "--tmpfs",
-      "/tmp:rw,nosuid,nodev,size=256m",
-      "--volume",
-      `${input.executionRoot}:${EXECUTION_ROOT_MOUNT}:rw`,
-      "--volume",
-      `${input.runtimeHostDirectory}:${input.runtimeCapsuleDirectory}:rw`,
-      ...immutableContainerArgs(input.immutableMounts),
-      "--workdir",
-      EXECUTION_ROOT_MOUNT,
-      input.containerImage,
-      ...payload(input),
-    ],
-  );
+  const backend = input.platform === "win32" ? "windowsContainer" : "oci";
+  return freezePlan(input, backend, command, executableDigest, [
+    "run",
+    "--rm",
+    "--pull=never",
+    "--init",
+    "--network=none",
+    "--read-only",
+    ...(backend === "oci" ? OCI_CAPSULE_HARDENING_ARGS : []),
+    "--tmpfs",
+    "/tmp:rw,nosuid,nodev,size=256m",
+    "--volume",
+    `${input.executionRoot}:${EXECUTION_ROOT_MOUNT}:rw`,
+    "--volume",
+    `${input.runtimeHostDirectory}:${input.runtimeCapsuleDirectory}:rw`,
+    ...immutableContainerArgs(input.immutableMounts),
+    "--workdir",
+    EXECUTION_ROOT_MOUNT,
+    input.containerImage,
+    ...payload(input),
+  ]);
 }
+
+// A Linux capsule holds no capability, cannot gain one through a set-id binary, and cannot fork
+// without bound (#4673 L-13). A debugger traces its own child as the same user, which needs none.
+// Windows containers take none of these flags.
+const OCI_CAPSULE_HARDENING_ARGS: readonly string[] = Object.freeze([
+  "--cap-drop=ALL",
+  "--security-opt=no-new-privileges",
+  "--pids-limit=4096",
+]);
 
 function freezePlan(
   input: StrictDebugCapsuleInput,

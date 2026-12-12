@@ -1,6 +1,7 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The virtualized file list and diff are named keyboard-scrollable regions. */
 "use client";
 
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useMemo, useState, type ReactNode, type UIEvent } from "react";
 import type { GitChangedFile } from "@oscharko-dev/keiko-contracts";
 
@@ -223,21 +224,22 @@ function ChangedFileList({
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const wid = useWorkbenchDomId();
   const window = useFileWindow(changes.files);
   return (
     <div className={styles.changesFiles}>
-      <p className={styles.changesPaneTitle} id="coding-workbench-changed-files-title">
+      <p className={styles.changesPaneTitle} id={wid("coding-workbench-changed-files-title")}>
         {changedFilesText(changes.files.length, t, changes.totalFiles)}
       </p>
       {window.virtual ? (
-        <p className={styles.helpText} id="coding-workbench-changes-list-help">
+        <p className={styles.helpText} id={wid("coding-workbench-changes-list-help")}>
           {t("codingWorkbench.changes.virtualInstructions")}
         </p>
       ) : null}
       <ul
         className={styles.changesFileList}
-        aria-labelledby="coding-workbench-changed-files-title"
-        aria-describedby={window.virtual ? "coding-workbench-changes-list-help" : undefined}
+        aria-labelledby={wid("coding-workbench-changed-files-title")}
+        aria-describedby={window.virtual ? wid("coding-workbench-changes-list-help") : undefined}
         tabIndex={window.virtual ? 0 : undefined}
         onScroll={window.onScroll}
       >

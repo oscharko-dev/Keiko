@@ -57,9 +57,10 @@ import {
   serverDiagnosticFromError,
   type ServerDiagnosticSummary,
 } from "./diagnostics-log.js";
-import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import {
+  delegationAdmitsRoot,
   FilesError,
+  hasManagedRootReadAuthority,
   metadataIsSafe,
   requiresManagedRootAuthority,
   resolveRequestRoot,
@@ -300,7 +301,7 @@ async function resolveManagedRepositoryRequest(
   deps: UiHandlerDeps,
   requestedRoot: string,
 ): Promise<{ readonly root: string; readonly realRoot: string }> {
-  if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) denyManagedRoot();
+  if (!hasManagedRootReadAuthority(deps, ctx)) denyManagedRoot();
   const managedRoot = deps.managedTaskWorkspaceRoot;
   if (managedRoot === undefined) denyManagedRoot();
   const realManagedRoot = await realpath(managedRoot).catch(() => denyManagedRoot());
@@ -326,7 +327,7 @@ async function resolveSelectedRepositoryRoot(
   deps: UiHandlerDeps,
   requestedRoot: string | null,
 ): Promise<{ readonly root: string; readonly realRoot: string }> {
-  const paired = resolveAppSessionReadAuthority(deps, ctx.req) !== undefined;
+  const paired = hasManagedRootReadAuthority(deps, ctx);
   const needsManagedAuthority =
     requestsManagedRootAuthority(deps, requestedRoot) ||
     (paired && requestedRoot !== null && (await resolvesManagedRootAuthority(deps, requestedRoot)));
@@ -354,7 +355,7 @@ async function lacksManagedRootReadAuthority(
 ): Promise<boolean> {
   return (
     (await isResolvedManagedRoot(deps.managedTaskWorkspaceRoot, resolvedTarget)) &&
-    resolveAppSessionReadAuthority(deps, ctx.req) === undefined
+    (!hasManagedRootReadAuthority(deps, ctx) || !delegationAdmitsRoot(ctx, resolvedTarget))
   );
 }
 
@@ -379,7 +380,7 @@ export async function resolveRepository(
   // check below stays as defence in depth for symlink and alias forms the raw prefix cannot see.
   if (
     requestsManagedRootAuthority(deps, requestedRoot) &&
-    resolveAppSessionReadAuthority(deps, ctx.req) === undefined
+    !hasManagedRootReadAuthority(deps, ctx)
   ) {
     return genericUnavailable(requestedRoot ?? "", "unknown");
   }

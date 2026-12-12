@@ -57,6 +57,7 @@ import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js"
 import { deriveRepositoryId } from "./naming.js";
 import type { CodingWorkbenchIssuePreviewResponseWire } from "@oscharko-dev/keiko-contracts";
 import { createProductionCodingRuntimeIssueIntake } from "../coding-context/codingRuntimeIssueIntake.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 
 const __twMutex = createWorkspaceMutexRegistry();
 
@@ -66,6 +67,7 @@ let repoRoot: string;
 let managedRoot: string;
 let db: DatabaseSync;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let deps: UiHandlerDeps;
 let service: WorkspaceProvisioningService;
 
@@ -136,13 +138,14 @@ function baseDeps(override: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
 
 async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
   await closeServer();
-  deps = baseDeps(override);
+  deps = baseDeps({ codingAppSessionChannel: browser.channel, ...override });
   const built = await buildServer(deps);
   server = built.server;
   port = built.port;
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-tw-static-"));
   repoRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-tw-repo-")));
   managedRoot = join(realpathSync(mkdtempSync(join(tmpdir(), "keiko-tw-mr-"))), "task-workspaces");
@@ -156,7 +159,7 @@ beforeEach(async () => {
   db = new DatabaseSync(":memory:");
   runMigrations(db);
   service = buildService();
-  deps = baseDeps();
+  deps = baseDeps({ codingAppSessionChannel: browser.channel });
   const built = await buildServer(deps);
   server = built.server;
   port = built.port;
@@ -182,7 +185,7 @@ async function provision(
   baseBranch = "main",
   correlationId?: string,
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/task-workspaces`, {
+  return browser.fetch(`${baseUrl()}/api/task-workspaces`, {
     method: "POST",
     headers: {
       ...csrfHeaders(),
@@ -236,7 +239,7 @@ describe("POST /api/task-workspaces", () => {
   async function previewIssue(
     headers: Record<string, string>,
   ): Promise<CodingWorkbenchIssuePreviewResponseWire> {
-    const response = await fetch(`${baseUrl()}/api/coding-workbench/issue/preview`, {
+    const response = await browser.fetch(`${baseUrl()}/api/coding-workbench/issue/preview`, {
       method: "POST",
       headers,
       body: JSON.stringify({ repositoryPath: repoRoot, issueRef: "#42" }),
@@ -249,7 +252,7 @@ describe("POST /api/task-workspaces", () => {
     const headers = await issueHeaders();
     const preview = await previewIssue(headers);
     expect(preview.preview.comments).toEqual(["A bounded review comment"]);
-    const response = await fetch(`${baseUrl()}/api/task-workspaces`, {
+    const response = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -298,7 +301,7 @@ describe("POST /api/task-workspaces", () => {
         },
       },
     ]) {
-      const response = await fetch(`${baseUrl()}/api/task-workspaces`, {
+      const response = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
         method: "POST",
         headers,
         body: JSON.stringify({ root: repoRoot, taskId: "issue-42", requestedBy: "u", ...payload }),
@@ -325,8 +328,8 @@ describe("POST /api/task-workspaces", () => {
         source: { kind: "github-issue", issueRef: "#42", expectedBindingDigest: "0".repeat(64) },
       }),
     });
-    expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({ error: { code: "AUTHORITY_DENIED" } });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
     expect(read).not.toHaveBeenCalled();
     expect(
       db.prepare("SELECT count(*) AS count FROM task_workspace_instances").get(),
@@ -335,7 +338,7 @@ describe("POST /api/task-workspaces", () => {
 
   it("preserves the closed stale-issue remedy through the provisioning failure envelope", async () => {
     const headers = await issueHeaders();
-    const response = await fetch(`${baseUrl()}/api/task-workspaces`, {
+    const response = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -365,7 +368,7 @@ describe("POST /api/task-workspaces", () => {
   });
 
   it("rejects a state-changing request without the CSRF guard (403)", async () => {
-    const res = await fetch(`${baseUrl()}/api/task-workspaces`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ root: repoRoot, taskId: "t1", baseBranch: "main", requestedBy: "u" }),
@@ -374,7 +377,7 @@ describe("POST /api/task-workspaces", () => {
   });
 
   it("returns 400 for a missing required field", async () => {
-    const res = await fetch(`${baseUrl()}/api/task-workspaces`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ root: repoRoot, taskId: "t1" }),
@@ -387,7 +390,7 @@ describe("POST /api/task-workspaces", () => {
     setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
     const correlationId = "route-provision-malformed-json-1";
     const hostileBody = '{"taskId":"Patient Jane private';
-    const res = await fetch(`${baseUrl()}/api/task-workspaces`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
       method: "POST",
       headers: {
         ...csrfHeaders(),
@@ -446,7 +449,7 @@ describe("POST /api/task-workspaces", () => {
   });
 
   it("rejects a requestedBy carrying a zero-width character (400 INVALID_REQUEST)", async () => {
-    const res = await fetch(`${baseUrl()}/api/task-workspaces`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({
@@ -473,12 +476,14 @@ describe("POST /api/task-workspaces", () => {
 describe("GET /api/task-workspaces/:workspaceId", () => {
   it("reads a provisioned instance back, and 404s for an unknown id", async () => {
     const created = (await (await provision("t1")).json()) as ProvisionBody;
-    const ok = await fetch(`${baseUrl()}/api/task-workspaces/${created.instance.workspaceId}`);
+    const ok = await browser.fetch(
+      `${baseUrl()}/api/task-workspaces/${created.instance.workspaceId}`,
+    );
     expect(ok.status).toBe(200);
     const body = (await ok.json()) as { instance: WorkspaceInstance };
     expect(body.instance.workspaceId).toBe(created.instance.workspaceId);
 
-    const missing = await fetch(`${baseUrl()}/api/task-workspaces/ws_missing`);
+    const missing = await browser.fetch(`${baseUrl()}/api/task-workspaces/ws_missing`);
     expect(missing.status).toBe(404);
   });
 });
@@ -534,7 +539,7 @@ async function localRouteFixture(hasLiveRun = vi.fn(() => false)): Promise<Local
 function postLocal(
   body: unknown = { root: repoRoot, branch: "main", requestedBy: "u" },
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/task-workspaces/local`, {
+  return browser.fetch(`${baseUrl()}/api/task-workspaces/local`, {
     method: "POST",
     headers: { ...csrfHeaders(), "X-Keiko-Correlation-Id": "local-route-regression" },
     body: JSON.stringify(body),
@@ -544,7 +549,7 @@ function postLocal(
 describe("POST /api/task-workspaces/active rejected target", () => {
   it("keeps the held undo window when the managed workspace id is unknown", async () => {
     const fixture = await localRouteFixture();
-    const response = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    const response = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ workspaceId: "ws-missing", requestedBy: "u" }),
@@ -565,7 +570,7 @@ describe("POST /api/task-workspaces/active rejected target", () => {
     const workspaceId = selected.active.instance.workspaceId;
     fixture.pointer.clear();
     fixture.admitWorkspaceSelection.mockClear();
-    const response = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    const response = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ workspaceId, requestedBy: "u" }),
@@ -646,7 +651,7 @@ describe("POST /api/task-workspaces/local", () => {
       ]),
     );
 
-    const switched = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    const switched = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ workspaceId: first.active.instance.workspaceId, requestedBy: "u" }),
@@ -660,7 +665,7 @@ describe("POST /api/task-workspaces/local", () => {
   it("does not treat an active worktree on the requested branch as the Local checkout", async () => {
     const fixture = await localRouteFixture();
     const created = (await (await provision("t1")).json()) as ProvisionBody;
-    await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ workspaceId: created.instance.workspaceId, requestedBy: "u" }),
@@ -702,7 +707,7 @@ describe("POST /api/task-workspaces/local", () => {
     const fixture = await localRouteFixture();
     const created = (await (await provision("t1")).json()) as ProvisionBody;
     const activate = (): Promise<Response> =>
-      fetch(`${baseUrl()}/api/task-workspaces/active`, {
+      browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify({ workspaceId: created.instance.workspaceId, requestedBy: "u" }),
@@ -785,7 +790,7 @@ describe("POST /api/task-workspaces/local", () => {
     });
     const request = httpRequest(`${baseUrl()}/api/task-workspaces/local`, {
       method: "POST",
-      headers: csrfHeaders(),
+      headers: { ...csrfHeaders(), cookie: browser.cookie },
     });
     const response = new Promise<number>((resolve, reject) => {
       request.on("error", reject);
@@ -836,7 +841,7 @@ describe("POST /api/task-workspaces/local", () => {
 });
 
 function deleteActive(): Promise<Response> {
-  return fetch(`${baseUrl()}/api/task-workspaces/active`, {
+  return browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
     method: "DELETE",
     headers: { ...csrfHeaders(), "X-Keiko-Correlation-Id": "clear-route-regression" },
   });
@@ -948,7 +953,7 @@ describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
   });
 
   function postFolder(body: unknown = { root: plainFolder, requestedBy: "u" }): Promise<Response> {
-    return fetch(`${baseUrl()}/api/task-workspaces/folder`, {
+    return browser.fetch(`${baseUrl()}/api/task-workspaces/folder`, {
       method: "POST",
       headers: { ...csrfHeaders(), "X-Keiko-Correlation-Id": "folder-route-regression" },
       body: JSON.stringify(body),
@@ -977,7 +982,7 @@ describe("POST /api/task-workspaces/folder (owner decision 2026-10-30)", () => {
     });
     expect(fixture.admitWorkspaceSelection).toHaveBeenCalledTimes(1);
     expect(fixture.pointer.get()?.workspaceId).toMatch(/^folder:/u);
-    const active = await fetch(`${baseUrl()}/api/task-workspaces/active`);
+    const active = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`);
     expect(await active.json()).toMatchObject({
       active: { instance: { workspaceKind: "folder" } },
     });
@@ -1050,7 +1055,7 @@ describe.skipIf(process.platform === "win32")(
       initRepository(repoA);
       const fixture = await localRouteFixture();
       deps.store.createProject(repoA, "repo A");
-      const provisioned = await fetch(`${baseUrl()}/api/task-workspaces`, {
+      const provisioned = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify({
@@ -1061,7 +1066,7 @@ describe.skipIf(process.platform === "win32")(
         }),
       });
       const workspaceId = ((await provisioned.json()) as ProvisionBody).instance.workspaceId;
-      const activated = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+      const activated = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify({ workspaceId, requestedBy: "u" }),
@@ -1071,7 +1076,7 @@ describe.skipIf(process.platform === "win32")(
         chmodSync(parent, 0o000);
         if (!deniesAccess(parent))
           context.skip("this process reads a mode-000 directory, so no denial can be produced");
-        expect((await fetch(`${baseUrl()}/api/task-workspaces/active`)).status).toBe(503);
+        expect((await browser.fetch(`${baseUrl()}/api/task-workspaces/active`)).status).toBe(503);
         const selectB = await postLocal();
         expect(selectB.status).toBe(200);
         expect(await selectB.json()).toMatchObject({
@@ -1103,7 +1108,7 @@ describe("lifecycle actions under a live run", () => {
     const fixture = await localRouteFixture(vi.fn(() => running));
     const first = (await (await provision("t1")).json()) as ProvisionBody;
     const second = (await (await provision("t2")).json()) as ProvisionBody;
-    const activated = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    const activated = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ workspaceId: first.instance.workspaceId, requestedBy: "u" }),
@@ -1125,7 +1130,7 @@ describe("lifecycle actions under a live run", () => {
     action: string,
     body: unknown = { requestedBy: "u" },
   ): Promise<Response> {
-    return fetch(`${baseUrl()}/api/task-workspaces/${workspaceId}/${action}`, {
+    return browser.fetch(`${baseUrl()}/api/task-workspaces/${workspaceId}/${action}`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify(body),
@@ -1140,10 +1145,73 @@ describe("lifecycle actions under a live run", () => {
     expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
     expect(fixture.admitWorkspaceSelection).toHaveBeenCalledOnce();
     expect(fixture.pointer.get()?.workspaceId).toBe(active);
-    const read = await fetch(`${baseUrl()}/api/task-workspaces/${active}`);
+    const read = await browser.fetch(`${baseUrl()}/api/task-workspaces/${active}`);
     expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
       "active",
     );
+  });
+
+  // Parallel Coding Workbenches (owner decision 2026-12-12): another Workbench may work in the same
+  // workspace; a change that takes it from under that Workbench's live run is refused.
+  function anotherWorkbench(
+    activeWorkspaceId: string,
+    block: { readonly cause: string; readonly runId?: string } | undefined,
+    instance?: Partial<WorkspaceInstance>,
+  ): void {
+    const other = {
+      codingRuntimeOrchestrator: { workspaceSelectionBlock: (): typeof block => block },
+      workspaceLifecycle: { activeWorkspaceId: (): string => activeWorkspaceId },
+      workspaceProvisioning:
+        instance === undefined
+          ? service
+          : { getInstance: (): WorkspaceInstance => instance as WorkspaceInstance },
+    } as unknown as UiHandlerDeps;
+    Object.assign(deps, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => [deps, other] });
+  }
+
+  it.each(["pause", "handoff"])(
+    "refuses to %s a workspace another Workbench's run works in",
+    async (action) => {
+      const { other } = await liveRunFixture();
+      anotherWorkbench(other, { cause: "run-executing", runId: "run-other" });
+      const response = await act(other, action);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+      const read = await browser.fetch(`${baseUrl()}/api/task-workspaces/${other}`);
+      expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
+        "active",
+      );
+    },
+  );
+
+  it("pauses a workspace whose other Workbench only holds its settled runtime", async () => {
+    const { other } = await liveRunFixture();
+    anotherWorkbench(other, { cause: "runtime-slot-held", runId: "run-other" });
+    expect((await act(other, "pause")).status).toBe(200);
+  });
+
+  it("refuses to switch the branch of a checkout another Workbench's run works in", async () => {
+    const { fixture } = await liveRunFixture();
+    anotherWorkbench(
+      "ws-other-checkout",
+      { cause: "run-executing", runId: "run-other" },
+      { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "release" },
+    );
+    const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.selectLocal).not.toHaveBeenCalled();
+  });
+
+  it("opens the same checkout and branch another Workbench's run works in", async () => {
+    const { fixture } = await liveRunFixture();
+    anotherWorkbench(
+      "ws-other-checkout",
+      { cause: "run-executing", runId: "run-other" },
+      { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "main" },
+    );
+    await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    expect(fixture.selectLocal).toHaveBeenCalledOnce();
   });
 
   it("refuses to resume another workspace", async () => {

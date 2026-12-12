@@ -7,7 +7,7 @@ import {
 } from "./chatConsentRouteOwner.js";
 import { validateChatToolWriteApprovalDecision } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
-import type { RouteDefinition, RouteResult } from "../routes.js";
+import type { HumanRouteTableEntry, RouteResult } from "../routes.js";
 import { isCurrentMcpChatWriteApproval } from "../mcp/mcpChatWriteApproval.js";
 import { isCurrentJiraChatWriteApproval } from "./jiraChatWriteApproval.js";
 import { isCurrentGitHubReviewApproval } from "../github/reviewApproval.js";
@@ -84,7 +84,7 @@ export const handleDecideChatWriteApproval = decideChatConsent(
 );
 
 // The cookie projection in `sessionCookie.ts` is exactly the prefix of these two routes.
-export const CHAT_WRITE_APPROVAL_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const CHAT_WRITE_APPROVAL_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "GET",
     pattern: "/api/atlassian-connectors/chat-write-approval/:approvalId",

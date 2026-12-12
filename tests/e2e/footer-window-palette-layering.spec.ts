@@ -262,12 +262,12 @@ async function holdBrowserInventory(
   const held = new Promise<void>((resolve) => {
     observed = resolve;
   });
+  // The fixture browser is paired; the notice names a browser without a remembered connection.
   await page.route("**/api/coding-workbench/app-session/browser", async (route) => {
-    const response = await route.fetch();
     observed();
     await gate;
     if (failed) await route.fulfill({ status: 503, json: { error: "unavailable" } });
-    else await route.fulfill({ response });
+    else await route.fulfill({ json: { state: "unavailable" } });
   });
   return { held, release };
 }

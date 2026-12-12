@@ -1,6 +1,28 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 export const OPTIONAL_WIDGET_EN_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
+  "rail.openCount.chat": "{count} of {limit} chats open",
+  "rail.openCount.coding": "{count} of {limit} Coding Workbenches open",
+  "rail.openCount.full": "Limit reached",
+  "workspace.typeLimit.chat.titleOne": "1 chat is open",
+  "workspace.typeLimit.chat.title": "{count} chats are open",
+  "workspace.typeLimit.chat.body":
+    "Keiko keeps up to {limit} chats open at the same time. Close one and your new chat opens in its place. A closed chat stays in Chat History.",
+  "workspace.typeLimit.coding.titleOne": "1 Coding Workbench is open",
+  "workspace.typeLimit.coding.title": "{count} Coding Workbenches are open",
+  "workspace.typeLimit.coding.body":
+    "Keiko runs up to {limit} Coding Workbenches at the same time. Close a workbench whose task is done, then open the new one.",
+  "workspace.typeLimit.chat.overBody":
+    "Keiko now keeps up to {limit} chats open at the same time. Close {close} of them, then open your new chat. A closed chat stays in Chat History.",
+  "workspace.typeLimit.coding.overBody":
+    "Keiko now runs up to {limit} Coding Workbenches at the same time. Close {close} workbenches whose tasks are done, then open the new one.",
+  "workspace.typeLimit.list": "Open windows of this kind",
+  "workspace.typeLimit.untitled": "{type} {index}",
+  "workspace.typeLimit.show": "Show",
+  "workspace.typeLimit.showNamed": "Show {title}",
+  "workspace.typeLimit.replace": "Close and open new",
+  "workspace.typeLimit.replaceNamed": "Close {title} and open the new chat",
+  "workspace.typeLimit.dismiss": "Not now",
   "atlassianConnectors.action.unlock-user-anonymization": "Request Jira anonymization unlock",
   "chat.jira.accountWrite.executingNode": "Observed task owner node",
   "chat.jira.accountWrite.unlockScope":
@@ -1025,7 +1047,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.permissionDenied": "The remote does not allow this account to push here.",
   "chat.git.reason.diverged":
     "This branch and the remote branch have both changed. Keiko only takes changes that apply cleanly.",
-  "chat.git.reason.branchChanged": "The branch changed while Keiko was working. Ask again.",
+  "chat.git.reason.branchChanged":
+    "The branch changed, or another Git operation was running in this repository, while Keiko was working. Ask again.",
   "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
   "chat.git.reason.mergeInProgress":
     "A merge is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
@@ -5429,6 +5452,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Your next message can be sent when this response is complete, or cancel the response first.",
   "chat.send.statusQueued": "Submitting your message…",
   "chat.send.statusContacting": "Preparing response…",
+  "chat.send.statusWaitingForConnection":
+    "Waiting for a free connection. Other chats and Workbenches are answering right now; this answer starts as soon as one finishes.",
   "chat.send.statusAwaitingDecision": "Waiting for your decision",
   "chat.send.statusStreaming": "Receiving response…",
   "chat.send.statusCancelled": "Response cancelled.",
@@ -7033,6 +7058,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.error": "Error",
   "gitClientWindow.ui.commitLateError":
     "The commit was recorded, although Git reported a late error. Check the repository state before you commit again.",
+  "gitClientWindow.ui.repositoryBusy":
+    "Another Git operation has this repository locked or just changed it, for example in another Workbench. Nothing was changed. Wait until it has finished, then try again.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git could not sign this commit. Check this repository's signing key (user.signingKey) and format (gpg.format). Make sure Keiko can run the signing tool (gpg for OpenPGP or ssh-keygen for SSH). Then click Commit again.",
   "figmaJson.ui.qiSource": "QI source",

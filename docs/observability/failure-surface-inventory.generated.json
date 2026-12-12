@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0c74e0f312a995241b4a558242a33ea00548c3720679f25ab831834b33ff0be4"
+    "catalogDigest": "ccab61ec3c08f8d7b7e9175cbeb4ba59ffd7ff9582b72b8553b0861238756ff7"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 809,
-    "proofCount": 835,
-    "resolvedProofCount": 835,
-    "failureClassCount": 436,
+    "operationCount": 821,
+    "proofCount": 847,
+    "resolvedProofCount": 847,
+    "failureClassCount": 439,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -88,6 +88,7 @@
       "owners": ["keiko-cli", "keiko-server"],
       "ports": ["ServerLogSink"],
       "operations": [
+        "cli.launcher-secret.cleanup-failed",
         "cli.lifecycle.browser-handoff",
         "cli.lifecycle.health",
         "cli.lifecycle.launch-order",
@@ -122,6 +123,9 @@
         "atlassian.jira-report",
         "atlassian.jira.human-input",
         "atlassian.target.admission",
+        "bff.route-authority.internal-dispatch",
+        "bff.route-authority.operator-capability",
+        "bff.route-authority.refused",
         "chat.compaction.facts.classified",
         "chat.compaction.summary.work",
         "chat.context.failed",
@@ -152,6 +156,9 @@
         "chat.tool-turn.ended",
         "chat.tool-turn.result-condensed",
         "chat.turn.started",
+        "coding-runtime.workbench-checkout.refused",
+        "coding-runtime.workbench-slot.refused",
+        "coding-workbench.stream-multiplex.opened",
         "desktop.attachment.text",
         "figma.snapshot.capture-failed",
         "figma.snapshot.captured",
@@ -198,6 +205,7 @@
         "github.transport.write",
         "github.update-issue",
         "github.update-pull-request",
+        "http.byte-stream.authority-ended",
         "http.request.body.cancelled",
         "http.request.body.failed",
         "http.request.body.received",
@@ -413,7 +421,8 @@
         "voice.realtime.policy-decision",
         "voice.realtime.session-ended",
         "voice.realtime.session-started",
-        "voice.transport.opening-refused"
+        "voice.transport.opening-refused",
+        "voice.transport.session-authority-ended"
       ],
       "scenarios": [
         "model-gateway.crash",
@@ -434,11 +443,13 @@
         "coding-app-session.channel.closed",
         "coding-app-session.channel.opened",
         "coding-app-session.expired",
+        "coding-app-session.launcher-secret.resolved",
         "coding-app-session.local-session.confirmed",
         "coding-app-session.local-session.denied",
         "coding-app-session.local-session.refused",
         "coding-app-session.operation.state",
         "coding-app-session.paired",
+        "coding-app-session.pairing.failure-reported",
         "coding-app-session.proof.refused",
         "coding-app-session.rotated",
         "coding-app-session.rotation.state",
@@ -940,6 +951,7 @@
         "portable.normal-startup-recovery.completed",
         "portable.normal-startup-recovery.required",
         "portable.windows-authenticode.system-binary-refused",
+        "security.browser-handoff.cleanup-failed",
         "security.fs.atomic-rename-failed",
         "security.fs.atomic-rename-retried",
         "security.java-parser.unavailable",
@@ -1076,7 +1088,7 @@
     "client-session-repair": ["client-diagnostics.dependency-failure"],
     "client-stage": ["client-diagnostics.dependency-failure"],
     "coding-app-session-channel": ["tools-workflows.dependency-failure"],
-    "coding-app-session-pairing": ["tools-workflows.rejection"],
+    "coding-app-session-pairing": ["bff.rejection", "tools-workflows.rejection"],
     "coding-app-session-rotation": ["tools-workflows.dependency-failure"],
     "coding-app-session-sign-out": ["tools-workflows.dependency-failure"],
     "coding-context-linked-issue": ["tools-workflows.dependency-failure"],
@@ -1319,6 +1331,9 @@
     "lsp-process-termination": ["editor-delivery.crash"],
     "chat-content-policy": ["lifecycle-crash.dependency-failure"],
     "memory-maintenance-selection": ["memory-knowledge.dependency-failure"],
+    "coding-runtime-workbench-slot-refused": ["bff.rejection"],
+    "coding-runtime-workbench-checkout-refused": ["bff.rejection"],
+    "coding-workbench-stream-multiplex": ["bff.dependency-failure"],
     "memory-vault-selection": ["memory-knowledge.dependency-failure"],
     "memory-edit-conflict": ["memory-knowledge.dependency-failure"],
     "memory-audit-state-cache": ["lifecycle-crash.dependency-failure"],
@@ -1544,6 +1559,13 @@
     "atlassian.target.admission.line": [
       "packages/keiko-server/src/atlassian/wiring.target-admission.test.ts"
     ],
+    "bff.route-authority.internal-dispatch.line": [
+      "packages/keiko-server/src/bff-internal-dispatch.test.ts"
+    ],
+    "bff.route-authority.operator-capability.line": [
+      "packages/keiko-server/src/operator-capability.test.ts"
+    ],
+    "bff.route-authority.refused.line": ["packages/keiko-server/src/bff-route-authority.test.ts"],
     "chat.approval-continuation.state.line": [
       "packages/keiko-server/src/atlassian/jiraChatToolTurn.test.ts"
     ],
@@ -1680,6 +1702,9 @@
     ],
     "cli.install-layout.normalized.before-support-snapshot": [
       "packages/keiko-cli/src/install-layout.activity-log-proof.test.ts"
+    ],
+    "cli.launcher-secret.cleanup-failed.phase": [
+      "packages/keiko-cli/src/launcher-secret-file.test.ts"
     ],
     "cli.lifecycle.browser-handoff.outcome": [
       "packages/keiko-cli/src/lifecycle-browser-default.test.ts",
@@ -1857,6 +1882,9 @@
     "coding-app-session.expired.observation": [
       "packages/keiko-server/src/coding-app-session/browserApproval.expiry-observation.test.ts"
     ],
+    "coding-app-session.launcher-secret.resolved.line": [
+      "packages/keiko-server/src/coding-app-session/launcherSecretChannel.test.ts"
+    ],
     "coding-app-session.local-session.confirmed.request": [
       "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
     ],
@@ -1872,6 +1900,9 @@
     ],
     "coding-app-session.paired.request": [
       "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.test.ts"
+    ],
+    "coding-app-session.pairing.failure-reported.kind": [
+      "packages/keiko-server/src/coding-app-session/pairingFailureRoute.test.ts"
     ],
     "coding-app-session.proof.refused.reason": [
       "packages/keiko-server/src/coding-app-session/sessionRegistry.proof.test.ts"
@@ -2254,6 +2285,12 @@
     "coding-runtime.websearch.performed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/nativeWebSearch.test.ts"
     ],
+    "coding-runtime.workbench-checkout.refused.line": [
+      "packages/keiko-server/src/gitDelivery/localMutationRoutes.test.ts"
+    ],
+    "coding-runtime.workbench-slot.refused.line": [
+      "packages/keiko-server/src/deps-workbench-slots.test.ts"
+    ],
     "coding-runtime.workspace-discovery.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingToolDiscoveryLifecycle.test.ts",
       "packages/keiko-server/src/coding-runtime/codingToolReadEditPorts.test.ts"
@@ -2303,6 +2340,9 @@
     ],
     "coding-workbench.issue.resolved.line": [
       "packages/keiko-server/src/coding-context/githubIssueResolution.test.ts"
+    ],
+    "coding-workbench.stream-multiplex.opened.line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeBff.parallel.integration.test.ts"
     ],
     "command.terminated.line": [
       "packages/keiko-server/src/process-log-sink.activity-log-proof.test.ts"
@@ -3060,6 +3100,9 @@
     "harness.context.compacted.line": [
       "packages/keiko-server/src/harness-context-compactor.test.ts"
     ],
+    "http.byte-stream.authority-ended.line": [
+      "packages/keiko-server/src/voice-handlers.speak.test.ts"
+    ],
     "http.gateway.egress.planned.emitted-line": [
       "packages/keiko-model-gateway/src/http.logging.test.ts"
     ],
@@ -3553,6 +3596,9 @@
     "search.symbol-line.unavailable.line": [
       "packages/keiko-server/src/grounded-symbol-read-failure.test.ts"
     ],
+    "security.browser-handoff.cleanup-failed.phase": [
+      "packages/keiko-security/src/browser-handoff-page.test.ts"
+    ],
     "security.fs.atomic-rename-failed.attempts": [
       "packages/keiko-security/src/fs-atomic-rename.test.ts"
     ],
@@ -3886,6 +3932,9 @@
     "voice.transport.opening-refused.reason": [
       "packages/keiko-server/src/voice-live-dictation.test.ts",
       "packages/keiko-server/src/voice-realtime.admission.test.ts"
+    ],
+    "voice.transport.session-authority-ended.close": [
+      "packages/keiko-server/src/voice-session-authority.test.ts"
     ],
     "workspace-script-trust.granted.line": [
       "packages/keiko-server/src/workspace-script-trust.test.ts"

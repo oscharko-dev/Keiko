@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Response } from "@playwright/test";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 
@@ -13,13 +13,12 @@ const WORK_IN = "Work in";
 async function openWorkbenchLauncher(page: Page): Promise<void> {
   const launcher = page.getByRole("button", { name: "Coding Workbench", exact: true });
   await expect(launcher).toBeVisible();
+  const heading = page.getByRole("heading", { name: "Coding Workbench", exact: true });
+  // The launcher opens one more Workbench per click, so it is clicked only while none is open.
   await expect(async () => {
-    if ((await launcher.getAttribute("aria-pressed")) !== "true") await launcher.click();
-    await expect(launcher).toHaveAttribute("aria-pressed", "true", { timeout: 2_000 });
+    if ((await heading.count()) === 0) await launcher.click();
+    await expect(heading).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "Coding Workbench", exact: true })).toBeVisible({
-    timeout: 15_000,
-  });
 }
 
 test("offers only a new worktree where the runtime confines no checkout @smoke", async ({
@@ -89,25 +88,33 @@ test("restores the unsent task text after a reload through the real draft route 
   // therefore types its own text.
   const draft = `Investigate the flaky import (run ${String(testInfo.repeatEachIndex)}.${String(testInfo.retry)})`;
   const fixture = await installLiveCodingWorkbenchRuntime(page);
+  // The draft store is shared with the other journeys of this server. Typing starts only after the
+  // window's own first read settled, so a stored draft cannot land over the typed text.
+  const firstRead = page.waitForResponse((response) => isDraftResponse(response, "GET"));
   await page.goto(`/${editorM11PairingFragment("coding-workbench-draft-4068")}`);
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   await openWorkbenchLauncher(page);
+  expect((await firstRead).status()).toBe(200);
 
-  const saved = page.waitForResponse(
-    (response) =>
-      response.request().method() === "PUT" &&
-      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
-  );
-  await page.getByLabel("Task instructions").fill(draft);
+  const instructions = page.getByLabel("Task instructions");
+  const saved = page.waitForResponse((response) => isDraftResponse(response, "PUT"));
+  await instructions.fill(draft);
   expect((await saved).status()).toBe(200);
 
-  const restored = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
-  );
+  const restored = page.waitForResponse((response) => isDraftResponse(response, "GET"));
   await page.reload();
   expect((await restored).status()).toBe(200);
-  await expect(page.getByLabel("Task instructions")).toHaveValue(draft);
+  await expect(instructions).toHaveValue(draft);
+  // Leave no draft behind for the journeys that open the same window later.
+  const cleared = page.waitForResponse((response) => isDraftResponse(response, "PUT"));
+  await instructions.fill("");
+  expect((await cleared).status()).toBe(200);
   fixture.assertValidRequests();
 });
+
+function isDraftResponse(response: Response, method: "GET" | "PUT"): boolean {
+  return (
+    response.request().method() === method &&
+    new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/")
+  );
+}

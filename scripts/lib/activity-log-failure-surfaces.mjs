@@ -54,6 +54,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-cli", emitterPrefix: "lifecycle-browser-activity", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "lifecycle-health-activity", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "lifecycle-native-activity", surface: "ui" },
+  { owner: "keiko-cli", emitterPrefix: "launcher-secret-file", surface: "ui" },
   { owner: "keiko-cli", emitterPrefix: "portable-launch-failure", surface: "lifecycle-crash" },
   { owner: "keiko-cli", emitterPrefix: "process-activity-log", surface: "lifecycle-crash" },
   { owner: "keiko-cli", emitterPrefix: "provisioned-config", surface: "runtime-packages" },
@@ -78,6 +79,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   // registered lifecycle evidence remains one closed surface regardless of module filename.
   { owner: "keiko-activity-log", emitterPrefix: "", surface: "lifecycle-crash" },
   { owner: "keiko-server", emitterPrefix: "atlassian", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "bff-route-authority", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "bounded-request-body", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "support-report-evidence", surface: "bff" },
   {
@@ -243,6 +245,9 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "run-handlers", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "run-patch-refusal-log", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "server", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "workbench-slots", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "workbench-checkout", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "workbench-stream-multiplex", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "sse-write", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "store", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "store-handlers", surface: "bff" },

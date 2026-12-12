@@ -58,6 +58,7 @@ import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
 import { cx, runtimeUnavailableMessageKey } from "./codingWorkbenchLabels";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { PRIMARY_WORKBENCH_SLOT, useWorkbenchDomId, useWorkbenchSlot } from "@/lib/workbench-slot";
 // The opaque single-operator actor identity, mirroring useActiveWorkspaceState. The server treats
 // it as an opaque id only — never a credential.
 const STUDIO_OPERATOR = "studio-operator";
@@ -233,6 +234,8 @@ interface BindInput {
   readonly onBoundRepository?: ((root: string) => void) | undefined;
   readonly onPhase: (phase: SetupPhase) => void;
   readonly collisionSuffix: string;
+  /** The Workbench this window owns: the bind moves only that slot's active pointer. */
+  readonly workbenchSlot: number | undefined;
 }
 
 // Drive provision → reconcile → activate as one operator action. `onPhase` advances the surfaced
@@ -272,7 +275,11 @@ async function executeFolderBind(input: BindInput): Promise<SetupStatus> {
     if (!(await folderSelectable(input.root))) {
       return { kind: "error", reason: "repository-not-connected" };
     }
-    await selectFolderWorkspace({ root: input.root, requestedBy: STUDIO_OPERATOR });
+    await selectFolderWorkspace({
+      root: input.root,
+      requestedBy: STUDIO_OPERATOR,
+      workbenchSlot: input.workbenchSlot,
+    });
   } catch (error) {
     reportClientDiagnostic(
       `[keiko] coding workbench folder binding failed: ${clientErrorSummary(error)}`,
@@ -289,6 +296,7 @@ function setupBindRequest(input: BindInput): VerifiedTaskWorkspaceBindInput {
     taskId: codingWorkbenchSetupTaskId(input.baseBranch),
     baseBranch: input.baseBranch,
     requestedBy: STUDIO_OPERATOR,
+    workbenchSlot: input.workbenchSlot,
     onProvisioned: (): void => {
       input.onPhase("verifying");
     },
@@ -308,6 +316,7 @@ async function executeRepairAndBind(input: RepairInput): Promise<SetupStatus> {
     workspaceId: input.workspaceId,
     strategy: input.strategy,
     requestedBy: STUDIO_OPERATOR,
+    workbenchSlot: input.workbenchSlot,
     onRepaired: () => {
       input.onPhase("verifying");
     },
@@ -398,8 +407,11 @@ function useSetupActions(params: SetupActionsInput): SetupActions {
   const root = repositoryPath.trim();
   const pending = status.kind === "pending";
   const [collisionSuffix] = useState(() => secureRandomId("task"));
+  const slot = useWorkbenchSlot();
+  // The primary Workbench sends its requests exactly as before: no slot named.
+  const workbenchSlot = slot === PRIMARY_WORKBENCH_SLOT ? undefined : slot;
   const attempt = useSetupAttempt({ repositoryPath, targetBranch, setStatus });
-  const onSubmit = setupSubmitAction(params, attempt.start, collisionSuffix);
+  const onSubmit = setupSubmitAction(params, attempt.start, { collisionSuffix, workbenchSlot });
   const onRepair = (): void => {
     const offer = status.kind === "error" ? status.repair : undefined;
     const strategy = offer?.strategy ?? null;
@@ -413,6 +425,7 @@ function useSetupActions(params: SetupActionsInput): SetupActions {
         strategy,
         refreshWorkspace,
         onBoundRepository,
+        workbenchSlot,
         onPhase: phaseReporter(publish),
       }),
       publish,
@@ -424,8 +437,9 @@ function useSetupActions(params: SetupActionsInput): SetupActions {
 function setupSubmitAction(
   params: SetupActionsInput,
   start: () => SetupPublish,
-  collisionSuffix: string,
+  attempt: { readonly collisionSuffix: string; readonly workbenchSlot: number | undefined },
 ): SetupActions["onSubmit"] {
+  const { collisionSuffix, workbenchSlot } = attempt;
   const { repositoryPath, targetBranch, refreshWorkspace, onBoundRepository, status } = params;
   const root = repositoryPath.trim();
   const baseBranch = targetBranch.trim();
@@ -446,6 +460,7 @@ function setupSubmitAction(
         refreshWorkspace,
         onBoundRepository,
         collisionSuffix,
+        workbenchSlot,
         onPhase: phaseReporter(publish),
       }),
       publish,
@@ -571,6 +586,7 @@ function SetupNotices({
   readonly status: SetupStatus;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const wid = useWorkbenchDomId();
   const tGlobal = useTranslate();
   return (
     <>
@@ -591,7 +607,7 @@ function SetupNotices({
         </p>
       ) : null}
       {status.kind === "error" ? (
-        <p className={styles.alert} role="alert" id="coding-workbench-setup-alert">
+        <p className={styles.alert} role="alert" id={wid("coding-workbench-setup-alert")}>
           <span aria-hidden="true">!</span> {alertMessage(status, t, tGlobal)}
         </p>
       ) : null}
@@ -614,13 +630,14 @@ function SetupActionRow({
   readonly onRepair: () => void;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const wid = useWorkbenchDomId();
   return (
     <div className={styles.setupActions}>
       <button
         className={cx(styles.button, styles.buttonPrimary)}
         type="submit"
         disabled={submitDisabled}
-        aria-describedby="coding-workbench-setup-help"
+        aria-describedby={wid("coding-workbench-setup-help")}
       >
         {submitLabel(status, t)}
       </button>
@@ -629,7 +646,7 @@ function SetupActionRow({
           className={styles.button}
           type="button"
           onClick={onRepair}
-          aria-describedby="coding-workbench-setup-alert"
+          aria-describedby={wid("coding-workbench-setup-alert")}
         >
           {t("codingWorkbench.setup.repairAndBind")}
         </button>
@@ -708,6 +725,7 @@ interface SetupCardProps {
 
 function SetupCard(props: SetupCardProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   return (
     <section className={styles.card} aria-label={t("codingWorkbench.setup.title")}>
       <PanelTitle eyebrow={t("codingWorkbench.setup.eyebrow")} id="coding-workbench-setup-title">
@@ -721,7 +739,7 @@ function SetupCard(props: SetupCardProps): ReactNode {
       />
       <form onSubmit={props.actions.onSubmit}>
         {props.repositoryControls}
-        <p id="coding-workbench-setup-help" className={styles.helpText}>
+        <p id={wid("coding-workbench-setup-help")} className={styles.helpText}>
           {t(props.folderMode ? "codingWorkbench.setup.folderHelp" : "codingWorkbench.setup.help")}
         </p>
         <SetupActionRow

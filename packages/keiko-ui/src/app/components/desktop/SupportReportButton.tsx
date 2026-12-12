@@ -37,7 +37,7 @@ import {
 } from "@/lib/client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
-import { bffRequestErrorKind } from "@/lib/http";
+import { bffRequestErrorKind, isBrowserSessionRequired } from "@/lib/http";
 import styles from "./SupportReportButton.module.css";
 
 const MAX_FULFILLED_REPORTS = 128;
@@ -257,7 +257,8 @@ function localReportFallbackAllowed(
   // No API module means preparation failed while loading its chunk, before any server result.
   // The independent canonical local producer can still describe this availability failure.
   if (api === undefined) return true;
-  if (error instanceof api.SupportReportEvidenceUnavailable) return true;
+  if (error instanceof api.SupportReportEvidenceUnavailable || isBrowserSessionRequired(error))
+    return true;
   if (isReportResponseInvalid(error, api)) return false;
   if (error instanceof ApiError)
     return error.status >= 500 && error.code !== "CONTRACT_VALIDATION_FAILED";

@@ -38,12 +38,14 @@ import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js"
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 
 const POST_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const CHAT_MODEL = "example-chat-model";
 
 let server: Server;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let staticRoot: string;
 let store: UiStore;
 
@@ -139,7 +141,7 @@ async function startBound(overrides: Partial<UiHandlerDeps> = {}): Promise<void>
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: deps(overrides),
+    handlerDeps: deps({ codingAppSessionChannel: browser.channel, ...overrides }),
   });
   server = started.server;
   port = started.port;
@@ -148,8 +150,9 @@ async function startBound(overrides: Partial<UiHandlerDeps> = {}): Promise<void>
 async function post(
   body: unknown,
   headers: Record<string, string> = POST_HEADERS,
+  request = browser.fetch,
 ): Promise<Response> {
-  return fetch(url("/api/prompt-enhancement"), {
+  return request(url("/api/prompt-enhancement"), {
     method: "POST",
     headers,
     body: typeof body === "string" ? body : JSON.stringify(body),
@@ -157,6 +160,7 @@ async function post(
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = mkdtempSync(join(tmpdir(), "keiko-pe-static-"));
   store = createInMemoryUiStore();
   await startBound();
@@ -202,7 +206,7 @@ describe("POST /api/prompt-enhancement", () => {
       );
       expect(body.evidence.recordIntegritySha256).toMatch(/^[0-9a-f]{64}$/u);
 
-      const manifestRes = await fetch(url(body.evidence.manifestUrl ?? ""));
+      const manifestRes = await browser.fetch(url(body.evidence.manifestUrl ?? ""));
       expect(manifestRes.status).toBe(200);
       const served = (await manifestRes.json()) as {
         manifest: {
@@ -324,7 +328,7 @@ describe("POST /api/prompt-enhancement", () => {
     await closeServer();
     await startBound({ evidenceDir });
     try {
-      const res = await fetch(url("/api/prompt-enhancement/evidence/%2e%2e%2Fescape"));
+      const res = await browser.fetch(url("/api/prompt-enhancement/evidence/%2e%2e%2Fescape"));
       expect(res.status).toBe(400);
     } finally {
       rmSync(evidenceDir, { recursive: true, force: true });
@@ -332,7 +336,7 @@ describe("POST /api/prompt-enhancement", () => {
   });
 
   it("rejects an unknown route method with 404/405 (no GET handler)", async () => {
-    const res = await fetch(url("/api/prompt-enhancement"), { method: "GET" });
+    const res = await browser.fetch(url("/api/prompt-enhancement"), { method: "GET" });
     expect([404, 405]).toContain(res.status);
   });
 
@@ -444,8 +448,8 @@ describe("private skill drafting through the existing enhancer route", () => {
     const calls: GatewayCallRequest[] = [];
     await closeServer();
     await startBound({ modelPortFactory: () => privateModelPort(calls) });
-    const response = await post(PRIVATE_REQUEST);
-    expect(response.status).toBe(404);
+    const response = await post(PRIVATE_REQUEST, POST_HEADERS, fetch);
+    expect(response.status).toBe(401);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(calls).toHaveLength(0);
     expect(await response.text()).not.toContain(PRIVATE_SOURCE);

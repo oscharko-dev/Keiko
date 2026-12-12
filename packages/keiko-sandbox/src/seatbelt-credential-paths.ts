@@ -1,7 +1,9 @@
 import {
   CREDENTIAL_PATH_DENY_PATTERNS,
   ENV_EXAMPLE_BASENAME,
+  LOCAL_AUTHORITY_PATH_DENY_PATTERNS,
 } from "@oscharko-dev/keiko-contracts/sensitive-path-patterns";
+import { sbplString } from "./seatbelt-string.js";
 
 // The kernel half of the shared sensitive-path exclusion (#3897). keiko-contracts owns the names;
 // `isDenied` in keiko-workspace reads the same list for the native read tool. This module only
@@ -43,7 +45,7 @@ function pathRegexArguments(segments: readonly string[], tail = "(/|$)"): string
   }
   return chunks
     .filter((chunk) => chunk.length > 0)
-    .map((chunk) => JSON.stringify(`(^|/)(${chunk.join("|")})${tail}`))
+    .map((chunk) => sbplString(`(^|/)(${chunk.join("|")})${tail}`))
     .join(" ");
 }
 
@@ -58,6 +60,8 @@ function pathRegexArguments(segments: readonly string[], tail = "(/|$)"): string
  */
 const PUBLIC_TRUST_BUNDLE_PATHS: readonly string[] = Object.freeze([
   "^/private/etc/ssl/cert[.]pem$",
+  // The same system bundle under the `/etc` link it is opened through.
+  "^/etc/ssl/cert[.]pem$",
   "^/(opt/homebrew|usr/local)/etc/(ca-certificates|openssl(@[0-9.]+)?)/cert[.]pem$",
   // certifi as an installed package, or as pip's vendored copy of it.
   "/(site|dist)-packages/(pip/_vendor/)?certifi/cacert[.]pem$",
@@ -69,7 +73,7 @@ function matchesLeaf(segment: string, name: string): boolean {
 }
 
 function literalFilters(paths: readonly string[]): string {
-  return [...new Set(paths)].map((path) => `(literal ${JSON.stringify(path)})`).join(" ");
+  return [...new Set(paths)].map((path) => `(literal ${sbplString(path)})`).join(" ");
 }
 
 /**
@@ -82,7 +86,7 @@ function literalFilters(paths: readonly string[]): string {
  */
 function trustBundleRule(segments: readonly string[], certificateFiles: readonly string[]): string {
   if (segments.length === 0) return "";
-  const bundles = PUBLIC_TRUST_BUNDLE_PATHS.map((path) => JSON.stringify(path)).join(" ");
+  const bundles = PUBLIC_TRUST_BUNDLE_PATHS.map((path) => sbplString(path)).join(" ");
   const named = certificateFiles.length === 0 ? "" : ` ${literalFilters(certificateFiles)}`;
   return (
     `(deny file-read* file-write* (regex ${pathRegexArguments(segments, "/")}))` +
@@ -109,17 +113,28 @@ function buildCredentialPathRule(certificateFiles: readonly string[]): string {
   const plain = segments.filter(
     (segment) => !exemptable.includes(segment) && !trust.includes(segment),
   );
+  // A hard link or a clone would give a credential file a second, unmatched name (#4673 M-2).
   return (
-    `(deny file-read* file-write* (regex ${pathRegexArguments(plain)}))` +
-    "(deny file-read* file-write* (require-all " +
+    `(deny file-read* file-write* file-link file-clone (regex ${pathRegexArguments(plain)}))` +
+    "(deny file-read* file-write* file-link file-clone (require-all " +
     `(regex ${pathRegexArguments(exemptable)}) ` +
-    `(require-not (regex ${JSON.stringify("/" + exemptSegment + "$")}))))` +
+    `(require-not (regex ${sbplString("/" + exemptSegment + "$")}))))` +
     trustBundleRule(trust, certificateFiles)
   );
 }
 
 /** The rule without operator-named certificate files. */
 export const CREDENTIAL_PATH_SEATBELT_RULE: string = buildCredentialPathRule([]);
+
+/**
+ * Last rule of the repository verification runner's profile: the running Keiko's local authority
+ * files are unreadable and unwritable wherever they sit, including inside the checkout it reads,
+ * which may hold the state directory. The native profile denies the same names through the
+ * credential rule above.
+ */
+export const LOCAL_AUTHORITY_SEATBELT_RULE: string =
+  "(deny file-read* file-write* file-link file-clone " +
+  `(regex ${pathRegexArguments(LOCAL_AUTHORITY_PATH_DENY_PATTERNS.map(segmentRegex))}))`;
 
 /**
  * Last rule of the native profile: a credential-named path is unreadable and unwritable wherever

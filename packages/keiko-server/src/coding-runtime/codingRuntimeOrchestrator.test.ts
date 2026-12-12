@@ -119,6 +119,8 @@ import { CODING_WORKBENCH_RUNTIME_ORIGINS } from "@oscharko-dev/keiko-contracts/
 type OptionalOrchestratorDeps = Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
   | "activityLog"
+  | "taskHeldElsewhere"
+  | "checkoutHeld"
   | "diagnostics"
   | "issueIntake"
   | "projectMemory"
@@ -214,8 +216,14 @@ function optionalOrchestratorDeps(input: {
 function runFactDeps(input: {
   readonly taskHasShellTool?: boolean | undefined;
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
+  readonly taskHeldElsewhere?: ((taskId: string) => boolean) | undefined;
+  readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
 }): Partial<OptionalOrchestratorDeps> {
   return {
+    ...(input.checkoutHeld === undefined ? {} : { checkoutHeld: input.checkoutHeld }),
+    ...(input.taskHeldElsewhere === undefined
+      ? {}
+      : { taskHeldElsewhere: input.taskHeldElsewhere }),
     ...(input.taskHasShellTool === undefined ? {} : { taskHasShellTool: input.taskHasShellTool }),
     ...(input.toolBudgetExhausted === undefined
       ? {}
@@ -329,6 +337,8 @@ interface FixtureOptions {
   readonly taskHasShellTool?: boolean | undefined;
   // Whether the run's tool-call or patch budget is used up (#4491); unset reads as not.
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
+  readonly taskHeldElsewhere?: ((taskId: string) => boolean) | undefined;
+  readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
   // The server has no active workspace: its pointer was invalidated (a repository deleted and
   // cloned again at the same path), while the Workbench still shows the repository.
   // `proof-failed`: the identity proof could not run, which is not a missing pointer.
@@ -421,6 +431,8 @@ function fixtureFrom({
   taskHasShellTool,
   toolBudgetExhausted,
   noActiveWorkspace,
+  taskHeldElsewhere,
+  checkoutHeld,
 }: FixtureOptions) {
   const rows = new Map<string, CodingRuntimeSnapshot>(seededRows.map((row) => [row.runId, row]));
   const activeLookups: (string | undefined)[] = [];
@@ -671,6 +683,7 @@ function fixtureFrom({
       }),
       ...(history === undefined ? {} : { history }),
       ...(sessionContinuity === undefined ? {} : { sessionContinuity }),
+      ...runFactDeps({ taskHeldElsewhere, checkoutHeld }),
       now: clock ?? ((): Date => new Date("2026-01-01T00:00:00.000Z")),
       newRunId: newRunId ?? ((): string => `run-${String(rows.size + 1)}`),
     },
@@ -11218,6 +11231,7 @@ describe("native session continuity requested by a start", () => {
       admitted?: boolean;
       plan?: typeof PLAN | undefined;
       inventory?: readonly WorkspaceInstance[];
+      taskHeldElsewhere?: (taskId: string) => boolean;
     } = {},
   ): World {
     const store = createInMemoryUiStore();
@@ -11234,26 +11248,13 @@ describe("native session continuity requested by a start", () => {
       .mockReturnValue({ task: FORKED_TASK, ...PLAN });
     const initialContext = vi.spyOn(history, "initialContext").mockReturnValue("HISTORY-CONTEXT");
     const continuity = createCodingSessionContinuity({ taskOfRun: () => undefined });
-    const f = fixture(
-      undefined,
-      undefined,
-      [settledRow("run-prior", "2025-12-31T00:00:00.000Z", 3)],
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
+    const f = fixtureFrom({
+      seededRows: [settledRow("run-prior", "2025-12-31T00:00:00.000Z", 3)],
       history,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      continuity,
-      options.inventory,
-    );
+      sessionContinuity: continuity,
+      workspaceInventory: options.inventory,
+      taskHeldElsewhere: options.taskHeldElsewhere,
+    });
     return {
       store,
       history,
@@ -11324,6 +11325,87 @@ describe("native session continuity requested by a start", () => {
       "run-2",
       source,
     );
+  });
+
+  // #4681 (parallel Workbenches): two Workbenches continued one Coding History task at once, and
+  // both runs saved into the same retained session.
+  describe("a task another Workbench holds", () => {
+    it("refuses a start that continues it before any runtime is asked", async () => {
+      const w = world({ taskHeldElsewhere: (taskId) => taskId === "task-prior" });
+
+      const refused = await w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+
+      expect(refused).toMatchObject({ ok: false, failureCode: "active-run-conflict" });
+      expect(w.f.manager.start).not.toHaveBeenCalled();
+      expect(w.spies.begin).not.toHaveBeenCalled();
+    });
+
+    it("refuses any start while a Git Client branch switch rewrites the checkout", async () => {
+      const f = fixtureFrom({ checkoutHeld: (root) => root === ACTIVE_REPOSITORY_ROOT });
+
+      expect(await f.orchestrator.start(start)).toMatchObject({
+        ok: false,
+        failureCode: "active-run-conflict",
+      });
+      expect(f.manager.start).not.toHaveBeenCalled();
+    });
+
+    it("gives the task and the checkout back when the start fails", async () => {
+      const w = world();
+      const held = deferredRuntimeStart(w.f);
+
+      const started = w.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+      await vi.waitFor(() => {
+        expect(w.f.manager.start).toHaveBeenCalledOnce();
+      });
+      held.reject(new Error("runtime start failed"));
+      await started.catch(() => undefined);
+
+      expect(w.f.orchestrator.scheduledWakeHost().liveTaskId()).toBeUndefined();
+      expect(w.f.orchestrator.workspaceSelectionBlock()?.cause).not.toBe("run-starting");
+    });
+
+    it("still starts a new task and a different one", async () => {
+      const w = world({ taskHeldElsewhere: (taskId) => taskId === "task-other" });
+
+      expect(
+        await w.f.orchestrator.start({ ...start, conversationId: "task-prior" }),
+      ).toMatchObject({ ok: true });
+    });
+
+    it("lets only the first of two Workbenches continue one task while both are preparing", async () => {
+      const peers: { second?: World } = {};
+      const first = world({
+        taskHeldElsewhere: (taskId) =>
+          peers.second?.f.orchestrator.scheduledWakeHost().liveTaskId() === taskId,
+      });
+      const second = world({
+        taskHeldElsewhere: (taskId) =>
+          first.f.orchestrator.scheduledWakeHost().liveTaskId() === taskId,
+      });
+      peers.second = second;
+      const held = deferredRuntimeStart(first.f);
+
+      const firstStart = first.f.orchestrator.start({ ...start, conversationId: "task-prior" });
+      // Until the first start is admitted far enough to hold the task, nothing refuses the second.
+      await vi.waitFor(() => {
+        expect(first.f.manager.start).toHaveBeenCalledOnce();
+      });
+      expect(first.f.orchestrator.scheduledWakeHost().liveTaskId()).toBe("task-prior");
+      expect(first.f.orchestrator.workspaceSelectionBlock()).toMatchObject({
+        cause: "run-starting",
+      });
+
+      const secondStart = await second.f.orchestrator.start({
+        ...start,
+        conversationId: "task-prior",
+      });
+      expect(secondStart).toMatchObject({ ok: false, failureCode: "active-run-conflict" });
+      expect(second.f.manager.start).not.toHaveBeenCalled();
+
+      held.resolve({ ok: true, runId: "run-2", status: "ready" });
+      await expect(firstStart).resolves.toMatchObject({ ok: true });
+    });
   });
 
   it("declares a resume of the task a start continues", async () => {

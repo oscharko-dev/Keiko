@@ -6,8 +6,18 @@
 // no network at all. npm is told to refuse those itself (`registryEgressEnv`). What flows through
 // a tunnel is npm's TLS session with the registry, verified by npm against the registry's
 // certificate; the proxy only decides where a connection may go.
+//
+// #4673 M-5: the proxy listens on loopback, which a native run's shell reaches too, so a CONNECT
+// must carry this install's random credential. npm reads it from an owner-only user configuration
+// (`writeRegistryEgressUserconfig`), never from its environment or arguments, which every process
+// of the same OS user can read; a native run is denied every `.npmrc` by name.
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
+import { join } from "node:path";
+import { unwiredSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
+import { protectWindowsOwnerPrivateFile } from "@oscharko-dev/keiko-security/windows-owner-private";
 
 // npm opens at most `maxsockets` (15) connections per origin; the ceiling leaves room for that and
 // refuses a flood rather than queueing it.
@@ -28,9 +38,16 @@ export interface RegistryEgressCounts {
 }
 
 export interface RegistryEgressProxy {
-  // `http://127.0.0.1:<port>`, the value npm's `proxy` and `https-proxy` are set to.
+  // `http://127.0.0.1:<port>`, credential-free; npm's `proxy` adds the credential to it.
   readonly url: string;
+  // The install's proxy credential, required on every CONNECT.
+  readonly credential: string;
   readonly counts: () => RegistryEgressCounts;
+  /**
+   * Requests refused because they carried no credential of this install: another local process,
+   * not the install. They never count as the install's refused egress (#4673).
+   */
+  readonly unauthenticated: () => number;
   // The code of a server-level fault (for example EMFILE on accept) that closed the proxy while the
   // install ran, or undefined. The install then fails: its egress was cut, not confined.
   readonly fault: () => string | undefined;
@@ -60,12 +77,12 @@ export interface RegistryEgressOptions {
  * registry tarballs (npm/cli#9347); Keiko requires npm 11.16.0 or later.
  */
 export function registryEgressEnv(
-  proxyUrl: string,
+  userconfig: string,
   registry: string,
 ): Readonly<Record<string, string>> {
   return {
-    npm_config_proxy: proxyUrl,
-    npm_config_https_proxy: proxyUrl,
+    // The proxy, with its credential, comes from this file only (`writeRegistryEgressUserconfig`).
+    npm_config_userconfig: userconfig,
     npm_config_noproxy: "",
     npm_config_allow_git: "none",
     npm_config_allow_remote: "none",
@@ -73,6 +90,98 @@ export function registryEgressEnv(
     npm_config_allow_directory: "root",
     npm_config_registry: registry,
   };
+}
+
+const PROXY_USER = "keiko";
+
+/** The proxy URL with this install's credential, as npm's `proxy` and `https-proxy` name it. */
+export function authenticatedProxyUrl(
+  proxy: Pick<RegistryEgressProxy, "url" | "credential">,
+): string {
+  const url = new URL(proxy.url);
+  url.username = PROXY_USER;
+  url.password = proxy.credential;
+  return url.href;
+}
+
+/** Where the user configuration's owner-only custody is established. */
+export interface RegistryEgressUserconfigOptions {
+  /** The host platform; Windows ignores POSIX modes, so its folder gets an owner-private DACL. */
+  readonly platform?: NodeJS.Platform | undefined;
+  /** Where Windows' DACL tool reports a refusal. */
+  readonly securityLogSink?: SecurityLogSink | undefined;
+  /** Test seam: Keiko's owner-private DACL primitive. */
+  readonly protectDirectory?: typeof protectWindowsOwnerPrivateFile | undefined;
+  /** Test seam: removes the folder of a user configuration that could not be written. */
+  readonly removeDirectory?: ((directory: string) => void) | undefined;
+}
+
+/**
+ * Writes the install's npm user configuration, owner-only, in a fresh owner-only folder under
+ * `parent` (the install's execution root, the only place its step may read), and returns its path.
+ * On Windows the folder gets Keiko's owner-private DACL, inherited by the file, before the
+ * credential is written; a folder whose protection or write fails is removed and the failure kept.
+ */
+export function writeRegistryEgressUserconfig(
+  parent: string,
+  proxy: Pick<RegistryEgressProxy, "url" | "credential">,
+  options: RegistryEgressUserconfigOptions = {},
+): string {
+  const directory = mkdtempSync(join(parent, ".keiko-npm-"));
+  const userconfig = join(directory, ".npmrc");
+  try {
+    if ((options.platform ?? process.platform) === "win32") {
+      (options.protectDirectory ?? protectWindowsOwnerPrivateFile)(directory, {
+        inheritToChildren: true,
+        securityLogSink: options.securityLogSink ?? unwiredSecurityLogSink(),
+      });
+    }
+    assertPlainDirectory(directory);
+    const url = authenticatedProxyUrl(proxy);
+    writeFileSync(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, { mode: 0o600, flag: "wx" });
+    // Checked again after the write: a swap between the check and the write fails closed, so npm
+    // never runs on a credential that went elsewhere. A process of the same OS user can still race
+    // both checks; the folder's owner-private DACL keeps every other account out of it.
+    assertPlainDirectory(directory);
+  } catch (error) {
+    removeUnwrittenUserconfig(directory, error, options.removeDirectory ?? removeFolder);
+    throw error;
+  }
+  return userconfig;
+}
+
+function removeFolder(directory: string): void {
+  rmSync(directory, { recursive: true, force: true });
+}
+
+// The folder the credential goes into must still be the one `mkdtemp` made: a link or junction put
+// in its place would carry the credential (and, on Windows, the DACL change) somewhere else.
+function assertPlainDirectory(directory: string): void {
+  const entry = lstatSync(directory);
+  if (entry.isSymbolicLink() || !entry.isDirectory()) {
+    throw new Error("registry-egress-userconfig-folder-replaced");
+  }
+}
+
+// Removes the folder of a user configuration that could not be written; a removal that fails too is
+// thrown beside the write's failure, never in its place.
+function removeUnwrittenUserconfig(
+  directory: string,
+  error: unknown,
+  remove: (directory: string) => void,
+): void {
+  try {
+    remove(directory);
+  } catch (cleanupError) {
+    throw new AggregateError([error, cleanupError], "registry-egress-userconfig-cleanup-failed", {
+      cause: cleanupError,
+    });
+  }
+}
+
+function proxyAuthorized(request: IncomingMessage, expected: Buffer): boolean {
+  const presented = Buffer.from(request.headers["proxy-authorization"] ?? "", "utf8");
+  return presented.length === expected.length && timingSafeEqual(presented, expected);
 }
 
 interface Destination {
@@ -94,6 +203,7 @@ function approvedDestination(registry: string): Destination {
 interface ProxyState {
   allowed: number;
   refused: number;
+  unauthenticated: number;
   fault?: string;
   readonly sockets: Set<Socket>;
 }
@@ -110,8 +220,9 @@ function track(state: ProxyState, socket: Socket): void {
   });
 }
 
-function refuse(state: ProxyState, client: Socket): void {
-  state.refused += 1;
+function refuse(state: ProxyState, client: Socket, authenticated: boolean): void {
+  if (authenticated) state.refused += 1;
+  else state.unauthenticated += 1;
   client.end(REFUSED_RESPONSE, () => {
     client.destroy();
   });
@@ -183,10 +294,15 @@ export async function startRegistryEgressProxy(
   const destination = approvedDestination(options.registry);
   const connectUpstream =
     options.connectUpstream ?? ((host: string, port: number): Socket => connect({ host, port }));
-  const state: ProxyState = { allowed: 0, refused: 0, sockets: new Set() };
-  const server = createServer((_request, response) => {
-    // A plain-HTTP request names its destination in the request line; none is approved.
-    state.refused += 1;
+  const state: ProxyState = { allowed: 0, refused: 0, unauthenticated: 0, sockets: new Set() };
+  const credential = randomBytes(32).toString("hex");
+  const basic = Buffer.from(`${PROXY_USER}:${credential}`).toString("base64");
+  const expected = Buffer.from(`Basic ${basic}`, "utf8");
+  const server = createServer((request, response) => {
+    // A plain-HTTP request names its destination in the request line; none is approved. Only the
+    // install's own request is the install's refused egress.
+    if (proxyAuthorized(request, expected)) state.refused += 1;
+    else state.unauthenticated += 1;
     response.writeHead(403, { connection: "close" }).end();
   });
   server.maxConnections = MAX_PROXY_CONNECTIONS;
@@ -195,8 +311,9 @@ export async function startRegistryEgressProxy(
   });
   server.on("connect", (request: IncomingMessage, client: Socket, head: Buffer) => {
     track(state, client);
-    if ((request.url ?? "").toLowerCase() !== destination.authority) {
-      refuse(state, client);
+    const authenticated = proxyAuthorized(request, expected);
+    if (!authenticated || (request.url ?? "").toLowerCase() !== destination.authority) {
+      refuse(state, client, authenticated);
       return;
     }
     state.allowed += 1;
@@ -213,7 +330,9 @@ export async function startRegistryEgressProxy(
   options.inspectServer?.(server);
   return {
     url: `http://127.0.0.1:${String(port)}`,
+    credential,
     counts: () => ({ allowed: state.allowed, refused: state.refused }),
+    unauthenticated: () => state.unauthenticated,
     fault: () => state.fault,
     close: () => closeProxy(server, state),
   };

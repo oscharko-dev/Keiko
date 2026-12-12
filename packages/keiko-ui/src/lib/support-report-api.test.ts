@@ -26,7 +26,8 @@ vi.mock("./coding-app-session-client", () => ({
   codingAppSessionPairingSettled: (): Promise<boolean> => pairing.settled,
   repairLocalCodingAppSessionWithEvidence: pairing.repair,
 }));
-vi.mock("./http", () => ({
+vi.mock("./http", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./http")>()),
   bffFetchJson: vi.fn(
     async (
       path: string,
@@ -346,6 +347,32 @@ describe("support report browser download", () => {
     target.dispose();
   });
 
+  it("keeps a prepared client-only report on the browser download after its session ends", () => {
+    const objectUrl = vi.fn(() => "blob:client-only-report");
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static override createObjectURL = objectUrl;
+        static override revokeObjectURL = vi.fn();
+      },
+    );
+    try {
+      const target = createSupportReportDownload({
+        fileName,
+        reportJson: "{}",
+        evidenceScope: "client-only",
+        downloadPath: "/api/diagnostics/report/download/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        downloadExpiresAtMs: Date.now() + 60_000,
+      });
+      expect(target.href).toBe("blob:client-only-report");
+      expect(target.expiresAtMs).toBeUndefined();
+      expect(objectUrl).toHaveBeenCalledOnce();
+      target.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     "https://other.invalid/report",
     "//other.invalid/report",
@@ -438,6 +465,7 @@ it("preserves the actual malformed-response request correlation using the shared
 describe("closed support report availability causes", () => {
   it.each([
     [new SupportReportEvidenceUnavailable(), "diagnostic-delivery-unavailable"],
+    [new ApiError("BROWSER_SESSION_REQUIRED", "Unavailable", 401), "session-unavailable"],
     [
       new ApiError("SUPPORT_REPORT_SELECTION_UNAVAILABLE", "Unavailable", 503),
       "diagnostic-delivery-unavailable",

@@ -218,6 +218,11 @@ export interface CodingRuntimeSnapshotStore {
     transition: CodingRuntimeSnapshotTransition,
   ) => CodingRuntimeSnapshot;
   readonly get: (runId: string) => CodingRuntimeSnapshot | undefined;
+  /**
+   * The Coding Workbench slot that owns `runId` (schema V95), so a run-scoped request reaches the
+   * Workbench its run lives in. Optional only for injected legacy/test stores.
+   */
+  readonly workbenchSlotOf?: (runId: string) => number | undefined;
   /** Non-terminal rows, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
   readonly listRecentActive: (limit?: number) => readonly CodingRuntimeSnapshot[];
   /** Every row, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
@@ -289,21 +294,40 @@ interface Row {
 const COLUMNS =
   "run_id, schema_version, state, revision, requested_mode, runtime_source, model_source, failure_code, pause_reason, created_at, updated_at, terminal_at, recovery_acknowledged_at, predecessor_run_id, task_digest, workspace_digest, operator_digest, authority_digest, binding_digest, provenance_digest, patch_byte_count, model_request_count, recovery_handle, result_status, exit_code, stdout_byte_count, stdout_line_count, stdout_sha256, stdout_truncated, stderr_byte_count, stderr_line_count, stderr_sha256, stderr_truncated, issue_repository_id, issue_remote_digest, issue_number, issue_id_digest, issue_default_base_ref, issue_content_revision_digest, issue_binding_digest, verified_commit_result, draft_delivery_record, draft_delivery_source_receipt, issue_purpose, verification_gap, stop_cause, verification_gap_detail";
 
+/** The highest Workbench slot a snapshot row may name (schema V95). */
+export const MAX_CODING_RUNTIME_WORKBENCH_SLOT = 15;
+
+function assertWorkbenchSlot(slot: number): void {
+  if (!Number.isInteger(slot) || slot < 0 || slot > MAX_CODING_RUNTIME_WORKBENCH_SLOT) {
+    throw new RangeError("workbench slot out of range");
+  }
+}
+
+/**
+ * The snapshot store of one Coding Workbench slot. Every slot holds at most one live run (schema
+ * V95); its listings and startup containment see only its own rows, while `get` and the run-keyed
+ * records read any row, since a run id already names one run. Slot 0 is the Workbench that existed
+ * before parallel Workbenches and owns every older row.
+ */
 // Prepared statements must remain co-located with the closed store operations they support.
 // eslint-disable-next-line max-lines-per-function
-export function createCodingRuntimeSnapshotStore(db: DatabaseSync): CodingRuntimeSnapshotStore {
+export function createCodingRuntimeSnapshotStore(
+  db: DatabaseSync,
+  workbenchSlot = 0,
+): CodingRuntimeSnapshotStore {
+  assertWorkbenchSlot(workbenchSlot);
   const readColumns = `${COLUMNS}, ci_readiness_record`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
   const listActive = db.prepare(
-    `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL ORDER BY updated_at DESC, run_id LIMIT ?`,
+    `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND workbench_slot = ? ORDER BY updated_at DESC, run_id LIMIT ?`,
   );
   const listAll = db.prepare(
-    `SELECT ${readColumns} FROM coding_runtime_snapshots ORDER BY updated_at DESC, run_id LIMIT ?`,
+    `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE workbench_slot = ? ORDER BY updated_at DESC, run_id LIMIT ?`,
   );
   const insert = db.prepare(
-    `INSERT INTO coding_runtime_snapshots (${COLUMNS}) VALUES (${COLUMNS.split(", ")
+    `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot) VALUES (${COLUMNS.split(", ")
       .map(() => "?")
-      .join(", ")})`,
+      .join(", ")}, ?)`,
   );
   const update = db.prepare(
     `UPDATE coding_runtime_snapshots SET state=?, revision=?, updated_at=?, failure_code=?, pause_reason=?, verification_gap=?, stop_cause=?, verification_gap_detail=?, terminal_at=?, patch_byte_count=?, model_request_count=?, recovery_handle=?, result_status=?, exit_code=?, stdout_byte_count=?, stdout_line_count=?, stdout_sha256=?, stdout_truncated=?, stderr_byte_count=?, stderr_line_count=?, stderr_sha256=?, stderr_truncated=? WHERE run_id=?`,
@@ -319,6 +343,7 @@ export function createCodingRuntimeSnapshotStore(db: DatabaseSync): CodingRuntim
     "UPDATE coding_runtime_snapshots SET terminal_at = ?, updated_at = ?, revision = revision + 1 WHERE run_id = ? AND state = 'recovery-required' AND recovery_acknowledged_at IS NOT NULL AND terminal_at IS NULL",
   );
   const remove = db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id = ?");
+  const slotOf = db.prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?");
 
   const one = (runId: string): CodingRuntimeSnapshot | undefined =>
     map(get.get(runId) as Row | undefined);
@@ -364,14 +389,14 @@ export function createCodingRuntimeSnapshotStore(db: DatabaseSync): CodingRuntim
       const unlinked =
         releasedRecoveryRunId === predecessorRunId ? undefined : releasedRecoveryRunId;
       if (predecessorRunId === undefined && unlinked === undefined) {
-        insert.run(...values(snapshot));
+        insert.run(...values(snapshot), workbenchSlot);
         return snapshot;
       }
       db.exec("BEGIN IMMEDIATE");
       try {
         if (unlinked !== undefined) releaseUnlinked(unlinked, updatedAt);
         if (predecessorRunId !== undefined) settlePredecessor(predecessorRunId, updatedAt);
-        insert.run(...values(snapshot));
+        insert.run(...values(snapshot), workbenchSlot);
         db.exec("COMMIT");
         return snapshot;
       } catch (error) {
@@ -433,17 +458,19 @@ export function createCodingRuntimeSnapshotStore(db: DatabaseSync): CodingRuntim
       return next;
     },
     get: one,
+    workbenchSlotOf: (runId): number | undefined =>
+      (slotOf.get(runId) as { workbench_slot: number } | undefined)?.workbench_slot,
     listRecentActive: (limit = 100): readonly CodingRuntimeSnapshot[] =>
-      rows(listActive.all(assertLimit(limit)) as unknown as Row[]),
+      rows(listActive.all(workbenchSlot, assertLimit(limit)) as unknown as Row[]),
     listAll: (limit = 100): readonly CodingRuntimeSnapshot[] =>
-      rows(listAll.all(assertLimit(limit)) as unknown as Row[]),
+      rows(listAll.all(workbenchSlot, assertLimit(limit)) as unknown as Row[]),
     markNonterminalRecoveryRequired(updatedAt): readonly string[] {
       assertIso(updatedAt, "updatedAt");
       const active = db
         .prepare(
-          "SELECT run_id, revision FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND state <> 'recovery-required'",
+          "SELECT run_id, revision FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND state <> 'recovery-required' AND workbench_slot = ?",
         )
-        .all() as { run_id: string; revision: number }[];
+        .all(workbenchSlot) as { run_id: string; revision: number }[];
       if (active.length === 0) return [];
       db.exec("BEGIN");
       try {

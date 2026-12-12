@@ -257,6 +257,7 @@ export const EN_MESSAGES = {
   "window.type.runtime.title": "Runtime",
   "window.type.runtime.desc": "Runtime, Git, tasks, and audit",
   "window.type.coding.title": "Coding Workbench",
+  "window.type.coding.numbered": "Coding Workbench {number}",
   "window.type.coding.desc": "Govern coding agents",
   "window.type.containerStatus.title": "Containers",
   "window.type.containerStatus.desc": "Container engine status & diagnostics",

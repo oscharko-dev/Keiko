@@ -687,6 +687,25 @@ tighter ceilings.
 The cold-start ceiling rose by 19 %. Lower it again with `--recalibrate` once the host measures
 the base below it.
 
+**Ruler recalibrated, 2026-12-12 (PR #4673).** Two ruler inputs moved: the performance harness gained
+the dedicated runtime listener with one owner for its faults
+(`scripts/coding-runtime-performance-harness.mjs`), and the functional test support followed
+(`productionOpenCodeBackend.functional/_support.ts`). The recorded environment is unchanged, so the
+shrink-only `--recalibrate` ran at `3e9c7b7f6`, followed by an independent measurement and the
+freshness check, in one window without other heavy jobs. No ceiling widened and none tightened.
+
+| Metric                | Previous ceiling (2026-11-28) | Fresh calibration ceiling | Committed ceiling | Measured p95 |
+| --------------------- | ----------------------------- | ------------------------- | ----------------- | ------------ |
+| `coldStartMs`         | 1744.0                        | 1958.3                    | 1744.0            | 1700.9       |
+| `readinessMs`         | 0.695                         | 1.163                     | 0.695             | 0.557        |
+| `sseFirstByteMs`      | 0.817                         | 2.186                     | 0.817             | 0.803        |
+| `boundedThroughputMs` | 138.4                         | 147.5                     | 138.4             | 136.0        |
+
+The same measuring functions were run twice on this pull request at `33717e3cf` and twice on `dev`
+at `3dad0a78e`, alternating, on the quiet host earlier that morning. Bounded throughput p95 was
+129.3 and 131.2 against 129.0 and 128.8, and cold start p50 was equal within 6 ms. Cold start p95
+was 1648.8 and 1666.8 against 1656.2 and 1823.4; the last one, on `dev`, exceeded the ceiling.
+
 Homebrew Git 2.56.0 precedes Apple Git on this host's default `PATH`, and the producer records the
 Git it finds first. Put `/usr/bin` ahead of `/opt/homebrew/bin` with the pinned Node, or the
 environment no longer matches the reference.

@@ -42,6 +42,7 @@ import {
   type FixtureAuthStatus,
   type RuntimeFixtureState,
 } from "./coding-workbench-live-runtime-fixtures.js";
+import { multiplexedRunStream, requestedRunStream } from "./workbench-streams.js";
 
 type RuntimeOptions = Required<
   Pick<
@@ -350,13 +351,19 @@ async function handleRuntimeGet(
     await fulfillJson(route, approvalReview(fixture));
     return true;
   }
-  if (pathname.endsWith(`/runs/${FIXTURE_RUN_ID}/events`)) {
+  const runStream =
+    pathname === "/api/coding-workbench/streams"
+      ? requestedRunStream(route.request().url(), FIXTURE_RUN_ID)
+      : undefined;
+  if (runStream !== undefined) {
     fixture.streamConnections += 1;
     const disconnecting = options.disconnectStreamOnce && fixture.streamConnections === 1;
+    // A resumed stream carries only what follows its cursor: here, nothing new.
+    const count = disconnecting || runStream.cursor !== undefined ? 0 : options.eventCount;
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: eventStream(disconnecting ? 0 : options.eventCount, disconnecting ? 10 : 60_000),
+      body: multiplexedRunStream(FIXTURE_RUN_ID, eventStream(count)),
     });
     return true;
   }

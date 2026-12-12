@@ -27,7 +27,7 @@ import {
   type QualityIntelligenceEvidenceManifest,
   type QualityIntelligenceExportRow,
 } from "@oscharko-dev/keiko-evidence";
-import type { RouteContext, RouteResult, RouteDefinition } from "../routes.js";
+import type { RouteContext, RouteResult, HumanRouteTableEntry } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import {
   QualityIntelligenceReviewIntegrityError,
@@ -821,6 +821,6 @@ function serialiseExport(
   );
 }
 
-export const QI_EXPORT_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const QI_EXPORT_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   { method: "POST", pattern: "/api/quality-intelligence/runs/:id/export", handler: handleQiExport },
 ];

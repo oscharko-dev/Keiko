@@ -10,6 +10,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { fileURLToPath, URL } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import yauzl from "yauzl";
@@ -22,9 +23,12 @@ import {
   latestManualArtifactRoot,
   manualReviewPlan,
   openBrowserIfRequested,
+  openPairedReview,
+  pairedReviewHandoff,
   portableModeStatus,
   prepareManualReview,
   prepareScenarioFixture,
+  retireHandoffPage,
   targetRoot,
 } from "../portable-manual-review.mjs";
 import {
@@ -325,6 +329,32 @@ describe("portableModeStatus", () => {
   });
 });
 
+describe("pairedReviewHandoff", () => {
+  it("opens a handoff page whose single-use attestation pairs with the review server's secret", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-pairing-"));
+    tmpRoots.push(stateDir);
+    const secret = "f".repeat(64);
+    const page = await pairedReviewHandoff("http://127.0.0.1:4173", secret, stateDir);
+    const html = readFileSync(fileURLToPath(page), "utf8");
+    const target = new URL(/href="([^"]+)"/u.exec(html)?.[1]?.replaceAll("&amp;", "&") ?? "");
+    expect(target.origin).toBe("http://127.0.0.1:4173");
+    const { decodeCodingAppSessionPairingFragment } =
+      await import("../../packages/keiko-contracts/dist/coding-app-session.js");
+    const { createLauncherSessionPairingPort } =
+      await import("../../packages/keiko-server/dist/coding-app-session/launcherSessionPairingPort.js");
+    const attestation = decodeCodingAppSessionPairingFragment(
+      target.pathname.slice(1) + target.hash,
+    );
+    expect(attestation).toBeDefined();
+    const port = createLauncherSessionPairingPort({ secret });
+    expect(port.attest(attestation).outcome).toBe("approved");
+    expect(port.attest(attestation).outcome).toBe("denied");
+    expect(
+      createLauncherSessionPairingPort({ secret: "e".repeat(64) }).attest(attestation).outcome,
+    ).toBe("denied");
+  });
+});
+
 describe("browserOpenCommand", () => {
   it("uses the macOS opener on darwin", () => {
     expect(browserOpenCommand("darwin")).toBe("/usr/bin/open");
@@ -359,6 +389,61 @@ describe("openBrowserIfRequested", () => {
     const [command, args] = vi.mocked(spawnSync).mock.calls[0];
     expect(command).toBe(browserOpenCommand(process.platform));
     expect(args).toContain("http://127.0.0.1:19830");
+  });
+
+  it("raises a clear failure when the opener exits nonzero", () => {
+    vi.mocked(spawnSync).mockImplementationOnce(() => ({ status: 3, signal: null }));
+
+    expect(() => {
+      openBrowserIfRequested("http://127.0.0.1:19830", true);
+    }).toThrow(/browser opener failed \(.+, exit 3\)/u);
+  });
+
+  it("raises a clear failure when the opener cannot start", () => {
+    vi.mocked(spawnSync).mockImplementationOnce(() => ({
+      status: null,
+      signal: null,
+      error: new Error("ENOENT"),
+    }));
+
+    expect(() => {
+      openBrowserIfRequested("http://127.0.0.1:19830", true);
+    }).toThrow(/browser opener could not start/u);
+  });
+});
+
+describe("openPairedReview", () => {
+  it("retires the handoff page and raises when the opener fails", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-open-"));
+    tmpRoots.push(stateDir);
+    let opened;
+    const failingOpener = (url) => {
+      opened = fileURLToPath(url);
+      throw new Error("opener failed");
+    };
+
+    await expect(
+      openPairedReview("http://127.0.0.1:4173", "f".repeat(64), stateDir, failingOpener),
+    ).rejects.toThrow("opener failed");
+
+    expect(opened).toBeDefined();
+    expect(existsSync(opened)).toBe(false);
+  });
+
+  it("keeps the handoff page for the browser and returns it for retirement on shutdown", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "keiko-review-open-"));
+    tmpRoots.push(stateDir);
+
+    const page = await openPairedReview(
+      "http://127.0.0.1:4173",
+      "f".repeat(64),
+      stateDir,
+      () => undefined,
+    );
+
+    expect(existsSync(page)).toBe(true);
+    retireHandoffPage(page);
+    expect(existsSync(page)).toBe(false);
   });
 });
 

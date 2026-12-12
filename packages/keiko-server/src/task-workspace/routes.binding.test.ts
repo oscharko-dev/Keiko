@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 // Route integration tests for the #446 active-binding routes. Drives the live createUiServer (CSRF +
@@ -43,6 +44,7 @@ let createdRepositoryRoots: string[] = [];
 let managedRoot: string;
 let db: DatabaseSync;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let deps: UiHandlerDeps;
 let provisioning: WorkspaceProvisioningService;
 let lifecycle: WorkspaceLifecycleService;
@@ -68,7 +70,7 @@ async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server
   return startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
   });
 }
 
@@ -141,7 +143,7 @@ async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
 }
 
 async function provision(taskId: string, root: string = repoRoot): Promise<WorkspaceInstance> {
-  const res = await fetch(`${baseUrl()}/api/task-workspaces`, {
+  const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`, {
     method: "POST",
     headers: csrfHeaders(),
     body: JSON.stringify({ root, taskId, baseBranch: "main", requestedBy: "u" }),
@@ -159,13 +161,13 @@ interface ActiveBody {
 }
 
 async function getActive(): Promise<ActiveBody> {
-  const res = await fetch(`${baseUrl()}/api/task-workspaces/active`);
+  const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`);
   expect(res.status).toBe(200);
   return (await res.json()) as ActiveBody;
 }
 
 async function setActive(workspaceId: string, headers = csrfHeaders()): Promise<Response> {
-  return fetch(`${baseUrl()}/api/task-workspaces/active`, {
+  return browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
     method: "POST",
     headers,
     body: JSON.stringify({ workspaceId, requestedBy: "u" }),
@@ -176,7 +178,7 @@ async function action(
   workspaceId: string,
   verb: "pause" | "resume" | "handoff",
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/task-workspaces/${workspaceId}/${verb}`, {
+  return browser.fetch(`${baseUrl()}/api/task-workspaces/${workspaceId}/${verb}`, {
     method: "POST",
     headers: csrfHeaders(),
     body: JSON.stringify({ requestedBy: "u" }),
@@ -201,6 +203,7 @@ function createRepository(): string {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-twb-static-"));
   createdRepositoryRoots = [];
   repoRoot = createRepository();
@@ -228,7 +231,7 @@ describe("active binding lifecycle over HTTP", () => {
   it("lists provisioned workspaces for a repository root", async () => {
     await provision("t1");
     await provision("t2");
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/task-workspaces?root=${encodeURIComponent(repoRoot)}`,
     );
     expect(res.status).toBe(200);
@@ -245,7 +248,7 @@ describe("active binding lifecycle over HTTP", () => {
     await provision("t1");
     await provision("t2", otherRepoRoot);
 
-    const res = await fetch(`${baseUrl()}/api/task-workspaces`);
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces`);
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as { instances: readonly WorkspaceInstance[] };
@@ -306,7 +309,7 @@ describe("active binding lifecycle over HTTP", () => {
   it("DELETE clears the active binding", async () => {
     const instance = await provision("t1");
     await setActive(instance.workspaceId);
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
@@ -326,7 +329,7 @@ describe("active binding lifecycle over HTTP", () => {
     const workspaceId = "Patient Jane private workspace";
     const requestedBy = `operator${String.fromCodePoint(0x200b)}private`;
     const correlationId = "route-activate-invalid-1";
-    const res = await fetch(`${baseUrl()}/api/task-workspaces/active`, {
+    const res = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`, {
       method: "POST",
       headers: {
         ...csrfHeaders(),
@@ -376,7 +379,7 @@ describe("active binding lifecycle over HTTP", () => {
       setServerLogger(createServerLogger({ sink: activityLog, level: "debug" }));
       const workspaceId = "Patient Jane private workspace";
       const correlationId = `route-${operation}-invalid-1`;
-      const res = await fetch(
+      const res = await browser.fetch(
         `${baseUrl()}/api/task-workspaces/${encodeURIComponent(workspaceId)}/${operation}`,
         {
           method: "POST",
@@ -402,7 +405,7 @@ describe("active binding lifecycle over HTTP", () => {
 
   it("returns 503 when the lifecycle service is not configured", async () => {
     await rebuild({ workspaceLifecycle: undefined });
-    const raw = await fetch(`${baseUrl()}/api/task-workspaces/active`);
+    const raw = await browser.fetch(`${baseUrl()}/api/task-workspaces/active`);
     expect(raw.status).toBe(503);
     const body = (await raw.json()) as { error: { code: string } };
     expect(body.error.code).toBe("WORKSPACE_PROVISIONING_UNAVAILABLE");

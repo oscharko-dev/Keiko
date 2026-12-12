@@ -119,6 +119,7 @@ import {
   GIT_REF_LOCK_UNAVAILABLE,
   withGitBranchRefLocks,
   withGitIndexTransaction,
+  isGitIndexLockHeld,
   withGitConversionSandbox,
   GIT_CONVERSION_EMPTY_CONFIG,
 } from "@oscharko-dev/keiko-workspace/internal/git-index";
@@ -272,14 +273,27 @@ function failureFromExit(
 const SIGNING_FAILURE_PATTERN =
   /(?:gpg failed to sign|failed to sign|couldn.t sign|couldn.t load public key|no signing key|user\.signingkey|ssh-keygen)/iu;
 
+// Git's own refusal while another operation holds the index lock, under the pinned C locale
+// ("Unable to create '<git-dir>/index.lock': File exists."). Like the verified lanes'
+// `isGitIndexLockHeld`, it is a `conflict` the person can retry once that operation is done.
+const INDEX_LOCK_HELD_PATTERN = /Unable to create '[^'\n]*[\\/]index\.lock': File exists/u;
+
 function failureFromGitExit(
   result: CommandResult,
   durationMs: number,
   stepIndex: number,
   argv: readonly string[],
 ): GitDeliveryExecutionResult {
-  const errorCode = gitSigningFailure(argv, result) ? "signature-failed" : "precondition-failed";
-  return failureFromExit(durationMs, stepIndex, errorCode);
+  return failureFromExit(durationMs, stepIndex, gitExitErrorCode(result, argv));
+}
+
+function gitExitErrorCode(
+  result: CommandResult,
+  argv: readonly string[],
+): GitDeliveryExecutionErrorCode {
+  if (gitSigningFailure(argv, result)) return "signature-failed";
+  if (!result.truncated && INDEX_LOCK_HELD_PATTERN.test(result.stderr)) return "conflict";
+  return "precondition-failed";
 }
 
 function gitSigningFailure(argv: readonly string[], result: CommandResult): boolean {
@@ -533,14 +547,22 @@ async function execStage(
     );
     return succeeded ? executionResult("succeeded", 0) : failureFromExit(0, 0);
   } catch (error) {
-    return failureFromThrow(error, 0, 0);
+    return failureFromIndexThrow(error);
   }
+}
+
+// The index lock another Git operation holds is a `conflict` the person can retry once it is done;
+// every other throw keeps its closed result.
+function failureFromIndexThrow(error: unknown): GitDeliveryExecutionResult {
+  if (isGitIndexLockHeld(error)) return failureFromExit(0, 0, "conflict");
+  return failureFromThrow(error, 0, 0);
 }
 
 // #3902 AC2 (PR #4064 review): an unstaging reviewed against a head, base and staged tree changes the
 // index only while all three still hold, checked inside the same index transaction as staging and
 // again, together with the run's authority, just before the reviewed index replaces the live one.
-// A thrown failure (a Git read, the index lock, an authority lapse at the swap) propagates to the
+// An index lock another Git operation holds is a `conflict`; any other thrown failure (a Git read,
+// an authority lapse at the swap) propagates to the
 // orchestrator's adapter boundary, which reports the step as failed; the index stays as it was.
 async function execUnstage(
   ctx: RunContext,
@@ -549,11 +571,18 @@ async function execUnstage(
   if (request.verified === undefined) return execPlan(ctx, () => buildUnstageArgv(request));
   if (!(await verifiedFactsMatch(ctx, request))) return failureFromExit(0, 0);
   if (ctx.signal.aborted || ctx.beforeIndexUpdate?.() === false) return failureFromExit(0, 0);
-  const succeeded = await unstageExactFiles(
-    verifiedIndexEffect(ctx, request),
-    buildUnstageArgv(request),
-  );
-  return succeeded ? executionResult("succeeded", 0) : failureFromExit(0, 0);
+  try {
+    const succeeded = await unstageExactFiles(
+      verifiedIndexEffect(ctx, request),
+      buildUnstageArgv(request),
+    );
+    return succeeded ? executionResult("succeeded", 0) : failureFromExit(0, 0);
+  } catch (error) {
+    // Only the held index lock becomes a result here; every other throw still reaches the
+    // orchestrator's adapter boundary as before.
+    if (isGitIndexLockHeld(error)) return failureFromExit(0, 0, "conflict");
+    throw error;
+  }
 }
 
 // The index effect of a verified staging or unstaging: the reviewed facts, the run's authority, and
@@ -891,8 +920,10 @@ async function landBoundCommit(
       },
     );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      return reportCommitRefusal(ctx, "index-locked", error);
+    // Another Git operation holds the index (a person's Git, another Workbench on this repository):
+    // a `conflict`, as for a branch ref lock someone else holds, never a broken precondition.
+    if (isGitIndexLockHeld(error))
+      return reportCommitRefusal(ctx, "index-locked", error, "conflict");
     throw error;
   }
 }

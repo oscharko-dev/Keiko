@@ -1,6 +1,11 @@
 import { workspaceStorageArgs } from "./workspace-storage.js";
 import { expect, type Page, type Route } from "@playwright/test";
 import { activeWorkspace } from "./coding-workbench-live-runtime-fixtures.js";
+import {
+  multiplexedRunStream,
+  requestedRunStream,
+  WORKBENCH_STREAMS_ROUTE,
+} from "./workbench-streams.js";
 
 const RUN_ID = "run-description-race-3401";
 // Since #3561 (task history) the Workbench keeps a SETTLED run on display only while it belongs to
@@ -256,22 +261,29 @@ async function installStatusRoute(page: Page, state: RaceState): Promise<void> {
 }
 
 async function installStreamRoute(page: Page, state: RaceState): Promise<void> {
-  await page.route(`**/api/coding-workbench/runtime/runs/${RUN_ID}/events`, async (route) => {
+  await page.route(WORKBENCH_STREAMS_ROUTE, async (route) => {
+    if (requestedRunStream(route.request().url(), RUN_ID) === undefined) {
+      await route.continue();
+      return;
+    }
     state.calls.stream += 1;
     await state.releaseStream.promise;
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: `event: status\ndata: ${JSON.stringify({
-        schemaVersion: "1",
-        cursor: "status-2",
-        sequence: 2,
-        occurredAt: OBSERVED_AT,
-        kind: "status",
-        runId: RUN_ID,
-        state: "succeeded",
-        revision: 2,
-      })}\n\n`,
+      body: multiplexedRunStream(
+        RUN_ID,
+        `event: status\ndata: ${JSON.stringify({
+          schemaVersion: "1",
+          cursor: "status-2",
+          sequence: 2,
+          occurredAt: OBSERVED_AT,
+          kind: "status",
+          runId: RUN_ID,
+          state: "succeeded",
+          revision: 2,
+        })}\n\n`,
+      ),
     });
   });
 }

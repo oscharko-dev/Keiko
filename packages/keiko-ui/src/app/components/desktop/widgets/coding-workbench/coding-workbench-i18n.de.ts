@@ -54,6 +54,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.new": "Neue Aufgabe",
+  "codingWorkbench.newWorkbench": "Weitere Workbench öffnen",
+  "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} ist nicht verfügbar",
+  "codingWorkbench.slotUnavailable.body":
+    "Keiko erlaubt gerade weniger Coding Workbenches gleichzeitig, als dieses Layout enthält. Schließe dieses Fenster und arbeite in einer anderen Workbench weiter.",
   "codingWorkbench.history.retry": "Erneut versuchen",
   "codingWorkbench.history.noBranch": "Ordner",
   "codingWorkbench.history.search": "Coding-Aufgaben suchen",

@@ -106,6 +106,8 @@ interface Harness {
     /** The rows the holding run's live database shows; `undefined` while no run holds the task. */
     liveRows: readonly RetainedSchedule[] | undefined;
     next: ScheduledWakeStart;
+    /** Tasks another Coding Workbench's run holds live or for undo. */
+    heldElsewhere: readonly string[];
   };
   readonly wakes: CodingScheduledWakes;
   retain(rows: readonly Row[], mode?: CodingWorkbenchMode): void;
@@ -122,6 +124,7 @@ function scriptedHost(
     taskAdmitted: (): boolean => state.admitted,
     taskOwned: (): boolean => state.owned,
     liveTaskId: (): string | undefined => state.live,
+    taskHeldElsewhere: (taskId: string): boolean => state.heldElsewhere.includes(taskId),
     liveSchedules: (): readonly RetainedSchedule[] | undefined => state.liveRows,
     start: (plan: ScheduledWakePlan): Promise<ScheduledWakeStart> => {
       starts.push(plan);
@@ -148,6 +151,7 @@ function harness(): Harness {
     admitted: true,
     owned: true,
     live: undefined,
+    heldElsewhere: [],
     liveRows: undefined,
     next: { ok: true, runId: "run-wake-1", mode: "supervised-coding" },
   };
@@ -725,6 +729,29 @@ describe("listing and controlling a task's schedules", () => {
     await expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-6")).resolves.toEqual({
       ok: false,
       reason: "run-active",
+    });
+  });
+
+  // Codex review of #4681: a second Workbench's run (or its undo window) retains its own session
+  // when it settles, so a change accepted meanwhile would be overwritten.
+  it("refuses a pause or delete while another Workbench holds the task, then accepts it", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_a" }]);
+    h.state.heldElsewhere = [TASK];
+    for (const action of ["pause", "delete"] as const) {
+      await expect(h.wakes.control(TASK, "aut_a", action, `corr-else-${action}`)).resolves.toEqual({
+        ok: false,
+        reason: "run-active",
+      });
+    }
+    expect(h.wakes.list(TASK, "corr-list-held")).toEqual({
+      ok: true,
+      schedules: [expect.objectContaining({ id: "aut_a", status: "active" })],
+    });
+    h.state.heldElsewhere = ["another-task"];
+    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-else-free")).resolves.toEqual({
+      ok: true,
+      status: "paused",
     });
   });
 

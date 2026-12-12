@@ -30,7 +30,7 @@ import {
   editorAgentAuthorityRegistry,
   editorAgentAuthorizedConnectorScopes,
 } from "../editor/agentAuthorityRegistry.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import {
   GitDeliveryBodyTooLargeError,
   hasOnlyAllowedKeys,
@@ -405,7 +405,7 @@ export async function handleCodingContextPack(
   }
 }
 
-export const CODING_CONTEXT_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const CODING_CONTEXT_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "POST",
     pattern: "/api/coding-workbench/context/packs",

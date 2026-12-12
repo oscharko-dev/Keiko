@@ -16,7 +16,7 @@ import type { IncomingMessage } from "node:http";
 import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import type { GitMutationCommand } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { requiresConfiguredManagedWorkspaceAuthority } from "../task-workspace/workspace-root-access.js";
@@ -30,7 +30,13 @@ import {
   gitDeliveryMutationResponse,
   resolveProjectWorkspace,
   type GitDeliveryExecutionSeams,
+  type GitDeliveryMutationResponseBody,
 } from "./execution.js";
+import {
+  holdWorkbenchCheckout,
+  logWorkbenchCheckoutRefused,
+  workbenchRunsInCheckout,
+} from "../workbench-checkout.js";
 import {
   gitDeliveryAuthorityDenial,
   logGitDeliveryAuthorityAdmission,
@@ -414,21 +420,65 @@ export const createHandleLocalMutation = (
       seams,
     });
     if (authorityDenial !== undefined) return authorityDenial;
-    return executeLocalMutationRoute({
-      deps,
-      projectId,
-      workspace,
-      command,
-      approval,
-      seams,
-      correlationId: ctx.correlationId,
-    });
+    const hold = holdCheckoutForSwitch(deps, workspace.root, command, ctx.correlationId);
+    if (hold === "refused") return checkoutInUseResult(command);
+    try {
+      return await executeLocalMutationRoute({
+        deps,
+        projectId,
+        workspace,
+        command,
+        approval,
+        seams,
+        correlationId: ctx.correlationId,
+      });
+    } finally {
+      hold?.();
+    }
   };
 };
 
+/**
+ * A branch switch rewrites the shared Local checkout, so it is refused while a Workbench runs or
+ * starts there and holds the checkout until it has finished, so no Workbench starts in it meanwhile
+ * (owner decision 2026-12-12). Other local mutations leave HEAD where it is and need no hold.
+ */
+function holdCheckoutForSwitch(
+  deps: UiHandlerDeps,
+  repositoryRoot: string,
+  command: GitMutationCommand,
+  correlationId: string | undefined,
+): (() => void) | "refused" | undefined {
+  if (command.kind !== "branch-switch") return undefined;
+  if (workbenchRunsInCheckout(deps, repositoryRoot)) {
+    logWorkbenchCheckoutRefused("workbench-run-active", correlationId);
+    return "refused";
+  }
+  const release = holdWorkbenchCheckout(repositoryRoot);
+  if (release === undefined) {
+    logWorkbenchCheckoutRefused("git-mutation-in-flight", correlationId);
+    return "refused";
+  }
+  return release;
+}
+
+// The Git Client's own closed answer for "another operation uses this repository": a failed local
+// action with `conflict`, which it explains in words, and nothing was executed.
+function checkoutInUseResult(command: GitMutationCommand): RouteResult {
+  const body: GitDeliveryMutationResponseBody = {
+    schemaVersion: "1",
+    status: "failed",
+    actionKind: command.kind,
+    phaseReached: "preflight",
+    policyOutcome: "allowed",
+    executionErrorCode: "conflict",
+  };
+  return { status: 200, body };
+}
+
 export const createGitDeliveryLocalMutationRouteGroup = (
   options: GitDeliveryLocalRouteOptions = {},
-): readonly RouteDefinition[] =>
+): readonly HumanRouteTableEntry[] =>
   [BRANCH_CREATE_SPEC, BRANCH_SWITCH_SPEC, STAGE_SPEC, UNSTAGE_SPEC].map((spec) => ({
     method: "POST",
     pattern: spec.pattern,
@@ -436,5 +486,5 @@ export const createGitDeliveryLocalMutationRouteGroup = (
   }));
 
 // Mechanically-mergeable route group spread into API_ROUTES by routes.ts.
-export const GIT_DELIVERY_LOCAL_MUTATION_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_LOCAL_MUTATION_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryLocalMutationRouteGroup();

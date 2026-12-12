@@ -1202,6 +1202,15 @@ async function captureContext(
   };
 }
 
+// #4673: the fixture's workspace routes answer only a launcher-paired browser, so every context of
+// the main server carries the session the config's global setup paired.
+function pairedStorageState(): string {
+  const state = test.info().project.use.storageState;
+  if (typeof state !== "string")
+    throw new Error("The update UI suite needs a paired browser state.");
+  return state;
+}
+
 async function openModePage(
   browser: Browser,
   mode: ModeCaptureCase,
@@ -1209,6 +1218,7 @@ async function openModePage(
 ): Promise<{ readonly page: Page; readonly ledger: UpdateRouteLedger }> {
   const context = await browser.newContext({
     bypassCSP: true,
+    storageState: pairedStorageState(),
     viewport: mode.viewport ?? { width: 1440, height: 980 },
   });
   const page = await context.newPage();
@@ -1383,6 +1393,7 @@ async function startupCaptureRecord(page: Page): Promise<CaptureRecord> {
 async function recordStartupEvidence(browser: Browser, evidence: EvidenceState): Promise<void> {
   const context = await browser.newContext({
     bypassCSP: true,
+    storageState: pairedStorageState(),
     viewport: { width: 1280, height: 900 },
   });
   const page = await context.newPage();

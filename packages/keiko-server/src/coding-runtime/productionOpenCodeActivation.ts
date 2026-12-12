@@ -9,6 +9,9 @@ import type {
   CodingWorkbenchRuntimeUnavailableReason,
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts";
+import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
+import { withWorkbenchSlot } from "../workbench-slots.js";
+import { KEIKO_RUNTIME_PORT_ENV } from "../runtime-loopback.js";
 import {
   createFetchEditorAgentHttpTransport,
   EditorAgentHttpClient,
@@ -255,6 +258,13 @@ export interface ProductionOpenCodeActivationInput {
   readonly editorAgentClient?:
     ProductionCodingRuntimeResolverInput["editorAgentClient"] | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
+  /** The Coding Workbench slot this runtime serves; its Editor bridge calls name it (default 0). */
+  readonly workbenchSlot?: number | undefined;
+  /**
+   * The installation discovery every Workbench slot of one server shares (Codex review of #4681):
+   * absent, this activation discovers the runtime itself. Each launch still verifies the runtime.
+   */
+  readonly runtimeDiscovery?: OpenCodeRuntimeDiscovery | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** Body-free lifecycle evidence for the chosen dev-lane outcome. */
   readonly activityLog?: ServerLogSink | undefined;
@@ -285,18 +295,29 @@ export type ProductionOpenCodeActivationResult =
 export interface ProductionOpenCodeLoopbackEndpoints {
   readonly gatewayUrl: string;
   readonly toolFacadeUrl: string;
+  /** The BFF's own origin, where the Editor client reaches the human Editor routes. */
+  readonly bffOrigin: string;
 }
 
-/** Derives both sidecar endpoints from the one attested BFF loopback origin. */
+/**
+ * Derives both sidecar endpoints from the runtime loopback origin, which serves the runtime routes
+ * only, and keeps the BFF's own origin apart for the Editor client. Both ports are required. In the
+ * dev runner's lane `KEIKO_UI_PORT` names the public proxy, so where the runner names the BFF's own
+ * listener (`KEIKO_DEV_BFF_PORT`) only that port is used, and an invalid one names no origin: the
+ * internal dispatch never falls back to the proxy. Outside the dev lane a leftover dev variable is
+ * ignored and the BFF's own `KEIKO_UI_PORT` is used.
+ */
 export function productionOpenCodeLoopbackEndpoints(
   env: NodeJS.ProcessEnv,
 ): ProductionOpenCodeLoopbackEndpoints | undefined {
-  const loopback = loopbackBaseUrl(env);
-  return loopback === undefined
+  const runtime = loopbackBaseUrl(env, KEIKO_RUNTIME_PORT_ENV);
+  const bffOrigin = loopbackBaseUrl(env, bffListenerPortVariable(env));
+  return runtime === undefined || bffOrigin === undefined
     ? undefined
     : {
-        gatewayUrl: `${loopback}/api/coding-sidecar/gateway`,
-        toolFacadeUrl: `${loopback}/api/coding-sidecar/tool`,
+        gatewayUrl: `${runtime}/api/coding-sidecar/gateway`,
+        toolFacadeUrl: `${runtime}/api/coding-sidecar/tool`,
+        bffOrigin,
       };
 }
 
@@ -409,6 +430,7 @@ function activatedPorts(
       portable,
       runtimeStateRoot: input.runtimeStateDir,
       processEnv: input.env,
+      humanLoopbackPorts: humanLoopbackPorts(input.env),
       // #3903: the native profile admits the workspace's Markdown agents, commands and skills as
       // sanitized copies, read through this same helper.
       secureWorkspaceTextRead,
@@ -430,8 +452,7 @@ function activatedPorts(
       resolveGatewayRunMetadata:
         input.resolveGatewayRunMetadata ??
         ((): CodingWorkbenchSidecarGatewayRunMetadata | undefined => undefined),
-      // ADR-0043 D11-D14 (#3390): the SAME single attested loopback origin as the model
-      // gateway above, never a second listener's own port.
+      // ADR-0043 D11-D14 (#3390): the same runtime loopback origin as the model gateway above.
       toolFacadeUrl: endpoints.toolFacadeUrl,
       runtimeEvidence: input.runtimeEvidence,
       gatewayReadiness: input.gatewayReadiness,
@@ -443,10 +464,22 @@ function activatedPorts(
     editorAgentClient:
       input.editorAgentClient ??
       new EditorAgentHttpClient({
-        baseUrl: new URL(endpoints.gatewayUrl).origin,
-        transport: createFetchEditorAgentHttpTransport(input.fetch ?? fetch),
+        baseUrl: endpoints.bffOrigin,
+        // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
+        transport: createFetchEditorAgentHttpTransport(editorDispatchFetch(input, endpoints)),
       }),
   };
+}
+
+// The Editor bridge's own BFF calls, naming the Workbench slot this runtime serves.
+function editorDispatchFetch(
+  input: Pick<ProductionOpenCodeActivationInput, "fetch" | "workbenchSlot">,
+  endpoints: { readonly bffOrigin: string },
+): typeof fetch {
+  return bffInternalDispatchFetch(
+    endpoints.bffOrigin,
+    withWorkbenchSlot(input.fetch ?? fetch, input.workbenchSlot ?? 0),
+  );
 }
 
 /**
@@ -461,7 +494,7 @@ export function resolveProductionOpenCodeActivation(
   if (codingSidecarDisabledByPolicy(input.env)) {
     return { unavailableReason: "runtime-disabled" };
   }
-  const runtime = resolveRuntime(input);
+  const runtime = (input.runtimeDiscovery ?? resolveRuntime)(input);
   if (runtime.unavailableReason !== undefined) {
     return { unavailableReason: runtime.unavailableReason };
   }
@@ -532,12 +565,28 @@ type ResolvedRuntime =
       readonly unavailableReason: CodingWorkbenchRuntimeUnavailableReason;
     };
 
-function resolveRuntime(
-  input: Pick<
-    ProductionOpenCodeActivationInput,
-    "env" | "platform" | "arch" | "diagnostics" | "activityLog"
-  >,
-): ResolvedRuntime {
+type RuntimeDiscoveryHost = Pick<
+  ProductionOpenCodeActivationInput,
+  "env" | "platform" | "arch" | "diagnostics" | "activityLog"
+>;
+
+/** Finds the installed OpenCode runtime, or the content-free reason there is none. */
+export type OpenCodeRuntimeDiscovery = (host: RuntimeDiscoveryHost) => ResolvedRuntime;
+
+/**
+ * One installation discovery for every Workbench slot of a server: the first slot discovers (and
+ * verifies the runtime's files), the others reuse that read-only answer instead of hashing the same
+ * executable again on the synchronous startup path. Launch-time checks stay per run.
+ */
+export function createSharedOpenCodeRuntimeDiscovery(): OpenCodeRuntimeDiscovery {
+  let discovered: ResolvedRuntime | undefined;
+  return (host) => {
+    discovered ??= resolveRuntime(host);
+    return discovered;
+  };
+}
+
+function resolveRuntime(input: RuntimeDiscoveryHost): ResolvedRuntime {
   const host = {
     env: input.env,
     platform: input.platform,
@@ -705,8 +754,30 @@ function isDevLaneRuntime(
   return "lane" in portable;
 }
 
-function loopbackBaseUrl(env: NodeJS.ProcessEnv): string | undefined {
-  const port = Number(env.KEIKO_UI_PORT);
-  if (!Number.isSafeInteger(port) || port <= 0 || port > 65_535) return undefined;
+// The ports a browser reaches the BFF's human routes on: the BFF's own, and in the dev lane the
+// BFF behind the runner's public proxy. Never the runtime loopback port.
+function humanLoopbackPorts(env: NodeJS.ProcessEnv): readonly number[] {
+  return [...new Set([env.KEIKO_UI_PORT, env.KEIKO_DEV_BFF_PORT].map(Number))].filter(
+    (port) => isLoopbackPort(port) && port !== Number(env[KEIKO_RUNTIME_PORT_ENV]),
+  );
+}
+
+function isLoopbackPort(port: number): boolean {
+  return Number.isSafeInteger(port) && port > 0 && port <= 65_535;
+}
+
+// Only the dev runner names KEIKO_DEV_BFF_PORT, and only in the dev lane does it mean anything.
+function bffListenerPortVariable(env: NodeJS.ProcessEnv): "KEIKO_UI_PORT" | "KEIKO_DEV_BFF_PORT" {
+  return env.KEIKO_CODING_RUNTIME_DEV_LANE === "1" && env.KEIKO_DEV_BFF_PORT !== undefined
+    ? "KEIKO_DEV_BFF_PORT"
+    : "KEIKO_UI_PORT";
+}
+
+function loopbackBaseUrl(
+  env: NodeJS.ProcessEnv,
+  variable: typeof KEIKO_RUNTIME_PORT_ENV | "KEIKO_UI_PORT" | "KEIKO_DEV_BFF_PORT",
+): string | undefined {
+  const port = Number(env[variable]);
+  if (!isLoopbackPort(port)) return undefined;
   return `http://127.0.0.1:${String(port)}`;
 }

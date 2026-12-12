@@ -52,7 +52,7 @@ import {
   errorBody,
   type HandlerOutcome,
   type RouteContext,
-  type RouteDefinition,
+  type HumanRouteTableEntry,
   type RouteResult,
 } from "../../routes.js";
 import { readyMessage, startSseHeartbeat, openSseResponse } from "../../sse.js";
@@ -2495,7 +2495,7 @@ export async function handleDebugEvents(
   return openDebugStream(ctx, result, controller);
 }
 
-export const DAP_DEBUG_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const DAP_DEBUG_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   { method: "POST", pattern: "/api/editor/debug/bootstrap", handler: handleDebugBootstrap },
   { method: "POST", pattern: "/api/editor/debug/sessions", handler: handleStartDebugSession },
   {

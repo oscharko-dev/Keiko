@@ -123,3 +123,57 @@ describe("active-workspace pointer store", () => {
     ).toThrow();
   });
 });
+
+describe("per-slot workspace pointers for parallel Coding Workbenches", () => {
+  const at = "2026-12-12T00:00:00.000Z";
+
+  it("keeps every slot's pointer independent of slot 0 and of each other", () => {
+    const slot1 = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    const slot4 = buildActiveWorkspacePointerStoreOverDatabase(db, 4);
+    store.set({ workspaceId: "ws-1", setBy: "a", atIso: at });
+    slot1.set({ workspaceId: "ws-2", setBy: "a", atIso: at });
+
+    expect(store.get()?.workspaceId).toBe("ws-1");
+    expect(slot1.get()?.workspaceId).toBe("ws-2");
+    expect(slot4.get()).toBeUndefined();
+
+    slot1.clear();
+    expect(slot1.get()).toBeUndefined();
+    expect(store.get()?.workspaceId).toBe("ws-1");
+  });
+
+  it("lets two slots point at the same workspace", () => {
+    const slot1 = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    store.set({ workspaceId: "ws-1", setBy: "a", atIso: at });
+    slot1.set({ workspaceId: "ws-1", setBy: "a", atIso: at });
+    expect(slot1.get()?.workspaceId).toBe(store.get()?.workspaceId);
+  });
+
+  it("keeps the first activation time when a slot re-selects the same workspace", () => {
+    const slot2 = buildActiveWorkspacePointerStoreOverDatabase(db, 2);
+    slot2.set({ workspaceId: "ws-1", setBy: "a", atIso: at });
+    const again = slot2.set({ workspaceId: "ws-1", setBy: "a", atIso: "2026-12-12T01:00:00.000Z" });
+    expect(again.setAt).toBe(at);
+    expect(again.updatedAt).toBe("2026-12-12T01:00:00.000Z");
+  });
+
+  it("drops a slot pointer when its workspace instance is deleted", () => {
+    const slot3 = buildActiveWorkspacePointerStoreOverDatabase(db, 3);
+    slot3.set({ workspaceId: "ws-2", setBy: "a", atIso: at });
+    db.prepare("DELETE FROM task_workspace_instances WHERE workspace_id = 'ws-2'").run();
+    expect(slot3.get()).toBeUndefined();
+  });
+
+  it("refuses a slot outside the stored range", () => {
+    for (const slot of [-1, 1.5, 16, Number.NaN]) {
+      expect(() => buildActiveWorkspacePointerStoreOverDatabase(db, slot)).toThrow(RangeError);
+    }
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO task_workspace_slot_pointer (slot, workspace_id, set_by, set_at, updated_at) VALUES (16, 'ws-1', 'a', 'x', 'x')",
+        )
+        .run(),
+    ).toThrow();
+  });
+});

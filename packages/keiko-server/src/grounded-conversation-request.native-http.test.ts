@@ -24,6 +24,10 @@ import {
 import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
 import { readPersistedActivityLog } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const MODEL = "native-conversation-request-proof";
 const CAPABILITY = {
@@ -202,7 +206,7 @@ async function ask(
   content: string,
   correlationId: string,
 ): Promise<Response> {
-  return fetch(`http://127.0.0.1:${String(port)}/api/chats/messages/grounded`, {
+  return pairedBrowser.fetch(`http://127.0.0.1:${String(port)}/api/chats/messages/grounded`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -252,7 +256,7 @@ describe("native supplied-context acknowledgement with a connected folder", () =
       const started = await startUiTestServer({
         staticRoot: directory,
         csp: buildCspHeader([]),
-        handlerDeps: deps,
+        handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
       });
       servers.push(started.server);
       const first = await ask(started.port, chatId, SOURCE_QUESTION, "source-before-ack");
@@ -312,7 +316,7 @@ describe("native supplied-context acknowledgement with a connected folder", () =
     const started = await startUiTestServer({
       staticRoot: directory,
       csp: buildCspHeader([]),
-      handlerDeps: deps,
+      handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
     });
     servers.push(started.server);
     const response = await ask(
@@ -340,7 +344,7 @@ describe("native supplied-context acknowledgement with a connected folder", () =
     const started = await startUiTestServer({
       staticRoot: directory,
       csp: buildCspHeader([]),
-      handlerDeps: deps,
+      handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
     });
     servers.push(started.server);
     const response = await ask(
@@ -375,7 +379,7 @@ async function replyAfterSource(question: string, text: string): Promise<Grounde
   const started = await startUiTestServer({
     staticRoot: directory,
     csp: buildCspHeader([]),
-    handlerDeps: deps,
+    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
   });
   servers.push(started.server);
   const first = await ask(started.port, chatId, SOURCE_QUESTION, "source-before-plain");
@@ -460,7 +464,7 @@ describe("plaintext output under positively classified conversation authority", 
     const started = await startUiTestServer({
       staticRoot: directory,
       csp: buildCspHeader([]),
-      handlerDeps: deps,
+      handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
     });
     servers.push(started.server);
     const response = await ask(
@@ -485,7 +489,7 @@ describe("native mixed requests within supplied user context", () => {
       const started = await startUiTestServer({
         staticRoot: directory,
         csp: buildCspHeader([]),
-        handlerDeps: deps,
+        handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
       });
       servers.push(started.server);
       const response = await ask(started.port, chatId, question, "mixed-context-manual");
@@ -575,7 +579,7 @@ describe("native marker-only repair for route paths", () => {
       const started = await startUiTestServer({
         staticRoot: directory,
         csp: buildCspHeader([]),
-        handlerDeps: deps,
+        handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
       });
       servers.push(started.server);
       const response = await ask(started.port, chatId, `Explain ${scopePath}.`, "operator-repair");
@@ -615,7 +619,7 @@ describe("native marker-only repair for route paths", () => {
       const started = await startUiTestServer({
         staticRoot: directory,
         csp: buildCspHeader([]),
-        handlerDeps: deps,
+        handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
       });
       servers.push(started.server);
       const response = await ask(started.port, chatId, `Explain ${scopePath}.`, "route-repair");
@@ -650,7 +654,7 @@ describe("native original source plus general-advice request", () => {
     const started = await startUiTestServer({
       staticRoot: directory,
       csp: buildCspHeader([]),
-      handlerDeps: deps,
+      handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
     });
     servers.push(started.server);
     const response = await ask(started.port, chatId, question, "original-mixed-advice");
@@ -682,7 +686,7 @@ describe("native original return to a named source", () => {
     const started = await startUiTestServer({
       staticRoot: directory,
       csp: buildCspHeader([]),
-      handlerDeps: deps,
+      handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
     });
     servers.push(started.server);
     const response = await ask(started.port, chatId, question, "original-source-return");

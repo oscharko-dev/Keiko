@@ -471,6 +471,46 @@ describe("bffFetchJson — session-denied 403 self-heal (ADR-0141 D5)", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it("repairs the browser session when the BFF requires pairing", async () => {
+    ensureLocalSession.mockResolvedValueOnce(true);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: "BROWSER_SESSION_REQUIRED", message: "no" } }, 401),
+      )
+      .mockResolvedValueOnce(jsonResponse({ value: 1 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(bffFetchJson("/api/x")).resolves.toEqual({ value: 1 });
+    expect(ensureLocalSession).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("answers a channel's unpaired projection when the session cannot be repaired", async () => {
+    ensureLocalSession.mockResolvedValueOnce(false);
+    const refusal = { error: { code: "BROWSER_SESSION_REQUIRED", message: "no" } };
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse(refusal, 401)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      bffFetchJson("/api/x", undefined, { unpairedProjection: () => ({ session: "unpaired" }) }),
+    ).resolves.toEqual({ session: "unpaired" });
+    await expect(bffFetchJson("/api/x")).rejects.toMatchObject({
+      code: "BROWSER_SESSION_REQUIRED",
+    });
+  });
+
+  it("keeps every other refusal an error even with an unpaired projection", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ error: { code: "NOT_FOUND", message: "no" } }, 404));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      bffFetchJson("/api/x", undefined, { unpairedProjection: () => ({ session: "unpaired" }) }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("does not repair on a non-403 error, even with code DENIED", async () => {
     const fetchMock = vi
       .fn()

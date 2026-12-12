@@ -1,4 +1,5 @@
-import type { ReactNode, RefObject } from "react";
+import type { ComponentPropsWithoutRef, ReactNode, RefObject } from "react";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 export function PanelTitle({
@@ -14,11 +15,13 @@ export function PanelTitle({
   readonly headingRef?: RefObject<HTMLHeadingElement | null>;
   readonly focusable?: boolean;
 }): ReactNode {
+  // Several Workbenches are open at once: the heading id is this Workbench's own (#4681).
+  const scopedId = useWorkbenchDomId()(id);
   return (
     <div>
       <p className={styles.label}>{eyebrow}</p>
       <h3
-        id={id}
+        id={scopedId}
         className={styles.cardTitle}
         ref={headingRef}
         tabIndex={focusable ? -1 : undefined}
@@ -26,5 +29,19 @@ export function PanelTitle({
         {children}
       </h3>
     </div>
+  );
+}
+
+/** A Workbench card labelled by one of its own headings, named by its plain id (#4681). */
+export function WorkbenchSection({
+  labelledBy,
+  children,
+  ...rest
+}: ComponentPropsWithoutRef<"section"> & { readonly labelledBy: string }): ReactNode {
+  const labelId = useWorkbenchDomId()(labelledBy);
+  return (
+    <section {...rest} aria-labelledby={labelId}>
+      {children}
+    </section>
   );
 }

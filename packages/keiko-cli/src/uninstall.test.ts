@@ -3,6 +3,7 @@ import {
   cpSync,
   existsSync,
   linkSync,
+  lstatSync,
   readdirSync,
   mkdirSync,
   mkdtempSync,
@@ -17,13 +18,15 @@ import {
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import type { SecurityLogEvent } from "@oscharko-dev/keiko-security";
+import { writeBrowserHandoffPage, type SecurityLogEvent } from "@oscharko-dev/keiko-security";
+import { writeLauncherSecretFile } from "./launcher-secret-file.js";
 import { runUninstallCli, type UninstallCliDeps } from "./uninstall.js";
 import { runLauncherCli } from "./launcher.js";
 import { runPortableCli } from "./portable.js";
@@ -670,6 +673,33 @@ describe("runUninstallCli — apply", () => {
     expect(existsSync(join(stateDir, "user-notes.txt"))).toBe(true);
     expect(existsSync(join(stateDir, "ui.pid"))).toBe(false);
     expect(c.out()).toContain("non-Keiko entr");
+  });
+
+  // #4673: an interrupted launch leaves its secret file and handoff pages in both state locations;
+  // uninstall removes them and keeps an operator's file and link beside them.
+  it("removes an interrupted launch's handoff artifacts and keeps foreign entries", async () => {
+    const root = makeRoot();
+    const stateDir = seedState(root);
+    writeLauncherSecretFile(stateDir, STOP_LAUNCH_ID, "s".repeat(32));
+    const pages = [join(stateDir, "browser-handoff"), join(stateDir, "ui", "browser-handoff")].map(
+      (directory) =>
+        fileURLToPath(
+          writeBrowserHandoffPage(directory, "http://127.0.0.1:1983/", {
+            securityLogSink: { write: (): void => undefined },
+          }),
+        ),
+    );
+    const foreignFile = join(stateDir, "browser-handoff", "notes.html");
+    const foreignLink = join(stateDir, "ui", "browser-handoff", `handoff-${"1".repeat(32)}.html`);
+    writeFileSync(foreignFile, "keep me\n", "utf8");
+    symlinkSync(foreignFile, foreignLink);
+    await expect(
+      runUninstallCli(["--state"], makeIo().io, {}, { cwd: root, homedir: () => root }),
+    ).resolves.toBe(0);
+    expect(existsSync(join(stateDir, `launcher-secret-${STOP_LAUNCH_ID}`))).toBe(false);
+    for (const page of pages) expect(existsSync(page)).toBe(false);
+    expect(readFileSync(foreignFile, "utf8")).toBe("keep me\n");
+    expect(lstatSync(foreignLink).isSymbolicLink()).toBe(true);
   });
 
   it("sweeps leftover launcher temp dirs that carry the ownership marker", async () => {

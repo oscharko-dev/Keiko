@@ -101,28 +101,20 @@ function filesystemDigestFields(
     filesystem.privateStateRoot,
     filesystem.runtimeReadRoot,
     ...(filesystem.deniedReadRoots ?? []),
-    ...(filesystem.toolchainReadRoots === undefined
-      ? []
-      : ["native-toolchain-read-roots-v1", ...filesystem.toolchainReadRoots]),
-    ...(filesystem.gitMetadataReadRoots === undefined
-      ? []
-      : ["native-git-metadata-read-roots-v1", ...filesystem.gitMetadataReadRoots]),
-    ...(filesystem.externalReadRoots === undefined
-      ? []
-      : ["native-external-read-roots-v1", ...filesystem.externalReadRoots]),
-    ...(filesystem.protectedWriteRoots === undefined
-      ? []
-      : ["native-protected-write-roots-v1", ...filesystem.protectedWriteRoots]),
-    ...(filesystem.linkFreeWriteRoots === undefined
-      ? []
-      : ["native-link-free-write-roots-v1", ...filesystem.linkFreeWriteRoots]),
-    ...(filesystem.linkedFiles === undefined
-      ? []
-      : ["native-linked-files-v1", ...filesystem.linkedFiles]),
-    ...(filesystem.certificateReadFiles === undefined
-      ? []
-      : ["native-certificate-read-files-v1", ...filesystem.certificateReadFiles]),
+    ...labelled("native-toolchain-read-roots-v1", filesystem.toolchainReadRoots),
+    ...labelled("native-git-metadata-read-roots-v1", filesystem.gitMetadataReadRoots),
+    ...labelled("native-external-read-roots-v1", filesystem.externalReadRoots),
+    ...labelled("native-protected-write-roots-v1", filesystem.protectedWriteRoots),
+    ...labelled("native-link-free-write-roots-v1", filesystem.linkFreeWriteRoots),
+    ...labelled("native-linked-files-v1", filesystem.linkedFiles),
+    ...labelled("native-certificate-read-files-v1", filesystem.certificateReadFiles),
+    ...labelled("native-denied-loopback-ports-v1", filesystem.deniedLoopbackPorts?.map(String)),
   ];
+}
+
+/** An optional list's digest fields: its label then its values, or nothing when it is absent. */
+function labelled(label: string, values: readonly string[] | undefined): readonly string[] {
+  return values === undefined ? [] : [label, ...values];
 }
 
 function policyDigest(policy: Omit<RuntimeGatewayConfinement, "policyDigest">): string {
@@ -258,6 +250,7 @@ function validPolicy(value: unknown): value is RuntimeGatewayConfinement {
     return false;
   return (
     validPolicyIdentity(record) &&
+    gatewayPortReachable(record) &&
     policyDigest(record as unknown as RuntimeGatewayConfinement) === record.policyDigest
   );
 }
@@ -272,6 +265,12 @@ function hasPolicyKeys(record: Record<string, unknown>): boolean {
     Object.hasOwn(record, "egress") === (record.profile === "keiko-native") &&
     (!Object.hasOwn(record, "egress") || EGRESS_DISPOSITIONS.has(record.egress))
   );
+}
+
+/** A run must always reach its own gateway: a denied loopback port never names it. */
+function gatewayPortReachable(record: Record<string, unknown>): boolean {
+  const filesystem = record.filesystem as RuntimeGatewayFilesystem | undefined;
+  return filesystem?.deniedLoopbackPorts?.includes(Number(record.port)) !== true;
 }
 
 function validPolicyIdentity(record: Record<string, unknown>): boolean {

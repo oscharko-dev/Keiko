@@ -9,6 +9,7 @@ import type {
 import {
   parseWorkspaceManifestAccess,
   validateWorkspaceManifest,
+  workspaceManifestAccessResponse,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-manifest";
 import { bffFetchJson } from "./http";
 import {
@@ -18,6 +19,7 @@ import {
 } from "./coding-app-session-client";
 
 const WORKSPACES_URL = "/api/workspaces";
+const UNPAIRED_WORKSPACE_ACCESS = workspaceManifestAccessResponse("unpaired", []);
 
 export const WORKSPACE_MANIFEST_CHANGED_EVENT = "keiko:workspace-manifest-changed";
 
@@ -71,19 +73,30 @@ export function workspaceManifestEventValue(event: Event): WorkspaceManifest | n
 
 export async function fetchWorkspaceManifestAccess(): Promise<WorkspaceManifestAccess> {
   await codingAppSessionPairingSettled();
-  const access = await readWorkspaceManifestAccess();
-  if (access.session !== "unpaired") return access;
-  if (!(await ensureLocalCodingAppSession())) return access;
-  const retried = await readWorkspaceManifestAccess();
+  const first = await readWorkspaceManifestAccess();
+  // An ingress refusal was already repaired once by the shared client (#4673); only an explicit
+  // `200 unpaired` answer still gets this compatibility repair.
+  if (first.access.session !== "unpaired" || first.sharedRepairRan) return first.access;
+  if (!(await ensureLocalCodingAppSession())) return first.access;
+  const retried = (await readWorkspaceManifestAccess()).access;
   if (retried.session === "paired") notifyCodingAppSessionEstablished();
   return retried;
 }
 
-function readWorkspaceManifestAccess(): Promise<WorkspaceManifestAccess> {
-  return bffFetchJson(WORKSPACES_URL, undefined, {
+async function readWorkspaceManifestAccess(): Promise<{
+  readonly access: WorkspaceManifestAccess;
+  readonly sharedRepairRan: boolean;
+}> {
+  let sharedRepairRan = false;
+  const access = await bffFetchJson(WORKSPACES_URL, undefined, {
     validator: manifestListValidator,
     parseFailureMessage: () => "workspace manifest request rejected",
+    unpairedProjection: () => {
+      sharedRepairRan = true;
+      return manifestListValidator(WORKSPACES_URL, UNPAIRED_WORKSPACE_ACCESS);
+    },
   });
+  return { access, sharedRepairRan };
 }
 
 export async function fetchWorkspaceManifests(): Promise<readonly WorkspaceManifest[]> {

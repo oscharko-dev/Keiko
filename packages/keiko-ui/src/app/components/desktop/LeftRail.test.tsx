@@ -9,6 +9,8 @@ import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { LeftRail } from "./LeftRail";
 
+const NO_LAUNCHED = { open: 0, limit: 5 } as const;
+
 function renderRail(openTools: ReadonlySet<string> = new Set()): void {
   render(
     <LeftRail
@@ -16,6 +18,9 @@ function renderRail(openTools: ReadonlySet<string> = new Set()): void {
       onTool={vi.fn()}
       onNewChat={vi.fn()}
       onOpenFiles={vi.fn()}
+      onNewWorkbench={vi.fn()}
+      chatCount={NO_LAUNCHED}
+      workbenchCount={NO_LAUNCHED}
       theme="dark"
       onToggleTheme={vi.fn()}
     />,
@@ -30,6 +35,9 @@ describe("LeftRail — workspace tool buttons", () => {
         onTool={vi.fn()}
         onNewChat={vi.fn()}
         onOpenFiles={vi.fn()}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={NO_LAUNCHED}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,
@@ -47,6 +55,9 @@ describe("LeftRail — workspace tool buttons", () => {
         onTool={onTool}
         onNewChat={onNewChat}
         onOpenFiles={onOpenFiles}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={NO_LAUNCHED}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,
@@ -55,6 +66,8 @@ describe("LeftRail — workspace tool buttons", () => {
     await user.tab();
     await user.keyboard("{Enter}");
     expect(onNewChat).toHaveBeenCalledOnce();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Coding Workbench" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Files" })).toHaveFocus();
     await user.keyboard("{Enter}");
@@ -66,12 +79,17 @@ describe("LeftRail — workspace tool buttons", () => {
     expect(onTool).toHaveBeenCalledWith("chatHistory");
   });
 
-  it("puts Files right under New chat and sets the histories apart below them", () => {
+  it("groups the capped launchers, puts Files under them and the histories below", () => {
     renderRail();
     const newChat = screen.getByRole("button", { name: "New chat" });
+    const workbench = screen.getByRole("button", { name: "Coding Workbench" });
     const files = screen.getByRole("button", { name: "Files" });
-    expect(newChat.nextElementSibling).toBe(files);
+    expect(newChat.nextElementSibling).toBe(workbench);
+    expect(newChat).toHaveAttribute("data-launcher", "chat");
+    expect(workbench).toHaveAttribute("data-launcher", "coding");
+    expect(workbench.parentElement?.nextElementSibling).toBe(files);
     expect(files).toHaveClass("rail-new");
+    expect(files).not.toHaveAttribute("data-launcher");
     expect(files.nextElementSibling).toHaveClass("rail-div", "rail-div-launch");
     expect(files.nextElementSibling?.nextElementSibling).toContainElement(
       screen.getByRole("button", { name: "Chat History" }),
@@ -160,11 +178,6 @@ describe("LeftRail — workspace tool buttons", () => {
       tool: "quality",
     },
     {
-      title: "opens the Coding Workbench via onTool('coding') when clicked",
-      name: "Coding Workbench",
-      tool: "coding",
-    },
-    {
       title: "opens the Git window via onTool('governedGit') when clicked",
       name: "Git",
       tool: "governedGit",
@@ -188,6 +201,9 @@ describe("LeftRail — workspace tool buttons", () => {
         onTool={onTool}
         onNewChat={vi.fn()}
         onOpenFiles={vi.fn()}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={NO_LAUNCHED}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,
@@ -212,19 +228,11 @@ describe("LeftRail — workspace tool buttons", () => {
     );
   });
 
-  it("marks the Coding Workbench button pressed when its window is open", () => {
-    renderRail(new Set(["coding"]));
-    expect(screen.getByRole("button", { name: "Coding Workbench" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
-
-  it("uses the dedicated governed-coding Lift glyph at the 19px navigation size (#2694)", () => {
+  it("uses the dedicated governed-coding Lift glyph at the 18px launcher size (#2694)", () => {
     renderRail();
     const button = screen.getByRole("button", { name: "Coding Workbench" });
     const icon = button.querySelector("svg");
-    expect(icon).toHaveAttribute("width", "19");
+    expect(icon).toHaveAttribute("width", "18");
     expect(icon).toHaveAttribute("aria-hidden", "true");
     expect(icon?.querySelector('path[d*="M16.4 6.5"]')).toBeInTheDocument();
     expect(icon?.querySelector('path[d*="M13.5 5.5"]')).not.toBeInTheDocument();
@@ -287,6 +295,9 @@ describe("LeftRail — theme-toggle aria-pressed (SH-01)", () => {
         onTool={vi.fn()}
         onNewChat={vi.fn()}
         onOpenFiles={vi.fn()}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={NO_LAUNCHED}
         theme="light"
         onToggleTheme={vi.fn()}
       />,
@@ -305,6 +316,9 @@ describe("LeftRail — theme-toggle aria-pressed (SH-01)", () => {
         onTool={vi.fn()}
         onNewChat={vi.fn()}
         onOpenFiles={vi.fn()}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={NO_LAUNCHED}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,
@@ -314,5 +328,85 @@ describe("LeftRail — theme-toggle aria-pressed (SH-01)", () => {
       "aria-pressed",
       "false",
     );
+  });
+});
+
+// Owner decision 2026-12-12: Chat and Coding Workbench are capped at the parallel-session limit;
+// their launchers open one more per click and show how many are open.
+describe("LeftRail — capped launchers", () => {
+  function renderCounts(
+    chat: number,
+    coding: number,
+    handlers: { readonly onNewChat?: () => void; readonly onNewWorkbench?: () => void } = {},
+  ): ReturnType<typeof render> {
+    return render(
+      <LeftRail
+        openTools={new Set(coding > 0 ? ["coding"] : [])}
+        onTool={vi.fn()}
+        onNewChat={handlers.onNewChat ?? vi.fn()}
+        onNewWorkbench={handlers.onNewWorkbench ?? vi.fn()}
+        onOpenFiles={vi.fn()}
+        chatCount={{ open: chat, limit: 5 }}
+        workbenchCount={{ open: coding, limit: 5 }}
+        theme="dark"
+        onToggleTheme={vi.fn()}
+      />,
+    );
+  }
+
+  it("shows no badge and no count description while none is open", () => {
+    renderCounts(0, 0);
+    for (const name of ["New chat", "Coding Workbench"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).not.toHaveAttribute("aria-describedby");
+      expect(button.textContent).toBe("");
+      expect(button).toHaveAttribute("data-tip", name);
+    }
+  });
+
+  it("names how many of the limit are open, keeping the button's own name", () => {
+    renderCounts(1, 3);
+    const chat = screen.getByRole("button", { name: "New chat" });
+    const workbench = screen.getByRole("button", { name: "Coding Workbench" });
+    expect(chat).toHaveAccessibleDescription("1 of 5 chats open");
+    expect(workbench).toHaveAccessibleDescription("3 of 5 Coding Workbenches open");
+    expect(workbench).toHaveAttribute("data-full", "false");
+    expect(workbench).toHaveAttribute(
+      "data-tip",
+      "Coding Workbench · 3 of 5 Coding Workbenches open",
+    );
+    expect(workbench.querySelector('[aria-hidden="true"][data-full]')?.textContent).toBe("3");
+    expect(workbench).not.toHaveAttribute("aria-pressed");
+  });
+
+  it("marks a launcher full at the limit and says so", () => {
+    renderCounts(5, 5);
+    const chat = screen.getByRole("button", { name: "New chat" });
+    expect(chat).toHaveAttribute("data-full", "true");
+    expect(chat).toHaveAccessibleDescription("5 of 5 chats open. Limit reached");
+    expect(chat.querySelector('[aria-hidden="true"][data-full="true"]')?.textContent).toBe("5");
+  });
+
+  it("opens one more Workbench per click and never toggles one closed", async () => {
+    const onNewWorkbench = vi.fn();
+    const user = userEvent.setup();
+    renderCounts(0, 2, { onNewWorkbench });
+    const workbench = screen.getByRole("button", { name: "Coding Workbench" });
+    await user.click(workbench);
+    await user.click(workbench);
+    expect(onNewWorkbench).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the counted launchers accessible in every state", async () => {
+    for (const [chat, coding] of [
+      [0, 0],
+      [1, 1],
+      [3, 3],
+      [5, 5],
+    ] as const) {
+      const { container, unmount } = renderCounts(chat, coding);
+      expect(await axe(container)).toHaveNoViolations();
+      unmount();
+    }
   });
 });

@@ -115,6 +115,11 @@ export interface WorkspaceApi {
   readonly cutSelectedWindows: () => WorkspaceClipboardCutResult;
   readonly pasteCopiedWindows: () => WorkspaceClipboardPasteResult;
   readonly close: (id: string) => void;
+  /**
+   * Closes like `close` and resolves whether the window left the workspace: `false` when a draft
+   * guard, a refused connection teardown or a close already in flight kept it open.
+   */
+  readonly closeSettled: (id: string) => Promise<boolean>;
   readonly minimize: (id: string) => void;
   readonly restore: (id: string) => void;
   readonly maximize: (id: string) => void;

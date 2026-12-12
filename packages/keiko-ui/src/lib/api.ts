@@ -4,6 +4,7 @@
  * Never logs response bodies.
  */
 
+import { admitDirectBrowserStreamAsync } from "./browser-stream-capacity";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
 
@@ -165,6 +166,7 @@ import type {
 import {
   isActivityLogReadinessSnapshot,
   isCredentialCustodyState,
+  isParallelSessionLimit,
   isMemoryReadinessSnapshot,
   isServerInstanceId,
   classifyInvalidActivityLogReadiness,
@@ -229,6 +231,7 @@ import {
   isBoundedText,
   isRecordValue,
 } from "./api-shared-primitives";
+import { withWorkbenchSlot } from "./workbench-slot";
 
 export { ApiError, GITHUB_ISSUE_BINDING_ID_MAX_CHARS, isBoundedText, isRecordValue };
 export { SHA256_HEX } from "./api-shared-primitives";
@@ -444,13 +447,18 @@ export type HealthSnapshot = Omit<HealthResponse, "diagnostics"> & {
 
 export async function fetchHealth(correlationId?: string): Promise<HealthSnapshot> {
   const response = await fetchJson<
-    Omit<HealthResponse, "diagnostics" | "memory" | "credentialCustody"> & {
+    Omit<
+      HealthResponse,
+      "diagnostics" | "memory" | "credentialCustody" | "parallelSessionLimit"
+    > & {
       readonly diagnostics?: unknown;
       readonly memory?: unknown;
       readonly credentialCustody?: unknown;
+      readonly parallelSessionLimit?: unknown;
     }
   >("/api/health", undefined, undefined, correlationId);
-  const { diagnostics, memory, instanceId, credentialCustody, ...health } = response;
+  const { diagnostics, memory, instanceId, credentialCustody, parallelSessionLimit, ...health } =
+    response;
   // The server instance identity is kept only in its closed shape; anything else is dropped (#4370).
   let snapshot: HealthSnapshot = isServerInstanceId(instanceId)
     ? { ...health, instanceId }
@@ -467,6 +475,9 @@ export async function fetchHealth(correlationId?: string): Promise<HealthSnapsho
   if (isMemoryReadinessSnapshot(memory)) snapshot = { ...snapshot, memory };
   // Credential custody is kept only as one of its closed states; any other value is dropped and
   // marked, so the workspace shows nothing for it and reports it once (#4358).
+  // The parallel-session limit is kept only in its closed range; the workspace defaults otherwise.
+  if (isParallelSessionLimit(parallelSessionLimit))
+    snapshot = { ...snapshot, parallelSessionLimit };
   if (isCredentialCustodyState(credentialCustody)) snapshot = { ...snapshot, credentialCustody };
   else if (credentialCustody !== undefined) {
     snapshot = { ...snapshot, credentialCustodyInvalid: true };
@@ -1730,6 +1741,8 @@ export interface StreamHandlers {
   readonly onReadConsent?: (payload: DesktopChatStreamReadConsentEvent["data"]) => void;
   readonly onToolExchange?: (payload: DesktopChatStreamToolExchangeEvent["data"]) => void;
   readonly onStarted?: (correlationId: string) => void;
+  /** The turn has waited long for a free connection (`true`), or got one after such a wait. */
+  readonly onConnectionWaiting?: (waiting: boolean) => void;
   readonly onToken: (text: string) => void;
   readonly onDone: (payload: SseDonePayload) => void;
   readonly onError: (payload: SseErrorPayload) => void;
@@ -2005,6 +2018,32 @@ export async function sendDesktopChatStream(
   correlationId = newClientCorrelationId(),
 ): Promise<void> {
   const isStreamEvent = await loadDesktopChatStreamEventGuard();
+  // A turn holds its connection while it streams, so it takes a slot of the origin's stream pool:
+  // however many Chats and Workbenches stream at once, a connection stays free for a Stop, an
+  // approval or a status read (#4681). A turn that waits for a slot starts once one frees up.
+  const release = await admitDirectBrowserStreamAsync(signal, {
+    correlationId,
+    onWaiting: (waiting) => {
+      handlers.onConnectionWaiting?.(waiting);
+    },
+  });
+  if (release === null) throw new DOMException("The chat turn was cancelled.", "AbortError");
+  try {
+    // Checked inside the try: a turn cancelled right after it got its slot gives the slot back.
+    signal.throwIfAborted();
+    await streamDesktopChatTurn(input, signal, handlers, correlationId, isStreamEvent);
+  } finally {
+    release();
+  }
+}
+
+async function streamDesktopChatTurn(
+  input: SendDesktopChatInput,
+  signal: AbortSignal,
+  handlers: StreamHandlers,
+  correlationId: string,
+  isStreamEvent: Awaited<ReturnType<typeof loadDesktopChatStreamEventGuard>>,
+): Promise<void> {
   const requestInit: RequestInit = {
     method: "POST",
     body: JSON.stringify(input),
@@ -3110,16 +3149,23 @@ export async function requestEditorRenameApply(
 export async function postEditorAgentSessionSnapshot(
   snapshot: EditorAgentSessionSnapshot,
   bridgeDecisionCapability?: string,
+  workbenchSlot?: number,
 ): Promise<EditorAgentSnapshotResponse> {
-  return fetchJson("/api/editor/agent/snapshot", {
-    method: "POST",
-    body: JSON.stringify({
-      schemaVersion: snapshot.schemaVersion,
-      kind: "snapshot",
-      snapshot,
-      ...(bridgeDecisionCapability === undefined ? {} : { bridgeDecisionCapability }),
-    }),
-  });
+  return fetchJson(
+    "/api/editor/agent/snapshot",
+    withWorkbenchSlot(
+      {
+        method: "POST",
+        body: JSON.stringify({
+          schemaVersion: snapshot.schemaVersion,
+          kind: "snapshot",
+          snapshot,
+          ...(bridgeDecisionCapability === undefined ? {} : { bridgeDecisionCapability }),
+        }),
+      },
+      workbenchSlot,
+    ),
+  );
 }
 
 export async function queueEditorAgentAction(

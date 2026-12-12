@@ -52,6 +52,12 @@ import {
   readActivityLogSince,
 } from "./lib/activity-log-files.mjs";
 import {
+  LAUNCHER_SECRET_CHANNEL_ENV,
+  LAUNCHER_SECRET_STDIN_CHANNEL,
+  writeLauncherSecret,
+} from "./lib/dev-launcher-secret.mjs";
+import { pairSmokeBrowser, unpairedRefusalProblem } from "./lib/smoke-browser-pairing.mjs";
+import {
   PINNED_YARN,
   PINNED_YARN_NAME,
   yarnLocatorParts,
@@ -90,8 +96,8 @@ function fail(message) {
 }
 
 export class SmokeGateFailure extends Error {
-  constructor(message) {
-    super(message);
+  constructor(message, options) {
+    super(message, options);
     this.name = "SmokeGateFailure";
   }
 }
@@ -100,8 +106,8 @@ export function isSmokeGateFailure(error) {
   return error instanceof SmokeGateFailure;
 }
 
-function smokeGateFailure(message) {
-  return new SmokeGateFailure(message);
+function smokeGateFailure(message, options) {
+  return new SmokeGateFailure(message, options);
 }
 
 function initialNpmInstallTimeoutMs() {
@@ -2677,14 +2683,14 @@ async function waitForHealth(
   lastError = "health endpoint did not respond",
 ) {
   if (Date.now() >= deadline) {
-    fail(
+    throw smokeGateFailure(
       `keiko ui did not become healthy within ${String(UI_HEALTH_TIMEOUT_MS)}ms: ${lastError}\n` +
         `stdout:\n${stdoutChunks.join("")}\n` +
         `stderr:\n${stderrChunks.join("")}`,
     );
   }
   if (child.exitCode !== null) {
-    fail(
+    throw smokeGateFailure(
       `keiko ui exited ${String(child.exitCode)} before /api/health was reachable.\n` +
         `stdout:\n${stdoutChunks.join("")}\n` +
         `stderr:\n${stderrChunks.join("")}`,
@@ -2702,20 +2708,52 @@ async function waitForHealth(
   return waitForHealth(baseUrl, child, stdoutChunks, stderrChunks, deadline, nextError);
 }
 
-async function stopChild(child) {
-  if (child.exitCode !== null) return;
-  child.kill("SIGTERM");
-  await Promise.race([
-    new Promise((resolvePromise) => child.once("exit", () => resolvePromise())),
-    sleep(5_000).then(() => {
-      if (child.exitCode === null) {
-        child.kill("SIGKILL");
-      }
-    }),
-  ]);
+const CHILD_TERM_GRACE_MS = 5_000;
+const CHILD_REAP_LIMIT_MS = 15_000;
+
+function reapLimit(closed) {
+  return new Promise((resolvePromise) => {
+    const limit = globalThis.setTimeout(() => resolvePromise(false), CHILD_REAP_LIMIT_MS);
+    void closed.then(() => globalThis.clearTimeout(limit));
+  });
 }
 
-async function assertQiRouteReachable(baseUrl) {
+// The child's close (exit plus closed stdio), captured when it is spawned, so a child that already
+// exited while a descendant still holds its output is awaited too.
+const childCloses = new WeakMap();
+
+export function trackChildClose(child) {
+  let closed = childCloses.get(child);
+  if (closed === undefined) {
+    closed = new Promise((resolvePromise) => {
+      child.once("close", () => resolvePromise(true));
+    });
+    childCloses.set(child, closed);
+  }
+  return closed;
+}
+
+// Stops the UI child and resolves only once it exited and its stdio closed, so the caller never
+// removes the fixture under a live process; a child that cannot be reaped fails the smoke.
+export async function stopChild(child) {
+  const closed = trackChildClose(child);
+  if (child.exitCode !== null || child.signalCode !== null) {
+    if (!(await Promise.race([closed, reapLimit(closed)])))
+      throw smokeGateFailure("keiko ui child output did not close after it exited");
+    return;
+  }
+  child.kill("SIGTERM");
+  const escalate = globalThis.setTimeout(() => child.kill("SIGKILL"), CHILD_TERM_GRACE_MS);
+  try {
+    if (!(await Promise.race([closed, reapLimit(closed)]))) {
+      throw smokeGateFailure("keiko ui child could not be reaped after SIGKILL");
+    }
+  } finally {
+    globalThis.clearTimeout(escalate);
+  }
+}
+
+async function assertQiRouteReachable(baseUrl, uiFetch) {
   // Issue #284 AC4: prove the Quality Intelligence BFF seam is reachable on the PACKED artifact and
   // that its evidence-directory path resolves cross-platform. This GET drives the QI local store's
   // directory resolution (resolveEvidenceDir -> existingQiBaseDir) without requiring a model, so it
@@ -2729,13 +2767,15 @@ async function assertQiRouteReachable(baseUrl) {
   // property a unit test cannot express: that the route is reachable and the evidence-dir path
   // resolves on the packed artifact, per OS. The `!Array.isArray` check also fails closed on a
   // null / malformed `runs` shape, so the empty and the malformed cases both surface clearly.
-  const res = await globalThis.fetch(`${baseUrl}/api/quality-intelligence/runs`);
+  const res = await uiFetch(`${baseUrl}/api/quality-intelligence/runs`);
   if (!res.ok) {
-    fail(`keiko ui GET /api/quality-intelligence/runs exited with HTTP ${String(res.status)}`);
+    throw smokeGateFailure(
+      `keiko ui GET /api/quality-intelligence/runs exited with HTTP ${String(res.status)}`,
+    );
   }
   const payload = await res.json();
   if (!Array.isArray(payload.runs)) {
-    fail(
+    throw smokeGateFailure(
       `keiko ui QI runs response did not contain runs[]: ${JSON.stringify(payload).slice(0, 200)}`,
     );
   }
@@ -2757,20 +2797,22 @@ function seedNestedRepositoryPickerFixture(tmp) {
 
 function assertNestedRepositoryFirstSearchResult(first, expectedRepoRoot) {
   if (!samePath(first?.root, expectedRepoRoot)) {
-    fail(
+    throw smokeGateFailure(
       "repository picker search did not rebase the first nested repo result " +
         `to ${expectedRepoRoot}: ${JSON.stringify(first).slice(0, 240)}`,
     );
   }
   if (first.path !== "packages/keiko-editor/src/range.ts") {
-    fail(`repository picker search returned non-canonical first path: ${String(first.path)}`);
+    throw smokeGateFailure(
+      `repository picker search returned non-canonical first path: ${String(first.path)}`,
+    );
   }
   if (
     first.fileRole !== "source" ||
     first.matchQuality !== "exact" ||
     first.rootKind !== "nested-git-root"
   ) {
-    fail(
+    throw smokeGateFailure(
       "repository picker search first result metadata was not source/exact/nested-git-root: " +
         JSON.stringify(first).slice(0, 240),
     );
@@ -2782,20 +2824,20 @@ function assertGeneratedRepositorySearchFixture(payload) {
     (entry) => entry.path === "StorybookStatic/assets/range.ts",
   );
   if (generated?.fileRole !== "generated" || generated.rootKind !== "selected-root") {
-    fail(
+    throw smokeGateFailure(
       "repository picker search generated fixture metadata was not generated/selected-root: " +
         JSON.stringify(generated).slice(0, 240),
     );
   }
 }
 
-async function assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp) {
+async function assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch) {
   const expectedRepoRoot = seedNestedRepositoryPickerFixture(tmp);
-  const res = await globalThis.fetch(
+  const res = await uiFetch(
     `${baseUrl}/api/files/search?root=${encodeURIComponent(tmp)}&query=range&limit=10`,
   );
   if (!res.ok) {
-    fail(
+    throw smokeGateFailure(
       `keiko ui GET /api/files/search for repository picker exited with HTTP ${String(res.status)}`,
     );
   }
@@ -2804,7 +2846,9 @@ async function assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp) {
   assertNestedRepositoryFirstSearchResult(first, expectedRepoRoot);
   assertGeneratedRepositorySearchFixture(payload);
   if (payload.results?.some((entry) => entry.path === "Keiko/packages/keiko-editor/src/range.ts")) {
-    fail("repository picker search leaked the parent-folder label into a result path");
+    throw smokeGateFailure(
+      "repository picker search leaked the parent-folder label into a result path",
+    );
   }
 }
 
@@ -2846,19 +2890,37 @@ function samePath(a, b) {
   return [...left].some((candidate) => right.has(candidate));
 }
 
-async function assertUiLaunchProject(baseUrl, tmp) {
+async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
   const expectedProjectPath = realpathSync(tmp);
-  const projectsRes = await globalThis.fetch(`${baseUrl}/api/projects`);
+  const projectsRes = await uiFetch(`${baseUrl}/api/projects`);
   if (!projectsRes.ok) {
-    fail(`keiko ui GET /api/projects exited with HTTP ${String(projectsRes.status)}`);
+    throw smokeGateFailure(
+      `keiko ui GET /api/projects exited with HTTP ${String(projectsRes.status)}`,
+    );
   }
   const projectsPayload = await projectsRes.json();
   const launchProject = projectsPayload.projects?.[0];
   if (!samePath(launchProject?.path, expectedProjectPath)) {
-    fail(`keiko ui did not select launch cwd; first project was ${String(launchProject?.path)}`);
+    throw smokeGateFailure(
+      `keiko ui did not select launch cwd; first project was ${String(launchProject?.path)}`,
+    );
   }
   if (launchProject.available !== true) {
-    fail("keiko ui launch cwd project is not available");
+    throw smokeGateFailure("keiko ui launch cwd project is not available");
+  }
+}
+
+/** Proves the product API refuses an unpaired request, then pairs like the launcher. */
+async function pairedSmokeFetch(baseUrl, pairingSecret) {
+  const unpaired = await unpairedRefusalProblem(baseUrl, "/api/projects");
+  if (unpaired !== undefined) throw smokeGateFailure(`keiko ui ${unpaired}`);
+  try {
+    return await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot);
+  } catch (error) {
+    // The phase and the transport cause stay attached for the report after cleanup.
+    throw smokeGateFailure(error instanceof Error ? error.message : String(error), {
+      cause: error,
+    });
   }
 }
 
@@ -2867,38 +2929,48 @@ export async function assertPackagedUi(tmp) {
   const staticRoot = join(packageRoot, "dist", "ui", "static");
   const hashesFile = join(packageRoot, "dist", "ui", "csp-hashes.json");
   if (!existsSync(staticRoot)) {
-    fail(`installed tarball missing packaged UI static root at ${staticRoot}`);
+    throw smokeGateFailure(`installed tarball missing packaged UI static root at ${staticRoot}`);
   }
   if (readdirSync(staticRoot).length === 0) {
-    fail(`installed packaged UI static root is empty: ${staticRoot}`);
+    throw smokeGateFailure(`installed packaged UI static root is empty: ${staticRoot}`);
   }
   if (!existsSync(hashesFile)) {
-    fail(`installed tarball missing packaged UI CSP hashes at ${hashesFile}`);
+    throw smokeGateFailure(`installed tarball missing packaged UI CSP hashes at ${hashesFile}`);
   }
   const bin = join(packageRoot, "dist", "cli", "index.js");
   const port = await reserveUiPort();
   const baseUrl = `http://127.0.0.1:${String(port)}`;
   const stdoutChunks = [];
   const stderrChunks = [];
+  // The browser API answers a paired person only (ADR-0141). The smoke pairs the way the launcher
+  // does: it hands the server a one-process pairing secret on stdin and redeems an attestation.
+  const pairingSecret = randomBytes(32).toString("hex");
   const child = spawn(process.execPath, [bin, "ui", "--port", String(port)], {
     cwd: tmp,
-    env: { ...process.env, KEIKO_OS_KEYCHAIN: "off" },
-    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      KEIKO_OS_KEYCHAIN: "off",
+      [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
+    },
+    stdio: ["pipe", "pipe", "pipe"],
   });
+  trackChildClose(child);
+  writeLauncherSecret(child, pairingSecret);
   child.stdout?.on("data", (chunk) => stdoutChunks.push(String(chunk)));
   child.stderr?.on("data", (chunk) => stderrChunks.push(String(chunk)));
   try {
     await waitForHealth(baseUrl, child, stdoutChunks, stderrChunks);
-    await assertUiLaunchProject(baseUrl, tmp);
-    await assertQiRouteReachable(baseUrl);
-    await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp);
+    const uiFetch = await pairedSmokeFetch(baseUrl, pairingSecret);
+    await assertUiLaunchProject(baseUrl, tmp, uiFetch);
+    await assertQiRouteReachable(baseUrl, uiFetch);
+    await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
     const home = await globalThis.fetch(`${baseUrl}/`);
     if (!home.ok) {
-      fail(`keiko ui GET / exited with HTTP ${String(home.status)}`);
+      throw smokeGateFailure(`keiko ui GET / exited with HTTP ${String(home.status)}`);
     }
     const html = await home.text();
     if (!html.includes("Keiko")) {
-      fail("keiko ui home page did not contain the Keiko shell marker");
+      throw smokeGateFailure("keiko ui home page did not contain the Keiko shell marker");
     }
   } finally {
     await stopChild(child);
@@ -3197,5 +3269,12 @@ async function main() {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main();
+  try {
+    await main();
+  } catch (error) {
+    // A gate failure raised inside the installed UI or artifact scope is reported only after that
+    // scope has stopped the UI and removed its directories.
+    if (!isSmokeGateFailure(error)) throw error;
+    fail(error.message);
+  }
 }

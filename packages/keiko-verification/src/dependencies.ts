@@ -24,8 +24,9 @@
 // still held to the same rule.
 
 import { createHash } from "node:crypto";
-import { join, relative, sep } from "node:path";
-import { redact } from "@oscharko-dev/keiko-security";
+import { rmSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
+import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
   CommandTimeoutError,
@@ -57,6 +58,7 @@ import { hostShellRefusal } from "./hostShellDependencies.js";
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
+  writeRegistryEgressUserconfig,
   type RegistryEgressCounts,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
@@ -204,6 +206,8 @@ export interface DependencyBootstrapDeps {
   readonly onTerminated?: RunCommandDeps["onTerminated"];
   readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"];
   readonly platform?: RunCommandDeps["platform"];
+  /** Where Windows' DACL tool reports a refusal while the proxy credential is protected. */
+  readonly securityLogSink?: SecurityLogSink | undefined;
   // Starts the registry egress proxy the install runs behind; tests inject their own.
   readonly startEgressProxy?: (() => Promise<RegistryEgressProxy>) | undefined;
   readonly onFailure?:
@@ -1041,7 +1045,7 @@ function settled(
   };
 }
 
-function installDeps(deps: DependencyBootstrapDeps, egressProxyUrl: string): RunCommandDeps {
+function installDeps(deps: DependencyBootstrapDeps, egressUserconfig: string): RunCommandDeps {
   return {
     workspace: deps.workspace,
     policy: {
@@ -1054,7 +1058,7 @@ function installDeps(deps: DependencyBootstrapDeps, egressProxyUrl: string): Run
       // Host network, reached only through the registry egress proxy (registryEgress.ts).
       pinnedEnv: {
         ...DEFAULT_SANDBOX_POLICY.pinnedEnv,
-        ...registryEgressEnv(egressProxyUrl, DEPENDENCY_APPROVED_REGISTRY),
+        ...registryEgressEnv(egressUserconfig, DEPENDENCY_APPROVED_REGISTRY),
       },
     },
     commandRules: DEPENDENCY_INSTALL_COMMAND_RULES,
@@ -1166,7 +1170,7 @@ async function executeDependencyBootstrap(
   }
   try {
     assertInstallDirectory(deps.workspace.root, deps.fs);
-    const outcome = await installBehindProxy(plan.lockfile, deps, proxy.url, startedAt);
+    const outcome = await installWithProxyCredential(plan.lockfile, deps, proxy, startedAt);
     const checked = withEgress(outcome, proxy.counts(), proxy.fault());
     if (checked.summary.state === "installed")
       recordCompletedInstall(deps.workspace.root, deps.fs, deps.dependencyInstallTarget);
@@ -1225,10 +1229,29 @@ function withEgress(
   };
 }
 
+// The proxy credential reaches npm in an owner-only user configuration inside the execution root,
+// which exists for this install only (registryEgress.ts).
+async function installWithProxyCredential(
+  lockfile: VerificationLockfileState,
+  deps: DependencyBootstrapDeps,
+  proxy: RegistryEgressProxy,
+  startedAt: number,
+): Promise<DependencyBootstrapOutcome> {
+  const userconfig = writeRegistryEgressUserconfig(deps.workspace.root, proxy, {
+    platform: deps.platform,
+    securityLogSink: deps.securityLogSink,
+  });
+  try {
+    return await installBehindProxy(lockfile, deps, userconfig, startedAt);
+  } finally {
+    rmSync(dirname(userconfig), { recursive: true, force: true });
+  }
+}
+
 async function installBehindProxy(
   lockfile: VerificationLockfileState,
   deps: DependencyBootstrapDeps,
-  egressProxyUrl: string,
+  egressUserconfig: string,
   startedAt: number,
 ): Promise<DependencyBootstrapOutcome> {
   try {
@@ -1241,7 +1264,7 @@ async function installBehindProxy(
         signal: deps.signal ?? new AbortController().signal,
       },
       {
-        ...installDeps(deps, egressProxyUrl),
+        ...installDeps(deps, egressUserconfig),
         // Named at the call site, so this file alone proves the termination-evidence wiring
         // (scripts/__tests__/run-command-evidence-wiring.test.mjs): an install the boundary kills
         // leaves the same evidence as every governed step.

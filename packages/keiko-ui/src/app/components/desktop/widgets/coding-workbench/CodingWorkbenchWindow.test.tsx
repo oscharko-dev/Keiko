@@ -15,6 +15,7 @@ import { SELECTION_MISMATCH_ERROR_CODE } from "@/lib/coding-workbench-runtime-mu
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
+import { ApiError } from "@/lib/api-shared-primitives";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1616,6 +1617,41 @@ describe("CodingWorkbenchWindow", () => {
         "Investigate the failing test",
       ),
     );
+  });
+
+  // A save the server refuses once the browser session has ended keeps the typed task and says so,
+  // with a retry that persists it once the session is paired again, as Chat does.
+  it("shows a refused draft save, keeps the task text and saves it on retry", async () => {
+    const user = userEvent.setup();
+    vi.mocked(readCodingWorkbenchDraft).mockReset().mockResolvedValue({ text: "", revision: 0 });
+    vi.mocked(writeCodingWorkbenchDraft)
+      .mockReset()
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "Session required", 401))
+      .mockImplementation(async (_id, update) => ({
+        text: update.text,
+        revision: update.expectedRevision + 1,
+      }));
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: actions() });
+    render(<CodingWorkbenchWindow draftKey="coding" selectedRoot="/repo" />);
+    await waitFor(() => expect(readCodingWorkbenchDraft).toHaveBeenCalled());
+    await user.type(screen.getByLabelText("Task instructions"), "Keep me");
+
+    const message = await screen.findByText(/This draft has not been saved/u);
+    const notice = message.closest('[role="alert"]');
+    if (!(notice instanceof HTMLElement)) throw new Error("draft notice is not an alert");
+    expect(screen.getByLabelText("Task instructions")).toHaveValue("Keep me");
+
+    await user.click(within(notice).getByRole("button", { name: "Retry draft save" }));
+    await waitFor(() =>
+      expect(writeCodingWorkbenchDraft).toHaveBeenLastCalledWith("coding", {
+        text: "Keep me",
+        expectedRevision: expect.any(Number) as unknown as number,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/This draft has not been saved/u)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("Task instructions")).toHaveValue("Keep me");
   });
 
   // #4068: a Workbench window restored under an id the server keeps no drafts for stays local, so it

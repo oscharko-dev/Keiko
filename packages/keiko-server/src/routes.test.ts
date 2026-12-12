@@ -16,7 +16,12 @@ import {
   resetActivityLogLossCountersForTests,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { API_ROUTES, isApiPath, matchRoute, STREAMING, type RouteContext } from "./routes.js";
-import { isServerInstanceId } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  DEFAULT_PARALLEL_SESSION_LIMIT,
+  isServerInstanceId,
+  MAX_PARALLEL_SESSION_LIMIT,
+  PARALLEL_SESSION_LIMIT_ENV,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { SERVER_INSTANCE_ID } from "./server-instance.js";
 import {
   checkActivityLogReadiness,
@@ -45,6 +50,37 @@ const stubDeps: UiHandlerDeps = {
 };
 
 describe("API route contract", () => {
+  it("classifies every route and limits the routes without browser authority", () => {
+    const byAuthority = (authority: string): string[] =>
+      API_ROUTES.filter((route) => route.authority === authority)
+        .map((route) => `${route.method} ${route.pattern}`)
+        .sort();
+    expect(
+      API_ROUTES.every(({ authority }) => ["human", "runtime", "public"].includes(authority)),
+    ).toBe(true);
+    expect(byAuthority("public")).toEqual([
+      "GET /api/coding-workbench/app-session/browser",
+      "GET /api/health",
+      "POST /api/coding-workbench/app-session/browser/challenge",
+      "POST /api/coding-workbench/app-session/browser/prove",
+      "POST /api/coding-workbench/app-session/browser/request",
+      "POST /api/coding-workbench/app-session/local-session",
+      "POST /api/coding-workbench/app-session/open-browser",
+      "POST /api/coding-workbench/app-session/pair",
+      "POST /api/coding-workbench/app-session/pairing-failure",
+      "POST /api/coding-workbench/app-session/sign-out",
+    ]);
+    expect(byAuthority("runtime")).toEqual([
+      "DELETE /api/coding-sidecar/mcp/:relayId",
+      "GET /api/coding-sidecar/mcp/:relayId",
+      "GET /api/coding-sidecar/repository/:relayId/*path",
+      "HEAD /api/coding-sidecar/repository/:relayId/*path",
+      "POST /api/coding-sidecar/gateway/chat/completions",
+      "POST /api/coding-sidecar/mcp/:relayId",
+      "POST /api/coding-sidecar/tool",
+    ]);
+  });
+
   it("does not mount provider-native realtime assistant tool routes", () => {
     for (const pattern of [
       "/api/voice/realtime/grounded-tool",
@@ -686,6 +722,7 @@ describe("health handler", () => {
         version: SDK_VERSION,
         diagnostics: currentActivityLogReadiness(),
         instanceId: SERVER_INSTANCE_ID,
+        parallelSessionLimit: DEFAULT_PARALLEL_SESSION_LIMIT,
       },
     });
     expect(isServerInstanceId(SERVER_INSTANCE_ID)).toBe(true);
@@ -693,6 +730,24 @@ describe("health handler", () => {
     expect(isActivityLogReadinessSnapshot(Reflect.get(result.body as object, "diagnostics"))).toBe(
       true,
     );
+  });
+
+  it("reports the configured parallel-session limit, clamped, and the default otherwise", async () => {
+    const route = API_ROUTES.find((r) => r.pattern === "/api/health");
+    const limitFor = async (raw: string | undefined): Promise<unknown> => {
+      const deps = {
+        ...stubDeps,
+        env: raw === undefined ? {} : { [PARALLEL_SESSION_LIMIT_ENV]: raw },
+      };
+      const result = await route?.handler(emptyCtx, deps);
+      if (result === undefined || result === STREAMING) throw new Error("expected a RouteResult");
+      return Reflect.get(result.body as object, "parallelSessionLimit");
+    };
+    expect(await limitFor(undefined)).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
+    expect(await limitFor("3")).toBe(3);
+    expect(await limitFor("999")).toBe(MAX_PARALLEL_SESSION_LIMIT);
+    expect(await limitFor("0")).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
+    expect(await limitFor("five")).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
   });
 
   // Review 4050605306: a throwing storage check froze the last "ready" snapshot, and on a cold start

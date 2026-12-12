@@ -14,7 +14,7 @@ import {
   logTaskWorkspaceRepositoryRegistration,
   logTaskWorkspaceRootIdentityReleased,
 } from "./deps-activity.js";
-import { stopRuntimeThenMcp } from "./deps.js";
+import { stopEveryWorkbench, stopRuntimeThenMcp } from "./deps.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -184,6 +184,58 @@ describe("logTaskWorkspaceManifestReconnected — Activity Log proof", () => {
 
 // #4279 (lifecycle audit): MCP connections closed first, and a close that threw left the coding
 // runtime's process running with nothing left to stop it.
+// #4681: one Workbench's stop threw while another was still stopping; disposal went on to close the
+// shared MCP connections and the store under the Workbench that still needed them.
+describe("stopEveryWorkbench", () => {
+  it("waits for every Workbench to stop before it reports the first fault", async () => {
+    let release: (() => void) | undefined;
+    let heldSettled = false;
+    const held = new Promise<{ ok: boolean }>((resolve) => {
+      release = (): void => {
+        heldSettled = true;
+        resolve({ ok: true });
+      };
+    });
+    let closedShared = false;
+    const stopped = stopRuntimeThenMcp(
+      (): ReturnType<typeof stopEveryWorkbench> =>
+        stopEveryWorkbench([
+          (): typeof held => Promise.reject(new Error("stop fault")),
+          (): typeof held => held,
+        ]),
+      (): Promise<void> => {
+        expect(heldSettled).toBe(true);
+        closedShared = true;
+        return Promise.resolve();
+      },
+    );
+    // Far more turns than a rejection needs to travel through the stop chain.
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    expect(closedShared).toBe(false);
+
+    release?.();
+
+    await expect(stopped).resolves.toMatchObject({
+      outcome: "faulted",
+      failure: { message: "stop fault" },
+    });
+    expect(closedShared).toBe(true);
+  });
+
+  it("reports a refusal from any Workbench and no stop at all as not applicable", async () => {
+    await expect(
+      stopEveryWorkbench([
+        (): Promise<{ ok: boolean }> => Promise.resolve({ ok: true }),
+        (): Promise<{ ok: boolean }> => Promise.resolve({ ok: false }),
+      ]),
+    ).resolves.toBe("refused");
+    await expect(
+      stopEveryWorkbench([(): Promise<{ ok: boolean }> => Promise.resolve({ ok: true })]),
+    ).resolves.toBe("ended");
+    await expect(stopEveryWorkbench([])).resolves.toBe("not-applicable");
+  });
+});
+
 describe("stopRuntimeThenMcp", () => {
   it("stops the runtime first, and still stops it when closing MCP fails", async () => {
     const order: string[] = [];

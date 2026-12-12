@@ -17,7 +17,14 @@ import {
 import { ApiError } from "./api";
 import { clientErrorSummary } from "./client-error-summary";
 import { reportClientDiagnostic } from "./client-diagnostics";
-import { bffFetchJson, newClientCorrelationId, CORRELATION_HEADER } from "./http";
+import {
+  bffFetchJson,
+  newClientCorrelationId,
+  parseBffErrorBody,
+  CORRELATION_HEADER,
+} from "./http";
+
+import { withWorkbenchSlot, workbenchSlotHeaders } from "./workbench-slot";
 
 const CHANNEL_PATH = "/api/coding-workbench/app-session/channel";
 const CHANNEL_STREAM_PATH = `${CHANNEL_PATH}/stream`;
@@ -49,10 +56,14 @@ function channelValidator(path: string, value: unknown): CodingAppSessionChannel
 /** Read the latest authenticated activity projection without putting authority in a URL. */
 export function getCodingAppSessionChannelSnapshot(
   signal?: AbortSignal,
+  workbenchSlot?: number,
 ): Promise<CodingAppSessionChannelSnapshot> {
   return bffFetchJson(
     CHANNEL_PATH,
-    { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+    withWorkbenchSlot(
+      { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+      workbenchSlot,
+    ),
     { validator: channelValidator },
   );
 }
@@ -129,6 +140,8 @@ export interface CodingAppSessionStreamInput {
   readonly signal: AbortSignal;
   readonly onSnapshot: (snapshot: CodingAppSessionChannelSnapshot) => void;
   readonly fetchImpl?: typeof globalThis.fetch;
+  /** The Coding Workbench whose activity this stream follows; absent is the first one. */
+  readonly workbenchSlot?: number;
 }
 
 /**
@@ -143,12 +156,26 @@ export async function streamCodingAppSessionChannelSnapshots(
   // it a stream failure cannot be traced UI -> server the way every other request can.
   const response = await (input.fetchImpl ?? globalThis.fetch)(CHANNEL_STREAM_PATH, {
     cache: "no-store",
-    headers: { Accept: "text/event-stream", [CORRELATION_HEADER]: newClientCorrelationId() },
+    headers: {
+      Accept: "text/event-stream",
+      [CORRELATION_HEADER]: newClientCorrelationId(),
+      ...workbenchSlotHeaders(input.workbenchSlot),
+    },
     signal: input.signal,
   });
-  if (!response.ok) throw streamError(response.status);
+  if (!response.ok) throw await streamRefusal(response);
   if (response.body === null) throw streamError(502);
   await consumeStream(response.body.getReader(), input);
+}
+
+// The ingress refusal of a missing browser session keeps its own code, as on every other BFF
+// read, so the stream's owner can tell a lost session from an unavailable stream.
+async function streamRefusal(response: Response): Promise<ApiError> {
+  if (response.status !== 401) return streamError(response.status);
+  const body = await parseBffErrorBody(response, undefined);
+  return body.code === "BROWSER_SESSION_REQUIRED"
+    ? new ApiError(body.code, body.message, 401)
+    : streamError(401);
 }
 
 function streamError(status: number): ApiError {

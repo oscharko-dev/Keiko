@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { WebSocket } from "ws";
 import { createUiServer, UI_HOST } from "./server.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { CORRELATION_HEADER } from "./correlation.js";
 import { MAX_VOICE_CONTROL_FRAME_BYTES } from "./voice-realtime.js";
@@ -138,11 +139,14 @@ function depsWithChat(overrides: Partial<UiHandlerDeps>): { deps: UiHandlerDeps;
 }
 
 let server: Server | undefined;
+let pairedCookie: string | undefined;
+let pairedFixture: ReturnType<typeof createPairedBrowserFixture> | undefined;
 
 afterEach(async () => {
   resetServerLogger();
   const current = server;
   server = undefined;
+  pairedCookie = undefined;
   if (current !== undefined) {
     await new Promise<void>((res) => {
       current.close(() => {
@@ -156,13 +160,17 @@ async function boot(
   handlerDeps: UiHandlerDeps,
   liveDictationInitialFrameTimeoutMs?: number,
 ): Promise<number> {
+  pairedFixture = createPairedBrowserFixture();
+  const { channel, cookie } = pairedFixture;
+  pairedCookie = cookie;
+  const deps = { ...handlerDeps, codingAppSessionChannel: channel };
   const staticRoot = tmpdir();
   const csp = "default-src 'none'";
   const probe = createUiServer({
     staticRoot,
     csp,
     port: 0,
-    handlerDeps,
+    handlerDeps: deps,
     ...(liveDictationInitialFrameTimeoutMs === undefined
       ? {}
       : { liveDictationInitialFrameTimeoutMs }),
@@ -181,7 +189,7 @@ async function boot(
     staticRoot,
     csp,
     port,
-    handlerDeps,
+    handlerDeps: deps,
     ...(liveDictationInitialFrameTimeoutMs === undefined
       ? {}
       : { liveDictationInitialFrameTimeoutMs }),
@@ -195,6 +203,7 @@ async function boot(
 
 interface Client {
   readonly opened: boolean;
+  readonly status?: number | undefined;
   readonly ws?: WebSocket;
   // Queue-based reader so messages emitted back-to-back are never dropped between awaits.
   readonly next?: () => Promise<Record<string, unknown>>;
@@ -202,13 +211,19 @@ interface Client {
 
 function connect(
   port: number,
-  options: { path?: string; headers?: Record<string, string>; omitOrigin?: boolean } = {},
+  options: {
+    path?: string;
+    headers?: Record<string, string>;
+    omitOrigin?: boolean;
+    omitCookie?: boolean;
+  } = {},
 ): Promise<Client> {
   const path = options.path ?? "/api/voice/control";
   // A browser always sends Origin on a WS handshake; default to a loopback Origin so the accept tests
   // mirror a real browser. `omitOrigin` / an explicit Origin header exercise the gate's edge cases.
   const headers: Record<string, string> = {
     ...(options.omitOrigin === true ? {} : { Origin: `http://${UI_HOST}:${String(port)}` }),
+    ...(options.omitCookie === true || pairedCookie === undefined ? {} : { Cookie: pairedCookie }),
     ...(options.headers ?? {}),
   };
   return new Promise((resolve) => {
@@ -234,9 +249,9 @@ function connect(
     ws.once("open", () => {
       resolve({ opened: true, ws, next });
     });
-    ws.once("unexpected-response", () => {
+    ws.once("unexpected-response", (_request, response) => {
       ws.terminate();
-      resolve({ opened: false });
+      resolve({ opened: false, status: response.statusCode });
     });
     ws.once("error", () => {
       resolve({ opened: false });
@@ -1098,6 +1113,129 @@ describe("WebSocket voice control upgrade — protocol behavior", () => {
     }
   });
 
+  it("resumes a detached negotiation only for the browser session that created it", async () => {
+    const { deps, chat } = depsWithChat({ config: voiceConfig(true), configPresent: true });
+    const port = await boot(deps);
+    const ownerCookie = pairedCookie ?? "";
+    const { ws: first, next: nextFirst } = expectOpen(await connect(port));
+    first.send(sessionCreate(chat.id));
+    await nextFirst();
+    await nextFirst();
+    const detached = nextClose(first);
+    first.close();
+    await detached;
+
+    const otherCookie = pairedFixture?.mintCookie() ?? "";
+    const { ws: foreign } = expectOpen(
+      await connect(port, { omitCookie: true, headers: { Cookie: otherCookie } }),
+    );
+    const refused = nextClose(foreign);
+    foreign.send(sessionCreate(chat.id));
+    expect(await refused).toBe(1008);
+
+    const { ws: resumed, next: nextResumed } = expectOpen(
+      await connect(port, { omitCookie: true, headers: { Cookie: ownerCookie } }),
+    );
+    try {
+      resumed.send(sessionCreate(chat.id));
+      expect(await nextResumed()).toMatchObject({ kind: "session.created" });
+    } finally {
+      resumed.close();
+    }
+  });
+
+  it("drops the stored negotiation when its browser session is revoked", async () => {
+    const { deps, chat } = depsWithChat({ config: voiceConfig(true), configPresent: true });
+    const port = await boot(deps);
+    const ownerCookie = pairedCookie ?? "";
+    const { ws: first, next: nextFirst } = expectOpen(await connect(port));
+    first.send(sessionCreate(chat.id));
+    await nextFirst();
+    await nextFirst();
+    const ended = nextClose(first);
+    pairedFixture?.channel.signOut(ownerCookie.slice(ownerCookie.indexOf("=") + 1));
+    expect(await ended).toBe(1008);
+
+    // Nothing of the revoked session is resumable: the same identity starts a fresh negotiation
+    // for the next browser session instead of meeting the old one's binding.
+    const successor = pairedFixture?.mintCookie() ?? "";
+    const { ws: fresh, next: nextFresh } = expectOpen(
+      await connect(port, { omitCookie: true, headers: { Cookie: successor } }),
+    );
+    try {
+      fresh.send(sessionCreate(chat.id));
+      expect(await nextFresh()).toMatchObject({ kind: "session.created", seq: 0 });
+    } finally {
+      fresh.close();
+    }
+  });
+
+  it("drops a detached negotiation once its browser session is revoked", async () => {
+    const { deps, chat } = depsWithChat({ config: voiceConfig(true), configPresent: true });
+    const port = await boot(deps);
+    const ownerCookie = pairedCookie ?? "";
+    const { ws: first, next: nextFirst } = expectOpen(await connect(port));
+    first.send(sessionCreate(chat.id));
+    await nextFirst();
+    await nextFirst();
+    // An ordinary disconnect leaves the negotiation resumable; the sign-out comes after it.
+    const detached = nextClose(first);
+    first.close();
+    await detached;
+    pairedFixture?.channel.signOut(ownerCookie.slice(ownerCookie.indexOf("=") + 1));
+
+    const successor = pairedFixture?.mintCookie() ?? "";
+    const { ws: fresh, next: nextFresh } = expectOpen(
+      await connect(port, { omitCookie: true, headers: { Cookie: successor } }),
+    );
+    try {
+      fresh.send(sessionCreate(chat.id));
+      expect(await nextFresh()).toMatchObject({ kind: "session.created", seq: 0 });
+    } finally {
+      fresh.close();
+    }
+  });
+
+  it("delivers no provider answer that arrives after the browser session ended", async () => {
+    let answer: ((value: { ok: true; value: { answerSdp: string } }) => void) | undefined;
+    const { deps, chat } = depsWithChat({
+      config: voiceConfig(true),
+      configPresent: true,
+      voiceRealtimeNegotiationRequest: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    const port = await boot(deps);
+    const ownerCookie = pairedCookie ?? "";
+    const { ws, next } = expectOpen(await connect(port));
+    const received: string[] = [];
+    ws.on("message", (data: Buffer) => {
+      received.push(String((JSON.parse(data.toString("utf8")) as { kind?: unknown }).kind));
+    });
+    ws.send(sessionCreate(chat.id));
+    await next();
+    await next();
+    const closed = nextClose(ws);
+    ws.send(
+      JSON.stringify({
+        protocolVersion: "1",
+        sessionId: "sess-int-1",
+        seq: 1,
+        direction: "client-to-host",
+        kind: "signal.sdp.offer",
+        sdp: OFFER_SDP,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(answer).toBeDefined();
+    });
+    pairedFixture?.channel.signOut(ownerCookie.slice(ownerCookie.indexOf("=") + 1));
+    answer?.({ ok: true, value: { answerSdp: ANSWER_SDP } });
+    expect(await closed).toBe(1008);
+    expect(received).not.toContain("signal.sdp.answer");
+  });
+
   it.each(["session", "chat"] as const)(
     "rejects an idempotency key rebound to another %s across reconnect",
     async (mismatch) => {
@@ -1390,3 +1528,41 @@ describe("WebSocket voice control upgrade — protocol behavior", () => {
     expect(code).toBe(1003);
   });
 });
+
+it.each(["/api/voice/control", VOICE_LIVE_TRANSCRIBE_PATH])(
+  "requires a paired browser before accepting the voice upgrade at %s",
+  async (path) => {
+    const negotiate = vi.fn<NonNullable<UiHandlerDeps["voiceRealtimeNegotiationRequest"]>>();
+    const sink = createBufferedServerLogSink();
+    const port = await boot(
+      depsWith({
+        config: voiceConfig(true),
+        configPresent: true,
+        voiceRealtimeNegotiationRequest: negotiate,
+        activityLog: sink,
+      }),
+    );
+    const correlationId = "voice-session-required";
+    await expect(
+      connect(port, {
+        path,
+        omitCookie: true,
+        headers: { [CORRELATION_HEADER]: correlationId },
+      }),
+    ).resolves.toEqual({ opened: false, status: 401 });
+    expect(negotiate).not.toHaveBeenCalled();
+    expect(sink.events).toContainEqual(
+      expect.objectContaining({
+        op: "bff.route-authority.refused",
+        correlationId,
+        errorKind: "authority-denied",
+        extra: {
+          routeTemplate: path,
+          reason: "missing-human-authority",
+          completeness: "complete",
+          loss: "none",
+        },
+      }),
+    );
+  },
+);

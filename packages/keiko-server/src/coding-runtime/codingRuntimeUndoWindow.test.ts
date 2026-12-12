@@ -135,6 +135,34 @@ describe("the post-completion undo window", () => {
     });
   });
 
+  // Codex review of #4681: while the close commits the staged undo and stops the runtime, the run
+  // still retains its session, so its task must stay held until the stop finished.
+  it("names the run as ending from the close until its stop finished, failed or not", async () => {
+    for (const stopFails of [false, true]) {
+      const { window, stop } = subject({ stopFails });
+      let finishStop: (() => void) | undefined;
+      stop.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve, reject) => {
+            finishStop = (): void => {
+              if (stopFails) reject(new Error("stop failed"));
+              else resolve(true);
+            };
+          }),
+      );
+      window.open(RUN_ID);
+      const closing = window.close("next-run");
+      expect(window.heldRunId()).toBeUndefined();
+      await vi.waitFor(() => {
+        expect(stop).toHaveBeenCalledOnce();
+      });
+      expect(window.endingRunId()).toBe(RUN_ID);
+      finishStop?.();
+      await closing;
+      expect(window.endingRunId()).toBeUndefined();
+    }
+  });
+
   it("closes once: a second close finds no window and touches nothing", async () => {
     const { window, commit, stop } = subject();
     window.open(RUN_ID);

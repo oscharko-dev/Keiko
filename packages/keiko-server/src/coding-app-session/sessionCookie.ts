@@ -13,12 +13,8 @@ export const APP_SESSION_COOKIE_NAME = "keiko_coding_app_session";
 /** Advisory browser hygiene only; server-side expiry in the registry is the authoritative bound. */
 export const APP_SESSION_COOKIE_MAX_AGE_SECONDS = 12 * 60 * 60;
 /**
- * Path scopes: API families that consume protected authority or explicit normal Chat activity.
- * W1.9 (#2482)
- * first added Git; the managed-worktree integration adds Files, Editor (including ADR-0147 D7
- * local-history reads), runtime capabilities, and canonical workspace-manifest projections without
- * returning to their broader `/api` ancestor. `Path` is browser hygiene, not a security boundary
- * (RFC 6265 §8.6); `HttpOnly`, `SameSite=Strict`, and loopback host scope carry bearer protection.
+ * Browser route scopes. The runtime endpoints share the loopback listener and receive no browser
+ * cookie projection. Path is browser hygiene (RFC 6265 §8.6); the BFF verifies the bearer.
  */
 export const APP_SESSION_COOKIE_PATH = "/api/coding-workbench";
 export const APP_SESSION_GIT_COOKIE_PATH = "/api/git";
@@ -49,8 +45,8 @@ export const APP_SESSION_PROJECTS_COOKIE_PATH = "/api/projects";
 /**
  * Chat review observation (GET) and decision (POST) revalidate the original paired app session.
  * The route carries the approval id as its last segment, so this prefix contains exactly those two
- * routes (pinned by `chatWriteApprovalCookieScope.test.ts`); the generic connector approval routes
- * live elsewhere and never receive the cookie.
+ * routes (pinned by `chatWriteApprovalCookieScope.test.ts`). The generic connector approval routes
+ * get their own projection and are admitted only by the paired human ingress.
  */
 export const APP_SESSION_CHAT_APPROVAL_COOKIE_PATH =
   "/api/atlassian-connectors/chat-write-approval";
@@ -76,6 +72,35 @@ const APP_SESSION_ACTIVE_COOKIE_PATHS = [
   APP_SESSION_GITHUB_CONNECTOR_COOKIE_PATH,
   APP_SESSION_PROJECTS_COOKIE_PATH,
   APP_SESSION_CHAT_APPROVAL_COOKIE_PATH,
+  "/api/atlassian-connectors/action-approvals",
+  "/api/atlassian-connectors/credentials",
+  "/api/atlassian-connectors/human-inputs",
+  "/api/atlassian-connectors/jira-drafts",
+  "/api/atlassian-connectors/jira-reports",
+  "/api/atlassian-connectors/sync-jobs",
+  "/api/browser",
+  "/api/coding-sidecar/gateway/profile",
+  "/api/commands",
+  "/api/config",
+  "/api/containers",
+  "/api/desktop/chats",
+  "/api/diagnostics/client",
+  "/api/evidence",
+  "/api/figma",
+  "/api/gateway",
+  "/api/git-change",
+  "/api/git-delivery",
+  "/api/local-knowledge",
+  "/api/memory",
+  "/api/models",
+  "/api/native-file-dialog",
+  "/api/quality-intelligence",
+  "/api/relationships",
+  "/api/terminal",
+  "/api/update",
+  "/api/voice",
+  "/api/workflows",
+  "/api/workspace",
 ] as const;
 
 /** Count of live route projections; retired cookies are not successful session repairs. */
@@ -163,11 +188,14 @@ export function readSessionCookieObservation(req: IncomingMessage): {
   readonly distinctProofCount: number;
 } {
   const values = presentedSessionProofs(req);
-  const value = values[0];
+  // RFC 6265 §4.2.2 leaves duplicate-name ordering undefined, so the reading never depends on it:
+  // repeated copies of one proof and empty retired projections are ignored, and two different
+  // non-empty proofs are a conflict that authenticates nothing.
+  const distinct = [...new Set(values.filter((candidate) => candidate.length > 0))];
   return {
-    cookieToken: value === undefined || value.length === 0 ? undefined : value,
+    cookieToken: distinct.length === 1 ? distinct[0] : undefined,
     presentedProofCount: values.length,
-    distinctProofCount: new Set(values.filter((candidate) => candidate.length > 0)).size,
+    distinctProofCount: distinct.length,
   };
 }
 /** Read the app-session cookie value without exposing it to diagnostics. */

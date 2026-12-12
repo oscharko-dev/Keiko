@@ -31,7 +31,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { GIT_SYNC_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -597,7 +597,7 @@ export const createHandleSyncExecute = (
 
 export const createGitDeliverySyncRouteGroup = (
   options: GitDeliverySyncRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
     method: "POST",
     pattern: "/api/git-delivery/fetch/preview",
@@ -630,5 +630,5 @@ export const createGitDeliverySyncRouteGroup = (
   },
 ];
 
-export const GIT_DELIVERY_SYNC_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_SYNC_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliverySyncRouteGroup();

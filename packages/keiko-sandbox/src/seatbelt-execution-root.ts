@@ -1,12 +1,16 @@
 import { posix } from "node:path";
 import { NATIVE_LINKED_FILES_MAX } from "./native-linked-files.js";
-import { credentialPathSeatbeltRule } from "./seatbelt-credential-paths.js";
+import {
+  credentialPathSeatbeltRule,
+  LOCAL_AUTHORITY_SEATBELT_RULE,
+} from "./seatbelt-credential-paths.js";
 import type { IsolatedRunPlan, RuntimeGatewayFilesystem } from "./types.js";
+import { isSbplSafe, sbplString } from "./seatbelt-string.js";
 
 // This filesystem capability describes the POSIX native backends even when its policy is
 // inspected on Windows. Windows' mapped profile carries no filesystem block; accepting a policy
 // here never establishes host support or authorizes the native backend to launch it.
-const { basename, dirname, isAbsolute, relative, resolve } = posix;
+const { basename, dirname, isAbsolute, join, relative, resolve } = posix;
 
 const MACOS_RUNTIME_READ_ROOTS = [
   "/System/Library",
@@ -29,7 +33,7 @@ const READ_LITERALS = [
 ] as const;
 
 function pathFilters(kind: "literal" | "subpath", paths: readonly string[]): string {
-  return [...new Set(paths)].map((path) => `(${kind} ${JSON.stringify(path)})`).join(" ");
+  return [...new Set(paths)].map((path) => `(${kind} ${sbplString(path)})`).join(" ");
 }
 
 function ancestors(path: string): readonly string[] {
@@ -59,10 +63,10 @@ function installedLibraryReads(systemReadRoots: readonly string[]): string {
     .map((prefix) => {
       const library = `^${prefix}/(Cellar/[^/]+/[^/]+|opt/[^/]+)/lib/[^/]+[.]dylib$`;
       return (
-        `(allow file-read-metadata (subpath ${JSON.stringify(prefix + "/Cellar")}) ` +
-        `(subpath ${JSON.stringify(prefix + "/opt")}) ` +
-        `(subpath ${JSON.stringify(prefix + "/bin")}))` +
-        `(allow file-read-data (regex ${JSON.stringify(library)}))`
+        `(allow file-read-metadata (subpath ${sbplString(prefix + "/Cellar")}) ` +
+        `(subpath ${sbplString(prefix + "/opt")}) ` +
+        `(subpath ${sbplString(prefix + "/bin")}))` +
+        `(allow file-read-data (regex ${sbplString(library)}))`
       );
     })
     .join("");
@@ -132,6 +136,7 @@ const OPTIONAL_GATEWAY_FILESYSTEM_KEYS = new Set([
   "linkFreeWriteRoots",
   "linkedFiles",
   "certificateReadFiles",
+  "deniedLoopbackPorts",
 ]);
 
 function validRoot(value: unknown): value is string {
@@ -140,7 +145,7 @@ function validRoot(value: unknown): value is string {
     value.length <= 4_096 &&
     isAbsolute(value) &&
     value !== "/" &&
-    !/[\0\r\n]/u.test(value) &&
+    isSbplSafe(value) &&
     resolve(value) === value
   );
 }
@@ -207,7 +212,24 @@ function validOptionalRoots(value: Record<string, unknown>): boolean {
     validProtectedWriteRoots(value) &&
     validLinkFreeWriteRoots(value) &&
     validLinkedFiles(value) &&
-    validCertificateReadFiles(value)
+    validCertificateReadFiles(value) &&
+    validDeniedLoopbackPorts(value)
+  );
+}
+
+const NATIVE_DENIED_LOOPBACK_PORTS_MAX = 4;
+
+/** A denied loopback port is a TCP port of the writable native profile, each named once. */
+function validDeniedLoopbackPorts(value: Record<string, unknown>): boolean {
+  const ports = value.deniedLoopbackPorts;
+  if (ports === undefined) return true;
+  return (
+    value.workspaceAccess === "read-write" &&
+    Array.isArray(ports) &&
+    ports.length > 0 &&
+    ports.length <= NATIVE_DENIED_LOOPBACK_PORTS_MAX &&
+    new Set(ports).size === ports.length &&
+    ports.every((port) => Number.isSafeInteger(port) && port > 0 && port <= 65_535)
   );
 }
 
@@ -348,7 +370,7 @@ export function gatewayFilesystemSeatbeltRules(
     "(deny file-read* file-write*)" +
     `(allow file-read* ${pathFilters("subpath", reads)} ${pathFilters("literal", READ_LITERALS)})` +
     `(allow file-read-metadata ${pathFilters("literal", roots.flatMap(ancestors))})` +
-    `(allow file-write* (subpath ${JSON.stringify(closed.privateStateRoot)}) (literal "/dev/null"))`
+    `(allow file-write* (subpath ${sbplString(closed.privateStateRoot)}) (literal "/dev/null"))`
   );
 }
 
@@ -396,18 +418,26 @@ export function nativeWorkspaceSeatbeltRules(filesystem: RuntimeGatewayFilesyste
     "(deny file-read* file-write*)" +
     `(allow file-read* ${pathFilters("subpath", [...reads, ...own])} ` +
     `${pathFilters("literal", NATIVE_READ_LITERALS)} ` +
-    '(regex #"^/dev/(ttys[0-9]+|fd/[0-9]+)$"))' +
+    // The run's own descriptors only. A run has no pseudo-terminal of its own (it cannot open
+    // `/dev/ptmx`), so a `/dev/ttysN` path names another session of the person, never the run's.
+    '(regex #"^/dev/fd/[0-9]+$"))' +
     // Path resolution stats every ancestor of every admitted root (realpath, Git's repository
     // discovery); the ancestors expose their metadata only, never their entries or siblings.
     `(allow file-read-metadata ${pathFilters("literal", [...reads, ...own, "/System/Volumes/Data"].flatMap(ancestors))})` +
+    // `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` reopen a descriptor the run already holds, so
+    // they grant nothing the run could not already write. The first two are links to `/dev/fd/N`,
+    // which the kernel resolves only after it may read the link's own metadata.
+    '(allow file-read-metadata (literal "/dev/stdout") (literal "/dev/stderr"))' +
     `(allow file-write* ${pathFilters("subpath", own)} ` +
-    '(literal "/dev/null") (regex #"^/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr"))' +
+    '(literal "/dev/null") (literal "/dev/tty") (literal "/dev/stdout") (literal "/dev/stderr") ' +
+    '(regex #"^/dev/fd/[0-9]+$"))' +
     (denied.length === 0 ? "" : `(deny file-read* file-write* ${pathFilters("subpath", denied)})`) +
     `(deny file-read* file-write* ${pathFilters("subpath", nativeServiceStateRoots(closed))})` +
     // Keiko's managed task workspaces live inside its own state directory, which is a denied
     // root; the workspace is re-allowed after the denial like the private state (#3897 lab:
     // OpenCode 2.0.10 could not even realpath its workspace in the customer shape).
     `(allow file-read* file-write* ${pathFilters("subpath", own)})` +
+    hostEscapeSeatbeltRules(own) +
     // A denied root may be an ancestor of the workspace and of the private state (Keiko's own
     // state directory holds both). Path resolution stats every ancestor, Git refuses a snapshot
     // `--git-dir` whose parent it cannot stat, and the runtime opens the workspace's parent to
@@ -524,8 +554,8 @@ function intermediateDirectories(root: string, writable: readonly string[]): rea
 
 /**
  * The one process-authority rule for a Seatbelt profile that starts from `allow default` (ADR-0043,
- * #3901). A confined process and every descendant may signal and inspect itself and the processes
- * of its own sandbox, which covers shells cancelling their children, process groups, a runtime
+ * #3901). A confined process and every descendant may signal, inspect and take the task port of
+ * itself and the processes of its own sandbox, which covers shells cancelling their children, process groups, a runtime
  * stopping its tree and a descendant reparented to launchd. Any other process of the same OS user
  * is refused: a process outside the run, and the tree of another run, whose sandbox is a separate
  * instance even when the profile text is identical. The check is made on the sender, so the
@@ -534,14 +564,47 @@ function intermediateDirectories(root: string, writable: readonly string[]): rea
  * `signal` or `process-info*` afterwards.
  */
 export const OWN_PROCESS_TARGETS_SEATBELT_RULE =
-  "(deny signal process-info*)" +
-  "(allow signal process-info* (target self) (target same-sandbox))";
+  "(deny signal process-info* mach-priv-task-port mach-task-name)" +
+  "(allow signal process-info* mach-priv-task-port mach-task-name (target self) (target same-sandbox))";
+
+/**
+ * The host escapes a profile that starts from `allow default` must close for any confined tree:
+ * a launchd job (`launchctl submit`, `bootstrap`, `setenv`) runs outside every sandbox, and a hard
+ * link or an APFS clone gives a file outside the admitted roots a second name inside them, which
+ * the path-based read rules then admit. Links and clones stay open inside `writable`, where the
+ * tree may already read and write every file. Placed before any later rule that narrows links.
+ */
+export function hostEscapeSeatbeltRules(writable: readonly string[]): string {
+  return (
+    "(deny job-creation)" +
+    "(deny file-link file-clone)" +
+    `(allow file-link file-clone ${pathFilters("subpath", writable)})`
+  );
+}
+
+/** What a verification step may never write inside its execution root (#4673 M-3). */
+function stepProtectedWriteRules(cwd: string): string {
+  const envFiles = sbplString(`^${seatbeltRegexLiteral(cwd)}/[.]env[^/]*$`);
+  return (
+    `(deny file-write* ${pathFilters("subpath", [join(cwd, ".git"), join(cwd, ".keiko")])} ` +
+    `(regex ${envFiles}))`
+  );
+}
+
+/**
+ * A path as a Seatbelt regex that matches it: letters, digits and `/._-` stay literal (`.` as
+ * `[.]`), any other character matches any one character. The rules this feeds only deny, so a
+ * wider match denies a little more, never less.
+ */
+function seatbeltRegexLiteral(path: string): string {
+  return path.replaceAll(/[^A-Za-z0-9/_-]/gu, (character) => (character === "." ? "[.]" : "."));
+}
 
 export function executionRootSeatbeltProfile(
   plan: IsolatedRunPlan,
   systemReadRoots: readonly string[],
 ): string {
-  if (!isAbsolute(plan.cwd) || /[\0\r\n]/u.test(plan.cwd)) {
+  if (!isAbsolute(plan.cwd) || !isSbplSafe(plan.cwd)) {
     throw new TypeError("seatbelt-execution-root-invalid");
   }
   const reads = [
@@ -557,6 +620,9 @@ export function executionRootSeatbeltProfile(
     installedLibraryReads(systemReadRoots) +
     `(allow file-read* ${pathFilters("subpath", reads)} ${pathFilters("literal", READ_LITERALS)})` +
     `(allow file-read-metadata ${pathFilters("literal", reads.flatMap(ancestors))})` +
-    `(allow file-write* (subpath ${JSON.stringify(plan.cwd)}) (literal "/dev/null"))`
+    `(allow file-write* (subpath ${sbplString(plan.cwd)}) (literal "/dev/null"))` +
+    hostEscapeSeatbeltRules([plan.cwd]) +
+    stepProtectedWriteRules(plan.cwd) +
+    LOCAL_AUTHORITY_SEATBELT_RULE
   );
 }
