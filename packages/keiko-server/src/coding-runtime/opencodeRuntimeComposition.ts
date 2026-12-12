@@ -19,6 +19,10 @@ import {
   type NativeMcpMutationSource,
 } from "./opencodeNativeMcpMutationJournal.js";
 import {
+  awaitOpenCodeMcpReadiness,
+  type OpenCodeMcpReadinessOutcome,
+} from "./opencodeNativeMcpReadiness.js";
+import {
   answerNativeWebSearch,
   parseNativeWebSearchRequest,
   type NativeWebSearch,
@@ -1057,6 +1061,8 @@ interface PreparedRun {
   turnIndex?: OpenCodeRevertRun["turnIndex"];
   /** Cuts the wait for the turn's index start when Stop arrives (`armAndPostTurn`). */
   turnStartStop?: AbortController | undefined;
+  /** The first prompt's wait for the admitted MCP servers ended (`awaitFirstTurnMcp`). */
+  mcpReadinessSettled?: boolean | undefined;
   /** What the newest turn's own native edits wrote (`recordOpenCodeEditSettled`). */
   agentImages?: OpenCodeAgentImages | undefined;
   /** Admitted plan-note edits awaiting their settlement (`noteAdmittedEditEvidence`). */
@@ -1522,10 +1528,47 @@ async function armAndPostTurn(
   // A new turn: what an undo must find unchanged is recorded afresh from here on. Keiko's own
   // continuation of the human's request keeps that request's images: its undo reaches back to it.
   if (origin === undefined && !(await beginNewTurn(run))) return cancelStoppedTurn(run);
-  // A Stop during the index start wait leaves the epoch moved or the run not ready; nothing may
-  // reach the runtime then.
+  // The run's first prompt carries the selected MCP servers' tools (Codex review #6).
+  // A lifecycle stop only cuts the wait (`beginStop` leaves the epoch), so a cancelled wait itself
+  // ends the turn.
+  if ((await awaitFirstTurnMcp(run, stopEpoch, sinks.activityLog)) === "cancelled")
+    return cancelStoppedTurn(run);
+  // A Stop during the index start or MCP wait leaves the epoch moved or the run not ready; nothing
+  // may reach the runtime then.
   if (stopSince(run, stopEpoch)) return cancelStoppedTurn(run);
   return postTurnPrompt(run, text, initialContext, inputs, sinks, origin);
+}
+
+/**
+ * Before the run's first prompt, waits within a bound for the admitted MCP servers the runtime is
+ * still connecting; Stop cuts the wait like the index start's. Ends once it settled either way, so
+ * later turns never wait; a cancelled wait is repeated by the next turn.
+ */
+async function awaitFirstTurnMcp(
+  run: ReadyRun,
+  stopEpoch: number,
+  activityLog: ServerLogSink | undefined,
+): Promise<OpenCodeMcpReadinessOutcome | undefined> {
+  // A Stop that already began (the index start wait may have ended for it) waits for nothing.
+  if (stopSince(run, stopEpoch)) return "cancelled";
+  const servers = run.mcp?.servers;
+  if (run.mcpReadinessSettled === true || servers === undefined || servers.size === 0)
+    return undefined;
+  const stop = new AbortController();
+  run.turnStartStop = stop;
+  try {
+    const outcome = await awaitOpenCodeMcpReadiness({
+      runId: run.runId,
+      servers: servers.keys(),
+      listServers: (signal) => run.client.mcpServers(run.workspaceRoot, signal),
+      signal: stop.signal,
+      activityLog,
+    });
+    if (outcome !== "cancelled") run.mcpReadinessSettled = true;
+    return outcome;
+  } finally {
+    if (run.turnStartStop === stop) run.turnStartStop = undefined;
+  }
 }
 
 /** True when a Stop began or ended since `stopEpoch` was read, or the run is no longer ready. */

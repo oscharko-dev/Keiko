@@ -1,3 +1,4 @@
+import { MCP_EXTERNAL_CONNECT_TIMEOUT_MS } from "@oscharko-dev/keiko-mcp";
 import { LINUX_GATEWAY_SERVICE_ENV } from "@oscharko-dev/keiko-sandbox";
 import { randomBytes as nodeRandomBytes } from "node:crypto";
 import { isAbsolute, join } from "node:path";
@@ -686,7 +687,13 @@ export function createFixedOpenCodeConfig(
  * The runtime's public schema (`Mcp.TimeoutConfig`: `startup`, `catalog`, `execution`, each an
  * optional positive integer in milliseconds) admits exactly this shape.
  */
-export const OPENCODE_MCP_TIMEOUT = Object.freeze({ startup: 120_000, catalog: 120_000 });
+export const OPENCODE_MCP_TIMEOUT = Object.freeze({
+  // A server reached through Keiko's managed relay answers the runtime's handshake only once the
+  // relay's own connection (handshake and first listing under one deadline) stands, so the
+  // runtime's startup allowance outlasts that deadline instead of racing it (Codex review #6).
+  startup: MCP_EXTERNAL_CONNECT_TIMEOUT_MS + 30_000,
+  catalog: 120_000,
+});
 
 /** The MCP binding of a native run that admits no server: still written, so no layer adds one. */
 const NO_MCP_SERVERS: { readonly servers: Readonly<Record<string, unknown>> } = Object.freeze({

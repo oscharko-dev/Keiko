@@ -1,3 +1,4 @@
+import { MCP_EXTERNAL_CONNECT_TIMEOUT_MS } from "@oscharko-dev/keiko-mcp";
 import { describe, expect, it } from "vitest";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
 
@@ -279,7 +280,10 @@ describe("the MCP servers a native run admits (#3903)", () => {
     };
     // Owner decision 2026-12-12: every binding carries the patient start and listing bounds.
     expect(owned()).toEqual({ servers: {}, timeout: OPENCODE_MCP_TIMEOUT });
-    expect(OPENCODE_MCP_TIMEOUT).toEqual({ startup: 120_000, catalog: 120_000 });
+    // Never below the patient bounds, and the startup outlasts the relay's one connect deadline.
+    expect(OPENCODE_MCP_TIMEOUT.catalog).toBeGreaterThanOrEqual(120_000);
+    expect(OPENCODE_MCP_TIMEOUT.startup).toBeGreaterThan(MCP_EXTERNAL_CONNECT_TIMEOUT_MS);
+    expect(Object.keys(OPENCODE_MCP_TIMEOUT).sort()).toEqual(["catalog", "startup"]);
     const { config } = openCodeNativeMcpAdmission({
       servers: [LOCAL],
       mode: "supervised-coding",

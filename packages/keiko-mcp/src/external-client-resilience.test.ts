@@ -627,6 +627,32 @@ describe("a failed connect names its cause (finding 6)", () => {
     expect(connectFailures(f)).toContain("deadline-exceeded/timeout");
   });
 
+  it("bounds the handshake and the first listing by one connect deadline", async () => {
+    const handshakeMs = MCP_EXTERNAL_CONNECT_TIMEOUT_MS - 20_000;
+    const f = fixture({
+      intercept: async (rpc, request, forward) => {
+        if (rpc.method === "tools/list") return stalled(request);
+        // The handshake is `server/discover` (or `initialize` on an older protocol revision).
+        if (rpc.method !== "server/discover" && rpc.method !== "initialize") return undefined;
+        await new Promise<void>((resolve) => setTimeout(resolve, handshakeMs));
+        return forward();
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let settled = false;
+    const attempt = f.connect().then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    void attempt.finally(() => {
+      settled = true;
+    });
+    // One phase deadline per step would keep the listing open until handshake + 120 s.
+    await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_CONNECT_TIMEOUT_MS + 1);
+    expect(settled).toBe(true);
+    expect(await attempt).toMatchObject({ reason: "deadline-exceeded" });
+  });
+
   it("names an aborted attempt as aborted", async () => {
     const controller = new AbortController();
     const second = fixture({ intercept: (_rpc, request) => stalled(request) });

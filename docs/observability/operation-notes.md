@@ -1729,6 +1729,14 @@ the usual heartbeat so the browser's 60 s header watchdog never drops it. `state
 frame for a failure before the turn's own stream started. The browser keeps the buffered fallback
 for a `STREAMING_UNSUPPORTED` frame that arrives before any output.
 
+`coding-runtime.mcp-readiness` records how a native Workbench run's first prompt waited for the
+MCP servers its binding admitted, read through the runtime's public `GET /api/mcp` status:
+`outcome` is `ready` (no admitted server pending), `timed-out` (the 45 s bound passed and the prompt
+went on; a server still connecting joins a later prompt), `cancelled` (Stop ended the wait; the
+prompt is never posted and the next turn waits again) or `unavailable` (the status read failed, with
+`frames` and `causeChain`; the prompt went on). `serverCount` and `pendingCount` are counts and
+`waitedMs` the wait; no server name, URL or status text.
+
 ## Reasoning, tool arguments and answer repair
 
 An empty model turn (no text and no tool call) says what the provider itself reported (O-11), so

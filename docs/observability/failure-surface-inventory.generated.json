@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "db8329923ec24229b062b8ae868df314fa431c57952a154a26b748ccd7cd2d9f"
+    "catalogDigest": "c558f7fe3a84ad5d70f80a288f8672dcfa2800bd45f8b1cf2cea596ea657ac28"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 811,
-    "proofCount": 837,
-    "resolvedProofCount": 837,
-    "failureClassCount": 437,
+    "operationCount": 812,
+    "proofCount": 838,
+    "resolvedProofCount": 838,
+    "failureClassCount": 438,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -491,6 +491,7 @@
         "coding-runtime.location.activation-wait",
         "coding-runtime.mcp-authorization",
         "coding-runtime.mcp-credentials",
+        "coding-runtime.mcp-readiness",
         "coding-runtime.mcp-relay",
         "coding-runtime.mentions.listed",
         "coding-runtime.native-build-settings.admitted",
@@ -1119,6 +1120,7 @@
     "coding-runtime-reap": ["tools-workflows.dependency-failure"],
     "coding-runtime-websearch": ["tools-workflows.dependency-failure"],
     "coding-runtime-mcp-authorization": ["tools-workflows.dependency-failure"],
+    "coding-runtime-mcp-readiness": ["tools-workflows.dependency-failure"],
     "mcp-oauth-issuer": ["tools-workflows.dependency-failure"],
     "coding-runtime-question-authority": ["tools-workflows.dependency-failure"],
     "coding-runtime-question-list": ["tools-workflows.dependency-failure"],
@@ -2036,6 +2038,10 @@
     ],
     "coding-runtime.mcp-credentials.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeMcpCredentials.test.ts"
+    ],
+    "coding-runtime.mcp-readiness.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/opencodeNativeMcpReadiness.test.ts",
+      "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts"
     ],
     "coding-runtime.mcp-relay.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeMcpRelay.test.ts",

@@ -1,0 +1,152 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import {
+  awaitOpenCodeMcpReadiness,
+  OPENCODE_MCP_READINESS_MAX_MS,
+  type OpenCodeMcpReadinessInput,
+} from "./opencodeNativeMcpReadiness.js";
+import type { OpenCodeV2McpServer, OpenCodeV2McpStatus } from "./opencodeV2HttpClient.js";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+function entry(name: string, status: OpenCodeV2McpStatus): OpenCodeV2McpServer {
+  return { name, status };
+}
+
+function harness(
+  listings: readonly (readonly OpenCodeV2McpServer[] | Error)[],
+  overrides: Partial<OpenCodeMcpReadinessInput> = {},
+): {
+  readonly input: OpenCodeMcpReadinessInput;
+  readonly reads: () => number;
+  readonly lines: () => readonly Readonly<Record<string, unknown>>[];
+} {
+  const activityLog = createBufferedServerLogSink();
+  let reads = 0;
+  const input: OpenCodeMcpReadinessInput = {
+    runId: "run-readiness",
+    servers: ["docs", "wiki"],
+    listServers: () => {
+      const listing = listings[Math.min(reads, listings.length - 1)];
+      reads += 1;
+      if (listing instanceof Error) return Promise.reject(listing);
+      return Promise.resolve(listing ?? []);
+    },
+    signal: new AbortController().signal,
+    activityLog,
+    ...overrides,
+  };
+  return {
+    input,
+    reads: () => reads,
+    lines: () =>
+      activityLog.events.map((event) =>
+        expectActivityLogProof(
+          "coding-runtime.mcp-readiness.emitted-line",
+          formatActivityLogProofLine(event),
+        ),
+      ),
+  };
+}
+
+describe("the first prompt's wait for the run's MCP servers (Codex review #6)", () => {
+  it("reads once and goes on when every admitted server is settled", async () => {
+    const h = harness([[entry("docs", "connected"), entry("wiki", "failed")]]);
+    await expect(awaitOpenCodeMcpReadiness(h.input)).resolves.toBe("ready");
+    expect(h.reads()).toBe(1);
+    expect(h.lines()).toEqual([
+      expect.objectContaining({ outcome: "ready", serverCount: 2, pendingCount: 0 }),
+    ]);
+  });
+
+  it("waits while a server is pending or not listed yet, then goes on", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const h = harness([
+      [entry("docs", "pending")],
+      [entry("docs", "connected"), entry("wiki", "pending")],
+      [entry("docs", "connected"), entry("wiki", "needs-auth")],
+    ]);
+    const waiting = awaitOpenCodeMcpReadiness(h.input);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(waiting).resolves.toBe("ready");
+    expect(h.reads()).toBe(3);
+    expect(h.lines()).toEqual([
+      expect.objectContaining({ outcome: "ready", pendingCount: 0, waitedMs: 1_000 }),
+    ]);
+  });
+
+  it("ends at its bound with the servers still connecting and never fails the turn", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const h = harness([[entry("docs", "pending"), entry("wiki", "connected")]]);
+    let settled = false;
+    const waiting = awaitOpenCodeMcpReadiness(h.input).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(OPENCODE_MCP_READINESS_MAX_MS - 1_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(waiting).resolves.toBe("timed-out");
+    expect(h.lines()).toEqual([
+      expect.objectContaining({
+        outcome: "timed-out",
+        pendingCount: 1,
+        waitedMs: OPENCODE_MCP_READINESS_MAX_MS,
+      }),
+    ]);
+  });
+
+  it("holds a status read that never answers to the bound", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const h = harness([[]], {
+      // A runtime that never answers: only the signal it was handed ends the read.
+      listServers: (signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(new Error("status read aborted"));
+          });
+        }),
+    });
+    let settled = false;
+    const waiting = awaitOpenCodeMcpReadiness(h.input).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(OPENCODE_MCP_READINESS_MAX_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(waiting).resolves.toBe("timed-out");
+    expect(h.lines()).toEqual([expect.objectContaining({ outcome: "timed-out", pendingCount: 2 })]);
+  });
+
+  it("ends at once when Stop aborts the wait", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const stop = new AbortController();
+    const h = harness([[entry("docs", "pending")]], { signal: stop.signal });
+    const waiting = awaitOpenCodeMcpReadiness(h.input);
+    await vi.advanceTimersByTimeAsync(0);
+    stop.abort();
+    await expect(waiting).resolves.toBe("cancelled");
+    expect(h.reads()).toBe(1);
+    expect(h.lines()).toEqual([expect.objectContaining({ outcome: "cancelled", pendingCount: 2 })]);
+  });
+
+  it("goes on without waiting when the runtime cannot answer its status", async () => {
+    const h = harness([new Error("status unavailable")]);
+    await expect(awaitOpenCodeMcpReadiness(h.input)).resolves.toBe("unavailable");
+    const [line] = h.lines();
+    expect(line).toMatchObject({ outcome: "unavailable", serverCount: 2 });
+    expect(line).not.toHaveProperty("message");
+  });
+
+  it("does not read the status of a run without admitted servers", async () => {
+    const h = harness([[]], { servers: [] });
+    await expect(awaitOpenCodeMcpReadiness(h.input)).resolves.toBe("ready");
+    expect(h.reads()).toBe(0);
+    expect(h.lines()).toEqual([]);
+  });
+});

@@ -88,7 +88,10 @@ export interface ExternalMcpClientOptions {
 // peak hours, and a slow server is not a broken one (owner decision 2026-12-12): Keiko waits for it
 // as it waits for a slow model, and the person can cancel at any time. The bounds below only end a
 // server that has clearly gone away, never one that is merely slow.
-/** The handshake and first tool listing of a server that may be slow to start or to answer. */
+/**
+ * The handshake and first tool listing together, for a server that may be slow to start or to
+ * answer: one deadline across both, never one per phase.
+ */
 export const MCP_EXTERNAL_CONNECT_TIMEOUT_MS = 120_000;
 const CONNECT_TIMEOUT_MS = MCP_EXTERNAL_CONNECT_TIMEOUT_MS;
 /** The declaration re-check before a call has its own deadline, apart from the call's. */
@@ -524,13 +527,17 @@ class ExternalClient implements ExternalMcpConnection {
   async connect(): Promise<void> {
     this.options.signal.addEventListener("abort", this.#abort, { once: true });
     const signal = AbortSignal.any([this.options.signal, this.#lifetime.signal]);
+    // The handshake and the first listing share ONE deadline, so a native runtime that waits for
+    // this relay can size its own startup allowance to it (Codex review #6, 2026-12-12).
+    const startedAt = Date.now();
     // The SDK can miss an abort that lands before its first request is dispatched (it then sends
     // into a transport that is already closing); the wait itself must still end with the abort.
     await abortable(
       this.#client.connect(this.#transport, { signal, timeout: CONNECT_TIMEOUT_MS }),
       signal,
     );
-    const listed = await abortable(this.#listWithin(signal, CONNECT_TIMEOUT_MS), signal);
+    const remainingMs = Math.max(1, CONNECT_TIMEOUT_MS - (Date.now() - startedAt));
+    const listed = await abortable(this.#listWithin(signal, remainingMs), signal);
     if (this.options.signal.aborted || this.#closed) throw new ManagedMcpError("aborted");
     const catalog = admitCatalog(listed.tools, this.#allowed);
     this.#install(catalog, listingFingerprint(listed.tools));
