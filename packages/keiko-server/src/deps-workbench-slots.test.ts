@@ -241,13 +241,13 @@ describe("parallel Coding Workbench slots", () => {
     const closeMcp = vi.spyOn(deps.mcpConnections, "close");
     const first = new RangeError("first actor");
     const second = new TypeError("second actor");
-    const entered = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
+    const entered = deferred<undefined>();
+    const finish = deferred<undefined>();
     const actors = vi.spyOn(CodingRunAdmissionWindow.prototype, "close").mockReturnValueOnce([
-      { shutdown: () => Promise.reject(first) },
+      { shutdown: (): Promise<never> => Promise.reject(first) },
       {
-        shutdown: async () => {
-          entered.resolve();
+        shutdown: async (): Promise<never> => {
+          entered.resolve(undefined);
           await finish.promise;
           throw second;
         },
@@ -259,11 +259,11 @@ describe("parallel Coding Workbench slots", () => {
       await new Promise<void>((done) => setImmediate(done));
       expect(closeMcp).not.toHaveBeenCalled();
       expect(deps.store.listProjects()).toEqual([]);
-      finish.resolve();
+      finish.resolve(undefined);
       expect(await disposed).toMatchObject({ errors: [first, second] });
       expect(closeMcp).toHaveBeenCalledOnce();
     } finally {
-      finish.resolve();
+      finish.resolve(undefined);
       await disposed;
       actors.mockRestore();
       closeMcp.mockRestore();

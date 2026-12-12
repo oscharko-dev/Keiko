@@ -7302,10 +7302,10 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
   ] as const)("settles %s with the proven reap reason %s as %s", async (kind, reason, state) => {
     const { activityLog, records } = captureActivityLog();
     const f = await runningFixture(undefined, undefined, activityLog);
-    const reaping = Promise.withResolvers<void>();
-    const finished = Promise.withResolvers<void>();
+    const reaping = deferred<undefined>();
+    const finished = deferred<undefined>();
     f.manager[kind].mockImplementationOnce(async () => {
-      reaping.resolve();
+      reaping.resolve(undefined);
       await finished.promise;
       const digest = { byteCount: 0, lineCount: 0, sha256: "a".repeat(64), truncated: false };
       f.manager.result.mockReturnValue({
@@ -7319,7 +7319,7 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     });
     const ending = f.orchestrator[kind]("run-1", { requestId: "run-1" });
     await reaping.promise;
-    finished.resolve();
+    finished.resolve(undefined);
     const settled = successfulSnapshot(await ending);
     expect(settled.state).toBe(state);
     expect(settled.failureCode).toBe(reason);

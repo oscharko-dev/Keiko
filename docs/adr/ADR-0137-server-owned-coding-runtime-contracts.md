@@ -307,8 +307,14 @@ session owner or retained task even when the open Workbenches have no execution 
 An acknowledged recovery stays addressable by run id and releases the workspace lifecycle guard.
 A retained Workbench PR description keeps its originating run's workspace proof and proposal
 state. Review and apply recheck the exact description grant and keep the existing approval binding.
+Grants for the same checkout and snapshot retain the producing run's mode and expiry independently.
+Manual and scheduled continuations recover a verified draft through the shared run ledger when its
+workspace, task, operator and Coding History conversation identify a unique source. A new
+conversation starts with its own draft history.
 The run host projects a native memory, process-count, or observation failure from its own
-supervisor. It records that cause only after a proven reap. ADR-0187 records the platform-specific
+supervisor. It records that cause after a proven reap, including when Stop or takeover joins the
+same reap. Shutdown waits for each active or preparing actor before closing MCP connections and
+the durable stores. ADR-0187 records the platform-specific
 accounting and enforcement rules.
 
 **Default envelope widened — owner decision (2026-10-07, PR #3876; the duration default is superseded below).** Raising the duration
