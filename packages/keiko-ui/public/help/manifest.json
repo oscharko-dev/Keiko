@@ -386,7 +386,7 @@
     },
     "localKnowledge": {
       "sourceCount": 131,
-      "sourcesSha256": "9616f889fd9d26b5c594a9aebc71d05008c6cee533391ab743d05603430a8e58",
+      "sourcesSha256": "3b378db7e7cc3e7f9dd20f197a97611cc35020878652d2145a740bd7223aa3ba",
       "messagesSha256": {
         "en": "333ad8d36d757fc63f17b1ebfa1289d0d214e5dd0a79a28599dcf8b0913eab8f",
         "de": "6a39f668188ba09d2b58d194c1af06ae741bad6c9cea41054a934491a2ea7074"
@@ -1021,7 +1021,7 @@
     "packages/keiko-ui/src/app/components/desktop/widgets/connectors/TextField.tsx": "807ca95da80d99a0996f285ddeacb1ae57a1c9c77dacaa791bdb0ca6349ef264",
     "packages/keiko-ui/src/app/components/desktop/widgets/connectors/VerifyConnectionStatus.tsx": "d7001ac237d19bfada03d50369d4b163ab8bf7b87cf4cd1335072c06975de1ab",
     "packages/keiko-ui/src/app/components/desktop/widgets/connectors/connector-labels.ts": "db0f1c2a515adcba54a65f653eef449203e41e1e8b265a97996f042baf469efe",
-    "packages/keiko-ui/src/app/components/desktop/widgets/connectors/connectors.module.css": "f26f4e223240007f36e8d79401b7336acbae159c2bbcde357fadc21cccd615c0",
+    "packages/keiko-ui/src/app/components/desktop/widgets/connectors/connectors.module.css": "68ea6653d4ee05d8eb7191718d41b420f27058ffc1f3ea9df7a30ab39c4cf3c3",
     "packages/keiko-ui/src/app/components/desktop/widgets/connectors/githubPodScope.ts": "a42e5009da8de5e96ea5b09af9468a43516219e3dd78ee5a89b595ed297584d4",
     "packages/keiko-ui/src/app/components/desktop/widgets/connectors/githubTokenUrl.ts": "3fb2c107c4b4e25c3f1ce2b8b8f5aef74fa549484101fab1fb78f1a40a1eb08b",
     "packages/keiko-ui/src/app/components/desktop/widgets/connectors/sync-summary.tsx": "a623a075d4677fd1a680679158eada3fa1eae2ff578b1ff5c230b2d73fbdb134",
