@@ -3279,15 +3279,8 @@ function privateUiStore(
 
 // Idempotent: SIGTERM/SIGINT and the runUiCli finally block may both reach it.
 function idempotentDatabaseClose(db: DatabaseSync): () => void {
-  let closed = false;
   return (): void => {
-    if (closed) return;
-    closed = true;
-    try {
-      db.close();
-    } catch {
-      // Already closed by the runtime — nothing to release.
-    }
+    if (db.isOpen) db.close();
   };
 }
 

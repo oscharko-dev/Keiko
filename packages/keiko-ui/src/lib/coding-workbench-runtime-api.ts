@@ -71,7 +71,7 @@ import {
 import type { ClientCodingRuntimeCall } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { ApiError } from "./api";
 import { bffFetchJson, bffRequestErrorKind, newClientCorrelationId } from "./http";
-import { withWorkbenchSlotQuery, type WorkbenchSlot } from "./workbench-slot";
+import { withWorkbenchSlot, type WorkbenchSlot } from "./workbench-slot";
 import {
   repairLocalCodingAppSessionWithEvidence,
   reportCodingAppSessionUnpairedRead,
@@ -379,6 +379,7 @@ function postSnapshot<T>(
   body: T,
   signal?: AbortSignal,
   repairedCorrelationId?: string,
+  workbenchSlot?: WorkbenchSlot,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   return sendBounded(
     call,
@@ -386,7 +387,10 @@ function postSnapshot<T>(
     (deadline, correlationId) =>
       bffFetchJson(
         path,
-        { method: "POST", cache: "no-store", body: JSON.stringify(body), signal: deadline },
+        withWorkbenchSlot(
+          { method: "POST", cache: "no-store", body: JSON.stringify(body), signal: deadline },
+          workbenchSlot,
+        ),
         {
           validator: snapshotValidator,
           enrichError: enrichRuntimeIssueFailure,
@@ -415,7 +419,7 @@ async function retryStartAfterSessionRepair(
   input: CodingWorkbenchRuntimeStartRequest,
   denied: ApiError,
   signal: AbortSignal | undefined,
-  startPath: string,
+  workbenchSlot: WorkbenchSlot | undefined,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   const repair = await repairLocalCodingAppSessionWithEvidence(signal);
   signal?.throwIfAborted();
@@ -437,7 +441,14 @@ async function retryStartAfterSessionRepair(
     throw denied;
   }
   try {
-    const snapshot = await postSnapshot("start", startPath, input, signal, correlationId);
+    const snapshot = await postSnapshot(
+      "start",
+      `${RUNTIME_ROOT}/runs`,
+      input,
+      signal,
+      correlationId,
+      workbenchSlot,
+    );
     report("replayed");
     return snapshot;
   } catch (error) {
@@ -475,7 +486,8 @@ export interface CodingWorkbenchRuntimeLifecycleBody {
 // request, so a first read that never settled stood in for every later one. A read with its own
 // signal is never shared, which is what keeps one hung request from answering the rest.
 // Readiness, status and start are the runtime calls that name no run, so they carry the Workbench
-// slot themselves (owner decision 2026-12-12); a run's own routes find their slot by the run.
+// slot in a header (owner decision 2026-12-12): their routes accept no other query. A run's own
+// routes find their slot by the run.
 export function getCodingWorkbenchRuntimeReadiness(
   requestedMode: CodingWorkbenchMode,
   workbenchSlot?: WorkbenchSlot,
@@ -483,8 +495,8 @@ export function getCodingWorkbenchRuntimeReadiness(
   const query = new URLSearchParams({ requestedMode });
   return sendBounded("readiness", undefined, (signal, correlationId) =>
     bffFetchJson(
-      withWorkbenchSlotQuery(`${RUNTIME_ROOT}/readiness?${query.toString()}`, workbenchSlot),
-      { cache: "no-store", signal },
+      `${RUNTIME_ROOT}/readiness?${query.toString()}`,
+      withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
       { validator: readinessValidator, correlationId },
     ),
   );
@@ -495,8 +507,8 @@ export function getCodingWorkbenchRuntimeStatus(
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   return sendBounded("status", undefined, (signal, correlationId) =>
     bffFetchJson(
-      withWorkbenchSlotQuery(`${RUNTIME_ROOT}/status`, workbenchSlot),
-      { cache: "no-store", signal },
+      `${RUNTIME_ROOT}/status`,
+      withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
       { validator: snapshotValidator, correlationId },
     ),
   );
@@ -529,12 +541,18 @@ export async function startCodingWorkbenchRuntime(
   signal?: AbortSignal,
   workbenchSlot?: WorkbenchSlot,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const startPath = withWorkbenchSlotQuery(`${RUNTIME_ROOT}/runs`, workbenchSlot);
   try {
-    return await postSnapshot("start", startPath, input, signal);
+    return await postSnapshot(
+      "start",
+      `${RUNTIME_ROOT}/runs`,
+      input,
+      signal,
+      undefined,
+      workbenchSlot,
+    );
   } catch (error) {
     if (!isPreBodyStartDenial(error)) throw error;
-    return retryStartAfterSessionRepair(input, error, signal, startPath);
+    return retryStartAfterSessionRepair(input, error, signal, workbenchSlot);
   }
 }
 

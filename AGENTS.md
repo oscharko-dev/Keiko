@@ -129,6 +129,9 @@ before you change that area.
 - **Workspace zoom in the header, no launcher (2026-11-30):** the canvas fills its frame; the
   workspace zoom sits in the header; no "New window" button or launcher palette; windows open from
   the left rail (New chat, Files, then the histories).
+- **Parallel sessions (2026-12-12):** up to `KEIKO_PARALLEL_SESSION_LIMIT` (default 5) Chats and
+  Coding Workbenches are open at once, each Workbench an independent per-slot copy of the run stack;
+  a limit reached shows a notice, never a silent refusal (ADR-0137).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the

@@ -1311,6 +1311,15 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 `attribute-encoding`, `attribute-ident`, `attribute-line-ending`, `attribute-unreadable` or
 `content-conversion`) that names which check refused, never a path, an attribute value or a setting.
 
+## Parallel Chats and Coding Workbenches (2026-12-12)
+
+A refused further Chat or Coding Workbench window is recorded as the client stage `chat window
+limit` or `workbench window limit`: `started` when the notice opens, `settled` with how the person
+resolved it, under one correlation id, with no title, id or content. A request naming a Coding
+Workbench slot that is not open is answered `409 WORKBENCH_SLOT_UNAVAILABLE` on the ordinary route
+lines; the slot itself is never logged beyond that closed refusal. A governed commit that meets a
+held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
+
 ## Coding Workbench request deadlines, Editor and window binding
 
 `client.coding-workbench.request-timed-out` records, at warn on the failure budget, a runtime

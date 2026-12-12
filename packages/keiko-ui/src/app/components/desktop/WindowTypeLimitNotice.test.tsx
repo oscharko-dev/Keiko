@@ -186,8 +186,8 @@ describe("WindowTypeLimitNotice", () => {
 
   it("offers only Show for Coding Workbenches, because closing one may end a running task", async () => {
     const h = renderNotice([
-      win("coding", "coding-1"),
-      win("coding", "coding-2"),
+      win("coding", "coding"),
+      win("coding", "coding-slot-1", { workbenchSlot: 1 }),
       win("chat", "chat-a"),
     ]);
     act(() => h.state().report("coding", 2));
@@ -195,7 +195,9 @@ describe("WindowTypeLimitNotice", () => {
     expect(screen.getByRole("alert")).toHaveAccessibleName("2 Coding Workbenches are open");
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /open the new chat/u })).toBeNull();
-    expect(screen.getByRole("button", { name: "Show Coding Workbench 1" })).toHaveFocus();
+    // Each Workbench is named as its window is: the first plainly, every further one by number.
+    expect(screen.getByRole("button", { name: "Show Coding Workbench" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Show Coding Workbench 2" })).toBeVisible();
     expect(await axe(h.container)).toHaveNoViolations();
     expect(stageReports()[0]).toMatchObject({ stage: "workbench window limit" });
   });
