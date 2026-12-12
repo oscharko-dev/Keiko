@@ -54,12 +54,21 @@ export type WorkbenchDescriptionDispatchDecision =
   | { readonly kind: "coalesced"; readonly status: WorkbenchDescriptionStatus | undefined }
   | { readonly kind: "budget-exhausted" };
 
+interface DescriptionDispatchLease {
+  readonly signal: AbortSignal;
+  readonly release: () => void;
+}
+
 export interface CodingRuntimeDescriptionJobStore {
   /** Decides dispatch vs. coalesce vs. supersede for one terminal-success signal. */
   readonly beginDispatch: (
     scope: WorkbenchDescriptionScope,
     nowIso: string,
   ) => WorkbenchDescriptionDispatchDecision;
+  /** Holds cancellation for the exact currently dispatched revision. */
+  readonly claimDispatch: (runId: string, revision: number) => DescriptionDispatchLease | undefined;
+  /** Removes the description job after snapshot retention and cancels its live attempt, if any. */
+  readonly pruneRun: (runId: string) => number | undefined;
   /** Finalizes a dispatched attempt. Returns false when superseded meanwhile (stale, discarded). */
   readonly settle: (
     scope: WorkbenchDescriptionScope,
@@ -219,6 +228,7 @@ interface Statements {
   readonly upsertSettled: ReturnType<DatabaseSync["prepare"]>;
   readonly markProposalLost: ReturnType<DatabaseSync["prepare"]>;
   readonly interrupted: ReturnType<DatabaseSync["prepare"]>;
+  readonly pruneOrphan: ReturnType<DatabaseSync["prepare"]>;
 }
 
 const ROW_COLUMNS =
@@ -260,6 +270,11 @@ function prepareStatements(db: DatabaseSync): Statements {
     interrupted: db.prepare(
       `SELECT ${ROW_COLUMNS} FROM coding_runtime_description_jobs WHERE phase = 'dispatched'`,
     ),
+    pruneOrphan: db.prepare(`
+      DELETE FROM coding_runtime_description_jobs AS job WHERE job.run_id = ?
+        AND NOT EXISTS (SELECT 1 FROM coding_runtime_snapshots WHERE run_id = job.run_id)
+      RETURNING revision, generation_version
+    `),
   };
 }
 
@@ -417,14 +432,63 @@ function markProposalLost(
   return latest === undefined ? undefined : settledStatus(latest);
 }
 
+interface LiveDescriptionDispatch {
+  readonly revision: number;
+  readonly controller: AbortController;
+}
+
+function claimDispatch(
+  statements: Statements,
+  live: Map<string, LiveDescriptionDispatch>,
+  runId: string,
+  revision: number,
+): DescriptionDispatchLease | undefined {
+  const row = readRow(statements, runId);
+  if (row?.phase !== "dispatched" || row.revision !== revision || live.has(runId)) return undefined;
+  const controller = new AbortController();
+  const owner = { revision, controller };
+  live.set(runId, owner);
+  return {
+    signal: controller.signal,
+    release: (): void => {
+      if (live.get(runId) === owner) live.delete(runId);
+    },
+  };
+}
+
+function cancelDispatch(
+  live: Map<string, LiveDescriptionDispatch>,
+  runId: string,
+  revision?: number,
+): boolean {
+  const active = live.get(runId);
+  if (active === undefined || (revision !== undefined && active.revision !== revision))
+    return false;
+  live.delete(runId);
+  active.controller.abort();
+  return true;
+}
+
 export function createCodingRuntimeDescriptionJobStore(
   db: DatabaseSync,
   maxConcurrentDispatches = DEFAULT_MAX_CONCURRENT_DESCRIPTION_DISPATCHES,
 ): CodingRuntimeDescriptionJobStore {
   const statements = prepareStatements(db);
+  const live = new Map<string, LiveDescriptionDispatch>();
   return {
-    beginDispatch: (scope, nowIso): WorkbenchDescriptionDispatchDecision =>
-      beginDispatch(statements, maxConcurrentDispatches, scope, nowIso),
+    beginDispatch: (scope, nowIso): WorkbenchDescriptionDispatchDecision => {
+      const decision = beginDispatch(statements, maxConcurrentDispatches, scope, nowIso);
+      if (decision.kind === "dispatch") cancelDispatch(live, scope.runId);
+      return decision;
+    },
+    claimDispatch: (runId, revision): DescriptionDispatchLease | undefined =>
+      claimDispatch(statements, live, runId, revision),
+    pruneRun: (runId): number | undefined => {
+      const removed = statements.pruneOrphan.get(runId) as
+        Pick<Row, "revision" | "generation_version"> | undefined;
+      if (removed === undefined || !cancelDispatch(live, runId, removed.revision)) return undefined;
+      return removed.generation_version;
+    },
     settle: (scope, generationVersion, revision, status, nowIso): boolean =>
       settle(statements, scope, generationVersion, revision, status, nowIso),
     recordBlocked(scope, reason, generationVersion, revision, nowIso): boolean {

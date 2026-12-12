@@ -1186,6 +1186,7 @@ const CODING_RUNTIME_DESCRIPTION_OPERATION = defineActivityLogOperation({
         "dispatched",
         "coalesced",
         "superseded",
+        "pruned",
         "blocked",
         "generated",
         "failed",
@@ -2270,6 +2271,7 @@ type DescriptionLogEvent =
   | "dispatched"
   | "coalesced"
   | "superseded"
+  | "pruned"
   | "blocked"
   | "generated"
   | "failed"
@@ -2296,6 +2298,7 @@ function descriptionLogErrorKind(
   reason: WorkbenchDescriptionReason | undefined,
 ): ActivityLogErrorKind | undefined {
   if (event === "superseded" || event === "stale") return "conflict";
+  if (event === "pruned") return "cancelled";
   if (event === "failed") return "unavailable";
   if (event !== "blocked") return undefined;
   if (reason === "authority-expired" || reason === "model-egress-denied") {
@@ -2536,7 +2539,6 @@ export class CodingRuntimeOrchestrator {
   private readonly projection: CodingRuntimeOrchestratorState;
   private readonly now: () => Date;
   private readonly newRunId: () => string;
-  private readonly descriptionDispatchAbort = new Map<string, AbortController>();
 
   constructor(
     private readonly deps: CodingRuntimeOrchestratorDeps,
@@ -6691,7 +6693,8 @@ export class CodingRuntimeOrchestrator {
     nowIso: string,
   ): void {
     this.logDescriptionEvent(scope, "dispatched", { generationVersion });
-    if (support.dispatcher === undefined) {
+    const dispatcher = support.dispatcher;
+    if (dispatcher === undefined) {
       support.jobs.recordBlocked(
         scope,
         "generation-unavailable",
@@ -6702,15 +6705,19 @@ export class CodingRuntimeOrchestrator {
       this.logDescriptionEvent(scope, "blocked", { reason: "generation-unavailable" as const });
       return;
     }
-    const controller = new AbortController();
-    this.descriptionDispatchAbort.get(scope.runId)?.abort();
-    this.descriptionDispatchAbort.set(scope.runId, controller);
-    support.dispatcher
-      .generate(scope, controller.signal)
+    const lease = support.jobs.claimDispatch(scope.runId, revision);
+    if (lease === undefined) {
+      this.logDescriptionEvent(scope, "superseded", { generationVersion });
+      return;
+    }
+    void Promise.resolve()
+      .then(() => (lease.signal.aborted ? undefined : dispatcher.generate(scope, lease.signal)))
       .then((outcome) => {
-        this.settleDescriptionDispatch(support, scope, generationVersion, revision, outcome);
+        if (outcome !== undefined && !lease.signal.aborted)
+          this.settleDescriptionDispatch(support, scope, generationVersion, revision, outcome);
       })
       .catch((error: unknown) => {
+        if (lease.signal.aborted) return;
         const accepted = support.jobs.recordBlocked(
           scope,
           "provider-failed",
@@ -6719,10 +6726,11 @@ export class CodingRuntimeOrchestrator {
           this.now().toISOString(),
         );
         this.logDescriptionEvent(scope, accepted ? "blocked" : "superseded", {
-          reason: "provider-failed" as const,
+          reason: "provider-failed",
           ...runtimeDeliveryErrorFields(error),
         });
-      });
+      })
+      .finally(lease.release);
   }
 
   private isDescriptionScopeCurrent(scope: WorkbenchDescriptionScope): boolean {
@@ -6867,15 +6875,11 @@ export class CodingRuntimeOrchestrator {
       this.deps.evidence.deletePruned(pruned);
       this.deps.eventHub.deleteRuns(pruned);
       this.deps.snapshots.deletePruned(pruned);
-      // #3401 review: descriptionDispatchAbort is per-run bookkeeping like the three stores above
-      // and must not outlive a pruned run. #3401 review finding F7: a dispatch still in flight for
-      // a pruned run must be cancelled, not merely forgotten, mirroring the supersede path above
-      // (this.descriptionDispatchAbort.get(scope.runId)?.abort()) — otherwise the outstanding
-      // Model Gateway/snapshot-capture call keeps running to completion after nothing references
-      // it any more.
       for (const runId of pruned) {
-        this.descriptionDispatchAbort.get(runId)?.abort();
-        this.descriptionDispatchAbort.delete(runId);
+        if (this.deps.snapshots.get(runId) !== undefined) continue;
+        const generationVersion = this.description?.jobs.pruneRun(runId);
+        if (generationVersion !== undefined)
+          this.logDescriptionEvent({ runId }, "pruned", { generationVersion });
         this.settledEffectiveModes.delete(runId);
       }
     }

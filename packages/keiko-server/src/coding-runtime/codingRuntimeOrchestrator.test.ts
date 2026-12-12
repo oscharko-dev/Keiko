@@ -1,7 +1,10 @@
 import { buildUiStoreOverDatabase, createInMemoryUiStore } from "../store/index.js";
 import { deferred } from "../_support.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
-import { removeRepositoryThroughRunWindows } from "./codingRunWindowView.js";
+import {
+  createCodingRunWindowView,
+  removeRepositoryThroughRunWindows,
+} from "./codingRunWindowView.js";
 import {
   createCodingSessionContinuity,
   type CodingSessionContinuity,
@@ -9110,6 +9113,149 @@ describe("CodingRuntimeOrchestrator — automatic description dispatch (#3401)",
     expect(signals[0]?.aborted).toBe(true);
   });
 
+  function fillDescriptionRetention(
+    db: DatabaseSync,
+    snapshots: CodingRuntimeSnapshotStore,
+    oldest: CodingRuntimeSnapshot,
+  ): void {
+    const { verifiedCommitResult: _receipt, result: _result, ...filler } = oldest;
+    const newer = "2040-01-02T00:00:00.000Z";
+    db.exec("BEGIN");
+    try {
+      for (let index = 0; index < 9_998; index += 1) {
+        snapshots.create({
+          ...filler,
+          runId: `description-filler-${String(index)}`,
+          createdAt: newer,
+          updatedAt: newer,
+          terminalAt: newer,
+        });
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  function descriptionRetentionFixture(db: DatabaseSync, useRunActors: boolean) {
+    const snapshots = createCodingRuntimeRunStore(db).forWorkbench(0);
+    const jobs = createCodingRuntimeDescriptionJobStore(db);
+    const captured = captureActivityLog();
+    const turns = new Map<string, ReturnType<typeof deferred<CodingRuntimeTaskOutcome>>>();
+    const generations = new Map<
+      string,
+      {
+        readonly signal: AbortSignal;
+        readonly outcome: ReturnType<typeof deferred<WorkbenchDescriptionDispatchOutcome>>;
+      }
+    >();
+    const owners = new Map<string, ReturnType<typeof fixtureFrom>>();
+    const newRunId = nextGuardedRunId();
+    const dispatcher: WorkbenchDescriptionDispatcher = {
+      generate: (scope, signal) => {
+        const outcome = deferred<WorkbenchDescriptionDispatchOutcome>();
+        generations.set(scope.runId, { signal, outcome });
+        return outcome.promise;
+      },
+    };
+    function makeActor(durable?: () => void): ReturnType<typeof fixtureFrom> {
+      const actor = fixtureFrom({
+        newRunId,
+        activityLog: captured.activityLog,
+        snapshotStore: {
+          ...snapshots,
+          create: (initial, releases) => {
+            const row = snapshots.create(initial, releases);
+            owners.set(row.runId, actor);
+            durable?.();
+            return row;
+          },
+        },
+      });
+      actor.orchestrator.attachDescriptionSupport({ jobs, dispatcher }, "run-actor");
+      actor.taskDispatcher.dispatch.mockImplementation(({ runId }) => {
+        const turn = deferred<CodingRuntimeTaskOutcome>();
+        turns.set(runId, turn);
+        return Promise.resolve({ ok: true, completion: turn.promise });
+      });
+      return actor;
+    }
+    const bootstrap = makeActor();
+    const workbench = createCodingRunWindowView({
+      fallback: bootstrap.orchestrator,
+      snapshots,
+      controlForRun: (id) => owners.get(id)?.orchestrator,
+      createActor: (durable) => ({ actor: makeActor(durable).orchestrator }),
+    });
+    const control = useRunActors ? workbench.control : bootstrap.orchestrator;
+    return {
+      snapshots,
+      jobs,
+      owners,
+      records: captured.records,
+      async settleVerified(requestId: string) {
+        const { runId } = successfulSnapshot(await control.start({ ...start, requestId }));
+        const row = runId === undefined ? undefined : snapshots.get(runId);
+        const turn = runId === undefined ? undefined : turns.get(runId);
+        if (row === undefined || turn === undefined) throw new Error("Expected a dispatched run");
+        const { issueBindingDigest: _issue, ...receipt } = historicalVerifiedCommit(row);
+        snapshots.recordVerifiedCommit(receipt);
+        turn.resolve("succeeded");
+        await vi.waitFor(() => expect(generations.has(row.runId)).toBe(true));
+        const generation = generations.get(row.runId);
+        const terminal = snapshots.get(row.runId);
+        if (generation === undefined || terminal === undefined)
+          throw new Error("Expected a settled run's generation");
+        return { row: terminal, ...generation };
+      },
+    };
+  }
+
+  it.each([
+    ["singleton", false],
+    ["run actors", true],
+  ] as const)(
+    "cancels the pruned description while retained dispatches stay live with %s",
+    async (_label, useRunActors) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const f = descriptionRetentionFixture(db, useRunActors);
+      const oldest = await f.settleVerified("description-oldest");
+      const concurrent = await f.settleVerified("description-concurrent");
+      fillDescriptionRetention(db, f.snapshots, oldest.row);
+      const trigger = await f.settleVerified("description-trigger");
+      expect(f.owners.get(oldest.row.runId) !== f.owners.get(trigger.row.runId)).toBe(useRunActors);
+      expect(f.snapshots.get(oldest.row.runId)).toBeUndefined();
+      expect(oldest.signal.aborted).toBe(true);
+      expect(concurrent.signal.aborted).toBe(false);
+      expect(f.jobs.pruneRun(trigger.row.runId)).toBeUndefined();
+      expect(trigger.signal.aborted).toBe(false);
+      const orphanJob = db.prepare(
+        "SELECT phase FROM coding_runtime_description_jobs WHERE run_id = ?",
+      );
+      expect(orphanJob.get(oldest.row.runId)).toBeUndefined();
+      expect(f.records).toContainEqual(
+        expect.objectContaining({
+          op: "coding-runtime.description",
+          correlationId: oldest.row.runId,
+          errorKind: "cancelled",
+          extra: { runId: oldest.row.runId, event: "pruned", generationVersion: 1 },
+        }),
+      );
+
+      // A late response cannot restore an expired job or settle another run's dispatch.
+      oldest.outcome.resolve({ reason: "generated" });
+      concurrent.outcome.resolve({ reason: "generated" });
+      trigger.outcome.resolve({ reason: "generated" });
+      await vi.waitFor(() => {
+        expect(f.jobs.current(concurrent.row.runId)).toMatchObject({ state: "current" });
+        expect(f.jobs.current(trigger.row.runId)).toMatchObject({ state: "current" });
+      });
+      expect(orphanJob.get(oldest.row.runId)).toBeUndefined();
+    },
+  );
+
   // #3401 review finding F7: pruning a settled run used to discard its per-run AbortController
   // from `descriptionDispatchAbort` without ever calling `.abort()`, leaving a still in-flight
   // Model Gateway/snapshot-capture call to run to completion after nothing references it any
@@ -9144,6 +9290,9 @@ describe("CodingRuntimeOrchestrator — automatic description dispatch (#3401)",
     expect(signals[0]?.aborted).toBe(false);
 
     f.listPrunableSettled.mockReturnValueOnce(["run-00000001"]);
+    f.deletePruned.mockImplementationOnce(() => {
+      f.rows.delete("run-00000001");
+    });
     f.orchestrator.startupReconcileNow();
 
     expect(signals[0]?.aborted).toBe(true);

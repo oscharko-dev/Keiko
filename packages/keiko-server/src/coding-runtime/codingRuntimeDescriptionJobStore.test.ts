@@ -118,6 +118,37 @@ describe("codingRuntimeDescriptionJobStore — dispatch, dedup, coalesce, supers
     expect(store.current("run-00000001")).toBeUndefined();
   });
 
+  it("keeps a newer dispatch cancellable after the superseded revision releases its lease", () => {
+    const store = openStore();
+    const target = scope();
+    const first = store.beginDispatch(target, NOW);
+    const newer = scope({ headSha: HEAD_2 });
+    if (first.kind !== "dispatch") throw new Error("expected first dispatch");
+    const retired = store.claimDispatch(target.runId, first.revision);
+    if (retired === undefined) throw new Error("expected first lease");
+
+    const second = store.beginDispatch(newer, LATER);
+    if (second.kind !== "dispatch") throw new Error("expected a superseding dispatch");
+    expect(retired.signal.aborted).toBe(true);
+    expect(store.claimDispatch(target.runId, first.revision)).toBeUndefined();
+    const current = store.claimDispatch(target.runId, second.revision);
+    if (current === undefined) throw new Error("expected new lease");
+
+    retired.release();
+    expect(current.signal.aborted).toBe(false);
+    expect(store.pruneRun(target.runId)).toBe(second.generationVersion);
+    expect(current.signal.aborted).toBe(true);
+    expect(
+      store.recordBlocked(
+        newer,
+        "provider-failed",
+        second.generationVersion,
+        second.revision,
+        LATER,
+      ),
+    ).toBe(false);
+  });
+
   it("coalesces a repeated identical signal while the attempt is still in flight (no new dispatch)", () => {
     const store = openStore();
     store.beginDispatch(scope(), NOW);
