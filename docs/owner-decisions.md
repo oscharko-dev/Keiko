@@ -393,22 +393,28 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
 
 - **Chat and Coding use the outage window.** Retryable gateway answers (429, 502, 503, 504, a reset
   before any content) are retried with jittered backoff that honours `Retry-After`, for up to the
-  outage window, in Chat as in Coding. A stream is never replayed after content reached the person,
+  outage window, in streamed Chat turns as in Coding runs. Knowledge-grounded answers and the
+  buffered Chat fallback still fail fast on an outage; bringing them under the window is open work. A stream is never replayed after content reached the person,
   and non-retryable errors (for example 400) fail at once. The person can always cancel.
 - **Silence bounds protect, they do not ration.** A stream may stay silent for 15 minutes between
   tokens before Keiko calls it hung. MCP calls through Keiko's client wait 15 minutes of silence
   (progress notifications reset it) up to 30 minutes in total; connecting waits 120 s, listing tools
   60 s. OpenCode's MCP start and tool-listing bounds are set to 120 s through its public `mcp.timeout`
-  config, never by patching OpenCode. One slow MCP server never holds back another.
+  config, never by patching OpenCode. One slow MCP server never holds back another: a Chat turn
+  admits the servers that connected within 30 s, and a slower one keeps connecting and joins a
+  later turn.
 - **Calm status, no alarm.** After ten seconds without an answer the Chat says the model is answering
   slowly and Keiko keeps waiting, with the time waited; while the gateway is overloaded it says at
   once that Keiko keeps trying. A tool call that takes longer than three seconds is named on the
   waiting row with its time; the Workbench shows each running tool's time on its row.
 - **Speed indicator.** While the model streams, a small pill beside the Chat answer and below the
   Workbench run shows the rolling rate in tokens per second (estimated as four characters per token,
-  eased, with hysteresis so it never flickers) and, on hover and as its accessible name, the level
-  and the time to the first token. Green from 20 tok/s, yellow between, red below 5 tok/s by default;
+  eased, with hysteresis so it never flickers) with its level as a word, and on hover and as its
+  accessible name the time to the first token. Green from 20 tok/s, yellow between, red below 5 tok/s by default;
   an installation sets other thresholds with `KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND` and
   `KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND` (served on `/api/health` as `modelSpeed`; an invalid
-  pair falls back to the defaults). The pill is hidden while the model waits or runs a tool. Slow MCP
-  servers are shown on their tool call, never in this indicator.
+  pair falls back to the defaults and is reported once in the Activity Log). Each model step is
+  measured on its own, from the request or the tool result it follows; the rate holds still while
+  the text pauses, and the pill hides after four quiet seconds, so a tool call or a thinking pause
+  never reads as a slow model. Slow MCP servers are shown on their tool call, never in this
+  indicator.

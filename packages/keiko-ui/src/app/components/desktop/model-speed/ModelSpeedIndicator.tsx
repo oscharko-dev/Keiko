@@ -6,6 +6,7 @@ import {
   formatFirstTokenTime,
   formatTokensPerSecond,
   formatWaitDuration,
+  MODEL_SPEED_QUIET_MS,
   type ModelSpeedLevel,
 } from "@/lib/model-speed";
 import {
@@ -77,10 +78,16 @@ function speedDetails(
 
 /**
  * A small pill beside the answer while the model streams: the rolling rate, coloured and shaped by
- * its level, with the details (rate, level, time to the first token) on hover and as its accessible
- * name. Nothing
- * while the model has not started or no rate can be told yet.
+ * its level, the level's word, and the details (time to the first token too) on hover and as its
+ * accessible name. Nothing while the model has not started, no rate can be told yet, or the text has
+ * not grown for `MODEL_SPEED_QUIET_MS` (the model runs a tool or thinks, and is not slow).
  */
+/** Whether the indicator shows: the model streams, a rate is known and the text grew lately. */
+export function modelSpeedShown(view: ModelSpeedView | undefined): view is ModelSpeedView {
+  if (view?.phase !== "streaming" || view.tokensPerSecond === undefined) return false;
+  return view.lastTextAt !== undefined && view.now - view.lastTextAt <= MODEL_SPEED_QUIET_MS;
+}
+
 export function ModelSpeedIndicator({
   view,
 }: {
@@ -88,7 +95,7 @@ export function ModelSpeedIndicator({
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const locale = useLocale();
-  if (view?.phase !== "streaming" || view.tokensPerSecond === undefined || view.level === undefined)
+  if (!modelSpeedShown(view) || view.tokensPerSecond === undefined || view.level === undefined)
     return null;
   const rate = formatTokensPerSecond(view.tokensPerSecond, locale);
   const details = speedDetails(view, view.level, rate, locale, t);
@@ -102,7 +109,9 @@ export function ModelSpeedIndicator({
       role="img"
     >
       <SpeedGauge level={view.level} />
-      <span aria-hidden="true">{t("modelSpeed.rate", { rate })}</span>
+      <span aria-hidden="true">
+        {t(LEVEL_KEYS[view.level])} · {t("modelSpeed.rate", { rate })}
+      </span>
     </span>
   );
 }

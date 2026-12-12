@@ -72,7 +72,7 @@ import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
-import { ModelSpeedIndicator } from "../../model-speed/ModelSpeedIndicator";
+import { ModelSpeedIndicator, modelSpeedShown } from "../../model-speed/ModelSpeedIndicator";
 import { useModelSpeed, type ModelSpeedView } from "../../model-speed/useModelSpeed";
 import { formatWaitDuration } from "@/lib/model-speed";
 import {
@@ -494,9 +494,6 @@ function FirstStepWait({
   );
 }
 
-/** The speed indicator hides once the model has been quiet this long: it runs a tool, not text. */
-const RUN_MODEL_SPEED_QUIET_MS = 6_000;
-
 // The characters the open answer shows so far: its answer and its reasoning, each the longer of the
 // feed's excerpt and the complete text read beside it.
 function openMessageChars(
@@ -519,19 +516,31 @@ function readTextLength(own: boolean, texts: CodingWorkbenchAnswers, messageId: 
 }
 
 // One measurement per model step: from the request (or the tool result) to the step's last text.
-// The wait for the first step is measured too, so its notice can show how long it has lasted.
+// One measurement per model step: it starts at the request, or when the step's last tool call
+// settled, so the time to the first token is the model's own, and text the run already showed is
+// the step's baseline. The wait for the first step is measured too, for its notice's clock.
+function modelStepKey(
+  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  generating: boolean,
+): string | undefined {
+  if (!generating) return undefined;
+  const turn = feed?.turns.at(-1);
+  if (turn === undefined) return `${feed?.runId ?? "run"}:run-start`;
+  const settled = turn.tools.filter((tool) => tool.state !== "pending" && tool.state !== "running");
+  return `${feed?.runId ?? "run"}:${turn.turnId}:${String(settled.length)}`;
+}
+
 function useRunModelSpeed(
   feed: UseCodingWorkbenchSafeActivityResult["feed"],
   texts: ModelTextsView,
   generating: boolean,
 ): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
   const waitKey = awaitedFirstStep(feed, generating);
-  const liveId = openMessageId(feed, generating);
-  const answerKey = waitKey ?? liveId;
+  const stepKey = modelStepKey(feed, generating);
   const modelSpeed = useModelSpeed({
-    active: generating && answerKey !== undefined,
-    answerKey: answerKey === undefined ? undefined : `${feed?.runId ?? "run"}:${answerKey}`,
-    chars: waitKey === undefined ? openMessageChars(feed, liveId, texts) : 0,
+    active: stepKey !== undefined,
+    answerKey: stepKey,
+    chars: openMessageChars(feed, openMessageId(feed, generating), texts),
   });
   return { waitKey, modelSpeed };
 }
@@ -557,11 +566,9 @@ function RunModelProgress({
   );
 }
 
-// The model's speed while its text streams in, below the rows; hidden while it waits or runs a tool.
+// The model's speed while its text streams in; the indicator hides itself while the model is quiet.
 function RunModelSpeed({ view }: { readonly view: ModelSpeedView | undefined }): ReactNode {
-  if (view?.lastTextAt === undefined || view.now - view.lastTextAt > RUN_MODEL_SPEED_QUIET_MS) {
-    return null;
-  }
+  if (!modelSpeedShown(view)) return null;
   return (
     <div className={styles.cmpModelSpeedRow}>
       <ModelSpeedIndicator view={view} />

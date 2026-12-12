@@ -81,9 +81,11 @@ export function chatModelWaitTrace(
   let waiting = false;
   const observer: GatewayRetryObserver = (notice: GatewayRetryNotice): void => {
     if (notice.kind === "settled") {
-      if (!waiting || notice.outcome !== "answered") return;
+      // Any settled call ends the outage it waited through; a later call reports its own.
+      const recovered = waiting && notice.outcome === "answered";
       waiting = false;
-      recordChatModelStatus(log, correlationId, "recovered", write("recovered"), undefined);
+      if (recovered)
+        recordChatModelStatus(log, correlationId, "recovered", write("recovered"), undefined);
       return;
     }
     if (waiting) return;

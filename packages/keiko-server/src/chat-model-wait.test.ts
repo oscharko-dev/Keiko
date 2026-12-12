@@ -107,4 +107,13 @@ describe("a Chat turn that waits for an overloaded model gateway", () => {
     observer({ kind: "settled", outcome: "answered" });
     expect(frames).toEqual(["retrying", "recovered", "retrying", "recovered"]);
   });
+
+  it("reports a later outage again after a call that failed while it waited", () => {
+    const { frames, trace } = harness();
+    const observer = observe(trace);
+    observer({ kind: "scheduled", attempt: 1, retryPolicy: "outage-window" });
+    observer({ kind: "settled", outcome: "failed" });
+    observer({ kind: "scheduled", attempt: 1, retryPolicy: "outage-window" });
+    expect(frames).toEqual(["retrying", "retrying"]);
+  });
 });

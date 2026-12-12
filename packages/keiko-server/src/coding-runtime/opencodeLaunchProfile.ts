@@ -683,6 +683,8 @@ export function createFixedOpenCodeConfig(
  * defaults would drop such a server from the run. Set through the runtime's public `mcp.timeout`
  * configuration, which applies to every server; a tool call's own execution keeps the runtime's
  * twelve-hour default, so a slow call is never cut short by Keiko, and the person can always stop it.
+ * The runtime's public schema (`Mcp.TimeoutConfig`: `startup`, `catalog`, `execution`, each an
+ * optional positive integer in milliseconds) admits exactly this shape.
  */
 export const OPENCODE_MCP_TIMEOUT = Object.freeze({ startup: 120_000, catalog: 120_000 });
 

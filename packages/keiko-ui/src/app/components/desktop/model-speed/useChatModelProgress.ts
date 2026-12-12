@@ -26,9 +26,10 @@ export function runningChatToolExchange(
 }
 
 /**
- * What the Chat's waiting row and speed indicator show for the live turn: the model's speed, and
- * while a tool call (an MCP server, a connector) runs, that call's name and how long it has taken.
- * A running call is measured on its own, so a slow MCP server never reads as a slow model.
+ * What the Chat's live turn shows: the model's speed for the whole answer, and while a tool call
+ * (an MCP server, a connector) runs, that call's name and how long it has taken. The call is measured
+ * on its own trace, so the model's measurement goes on unbroken and a slow MCP server never reads as
+ * a slow model.
  */
 export function useChatModelProgress(input: {
   readonly live: boolean;
@@ -36,7 +37,11 @@ export function useChatModelProgress(input: {
   readonly chatKey: string;
   readonly messages: readonly ChatMessage[];
   readonly streamingAssistantMessage: ChatMessage | undefined;
-}): { readonly modelSpeed: ModelSpeedView | undefined; readonly runningTool: string | undefined } {
+}): {
+  readonly modelSpeed: ModelSpeedView | undefined;
+  readonly toolWait: ModelSpeedView | undefined;
+  readonly runningTool: string | undefined;
+} {
   const t = useOptionalWidgetTranslate();
   const { live, measuring, chatKey, messages, streamingAssistantMessage } = input;
   const exchange = live
@@ -44,11 +49,20 @@ export function useChatModelProgress(input: {
     : undefined;
   const modelSpeed = useModelSpeed({
     active: measuring,
-    answerKey: exchange === undefined ? chatKey : `${chatKey}:tool:${exchange.call.id}`,
-    chars: exchange === undefined ? (streamingAssistantMessage?.content.length ?? 0) : 0,
+    answerKey: chatKey,
+    chars: streamingAssistantMessage?.content.length ?? 0,
   });
-  if (exchange === undefined) return { modelSpeed, runningTool: undefined };
+  const toolWait = useModelSpeed({
+    active: exchange !== undefined,
+    answerKey: exchange === undefined ? undefined : `${chatKey}:tool:${exchange.call.id}`,
+    chars: 0,
+  });
+  if (exchange === undefined) return { modelSpeed, toolWait: undefined, runningTool: undefined };
   // An MCP server's tool keeps the name its server gives it; Keiko's own tools have a label.
   const mcp = exchange.call.name.startsWith("mcp_");
-  return { modelSpeed, runningTool: mcp ? exchange.call.name : t(jiraToolLabel(exchange)) };
+  return {
+    modelSpeed,
+    toolWait,
+    runningTool: mcp ? exchange.call.name : t(jiraToolLabel(exchange)),
+  };
 }

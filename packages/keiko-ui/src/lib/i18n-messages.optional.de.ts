@@ -7543,11 +7543,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.level.fast": "Zügig",
   "modelSpeed.level.moderate": "Mäßig",
   "modelSpeed.level.slow": "Langsam",
-  "modelSpeed.rate": "{rate} Tok./s",
+  "modelSpeed.rate": "{rate} Token/s",
   "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
   "modelSpeed.detailsWithFirst":
     "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erster Text nach {firstToken}.",
-  "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet.",
+  "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
   "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
   "modelWait.elapsed": "wartet seit {elapsed}",
   "modelWait.tool": "{tool} antwortet noch. Keiko wartet weiter.",

@@ -80,6 +80,21 @@ describe("model speed trace", () => {
     expect(after).toBeGreaterThan(2);
   });
 
+  it("counts from a baseline of text already shown", () => {
+    const trace = stream(startModelSpeedTrace(0, 8_000), 3, 0, 6_000, 8_000);
+    expect(trace.firstTokenAt).toBe(0);
+    expect(rawTokensPerSecond(trace, 6_000)).toBeLessThan(4);
+    expect(observeModelText(startModelSpeedTrace(0, 100), 100, 50).firstTokenAt).toBeUndefined();
+  });
+
+  it("holds the shown rate still while the text pauses", () => {
+    let trace = stream(startModelSpeedTrace(0), 30, 0, 6_000);
+    trace = tickModelSpeed(trace, 6_000);
+    const shown = trace.smoothedTokensPerSecond;
+    expect(tickModelSpeed(trace, 9_000)).toBe(trace);
+    expect(tickModelSpeed(trace, 9_000).smoothedTokensPerSecond).toBe(shown);
+  });
+
   it("leaves a trace without a rate unchanged on a tick", () => {
     const trace = startModelSpeedTrace(0);
     expect(tickModelSpeed(trace, 5_000)).toBe(trace);

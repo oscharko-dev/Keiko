@@ -6,6 +6,7 @@ import * as activityLog from "@oscharko-dev/keiko-activity-log";
 import type { ActivityLogReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { API_ROUTES, STREAMING, type RouteContext } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
 import { createInMemoryUiStore } from "./store/index.js";
 
@@ -119,10 +120,20 @@ describe("health preserves the Activity Log readiness projection", () => {
 
 // Owner decision 2026-12-12: the model speed indicator's thresholds come from the installation.
 describe("the model speed thresholds on /api/health", () => {
-  async function modelSpeed(env: Record<string, string>): Promise<unknown> {
+  async function modelSpeed(
+    env: Record<string, string>,
+    records: ServerDiagnosticRecord[] = [],
+  ): Promise<unknown> {
     const { ctx, deps } = fixture();
     const health = API_ROUTES.find((route) => route.pattern === "/api/health");
-    const result = await health?.handler(ctx, { ...deps, env: { ...deps.env, ...env } });
+    const diagnostics = {
+      record: (record: ServerDiagnosticRecord): void => void records.push(record),
+    };
+    const result = await health?.handler(ctx, {
+      ...deps,
+      diagnostics,
+      env: { ...deps.env, ...env },
+    });
     if (result === undefined || result === STREAMING)
       throw new TypeError("Expected health response");
     return (result.body as { modelSpeed?: unknown }).modelSpeed;
@@ -153,5 +164,20 @@ describe("the model speed thresholds on /api/health", () => {
         KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND: slow,
       }),
     ).toEqual({ fastTokensPerSecond: 20, slowTokensPerSecond: 5 });
+  });
+
+  it("reports an invalid pair once, body-free, and not on later polls", async () => {
+    const records: ServerDiagnosticRecord[] = [];
+    const env = {
+      KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND: "0x21",
+      KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND: "5",
+    };
+    await modelSpeed(env, records);
+    await modelSpeed(env, records);
+    const reported = records.filter(
+      (record) => record.operation === "health.model-speed.thresholds-invalid",
+    );
+    expect(reported).toHaveLength(1);
+    expect(JSON.stringify(reported)).not.toContain("0x21");
   });
 });

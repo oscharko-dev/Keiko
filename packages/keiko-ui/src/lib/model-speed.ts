@@ -28,16 +28,29 @@ interface Sample {
   readonly chars: number;
 }
 
+/** The rate holds still once the text has not grown this long: a pause is not a slow model. */
+export const MODEL_SPEED_FREEZE_MS = 2_000;
+/** The indicator hides once the text has not grown this long (a tool runs, or the model thinks). */
+export const MODEL_SPEED_QUIET_MS = 4_000;
+
 /** What one stream has shown so far, as the meter keeps it. */
 export interface ModelSpeedTrace {
   readonly startedAt: number;
+  /** Text already shown when the measurement started; only growth beyond it counts. */
+  readonly baselineChars: number;
   readonly firstTokenAt: number | undefined;
   readonly samples: readonly Sample[];
   readonly smoothedTokensPerSecond: number | undefined;
 }
 
-export function startModelSpeedTrace(startedAt: number): ModelSpeedTrace {
-  return { startedAt, firstTokenAt: undefined, samples: [], smoothedTokensPerSecond: undefined };
+export function startModelSpeedTrace(startedAt: number, baselineChars = 0): ModelSpeedTrace {
+  return {
+    startedAt,
+    baselineChars: Number.isFinite(baselineChars) ? Math.max(0, baselineChars) : 0,
+    firstTokenAt: undefined,
+    samples: [],
+    smoothedTokensPerSecond: undefined,
+  };
 }
 
 /** Notes the answer's total length at `at`; a shorter or equal length adds nothing. */
@@ -47,7 +60,7 @@ export function observeModelText(
   at: number,
 ): ModelSpeedTrace {
   const last = trace.samples.at(-1);
-  if (!Number.isFinite(chars) || chars <= (last?.chars ?? 0)) return trace;
+  if (!Number.isFinite(chars) || chars <= (last?.chars ?? trace.baselineChars)) return trace;
   const kept = trace.samples.filter((sample) => sample.at >= at - 2 * MODEL_SPEED_WINDOW_MS);
   return {
     ...trace,
@@ -75,13 +88,17 @@ export function rawTokensPerSecond(trace: ModelSpeedTrace, now: number): number 
   if (base === undefined) return undefined;
   // The first sample carries the first token itself: it counts from the moment it arrived.
   const fromChars =
-    base === trace.samples[0] && base.at > now - MODEL_SPEED_WINDOW_MS ? 0 : base.chars;
+    base === trace.samples[0] && base.at > now - MODEL_SPEED_WINDOW_MS
+      ? trace.baselineChars
+      : base.chars;
   const spanMs = Math.max(now - base.at, MODEL_SPEED_MIN_SPAN_MS);
   return (latest.chars - fromChars) / MODEL_SPEED_CHARS_PER_TOKEN / (spanMs / 1000);
 }
 
 /** One tick of the shown rate: the new measurement eased into the previous one. */
 export function tickModelSpeed(trace: ModelSpeedTrace, now: number): ModelSpeedTrace {
+  const latest = trace.samples.at(-1);
+  if (latest !== undefined && now - latest.at > MODEL_SPEED_FREEZE_MS) return trace;
   const raw = rawTokensPerSecond(trace, now);
   if (raw === undefined) return trace;
   const previous = trace.smoothedTokensPerSecond;

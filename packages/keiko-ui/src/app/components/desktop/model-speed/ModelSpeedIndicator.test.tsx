@@ -51,7 +51,7 @@ describe("ModelSpeedIndicator", () => {
     const { container } = inLocale("en", <ModelSpeedIndicator view={view({})} />);
     const pill = screen.getByRole("img");
     expect(pill).toHaveAttribute("data-level", "fast");
-    expect(pill).toHaveTextContent("24 tok/s");
+    expect(pill).toHaveTextContent("Fast · 24 tok/s");
     expect(pill.getAttribute("aria-label")).toContain("Fast");
     expect(pill.getAttribute("aria-label")).toContain("24");
     expect(pill.getAttribute("aria-label")).toContain("4.2 s");
@@ -63,7 +63,7 @@ describe("ModelSpeedIndicator", () => {
     inLocale("de", <ModelSpeedIndicator view={view({ tokensPerSecond: 3.25, level: "slow" })} />);
     const pill = screen.getByRole("img");
     expect(pill).toHaveAttribute("data-level", "slow");
-    expect(pill).toHaveTextContent("3,3 Tok./s");
+    expect(pill).toHaveTextContent("Langsam · 3,3 Token/s");
     expect(pill.getAttribute("aria-label")).toContain("Langsam");
   });
 
@@ -74,6 +74,7 @@ describe("ModelSpeedIndicator", () => {
         <ModelSpeedIndicator view={undefined} />
         <ModelSpeedIndicator view={view({ phase: "waiting" })} />
         <ModelSpeedIndicator view={view({ tokensPerSecond: undefined, level: undefined })} />
+        <ModelSpeedIndicator view={view({ lastTextAt: 0, now: 4_001 })} />
       </>,
     );
     expect(container).toBeEmptyDOMElement();
@@ -94,7 +95,9 @@ describe("ModelWaitNotice", () => {
       "de",
       <ModelWaitNotice view={view({ phase: "waiting", elapsedMs: 185_000 })} retrying={false} />,
     );
-    expect(container).toHaveTextContent("Das Modell antwortet gerade langsam. Keiko wartet.");
+    expect(container).toHaveTextContent(
+      "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
+    );
     expect(container).toHaveTextContent("wartet seit 3:05");
     expect(container.querySelector("[aria-hidden='true']")).toHaveTextContent("3:05");
     expect(await axe(container)).toHaveNoViolations();
@@ -192,6 +195,28 @@ describe("useModelSpeed", () => {
     expect(result.current?.tokensPerSecond).toBeGreaterThan(20);
   });
 
+  it("counts only the text that arrives after the measurement started", () => {
+    let chars = 2_000;
+    const { result, rerender } = renderHook(
+      () => useModelSpeed({ active: true, answerKey: "step-2", chars }),
+      { wrapper },
+    );
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(result.current?.phase).toBe("waiting");
+    for (let second = 0; second < 4; second += 1) {
+      chars += 3 * MODEL_SPEED_CHARS_PER_TOKEN;
+      rerender();
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+    }
+    expect(result.current?.firstTokenMs).toBe(2_000);
+    expect(result.current?.level).toBe("slow");
+    expect(result.current?.tokensPerSecond).toBeLessThan(5);
+  });
+
   it("starts over for a new answer and stops when the answer ends", () => {
     let key = "answer-1";
     let active = true;
@@ -205,7 +230,8 @@ describe("useModelSpeed", () => {
     expect(result.current?.elapsedMs).toBe(5_000);
     key = "answer-2";
     rerender();
-    expect(result.current?.elapsedMs ?? 0).toBe(0);
+    expect(result.current?.phase).toBe("waiting");
+    expect(result.current?.elapsedMs).toBe(0);
     active = false;
     rerender();
     expect(result.current).toBeUndefined();

@@ -98,6 +98,11 @@ const CALL_IDLE_TIMEOUT_MS = MCP_EXTERNAL_CALL_IDLE_MS;
 /** ...and never runs longer than this, whatever progress it reports: thirty minutes. */
 export const MCP_EXTERNAL_CALL_MAX_MS = 1_800_000;
 const CALL_MAX_MS = MCP_EXTERNAL_CALL_MAX_MS;
+/**
+ * A closing connection (a changed server description, a reconnect) lets its running calls finish
+ * for up to five minutes before it closes, so a reconnect never waits for a slow call's full budget.
+ */
+export const MCP_EXTERNAL_DRAIN_MAX_MS = 300_000;
 /** The largest result delivered to a model. Larger ones are refused whole, never truncated. */
 const RESULT_MAX_BYTES = 1024 * 1024;
 /**
@@ -646,7 +651,7 @@ class ExternalClient implements ExternalMcpConnection {
     let timer: NodeJS.Timeout | undefined;
     const idle = new Promise<void>((resolve) => {
       this.#drainWaiters.push(resolve);
-      timer = setTimeout(resolve, CALL_MAX_MS);
+      timer = setTimeout(resolve, MCP_EXTERNAL_DRAIN_MAX_MS);
     });
     try {
       await idle;

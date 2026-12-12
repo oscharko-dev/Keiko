@@ -37,6 +37,8 @@ describe("model speed thresholds", () => {
     [String(MODEL_SPEED_THRESHOLD_MAX_TOKENS_PER_SECOND + 1), "5"],
     ["10", "10"],
     ["4", undefined],
+    ["0x20", "5"],
+    ["2e1", "5"],
   ])("falls back to the defaults for fast %j and slow %j", (fast, slow) => {
     expect(modelSpeedThresholdsFrom(fast, slow)).toEqual({
       thresholds: DEFAULT_MODEL_SPEED_THRESHOLDS,

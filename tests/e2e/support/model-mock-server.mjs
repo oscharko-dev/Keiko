@@ -119,14 +119,25 @@ const BUSY_PATTERN = /KEIKO_E2E_BUSY id=(\w+) times=(\d+)/u;
 const busyAnswers = new Map();
 const PACED_SLICE_MS = 250;
 
+// Only the person's own newest message selects a pace, never a side request that quotes it.
+function lastUserText(rawRequest) {
+  try {
+    const { messages = [] } = JSON.parse(rawRequest || "{}");
+    const last = messages.findLast((message) => message.role === "user");
+    return typeof last?.content === "string" ? last.content : "";
+  } catch {
+    return "";
+  }
+}
+
 function pacedRequest(rawRequest) {
-  const match = PACED_PATTERN.exec(rawRequest);
+  const match = PACED_PATTERN.exec(lastUserText(rawRequest));
   if (match === null) return undefined;
   return { delayMs: Number(match[1]), cps: Number(match[2]), chars: Number(match[3]) };
 }
 
 function answersBusy(res, rawRequest) {
-  const match = BUSY_PATTERN.exec(rawRequest);
+  const match = BUSY_PATTERN.exec(lastUserText(rawRequest));
   if (match === null) return false;
   const [, id, times] = match;
   const answered = busyAnswers.get(id) ?? 0;

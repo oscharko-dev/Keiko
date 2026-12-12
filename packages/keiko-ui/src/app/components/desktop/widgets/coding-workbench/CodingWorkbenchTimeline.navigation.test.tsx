@@ -271,6 +271,33 @@ describe("the model's speed in a run", () => {
     expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
   });
 
+  it("times the first text of a step from the tool result it follows", () => {
+    vi.useFakeTimers();
+    let text = "";
+    const feed = (state: CodingSafeActivityTool["state"]): AvailableCodingSafeActivityFeed =>
+      feedOf(
+        [tool("call-1", "read", state)],
+        [userMessage("msg-1"), ...(text === "" ? [] : [answer(text)])],
+      );
+    const { rerender } = render(<TimelineOf feed={feed("running")} active />);
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    rerender(<TimelineOf feed={feed("succeeded")} active />);
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    for (let second = 0; second < 3; second += 1) {
+      text += "x".repeat(160);
+      rerender(<TimelineOf feed={feed("succeeded")} active />);
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+    }
+    const pill = screen.getByRole("img", { name: /model speed/iu });
+    expect(pill.getAttribute("aria-label")).toMatch(/First text after 3 s/u);
+  });
+
   it("shows no speed for a run that no longer generates", () => {
     render(<TimelineOf feed={feedOf([], [userMessage("msg-1"), answer("Done.")])} />);
     expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();

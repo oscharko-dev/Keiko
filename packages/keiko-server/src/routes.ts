@@ -1,3 +1,5 @@
+import { DEFAULT_SERVER_DIAGNOSTIC_SUMMARY, emitServerDiagnostic } from "./diagnostics-log.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   handleGetJiraHumanInput,
   handleSubmitJiraHumanInput,
@@ -34,6 +36,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   modelSpeedThresholdsFrom,
   type HealthResponse,
+  type ModelSpeedThresholds,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { currentWindowsVaultCustody } from "@oscharko-dev/keiko-security";
 import {
@@ -507,7 +510,35 @@ export interface RouteDefinition {
 export const MODEL_SPEED_FAST_ENV = "KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND";
 export const MODEL_SPEED_SLOW_ENV = "KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND";
 
-function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+// An invalid pair is reported once per process and pair, not on every health poll.
+const reportedInvalidModelSpeed = new Set<string>();
+const REPORTED_INVALID_MODEL_SPEED_MAX = 16;
+
+function modelSpeedThresholds(ctx: RouteContext, deps: UiHandlerDeps): ModelSpeedThresholds {
+  const resolved = modelSpeedThresholdsFrom(
+    deps.env[MODEL_SPEED_FAST_ENV],
+    deps.env[MODEL_SPEED_SLOW_ENV],
+  );
+  const pair = `${deps.env[MODEL_SPEED_FAST_ENV] ?? ""}\u0000${deps.env[MODEL_SPEED_SLOW_ENV] ?? ""}`;
+  if (
+    resolved.source === "invalid" &&
+    !reportedInvalidModelSpeed.has(pair) &&
+    reportedInvalidModelSpeed.size < REPORTED_INVALID_MODEL_SPEED_MAX
+  ) {
+    reportedInvalidModelSpeed.add(pair);
+    emitServerDiagnostic(deps.diagnostics, {
+      correlationId: ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+      timestamp: new Date().toISOString(),
+      operation: "health.model-speed.thresholds-invalid",
+      source: "routes",
+      errorClass: "InvalidModelSpeedThresholds",
+      message: DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+    });
+  }
+  return resolved.thresholds;
+}
+
+function health(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const launchId = deps.env[KEIKO_UI_LAUNCH_ID_ENV];
   // #4358: how the credential vaults opened so far are kept on Windows. A closed value; absent on
   // other platforms and before a vault key was read from its key file.
@@ -520,10 +551,7 @@ function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
     ...(isKeikoUiLaunchId(launchId) ? { launchId } : {}),
     instanceId: SERVER_INSTANCE_ID,
     ...(credentialCustody === undefined ? {} : { credentialCustody }),
-    modelSpeed: modelSpeedThresholdsFrom(
-      deps.env[MODEL_SPEED_FAST_ENV],
-      deps.env[MODEL_SPEED_SLOW_ENV],
-    ).thresholds,
+    modelSpeed: modelSpeedThresholds(ctx, deps),
   };
   return { status: 200, body };
 }

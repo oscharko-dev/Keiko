@@ -20,33 +20,28 @@
     border-color 400ms ease;
 }
 
-.cmpSpeed:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--accent));
-  outline-offset: 2px;
-}
-
 .cmpSpeed[data-level="fast"] {
-  border-color: color-mix(in oklch, var(--ok) 45%, transparent);
+  border-color: color-mix(in oklch, var(--feedback-success) 45%, transparent);
 }
 
 .cmpSpeed[data-level="fast"] .cmpGauge {
-  color: var(--ok);
+  color: var(--feedback-success);
 }
 
 .cmpSpeed[data-level="moderate"] {
-  border-color: color-mix(in oklch, var(--warn) 45%, transparent);
+  border-color: color-mix(in oklch, var(--feedback-warning) 45%, transparent);
 }
 
 .cmpSpeed[data-level="moderate"] .cmpGauge {
-  color: var(--warn);
+  color: var(--feedback-warning);
 }
 
 .cmpSpeed[data-level="slow"] {
-  border-color: color-mix(in oklch, var(--danger) 45%, transparent);
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
 }
 
 .cmpSpeed[data-level="slow"] .cmpGauge {
-  color: var(--danger);
+  color: var(--feedback-danger);
 }
 
 .cmpGauge {

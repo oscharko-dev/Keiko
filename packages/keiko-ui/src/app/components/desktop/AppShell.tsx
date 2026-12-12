@@ -2995,12 +2995,14 @@ function AppShellInner(): ReactNode {
   const [commandPaletteOpener, setCommandPaletteOpener] = useState<HTMLElement | null>(null);
   const [windowPaletteOpen, setWindowPaletteOpen] = useState(false);
   const backendHealth = useBackendHealth();
+  // Memoized on the two numbers, so a health poll that changes nothing re-renders no indicator.
+  const configuredSpeed = modelSpeedThresholdsOf(
+    backendHealth.state === "loaded" ? backendHealth.health.modelSpeed : undefined,
+  );
+  const { fastTokensPerSecond, slowTokensPerSecond } = configuredSpeed;
   const modelSpeedThresholds = useMemo(
-    () =>
-      modelSpeedThresholdsOf(
-        backendHealth.state === "loaded" ? backendHealth.health.modelSpeed : undefined,
-      ),
-    [backendHealth],
+    () => ({ fastTokensPerSecond, slowTokensPerSecond }),
+    [fastTokensPerSecond, slowTokensPerSecond],
   );
   const [editorHosts, setEditorHosts] = useState<ReadonlyMap<string, EditorPaletteHost>>(
     () => new Map(),

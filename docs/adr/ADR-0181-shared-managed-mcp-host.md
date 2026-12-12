@@ -876,7 +876,9 @@ points; they refine D5 and the section above, they do not widen any authority.
 - **Closed failure reasons and budgets.** A request deadline is `deadline-exceeded`, a caller abort
   `aborted`, a lost transport `closed`. A call has its own 15 min idle budget (progress notifications
   extend it) up to a 30 min hard cap, a connect waits up to 120 s and a tool listing up to 60 s, so
-  a slow but healthy server is waited for (owner decision 2026-12-12); the declaration check has a separate 15 s deadline and its queue
+  a slow but healthy server is waited for (owner decision 2026-12-12); a closing connection lets its
+  running calls finish for up to 5 min; a Chat turn admits the servers that connected within 30 s and
+  a slower one joins a later turn; the declaration check shares the 60 s listing deadline and its queue
   wait ends with the call's abort. A failed connect records `connectCause`
   (`timeout`, `spawn`, `aborted`, `closed`, `protocol`, `unknown`).
 - **Server composition.** Three consecutive timeouts without a success recycle a connected but hung

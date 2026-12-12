@@ -3164,6 +3164,11 @@ export function isModelSpeedThresholds(value: unknown): value is ModelSpeedThres
  * pair is `default`, a value that is not a valid pair is `invalid` (the defaults then apply too, as
  * for every other numeric `KEIKO_*` setting, so a typo never hides the indicator).
  */
+// A plain decimal such as "20" or "2.5"; hex, exponents and blanks are not thresholds.
+function decimal(value: string): number {
+  return /^\d{1,5}(?:\.\d{1,3})?$/u.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+}
+
 export function modelSpeedThresholdsFrom(
   fast: string | undefined,
   slow: string | undefined,
@@ -3175,9 +3180,9 @@ export function modelSpeedThresholdsFrom(
     return { thresholds: DEFAULT_MODEL_SPEED_THRESHOLDS, source: "default" };
   const candidate = {
     fastTokensPerSecond:
-      fast === undefined ? DEFAULT_MODEL_SPEED_THRESHOLDS.fastTokensPerSecond : Number(fast),
+      fast === undefined ? DEFAULT_MODEL_SPEED_THRESHOLDS.fastTokensPerSecond : decimal(fast),
     slowTokensPerSecond:
-      slow === undefined ? DEFAULT_MODEL_SPEED_THRESHOLDS.slowTokensPerSecond : Number(slow),
+      slow === undefined ? DEFAULT_MODEL_SPEED_THRESHOLDS.slowTokensPerSecond : decimal(slow),
   };
   return isModelSpeedThresholds(candidate)
     ? { thresholds: candidate, source: "configured" }

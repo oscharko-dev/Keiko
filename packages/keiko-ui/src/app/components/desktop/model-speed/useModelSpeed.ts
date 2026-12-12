@@ -101,6 +101,8 @@ export function useModelSpeed(input: {
   const [state, setState] = useState<MeterState | undefined>(undefined);
   const thresholdsRef = useRef(thresholds);
   thresholdsRef.current = thresholds;
+  const charsRef = useRef(chars);
+  charsRef.current = chars;
 
   // A new answer starts a new trace; an ended one drops it.
   useEffect(() => {
@@ -109,10 +111,12 @@ export function useModelSpeed(input: {
       return;
     }
     const now = Date.now();
+    // Text already shown when a measurement starts (a step after a tool call) is its baseline.
+    const baseline = charsRef.current;
     setState((current) =>
       current?.key === key
         ? current
-        : { key, trace: startModelSpeedTrace(now), level: undefined, now },
+        : { key, trace: startModelSpeedTrace(now, baseline), level: undefined, now },
     );
   }, [key]);
 

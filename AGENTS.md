@@ -110,6 +110,10 @@ before you change that area.
 - **Ordinary Editor (2026-10-03):** the Editor is a human-operated file editor; its agent surfaces
   are retired and must not come back (ADR-0061). Files/Editor folder selections use the
   `coding-repository` binding, and a Files title never names a different root than its tree shows.
+- **Slow gateways and MCP servers (2026-12-12):** Keiko keeps waiting while a connection is alive;
+  retries only retryable, pre-content failures with `Retry-After`; MCP calls wait 15 min of silence;
+  OpenCode is tuned only through its public config; a calm wait notice and a speed indicator show
+  the state, never an alarm.
 - **No prompt-token cap (2026-11-11):** never reintroduce a cumulative prompt-token allowance;
   cost control is the Model Gateway spend ceiling (ADR-0137, #4346).
 - **Work-ending limits (2026-11-24):** Keiko runs on the customer's own models, so a fixed bound

@@ -1711,7 +1711,8 @@ settled Build run with no tool call) and writes nothing new.
 under the outage window: `state` is `retrying` (once per outage, `trigger` `retry-scheduled` or
 `admission-wait`, with the gateway's `attempt`) or `recovered` (the answer arrived after a retry).
 `written` says whether the frame reached the browser; a detached or cancelled turn records `false`
-instead of writing. The line carries no prompt, answer, endpoint or model name.
+instead of writing. The gateway settles a streamed call when it ends, so a `recovered` line can come
+after the answer's first tokens. The line carries no prompt, answer, endpoint or model name.
 
 ## Reasoning, tool arguments and answer repair
 
