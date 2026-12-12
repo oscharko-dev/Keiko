@@ -1,5 +1,14 @@
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { request as httpRequest } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -276,6 +285,111 @@ describe("startRegistryEgressProxy", () => {
       expect(statSync(dirname(userconfig)).mode & 0o777).toBe(0o700);
     }
     expect(JSON.stringify(registryEgressEnv(userconfig, REGISTRY))).not.toContain(proxy.credential);
+  });
+
+  // Windows ignores POSIX modes: the folder gets Keiko's owner-private DACL, inherited by the file,
+  // before the credential exists, and a folder that cannot be protected is removed with no file.
+  function userconfigParent(): string {
+    const parent = mkdtempSync(join(tmpdir(), "keiko-egress-userconfig-win-"));
+    cleanups.push(() => {
+      rmSync(parent, { recursive: true, force: true });
+      return Promise.resolve();
+    });
+    return parent;
+  }
+
+  it("protects the Windows user configuration folder before the credential is written", () => {
+    const parent = userconfigParent();
+    const proxy = { url: "http://127.0.0.1:4873", credential: "d".repeat(64) };
+    const protectedDirectories: { directory: string; fileExisted: boolean }[] = [];
+    const protectDirectory = vi.fn(
+      (directory: string, options: { inheritToChildren?: boolean }) => {
+        expect(options.inheritToChildren).toBe(true);
+        protectedDirectories.push({
+          directory,
+          fileExisted: existsSync(join(directory, ".npmrc")),
+        });
+      },
+    );
+    const userconfig = writeRegistryEgressUserconfig(parent, proxy, {
+      platform: "win32",
+      protectDirectory,
+    });
+    expect(protectedDirectories).toEqual([{ directory: dirname(userconfig), fileExisted: false }]);
+    expect(readFileSync(userconfig, "utf8")).toContain(proxy.credential);
+  });
+
+  it("removes a Windows user configuration folder whose protection fails", () => {
+    const parent = userconfigParent();
+    const proxy = { url: "http://127.0.0.1:4873", credential: "e".repeat(64) };
+    const refusal = new Error("icacls refused");
+    expect(() =>
+      writeRegistryEgressUserconfig(parent, proxy, {
+        platform: "win32",
+        protectDirectory: () => {
+          throw refusal;
+        },
+      }),
+    ).toThrow(refusal);
+    expect(readdirSync(parent)).toEqual([]);
+  });
+
+  it("refuses to write the credential into a folder replaced by a link", () => {
+    const parent = userconfigParent();
+    const elsewhere = join(parent, "elsewhere");
+    mkdirSync(elsewhere);
+    expect(() =>
+      writeRegistryEgressUserconfig(
+        parent,
+        { url: "http://127.0.0.1:4873", credential: "a".repeat(64) },
+        {
+          platform: "win32",
+          protectDirectory: (directory) => {
+            rmSync(directory, { recursive: true });
+            symlinkSync(elsewhere, directory, "dir");
+          },
+        },
+      ),
+    ).toThrow("registry-egress-userconfig-folder-replaced");
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(readdirSync(parent)).toEqual(["elsewhere"]);
+  });
+
+  it("keeps the protection failure beside a removal that fails too", () => {
+    const parent = userconfigParent();
+    const refusal = new Error("icacls refused");
+    const removal = new Error("folder locked");
+    let thrown: unknown;
+    try {
+      writeRegistryEgressUserconfig(
+        parent,
+        { url: "http://127.0.0.1:4873", credential: "b".repeat(64) },
+        {
+          platform: "win32",
+          protectDirectory: () => {
+            throw refusal;
+          },
+          removeDirectory: () => {
+            throw removal;
+          },
+        },
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toEqual([refusal, removal]);
+  });
+
+  it("leaves a POSIX user configuration to its owner-only modes", () => {
+    const parent = userconfigParent();
+    const protectDirectory = vi.fn();
+    writeRegistryEgressUserconfig(
+      parent,
+      { url: "http://127.0.0.1:4873", credential: "f".repeat(64) },
+      { platform: "linux", protectDirectory },
+    );
+    expect(protectDirectory).not.toHaveBeenCalled();
   });
 
   it("survives a client that resets while it is being refused", async () => {

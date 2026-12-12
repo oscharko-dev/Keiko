@@ -135,6 +135,7 @@ import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
   chatTurnBrowserSessionEnded,
   chatTurnBrowserSessionRefusal,
+  chatTurnAdmittedAttempts,
   withChatTurnBrowserSessionAttempts,
   type ChatTurnOperation,
   withChatTurnBrowserSession,
@@ -591,6 +592,9 @@ class ChatPromptPreparationRejection extends Error {
     super("Desktop chat prompt preparation was rejected.");
   }
 }
+
+/** A provider attempt refused because the turn's browser session ended (#4673). */
+class ChatTurnSessionEndedRejection extends ChatPromptPreparationRejection {}
 
 const CHAT_TOOL_ERROR_RESPONSES: Readonly<
   Record<CatalogDispatchFault["status"], readonly [number, string, string]>
@@ -1301,6 +1305,20 @@ export function settleRejectedDesktopChatTurn(
   );
 }
 
+/**
+ * A turn whose browser session ended settles as cancelled, like every other session check (#4673).
+ * A turn that already dispatched a provider attempt, a compaction summary or its answer, keeps its
+ * user row as the evidence of that send; one that never reached the provider leaves no state.
+ */
+export function settleBrowserSessionEndedTurn(
+  deps: UiHandlerDeps,
+  prepared: Pick<PreparedDesktopChatSend, "request" | "chat">,
+  admitted: AdmittedTurnHandle,
+): void {
+  if (chatTurnAdmittedAttempts(deps) > 0) failDesktopChatTurn(deps, prepared.request, "cancelled");
+  else settleRejectedDesktopChatTurn(deps, prepared, admitted, "cancelled");
+}
+
 export function settleFailedChatPromptPreparation(
   deps: UiHandlerDeps,
   prepared: Pick<PreparedDesktopChatSend, "request" | "chat">,
@@ -1308,6 +1326,10 @@ export function settleFailedChatPromptPreparation(
   error: unknown,
   signal: AbortSignal,
 ): void {
+  if (error instanceof ChatTurnSessionEndedRejection) {
+    settleBrowserSessionEndedTurn(deps, prepared, admitted);
+    return;
+  }
   const cancelled =
     signal.aborted ||
     error instanceof CancelledError ||
@@ -1322,7 +1344,11 @@ export function settlePromptPreparationRejection(
   error: unknown,
 ): boolean {
   if (!(error instanceof ChatPromptPreparationRejection)) return false;
-  settleRejectedDesktopChatTurn(deps, prepared, admitted);
+  if (error instanceof ChatTurnSessionEndedRejection) {
+    settleBrowserSessionEndedTurn(deps, prepared, admitted);
+  } else {
+    settleRejectedDesktopChatTurn(deps, prepared, admitted);
+  }
   return true;
 }
 
@@ -2455,7 +2481,7 @@ function bufferedModelAtProviderBoundary(
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   // Every physical attempt, a gateway transport retry included, checks the session again.
   return withChatTurnBrowserSessionAttempts(withChatContentPolicy(deps, model), deps, () => {
-    throw new ChatPromptPreparationRejection(
+    throw new ChatTurnSessionEndedRejection(
       chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute),
     );
   });
@@ -2498,7 +2524,11 @@ function summaryModel(
     options.operation,
     options.browserRoute,
   );
-  if (isRouteResult(model)) throw new ChatPromptPreparationRejection(model);
+  if (isRouteResult(model)) {
+    throw model.status === 401
+      ? new ChatTurnSessionEndedRejection(model)
+      : new ChatPromptPreparationRejection(model);
+  }
   return withMarkdownSkillAdmission(
     model,
     deps.store.markdownSkills,
@@ -2672,6 +2702,8 @@ async function persistModelChatTurn(
       },
     );
   } catch (error) {
+    // A session-ended refusal was settled as cancelled where it happened (#4673).
+    if (error instanceof ChatTurnSessionEndedRejection) return error.result;
     const cancelled = requestSignalAborted(abortSignal);
     failDesktopChatTurn(deps, request, cancelled ? "cancelled" : "failed");
     return cancelled
@@ -2788,12 +2820,8 @@ function settleProviderBoundaryRejection(
   admitted: AdmittedTurnHandle,
   refusal: RouteResult,
 ): void {
-  settleRejectedDesktopChatTurn(
-    deps,
-    prepared,
-    admitted,
-    refusal.status === 401 ? "cancelled" : "failed",
-  );
+  if (refusal.status === 401) settleBrowserSessionEndedTurn(deps, prepared, admitted);
+  else settleRejectedDesktopChatTurn(deps, prepared, admitted, "failed");
 }
 
 /** One Chat request's dependencies, bound to its paired browser session (#4673). */
@@ -2835,21 +2863,43 @@ async function assembleAndCallBuffered(
     settleProviderBoundaryRejection(deps, prepared, admission.admitted, model);
     return model;
   }
+  return callGuardedAssembly(deps, model, prepared, admission.admitted, snapshot, assembly, run);
+}
+
+// The turn's model call behind its skill admission; an attempt refused for an ended browser session
+// is settled here, every other failure goes to the turn's own failure path.
+async function callGuardedAssembly(
+  deps: UiHandlerDeps,
+  model: BufferedModelPort,
+  prepared: PreparedDesktopChatSend,
+  admitted: AdmittedTurnHandle,
+  snapshot: GatewayTurnSnapshot,
+  assembly: MemoryPromptAssembly,
+  run: BufferedAssemblyAttempt,
+): Promise<{ assembly: MemoryPromptAssembly; response: NormalizedResponse } | RouteResult> {
   const guarded = withMarkdownSkillAdmission(
     model,
     deps.store.markdownSkills,
     snapshot.currentUserMessageId,
     deps.markdownSkillAuthority,
   );
-  const response = await callPreparedAssembly(
-    deps,
-    guarded,
-    modelId,
-    assembly,
-    run,
-    prepared.chat.id,
-  );
-  return { assembly, response };
+  try {
+    const response = await callPreparedAssembly(
+      deps,
+      guarded,
+      prepared.modelId,
+      assembly,
+      run,
+      prepared.chat.id,
+    );
+    return { assembly, response };
+  } catch (error) {
+    // A provider attempt refused for an ended browser session settles the turn through the session
+    // settlement; any other failure is rethrown to the turn's own failure path.
+    if (!(error instanceof ChatTurnSessionEndedRejection)) throw error;
+    settleBrowserSessionEndedTurn(deps, prepared, admitted);
+    return error.result;
+  }
 }
 
 async function prepareBufferedToolTurn(

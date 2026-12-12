@@ -23,6 +23,7 @@ import { protectMarkdownSkillRequest } from "./markdown-skill-admission.js";
 import { gatewayAssemblyOutputAllocation } from "./chat-prompt-budget.js";
 import { beginAppSessionOperation } from "./coding-app-session/appSessionReadAuthority.js";
 import {
+  admitChatTurnAttempt,
   chatTurnBrowserSessionEnded,
   chatTurnBrowserSessionRefusal,
   withChatTurnBrowserSession,
@@ -85,6 +86,7 @@ import {
   emptyMemoryResult,
   failDesktopChatTurn,
   settleRejectedDesktopChatTurn,
+  settleBrowserSessionEndedTurn,
   settlePromptPreparationRejection,
   settleFailedChatPromptPreparation,
   type AdmittedTurnHandle,
@@ -897,8 +899,11 @@ function writeStreamFailure(
 ): void {
   const authentication = authenticationStreamFailure(ctx, deps, controller.signal);
   const cancelled = requestIsAborted(controller.signal) && authentication === undefined;
-  if (!settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error))
+  if (sessionEndedStreams.has(controller)) {
+    settleBrowserSessionEndedTurn(deps, turn.prepared, turn.admitted);
+  } else if (!settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error)) {
     failDesktopChatTurn(deps, turn.prepared.request, cancelled ? "cancelled" : "failed");
+  }
   const event: DesktopChatStreamEvent =
     authentication ??
     (cancelled
@@ -1096,9 +1101,14 @@ async function prepareDesktopChatProviderStream(
   return callStream;
 }
 
+// The streams the session guard refused: their turn settles like every ended-session turn, by
+// whether an attempt already reached the provider, not by the abort the refusal raised.
+const sessionEndedStreams = new WeakSet<AbortController>();
+
 // #4673: every streamed provider call, tool rounds and context-window retries included, first
-// re-checks the admitted browser session without renewing it, on every physical attempt. An ended session cancels the turn
-// before the model is reached; the refusal is recorded on the request's correlation.
+// re-checks the admitted browser session without renewing it, on every physical attempt. An ended
+// session cancels the turn before the model is reached; the refusal is recorded on the request's
+// correlation.
 function sessionGuardedStreamCall(
   call: StreamCall,
   deps: UiHandlerDeps,
@@ -1107,16 +1117,22 @@ function sessionGuardedStreamCall(
 ): StreamCall {
   const ended = deps.chatTurnBrowserSessionEnded;
   if (ended === undefined) return call;
-  const check = (): void => {
-    if (!ended()) return;
+  const refuse = (): void => {
     chatTurnBrowserSessionRefusal(deps, correlationId, STREAM_OP);
+    sessionEndedStreams.add(controller);
     controller.abort();
     controller.signal.throwIfAborted();
   };
-  // Checked at the call and again on every physical attempt, a gateway transport retry included.
+  // Checked at the call; each physical attempt, a gateway transport retry included, is checked
+  // again and counted for the turn.
   return (request, signal) => {
-    check();
-    return call(withAttemptCheck(request, check), signal);
+    if (ended()) refuse();
+    return call(
+      withAttemptCheck(request, () => {
+        if (!admitChatTurnAttempt(deps)) refuse();
+      }),
+      signal,
+    );
   };
 }
 

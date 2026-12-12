@@ -2907,6 +2907,146 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  // #4673: a buffered turn refused at the provider-attempt boundary settles as cancelled. A legacy
+  // turn that never dispatched leaves no user row; a canonical turn whose first attempt dispatched
+  // keeps its row and records the cancellation.
+  it.each([
+    { label: "legacy turn before any dispatch", canonical: false, admittedBeforeEnd: 0 },
+    { label: "canonical turn after one dispatch", canonical: true, admittedBeforeEnd: 1 },
+  ])("settles a $label refused at the attempt boundary as cancelled", async (c) => {
+    const chatId = seedChat();
+    let live = true;
+    const model: ModelPort = {
+      call: (request): Promise<NormalizedResponse> => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (attempt === c.admittedBeforeEnd) live = false;
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+        }
+        return Promise.resolve(normalizedResponse("never"));
+      },
+    };
+    const failTurn = vi.spyOn(store, "failChatTurn");
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      content: "New question",
+      ...(c.canonical ? { clientTurnId: "attempt-refused" } : {}),
+    });
+    bindRequestStreamAuthority(req, () => live);
+    const outcome = await handleSendDesktopChat(routeContext(req, captureRes().res), deps(model));
+    expect(outcome).toMatchObject({
+      status: 401,
+      body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+    });
+    if (c.canonical) {
+      expect(failTurn).toHaveBeenCalledWith(chatId, "attempt-refused", "cancelled");
+      expect(failTurn).not.toHaveBeenCalledWith(chatId, "attempt-refused", "failed");
+    } else {
+      expect(store.listMessages(chatId)).toHaveLength(0);
+    }
+    failTurn.mockRestore();
+  });
+
+  // #4673: a session that ends between two attempts of a compaction summary settles the turn as
+  // cancelled on both transports; the dispatched summary keeps the turn's user row as evidence.
+  it.each([
+    { mode: "buffered", canonical: false },
+    { mode: "buffered", canonical: true },
+    { mode: "streamed", canonical: false },
+    { mode: "streamed", canonical: true },
+  ] as const)(
+    "settles a $mode turn refused during compaction as cancelled (canonical=$canonical)",
+    async ({ mode, canonical }) => {
+      const chatId = seedChat();
+      let live = true;
+      const answers = { count: 0 };
+      const model: ModelPort = {
+        call: (request): Promise<NormalizedResponse> => {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          live = false; // the summary's first attempt dispatched, then the session ends
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          return Promise.resolve(normalizedResponse("never"));
+        },
+        async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+          answers.count += 1;
+          yield await Promise.resolve({ type: "done", response: normalizedResponse("never") });
+        },
+      };
+      const failTurn = vi.spyOn(store, "failChatTurn");
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "Original task documentation. ".repeat(1200),
+        ...(canonical ? { clientTurnId: "compaction-refused" } : {}),
+      });
+      bindRequestStreamAuthority(req, () => live);
+      const handler = mode === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+      await handler(
+        routeContext(req, captureRes().res),
+        deps(model, {
+          contextProfile: deriveContextProfile({
+            maxInputTokens: 4096,
+            reservedOutputTokens: 1024,
+            safetyMarginTokens: 128,
+          }),
+        }),
+      );
+      expect(answers.count).toBe(0);
+      await runSerializedChatTurn({ store }, chatId, new AbortController().signal, () => {
+        if (canonical) {
+          expect(failTurn).toHaveBeenCalledWith(chatId, "compaction-refused", "cancelled");
+          expect(failTurn).not.toHaveBeenCalledWith(chatId, "compaction-refused", "failed");
+        } else {
+          expect(store.listMessages(chatId)).toHaveLength(1);
+        }
+      });
+      failTurn.mockRestore();
+    },
+  );
+
+  it.each([
+    { canonical: false, admitted: 0 },
+    { canonical: true, admitted: 0 },
+    { canonical: false, admitted: 1 },
+    { canonical: true, admitted: 1 },
+  ] as const)(
+    "settles a streamed turn refused after $admitted admitted attempts as cancelled (canonical=$canonical)",
+    async ({ canonical, admitted }) => {
+      const chatId = seedChat();
+      let live = true;
+      const model: ModelPort = {
+        call: (): Promise<NormalizedResponse> => Promise.resolve(normalizedResponse("never")),
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          if (admitted > 0) request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          live = false; // the session ends before the next attempt is admitted
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield await Promise.resolve({ type: "done", response: normalizedResponse("never") });
+        },
+      };
+      const failTurn = vi.spyOn(store, "failChatTurn");
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "short question",
+        ...(canonical ? { clientTurnId: "first-attempt-refused" } : {}),
+      });
+      bindRequestStreamAuthority(req, () => live);
+      await handleSendDesktopChatStream(routeContext(req, captureRes().res), deps(model));
+      await runSerializedChatTurn({ store }, chatId, new AbortController().signal, () => {
+        if (canonical) {
+          expect(failTurn).toHaveBeenCalledWith(chatId, "first-attempt-refused", "cancelled");
+          expect(failTurn).not.toHaveBeenCalledWith(chatId, "first-attempt-refused", "failed");
+        } else {
+          // A turn that reached the provider keeps its user row; one that never did leaves none.
+          expect(store.listMessages(chatId)).toHaveLength(admitted);
+        }
+      });
+      failTurn.mockRestore();
+    },
+  );
+
   it("joins initialization before regenerating without exposing the original turn to its probe", async () => {
     const chatId = seedChat();
     seedMessage(chatId, "user", "private regeneration question");

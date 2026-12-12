@@ -63,21 +63,49 @@ export function chatTurnBrowserSessionEnded(
   return chatTurnBrowserSessionRefusal(deps, correlationId, operation);
 }
 
+// The provider attempts each Chat turn admitted, across its compaction summaries and its answer,
+// keyed by the turn's own request-bound liveness check (one per request).
+const admittedAttemptsByTurn = new WeakMap<() => boolean, { count: number }>();
+
+/** How many provider attempts this request's Chat turn has dispatched so far (#4673). */
+export function chatTurnAdmittedAttempts(
+  deps: Pick<UiHandlerDeps, "chatTurnBrowserSessionEnded">,
+): number {
+  const ended = deps.chatTurnBrowserSessionEnded;
+  return ended === undefined ? 0 : (admittedAttemptsByTurn.get(ended)?.count ?? 0);
+}
+
+/**
+ * Admits one physical provider attempt of this request's Chat turn: `false` once the bound browser
+ * session ended, otherwise the attempt is counted for the turn and `true` (ADR-0141, #4673). A
+ * request without a bound session is always admitted.
+ */
+export function admitChatTurnAttempt(
+  deps: Pick<UiHandlerDeps, "chatTurnBrowserSessionEnded">,
+): boolean {
+  const ended = deps.chatTurnBrowserSessionEnded;
+  if (ended === undefined) return true;
+  if (ended()) return false;
+  const admitted = admittedAttemptsByTurn.get(ended) ?? { count: 0 };
+  admitted.count += 1;
+  admittedAttemptsByTurn.set(ended, admitted);
+  return true;
+}
+
 /**
  * Checks the bound browser session on every physical provider attempt, a gateway transport retry
- * included, so a session that ends between attempts sends nothing further (ADR-0141, #4673).
- * `refuse` throws the caller's own failure for an ended session.
+ * included, so a session that ends between attempts sends nothing further. `refuse` throws the
+ * caller's own failure for an ended session.
  */
 export function withChatTurnBrowserSessionAttempts(
   model: ModelPort,
   deps: Pick<UiHandlerDeps, "chatTurnBrowserSessionEnded">,
   refuse: () => never,
 ): ModelPort {
-  const ended = deps.chatTurnBrowserSessionEnded;
-  if (ended === undefined) return model;
+  if (deps.chatTurnBrowserSessionEnded === undefined) return model;
   return guardedModelPort(model, (request) =>
     withAttemptCheck(request, () => {
-      if (ended()) refuse();
+      if (!admitChatTurnAttempt(deps)) refuse();
     }),
   );
 }

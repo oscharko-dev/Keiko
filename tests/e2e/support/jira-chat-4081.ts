@@ -92,6 +92,16 @@ export async function openJiraChat(
 ): Promise<Locator> {
   const state = fixture();
   const chat = state.chats[name];
+  // The workspace data store is a human route: pair the browser before reading it (#4673).
+  const fragment = encodeCodingAppSessionPairingFragment(
+    mintLauncherPairingAttestation({
+      secret: state.secret,
+      requestId: randomUUID(),
+      issuedAtMs: Date.now(),
+    }),
+  );
+  await page.goto(`/${fragment}`);
+  await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   await page.addInitScript(
     ({ argument: { id, title, locale }, storageKeys }) => {
       window.localStorage.setItem("keiko.locale", locale);
@@ -115,14 +125,7 @@ export async function openJiraChat(
     },
     await workspaceStorageArgs(page, { id: chat.id, title: chat.title, locale }),
   );
-  const fragment = encodeCodingAppSessionPairingFragment(
-    mintLauncherPairingAttestation({
-      secret: state.secret,
-      requestId: randomUUID(),
-      issuedAtMs: Date.now(),
-    }),
-  );
-  await page.goto(`/${fragment}`);
+  await page.goto("/");
   const region = page.locator('section.window[data-window-id="jira-fixture-chat"]');
   await expect(region).toHaveRole("region");
   await expect(region).toHaveAccessibleName(new RegExp(`Jira browser ${name}`, "u"));

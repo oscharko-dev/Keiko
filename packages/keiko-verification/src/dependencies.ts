@@ -26,7 +26,7 @@
 import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { redact } from "@oscharko-dev/keiko-security";
+import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
   CommandTimeoutError,
@@ -206,6 +206,8 @@ export interface DependencyBootstrapDeps {
   readonly onTerminated?: RunCommandDeps["onTerminated"];
   readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"];
   readonly platform?: RunCommandDeps["platform"];
+  /** Where Windows' DACL tool reports a refusal while the proxy credential is protected. */
+  readonly securityLogSink?: SecurityLogSink | undefined;
   // Starts the registry egress proxy the install runs behind; tests inject their own.
   readonly startEgressProxy?: (() => Promise<RegistryEgressProxy>) | undefined;
   readonly onFailure?:
@@ -1235,7 +1237,10 @@ async function installWithProxyCredential(
   proxy: RegistryEgressProxy,
   startedAt: number,
 ): Promise<DependencyBootstrapOutcome> {
-  const userconfig = writeRegistryEgressUserconfig(deps.workspace.root, proxy);
+  const userconfig = writeRegistryEgressUserconfig(deps.workspace.root, proxy, {
+    platform: deps.platform,
+    securityLogSink: deps.securityLogSink,
+  });
   try {
     return await installBehindProxy(lockfile, deps, userconfig, startedAt);
   } finally {
