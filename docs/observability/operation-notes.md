@@ -1324,7 +1324,7 @@ itself is never logged. A pause, handoff or Local branch switch of a workspace a
 run executes in is refused as `RUN_ACTIVE` on the task-workspace route lines. A governed commit that
 meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
 
-Known limits of the per-slot copies, tracked for the run-scoped follow-up: scheduled wakes and
+Known limits of the per-slot copies, tracked for the run-scoped follow-up (ADR-0187, #4682): scheduled wakes and
 startup reconciliation run in the first Workbench only (a wake never starts a task another Workbench
 holds live), and a run left in a Workbench above a lowered limit stays unsettled until the limit is
 raised again.
