@@ -4,6 +4,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkspacePersistenceBoundary, type BrowserBoot } from "./WorkspacePersistenceBoundary";
+// The boundary loads its restoration notices on demand; loading the module first keeps that
+// on-demand import from racing the fake clock these tests drive.
+import "./WorkspaceRestorationNotice";
 
 vi.mock("./browser/BrowserApprovalNotice", () => {
   throw new Error("Loading chunk failed.");

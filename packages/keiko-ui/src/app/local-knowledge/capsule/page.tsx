@@ -6,7 +6,7 @@
 
 import type { ReactNode } from "react";
 
-import { PairedBrowserBoundary } from "@/app/components/desktop/PairedBrowserBoundary";
+import { LazyPairedBrowserBoundary } from "@/app/components/desktop/LazyPairedBrowserBoundary";
 import { CapsuleDetailPageBody } from "./capsule-detail-page-body";
 
 export const metadata = {
@@ -15,8 +15,8 @@ export const metadata = {
 
 export default function CapsuleDetailPage(): ReactNode {
   return (
-    <PairedBrowserBoundary>
+    <LazyPairedBrowserBoundary>
       <CapsuleDetailPageBody />
-    </PairedBrowserBoundary>
+    </LazyPairedBrowserBoundary>
   );
 }

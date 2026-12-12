@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { I18nProvider, useTranslate } from "@/lib/i18n";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
@@ -15,43 +14,24 @@ import {
   WorkspaceStorageScopeContext,
 } from "./hooks/workspace-storage";
 import { AppBootPlaceholder, APP_BOOT_RECOVERY_HANDOFF_EVENT } from "./AppBootPlaceholder";
-import styles from "./AppShellBoundary.module.css";
+import { SurfaceUnavailable } from "./ConnectionNoticeUnavailable";
 
-// A chunk that failed to load stays failed for this page, so recovery reloads the page and fetches
-// it again; the surface is never left empty.
-function ConnectionNoticeUnavailable(): ReactNode {
-  const t = useTranslate();
-  return (
-    <div role="alert">
-      <p>{t("workspace.restore.failed")}</p>
-      <button
-        className={styles.action}
-        type="button"
-        onClick={() => {
-          window.location.reload();
-        }}
-      >
-        {t("common.retry")}
-      </button>
-    </div>
-  );
-}
-
-// The connection notice and its optional catalog load only for a browser without a session, so
-// a paired start never fetches them (optional widget locale ownership).
-const BrowserApprovalNotice = dynamic(
+// The restoration notices (loading, failed, and the connection notice for a browser without a
+// session) load only when the workspace is not ready, so a paired start never fetches them
+// (first-load budget, #4673). Until the chunk arrives the static boot placeholder stays.
+const WorkspaceRestorationNotice = dynamic(
   () =>
-    import("./browser/BrowserApprovalNotice")
-      .then((module) => module.BrowserApprovalNotice)
+    import("./WorkspaceRestorationNotice")
+      .then((module) => module.WorkspaceRestorationNotice)
       .catch((error: unknown) => {
-        reportClientDiagnostic("Browser connection notice could not be loaded.", {
+        reportClientDiagnostic("Workspace restoration notice could not be loaded.", {
           kind: "other",
           errorKind: "unavailable",
           errorEvidence: clientErrorEvidence(error),
         });
-        return ConnectionNoticeUnavailable;
+        return SurfaceUnavailable;
       }),
-  { ssr: false, loading: () => null },
+  { ssr: false, loading: () => <AppBootPlaceholder /> },
 );
 
 /** One ownership read: the BFF answers a loopback request well within this bound. */
@@ -255,42 +235,5 @@ export function WorkspacePersistenceBoundary({
       </WorkspaceStorageScopeContext>
     );
   }
-  if (state.kind === "unpaired") {
-    return (
-      <I18nProvider>
-        <div className={styles.surface}>
-          <div className={styles.panel}>
-            <BrowserApprovalNotice onConnected={retry} />
-          </div>
-        </div>
-      </I18nProvider>
-    );
-  }
-  return (
-    <I18nProvider>
-      <WorkspaceRestorationStatus failed={state.kind === "failed"} retry={retry} />
-    </I18nProvider>
-  );
-}
-
-function WorkspaceRestorationStatus({
-  failed,
-  retry,
-}: {
-  readonly failed: boolean;
-  readonly retry: () => void;
-}): ReactNode {
-  const t = useTranslate();
-  return (
-    <div className={styles.surface}>
-      <div className={styles.panel} role={failed ? "alert" : "status"}>
-        <p>{t(failed ? "workspace.restore.failed" : "common.loading")}</p>
-        {failed ? (
-          <button className={styles.action} type="button" onClick={retry}>
-            {t("common.retry")}
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
+  return <WorkspaceRestorationNotice kind={state.kind} retry={retry} />;
 }

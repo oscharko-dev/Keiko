@@ -972,10 +972,13 @@ jobs:
     concurrency:
       group: ci-sonar-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
       cancel-in-progress: false
-    # One full hosted scan currently takes about 15 minutes. ADR-0139 D6 permits three attempts
-    # with 30/60-second backoff, so 50 minutes bounds the designed worst case without killing the
+    # A full hosted scan on dev measured 18 to 34 minutes (2026-11-30 to 2026-12-11); the old
+    # 50-minute bound assumed 15 and killed a slow first attempt on 2026-12-11, turning dev red
+    # after a green pull request. Each attempt is now bounded at 45 minutes and an attempt that
+    # runs out retries; ADR-0139 D6 permits three attempts with 30/60-second backoff, so 150
+    # minutes holds the designed worst case (3 x 45 + backoff + setup) without killing the
     # final permitted attempt.
-    timeout-minutes: 50
+    timeout-minutes: 150
     permissions:
       contents: read
     steps:
@@ -1251,7 +1254,7 @@ jobs:
           # request timeout is the network class; a heap exhaustion is neither and is not retried.
           for attempt in 1 2 3; do
             set +e
-            "$SONAR_SCANNER_HOME/bin/sonar-scanner" \
+            timeout --kill-after=60s 45m "$SONAR_SCANNER_HOME/bin/sonar-scanner" \
               -Dsonar.projectBaseDir="$GITHUB_WORKSPACE" \
               -Dsonar.projectVersion="${STEPS_SONAR_VERSION_OUTPUTS_VERSION}" \
               -Dsonar.scm.revision="${SONAR_HEAD_SHA}" \
@@ -1266,7 +1269,11 @@ jobs:
             if [ "$scanner_status" -eq 0 ]; then
               break
             fi
-            if ! grep -qE "Gateway Timeout|Bad Gateway|Service (Temporarily )?Unavailable|Failed to query JRE metadata|connect timed out|Connection reset|Quality Gate check timeout exceeded|failed with HTTP 5[0-9]{2}|HttpTimeoutException" "$RUNNER_TEMP/sonar-scanner.log"; then
+            # `timeout` exits 124 when an attempt outlives its 45-minute bound: a stalled or
+            # thrashing scan is retried like a vendor outage instead of consuming the whole job.
+            if [ "$scanner_status" -eq 124 ]; then
+              echo "Scanner attempt $attempt exceeded its 45-minute bound."
+            elif ! grep -qE "Gateway Timeout|Bad Gateway|Service (Temporarily )?Unavailable|Failed to query JRE metadata|connect timed out|Connection reset|Quality Gate check timeout exceeded|failed with HTTP 5[0-9]{2}|HttpTimeoutException" "$RUNNER_TEMP/sonar-scanner.log"; then
               break
             fi
             if [ "$attempt" -lt 3 ]; then
