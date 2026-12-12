@@ -22,12 +22,14 @@ import type {
   CodingAppSessionAnswerResponse,
   CodingAppSessionChannelSnapshot,
   CodingWorkbenchRuntimeQuestionRequest,
+  CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   EditorVerificationEvent,
 } from "@oscharko-dev/keiko-contracts";
 import { CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { WORKBENCH_SLOT_QUERY_PARAM } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
-import type { GatewayRequest } from "@oscharko-dev/keiko-model-gateway";
+import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
@@ -37,7 +39,9 @@ import {
 } from "../../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { createUiServer, UI_HOST } from "../server.js";
-import { productionOpenCodeToolProfile, type UiHandlerDeps } from "../deps.js";
+import { buildUiHandlerDeps, productionOpenCodeToolProfile, type UiHandlerDeps } from "../deps.js";
+import { createFakeSessionPairingPort } from "../coding-app-session/_support.js";
+import { KEIKO_RUNTIME_PORT_ENV, listenRuntimeLoopback } from "../runtime-loopback.js";
 import {
   defaultServerDiagnosticSink,
   type ServerDiagnosticRecord,
@@ -90,6 +94,10 @@ import {
   FUNCTIONAL_LIFECYCLE_FOREGROUND_COMMAND,
   FUNCTIONAL_PLAN_STEP_READ,
   FUNCTIONAL_PLAN_STEP_VERIFY,
+  functionalGatewayConfig,
+  functionalReadinessFetch,
+  scriptedResponse,
+  scriptedTranscript,
   type ScriptState,
 } from "./productionOpenCodeBackend.functional/_support.js";
 import {
@@ -98,12 +106,15 @@ import {
   type FunctionalTaskWorkspaceOwners,
 } from "../test-support/functional-task-workspace.js";
 import {
+  activateFunctionalModel,
+  functionalChatModelId,
   functionalGet,
   functionalPost,
   functionalSessionCookie,
   listenOnLoopback,
   reserveLoopbackPort,
   startFunctionalDiscoveryServer,
+  withFunctionalChat,
 } from "../test-support/functional-bff-server.js";
 
 const SECRET = "TASK_SECRET_2258";
@@ -313,12 +324,284 @@ describe("production OpenCode backend functional pipeline", () => {
     },
     120_000,
   );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] five independent native OpenCode runs overlap in one production BFF",
+    async () => {
+      const log = recordActivityLog();
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-five-native-runs-")));
+      roots.push(root);
+      const checkouts = Array.from({ length: 5 }, (_, slot) => parallelCheckout(root, slot));
+      const observedReads = new Map<number, readonly number[]>();
+      const base = await bootParallelDiscovery(root, checkouts, observedReads);
+      await assertLiveReadiness(base);
+      await Promise.all(checkouts.map((checkout) => selectParallelCheckout(base, checkout)));
+      const runIds = await Promise.all(
+        checkouts.map((checkout) => startParallelRun(base, checkout)),
+      );
+      expect(new Set(runIds).size).toBe(checkouts.length);
+
+      // A genuine runtime question holds each native turn open until the test answers it.
+      await vi.waitFor(() => Promise.all(runIds.map((runId) => parallelQuestion(base, runId))), {
+        timeout: 60_000,
+        interval: 200,
+      });
+      expect(checkouts.map(({ slot }) => observedReads.get(slot))).toEqual(
+        checkouts.map(({ slot }) => [slot]),
+      );
+      for (const runId of runIds) {
+        expect(orderedSubsequence(readinessPhases(log, runId), ATTESTED_SERVICE_PHASES)).toBe(true);
+      }
+
+      const [first, ...peers] = runIds;
+      if (first === undefined) throw new Error("native-parallel-run-missing");
+      await answerParallelQuestion(base, first);
+      await waitForParallelSuccess(base, [first]);
+      await Promise.all(peers.map((runId) => answerParallelQuestion(base, runId)));
+      await waitForParallelSuccess(base, peers);
+    },
+    180_000,
+  );
 });
 
 function devLaneDiscoveryFunctionalEnabled(): boolean {
   return (
     process.platform === "darwin" &&
     devLaneEnvEnabled(process.env.KEIKO_OPENCODE_DEV_LANE_FUNCTIONAL)
+  );
+}
+
+interface ParallelCheckout {
+  readonly root: string;
+  readonly slot: number;
+  readonly marker: string;
+  readonly task: string;
+}
+
+function parallelCheckout(parent: string, slot: number): ParallelCheckout {
+  const root = join(parent, `repository-${String(slot)}`);
+  const marker = `parallel-native-content-${String(slot)}-end`;
+  mkdirSync(join(root, "src"), { recursive: true });
+  git(root, ["init", "-q", "-b", "main"]);
+  git(root, ["config", "user.email", "native-fixture@keiko.example"]);
+  git(root, ["config", "user.name", "Keiko native fixture"]);
+  git(root, ["config", "commit.gpgsign", "false"]);
+  writeFileSync(join(root, "src", "example.ts"), `export const marker = "${marker}";\n`);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-qm", "Native concurrency fixture"]);
+  return {
+    root,
+    slot,
+    marker,
+    task: `Read the source for native concurrency task ${String(slot)}.`,
+  };
+}
+
+async function bootParallelDiscovery(
+  root: string,
+  checkouts: readonly ParallelCheckout[],
+  observedReads: Map<number, readonly number[]>,
+): Promise<string> {
+  mkdirSync(join(root, "ui-db"), { mode: 0o700 });
+  writeFileSync(
+    join(root, "ui-db", "keiko.config.json"),
+    JSON.stringify(functionalGatewayConfig()),
+    {
+      mode: 0o600,
+    },
+  );
+  // Keep the OS-assigned human listener while composing the routes that require its port.
+  const listener = createServer();
+  await listenOnLoopback(listener, 0);
+  servers.push(listener);
+  const address = listener.address();
+  if (address === null || typeof address === "string") throw new Error("parallel-ui-port-missing");
+  const { port } = address;
+  const runtimeLoopback = await listenRuntimeLoopback();
+  disposers.push(() => runtimeLoopback.close());
+  const deps = parallelDiscoveryDeps(root, port, runtimeLoopback.port);
+  disposers.unshift(async () => {
+    await deps.codingRuntimeOrchestrator?.shutdown();
+    await deps.dispose?.();
+  });
+  for (const { root: repository } of checkouts)
+    deps.store.createProject(repository, "native fixture");
+  Object.assign(
+    deps,
+    withFunctionalChat(deps, (request) => parallelModel(request, checkouts, observedReads)),
+  );
+  const routed = createUiServer({
+    port,
+    handlerDeps: deps,
+    staticRoot: root,
+    csp: "default-src 'none'",
+    runtimeLoopback,
+  });
+  listener.on("request", (request, response) => routed.emit("request", request, response));
+  listener.once("close", () => routed.emit("close"));
+  const base = `http://${UI_HOST}:${String(port)}`;
+  await activateFunctionalModel(base, assertResponseMetadata);
+  return base;
+}
+
+function parallelDiscoveryDeps(root: string, port: number, runtimePort: number): UiHandlerDeps {
+  return buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: join(root, "evidence"),
+    uiDbPath: join(root, "ui-db", "keiko-ui.db"),
+    gatewayReadinessFetch: functionalReadinessFetch,
+    env: {
+      PATH: process.env.PATH ?? "",
+      KEIKO_OS_KEYCHAIN: "off",
+      KEIKO_STATE_DIR: join(root, "state"),
+      KEIKO_UI_PORT: String(port),
+      [KEIKO_RUNTIME_PORT_ENV]: String(runtimePort),
+      KEIKO_CODING_RUNTIME_DEV_LANE: "1",
+      KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
+    },
+    codingRuntimeServerPrincipal: () => "native-concurrency-operator",
+    sessionPairingPort: createFakeSessionPairingPort(),
+  });
+}
+
+function parallelModel(
+  request: GatewayRequest,
+  checkouts: readonly ParallelCheckout[],
+  observedReads: Map<number, readonly number[]>,
+): NormalizedResponse {
+  const transcript = scriptedTranscript(request);
+  const checkout = checkouts.find(({ task }) => transcript.includes(task));
+  const results = request.messages.filter(({ role }) => role === "tool");
+  const completed: NormalizedResponse = {
+    modelId: functionalChatModelId(),
+    content: "Native workspace check complete.",
+    finishReason: "stop",
+    toolCalls: [],
+    structuredOutput: null,
+    usage: {
+      requestId: "native-concurrency",
+      promptTokens: 0,
+      completionTokens: 0,
+      latencyMs: 0,
+      costClass: "low",
+    },
+  };
+  if (
+    checkout === undefined ||
+    transcript.includes("Generate a title for this conversation:") ||
+    results.length > 1
+  ) {
+    return completed;
+  }
+  if (results.length === 1) {
+    const toolResult = JSON.stringify(results);
+    observedReads.set(
+      checkout.slot,
+      checkouts.filter(({ marker }) => toolResult.includes(marker)).map(({ slot }) => slot),
+    );
+  }
+  return scriptedResponse({ mode: "discovery", calls: results.length, old: "", next: "" });
+}
+
+function parallelSlotPath(path: string, checkout: ParallelCheckout): string {
+  return `${path}?${WORKBENCH_SLOT_QUERY_PARAM}=${String(checkout.slot)}`;
+}
+
+async function selectParallelCheckout(base: string, checkout: ParallelCheckout): Promise<void> {
+  const workspaces = "/api/task-workspaces";
+  const provided = await post(base, parallelSlotPath(workspaces, checkout), {
+    root: checkout.root,
+    taskId: `parallel-native-${String(checkout.slot)}`,
+    baseBranch: "main",
+    requestedBy: "native-concurrency-operator",
+  });
+  expect(provided.status, await provided.clone().text()).toBe(201);
+  const { instance } = (await provided.json()) as {
+    readonly instance: { readonly workspaceId: string };
+  };
+  const reconciled = await post(base, parallelSlotPath(`${workspaces}/reconciliation`, checkout), {
+    root: checkout.root,
+  });
+  expect(reconciled.status, await reconciled.clone().text()).toBe(200);
+  const selected = await post(base, parallelSlotPath(`${workspaces}/active`, checkout), {
+    workspaceId: instance.workspaceId,
+    requestedBy: "native-concurrency-operator",
+    acquireLock: false,
+  });
+  expect(selected.status, await selected.clone().text()).toBe(200);
+}
+
+async function startParallelRun(base: string, checkout: ParallelCheckout): Promise<string> {
+  const response = await post(
+    base,
+    parallelSlotPath("/api/coding-workbench/runtime/runs", checkout),
+    {
+      requestId: randomUUID(),
+      taskIntent: checkout.task,
+      requestedMode: "autonomous-delivery",
+      expectedWorkspace: { root: checkout.root },
+    },
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+  const state = (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+  expect(state).toMatchObject({ state: "running" });
+  if (state.runId === undefined) throw new Error("parallel-run-id-missing");
+  return state.runId;
+}
+
+function parallelRunPath(runId: string): string {
+  return `/api/coding-workbench/runtime/runs/${runId}`;
+}
+
+async function parallelSnapshot(
+  base: string,
+  runId: string,
+): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const response = await functionalGet(`${base}${parallelRunPath(runId)}`);
+  expect(response.status, await response.clone().text()).toBe(200);
+  return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+}
+
+async function parallelQuestion(
+  base: string,
+  runId: string,
+): Promise<{ id: string; revision: number }> {
+  const snapshot = await parallelSnapshot(base, runId);
+  expect(snapshot).toMatchObject({ runId, state: "running" });
+  const response = await post(base, `${parallelRunPath(runId)}/questions`, {
+    requestId: randomUUID(),
+    expectedRevision: snapshot.revision,
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { questions } = (await response.json()) as {
+    readonly questions: readonly CodingWorkbenchRuntimeQuestionRequest[];
+  };
+  const [question] = questions;
+  expect(questions).toHaveLength(1);
+  if (question === undefined) throw new Error("parallel-native-question-missing");
+  return { id: question.id, revision: snapshot.revision };
+}
+
+async function answerParallelQuestion(base: string, runId: string): Promise<void> {
+  const question = await parallelQuestion(base, runId);
+  const response = await post(base, `${parallelRunPath(runId)}/questions/answer`, {
+    requestId: randomUUID(),
+    expectedRevision: question.revision,
+    questionId: question.id,
+    answers: [["Approve"]],
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
+async function waitForParallelSuccess(base: string, runIds: readonly string[]): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      const snapshots = await Promise.all(runIds.map((runId) => parallelSnapshot(base, runId)));
+      expect(
+        snapshots.map(({ runId, state, failureCode }) => ({ runId, state, failureCode })),
+      ).toEqual(runIds.map((runId) => ({ runId, state: "succeeded", failureCode: undefined })));
+    },
+    { timeout: 60_000, interval: 200 },
   );
 }
 
