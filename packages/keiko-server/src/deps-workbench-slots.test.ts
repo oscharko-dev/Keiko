@@ -36,14 +36,16 @@ function tmp(prefix: string): string {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
-function compose(env: Record<string, string>, injectedStore = false): UiHandlerDeps {
+function compose(
+  env: Record<string, string>,
+  injectedStore = false,
+  uiDbPath = join(tmp("ui-workbench-slots-"), "keiko-ui.db"),
+): UiHandlerDeps {
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir: tmp("ev-workbench-slots-"),
     env,
-    ...(injectedStore
-      ? { store: createInMemoryUiStore() }
-      : { uiDbPath: join(tmp("ui-workbench-slots-"), "keiko-ui.db") }),
+    ...(injectedStore ? { store: createInMemoryUiStore() } : { uiDbPath }),
   });
   open.push(deps);
   return deps;
@@ -207,6 +209,29 @@ describe("parallel Coding Workbench slots", () => {
     expect(
       selectWorkbenchSlotDeps(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "unknown"),
     ).toEqual({ kind: "selected", deps: deps.workbenchSlotDeps?.get(1), slot: 1 });
+  });
+
+  // Codex review of #4681: with the limit lowered to one there is no slot map, and a persisted run
+  // of a closed Workbench was served by the first one instead of being refused.
+  it("refuses a run whose Workbench a lowered limit closed, down to a limit of one", async () => {
+    const uiDbPath = join(tmp("ui-workbench-slots-lowered-"), "keiko-ui.db");
+    const wide = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" }, false, uiDbPath);
+    wide.workbenchSlotDeps?.get(2)?.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-2"));
+    wide.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-0"));
+    await open.splice(open.indexOf(wide), 1)[0]?.dispose?.();
+    for (const limit of ["2", "1"]) {
+      const narrowed = compose({ [PARALLEL_SESSION_LIMIT_ENV]: limit }, false, uiDbPath);
+      expect(selectWorkbenchSlotDeps(narrowed, request({}), "run-in-slot-2")).toEqual({
+        kind: "unavailable",
+        reason: "run-owner-closed",
+      });
+      expect(selectWorkbenchSlotDeps(narrowed, request({}), "run-in-slot-0")).toEqual({
+        kind: "selected",
+        deps: narrowed,
+        slot: 0,
+      });
+      await open.splice(open.indexOf(narrowed), 1)[0]?.dispose?.();
+    }
   });
 
   it("keeps one live run per Workbench and never shows a run to another Workbench", () => {

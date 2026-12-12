@@ -572,8 +572,11 @@ describe("scheduled wakes beside further Workbenches", () => {
     } as never);
     expect(host.taskAdmitted("task-held")).toBe(false);
     expect(host.taskAdmitted("task-free")).toBe(true);
+    expect(host.taskHeldElsewhere?.("task-held")).toBe(true);
+    expect(host.taskHeldElsewhere?.("task-free")).toBe(false);
     elsewhere = [];
     expect(host.taskAdmitted("task-held")).toBe(true);
+    expect(host.taskHeldElsewhere?.("task-held")).toBe(false);
   });
 
   it("keeps its own admission: a task its workspace refuses stays refused", () => {

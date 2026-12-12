@@ -65,11 +65,13 @@ function runOwner(
   slots: ReadonlyMap<number, UiHandlerDeps> | undefined,
   runId: string | undefined,
 ): WorkbenchSlotSelection | undefined {
-  if (runId === undefined || slots === undefined) return undefined;
+  // Ownership is read even when no further Workbench is open (the limit lowered to one): a run a
+  // closed Workbench started is refused, never served by the first one.
+  if (runId === undefined) return undefined;
   const slot = base.codingRuntimeSnapshotStore?.workbenchSlotOf?.(runId);
   if (slot === undefined) return undefined;
   if (slot === 0) return { kind: "selected", deps: base, slot };
-  const deps = slots.get(slot);
+  const deps = slots?.get(slot);
   return deps === undefined
     ? { kind: "unavailable", reason: "run-owner-closed" }
     : { kind: "selected", deps, slot };

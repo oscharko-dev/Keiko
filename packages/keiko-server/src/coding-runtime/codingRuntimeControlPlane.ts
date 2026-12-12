@@ -351,6 +351,7 @@ export function wakeHostBesideOtherWorkbenches(
   return {
     ...own,
     taskAdmitted: (taskId): boolean => own.taskAdmitted(taskId) && !elsewhere().includes(taskId),
+    taskHeldElsewhere: (taskId): boolean => elsewhere().includes(taskId),
   };
 }
 

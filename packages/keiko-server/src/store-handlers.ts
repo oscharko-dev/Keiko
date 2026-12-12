@@ -912,9 +912,20 @@ function removeThroughRuntime(
   repository: RemovedRepository,
   write: () => CommittedRemoval | undefined,
 ): Promise<RemovalOutcome> {
-  const orchestrator = deps.codingRuntimeOrchestrator;
-  if (orchestrator !== undefined) {
-    return orchestrator.removeRepository(repository.owns, write, ctx.correlationId);
+  // Parallel Workbenches (owner decision 2026-12-12): the repository's run may be held by any open
+  // Workbench, so every Workbench's lane judges and holds the removal, not only the request's.
+  // A view without its own runtime inherits the graph's orchestrator; each lane is held once, since
+  // a lane asked again from inside its own hold would wait for itself.
+  const orchestrators = [
+    ...new Set(
+      (deps.workbenchSlotRoster?.() ?? [deps]).flatMap((view) =>
+        view.codingRuntimeOrchestrator === undefined ? [] : [view.codingRuntimeOrchestrator],
+      ),
+    ),
+  ];
+  const [first, ...rest] = orchestrators;
+  if (first !== undefined) {
+    return removeAcrossWorkbenches(first, rest, repository.owns, write, ctx.correlationId);
   }
   // Without a runtime there is no lane to wait for; the write runs now, and a throw still reaches
   // the caller's await.
@@ -924,6 +935,36 @@ function removeThroughRuntime(
       ? { admitted: false, withdrawn: true }
       : { admitted: true, committed, runtimeKept: false },
   );
+}
+
+type RemovalOrchestrator = NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>;
+
+/**
+ * Removes the repository on the first Workbench's lane with the next Workbench's removal as its
+ * commit, so every lane is held, always in slot order, until the innermost write committed. A
+ * refusal in any Workbench refuses the whole removal before anything is ended, and a run kept by
+ * any Workbench is reported.
+ */
+async function removeAcrossWorkbenches(
+  first: RemovalOrchestrator,
+  rest: readonly RemovalOrchestrator[],
+  owns: (projectPath: string) => boolean,
+  write: () => CommittedRemoval | undefined,
+  correlationId: string | undefined,
+): Promise<RemovalOutcome> {
+  const [next, ...after] = rest;
+  if (next === undefined) return first.removeRepository(owns, write, correlationId);
+  let inner: RemovalOutcome | undefined;
+  const outer = await first.removeRepository(
+    owns,
+    async () => {
+      inner = await removeAcrossWorkbenches(next, after, owns, write, correlationId);
+      return inner.admitted ? inner.committed : undefined;
+    },
+    correlationId,
+  );
+  if (!inner?.admitted) return inner ?? outer;
+  return outer.admitted ? { ...outer, runtimeKept: outer.runtimeKept || inner.runtimeKept } : outer;
 }
 
 // The registration a removal ends is a single-root one; a multi-root workspace is dissolved in the

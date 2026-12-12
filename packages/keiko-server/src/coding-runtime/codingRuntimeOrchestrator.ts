@@ -2680,11 +2680,13 @@ export class CodingRuntimeOrchestrator {
    * settled run reaped; `runtimeKept` says when that failed and the slot stayed taken. A refused,
    * withdrawn (`commit` returned `undefined`) or failed removal
    * therefore keeps the undo window open (ADR-0137), and another repository's run, undo window or
-   * runtime slot is left exactly as it is.
+   * runtime slot is left exactly as it is. `commit` may also be the removal on a further Workbench's
+   * lane: this lane is then held until that one settled, so no run of the repository starts in
+   * either Workbench while the rows go.
    */
   removeRepository<T>(
     owns: (projectPath: string) => boolean,
-    commit: () => T | undefined,
+    commit: () => T | undefined | Promise<T | undefined>,
     correlationId?: string,
   ): Promise<RepositoryRemovalOutcome<T>> {
     return this.serial(async () => {
@@ -2695,7 +2697,7 @@ export class CodingRuntimeOrchestrator {
       }
       // Read while the repository's tasks exist: once they are gone every run of theirs is unknown.
       const ownsRuntime = this.repositoryOwnsRuntime(owns);
-      const committed = commit();
+      const committed = await commit();
       if (committed === undefined) return { admitted: false, withdrawn: true };
       if (!ownsRuntime) return { admitted: true, committed, runtimeKept: false };
       await this.closeUndoWindow("repository-removed");

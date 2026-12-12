@@ -1597,6 +1597,128 @@ describe("DELETE /api/projects", () => {
     expect(store.listChats(projDir).map((item) => item.id)).toEqual([chat.id]);
   });
 
+  // Parallel Workbenches: a fake lane that refuses while it holds a run of the repository `holds`
+  // names, and otherwise runs the commit it was given (which may be the next Workbench's lane).
+  function workbenchLane(
+    name: string,
+    events: string[],
+    holds: string | undefined,
+    runtimeKept = false,
+  ): NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]> {
+    let held = false;
+    return {
+      removeRepository: async (
+        owns: (root: string) => boolean,
+        commit: () => unknown,
+      ): Promise<unknown> => {
+        // A lane asked again while it is held would wait for itself: fail loudly instead.
+        if (held) throw new Error(`${name} lane entered twice`);
+        held = true;
+        events.push(`${name}:enter`);
+        if (holds !== undefined && owns(holds)) {
+          events.push(`${name}:refused`);
+          held = false;
+          return { admitted: false, withdrawn: false };
+        }
+        const committed: unknown = await commit();
+        events.push(`${name}:leave`);
+        held = false;
+        return committed === undefined
+          ? { admitted: false, withdrawn: true }
+          : { admitted: true, committed, runtimeKept };
+      },
+      pruneRetainedSessions: (): number => 0,
+    } as unknown as NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>;
+  }
+
+  function twoWorkbenchDeps(
+    first: NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>,
+    second: NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>,
+    session?: PairedSession,
+  ): UiHandlerDeps {
+    const slot0 = deps({
+      codingRuntimeOrchestrator: first,
+      ...(session === undefined ? {} : { codingAppSessionChannel: session.channel }),
+    });
+    const slot1: UiHandlerDeps = { ...slot0, codingRuntimeOrchestrator: second };
+    const roster = (): readonly UiHandlerDeps[] => [slot0, slot1];
+    return Object.assign(slot0, { workbenchSlotRoster: roster });
+  }
+
+  it("keeps a repository whose run another Workbench holds, judged while every lane is held", async () => {
+    store.createProject(projDir);
+    const taskId = codingTask("Held by the second Workbench");
+    const events: string[] = [];
+    const session = pairedSession();
+    const result = await handleDeleteProject(
+      removeWithHistory(session).ctx,
+      twoWorkbenchDeps(
+        workbenchLane("slot0", events, undefined),
+        workbenchLane("slot1", events, projDir),
+        session,
+      ),
+    );
+    expect(result).toMatchObject({
+      status: 409,
+      body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+    });
+    // The first Workbench's lane stays held while the second judges, and nothing was written.
+    expect(events).toEqual(["slot0:enter", "slot1:enter", "slot1:refused", "slot0:leave"]);
+    expect(store.listProjects()).toHaveLength(1);
+    expect(store.codingHistory?.get(taskId)?.title).toBe("Held by the second Workbench");
+  });
+
+  it("removes a repository while another Workbench runs an unrelated repository", async () => {
+    store.createProject(projDir);
+    const events: string[] = [];
+    const session = pairedSession();
+    const result = await handleDeleteProject(
+      removeWithHistory(session).ctx,
+      twoWorkbenchDeps(
+        workbenchLane("slot0", events, undefined),
+        workbenchLane("slot1", events, join(tmp, "another-repository")),
+        session,
+      ),
+    );
+    expect(result).toEqual({ status: 204, body: null });
+    expect(events).toEqual(["slot0:enter", "slot1:enter", "slot1:leave", "slot0:leave"]);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("reports a run another Workbench kept, and holds a lane two Workbenches share only once", async () => {
+    store.createProject(projDir);
+    const events: string[] = [];
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const kept = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        twoWorkbenchDeps(
+          workbenchLane("slot0", events, undefined),
+          workbenchLane("slot1", events, undefined, true),
+        ),
+      );
+      expect(kept).toEqual({ status: 204, body: null });
+      expect(store.listProjects()).toHaveLength(0);
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        runtimeKept: true,
+        completeness: "partial",
+      });
+    } finally {
+      resetServerLogger();
+    }
+
+    store.createProject(projDir);
+    const shared = workbenchLane("shared", events, undefined);
+    events.length = 0;
+    const removed = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      twoWorkbenchDeps(shared, shared),
+    );
+    expect(removed).toEqual({ status: 204, body: null });
+    expect(events).toEqual(["shared:enter", "shared:leave"]);
+  });
+
   it("records a removal as partial when the repository's run kept the runtime slot", async () => {
     store.createProject(projDir);
     const sink = createBufferedServerLogSink();
