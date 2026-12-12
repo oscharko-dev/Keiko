@@ -11,6 +11,7 @@ import {
   appendFileSync,
   chmodSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   mkdtempSync,
   readFileSync,
@@ -1403,6 +1404,23 @@ describe("node git mutation adapter — verified unstage", () => {
       expect(retried.outcome).toBe("succeeded");
     },
   );
+
+  // Codex review of #4681: the lock refusal names the repository path, which may contain an
+  // apostrophe; the matcher stopped there and answered precondition-failed.
+  it("answers a conflict for a held index in a repository whose path has an apostrophe", async () => {
+    const quoted = join(root, "o'brien");
+    mkdirSync(quoted);
+    execFileSync("git", ["init", "-q"], { cwd: quoted });
+    writeFileSync(join(quoted, "c.txt"), "new\n", "utf8");
+    const quotedAdapter = (): ReturnType<typeof createNodeGitMutationAdapter> =>
+      createNodeGitMutationAdapter({
+        workspace: workspaceInfo(quoted),
+        processEnv: { PATH: process.env.PATH ?? "" },
+      });
+    writeFileSync(join(quoted, ".git", "index.lock"), "other");
+    const result = await quotedAdapter().stage({ pathspecs: ["c.txt"] });
+    expect(result).toMatchObject({ outcome: "failed", errorCode: "conflict" });
+  });
 
   it.each(Object.keys(DRIFTS))(
     "changes nothing when the %s moved after the review",

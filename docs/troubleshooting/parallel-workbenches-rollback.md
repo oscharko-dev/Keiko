@@ -36,12 +36,17 @@ does not give a usable installation.
 
 **Resolution**
 
-Prefer staying on the newer build with one Workbench. Set the parallel-session limit to one and
-restart Keiko:
+Prefer staying on the newer build with one Workbench. Set the parallel-session limit to one in
+the environment of the process that starts Keiko, then restart it. For a Keiko started from a
+shell:
 
 ```sh
-KEIKO_PARALLEL_SESSION_LIMIT=1
+export KEIKO_PARALLEL_SESSION_LIMIT=1
+keiko ui
 ```
+
+An installation started another way (a desktop launcher, a service definition) needs the variable
+in that launcher's environment; a variable set in a different shell does not reach it.
 
 Confirm the value the server uses on `/api/health`: a value that is not a whole number from 1
 falls back to the default of five.
@@ -52,12 +57,15 @@ supported rollback on a database that V95 already migrated.
 
 Only if an older build is truly required:
 
-1. Before installing the parallel-Workbench build, stop every Keiko process and make a private
-   copy of `~/.keiko/keiko-ui.db` (with its `-wal` and `-shm` files if present). The copy stays
-   local; never attach it to an issue or support report.
-2. To go back, stop every Keiko process, install the older build, and put that copy back in place
-   of the migrated database.
-3. Everything written to the database after the copy was made (Chat history, Coding History, task
+1. Find the UI database the installation uses: the UI database path it is started with, if one is
+   configured; otherwise `keiko-ui.db` inside `KEIKO_UI_DATA_DIR`, if that is set; otherwise
+   `~/.keiko/keiko-ui.db`.
+2. Before installing the parallel-Workbench build, stop every Keiko process and make a private
+   copy of that database (with its `-wal` and `-shm` files if present). The copy stays local; never
+   attach it to an issue or support report.
+3. To go back, stop every Keiko process, install the older build, and put that copy back at the
+   same location, in place of the migrated database and its `-wal` and `-shm` files.
+4. Everything written to the database after the copy was made (Chat history, Coding History, task
    state) is not in the copy. Export what you need under the newer build first.
 
 Without such a copy, stay on the newer build with `KEIKO_PARALLEL_SESSION_LIMIT=1`. Do not delete
