@@ -5933,7 +5933,8 @@ export class CodingRuntimeOrchestrator {
       runId,
     );
     return (
-      current?.binding.workspaceId === run.binding.workspaceId &&
+      current !== undefined &&
+      current.binding.workspaceId === run.binding.workspaceId &&
       current.binding.activeRoot === run.binding.activeRoot
     );
   }
@@ -6056,12 +6057,17 @@ export class CodingRuntimeOrchestrator {
   }
 
   private matchesAdmittedWorkspace(admitted: BoundWorkspaceView, runId: string): boolean {
-    const current = this.deps.workspaceLifecycle.getBoundWorkspace?.(
-      admitted.instance.workspaceId,
-      runId,
-    );
+    const lifecycle = this.deps.workspaceLifecycle;
+    // A legacy embedded host can reprove only its current selection before admission.
+    // Once admitted, the run reads its immutable binding exclusively.
+    const current =
+      lifecycle.getBoundWorkspace === undefined
+        ? this.activeWorkspaceOrUndefined(runId)
+        : lifecycle.getBoundWorkspace(admitted.instance.workspaceId, runId);
     return (
-      current?.binding.workspaceId === admitted.binding.workspaceId &&
+      current !== undefined &&
+      current.instance.workspaceId === admitted.instance.workspaceId &&
+      current.binding.workspaceId === admitted.binding.workspaceId &&
       current.binding.activeRoot === admitted.binding.activeRoot &&
       current.instance.repositoryId === admitted.instance.repositoryId &&
       current.instance.gitdirIdentity === admitted.instance.gitdirIdentity &&

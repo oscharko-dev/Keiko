@@ -352,7 +352,7 @@ interface FixtureOptions {
   // cloned again at the same path), while the Workbench still shows the repository.
   // `proof-failed`: the identity proof could not run, which is not a missing pointer.
   readonly noActiveWorkspace?: boolean | "proof-failed" | undefined;
-  readonly boundRoot?: (() => string) | undefined;
+  readonly boundRoot?: (() => string | undefined) | undefined;
   readonly workspaceBranch?: (() => string) | undefined;
   readonly prepareLaunch?: CodingRuntimeLaunchResolver["prepare"];
   readonly reserveStartingWorkspace?: (
@@ -688,10 +688,12 @@ function fixtureFrom({
           activeLookups.push(correlationId);
           return fixtureActiveWorkspace(noActiveWorkspace, activeRoot(), workspaceBranch?.());
         },
-        getBoundWorkspace: (workspaceId: string) =>
-          workspaceId === "workspace-1"
-            ? fixtureActiveWorkspace(undefined, (boundRoot ?? activeRoot)(), workspaceBranch?.())
-            : undefined,
+        getBoundWorkspace: (workspaceId: string) => {
+          const root = (boundRoot ?? activeRoot)();
+          return workspaceId === "workspace-1" && root !== undefined
+            ? fixtureActiveWorkspace(undefined, root, workspaceBranch?.())
+            : undefined;
+        },
         listAll: () => workspaceInventory ?? [],
       } as never,
       launchResolver,
@@ -2138,6 +2140,17 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.manager.start).not.toHaveBeenCalled();
     expect(f.rows.size).toBe(0);
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a missing bound workspace even while its selection is still available", async () => {
+    const selection = vi.fn(() => "/workspace");
+    const f = fixtureFrom({ activeRoot: selection, boundRoot: () => undefined });
+    const result = await f.orchestrator.start(start);
+    expect(result.ok).toBe(false);
+    expect(selection).toHaveBeenCalledOnce();
+    expect(f.launchResolver.resolve).not.toHaveBeenCalled();
+    expect(f.manager.start).not.toHaveBeenCalled();
+    expect(f.rows.size).toBe(0);
   });
 
   it("admits a start only after the checkout's governed branch step releases it", async () => {
