@@ -98,7 +98,7 @@ export function createRunnerEventSubscriptions<
     },
     emit: (event, observation): void => {
       const eventKind = event.kind;
-      for (const listener of [...listeners]) {
+      [...listeners].forEach((listener) => {
         try {
           listener(event);
         } catch (error) {
@@ -120,7 +120,7 @@ export function createRunnerEventSubscriptions<
           );
           observation.onSubscriberFailure?.();
         }
-      }
+      });
     },
   };
 }

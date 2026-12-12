@@ -22,10 +22,10 @@ import {
   parseCodingWorkbenchScheduleControlRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-schedules";
 import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
-import { parseCodingWorkbenchRuntimeReadinessRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
   CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
+  parseCodingWorkbenchRuntimeReadinessRequest,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,

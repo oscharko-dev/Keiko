@@ -167,12 +167,12 @@ export function darwinProcessIdsReader(exec: ProcessTableExec): DarwinProcessIds
     const { stdout } = await exec(PERL_PATH, ["-e", USER_PROCESS_IDS_SCRIPT], {
       encoding: "utf8",
       env: {},
-      maxBuffer: 11 * 65536,
+      maxBuffer: 11 * 65_536,
       timeout: 2_000,
       killSignal: "SIGKILL",
     });
     const pids = stdout.trim().split(" ").map(Number);
-    if (pids.some((pid) => !Number.isInteger(pid) || pid <= 0 || pid > 0x7fff_ffff))
+    if (pids.some((pid) => !Number.isInteger(pid) || pid <= 0 || pid > 2_147_483_647))
       throw new TypeError("darwin-resource-pid-list-invalid");
     return [...new Set(pids)];
   };
