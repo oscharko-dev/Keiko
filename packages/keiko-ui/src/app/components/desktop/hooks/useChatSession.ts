@@ -6,6 +6,7 @@ import {
   applyChatToolExchange,
   applyChatWriteApproval,
 } from "@/lib/chat-tool-events";
+import { watchBufferedModelStatus } from "@/lib/chat-buffered-model-status";
 import { watchChatToolConsent } from "@/lib/chat-tool-consent";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import {
@@ -50,6 +51,7 @@ import {
 } from "@/lib/chat-session-error";
 import type { ConversationAttachmentDescriptorWire, MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
+  type DesktopChatStreamModelProgressEvent,
   type GatewayModelsResponseWire,
   MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS,
   MAX_DESKTOP_CHAT_INPUT_BYTES,
@@ -82,6 +84,9 @@ import {
   updateChat,
 } from "@/lib/api";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
+
+/** Counts only: the model step of a live streamed turn and the characters it produced so far. */
+export type ChatModelProgressView = DesktopChatStreamModelProgressEvent["data"];
 import { forgetMemory, loadMemoryAutonomyMode } from "@/lib/memory-session-api";
 import {
   GATEWAY_CONFIG_UPDATED_EVENT,
@@ -1788,6 +1793,16 @@ export interface UseChatSessionResult {
   // Live assistant text for the active streaming turn. Kept outside `messages`
   // so token deltas do not rewrite or scan the full conversation history.
   readonly streamingAssistantMessage?: ChatMessage | undefined;
+  /**
+   * True while the gateway rides out an overloaded model service for the turn that waits for its
+   * first answer text (owner decision 2026-12-12): the Chat says calmly that Keiko keeps trying.
+   */
+  readonly modelServiceRetrying?: boolean | undefined;
+  /**
+   * How far the model got in the live streamed turn's current step (counts only, Codex review
+   * 2026-12-12): the speed indicator measures it instead of the text the Chat shows.
+   */
+  readonly modelProgress?: ChatModelProgressView | undefined;
   models: ModelCapability[];
   /** True when the server catalog contains configured models, even if none is conversation-ready. */
   readonly configuredModelsAvailable?: boolean | undefined;
@@ -3798,6 +3813,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const [streamingAssistantMessage, setStreamingAssistantMessage] = useState<
     ChatMessage | undefined
   >();
+  const [modelServiceRetrying, setModelServiceRetrying] = useState(false);
+  const [modelProgress, setModelProgress] = useState<ChatModelProgressView | undefined>(undefined);
   const draftRevisionRef = useRef(0);
   const onDraftReplaced = useCallback((): void => {
     draftRevisionRef.current += 1;
@@ -4179,6 +4196,11 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const wasInFlight = isInFlight(sendStatusRef.current);
     sendStatusRef.current = next;
     setSendStatus(next);
+    // A retry notice belongs to the request that saw it; no later request inherits it.
+    if (!isInFlight(next)) {
+      setModelServiceRetrying(false);
+      setModelProgress(undefined);
+    }
     if (!wasInFlight || isInFlight(next)) return;
     for (const release of sendSlotWaitersRef.current) release();
     sendSlotWaitersRef.current.clear();
@@ -4901,6 +4923,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       context: StreamFailureContext,
     ): import("@/lib/api").StreamHandlers => {
       let statusFlippedToStreaming = false;
+      setModelServiceRetrying(false);
+      setModelProgress(undefined);
       // GEN-PERF-CHAT-007 — coalesce streamed token deltas. Each onToken appends to a buffer and
       // schedules (at most) one requestAnimationFrame; the frame applies the whole accumulated
       // buffer in ONE setStreamingAssistantMessage. This collapses a burst of N tokens landing in
@@ -4931,6 +4955,14 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         onStarted: (correlationId): void => {
           context.kind = "sse-error";
           context.correlationId = correlationId;
+        },
+        onModelStatus: (modelStatus): void => {
+          if (isSupersededOrAborted(chatId, signal)) return;
+          setModelServiceRetrying(modelStatus === "retrying");
+        },
+        onModelProgress: (progress): void => {
+          if (isSupersededOrAborted(chatId, signal)) return;
+          setModelProgress(progress);
         },
         onWriteApproval: (event): void => {
           if (isSupersededOrAborted(chatId, signal) || event.approval.chatId !== chatId) return;
@@ -5122,7 +5154,15 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       request: Pick<SendAttemptRequest, "chat" | "clientTurnId" | "signal" | "optimisticId">,
     ): (() => void) => {
       const clientTurnId = request.clientTurnId;
-      return watchChatToolConsent(
+      const stopModelStatusWatch = watchBufferedModelStatus(
+        request.chat.id,
+        request.signal,
+        (retrying) => {
+          if (!isSupersededOrAborted(request.chat.id, request.signal))
+            setModelServiceRetrying(retrying);
+        },
+      );
+      const stopConsentWatch = watchChatToolConsent(
         request.chat,
         request.chat.projectPath,
         clientTurnId === undefined
@@ -5145,6 +5185,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           );
         },
       );
+      return (): void => {
+        stopModelStatusWatch();
+        stopConsentWatch();
+      };
     },
     [updateOwnedSendStatus],
   );
@@ -6306,6 +6350,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
+      const stopModelStatusWatch = watchBufferedModelStatus(
+        chat.id,
+        controller.signal,
+        (retrying) => {
+          if (latestSendSignalRef.current === controller.signal) setModelServiceRetrying(retrying);
+        },
+      );
       try {
         updateOwnedSendStatus(controller.signal, "contacting");
         const result = await regenerateDesktopChat(
@@ -6350,6 +6401,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (latestSendSignalRef.current === controller.signal) setError(errorMessage(error_));
         updateOwnedSendStatus(controller.signal, "failed");
       } finally {
+        stopModelStatusWatch();
         if (sendControllerRef.current === controller) {
           sendControllerRef.current = null;
           sendControllerOwnerRef.current = null;
@@ -6411,6 +6463,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       chats: state.chats,
       messages: state.messages,
       streamingAssistantMessage,
+      modelServiceRetrying: modelServiceRetrying && sendStatus === "contacting",
+      modelProgress: isInFlight(sendStatus) ? modelProgress : undefined,
       models: state.models,
       configuredModelsAvailable: state.configuredModelsAvailable,
       configuredModelIds: state.configuredModelIds,
@@ -6471,6 +6525,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       state.chats,
       state.messages,
       streamingAssistantMessage,
+      modelServiceRetrying,
+      modelProgress,
       state.models,
       state.configuredModelsAvailable,
       state.configuredModelIds,

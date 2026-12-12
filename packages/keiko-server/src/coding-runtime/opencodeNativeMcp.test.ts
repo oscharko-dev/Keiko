@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
 
 import type { McpOAuthIssuerValidation } from "../mcp/mcpOAuthIssuer.js";
-import { buildOpenCodeLaunchProfile } from "./opencodeLaunchProfile.js";
+import { buildOpenCodeLaunchProfile, OPENCODE_MCP_TIMEOUT } from "./opencodeLaunchProfile.js";
 import {
   OPENCODE_NATIVE_MCP_PATH,
   mcpServersNeedingIssuerValidation,
@@ -277,12 +277,14 @@ describe("the MCP servers a native run admits (#3903)", () => {
       if (!profile.ok) throw new Error("expected a profile");
       return (JSON.parse(profile.env.OPENCODE_CONFIG_CONTENT ?? "{}") as { mcp: unknown }).mcp;
     };
-    expect(owned()).toEqual({ servers: {} });
+    // Owner decision 2026-12-12: every binding carries the patient start and listing bounds.
+    expect(owned()).toEqual({ servers: {}, timeout: OPENCODE_MCP_TIMEOUT });
+    expect(OPENCODE_MCP_TIMEOUT).toEqual({ startup: 120_000, catalog: 120_000 });
     const { config } = openCodeNativeMcpAdmission({
       servers: [LOCAL],
       mode: "supervised-coding",
       home: HOME,
     });
-    expect(owned(config)).toEqual(config);
+    expect(owned(config)).toEqual({ ...config, timeout: OPENCODE_MCP_TIMEOUT });
   });
 });

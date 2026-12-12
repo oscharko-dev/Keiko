@@ -171,7 +171,12 @@ export function createGroundedSynthesisAttemptAdmission(
     // That attempt is turn orchestration, bounded by the Chat tool turn's own envelope like a
     // confirmed tool round, so it stops counting against the synthesis grant before the correction
     // is admitted; its physical usage stays in the reported total.
-    if (input.correctsUnusableAttempt === true) latest?.releaseUnusableAttempt();
+    // A provider retry (owner decision 2026-12-12, slow gateways) is the same logical synthesis
+    // attempt as the one that failed before content: the grant counts logical attempts, so a
+    // gateway riding out an outage never spends the second synthesis call on transport retries.
+    // The failed attempt's physical usage stays in the reported total.
+    if (input.correctsUnusableAttempt === true || input.retriesFailedAttempt === true)
+      latest?.releaseUnusableAttempt();
     const pending = budget.pendingUsage();
     // Prompt totals remain usage evidence; each request receives the same input window.
     if (

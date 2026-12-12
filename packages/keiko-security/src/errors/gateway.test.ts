@@ -144,16 +144,21 @@ describe("ProviderError retry classification by HTTP status", () => {
 
   // Provider 5xx responses are transient by the providers' own contracts and must
   // re-enter bounded retries before output; every other status stays terminal.
+  // 504 joined by owner decision (2026-12-12, "Slow gateways and MCP servers"): a gateway such as
+  // LiteLLM answers 504 when the upstream model took too long, the peak-hour case Keiko must wait
+  // out. It is an HTTP status, so it always arrives before any content.
   it.each([
     [500, true],
     [502, true],
     [503, true],
+    [504, true],
     [529, true],
     [400, false],
     [401, false],
     [404, false],
     [422, false],
-    [504, false],
+    [408, false],
+    [501, false],
   ] as const)("status %d → retryable %s", (status, retryable) => {
     expect(new ProviderError("upstream", status).retryable).toBe(retryable);
     expect(new ProviderError("upstream", status).httpStatus).toBe(status);

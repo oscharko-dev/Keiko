@@ -676,6 +676,18 @@ export function createFixedOpenCodeConfig(
   };
 }
 
+/**
+ * How long the runtime waits for an MCP server to start and to list its tools (owner decision
+ * 2026-12-12). A customer's MCP servers (Confluence, databases, documentation) can answer very
+ * slowly at peak hours, and a slow server is not a broken one: the pinned runtime's 30-second
+ * defaults would drop such a server from the run. Set through the runtime's public `mcp.timeout`
+ * configuration, which applies to every server; a tool call's own execution keeps the runtime's
+ * twelve-hour default, so a slow call is never cut short by Keiko, and the person can always stop it.
+ * The runtime's public schema (`Mcp.TimeoutConfig`: `startup`, `catalog`, `execution`, each an
+ * optional positive integer in milliseconds) admits exactly this shape.
+ */
+export const OPENCODE_MCP_TIMEOUT = Object.freeze({ startup: 120_000, catalog: 120_000 });
+
 /** The MCP binding of a native run that admits no server: still written, so no layer adds one. */
 const NO_MCP_SERVERS: { readonly servers: Readonly<Record<string, unknown>> } = Object.freeze({
   servers: Object.freeze({}),
@@ -838,8 +850,9 @@ function createNativeOpenCodeV2Config(
     // update as a read in every mode and projects it as the plan card (parity row T19, owner
     // decision of 2026-10-24).
     experimental: { ...OPENCODE_CLOSED_EXPERIMENTS, todo: true },
-    // The operator's admitted MCP servers, and nothing else (#3903, `opencodeNativeMcp.ts`).
-    mcp,
+    // The operator's admitted MCP servers, and nothing else (#3903, `opencodeNativeMcp.ts`), with
+    // the patient start and listing bounds a slow customer server needs.
+    mcp: { ...mcp, timeout: OPENCODE_MCP_TIMEOUT },
     // The operator's accepted external references, as the producer's own local references
     // (#3900 AC5); no repository reference, which would leave the machine.
     references: openCodeNativeReferences(externalReadRoots),

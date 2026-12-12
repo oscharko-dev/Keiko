@@ -86,8 +86,9 @@ mutation-robust.
 
 An autonomous coding turn is not an interactive answer a person waits on, so it tolerates an outage
 instead of failing fast (#3873). The policy is an explicit request signal,
-`outagePolicy: "outage-window"` on the `GatewayCallRequest`, and only the coding sidecar route sets
-it, on its buffered and its streamed model calls alike. The `coding-workbench` latency profile does
+`outagePolicy: "outage-window"` on the `GatewayCallRequest`. The coding sidecar route sets it on
+its buffered and its streamed model calls alike; since the owner decision of 2026-12-12 the Chat
+model calls listed below set it too (`withChatOutageWindow`, `chat-model-wait.ts`). The `coding-workbench` latency profile does
 not select it: that profile only raises the timeout floors, and the interactive commit-message
 draft borrows it (#3591) while a person waits on the answer. A call with the signal keeps retrying a
 transiently unavailable provider (429, a retryable 5xx, a refused connection, a silent attempt) for
@@ -127,17 +128,23 @@ A refused connection counts as transient on purpose: while a gateway restarts or
 listener can refuse connections for a while, which is exactly the outage the window rides out. A
 misconfigured route (a wrong host or port) is caught before any coding turn by Gateway Setup's
 probe, so a Workbench turn that faces an unreachable gateway waits up to the window
-(`codingOutageWindowMs`) before it fails. Every other surface, the commit draft and interactive
-chat included, keeps its configured attempt count and fail-fast breaker, and
-`codingOutageWindowMs: 0` restores that behaviour for coding calls as well. Gateway Setup keeps the
+(`codingOutageWindowMs`) before it fails. Since the owner decision of 2026-12-12 (slow gateways),
+streamed and buffered Chat turns, Chat regenerations and knowledge-grounded answers ride out the
+same window. While a call rides out the window, the caller attempt admission hears
+`retriesFailedAttempt` on each retry of an attempt that failed retryably before content, so a
+grounded answer's two-call synthesis ceiling counts logical attempts, not transport retries; a call
+without the window never announces one. Every other surface, the commit draft included, keeps its
+configured attempt count and fail-fast breaker, and
+`codingOutageWindowMs: 0` restores that behaviour for Coding and Chat calls as well. Gateway Setup keeps the
 configured value, an explicit `0` included, through every rebuild of the configuration. The retry
 and breaker lines `gateway.retry.scheduled`, `gateway.retry.exhausted` and `gateway.circuit.wait`
 carry the applied policy as the closed field `retryPolicy` (`attempts` or `outage-window`), so the
 Activity Log tells a deliberate outage window from a retry loop that ignored its attempt count.
 
 A caller that surfaces an outage to its operator hears the call through the explicit, local
-`GatewayCallRequest.retryObserver` (#3873 review; never serialized into a provider request; only the
-coding sidecar route sets it). The observer is told when a failure that says the provider is
+`GatewayCallRequest.retryObserver` (#3873 review; never serialized into a provider request). The
+coding sidecar route sets it, and so do the Chat model calls that ride out the outage window, which
+turn it into the `model-status` SSE frame or the buffered model status (2026-12-12). The observer is told when a failure that says the provider is
 unavailable (`isNonProviderFault` is false) is met with a scheduled retry — the failed provider
 attempt and the applied `retryPolicy` — and when the call's admission begins to wait for an open
 circuit breaker, a saturated half-open probe slot or a cooldown the provider announced
@@ -600,7 +607,7 @@ export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 | `TimeoutError` | `GATEWAY_TIMEOUT` | — | Yes |
 | `CancelledError` | `GATEWAY_CANCELLED` | — | No |
 | `CircuitOpenError` | `GATEWAY_CIRCUIT_OPEN` | — | No |
-| `ProviderError` | `GATEWAY_PROVIDER_ERROR` | `httpStatus: number`, `retryAfterMs: number \| null` | HTTP 500/502/503/529 before delivered output |
+| `ProviderError` | `GATEWAY_PROVIDER_ERROR` | `httpStatus: number`, `retryAfterMs: number \| null` | HTTP 500/502/503/504/529 before delivered output |
 | `ConfigInvalidError` | `GATEWAY_CONFIG_INVALID` | — | No |
 | `UnknownModelError` | `GATEWAY_UNKNOWN_MODEL` | — | No |
 
@@ -861,7 +868,7 @@ from the same effective timeout. Retrieval, indexing and voice retain their own,
 floor (above). The gateway's body-free call-started line records the effective `timeoutMs` so a
 slow self-hosted provider can be distinguished from a hung turn. **`latencyProfile` selects timeout
 floors only.** It never selects the retry policy (the explicit `outagePolicy: "outage-window"`, which
-only the coding sidecar route sets) and never the reasoning delivery (the explicit
+the coding sidecar route and the Chat model calls set, never the profile) and never the reasoning delivery (the explicit
 `reasoningDelivery: "forward"`, below), so an interactive surface that borrows the profile for its
 floors — the commit draft does — still fails fast and still receives its answer without the model's
 reasoning (#3873, F23).

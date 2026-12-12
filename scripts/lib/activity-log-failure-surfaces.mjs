@@ -88,6 +88,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "chat-activity", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-message-projection", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-scope-update-log", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "chat-model-wait", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-tool-turn-ending", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-compaction-model-summary", surface: "bff" },
   {

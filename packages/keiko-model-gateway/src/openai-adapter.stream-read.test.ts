@@ -20,6 +20,7 @@ import {
   type ModelGatewayLogEvent,
   type ModelGatewayLogSink,
 } from "./observability.js";
+import type { GatewayCallRequest } from "./gateway.js";
 import type {
   GatewayRequest,
   GatewayStreamChunk,
@@ -511,6 +512,77 @@ describe("OpenAiAdapter.callStream with read bounds: the answer matches a whole 
   });
 });
 
+describe("OpenAiAdapter.callStream: generation progress", () => {
+  // Codex review 2026-12-12: the Chat's speed indicator follows what the provider streamed, not
+  // what redaction already published, so one long paragraph still shows the model's speed.
+  it("tells the caller the attempt's running count of streamed characters", async () => {
+    const heard: number[] = [];
+    const request: GatewayCallRequest = {
+      ...REQUEST,
+      toolCatalog: gatewayCatalogAdvertisement(0, ["read_file"]),
+      generationObserver: (generatedChars): void => {
+        heard.push(generatedChars);
+      },
+    };
+    const toolArguments = data({
+      choices: [
+        {
+          index: 0,
+          delta: {
+            tool_calls: [
+              {
+                index: 0,
+                id: "c1",
+                type: "function",
+                function: { name: "read_file", arguments: '{"path":"a"}' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const reasoning = data({ choices: [{ index: 0, delta: { reasoning_content: "think" } }] });
+    const published: string[] = [];
+    for await (const chunk of adapterWith(() =>
+      Promise.resolve(
+        sse([
+          reasoning,
+          delta("one long "),
+          delta("paragraph"),
+          PING,
+          toolArguments,
+          finish("tool_calls"),
+          DONE,
+        ]),
+      ),
+    ).callStream(request, CONFIG, BOUNDS)) {
+      if (chunk.type === "delta") published.push(chunk.token);
+    }
+    // Each attempt announces itself with 0 before its first event (Codex review #14), so a
+    // caller summing a call's attempts sees the boundary whatever the retry's first count is.
+    expect(heard).toEqual([0, 5, 14, 23, 35]);
+    expect(published.join("")).toBe("one long paragraph");
+  });
+
+  it("hears nothing without an observer and never puts one on the wire", async () => {
+    const bodies: string[] = [];
+    const fetchImpl: typeof fetch = (_url, init) => {
+      bodies.push(typeof init?.body === "string" ? init.body : "");
+      return Promise.resolve(sse([delta("hi"), finish("stop"), DONE]));
+    };
+    await answerOf(
+      adapterWith(fetchImpl).callStream(
+        { ...REQUEST, generationObserver: (): void => undefined },
+        CONFIG,
+        BOUNDS,
+      ),
+    );
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain("example-chat-model");
+    expect(bodies[0]).not.toContain("generationObserver");
+  });
+});
+
 describe("OpenAiAdapter.callStream through a LiteLLM proxy", () => {
   it("reads the proxy's chunk shapes, keep-alive comments and trailing usage chunk", async () => {
     const frame = (choices: readonly unknown[], extra: Record<string, unknown> = {}): string =>
@@ -621,6 +693,60 @@ describe("OpenAiAdapter.callStream through a LiteLLM proxy", () => {
       true,
     ],
     ["a failure without a status", { message: "upstream connection reset" }, ProviderError, true],
+    [
+      "a refused connection upstream",
+      { message: "upstream connect error: connection refused", code: "502" },
+      ProviderError,
+      true,
+    ],
+    [
+      "a refused connection without a status",
+      { message: "connect ECONNREFUSED: connection refused" },
+      ProviderError,
+      true,
+    ],
+    [
+      "a content filter without a status",
+      { message: "The response was filtered", code: "content_filter" },
+      ModelRefusalError,
+      false,
+    ],
+    [
+      "a policy rejection without a status",
+      { message: "This request violates our usage policy." },
+      ModelRefusalError,
+      false,
+    ],
+    [
+      "a policy violation code without a status",
+      { message: "Request rejected.", code: "content_policy_violation" },
+      ModelRefusalError,
+      false,
+    ],
+    [
+      "a structured safety code without a status",
+      { message: "Request rejected.", code: "safety_violation" },
+      ModelRefusalError,
+      false,
+    ],
+    [
+      "a word that only contains the refusal signals, without a status",
+      { message: "unsafety in upstream proxy, refusals queued, retry later" },
+      ProviderError,
+      true,
+    ],
+    [
+      "a rate limit that names its policy, without a status",
+      { message: "Rate limit policy exceeded, retry later." },
+      RateLimitError,
+      true,
+    ],
+    [
+      "a policy text on an explicit server failure",
+      { message: "upstream policy engine unavailable", code: "503" },
+      ProviderError,
+      true,
+    ],
   ])(
     "maps %s reported mid-stream like the same HTTP failure, and releases the body",
     async (_case, error, expected, retryable) => {

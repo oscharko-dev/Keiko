@@ -99,6 +99,12 @@ import {
 import { MarkdownSkillControl } from "./skills/MarkdownSkillControl";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
+import {
+  ChatModelProgressNotice,
+  ModelSpeedIndicator,
+  ToolWaitNotice,
+} from "./model-speed/ModelSpeedIndicator";
+import { useChatModelProgress } from "./model-speed/useChatModelProgress";
 import { AnswerCopyButton } from "./AnswerCopyButton";
 import KeikoSelect from "./KeikoSelect";
 import { requestGatewayModelCatalogRefresh } from "./widgets/shared/gatewaySetupBus";
@@ -1423,7 +1429,6 @@ function ConversationThreadImpl({
   registerQuestionAnchor,
   focusedMessageId,
 }: ConversationThreadProps): ReactNode {
-  const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   const turns = useMemo(() => conversationTurns(messages), [messages]);
   const turnWindow = useMemo(
@@ -1554,26 +1559,97 @@ function ConversationThreadImpl({
           </div>
         </div>
       ) : null}
-      {sending && sendStatus !== "streaming" ? (
-        <div className="chat-turn chat-turn-pending">
-          <div className="chat-turn-cell chat-turn-prompt" />
-          <div className="chat-turn-cell chat-turn-answer">
-            <div className="chatw-typing-row">
-              {sendStatus === "awaiting-decision" ? null : <TypingBubble />}
-              {hasGroundingScope(activeChat) ? (
-                <button
-                  type="button"
-                  className="grounded-cancel-btn"
-                  aria-label={t("chat.grounded.cancel")}
-                  onClick={onCancelGrounded}
-                >
-                  {t("common.cancel")}
-                </button>
-              ) : null}
-            </div>
-          </div>
+      <ChatPendingTurn
+        sending={sending}
+        sendStatus={sendStatus}
+        activeChat={activeChat}
+        messages={messages}
+        streamingAssistantMessage={streamingAssistantMessage}
+        onCancelGrounded={onCancelGrounded}
+      />
+    </div>
+  );
+}
+
+// The live turn's own rows: the typing row with its calm wait notices, then the speed indicator
+// while the answer streams (owner decision 2026-12-12). Its once-a-second clock re-renders only
+// these rows, never the conversation above them.
+function ChatPendingTurn({
+  sending,
+  sendStatus,
+  activeChat,
+  messages,
+  streamingAssistantMessage,
+  onCancelGrounded,
+}: {
+  readonly sending: boolean;
+  readonly sendStatus: SendStatus;
+  readonly activeChat: Chat | undefined;
+  readonly messages: readonly ChatMessage[];
+  readonly streamingAssistantMessage: ChatMessage | undefined;
+  readonly onCancelGrounded: () => void;
+}): ReactNode {
+  const session = useChatSessionContext();
+  const modelServiceRetrying = session.modelServiceRetrying === true;
+  const progress = useChatModelProgress({
+    live: sending,
+    measuring: sendStatus === "contacting" || sendStatus === "streaming",
+    chatKey: `${activeChat?.id ?? "new"}:${String(messages.length)}`,
+    messages,
+    streamingAssistantMessage,
+    progress: session.modelProgress,
+  });
+  const { modelSpeed, toolWait, runningTool } = progress;
+  const tool =
+    runningTool === undefined ? null : <ToolWaitNotice view={toolWait} tool={runningTool} />;
+  if (sendStatus === "streaming")
+    return (
+      <div className="chat-turn chat-turn-pending">
+        <div className="chat-turn-cell chat-turn-prompt" />
+        <div className={`chat-turn-cell chat-turn-answer ${styles.modelSpeedRow}`}>
+          {tool ?? <ModelSpeedIndicator view={modelSpeed} />}
         </div>
-      ) : null}
+      </div>
+    );
+  if (!sending) return null;
+  return (
+    <ChatTypingRow
+      typing={sendStatus !== "awaiting-decision"}
+      notice={tool ?? <ChatModelProgressNotice view={modelSpeed} retrying={modelServiceRetrying} />}
+      onCancelGrounded={hasGroundingScope(activeChat) ? onCancelGrounded : undefined}
+    />
+  );
+}
+
+function ChatTypingRow({
+  typing,
+  notice,
+  onCancelGrounded,
+}: {
+  readonly typing: boolean;
+  readonly notice: ReactNode;
+  readonly onCancelGrounded: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className="chat-turn chat-turn-pending">
+      <div className="chat-turn-cell chat-turn-prompt" />
+      <div className="chat-turn-cell chat-turn-answer">
+        <div className="chatw-typing-row">
+          {typing ? <TypingBubble /> : null}
+          {notice}
+          {onCancelGrounded === undefined ? null : (
+            <button
+              type="button"
+              className="grounded-cancel-btn"
+              aria-label={t("chat.grounded.cancel")}
+              onClick={onCancelGrounded}
+            >
+              {t("common.cancel")}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

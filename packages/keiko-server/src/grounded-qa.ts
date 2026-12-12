@@ -38,6 +38,7 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
 import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
 import { promptFitRedactor } from "./grounded-prompt-redactor.js";
 import {
@@ -2038,7 +2039,7 @@ function resolveGroundedAnswerModel(
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   return withConversationReadinessAdmission(
-    withChatContentPolicy(deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(deps, resolvedModel)),
     modelId,
     readinessAdmission,
     deps,
@@ -2823,7 +2824,7 @@ function resolveMultiSourceSeam(
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   const model = withConversationReadinessAdmission(
-    withChatContentPolicy(deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(deps, resolvedModel)),
     modelId,
     readinessAdmission,
     deps,

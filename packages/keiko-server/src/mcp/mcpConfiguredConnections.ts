@@ -18,6 +18,7 @@ import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/go
 import { deepRedactStrings, redactContent } from "@oscharko-dev/keiko-security";
 import {
   connectExternalMcp,
+  isLocalDeadlineError,
   createMcpRelayEndpoint,
   ManagedMcpError,
   noEffectError,
@@ -275,7 +276,13 @@ async function callObserved(
     health.succeeded();
     return data;
   } catch (error) {
-    if (error instanceof ManagedMcpError && error.reason === "deadline-exceeded")
+    // Only a deadline the server let pass counts toward recycling; a call that expired in Keiko's
+    // own declaration queue never asked the server (Codex review #10).
+    if (
+      error instanceof ManagedMcpError &&
+      error.reason === "deadline-exceeded" &&
+      !isLocalDeadlineError(error)
+    )
       health.timedOut(connection, context.correlationId);
     throw error;
   }

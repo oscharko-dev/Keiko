@@ -8,6 +8,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
+import type { CodingWorkbenchAnswers } from "@/lib/codingWorkbenchModelTextReader";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { JumpToLatest, feedRowKeys } from "./CodingWorkbenchJumpToLatest";
@@ -69,16 +70,24 @@ function feedOf(
 function TimelineOf({
   feed,
   active = false,
+  reasoning,
 }: {
   readonly feed: AvailableCodingSafeActivityFeed;
   readonly active?: boolean;
+  readonly reasoning?: CodingWorkbenchAnswers;
 }): ReactNode {
   return (
     <I18nProvider>
       <Timeline
         active={active}
         events={[]}
-        activity={{ status: "live", feed, errorCode: null, retry: vi.fn() }}
+        activity={{
+          status: "live",
+          feed,
+          errorCode: null,
+          retry: vi.fn(),
+          ...(reasoning === undefined ? {} : { reasoning }),
+        }}
         questions={IDLE_QUESTIONS}
       />
     </I18nProvider>
@@ -225,6 +234,116 @@ describe("the wait for the model's first step", () => {
   it("is not shown for a run that no longer generates", () => {
     render(<TimelineOf feed={feedOf([], [userMessage("msg-1")])} />);
     expect(screen.queryByText("Waiting for the model's first step…")).toBeNull();
+  });
+});
+
+// Owner decision 2026-12-12: the slow wait shows how long it lasts, and the model's speed shows
+// beside its streaming text, but never while it is quiet (running a tool, or waiting).
+describe("the model's speed in a run", () => {
+  function answer(text: string): CodingSafeActivityMessage {
+    return {
+      messageId: "msg-2",
+      role: "assistant",
+      occurredAt: "2026-07-19T12:00:01.000Z",
+      segments: [{ kind: "text", text, truncated: false }],
+      truncated: false,
+    };
+  }
+
+  it("shows the time waited once the first step is slow", () => {
+    vi.useFakeTimers();
+    render(<TimelineOf feed={feedOf([], [userMessage("msg-1")])} active />);
+    act(() => {
+      vi.advanceTimersByTime(42_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("slow to answer.42 s");
+  });
+
+  it("shows the speed while the answer streams and hides it once the model is quiet", () => {
+    vi.useFakeTimers();
+    let text = "";
+    const feed = (): AvailableCodingSafeActivityFeed =>
+      feedOf([], [userMessage("msg-1"), answer(text)]);
+    const { rerender } = render(<TimelineOf feed={feed()} active />);
+    for (let second = 0; second < 4; second += 1) {
+      text += "x".repeat(160);
+      rerender(<TimelineOf feed={feed()} active />);
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+    }
+    const pill = screen.getByRole("img", { name: /model speed/iu });
+    expect(pill).toHaveAttribute("data-level", "fast");
+    act(() => {
+      vi.advanceTimersByTime(7_000);
+    });
+    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
+  });
+
+  it("times the first text of a step from the tool result it follows", () => {
+    vi.useFakeTimers();
+    let text = "";
+    const feed = (state: CodingSafeActivityTool["state"]): AvailableCodingSafeActivityFeed =>
+      feedOf(
+        [tool("call-1", "read", state)],
+        [userMessage("msg-1"), ...(text === "" ? [] : [answer(text)])],
+      );
+    const { rerender } = render(<TimelineOf feed={feed("running")} active />);
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    rerender(<TimelineOf feed={feed("succeeded")} active />);
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    for (let second = 0; second < 3; second += 1) {
+      text += "x".repeat(160);
+      rerender(<TimelineOf feed={feed("succeeded")} active />);
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+    }
+    const pill = screen.getByRole("img", { name: /model speed/iu });
+    expect(pill.getAttribute("aria-label")).toMatch(/First text after 3 s/u);
+  });
+
+  it("does not read a long reasoning fetched on opening it as new model text", () => {
+    vi.useFakeTimers();
+    const thinking: CodingSafeActivityMessage = {
+      ...answer(""),
+      segments: [],
+      reasoning: { text: "r".repeat(200), truncated: false },
+      fullReasoning: { length: 40_000, truncated: false },
+    };
+    const feed = feedOf([], [userMessage("msg-1"), thinking]);
+    const { rerender } = render(<TimelineOf feed={feed} active />);
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    // The person opens the reasoning: its earlier pages arrive, but the model said nothing new.
+    for (const length of [10_000, 20_000, 40_000]) {
+      const read: CodingWorkbenchAnswers = new Map([
+        [
+          "msg-2",
+          {
+            text: "r".repeat(length),
+            complete: length === 40_000,
+            truncated: false,
+            failed: false,
+          },
+        ],
+      ]);
+      rerender(<TimelineOf feed={feed} active reasoning={read} />);
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+    }
+    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
+  });
+
+  it("shows no speed for a run that no longer generates", () => {
+    render(<TimelineOf feed={feedOf([], [userMessage("msg-1"), answer("Done.")])} />);
+    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
   });
 });
 

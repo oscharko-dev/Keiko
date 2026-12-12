@@ -43,6 +43,25 @@ export function noEffectError(reason: ManagedMcpFailure): ManagedMcpError {
   return new ManagedMcpError(reason, undefined, "none");
 }
 
+// Deadlines Keiko's own client spent before the server was asked anything (a call's wait for the
+// declaration checks queued ahead of it): no evidence that the server hangs.
+const localDeadlines = new WeakSet<ManagedMcpError>();
+
+/** A call's own admission deadline passed before it reached the server; it had no effect. */
+export function localDeadlineError(): ManagedMcpError {
+  const error = noEffectError("deadline-exceeded");
+  localDeadlines.add(error);
+  return error;
+}
+
+/**
+ * Whether a deadline was spent locally, before the server was asked (Codex review #10): only a
+ * deadline the server itself let pass is evidence for recycling its connection.
+ */
+export function isLocalDeadlineError(error: unknown): boolean {
+  return error instanceof ManagedMcpError && localDeadlines.has(error);
+}
+
 /** Longest tool description forwarded to a model, in UTF-8 bytes. */
 export const MAX_TOOL_DESCRIPTION_BYTES = 2048;
 

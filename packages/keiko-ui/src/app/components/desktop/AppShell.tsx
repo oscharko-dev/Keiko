@@ -21,6 +21,8 @@ import "@/lib/install-client-diagnostics";
 import { GlobalSupportReportAction } from "./SupportReportButton";
 import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
 import { useBackendHealth } from "./hooks/useBackendHealth";
+import { ModelSpeedThresholdsContext } from "./model-speed/ModelSpeedThresholdsContext";
+import { modelSpeedThresholdsOf } from "@/lib/model-speed";
 import { AppShellBoundary } from "./AppShellBoundary";
 import { AppBootPlaceholder } from "./AppBootPlaceholder";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
@@ -2993,6 +2995,15 @@ function AppShellInner(): ReactNode {
   const [commandPaletteOpener, setCommandPaletteOpener] = useState<HTMLElement | null>(null);
   const [windowPaletteOpen, setWindowPaletteOpen] = useState(false);
   const backendHealth = useBackendHealth();
+  // Memoized on the two numbers, so a health poll that changes nothing re-renders no indicator.
+  const configuredSpeed = modelSpeedThresholdsOf(
+    backendHealth.state === "loaded" ? backendHealth.health.modelSpeed : undefined,
+  );
+  const { fastTokensPerSecond, slowTokensPerSecond } = configuredSpeed;
+  const modelSpeedThresholds = useMemo(
+    () => ({ fastTokensPerSecond, slowTokensPerSecond }),
+    [fastTokensPerSecond, slowTokensPerSecond],
+  );
   const [editorHosts, setEditorHosts] = useState<ReadonlyMap<string, EditorPaletteHost>>(
     () => new Map(),
   );
@@ -3292,117 +3303,119 @@ function AppShellInner(): ReactNode {
   }, [modalOpen]);
 
   return (
-    <ActiveWorkspaceProvider value={activeWorkspace}>
-      <ChatSessionProvider value={session}>
-        <EditorPaletteHostRegistryProvider register={registerEditorHost}>
-          <EditorShellActionsProvider value={editorShellActions}>
-            <WorkspaceReplaceBufferProvider>
-              <WsContext.Provider value={wsContextValue}>
-                {/* GEN-UI-A11Y-004 — one always-mounted app-level live-region pair. The AnnouncerProvider
+    <ModelSpeedThresholdsContext.Provider value={modelSpeedThresholds}>
+      <ActiveWorkspaceProvider value={activeWorkspace}>
+        <ChatSessionProvider value={session}>
+          <EditorPaletteHostRegistryProvider register={registerEditorHost}>
+            <EditorShellActionsProvider value={editorShellActions}>
+              <WorkspaceReplaceBufferProvider>
+                <WsContext.Provider value={wsContextValue}>
+                  {/* GEN-UI-A11Y-004 — one always-mounted app-level live-region pair. The AnnouncerProvider
             renders its role="status"/role="alert" regions as siblings of `.app`, OUTSIDE the window
             layer, so they never unmount and any surface can post an outcome via useAnnouncer(). */}
-                <AnnouncerProvider>
-                  <div ref={backgroundRef} className="app">
-                    {/* WCAG 2.4.1 — bypass blocks: the first focusable element jumps keyboard
+                  <AnnouncerProvider>
+                    <div ref={backgroundRef} className="app">
+                      {/* WCAG 2.4.1 — bypass blocks: the first focusable element jumps keyboard
               users past the header/rail straight to the workspace (design/accessibility.html §04). */}
-                    <a className="skip-link" href="#main">
-                      {t("app.skipToContent")}
-                    </a>
-                    {/* WCAG 2.4.6 — visually-hidden page heading for screen readers */}
-                    <h1 className="visually-hidden">{t("app.workspaceHeading")}</h1>
-                    <Header
-                      notice={BROWSER_APPROVAL_NOTICE}
-                      workspaceZoom={workspaceZoom}
-                      layoutLocked={ws.layoutLocked}
-                      onToggleLayoutLock={ws.api.toggleLayoutLock}
-                      onTileAll={ws.api.tileAll}
-                      onSplitFront={ws.api.splitFront}
-                      onCascade={ws.api.cascade}
-                    />
-                    <div className="mid">
-                      {needsGatewaySetup ? null : (
-                        <LeftRail
-                          openTools={openTools}
-                          onTool={onTool}
-                          onNewChat={onNewChat}
-                          onOpenFiles={onOpenFiles}
-                          theme={theme}
-                          onToggleTheme={toggleTheme}
-                        />
-                      )}
-                      <div className="stage" id="main" tabIndex={-1}>
-                        <Workspace ws={ws} wsRef={wsRef} onNewChat={onNewChat}>
-                          <UpdateStartupNotice
-                            ready={updateStartupReady}
-                            openUpdates={openUpdatesFromStartup}
+                      <a className="skip-link" href="#main">
+                        {t("app.skipToContent")}
+                      </a>
+                      {/* WCAG 2.4.6 — visually-hidden page heading for screen readers */}
+                      <h1 className="visually-hidden">{t("app.workspaceHeading")}</h1>
+                      <Header
+                        notice={BROWSER_APPROVAL_NOTICE}
+                        workspaceZoom={workspaceZoom}
+                        layoutLocked={ws.layoutLocked}
+                        onToggleLayoutLock={ws.api.toggleLayoutLock}
+                        onTileAll={ws.api.tileAll}
+                        onSplitFront={ws.api.splitFront}
+                        onCascade={ws.api.cascade}
+                      />
+                      <div className="mid">
+                        {needsGatewaySetup ? null : (
+                          <LeftRail
+                            openTools={openTools}
+                            onTool={onTool}
+                            onNewChat={onNewChat}
+                            onOpenFiles={onOpenFiles}
+                            theme={theme}
+                            onToggleTheme={toggleTheme}
                           />
-                        </Workspace>
-                        {/* Release 0.2.0 — rejected connect gesture (source limit reached). Mirrors the
+                        )}
+                        <div className="stage" id="main" tabIndex={-1}>
+                          <Workspace ws={ws} wsRef={wsRef} onNewChat={onNewChat}>
+                            <UpdateStartupNotice
+                              ready={updateStartupReady}
+                              openUpdates={openUpdatesFromStartup}
+                            />
+                          </Workspace>
+                          {/* Release 0.2.0 — rejected connect gesture (source limit reached). Mirrors the
                   AttachmentStrip rejection-alert pattern: local state + role="alert", inline. */}
-                        <div className={styles.cmpSourceAlertStack}>
-                          <DiagnosticReadinessNotice health={backendHealth} />
-                          <GlobalSupportReportAction />
-                          {sourceConnectionNotice !== null && (
-                            <div className="source-limit-alert" role="alert">
-                              <span>{sourceConnectionNotice}</span>
-                              {unownedFilesConnectionId !== null && (
-                                <button type="button" onClick={forgetUnownedFilesConnection}>
-                                  {t("chat.grounding.forgetConnection")}
+                          <div className={styles.cmpSourceAlertStack}>
+                            <DiagnosticReadinessNotice health={backendHealth} />
+                            <GlobalSupportReportAction />
+                            {sourceConnectionNotice !== null && (
+                              <div className="source-limit-alert" role="alert">
+                                <span>{sourceConnectionNotice}</span>
+                                {unownedFilesConnectionId !== null && (
+                                  <button type="button" onClick={forgetUnownedFilesConnection}>
+                                    {t("chat.grounding.forgetConnection")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="source-limit-alert-dismiss"
+                                  aria-label={t("workspace.notice.dismiss")}
+                                  onClick={() => setSourceConnectionNotice(null)}
+                                >
+                                  ×
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                className="source-limit-alert-dismiss"
-                                aria-label={t("workspace.notice.dismiss")}
-                                onClick={() => setSourceConnectionNotice(null)}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          )}
+                              </div>
+                            )}
+                          </div>
                         </div>
+                        {needsGatewaySetup ? null : (
+                          <RightRail openTools={openTools} onTool={onTool} />
+                        )}
                       </div>
-                      {needsGatewaySetup ? null : (
-                        <RightRail openTools={openTools} onTool={onTool} />
-                      )}
+                      <Footer
+                        winCount={winCount}
+                        windows={footerWindows}
+                        windowPaletteOpen={windowPaletteOpen}
+                        onToggleWindowPalette={toggleWindowPalette}
+                        onSelectWindow={selectFooterWindow}
+                        onCloseWindowPalette={closeWindowPalette}
+                        statusRef={setStatusRef}
+                        backendHealth={backendHealth}
+                      />
                     </div>
-                    <Footer
-                      winCount={winCount}
-                      windows={footerWindows}
-                      windowPaletteOpen={windowPaletteOpen}
-                      onToggleWindowPalette={toggleWindowPalette}
-                      onSelectWindow={selectFooterWindow}
-                      onCloseWindowPalette={closeWindowPalette}
-                      statusRef={setStatusRef}
-                      backendHealth={backendHealth}
-                    />
-                  </div>
-                  {pending !== null && (
-                    <NewWindowDialog
-                      type={pending}
-                      types={WIN_TYPES}
-                      opener={newWindowOpener}
-                      onConfirm={confirmNew}
-                      onClose={closeDialog}
-                    />
-                  )}
-                  {commandPaletteOpen ? (
-                    <CommandPalette
-                      appCommands={commands}
-                      editorHost={activeEditorHost}
-                      shortcutLabels={shellShortcutState.labels}
-                      opener={commandPaletteOpener}
-                      onClose={closeCommands}
-                    />
-                  ) : null}
-                  {needsGatewaySetup ? <GatewaySetupDialog /> : null}
-                </AnnouncerProvider>
-              </WsContext.Provider>
-            </WorkspaceReplaceBufferProvider>
-          </EditorShellActionsProvider>
-        </EditorPaletteHostRegistryProvider>
-      </ChatSessionProvider>
-    </ActiveWorkspaceProvider>
+                    {pending !== null && (
+                      <NewWindowDialog
+                        type={pending}
+                        types={WIN_TYPES}
+                        opener={newWindowOpener}
+                        onConfirm={confirmNew}
+                        onClose={closeDialog}
+                      />
+                    )}
+                    {commandPaletteOpen ? (
+                      <CommandPalette
+                        appCommands={commands}
+                        editorHost={activeEditorHost}
+                        shortcutLabels={shellShortcutState.labels}
+                        opener={commandPaletteOpener}
+                        onClose={closeCommands}
+                      />
+                    ) : null}
+                    {needsGatewaySetup ? <GatewaySetupDialog /> : null}
+                  </AnnouncerProvider>
+                </WsContext.Provider>
+              </WorkspaceReplaceBufferProvider>
+            </EditorShellActionsProvider>
+          </EditorPaletteHostRegistryProvider>
+        </ChatSessionProvider>
+      </ActiveWorkspaceProvider>
+    </ModelSpeedThresholdsContext.Provider>
   );
 }
 

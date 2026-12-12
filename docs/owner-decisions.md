@@ -384,3 +384,46 @@ includes the whole group. The recall path uses accepted records. The review queu
 acceptance routes are retired. Saying a fact again can create a separate private memory through
 normal capture. Accepted non-private records belong to the project-memory work in #4217–#4219.
 See the [disposition on #4214](https://github.com/oscharko-dev/Keiko/issues/4214#issuecomment-7440854320).
+
+## Keiko waits for slow gateways and MCP servers (2026-12-12)
+
+At peak hours a customer's model gateway (often LiteLLM in front of a shared deployment) answers
+anywhere between very fast and extremely slow. Keiko stays attached and keeps waiting while the
+connection is alive; slowness alone never ends a Chat turn, a Coding run or a tool call.
+
+- **Chat and Coding use the outage window.** Retryable gateway answers (429, 500, 502, 503, 504, 529, a
+  reset before any content) are retried with jittered backoff that honours `Retry-After`, for up to the
+  outage window, in streamed and buffered Chat turns, regenerations and knowledge-grounded answers as
+  in Coding runs. A grounded answer's two-call synthesis ceiling counts logical synthesis attempts:
+  the gateway names each retry of an attempt that failed before content, and that retry stays inside
+  the attempt it retries (its usage is still reported, and the spend ceiling still bounds it). A provider error is a
+  model refusal only for a client-side rejection (4xx other than 408 and 429): a 5xx whose body says
+  "connection refused" stays a retryable server failure. A stream is never replayed after content reached the person,
+  and non-retryable errors (for example 400) fail at once. The person can always cancel.
+- **Silence bounds protect, they do not ration.** A stream may stay silent for 15 minutes between
+  tokens before Keiko calls it hung. MCP calls through Keiko's client wait 15 minutes of silence
+  (progress notifications reset it) up to 30 minutes in total (plus an hour for a person to confirm
+  a write the server asks about); connecting and the first tool listing wait 120 s, a later listing
+  60 s. OpenCode's MCP start and tool-listing bounds are set to 120 s through its public `mcp.timeout`
+  config, never by patching OpenCode. One slow MCP server never holds back another: a Chat turn
+  admits the servers that connected within 30 s, and a slower one keeps connecting and joins a
+  later turn.
+- **Calm status, no alarm.** After ten seconds without an answer the Chat says the model is answering
+  slowly and Keiko keeps waiting, with the time waited; while the gateway is overloaded it says at
+  once that Keiko keeps trying. A tool call that takes longer than three seconds is named on the
+  waiting row with its time; the Workbench shows each running tool's time on its row.
+- **Speed indicator.** While the model streams, a small pill beside the Chat answer and below the
+  Workbench run shows the rolling rate in tokens per second (estimated as four characters per token,
+  eased, with hysteresis so it never flickers) with its level as a word, and on hover and as its
+  accessible name the time to the first token. Green from 20 tok/s, yellow between, red below 5 tok/s by default;
+  an installation sets other thresholds with `KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND` and
+  `KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND` (served on `/api/health` as `modelSpeed`; an invalid
+  pair falls back to the defaults and is reported once in the Activity Log). Each model step is
+  measured on its own, from the request or the tool result it follows; the rate holds still while
+  the text pauses, and the pill hides after four quiet seconds, so a tool call or a thinking pause
+  never reads as a slow model. Slow MCP servers are shown on their tool call, never in this
+  indicator. In Chat the rate follows the model's own output, not the published text: the gateway
+  counts the characters the provider streams (answer, reasoning, tool-call arguments) before
+  redaction holds a paragraph back, and the turn's stream carries those counts per model step as
+  `model-progress` frames (counts only, at most twice a second), so one long paragraph or a tool
+  round that publishes only at its end still shows the model's speed.

@@ -7540,4 +7540,15 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "workspaceTrust.settings.description":
     "Prüfen oder widerrufen Sie das Ausführungsvertrauen registrierter Arbeitsbereichswurzeln.",
   "workspaceTrust.settings.open": "Arbeitsbereichsvertrauen öffnen",
+  "modelSpeed.level.fast": "Zügig",
+  "modelSpeed.level.moderate": "Mäßig",
+  "modelSpeed.level.slow": "Langsam",
+  "modelSpeed.rate": "{rate} Token/s",
+  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
+  "modelSpeed.detailsWithFirst":
+    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erster Text nach {firstToken}.",
+  "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
+  "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
+  "modelWait.elapsed": "wartet seit {elapsed}",
+  "modelWait.tool": "{tool} antwortet noch. Keiko wartet weiter.",
 } satisfies OptionalWidgetMessageCatalog;

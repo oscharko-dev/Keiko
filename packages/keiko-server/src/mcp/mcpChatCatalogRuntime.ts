@@ -24,6 +24,7 @@ import {
 } from "../tool-catalog/managedProviderCatalog.js";
 import { requireDispatch } from "../tool-catalog/catalogToolErrors.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import { ManagedMcpError } from "@oscharko-dev/keiko-mcp";
 import { executeMcpChatMutation } from "./mcpChatMutation.js";
 import { mcpChatDeclaration, type McpChatDeclaration } from "./mcpChatDescriptors.js";
 import { mcpChatCatalogRoutes, type McpChatCatalogConsumer } from "./mcpChatCatalogConsumer.js";
@@ -106,6 +107,33 @@ async function discover(
     emitServerDiagnostic(options.log.diagnostics, catalogDiagnostic(correlationId, error));
     return undefined;
   }
+}
+/**
+ * A Chat turn admits the MCP servers that answered within this budget. A slower one keeps
+ * connecting and joins a later turn, so one slow server never holds back the others or the turn
+ * (owner decision 2026-12-12).
+ */
+export const MCP_CHAT_DISCOVERY_TURN_BUDGET_MS = 30_000;
+
+function discoverWithinTurn(
+  options: McpChatCatalogOptions,
+  server: McpServerDefinition,
+  correlationId: string,
+): Promise<Discovered | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      diagnostic(
+        options,
+        correlationId,
+        new ManagedMcpError("deadline-exceeded", undefined, "none"),
+      );
+      resolve(undefined);
+    }, MCP_CHAT_DISCOVERY_TURN_BUDGET_MS);
+  });
+  return Promise.race([discover(options, server, correlationId), late]).finally(() => {
+    clearTimeout(timer);
+  });
 }
 function providerTool(
   options: McpChatCatalogOptions,
@@ -220,7 +248,7 @@ class McpChatCatalogManager implements McpChatCatalogRuntime {
     const snapshot = settings.read(correlationId);
     const results = await Promise.all(
       selectedMcpServers(snapshot.servers, selection).map((server) =>
-        discover(this.options, server, correlationId),
+        discoverWithinTurn(this.options, server, correlationId),
       ),
     );
     const discovered = results.filter((entry): entry is Discovered => entry !== undefined);

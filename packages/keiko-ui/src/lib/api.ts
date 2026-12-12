@@ -208,6 +208,9 @@ import {
   type DesktopChatStreamReadConsentEvent,
   type DesktopChatStreamToolExchangeEvent,
   type DesktopChatStreamWriteApprovalEvent,
+  type DesktopChatModelStatusState,
+  type DesktopChatModelStatusView,
+  type DesktopChatStreamModelProgressEvent,
   type GitChangeConnectResponse,
   type GitChangeRefreshResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -1700,6 +1703,23 @@ export async function regenerateDesktopChat(
   });
 }
 
+/**
+ * Whether a buffered Chat send or regeneration of this chat waits through an overloaded gateway
+ * (Codex review 2026-12-12). Read while that request is open; anything but `retrying` is waiting.
+ */
+export async function readDesktopChatModelStatus(
+  chatId: string,
+  signal?: AbortSignal,
+): Promise<DesktopChatModelStatusView> {
+  const value = await fetchJson<unknown>(
+    `/api/desktop/chat/model-status?chatId=${encodeURIComponent(chatId)}`,
+    { signal: signal ?? null },
+  );
+  const state =
+    typeof value === "object" && value !== null ? (value as { state?: unknown }).state : undefined;
+  return { state: state === "retrying" ? "retrying" : "waiting" };
+}
+
 // ---------------------------------------------------------------------------
 // Desktop chat SSE streaming — Issue #152 Layer 3
 // ---------------------------------------------------------------------------
@@ -1730,6 +1750,10 @@ export interface StreamHandlers {
   readonly onReadConsent?: (payload: DesktopChatStreamReadConsentEvent["data"]) => void;
   readonly onToolExchange?: (payload: DesktopChatStreamToolExchangeEvent["data"]) => void;
   readonly onStarted?: (correlationId: string) => void;
+  /** The gateway rides out an overloaded model service (`retrying`) or answered again. */
+  readonly onModelStatus?: (state: DesktopChatModelStatusState) => void;
+  /** Counts only: how far the model got in the turn's current step, for the speed indicator. */
+  readonly onModelProgress?: (progress: DesktopChatStreamModelProgressEvent["data"]) => void;
   readonly onToken: (text: string) => void;
   readonly onDone: (payload: SseDonePayload) => void;
   readonly onError: (payload: SseErrorPayload) => void;
@@ -1784,6 +1808,26 @@ async function loadDesktopChatStreamEventGuard(): Promise<DesktopChatStreamEvent
   return wire.isDesktopChatStreamEvent;
 }
 
+// A handler set without a model-status listener simply ignores the notice.
+function notifyModelStatus(handlers: StreamHandlers, state: DesktopChatModelStatusState): void {
+  if (handlers.onModelStatus !== undefined) handlers.onModelStatus(state);
+}
+
+type ModelStreamEvent = Extract<
+  DesktopChatStreamEvent,
+  { readonly event: "model-status" | "model-progress" }
+>;
+
+function isModelStreamEvent(event: DesktopChatStreamEvent): event is ModelStreamEvent {
+  return event.event === "model-status" || event.event === "model-progress";
+}
+
+// What the gateway and the model report about the turn, beside its text.
+function dispatchModelStreamEvent(candidate: ModelStreamEvent, handlers: StreamHandlers): void {
+  if (candidate.event === "model-status") notifyModelStatus(handlers, candidate.data.state);
+  else handlers.onModelProgress?.(candidate.data);
+}
+
 // Dispatches a parsed SSE (event, data) pair to the appropriate handler.
 function dispatchSseEvent(
   eventName: DesktopChatStreamEventType | undefined,
@@ -1793,6 +1837,10 @@ function dispatchSseEvent(
 ): void {
   const candidate = { event: eventName, data: parsed };
   if (!isStreamEvent(candidate)) throw malformedDesktopChatStreamError();
+  if (isModelStreamEvent(candidate)) {
+    dispatchModelStreamEvent(candidate, handlers);
+    return;
+  }
   switch (candidate.event) {
     case "tool-write-approval":
     case "tool-read-consent":
@@ -1928,6 +1976,10 @@ function terminalAwareHandlers(handlers: StreamHandlers, onTerminal: () => void)
     ...(handlers.onWriteApproval === undefined
       ? {}
       : { onWriteApproval: handlers.onWriteApproval }),
+    ...(handlers.onModelStatus === undefined ? {} : { onModelStatus: handlers.onModelStatus }),
+    ...(handlers.onModelProgress === undefined
+      ? {}
+      : { onModelProgress: handlers.onModelProgress }),
     onDone: (payload): void => {
       onTerminal();
       handlers.onDone(payload);

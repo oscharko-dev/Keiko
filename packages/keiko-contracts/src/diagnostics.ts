@@ -3119,6 +3119,76 @@ export function isCredentialCustodyState(value: unknown): value is CredentialCus
   return (CREDENTIAL_CUSTODY_STATES as readonly unknown[]).includes(value);
 }
 
+/**
+ * The speeds at which the Chat and the Coding Workbench colour their model speed indicator (owner
+ * decision 2026-12-12): at or above `fastTokensPerSecond` the model answers briskly (green), below
+ * `slowTokensPerSecond` slowly (red), and moderately in between (yellow). An installation sets them
+ * with `KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND` and `KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND`.
+ */
+export interface ModelSpeedThresholds {
+  readonly fastTokensPerSecond: number;
+  readonly slowTokensPerSecond: number;
+}
+
+export const DEFAULT_MODEL_SPEED_THRESHOLDS: ModelSpeedThresholds = Object.freeze({
+  fastTokensPerSecond: 20,
+  slowTokensPerSecond: 5,
+});
+
+/** The highest speed a threshold may name; a larger value is a configuration mistake. */
+export const MODEL_SPEED_THRESHOLD_MAX_TOKENS_PER_SECOND = 10_000;
+
+function isSpeedThreshold(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    value <= MODEL_SPEED_THRESHOLD_MAX_TOKENS_PER_SECOND
+  );
+}
+
+/** Two positive speeds, the slow one below the fast one, and nothing else. */
+export function isModelSpeedThresholds(value: unknown): value is ModelSpeedThresholds {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    Object.keys(record).length === 2 &&
+    isSpeedThreshold(record.fastTokensPerSecond) &&
+    isSpeedThreshold(record.slowTokensPerSecond) &&
+    record.slowTokensPerSecond < record.fastTokensPerSecond
+  );
+}
+
+/**
+ * The thresholds an installation configured, or the defaults with the reason they apply: an unset
+ * pair is `default`, a value that is not a valid pair is `invalid` (the defaults then apply too, as
+ * for every other numeric `KEIKO_*` setting, so a typo never hides the indicator).
+ */
+// A plain decimal such as "20" or "2.5"; hex, exponents and blanks are not thresholds.
+function decimal(value: string): number {
+  return /^\d{1,5}(?:\.\d{1,3})?$/u.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+}
+
+export function modelSpeedThresholdsFrom(
+  fast: string | undefined,
+  slow: string | undefined,
+): {
+  readonly thresholds: ModelSpeedThresholds;
+  readonly source: "configured" | "default" | "invalid";
+} {
+  if (fast === undefined && slow === undefined)
+    return { thresholds: DEFAULT_MODEL_SPEED_THRESHOLDS, source: "default" };
+  const candidate = {
+    fastTokensPerSecond:
+      fast === undefined ? DEFAULT_MODEL_SPEED_THRESHOLDS.fastTokensPerSecond : decimal(fast),
+    slowTokensPerSecond:
+      slow === undefined ? DEFAULT_MODEL_SPEED_THRESHOLDS.slowTokensPerSecond : decimal(slow),
+  };
+  return isModelSpeedThresholds(candidate)
+    ? { thresholds: candidate, source: "configured" }
+    : { thresholds: DEFAULT_MODEL_SPEED_THRESHOLDS, source: "invalid" };
+}
+
 /** The `GET /api/health` body. Readiness projections are additive; `status` stays server liveness. */
 export interface HealthResponse {
   readonly status: "ok";
@@ -3134,6 +3204,8 @@ export interface HealthResponse {
   readonly instanceId?: string;
   /** Credential custody on Windows; see {@link CredentialCustodyState}. */
   readonly credentialCustody?: CredentialCustodyState;
+  /** The model speed indicator's thresholds; see {@link ModelSpeedThresholds}. */
+  readonly modelSpeed?: ModelSpeedThresholds;
 }
 
 const READINESS_STATE_SET: ReadonlySet<string> = new Set(ACTIVITY_LOG_READINESS_STATES);

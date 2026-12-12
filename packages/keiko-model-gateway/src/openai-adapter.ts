@@ -221,8 +221,9 @@ let chatCompatibilityEndpoints = new WeakMap<object, Map<string, ChatCompatibili
 // #3639: the output-token field a deployment turned out to accept when its name led to the other
 // one (a GPT-5 deployment named "prod-chat" gets max_tokens by default and rejects it). Scoped and
 // bounded like the stream memo; an operator's explicit outputTokenParameter always wins.
-// The field one logical call's retry showed not to be the cause of a rejection; keyed by the call's
-// request object, which every compatibility retry of that call shares.
+// The field one logical call switched to after the provider refused the other by name; keyed by
+// the call's compatibility scope (one per gateway call), else its request object, which every
+// compatibility and outage retry of that call shares.
 const callOutputTokenFields = new WeakMap<object, OutputTokenField>();
 
 let outputTokenFieldEndpoints = new WeakMap<object, Map<string, OutputTokenField>>();
@@ -457,6 +458,13 @@ export interface AdapterDeps {
   readonly costClass: CostClass;
   /** Stable, credential-scoped provider identity before per-call timeout copies are made. */
   readonly compatibilityMemoScope?: object | undefined;
+  /**
+   * One gateway call's own scope, shared by every attempt of that call (its outage retries too):
+   * a request-shape correction the call proved (the output-token field the provider named as
+   * unsupported) holds for the rest of the call, never for another call. Absent, the scope is the
+   * request object of one attempt.
+   */
+  readonly compatibilityCallScope?: object | undefined;
   readonly now?: (() => number) | undefined;
   // Activity-log sink (ADR-0019: a local port, see `observability.ts`). Unset means no-op.
   readonly log?: ModelGatewayLogSink | undefined;
@@ -1455,6 +1463,15 @@ function isModelRefusal(payload: unknown): boolean {
   return MODEL_REFUSAL_SIGNAL.test(errorSignal(payload));
 }
 
+// Only a client-side rejection can be the model or its filter refusing. A server failure, a
+// timeout or a rate limit whose body happens to say "connection refused" or "policy" stays the
+// retryable failure its status names (lab finding 2026-12-12).
+function isProviderRefusal(status: number, payload: unknown): boolean {
+  return (
+    status >= 400 && status < 500 && status !== 408 && status !== 429 && isModelRefusal(payload)
+  );
+}
+
 // Exported for readiness-probe.ts (#3641): the raw readiness/setup probe shares this exact
 // detection with the production stream adapter's own compatibility retry below, so a strict
 // OpenAI-compatible gateway that rejects the optional `stream_options` field is retried the same
@@ -1590,7 +1607,7 @@ function mapProviderFailure(
   if (isContextOverflow(status, payload)) {
     throw contextOverflowError(modelId, secrets, payload);
   }
-  if (isModelRefusal(payload)) {
+  if (isProviderRefusal(status, payload)) {
     throw new ModelRefusalError(`provider refused the request for '${modelId}'`, secrets);
   }
   if (status === 401 || status === 403) {
@@ -1641,7 +1658,19 @@ const STREAMED_FAILURE_SIGNALS: readonly (readonly [readonly RegExp[], number])[
   [CONTEXT_OVERFLOW_SIGNALS, 400],
   [[/invalid[_ -]?api[_ -]?key|authentication/], 401],
   [[/permission/], 403],
+  // A rate limit stays retryable even when its text names a "policy".
   [[/rate[_ -]?limit|too many requests/], 429],
+  // A filter, safety or policy refusal names its class and is final; "connection refused" is no
+  // refusal (Codex review 2026-12-12: a statusless policy rejection must not enter the retry loop).
+  [
+    [
+      // Letter boundaries, not word boundaries: a structured code joins words with "_"
+      // (`safety_violation`, `model_refusal`), which `\b` does not separate (CodeRabbit review).
+      /content[_ -]?filter|(?<![a-z])safety(?![a-z])|(?<![a-z])refusal(?![a-z])/,
+      /content[_ -]?policy|policy[_ -]?violation|violates?\b.{0,48}\bpolic(?:y|ies)\b|usage[_ -]?polic/,
+    ],
+    400,
+  ],
   [[/invalid[_ -]?request/], 400],
 ];
 
@@ -1714,7 +1743,37 @@ function* textChunksOf(
   }
 }
 
+// The attempt's running count of streamed characters, told to a caller that asked to hear it
+// (`GatewayCallRequest.generationObserver`): counted before redaction holds text back, so the count
+// follows the model, not the publication. Counts only.
+function observeGeneration(
+  request: GatewayCallRequest,
+  chunk: unknown,
+  acc: StreamAccumulator,
+): void {
+  const observer = request.generationObserver;
+  if (observer === undefined) return;
+  const added =
+    (reasoningFromChunk(chunk)?.length ?? 0) +
+    (deltaFromChunk(chunk)?.length ?? 0) +
+    toolCallArgumentChars(chunk);
+  if (added === 0) return;
+  acc.generatedChars += added;
+  observer(acc.generatedChars);
+}
+
+function toolCallArgumentChars(chunk: unknown): number {
+  let chars = 0;
+  for (const raw of toolCallDeltasFromChunk(chunk) ?? []) {
+    if (isRecord(raw) && isRecord(raw.function) && typeof raw.function.arguments === "string")
+      chars += raw.function.arguments.length;
+  }
+  return chars;
+}
+
 interface StreamAccumulator {
+  // Characters the provider streamed in this attempt (answer, reasoning, tool-call arguments).
+  generatedChars: number;
   content: string;
   // #3878: the raw reasoning, assembled like the content so the answer normalizes it once.
   reasoning: string;
@@ -1731,6 +1790,7 @@ interface StreamAccumulator {
 
 function newStreamAccumulator(): StreamAccumulator {
   return {
+    generatedChars: 0,
     content: "",
     reasoning: "",
     refusal: "",
@@ -2139,6 +2199,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     report: StreamReport,
   ): AsyncGenerator<StreamTextChunk> {
     const lanes = streamTextLanes(read, report);
+    // Each attempt counts from 0, and says so before its first event: a caller that sums the
+    // attempts of one call sees the boundary even when the retry's first count is not smaller.
+    read.request.generationObserver?.(0);
     const silenceMs = read.bounds?.silenceMs ?? STREAM_IDLE_TIMEOUT_MS;
     const completion = { sawDone: false };
     try {
@@ -2150,6 +2213,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         throwOnStreamedFailure(chunk, read.config.modelId, read.secrets);
         yield* textChunksOf(chunk, lanes, acc, report);
         applyChunkMetadata(chunk, acc, report);
+        observeGeneration(read.request, chunk, acc);
         report.providerUsage = providerReportedUsageOf(acc.usage) ?? report.providerUsage;
       }
       // An explicit provider refusal must retain its refusal class even if the stream then closes.
@@ -2609,10 +2673,12 @@ export class OpenAiAdapter implements ProviderAdapter {
       this.deps.compatibilityMemoScope ?? config,
       chatCompletionsUrl(config),
     );
+    // The call's own correction wins over the endpoint memo: the deployment behind a remembered
+    // field can have changed, and this call has just been told by name which field it refuses.
     return (
       config.outputTokenParameter ??
+      callOutputTokenFields.get(this.deps.compatibilityCallScope ?? request) ??
       remembered ??
-      callOutputTokenFields.get(request) ??
       sentOutputTokenField(request, config)
     );
   }
@@ -2637,25 +2703,31 @@ export class OpenAiAdapter implements ProviderAdapter {
     const url = chatCompletionsUrl(config);
     const other = OTHER_OUTPUT_TOKEN_FIELD[field];
     this.logChatCompatibilityRetry(url, config, first.response.status, field);
+    // Recorded before the other field is sent (Codex review #9): the provider refused `field` by
+    // name, so this logical call's next attempt starts from `other` even when the corrected request
+    // resets before its headers or answers 503. Not remembered for the endpoint, so no other
+    // rejection can poison later requests; that memo keeps only a field that was accepted.
+    const callScope = this.deps.compatibilityCallScope ?? request;
+    callOutputTokenFields.set(callScope, other);
     const retry = await send(other);
     if (retry.response.ok) {
       rememberOutputTokenField(this.deps.compatibilityMemoScope ?? config, url, other);
-    } else if (await this.rejectedForAnotherParameter(retry, other, config, secrets)) {
-      // Not remembered for the endpoint (no other rejection may poison later requests), but this
-      // logical call's next compatibility retry starts from the field that was not the cause.
-      callOutputTokenFields.set(request, other);
+    } else if (!(await this.failedForAnotherReason(retry, other, config, secrets))) {
+      // The provider refuses the other field by name as well: the call pins neither.
+      callOutputTokenFields.delete(callScope);
     }
     return retry;
   }
 
-  // A failed retry that does not reject the field it sent (a reasoning or stream-shape rejection).
-  private async rejectedForAnotherParameter(
+  // A failed retry that does not reject the field it sent: a reasoning or stream-shape rejection,
+  // or a failure of the provider itself (an overload, a gateway timeout).
+  private async failedForAnotherReason(
     retry: DispatchedResponse,
     field: OutputTokenField,
     config: ModelProviderConfig,
     secrets: readonly string[],
   ): Promise<boolean> {
-    if (!isStrictChatShapeRejection(retry.response.status)) return false;
+    if (!isStrictChatShapeRejection(retry.response.status)) return true;
     const payload = await this.readErrorBody(retry.response.clone(), config, secrets, retry.signal);
     return !rejectsOutputTokenField(payload, field);
   }

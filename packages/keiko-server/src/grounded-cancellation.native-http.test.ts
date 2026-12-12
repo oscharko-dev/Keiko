@@ -142,6 +142,9 @@ function runtime(baseUrl: string): {
   disposals.push(deps);
   deps.gatewayConfig?.set(
     parseGatewayConfig({
+      // This proof pins a failure that ends the turn; a grounded answer otherwise rides out an
+      // outage (owner decision 2026-12-12).
+      codingOutageWindowMs: 0,
       providers: [{ modelId: MODEL, baseUrl, apiKey: "fixture", maxRetries: 0 }],
       capabilities: [
         { ...createDefaultChatCapability(MODEL), contextWindow: 32768, maxOutputTokens: 1024 },
