@@ -976,7 +976,7 @@ function stagedRowsRefused(path: string, manifest: RetainedSessionManifest): boo
  *   client sync, which a runtime that finds none creates again at start.
  * Every other `kv` or `space` row still refuses the copy.
  */
-function dropProcessLifetimeRows(path: string): void {
+export function dropProcessLifetimeRows(path: string): void {
   const database = new DatabaseSync(path);
   try {
     if (hasTable(database, "kv")) {

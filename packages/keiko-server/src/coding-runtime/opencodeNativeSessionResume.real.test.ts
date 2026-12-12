@@ -50,6 +50,7 @@ import {
 import {
   auditDatabase,
   createRetainedSessionStore,
+  dropProcessLifetimeRows,
   retainedSessionKey,
   type RetainedSessionBinding,
   type RetainedSessionStore,
@@ -1308,7 +1309,9 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
             expect(bytes.includes("FORK-QUESTION")).toBe(true);
             expect(bytes.includes("SECOND-QUESTION")).toBe(false);
             expect(bytes.includes("THIRD-QUESTION")).toBe(false);
-            // The fork's database passes the same audit a retained entry must.
+            // The fork's database passes the same audit a retained entry must, once it loses the
+            // runtime's process rows exactly as a retained copy does.
+            dropProcessLifetimeRows(compact);
             expect(
               auditDatabase(compact, {
                 sessionId: bound.sessionId,

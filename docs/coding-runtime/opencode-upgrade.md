@@ -66,6 +66,8 @@ Run them in a clean checkout of the branch that carries the bump.
    to `<root>`); `opencodeRuntime.real.test.ts` then starts it under the current composed launch
    profile and checks info, the authentication refusal and a clean stdin-EOF exit. Keiko still
    refuses to admit the earlier package (`runtime-outdated`); the test covers the raw binary only.
+   Read the runtime's own start-up writes and binaries too: 2.5.1 added a sync epoch row that the
+   retention copy must drop and an embedded ripgrep fallback (`docs/runtime-toolchain.md`).
 5. Run `opencodeServiceInventory.test.ts`. It refuses an operation without a disposition, a stale
    disposition and an admitted set that differs from the pinned surface.
    `diffOpenCodeServiceOperations` lists the added, removed, moved and breaking operations between

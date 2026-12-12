@@ -466,6 +466,18 @@ function downloadedBinaries(fixture: Fixture): readonly string[] {
   return existsSync(cache) ? readdirSync(cache) : [];
 }
 
+/**
+ * The ripgrep copies the runtime unpacked from its own binary (2.5.1 and later), by directory. The
+ * embedded copy lands in `ripgrep/<version>-<sha16>/`; a download would land in `ripgrep/<version>/`,
+ * so a name without the digest suffix is never the embedded copy.
+ */
+function embeddedRipgrepInstalls(fixture: Fixture): readonly string[] {
+  const root = join(fixture.state, "home", ".cache", "opencode", "bin", "ripgrep");
+  return existsSync(root) ? readdirSync(root) : [];
+}
+
+const EMBEDDED_INSTALL = /^\d+\.\d+\.\d+-[0-9a-f]{16}$/u;
+
 describe("pinned native OpenCode and the verified ripgrep", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
 
@@ -608,7 +620,7 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
   );
 
   it.skipIf(skip)(
-    "control: without a verified ripgrep the run starts, search degrades and nothing is downloaded",
+    "control: without a verified ripgrep the runtime falls back to its embedded copy and downloads nothing",
     async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-ripgrep-real-checkout-")));
       try {
@@ -620,9 +632,15 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
             // Nothing was put in front of the launcher's PATH.
             expect(launched.environment.PATH).toBe(launcherPath());
 
+            // Since 2.5.1 the runtime unpacks the ripgrep embedded in its own approved binary into
+            // its cache and searches with it (docs/runtime-toolchain.md, #4679). The run has no
+            // network, and the copy sits where only the embedded install puts it: nothing was fetched.
             const files = await scriptedTurn(run, { name: "glob", arguments: { pattern: "*.md" } });
-            expect(files.split("\n").some((line) => line.trim().endsWith("README.md"))).toBe(false);
-            expect(downloadedBinaries(run.fixture)).toEqual([]);
+            expect(files.split("\n").some((line) => line.trim().endsWith("README.md"))).toBe(true);
+            expect(downloadedBinaries(run.fixture)).toEqual(["ripgrep"]);
+            const installs = embeddedRipgrepInstalls(run.fixture);
+            expect(installs).toHaveLength(1);
+            expect(installs[0]).toMatch(EMBEDDED_INSTALL);
           },
         );
       } finally {
@@ -633,17 +651,21 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
   );
 
   // Not production: the same verified directory on the child PATH, but the kernel read allowlist
-  // derived from the launcher PATH alone. The kernel then refuses to run it, which is why the
-  // production launch derives the allowlist from the very PATH the child receives.
+  // derived from the launcher PATH alone. The kernel then refuses to open it, which is why the
+  // production launch derives the allowlist from the very PATH the child receives: the runtime
+  // passes over it and unpacks its embedded copy instead, which the production run never needs.
   it.skipIf(skip)(
-    "control: a verified directory on the PATH that the kernel does not open is still unusable",
+    "control: a verified directory on the PATH that the kernel does not open is passed over",
     async () => {
       const resolution = provisionedResolution();
       await withRun(
         () => resolution,
         async (run) => {
           const files = await scriptedTurn(run, { name: "glob", arguments: { pattern: "*.md" } });
-          expect(files.split("\n").some((line) => line.trim().endsWith("README.md"))).toBe(false);
+          expect(files.split("\n").some((line) => line.trim().endsWith("README.md"))).toBe(true);
+          const installs = embeddedRipgrepInstalls(run.fixture);
+          expect(installs).toHaveLength(1);
+          expect(installs[0]).toMatch(EMBEDDED_INSTALL);
         },
         "launcher-path-only",
       );
