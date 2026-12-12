@@ -2834,6 +2834,31 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  // #4673: the streamed turn binds the same request-scoped liveness check, so a session that ends
+  // after admission and the readiness checks never reaches the streamed model; a live chat streams.
+  it("refuses a streamed provider dispatch once the session ended during preparation", async () => {
+    const endedChat = seedChat();
+    const liveChat = seedChat();
+    const streaming = streamingModel("live answer");
+    const handlerDeps = deps(streaming.model);
+    const send = (chatId: string, live: () => boolean): Promise<CapturedRes> => {
+      const req = makeReq({ chatId, projectPath: projectDir, content: "New question" });
+      bindRequestStreamAuthority(req, live);
+      const captured = captureRes();
+      return handleSendDesktopChatStream(routeContext(req, captured.res), handlerDeps).then(
+        () => captured,
+      );
+    };
+    let checks = 0;
+    const ended = await send(endedChat, () => ++checks <= 2);
+    expect(checks).toBe(3);
+    expect(streaming.calls.count).toBe(0);
+    expect(ended.writes.join("")).toContain("event: cancelled");
+    const live = await send(liveChat, () => true);
+    expect(streaming.calls.count).toBe(1);
+    expect(live.writes.join("")).toContain("event: done");
+  });
+
   it("joins initialization before regenerating without exposing the original turn to its probe", async () => {
     const chatId = seedChat();
     seedMessage(chatId, "user", "private regeneration question");

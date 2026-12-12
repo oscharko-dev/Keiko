@@ -152,7 +152,7 @@ subscription; no new deployment or paid resource is required.
 Start Keiko with the voice-capable config and a loopback BFF (default `http://127.0.0.1:1983`):
 
 ```bash
-keiko ui --port 1983   # or: node scripts/dev-runner.mjs
+keiko ui --port 1983   # or, from a checkout: npm run dev:start
 ```
 
 Then walk the colleague-like conversation. Each step maps to an Epic #1556 acceptance criterion:

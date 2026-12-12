@@ -17,7 +17,11 @@ import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js
 import { protectMarkdownSkillRequest } from "./markdown-skill-admission.js";
 import { gatewayAssemblyOutputAllocation } from "./chat-prompt-budget.js";
 import { beginAppSessionOperation } from "./coding-app-session/appSessionReadAuthority.js";
-import { chatTurnBrowserSessionEnded } from "./chat-browser-session-authority.js";
+import {
+  chatTurnBrowserSessionEnded,
+  chatTurnBrowserSessionRefusal,
+  withChatTurnBrowserSession,
+} from "./chat-browser-session-authority.js";
 import {
   withAdoptedContextWindowRetry,
   type ContextWindowAttempt,
@@ -693,7 +697,10 @@ export async function handleSendDesktopChatStream(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<HandlerOutcome> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  const deps = withChatTurnBrowserSession(
+    withMarkdownSkillRequestAuthority(requestDeps, ctx.req),
+    ctx.req,
+  );
   const continuationOwner: { current?: ReturnType<typeof createChatApprovalContinuation> } = {};
   const cancellation = createRequestCancellation(ctx, "desktop chat stream cancelled", {
     retainOnClose: () => continuationOwner.current?.retainOnClose() === true,
@@ -1073,13 +1080,34 @@ async function prepareDesktopChatProviderStream(
     legacyCall ?? resolveDesktopChatStreamCall(prepared, executionAdmission, deps, correlationId);
   if (typeof callStream === "function")
     return {
-      callStream,
+      callStream: sessionGuardedStreamCall(callStream, deps, controller, correlationId),
       memory,
       toolTurn,
       deps,
     };
   settleRejectedDesktopChatTurn(deps, prepared, admitted);
   return callStream;
+}
+
+// #4673: every streamed provider call, tool rounds and context-window retries included, first
+// re-checks the admitted browser session without renewing it. An ended session cancels the turn
+// before the model is reached; the refusal is recorded on the request's correlation.
+function sessionGuardedStreamCall(
+  call: StreamCall,
+  deps: UiHandlerDeps,
+  controller: AbortController,
+  correlationId: string | undefined,
+): StreamCall {
+  const ended = deps.chatTurnBrowserSessionEnded;
+  if (ended === undefined) return call;
+  return (request, signal) => {
+    if (ended()) {
+      chatTurnBrowserSessionRefusal(deps, correlationId, STREAM_OP);
+      controller.abort();
+      controller.signal.throwIfAborted();
+    }
+    return call(request, signal);
+  };
 }
 
 interface StreamedChatPreflight {
