@@ -1063,6 +1063,11 @@ the `permission` class the runtime asked about (an `edit` permission covers edit
 Code Mode program), `schedule`, `session`, `worktree`, `mcp` or `other`. It is derived from the
 evaluated permission (an MCP tool by its classification), never from a path, command or argument, so
 a log tells a command from a file edit or a scheduled-task change without any body.
+On a shared checkout, `workspace-busy` means that an overlapping native write or an Undo or
+Restore reservation prevented release of the tool call. Known edit targets can proceed on
+disjoint files. An admitted command with unknown targets holds the entire checkout until the
+host proves its process tree has exited. The event carries the requesting run's correlation
+and omits the path and the peer's identity.
 A read or list of an accepted external reference that the same call's approved
 `external_directory` card already named (exactly that target, still inside the approved directory)
 is recorded with `effect` `ask`, `outcome` `approved`, `approvalCarried` `external-directory` and no

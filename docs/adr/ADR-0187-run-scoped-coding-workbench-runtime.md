@@ -97,9 +97,13 @@ acknowledged predecessor and retains its task lineage in the transaction that cr
   when it matches the run's persisted binding digest. An unresolved historical binding cannot
   authorize a start. V97 adds closed resource failure codes while keeping the V96 bindings and
   records. An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
-- Several Workbenches can use a shared checkout. The existing `RUN_ACTIVE` and Git lock checks
-  protect edits, workspace lifecycle transitions and branch changes. Worktree creation remains
-  an explicit action.
+- Several Workbenches can use a shared checkout. Native edits claim their verified paths before
+  execution and can proceed on disjoint files. A command with unknown write targets claims the
+  whole checkout. The host releases these claims after it proves the run's tree has exited.
+  Undo and Restore check peer claims and hold the checkout through their file and index changes.
+  The governed branch operation reserves the checkout through adoption or rollback. A conflicting
+  start or branch change returns the existing workspace conflict. Git also enforces its index lock.
+  Worktree creation remains an explicit action.
 
 ## Verification
 

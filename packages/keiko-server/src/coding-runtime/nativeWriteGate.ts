@@ -23,6 +23,10 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 export const HUMAN_WRITE_WAIT_MS = 30_000;
 export const NATIVE_WRITE_WAIT_MS = 30_000;
 
+interface NativeWriteOwner {
+  readonly workspaceRoot: string;
+}
+
 /** Told when a write gave up waiting: whose write, and how long it waited. */
 export interface GateReport {
   readonly onTimeout?: ((side: "human" | "native", waitedMs: number) => void) | undefined;
@@ -85,6 +89,89 @@ function related(a: GateEntry, b: GateEntry): boolean {
     withSeparator(a.key).startsWith(withSeparator(b.key)) ||
     withSeparator(b.key).startsWith(withSeparator(a.key))
   );
+}
+
+// A detached shell can write after its tool call returns. Only disposal of its owned tree
+// releases its checkout. A native edit with known targets needs only those files.
+const toolWrites = new Map<NativeWriteOwner, Set<string>>();
+const reverting = new Map<NativeWriteOwner, GateEntry>();
+const MAX_RUN_WRITE_PATHS = 1024;
+
+function fileKeys(run: NativeWriteOwner, files: readonly string[]): readonly string[] {
+  return files.length === 0
+    ? [gateKey(run.workspaceRoot)]
+    : files.map((file) => gateKey(join(run.workspaceRoot, file)));
+}
+
+function hasPeerTargets(run: NativeWriteOwner, keys: readonly string[]): boolean {
+  for (const [peer, paths] of toolWrites) {
+    if (peer === run) continue;
+    for (const key of paths) {
+      if (keys.some((target) => related({ key }, { key: target }))) return true;
+    }
+  }
+  return false;
+}
+
+export function nativePeerOwnsFiles(run: NativeWriteOwner, files: readonly string[]): boolean {
+  return hasPeerTargets(run, fileKeys(run, files.length === 0 ? [".git/index"] : files));
+}
+
+function proposedToolPaths(
+  run: NativeWriteOwner,
+  files: readonly string[],
+  root: string,
+): Set<string> | undefined {
+  const paths = toolWrites.get(run) ?? new Set<string>();
+  if (paths.has(root)) return paths;
+  const requested = new Set(fileKeys(run, files));
+  const combined = new Set([...paths, ...requested]);
+  // A full inventory becomes a single checkout-wide claim only when that claim is available.
+  if (combined.size > MAX_RUN_WRITE_PATHS || requested.has(root))
+    return hasPeerTargets(run, [root]) ? undefined : new Set([root]);
+  return hasPeerTargets(run, [...requested]) ? undefined : combined;
+}
+
+export type NativeWriteAdmission = "admitted" | "workspace-busy" | "authority-refused";
+
+/** Reserve the write before preparing its receipt. A refused preparation releases its claim. */
+export function reserveNativeToolWrite(
+  run: NativeWriteOwner,
+  files: readonly string[],
+  prepare: () => boolean,
+): NativeWriteAdmission {
+  const root = gateKey(run.workspaceRoot);
+  if ([...reverting.values(), ...natives].some((entry) => related(entry, { key: root })))
+    return "workspace-busy";
+  const proposed = proposedToolPaths(run, files, root);
+  if (proposed === undefined) return "workspace-busy";
+  const previous = toolWrites.get(run);
+  toolWrites.set(run, proposed);
+  let prepared = false;
+  try {
+    prepared = prepare();
+    return prepared ? "admitted" : "authority-refused";
+  } finally {
+    if (!prepared) {
+      if (previous === undefined) toolWrites.delete(run);
+      else toolWrites.set(run, previous);
+    }
+  }
+}
+
+export function releaseNativeToolWrites(run: NativeWriteOwner): void {
+  toolWrites.delete(run);
+}
+
+/** Closes the gap between a revert's first inspection and its last index or file operation. */
+export function beginNativeRunRevert(run: NativeWriteOwner): (() => void) | undefined {
+  const entry = { key: gateKey(run.workspaceRoot) };
+  if ([...reverting.values()].some((other) => related(entry, other))) return undefined;
+  if (nativePeerOwnsFiles(run, [".git/index"])) return undefined;
+  reverting.set(run, entry);
+  return () => {
+    reverting.delete(run);
+  };
 }
 
 function notify(): void {

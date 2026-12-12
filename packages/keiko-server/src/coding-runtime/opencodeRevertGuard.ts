@@ -21,7 +21,11 @@ import {
   workspaceEntryAvailabilityFailure,
 } from "@oscharko-dev/keiko-workspace/internal/fs";
 
-import { NativeWriteGateTimeoutError, runNativeWorkspaceWrite } from "./nativeWriteGate.js";
+import {
+  nativePeerOwnsFiles,
+  NativeWriteGateTimeoutError,
+  runNativeWorkspaceWrite,
+} from "./nativeWriteGate.js";
 import { OpenCodeV2HttpStatusError } from "./opencodeV2HttpClient.js";
 
 /**
@@ -77,6 +81,7 @@ export type GuardedWrite<Result> =
     };
 
 export interface GuardedWriteInput<Result> {
+  readonly owner?: { readonly workspaceRoot: string };
   readonly root: string;
   readonly files: readonly string[];
   /** The fingerprints the files must have right before the request (the proven state). */
@@ -294,6 +299,8 @@ export function guardedNativeWrite<Result>(
 async function guardedWrite<Result>(
   input: GuardedWriteInput<Result>,
 ): Promise<GuardedWrite<Result>> {
+  if (input.owner !== undefined && nativePeerOwnsFiles(input.owner, input.files))
+    return { kind: "changed" };
   const held = await signatures(input.root, input.files);
   const unchanged = input.files.every((file, index) => {
     const proven = input.before.get(file);

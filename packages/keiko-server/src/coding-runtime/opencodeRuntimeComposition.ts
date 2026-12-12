@@ -95,6 +95,11 @@ import {
   type OpenCodeLifecyclePrepareRequest,
   type OpenCodeLifecyclePrepareResult,
 } from "./codingRuntimeManager.js";
+import {
+  releaseNativeToolWrites,
+  reserveNativeToolWrite,
+  type NativeWriteAdmission,
+} from "./nativeWriteGate.js";
 import type { CodingRuntimeTurnOrigin } from "./codingRuntimeRevert.js";
 import { holdRunScheduler, startScheduledWakeTurn } from "./opencodeScheduledWakeTurn.js";
 import { listLiveSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
@@ -2166,6 +2171,7 @@ async function disposeRun(
     if (!currentDisposal(runs, run, signal)) return false;
     await run.runtimeAdapter?.close();
     if (!currentDisposal(runs, run, signal)) return false;
+    releaseNativeToolWrites(run);
     keepMcpCredentials(input, run);
     retainOnDispose(input, run, settlement);
     rmSync(run.runRoot, { recursive: true, force: true });
@@ -4887,6 +4893,22 @@ function hasRequiredMcpIdentity(
   return classification.label !== "native-mcp" || request.mcpActionDigest !== undefined;
 }
 
+function admitNativeWorkspaceWrite(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  classification: OpenCodeNativeActionClassification,
+  prepare: () => boolean,
+): NativeWriteAdmission {
+  if (classification.label === "native-edit") {
+    const files = openCodeNativeEditFiles(request, run.workspaceRoot);
+    // A managed worktree operation and an edit with unproven targets need the whole checkout.
+    return reserveNativeToolWrite(run, files, prepare);
+  }
+  if (classification.actionClass === "command-execution")
+    return reserveNativeToolWrite(run, [], prepare);
+  return prepare() ? "admitted" : "authority-refused";
+}
+
 async function settleNativePolicyOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
@@ -4915,11 +4937,27 @@ async function settleNativePolicyOutcome(
   );
   const carried = decided.approvalCarried === true ? { approvalCarried: true as const } : {};
   if (!admission.ok)
-    return { outcome: "authority-refused", authority: { reason: admission.reason }, ...carried };
-  if (!prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof))
-    return { outcome: "authority-refused", ...carried };
+    return {
+      outcome: "authority-refused",
+      authority: { reason: admission.reason },
+      ...carried,
+    };
+  const write = admitNativeWorkspaceWrite(run, request, decision.classification, () =>
+    prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof),
+  );
+  if (write === "authority-refused") return { outcome: "authority-refused", ...carried };
+  if (write === "workspace-busy") {
+    return {
+      outcome: "workspace-busy",
+      refusal: "RUN_ACTIVE: another Coding run holds a conflicting workspace write.",
+      ...carried,
+    };
+  }
   noteAdmittedEditTargets(run, request);
-  noteAdmittedEditEvidence(run, request, decision.classification, { deps, sessionRelation });
+  noteAdmittedEditEvidence(run, request, decision.classification, {
+    deps,
+    sessionRelation,
+  });
   noteAdmittedVerification(run, deps, request);
   noteApprovedExternalDirectory(run, request, outcome);
   return { outcome, authority: { charge: admission.charge }, ...carried };
