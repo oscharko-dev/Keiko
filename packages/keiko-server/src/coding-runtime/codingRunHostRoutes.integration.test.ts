@@ -17,6 +17,12 @@ import {
 import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
 import { buildCspHeader } from "../csp.js";
 import { buildRedactor, type UiHandlerDeps } from "../deps.js";
+import {
+  createRepositoryCredentialRelay,
+  repositoryRelayBaseUrl,
+  type RepositoryCredentialRelay,
+  type RepositoryRelayUpstream,
+} from "../repository-relay/repositoryCredentialRelay.js";
 import { createRunRegistry } from "../runs.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { UI_HOST } from "../server.js";
@@ -51,7 +57,7 @@ afterEach(() => {
 interface RunBffOptions {
   readonly deps?: Pick<
     UiHandlerDeps,
-    "codingRunHostFor" | "workbenchSelection" | "codingRuntimeSnapshotStore"
+    "codingRunHostFor" | "workbenchSelection" | "codingRuntimeSnapshotStore" | "repositoryRelay"
   >;
   readonly contentSource?: CodingAppSessionContentSource;
 }
@@ -148,6 +154,79 @@ function observedWorkbenchLookups(db: DatabaseSync): NonNullable<RunBffOptions["
 const capacityEvents: CodingRunEvents = {
   subscribe: () => ({ ok: false, reason: "subscriber-capacity", snapshotNeeded: true }),
 };
+
+function npmRelayRun(
+  relay: RepositoryCredentialRelay,
+  origin: string,
+  runId: string,
+): { readonly route: string; readonly authorization: string; readonly tarballPath: string } {
+  const binding = relay.bind({
+    runId,
+    ecosystem: "npm",
+    // The test transport answers locally and never connects to this authority.
+    upstreamBaseUrl: `http://127.0.0.1:1/${runId}/`,
+    secrets: [],
+    ownOrigin: origin,
+  });
+  if (binding === undefined) throw new Error("expected a run-owned npm relay binding");
+  const tarballPath = `/${runId}/fixture/-/fixture-1.0.0.tgz`;
+  return {
+    route: `${repositoryRelayBaseUrl(origin, binding.relayId)}${tarballPath.slice(1)}`,
+    authorization: `Bearer ${binding.capability}`,
+    tarballPath,
+  };
+}
+
+it("refuses a run's npm bearer on another run's relay and requires pairing on Workbench routes", async () => {
+  const peer = { ...SNAPSHOT, runId: "run-4688009" };
+  const getSnapshot = vi.fn((runId: string) =>
+    [SNAPSHOT, peer].find((candidate) => candidate.runId === runId),
+  );
+  const host: CodingRunHost = {
+    events: capacityEvents,
+    operations: { getSnapshot } as unknown as CodingRunOperations,
+  };
+  const relay = createRepositoryCredentialRelay({ activityLog: () => undefined });
+  const upstream = vi.fn<RepositoryRelayUpstream>((url) =>
+    Promise.resolve(new Response(new URL(url).pathname)),
+  );
+  await runThroughBff(
+    host,
+    async (base, cookie) => {
+      const origin = new URL(base).origin;
+      const first = npmRelayRun(relay, origin, RUN_ID);
+      const second = npmRelayRun(relay, origin, peer.runId);
+      for (const [own, foreign] of [
+        [first, second],
+        [second, first],
+      ] as const) {
+        const allowed = await fetch(own.route, { headers: { authorization: own.authorization } });
+        expect(allowed.status).toBe(200);
+        expect(await allowed.text()).toBe(own.tarballPath);
+        const refused = await fetch(foreign.route, {
+          headers: { authorization: own.authorization },
+        });
+        expect(refused.status).toBe(401);
+        expect(await refused.text()).toBe("");
+      }
+      expect(upstream.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+        first.tarballPath,
+        second.tarballPath,
+      ]);
+      for (const runId of [RUN_ID, peer.runId]) {
+        const route = `${base}/runs/${runId}`;
+        for (const { authorization } of [first, second]) {
+          expect((await fetch(route, { headers: { authorization } })).status).toBe(401);
+        }
+        const paired = await fetch(route, { headers: { cookie } });
+        expect(paired.status).toBe(200);
+        expect(await paired.json()).toMatchObject({ runId });
+      }
+      expect(getSnapshot.mock.calls).toEqual([[RUN_ID], [peer.runId]]);
+    },
+    { deps: { repositoryRelay: { relay, upstream } } },
+  );
+});
 
 it("addresses live runtime reads, replay and mutations directly by run id", async () => {
   using db = new DatabaseSync(":memory:");
