@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,14 +10,12 @@ import { fileURLToPath } from "node:url";
 // extraction; see the module's header for what and why. The macOS harness still owns its own
 // clang compile of the fixture and its two-mode qualification runner (KEIKO-0277).
 import {
-  header,
-  installControlPipeErrorGuard,
   launchPacket,
-  raiseControlPipeErrorIfIncomplete,
   readBytes,
   response,
-  streamReader,
   waitForExit,
+  withRuntimeSupervisorFixture,
+  writeSplitControlFrame,
 } from "../protocol-harness.mjs";
 // Coderabbit 3793145636 on #3202: the C source scanner (line splicing, comment/literal
 // handling, disabled-preprocessor-branch state machine) used to be duplicated in this file
@@ -59,49 +58,29 @@ async function compileFixture(path, architecture) {
   assert.equal(status, 0, Buffer.concat(errors).toString("utf8"));
 }
 
+async function macFixturePids(responses, output) {
+  assert.deepEqual(await response(responses), { kind: 1, payload: Buffer.alloc(0) });
+  const observation = await readBytes(output, 12);
+  assert.equal(observation.subarray(0, 4).toString("ascii"), "KRQ1");
+  return [observation.readUInt32LE(4), observation.readUInt32LE(8)];
+}
+
 async function qualify(helper, fixture, root) {
-  const child = spawn(helper, [], {
-    env: {},
-    stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"],
-  });
-  const responses = streamReader(child.stdio[4]);
-  const output = streamReader(child.stdout);
-  const errors = [];
-  child.stderr.on("data", (chunk) => errors.push(chunk));
-  const exited = new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", resolve);
-  });
-  const controlPipeErrorState = installControlPipeErrorGuard(child);
-  const deadline = setTimeout(() => child.kill(), DEADLINE_MS);
-  let completed = false;
-  try {
-    child.stdio[3].write(launchPacket(fixture, root));
-    assert.deepEqual(await response(responses), { kind: 1, payload: Buffer.alloc(0) });
-    const observation = await readBytes(output, 12);
-    assert.equal(observation.subarray(0, 4).toString("ascii"), "KRQ1");
-    const pids = [observation.readUInt32LE(4), observation.readUInt32LE(8)];
-    // KEIKO-0604: mirror the Windows harness split write to prove the macOS supervisor's
-    // consume_control (keiko_runtime_supervisor.c) blocks for the remaining bytes rather than
-    // rejecting a header it received in two reads. The Windows split is 5 + 7 (bytes 0..4 and
-    // 5..11); do the same here so both harnesses exercise the split-header path.
-    const controlFrame = header("KRC1", 3, 0);
-    child.stdio[3].write(controlFrame.subarray(0, 5));
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 10));
-    child.stdio[3].write(controlFrame.subarray(5));
-    const proof = await response(responses);
-    assert.equal(proof.kind, 2);
-    assert.equal(proof.payload.readUInt32LE(4), 0);
-    await Promise.all(pids.map(waitForExit));
-    assert.equal(await exited, 0);
-    assert.equal(Buffer.concat(errors).length, 0);
-    completed = true;
-  } finally {
-    clearTimeout(deadline);
-    if (!completed) child.kill("SIGKILL");
-    await exited.catch(() => undefined);
-  }
-  raiseControlPipeErrorIfIncomplete("qualify", controlPipeErrorState, completed);
+  await withRuntimeSupervisorFixture(
+    helper,
+    { deadlineMs: DEADLINE_MS, label: "qualify", packet: launchPacket(fixture, root) },
+    async ({ child, responses, output, exited, stderr }) => {
+      const pids = await macFixturePids(responses, output);
+      // KEIKO-0604: the monitor must wait for the remaining bytes of a split control header.
+      await writeSplitControlFrame(child.stdio[3]);
+      const proof = await response(responses);
+      assert.equal(proof.kind, 2);
+      assert.equal(proof.payload.readUInt32LE(4), 0);
+      await Promise.all(pids.map(waitForExit));
+      assert.equal(await exited, 0);
+      assert.equal(Buffer.concat(stderr).length, 0);
+    },
+  );
 }
 
 /**
@@ -127,40 +106,66 @@ async function assertMacControlEofFinalization(exited, errors) {
 }
 
 async function assertControlEofFailsClosed(helper, fixture, root) {
-  const child = spawn(helper, [], { env: {}, stdio: ["pipe", "pipe", "pipe", "pipe", "pipe"] });
-  const responses = streamReader(child.stdio[4]);
-  const output = streamReader(child.stdout);
-  const errors = [];
-  child.stderr.on("data", (chunk) => errors.push(chunk));
-  const exited = new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", resolve);
-  });
-  const controlPipeErrorState = installControlPipeErrorGuard(child);
-  const deadline = setTimeout(() => child.kill(), DEADLINE_MS);
-  let completed = false;
-  try {
-    child.stdio[3].write(launchPacket(fixture, root));
-    const acknowledgement = await response(responses);
-    assert.equal(acknowledgement.kind, 1);
-    const observation = await readBytes(output, 12);
-    assert.equal(observation.subarray(0, 4).toString("ascii"), "KRQ1");
-    const pids = [observation.readUInt32LE(4), observation.readUInt32LE(8)];
-    child.stdio[3].end();
-    const closure = await response(responses);
-    assert.equal(closure.kind, 3);
-    await Promise.all(pids.map(waitForExit));
-    await assertMacControlEofFinalization(exited, errors);
-    completed = true;
-  } finally {
-    clearTimeout(deadline);
-    if (!completed) child.kill("SIGKILL");
-    await exited.catch(() => undefined);
-  }
-  raiseControlPipeErrorIfIncomplete(
-    "assertControlEofFailsClosed",
-    controlPipeErrorState,
-    completed,
+  await withRuntimeSupervisorFixture(
+    helper,
+    {
+      deadlineMs: DEADLINE_MS,
+      label: "assertControlEofFailsClosed",
+      packet: launchPacket(fixture, root),
+    },
+    async ({ child, responses, output, exited, stderr }) => {
+      const pids = await macFixturePids(responses, output);
+      child.stdio[3].end();
+      const closure = await response(responses);
+      assert.equal(closure.kind, 3);
+      await Promise.all(pids.map(waitForExit));
+      await assertMacControlEofFinalization(exited, stderr);
+    },
+  );
+}
+
+async function withMacResourceFixture(helper, fixture, root, options, run) {
+  const { helperArgs, mode } = options;
+  const handle = randomBytes(16).toString("hex");
+  await withRuntimeSupervisorFixture(
+    helper,
+    {
+      args: helperArgs,
+      deadlineMs: DEADLINE_MS,
+      label: "resource fixture",
+      packet: launchPacket(fixture, root, [], [mode], handle),
+    },
+    async ({ child, responses, output, exited, stderr }) => {
+      assert.deepEqual(await response(responses), { kind: 1, payload: Buffer.alloc(0) });
+      assert.equal((await readBytes(output, 4)).toString("ascii"), "KRR1");
+      await run({ child, responses });
+      assert.equal(await exited, 0);
+      assert.equal(Buffer.concat(stderr).length, 0);
+    },
+  );
+}
+
+async function assertResourceReap({ child, responses }, reason) {
+  child.stdin.write(Buffer.of(1));
+  const reap = await response(responses, { resourceReap: reason !== undefined });
+  assert.equal(reap.kind, 2);
+  assert.equal(reap.payload.readUInt32LE(4), 0);
+  if (reason === undefined) assert.equal(reap.payload.readUInt32LE(0), 0);
+  else assert.equal(reap.payload.readUInt32LE(8), reason);
+}
+
+async function qualifyResourceIsolation(helper, fixture, root, outlier, reason) {
+  await withMacResourceFixture(
+    helper,
+    fixture,
+    root,
+    { helperArgs: [], mode: "--resource-peer" },
+    async (peer) => {
+      await withMacResourceFixture(helper, fixture, root, outlier, (affected) =>
+        assertResourceReap(affected, reason),
+      );
+      await assertResourceReap(peer);
+    },
   );
 }
 
@@ -196,23 +201,27 @@ const codeText = stripCCommentsAndStrings(rawSource);
 // String-preserving scan for the negative shell-string check — a real `execve("/bin/sh", …)`
 // must still trip it. Comments and disabled `#if 0` blocks are stripped from both scans.
 const codeAndLiteralsText = stripCCommentsPreservingLiterals(rawSource);
-assert.match(codeText, /KEIKO_MONITOR_ARM/u);
-assert.match(codeText, /KEIKO_MONITOR_STOP/u);
-assert.match(codeText, /KEIKO_MONITOR_ZERO_LIVE/u);
-assert.match(codeText, /KEIKO_MONITOR_PING/u);
 assert.match(codeAndLiteralsText, /strcmp\(argv\[1\], "--probe-monitor"\) == 0/u);
-assert.match(codeText, /reply\.kind == KEIKO_MONITOR_ACTIVE/u);
 // KEIKO-0261: fd 3 and fd 4 are the supervisor's control and response pipes. Closing both in the
 // child's spawn file actions is what keeps the supervised runtime off them — without it the
 // runtime could speak the control protocol to its own supervisor. The qualification fixture never
 // touches those descriptors, so no behavioural test observes this; the source pin is the only
 // thing standing between the boundary and a silent deletion.
-assert.match(codeText, /posix_spawn_file_actions_addclose\(&actions, 3\)/u);
-assert.match(codeText, /posix_spawn_file_actions_addclose\(&actions, 4\)/u);
 // The non-PATH spawn form: posix_spawn takes an explicit path, so a hostile PATH cannot redirect
 // the launch. The negative below rejects every PATH-searching sibling — literal-preserving scan
 // so a real `execve("/bin/sh", …)` still trips.
-assert.match(codeText, /posix_spawn\(/u);
+for (const required of [
+  /KEIKO_MONITOR_ARM/u,
+  /KEIKO_MONITOR_STOP/u,
+  /KEIKO_MONITOR_ZERO_LIVE/u,
+  /KEIKO_MONITOR_PING/u,
+  /reply\.kind == KEIKO_MONITOR_ACTIVE/u,
+  /posix_spawn_file_actions_addclose\(&actions, 3\)/u,
+  /posix_spawn_file_actions_addclose\(&actions, 4\)/u,
+  /posix_spawn\(/u,
+]) {
+  assert.match(codeText, required);
+}
 // Codex 3793074557 on #3202: the earlier form only rejected the exact `/bin/sh` path. A
 // supervisor rewritten to wrap the requested command with `posix_spawn("/bin/bash", ...
 // "-c", ...)` or `/bin/zsh` would still satisfy the positive `posix_spawn(` pin AND miss this
@@ -714,6 +723,20 @@ if (process.platform === "darwin") {
       }
       await qualify(staged, fixture, root);
       await assertControlEofFailsClosed(staged, fixture, root);
+      await qualifyResourceIsolation(
+        staged,
+        fixture,
+        root,
+        { helperArgs: ["--qualify-memory-bound"], mode: "--resource-memory" },
+        1,
+      );
+      await qualifyResourceIsolation(
+        staged,
+        fixture,
+        root,
+        { helperArgs: ["--qualify-process-bound"], mode: "--resource-processes" },
+        2,
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

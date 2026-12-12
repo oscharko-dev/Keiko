@@ -337,6 +337,18 @@ then Chat History and Coding History below a gap, then the tool groups. Editor a
 open from their rail entries. Do not bring back a launcher button, a launcher palette or a control
 row under the canvas.
 
+## Parallel Chats and Coding Workbenches (2026-12-12)
+
+Up to five Chats and five Coding Workbenches are open at once, each working independently. One
+configuration value bounds both: `KEIKO_PARALLEL_SESSION_LIMIT` (default 5, at most 16), reported on
+`/api/health`. Opening one more shows a friendly, localized notice that lists the open windows of
+that type with a direct way out, never a silent failure. Each Workbench keeps its own selection and
+visible run. The shared runtime binds the workspace, supervision and activity to the run (ADR-0187).
+Several Workbenches may open the same repository. Keiko keeps the person's local or worktree
+choice and creates worktrees only on explicit request. A Git operation that meets another one's
+index lock reports a clear message to try again. The long-term target is limited only by model
+capacity and machine resources, with a Workbench runtime that can run on another machine.
+
 ## Failed-check logs follow GitHub's one redirect (2026-12-08)
 
 Keiko explains a failed check from the end of its job's own log. GitHub serves that log by

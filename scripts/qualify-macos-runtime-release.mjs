@@ -16,6 +16,8 @@ export { writeQualificationEvidenceReceipt };
 const COMMIT = /^[a-f0-9]{40}$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const TARGETS = new Set(["macos-arm64", "macos-x64"]);
+const MONITOR_PATH =
+  "Contents/Library/SystemExtensions/com.oscharko.keiko.runtime-monitor.systemextension/Contents/MacOS/KeikoRuntimeMonitor";
 
 export class MacosRuntimeQualificationError extends Error {}
 
@@ -324,6 +326,11 @@ function qualifyExecutionApp({ appRoot, resourceRoot, stagedAppRoot }, { runFn, 
     join(stagedAppRoot, "Contents", "MacOS", "KeikoSystemExtensionManager"),
     manager,
     "system extension manager",
+  );
+  assertSameExecutable(
+    join(stagedAppRoot, MONITOR_PATH),
+    join(appRoot, MONITOR_PATH),
+    "system extension monitor",
   );
   if (runFn(manager, ["--activate"], "system extension activation") !== "active") {
     fail("system extension requires approval");

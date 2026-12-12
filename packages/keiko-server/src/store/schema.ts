@@ -2,6 +2,7 @@
 // transactional. Each migration is a `.sql` string of one or more CREATE/ALTER statements; the
 // runner applies migrations whose 1-based index > current user_version.
 
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
@@ -22,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 94;
+export const SCHEMA_VERSION = 97;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -1704,6 +1705,27 @@ const V86_SQL = `
 ALTER TABLE coding_runtime_snapshots ADD COLUMN verification_gap_detail TEXT
   CHECK (verification_gap_detail IS NULL OR verification_gap_detail IN ('unchanged-after-continuation'));
 `;
+
+// V97 (#4682): widen the closed failure vocabulary for native resource settlement. Reuse the
+// frozen V84 rebuild with every column and index added through V96.
+const V97_SQL = V84_SQL.replaceAll("coding_runtime_snapshots_v84", "coding_runtime_snapshots_v97")
+  .replace(
+    "'output-limit-reached'))",
+    "'output-limit-reached','native-memory-bound','native-process-bound','native-resource-monitor-unavailable'))",
+  )
+  .replace(
+    VERIFICATION_GAP_COLUMN,
+    `${VERIFICATION_GAP_COLUMN}
+  stop_cause TEXT CHECK (stop_cause IS NULL OR stop_cause IN ('server-shutdown-waiting','server-shutdown-working')),
+  verification_gap_detail TEXT CHECK (verification_gap_detail IS NULL OR verification_gap_detail IN ('unchanged-after-continuation')),
+  workbench_slot INTEGER NOT NULL DEFAULT 0 CHECK (workbench_slot BETWEEN 0 AND 15),
+  workspace_id TEXT CHECK (workspace_id IS NULL OR length(workspace_id) BETWEEN 1 AND 128),`,
+  )
+  .replaceAll(
+    "pause_reason, issue_purpose, verification_gap",
+    "pause_reason, issue_purpose, verification_gap, stop_cause, verification_gap_detail, workbench_slot, workspace_id",
+  )
+  .replace("ON coding_runtime_snapshots((1))", "ON coding_runtime_snapshots(workbench_slot)");
 
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the
 // array. Not re-exported through packages/keiko-server/src/store/index.ts, so no packaged surface
@@ -3778,7 +3800,64 @@ export const MIGRATIONS: readonly Migration[] = [
     ALTER TABLE chat_messages ADD COLUMN memory_learning_suppressed INTEGER NOT NULL DEFAULT 0
       CHECK (memory_learning_suppressed IN (0, 1));`,
   },
+  {
+    version: 95,
+    // Owner decision 2026-12-12: parallel Coding Workbenches. Each Workbench slot beyond the first
+    // keeps its own content-free active-workspace pointer; slot 0 stays the V8 singleton row.
+    sql: `CREATE TABLE task_workspace_slot_pointer (
+      slot          INTEGER NOT NULL PRIMARY KEY CHECK (slot BETWEEN 1 AND 15),
+      workspace_id  TEXT NOT NULL,
+      set_by        TEXT NOT NULL,
+      set_at        TEXT NOT NULL,
+      updated_at    TEXT NOT NULL,
+      FOREIGN KEY (workspace_id) REFERENCES task_workspace_instances(workspace_id) ON DELETE CASCADE
+    ) STRICT;
+    -- One live run per Workbench slot instead of one per process. Rows written before V95 belong to
+    -- slot 0, the Workbench that existed then.
+    DROP INDEX uniq_coding_runtime_active_slot;
+    ALTER TABLE coding_runtime_snapshots ADD COLUMN workbench_slot INTEGER NOT NULL DEFAULT 0
+      CHECK (workbench_slot BETWEEN 0 AND 15);
+    CREATE UNIQUE INDEX uniq_coding_runtime_active_slot
+      ON coding_runtime_snapshots(workbench_slot)
+      WHERE terminal_at IS NULL;`,
+  },
+  {
+    version: 96,
+    // #4682: bind a run to the workspace it was admitted against. The Workbench's
+    // selection can change; it provides no evidence of an older run's workspace id.
+    // Keep this opaque reference even after the workspace is removed.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN workspace_id TEXT
+      CHECK (workspace_id IS NULL OR length(workspace_id) BETWEEN 1 AND 128);`,
+    apply: backfillCodingRunWorkspaceIds,
+  },
+  { version: 97, sql: V97_SQL, rebuildsReferencedTable: true },
 ];
+
+function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {
+  const runs = db.prepare("SELECT run_id, binding_digest FROM coding_runtime_snapshots").all() as {
+    run_id: string;
+    binding_digest: string;
+  }[];
+  if (runs.length === 0) return;
+  const needed = new Set(runs.map((run) => run.binding_digest));
+  const matches = new Map<string, string>();
+  const workspaces = db.prepare("SELECT workspace_id FROM task_workspace_instances");
+  for (const { workspace_id } of workspaces.iterate()) {
+    if (
+      typeof workspace_id !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(workspace_id)
+    )
+      continue;
+    // V95's durable binding digest was computed from the workspace id at admission.
+    const digest = createHash("sha256").update(workspace_id).digest("hex");
+    if (needed.has(digest)) matches.set(digest, workspace_id);
+  }
+  const bind = db.prepare("UPDATE coding_runtime_snapshots SET workspace_id = ? WHERE run_id = ?");
+  for (const run of runs) {
+    const workspaceId = matches.get(run.binding_digest);
+    if (workspaceId !== undefined) bind.run(workspaceId, run.run_id);
+  }
+}
 
 function currentUserVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;

@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 // ADR-0018 D8 — /api/terminal/* route integration tests. A FakeTerminalExecutionManager replaces
@@ -122,6 +123,7 @@ let server: Server;
 let staticRoot: string;
 let workspaceRoot: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let deps: UiHandlerDeps;
 let terminal: FakeTerminalExecutionManager;
 
@@ -186,12 +188,14 @@ function csrfHeaders(): Record<string, string> {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-term-routes-"));
   workspaceRoot = await mkdtemp(join(tmpdir(), "keiko-term-ws-"));
   const store = createInMemoryUiStore();
   store.createProject(workspaceRoot, "test-project");
   terminal = new FakeTerminalExecutionManager();
   deps = {
+    codingAppSessionChannel: browser.channel,
     config: undefined,
     configPresent: false,
     evidenceStore: {
@@ -222,7 +226,7 @@ afterEach(async () => {
 
 describe("GET /api/terminal/policy", () => {
   it("returns the permitted command list and limits", async () => {
-    const res = await fetch(`${baseUrl()}/api/terminal/policy`);
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/policy`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       commands: string[];
@@ -240,19 +244,19 @@ describe("GET /api/terminal/policy", () => {
 
 describe("GET /api/terminal/directories", () => {
   it("requires a projectId query parameter", async () => {
-    const res = await fetch(`${baseUrl()}/api/terminal/directories`);
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/directories`);
     expect(res.status).toBe(400);
   });
 
   it("returns 404 PROJECT_NOT_FOUND for an unknown projectId", async () => {
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/terminal/directories?projectId=${encodeURIComponent("/no/such/project")}`,
     );
     expect(res.status).toBe(404);
   });
 
   it("returns the project root entries for a known projectId", async () => {
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/terminal/directories?projectId=${encodeURIComponent(workspaceRoot)}`,
     );
     expect(res.status).toBe(200);
@@ -280,7 +284,7 @@ describe("GET /api/terminal/directories", () => {
       await symlink(deniedTarget, linkedRoot, process.platform === "win32" ? "junction" : "dir");
       setServerLogger(createServerLogger({ sink, level: "info" }));
 
-      const res = await fetch(
+      const res = await browser.fetch(
         `${baseUrl()}/api/terminal/directories?projectId=${encodeURIComponent(linkedRoot)}`,
         { headers: { "X-Keiko-Correlation-Id": correlationId } },
       );
@@ -308,7 +312,7 @@ describe("GET /api/terminal/directories", () => {
 
   it("fails closed when the registered project root has been deleted instead of falling back to process.cwd()", async () => {
     await rm(workspaceRoot, { recursive: true, force: true });
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/terminal/directories?projectId=${encodeURIComponent(workspaceRoot)}`,
     );
     expect(res.status).toBe(404);
@@ -317,7 +321,7 @@ describe("GET /api/terminal/directories", () => {
   });
 
   it("A3 — returns 403 CWD_OUTSIDE_PROJECT for an absolute path outside the project", async () => {
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/terminal/directories?projectId=${encodeURIComponent(workspaceRoot)}&path=${encodeURIComponent("/etc")}`,
     );
     expect(res.status).toBe(403);
@@ -331,7 +335,7 @@ describe("GET /api/terminal/directories", () => {
     const { join } = await import("node:path");
     const sub = join(workspaceRoot, "subdir");
     await mkdir(sub, { recursive: true });
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/terminal/directories?projectId=${encodeURIComponent(workspaceRoot)}&path=${encodeURIComponent(sub)}`,
     );
     expect(res.status).toBe(200);
@@ -358,7 +362,7 @@ describe("GET /api/terminal/directories — resolver decision → HTTP status (#
     outcome: WorkspaceRootAccessOutcome,
   ): Promise<{ status: number; code: string }> {
     return withDeps({ terminal: managerWithOutcome(outcome) }, async (url) => {
-      const res = await fetch(
+      const res = await browser.fetch(
         `${url}/api/terminal/directories?projectId=${encodeURIComponent(workspaceRoot)}`,
       );
       const body = (await res.json()) as { error?: { code?: string } };
@@ -384,7 +388,7 @@ describe("GET /api/terminal/directories — resolver decision → HTTP status (#
     const result = await withDeps(
       { terminal: managerWithOutcome({ decision: "unresolved" }) },
       async (url) => {
-        const res = await fetch(`${url}/api/terminal/executions`, {
+        const res = await browser.fetch(`${url}/api/terminal/executions`, {
           method: "POST",
           headers: csrfHeaders(),
           body: JSON.stringify({ projectId: workspaceRoot, command: "ls", args: [] }),
@@ -426,7 +430,7 @@ describe("GET /api/terminal/directories — managed root, no authority resolver 
     // The fixture's FakeTerminalExecutionManager deliberately does NOT implement the optional
     // resolveWorkspaceRootAccess method — the exact composition this finding is about.
     const result = await withDeps({ managedTaskWorkspaceRoot: managedRoot }, async (url) => {
-      const res = await fetch(
+      const res = await browser.fetch(
         `${url}/api/terminal/directories?projectId=${encodeURIComponent(registeredRoot)}`,
       );
       const body = (await res.json()) as { error?: { code?: string } };
@@ -444,7 +448,7 @@ describe("GET /api/terminal/directories — managed root, no authority resolver 
     setServerLogger(createServerLogger({ sink, level: "debug" }));
     try {
       await withDeps({ managedTaskWorkspaceRoot: managedRoot }, async (url) => {
-        const res = await fetch(
+        const res = await browser.fetch(
           `${url}/api/terminal/directories?projectId=${encodeURIComponent(registeredRoot)}`,
           { headers: { "X-Keiko-Correlation-Id": "terminal-managed-correlation-0001" } },
         );
@@ -478,7 +482,7 @@ describe("GET /api/terminal/directories — managed root, no authority resolver 
 
   it("still serves an ordinary registered root outside the managed root", async () => {
     const result = await withDeps({ managedTaskWorkspaceRoot: managedRoot }, async (url) => {
-      const res = await fetch(
+      const res = await browser.fetch(
         `${url}/api/terminal/directories?projectId=${encodeURIComponent(workspaceRoot)}`,
       );
       return res.status;
@@ -496,7 +500,7 @@ describe("GET /api/terminal/directories — deny vocabulary (#3347)", () => {
       await mkdir(join(workspaceRoot, name), { recursive: true });
     }
 
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/terminal/directories?projectId=${encodeURIComponent(workspaceRoot)}`,
     );
 
@@ -508,7 +512,7 @@ describe("GET /api/terminal/directories — deny vocabulary (#3347)", () => {
   it("refuses direct navigation into a denied directory with 403 CWD_DENIED", async () => {
     await mkdir(join(workspaceRoot, "node_modules", "pkg"), { recursive: true });
 
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/terminal/directories?projectId=${encodeURIComponent(workspaceRoot)}&path=${encodeURIComponent("node_modules")}`,
     );
 
@@ -522,7 +526,7 @@ describe("GET /api/terminal/directories — deny vocabulary (#3347)", () => {
 
 describe("POST /api/terminal/executions", () => {
   it("rejects without CSRF header (403 FORBIDDEN_CSRF)", async () => {
-    const res = await fetch(`${baseUrl()}/api/terminal/executions`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ projectId: workspaceRoot, command: "ls", args: [] }),
@@ -531,7 +535,7 @@ describe("POST /api/terminal/executions", () => {
   });
 
   it("rejects non-JSON content-type (415)", async () => {
-    const res = await fetch(`${baseUrl()}/api/terminal/executions`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions`, {
       method: "POST",
       headers: { "Content-Type": "text/plain", "X-Keiko-CSRF": "1" },
       body: "{}",
@@ -540,7 +544,7 @@ describe("POST /api/terminal/executions", () => {
   });
 
   it("rejects a missing required field (400 BAD_REQUEST)", async () => {
-    const res = await fetch(`${baseUrl()}/api/terminal/executions`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ command: "ls", args: [] }),
@@ -550,7 +554,7 @@ describe("POST /api/terminal/executions", () => {
 
   it("forwards a valid request to execute() and returns the result body", async () => {
     const correlationId = "terminal-execution-correlation-0001";
-    const res = await fetch(`${baseUrl()}/api/terminal/executions`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions`, {
       method: "POST",
       headers: { ...csrfHeaders(), "X-Keiko-Correlation-Id": correlationId },
       body: JSON.stringify({ projectId: workspaceRoot, command: "ls", args: ["-la"] }),
@@ -567,7 +571,7 @@ describe("POST /api/terminal/executions", () => {
   });
 
   it("forwards an optional requestId to execute()", async () => {
-    const res = await fetch(`${baseUrl()}/api/terminal/executions`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({
@@ -593,7 +597,7 @@ describe("POST /api/terminal/executions", () => {
     const rebuilt = await buildServer(deps);
     server = rebuilt.server;
     port = rebuilt.port;
-    const res = await fetch(`${baseUrl()}/api/terminal/executions`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, command: "rm", args: [] }),
@@ -634,7 +638,7 @@ describe("POST /api/terminal/executions", () => {
     const rebuilt = await buildServer(deps);
     server = rebuilt.server;
     port = rebuilt.port;
-    const res = await fetch(`${baseUrl()}/api/terminal/executions`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ projectId: workspaceRoot, command: "ls", args: [] }),
@@ -652,7 +656,7 @@ describe("POST /api/terminal/executions", () => {
 
 describe("DELETE /api/terminal/executions/:executionId", () => {
   it("rejects without CSRF (403)", async () => {
-    const res = await fetch(`${baseUrl()}/api/terminal/executions/abc`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions/abc`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
     });
@@ -660,7 +664,7 @@ describe("DELETE /api/terminal/executions/:executionId", () => {
   });
 
   it("returns 200 when an execution is aborted", async () => {
-    const res = await fetch(`${baseUrl()}/api/terminal/executions/exec-1`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions/exec-1`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
@@ -681,7 +685,7 @@ describe("DELETE /api/terminal/executions/:executionId", () => {
     const rebuilt = await buildServer(deps);
     server = rebuilt.server;
     port = rebuilt.port;
-    const res = await fetch(`${baseUrl()}/api/terminal/executions/missing`, {
+    const res = await browser.fetch(`${baseUrl()}/api/terminal/executions/missing`, {
       method: "DELETE",
       headers: csrfHeaders(),
     });
@@ -694,7 +698,7 @@ describe("DELETE /api/terminal/executions/:executionId", () => {
 describe("GET /api/terminal/events", () => {
   it("opens an SSE stream and frames emitted events as terminal:<kind> messages", async () => {
     const url = `${baseUrl()}/api/terminal/events`;
-    const res = await fetch(url, { headers: { Accept: "text/event-stream" } });
+    const res = await browser.fetch(url, { headers: { Accept: "text/event-stream" } });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")?.startsWith("text/event-stream")).toBe(true);
     const reader = res.body?.getReader();

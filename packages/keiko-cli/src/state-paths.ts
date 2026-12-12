@@ -14,6 +14,10 @@
 import { UNINSTALL_JOURNAL_FILE } from "./uninstall-journal.js";
 import { isProcessAlive, isProcessId } from "@oscharko-dev/keiko-security/process-scope";
 import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
+import {
+  isOperatorCapabilityFileName,
+  operatorCapabilityStagingFileNameIn,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 export {
   KEIKO_UI_LAUNCH_ID_ENV,
   UI_LAUNCH_ID_FLAG,
@@ -865,6 +869,7 @@ export function classifyPid(
 //   <stateDir>/
 //     ui.pid, ui.log, ui.shutdown           lifecycle.ts
 //     ui.starting, ui.browser-open          ui-startup-progress.ts, state-paths.ts (start records)
+//     operator-capability-<port>.json       keiko-server  operator-capability.ts
 //     launcher-state.json                   launcher-state.ts
 //     portable-install-state.json           portable.ts
 //     portable-uninstall-journal.json       uninstall-journal.ts
@@ -1290,7 +1295,12 @@ const LIFECYCLE_STATE_FILES: ReadonlySet<string> = new Set([
 ]);
 
 function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
-  if (LIFECYCLE_STATE_FILES.has(name)) return "lifecycle";
+  // The UI's per-port operator capability (#4673) is a lifecycle record too: an ungraceful exit
+  // leaves it behind, and repair and uninstall must recognize it as Keiko's own. The staging file
+  // of a publication interrupted before its rename lives in its own directory (see below).
+  if (LIFECYCLE_STATE_FILES.has(name) || isOperatorCapabilityFileName(name)) {
+    return "lifecycle";
+  }
   if (
     name === "launcher-state.json" ||
     name === "portable-install-state.json" ||
@@ -1307,6 +1317,18 @@ function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
 // already at the cyclomatic-complexity ceiling before `logs/` (#2902); adding a ninth top-level
 // child directory here would keep pushing straight-line lookups over that budget instead of
 // growing this data table by one row.
+// #4673: an operator capability publication's own staging directory owns exactly the one staging
+// file that publication writes, named by the directory's own stem, never a look-alike or another
+// publication's valid name.
+function operatorCapabilityStagingSubtree(expectedFile: string): OwnedSubtree {
+  return {
+    category: "lifecycle",
+    whole: false,
+    ownsFile: (name) => name === expectedFile,
+    childSubtree: NO_CHILD,
+  };
+}
+
 const TOP_LEVEL_CHILD_SUBTREES: ReadonlyMap<string, OwnedSubtree> = new Map([
   [DEFAULT_UI_STATE_SUBDIR, uiDataSubtree],
   [CREDENTIALS_SUBDIR, credentialsSubtree],
@@ -1324,6 +1346,8 @@ const TOP_LEVEL_CHILD_SUBTREES: ReadonlyMap<string, OwnedSubtree> = new Map([
 function topLevelChildSubtree(name: string, absPath: string): OwnedSubtree | undefined {
   const direct = TOP_LEVEL_CHILD_SUBTREES.get(name);
   if (direct !== undefined) return direct;
+  const stagingFile = operatorCapabilityStagingFileNameIn(name);
+  if (stagingFile !== undefined) return operatorCapabilityStagingSubtree(stagingFile);
   if (isMkdtempOwnedDir(absPath, name, LAUNCHER_STATE_TMP_PREFIX)) return launcherTmpSubtree;
   if (isMkdtempOwnedDir(absPath, name, PORTABLE_REGISTRATION_TMP_PREFIX)) {
     return launcherTmpSubtree;

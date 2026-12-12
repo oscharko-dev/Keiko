@@ -21,6 +21,10 @@ import {
 import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
 import { readPersistedActivityLog } from "../../../tests/support/activity-log-proof.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const MODEL = "native-correlation-privacy-proof";
 const QUESTION = "Explain the value in src/feature.ts.";
@@ -112,10 +116,10 @@ async function nativeAsk(id: string): Promise<{ stateDir: string; id: string; ra
   const started = await startUiTestServer({
     staticRoot: directory,
     csp: buildCspHeader([]),
-    handlerDeps: deps,
+    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
   });
   servers.push(started.server);
-  const response = await fetch(
+  const response = await pairedBrowser.fetch(
     `http://127.0.0.1:${String(started.port)}/api/chats/messages/grounded`,
     {
       method: "POST",

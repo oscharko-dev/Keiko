@@ -4,6 +4,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Default seams must never observe or stop the developer's running application.
 const stateDirectory = mkdtempSync(join(tmpdir(), "keiko-dev-start-test-"));
@@ -19,6 +20,7 @@ const {
   DEV_START_LOCK_FILE,
   ensureDevCodingRuntime,
   healthyDevServer,
+  devBrowserHandoffPage,
   maybeOpenPairedBrowser,
   reopenDevBrowser,
   npmCommand,
@@ -145,14 +147,19 @@ describe("dev-start runtime health gate", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
-        runtimeAvailable: true,
-        runtimeEvidenceClass: "functional-not-platform-qualified",
+        codingRuntime: {
+          runtimeAvailable: true,
+          runtimeEvidenceClass: "functional-not-platform-qualified",
+        },
       }),
     });
 
     const health = await requiredRuntimeHealth("http://127.0.0.1:1", true);
 
     expect(health.startsWith("ok")).toBe(true);
+    expect(globalThis.fetch).toHaveBeenCalledWith("http://127.0.0.1:1/api/health", {
+      cache: "no-store",
+    });
     expect(health).not.toContain("runtime:");
   });
 
@@ -174,8 +181,10 @@ describe("dev-start runtime health gate", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
-        runtimeAvailable: false,
-        runtimeUnavailableReason: "runtime-unqualified",
+        codingRuntime: {
+          runtimeAvailable: false,
+          runtimeUnavailableReason: "runtime-unqualified",
+        },
       }),
     });
 
@@ -190,8 +199,10 @@ describe("dev-start runtime health gate", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({
-        runtimeAvailable: false,
-        runtimeUnavailableReason: "gateway-service-unqualified",
+        codingRuntime: {
+          runtimeAvailable: false,
+          runtimeUnavailableReason: "gateway-service-unqualified",
+        },
       }),
     });
 
@@ -221,18 +232,17 @@ describe("dev-start coding runtime lifecycle", () => {
       ok: true,
       json: () =>
         Promise.resolve({
-          runtimeAvailable: false,
-          runtimeUnavailableReason: "secure-read-unavailable",
+          codingRuntime: {
+            runtimeAvailable: false,
+            runtimeUnavailableReason: "secure-read-unavailable",
+          },
         }),
     });
 
     await expect(codingRuntimeHealth("http://localhost:1983", fetchFn)).resolves.toBe(
       "unavailable (secure-read-unavailable)",
     );
-    expect(fetchFn).toHaveBeenCalledWith(
-      "http://localhost:1983/api/coding-workbench/runtime/readiness?requestedMode=governed-assist",
-      { cache: "no-store" },
-    );
+    expect(fetchFn).toHaveBeenCalledWith("http://localhost:1983/api/health", { cache: "no-store" });
   });
 
   it.each([
@@ -247,8 +257,10 @@ describe("dev-start coding runtime lifecycle", () => {
         ok: true,
         json: () =>
           Promise.resolve({
-            runtimeAvailable: true,
-            runtimeEvidenceClass: "platform-qualified",
+            codingRuntime: {
+              runtimeAvailable: true,
+              runtimeEvidenceClass: "platform-qualified",
+            },
           }),
       },
       expected: "ok",
@@ -258,8 +270,10 @@ describe("dev-start coding runtime lifecycle", () => {
         ok: true,
         json: () =>
           Promise.resolve({
-            runtimeAvailable: true,
-            runtimeEvidenceClass: "functional-not-platform-qualified",
+            codingRuntime: {
+              runtimeAvailable: true,
+              runtimeEvidenceClass: "functional-not-platform-qualified",
+            },
           }),
       },
       expected: "ok · local runtime integrity verified (no platform signature)",
@@ -267,14 +281,14 @@ describe("dev-start coding runtime lifecycle", () => {
     {
       response: {
         ok: true,
-        json: () => Promise.resolve({ runtimeAvailable: true }),
+        json: () => Promise.resolve({ codingRuntime: { runtimeAvailable: true } }),
       },
       expected: "ok · local runtime integrity verified (no platform signature)",
     },
     {
       response: {
         ok: true,
-        json: () => Promise.resolve({ runtimeAvailable: false }),
+        json: () => Promise.resolve({ codingRuntime: { runtimeAvailable: false } }),
       },
       expected: "unavailable (invalid-readiness)",
     },
@@ -561,12 +575,26 @@ describe("dev-start app-session pairing launcher", () => {
     await maybeOpenPairedBrowser("secret", { requested: false, open });
     expect(open).not.toHaveBeenCalled();
 
-    await maybeOpenPairedBrowser("secret", {
-      requested: true,
-      open,
-      buildUrl: () => Promise.resolve("http://localhost:1983/#keiko-app-session=x"),
-    });
-    expect(open).toHaveBeenCalledWith("http://localhost:1983/#keiko-app-session=x");
+    const handoffRoot = mkdtempSync(join(tmpdir(), "keiko-dev-handoff-"));
+    try {
+      await maybeOpenPairedBrowser("secret", {
+        requested: true,
+        open,
+        buildUrl: () => Promise.resolve("http://localhost:1983/#keiko-app-session=x"),
+        handoff: (url) => devBrowserHandoffPage(url, join(handoffRoot, "browser-handoff")),
+      });
+      // The opener gets the one-shot page, never the fragment-bearing pairing URL.
+      const opened = String(open.mock.calls[0]?.[0]);
+      expect(opened.startsWith(pathToFileURL(join(handoffRoot, "browser-handoff")).href)).toBe(
+        true,
+      );
+      expect(opened).not.toContain("#");
+      expect(readFileSync(fileURLToPath(opened), "utf8")).toContain(
+        "http://localhost:1983/#keiko-app-session=x",
+      );
+    } finally {
+      rmSync(handoffRoot, { recursive: true, force: true });
+    }
     expect(log).toHaveBeenCalled();
 
     await maybeOpenPairedBrowser("secret", {
@@ -706,7 +734,11 @@ describe("dev-start concurrency lock (KEIKO-0719)", () => {
       ok: true,
       headers: { get: () => "text/html, image/svg+xml" },
       text: async () => "Keiko <svg>",
-      json: async () => ({ status: "ok", state: "opened", runtimeAvailable: true }),
+      json: async () => ({
+        status: "ok",
+        state: "opened",
+        codingRuntime: { runtimeAvailable: true },
+      }),
     });
     try {
       await expect(withDevStartLock(prepareRunnerCriticalSection)).resolves.toBe(true);

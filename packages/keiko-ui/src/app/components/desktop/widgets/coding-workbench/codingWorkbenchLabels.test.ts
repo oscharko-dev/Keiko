@@ -373,6 +373,26 @@ describe("eventDetail auxiliary outcome", () => {
     expect(eventDetail(noDesktop, translate)).not.toBe(eventDetail(internal, translate));
   });
 
+  it.each([
+    ["native-memory-bound", "memory limit", "Speicherlimit"],
+    [
+      "native-process-bound",
+      "maximum number of running processes",
+      "Höchstzahl gleichzeitig laufender Prozesse",
+    ],
+    ["native-resource-monitor-unavailable", "resource monitoring", "Ressourcenüberwachung"],
+  ] as const)("names the %s run outcome in both languages", (failureCode, english, german) => {
+    const settled = runtimeEvent({ kind: "status", state: "failed", failureCode });
+    for (const [locale, words] of [
+      ["en", english],
+      ["de", german],
+    ] as const) {
+      const translate: CodingWorkbenchTranslate = (key, values) =>
+        translateCodingWorkbench(locale, key, values);
+      expect(eventDetail(settled, translate)).toContain(words);
+    }
+  });
+
   // Keiko does not limit tokens (#4346): a run settled by an older Keiko with the retired
   // `prompt-allowance-exhausted` code still decodes and renders the generic sentence, never an
   // internal error and never the retired allowance copy.
@@ -1125,6 +1145,12 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     [
       "CODING_RUNTIME_RUNTIME_SUPERVISOR_REFUSED",
       "codingWorkbench.event.failure.runtime-supervisor-refused",
+    ],
+    ["CODING_RUNTIME_NATIVE_MEMORY_BOUND", "codingWorkbench.event.failure.native-memory-bound"],
+    ["CODING_RUNTIME_NATIVE_PROCESS_BOUND", "codingWorkbench.event.failure.native-process-bound"],
+    [
+      "CODING_RUNTIME_NATIVE_RESOURCE_MONITOR_UNAVAILABLE",
+      "codingWorkbench.event.failure.native-resource-monitor-unavailable",
     ],
   ])("explains a refused start with code %s through %s", (code, key) => {
     expect(visibleAlert(failedMutationState("ui-correlation-5", code), tv, false)).toContain(key);

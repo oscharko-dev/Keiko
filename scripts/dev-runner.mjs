@@ -19,6 +19,11 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
 import { resolveDevUiStaticRoot } from "./lib/dev-bff-env.mjs";
+import {
+  launcherSecretHandoff,
+  takeLauncherSecret,
+  writeLauncherSecret,
+} from "./lib/dev-launcher-secret.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiDir = join(repoRoot, "packages", "keiko-ui");
@@ -277,11 +282,14 @@ export function createChildSupervisor(hooks) {
   return {
     children: state.children,
     spawn(label, command, args, options) {
+      const { input, ...spawnOptions } = options;
       const child = (hooks.spawnProcess ?? spawn)(command, args, {
-        ...options,
-        stdio: "inherit",
+        ...spawnOptions,
+        // A child handed the pairing secret reads it from a fresh pipe (ADR-0141 D2).
+        stdio: input === undefined ? "inherit" : ["pipe", "inherit", "inherit"],
         env: { ...process.env, ...options.env },
       });
+      if (input !== undefined) writeLauncherSecret(child, input);
       state.children.set(label, child);
       hooks.restartBudget.recordStableRestart(label);
       hooks.onSpawn?.(label, child);
@@ -702,10 +710,13 @@ async function waitForPublicReadiness() {
   }
 }
 
+// Every BFF start, a restart after a code change included, receives the secret on its own pipe.
 function startBff() {
+  const handoff = launcherSecretHandoff(launcherSecret);
   supervisor.spawn("bff", process.execPath, bffProcessArgs(bffScript), {
     cwd: repoRoot,
-    env: bffChildEnv(bffPort, publicPort, stateDir),
+    env: { ...bffChildEnv(bffPort, publicPort, stateDir), ...handoff.env },
+    ...(handoff.input === undefined ? {} : { input: handoff.input }),
   });
 }
 
@@ -726,8 +737,9 @@ function restartBffForCodeChange(changed) {
   );
 }
 
-// The packaged CLI exports the public loopback port to the server; the dev lane mirrors it so
-// coding-runtime activation can compose gateway and editor-agent loopback URLs (#2475).
+// The packaged CLI exports the public loopback port to the server; the dev lane mirrors it and also
+// names the BFF's own listener, which coding-runtime activation addresses for internal Editor
+// dispatch so that it never crosses the proxy (#2475).
 export function bffChildEnv(bffListenPort, publicUiPort, keikoStateDir) {
   return {
     KEIKO_CODING_RUNTIME_DEV_LANE: "1",
@@ -1311,6 +1323,8 @@ function shutdown(code = 0) {
 }
 
 const invokedDirectly = process.argv[1] && resolve(process.argv[1]).endsWith("dev-runner.mjs");
+// Read once at start; held in memory only, never in this process's or a child's environment.
+const launcherSecret = invokedDirectly ? takeLauncherSecret(process.env) : undefined;
 
 if (invokedDirectly) {
   // PREFLIGHT: fail fast if next dev is already running on the configured port.

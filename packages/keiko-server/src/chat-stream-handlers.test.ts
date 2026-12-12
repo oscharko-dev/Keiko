@@ -1,4 +1,8 @@
 import * as promptBudget from "./chat-prompt-budget.js";
+import {
+  DEFAULT_PARALLEL_SESSION_LIMIT,
+  PARALLEL_SESSION_LIMIT_ENV,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
@@ -35,6 +39,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   handleSendDesktopChatStream,
   MAX_ACTIVE_CHAT_STREAMS_ENV,
+  maxActiveChatStreams,
   _resetActiveChatStreamsForTests,
 } from "./chat-stream-handlers.js";
 import {
@@ -54,7 +59,7 @@ import { composeDiscussionDirectiveBlock } from "./discussion-prompt.js";
 import { STREAMING, type RouteContext } from "./routes.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
-import { SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
+import { bindRequestStreamAuthority, SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { RuntimeGatewayConfig } from "./deps.js";
 import { createInMemoryUiStore, type UiStore } from "./store/index.js";
@@ -4676,6 +4681,35 @@ describe("desktop chat SSE streaming handler", () => {
     }
   });
 
+  // ADR-0141 (#4673): the terminal `done` frame is written only while the browser session that
+  // opened the stream is still live, like every other frame.
+  it("writes no terminal done frame once the stream's browser session has ended", async () => {
+    const chatId = seedChat();
+    const captured = captureResWithEvents();
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      modelId: CHAT_MODEL,
+      content: "hello ended session",
+    });
+    let live = true;
+    Object.assign(captured.res, { req });
+    bindRequestStreamAuthority(req, () => live);
+    // The session ends while the provider is still answering, before any frame reaches the stream.
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("answer")),
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+        live = false;
+        yield { type: "done", response: normalizedResponse("answer") };
+      },
+    };
+    await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
+
+    expect(parseSse(captured.writes)).toEqual([]);
+    expect(captured.destroyed).toBe(true);
+  });
+
   it("destroys the socket and aborts the controller when the reader stalls after res.write() returns false (backpressure)", async () => {
     // RED reason: before this fix the token write called ctx.res.write() directly and discarded the
     // return value, so a slow client's backpressure signal was silently ignored.
@@ -5240,6 +5274,26 @@ describe("concurrent chat stream bulkhead", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     _resetActiveChatStreamsForTests();
+  });
+
+  it("defaults the stream cap to the parallel-session limit and keeps the explicit override", () => {
+    expect(maxActiveChatStreams({})).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
+    expect(maxActiveChatStreams({ [PARALLEL_SESSION_LIMIT_ENV]: "3" })).toBe(3);
+    expect(maxActiveChatStreams({ [PARALLEL_SESSION_LIMIT_ENV]: "not-a-number" })).toBe(
+      DEFAULT_PARALLEL_SESSION_LIMIT,
+    );
+    expect(
+      maxActiveChatStreams({
+        [PARALLEL_SESSION_LIMIT_ENV]: "3",
+        [MAX_ACTIVE_CHAT_STREAMS_ENV]: "9",
+      }),
+    ).toBe(9);
+    expect(
+      maxActiveChatStreams({
+        [PARALLEL_SESSION_LIMIT_ENV]: "3",
+        [MAX_ACTIVE_CHAT_STREAMS_ENV]: "0",
+      }),
+    ).toBe(3);
   });
 
   it("releases its active slot when a partial request body disconnects", async () => {

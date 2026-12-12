@@ -22,7 +22,7 @@ import {
 } from "../diagnostics-log.js";
 import { createRequestCancellation } from "../request-cancellation.js";
 import { errorBody } from "../route-error.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import {
   recordGitHubPodActivity,
   type GitHubPodAction,
@@ -782,4 +782,4 @@ export const githubPodRoutes = [
     pattern: `${BASE}/connections/:id/rotation/end`,
     handler: endRotation,
   },
-] satisfies readonly RouteDefinition[];
+] satisfies readonly HumanRouteTableEntry[];

@@ -30,7 +30,7 @@ import {
 import type { CodingAppSessionChannel } from "./sessionChannel.js";
 import { readSessionCookie } from "./sessionCookie.js";
 
-/** How often a held lease re-reads its run's state; the lease ends within this of settlement. */
+/** Poll interval for a held lease and deadline for an asynchronous run-state read. */
 export const CODING_RUN_SESSION_LEASE_OBSERVATION_MS = 5_000;
 /** Bounds per channel: the single active run, a parent with its children, and their windows. */
 const MAX_LEASED_RUNS = 8;
@@ -64,7 +64,10 @@ type RunObservation =
       readonly pauseReason?: CodingWorkbenchOperatorDecision | undefined;
     }
   | undefined;
-type RunStateReader = (runId: string) => RunObservation;
+type RunStateReader = (
+  runId: string,
+  signal: AbortSignal,
+) => RunObservation | Promise<RunObservation>;
 
 function holdsLease(observation: RunObservation): boolean {
   if (typeof observation !== "object") return isLeaseHoldingRunState(observation);
@@ -86,6 +89,12 @@ interface LeasedRun {
   readonly sessions: Map<string, SessionLease>;
   runState: RunStateReader;
   diagnostics: ServerDiagnosticSink | undefined;
+  observation?: PendingRunObservation | undefined;
+}
+
+interface PendingRunObservation {
+  readonly cancellation: AbortController;
+  readonly deadline: ReturnType<typeof setTimeout>;
 }
 
 type LeaseFailureSource =
@@ -110,13 +119,31 @@ function reportLeaseFailure(
 }
 
 // An unreadable run state never holds a session open, and never escapes the observation timer.
-function runStillActive(runId: string, run: LeasedRun): boolean {
+function runStillActive(
+  runId: string,
+  run: LeasedRun,
+  signal: AbortSignal,
+): boolean | Promise<boolean> {
   try {
-    return holdsLease(run.runState(runId));
+    const state = run.runState(runId, signal);
+    if (!(state instanceof Promise)) return holdsLease(state);
+    return state.then(holdsLease, (error: unknown) => {
+      if (!signal.aborted)
+        reportLeaseFailure(run, runId, "coding-app-session.coding-run-lease.state", error);
+      return false;
+    });
   } catch (error) {
     reportLeaseFailure(run, runId, "coding-app-session.coding-run-lease.state", error);
     return false;
   }
+}
+
+function cancelObservation(run: LeasedRun): void {
+  const observation = run.observation;
+  if (observation === undefined) return;
+  run.observation = undefined;
+  clearTimeout(observation.deadline);
+  observation.cancellation.abort();
 }
 
 // One failed release never keeps the run's other sessions leased.
@@ -179,6 +206,7 @@ class CodingRunSessionLeases {
   /** Graph disposal: every held lease ends as aborted, and nothing keeps observing. */
   abortAll(): void {
     for (const run of this.runs.values()) {
+      cancelObservation(run);
       for (const lease of run.sessions.values()) lease.abort.abort();
     }
     this.runs.clear();
@@ -192,6 +220,8 @@ class CodingRunSessionLeases {
   ): LeasedRun | undefined {
     const existing = this.runs.get(runId);
     if (existing !== undefined) {
+      // The mutation has fresher state than a read admitted before it.
+      cancelObservation(existing);
       existing.runState = runState;
       existing.diagnostics = diagnostics;
       return existing;
@@ -217,10 +247,42 @@ class CodingRunSessionLeases {
 
   private observe(): void {
     for (const [runId, run] of this.runs) {
-      if (runStillActive(runId, run)) continue;
-      this.runs.delete(runId);
-      for (const lease of run.sessions.values()) releaseLease(runId, run, lease);
+      if (run.observation === undefined) this.observeRun(runId, run);
     }
+  }
+
+  private observeRun(runId: string, run: LeasedRun): void {
+    const cancellation = new AbortController();
+    const active = runStillActive(runId, run, cancellation.signal);
+    if (!(active instanceof Promise)) {
+      this.reduceObservedLease(runId, run, active);
+      return;
+    }
+    const deadline = setTimeout(() => {
+      reportLeaseFailure(
+        run,
+        runId,
+        "coding-app-session.coding-run-lease.state",
+        new Error("run-state-observation-timeout"),
+      );
+      cancelObservation(run);
+      this.reduceObservedLease(runId, run, false);
+    }, CODING_RUN_SESSION_LEASE_OBSERVATION_MS);
+    deadline.unref();
+    const observation = { cancellation, deadline };
+    run.observation = observation;
+    void active.then((isActive) => {
+      if (run.observation !== observation) return;
+      run.observation = undefined;
+      clearTimeout(deadline);
+      this.reduceObservedLease(runId, run, isActive);
+    });
+  }
+
+  private reduceObservedLease(runId: string, run: LeasedRun, active: boolean): void {
+    if (active) return;
+    this.runs.delete(runId);
+    for (const lease of run.sessions.values()) releaseLease(runId, run, lease);
     if (this.runs.size === 0) this.stopObserving();
   }
 }

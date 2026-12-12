@@ -18,6 +18,8 @@ import {
 import { RUNTIME_QUALIFICATION_SUITE } from "../runtime-activation-manifest.mjs";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const MONITOR_PATH =
+  "Contents/Library/SystemExtensions/com.oscharko.keiko.runtime-monitor.systemextension/Contents/MacOS/KeikoRuntimeMonitor";
 const roots = [];
 
 function sha256(value) {
@@ -76,6 +78,9 @@ function fixture(target = "macos-arm64") {
     const path = join(appRoot, "Contents", "MacOS", "KeikoSystemExtensionManager");
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, manager);
+    const monitor = join(appRoot, MONITOR_PATH);
+    mkdirSync(dirname(monitor), { recursive: true });
+    writeFileSync(monitor, "monitor\n");
   }
   const activation = {
     schemaVersion: 1,
@@ -162,6 +167,28 @@ describe("macOS runtime qualification", () => {
     expect(runQuietFn).toHaveBeenCalledTimes(2);
     expect(runFn).toHaveBeenCalledTimes(2);
     qualifyMacosRuntimeRelease({ ...options, "verify-only": "true" }, deps);
+  });
+
+  it("refuses to activate an execution app whose nested monitor differs from the stage", () => {
+    const value = fixture();
+    writeFileSync(join(value.executionAppRoot, MONITOR_PATH), "altered\n");
+    const runFn = vi.fn(() => "active");
+    expect(() =>
+      qualifyMacosRuntimeRelease(
+        {
+          "source-commit-sha": COMMIT,
+          "stage-root": value.stageRoot,
+          target: value.target,
+        },
+        {
+          executionAppRootFn: () => value.executionAppRoot,
+          platform: "darwin",
+          runFn,
+          runQuietFn: vi.fn(),
+        },
+      ),
+    ).toThrow("system extension monitor bytes are invalid");
+    expect(runFn).not.toHaveBeenCalled();
   });
 
   it.each([

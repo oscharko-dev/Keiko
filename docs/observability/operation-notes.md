@@ -95,6 +95,12 @@ system that exists, never beside it:
   from a model await `whenSseWritable` so a slow reader slows the provider instead of growing a
   backlog. `sse.stream.closed` records the `drainWaitCount`. Never reintroduce a destroy-on-false
   write or a frame-size limit on a stream.
+- **Streams live only as long as their browser session (ADR-0141, 2026-12-11).** A human-route
+  request that opens a stream is bound to the exact paired session that admitted it. Once that
+  session is signed out, revoked or expired, `writeSseFrame` writes nothing more and the stream is
+  ended within `SSE_AUTHORITY_WATCH_INTERVAL_MS` (1 s); `sse.stream.closed` records
+  `reason: "authority-ended"`. The liveness check never renews the session's inactivity, so an open
+  stream cannot keep an idle session alive.
 - **Errors and loss take the structured path.** §7's no-silent-failures rule, made concrete for the
   log line: `errorKind`, completeness, loss, compatibility, and writer capability come from their
   closed versioned vocabularies; the dist-anchored Keiko-code stack (`extra.frames` /
@@ -1057,6 +1063,11 @@ the `permission` class the runtime asked about (an `edit` permission covers edit
 Code Mode program), `schedule`, `session`, `worktree`, `mcp` or `other`. It is derived from the
 evaluated permission (an MCP tool by its classification), never from a path, command or argument, so
 a log tells a command from a file edit or a scheduled-task change without any body.
+On a shared checkout, `workspace-busy` means that an overlapping native write or an Undo or
+Restore reservation prevented release of the tool call. Known edit targets can proceed on
+disjoint files. An admitted command with unknown targets holds the entire checkout until the
+host proves its process tree has exited. The event carries the requesting run's correlation
+and omits the path and the peer's identity.
 A read or list of an accepted external reference that the same call's approved
 `external_directory` card already named (exactly that target, still inside the approved directory)
 is recorded with `effect` `ask`, `outcome` `approved`, `approvalCarried` `external-directory` and no
@@ -1137,8 +1148,9 @@ more (#4667).
 manifests without root rows that an upgrade from a schema below 15 left behind. It carries only
 `removedCount`; an open with nothing to repair writes nothing (#4667).
 
-`coding-runtime.run.recovery-pending` is written at every start while a run that an earlier process
-left unfinished holds the runtime slot as `recovery-required`, under that run's diagnostic correlation:
+`coding-runtime.run.recovery-pending` is written for each unfinished run found in the global run
+ledger at server startup, under that run's diagnostic correlation. The run reports `recovery-required`
+including when its previous Workbench falls above the current configured limit. Fields are
 `runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
 when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
@@ -1147,17 +1159,34 @@ the slot. A repository removal that the repository's own run refuses writes the 
 removal request's correlation id, beside its `project.removal` line with `refused-run-active` (#4667). Together they name what refuses every repository after a restart: the `activate` line alone
 carries only the `RUN_ACTIVE` code, not which run or why (#4666).
 
-A start or retry that releases an acknowledged recovery names it in `coding-runtime.run.started` as
-`releasedRecoveryRunId`. The recovery is also the run's `predecessorRunId` (reason
+`coding-runtime.run.started` records `bindingDigest` and `workspaceDigest` under the run's correlation.
+These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
+lifecycle can be selected by the run's correlation in `keiko support analyze`.
+A start or retry that releases an acknowledged recovery names it in this operation as
+`releasedRecoveryRunId`. When a continuation also releases a different acknowledged recovery in
+its destination Workbench, the same operation records `releasedSlotRecoveryRunId`. Both releases
+commit with the successor. The task recovery is also the run's `predecessorRunId` (reason
 `acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
 recovery's whole predecessor chain is that task. A start of another task or in another repository
 releases the slot without lineage; the recovery's issue is re-attached only in its own task, and a
 start naming another issue is neither refused nor bound by it. A start whose first row cannot be
 written is refused as `runtime-failed` with a `coding-runtime.start` diagnostic (`stage=start:reason=snapshot-create`)
-under the run's correlation id, and the minted run is released (`manager.stop`, outcome `failed`), so
-the next start is admitted. Linked across two tasks, the CI-repair lineage refused
+under the run's correlation id. If authority was already minted, the host calls `manager.stop`
+with the outcome `failed`. An unproven stop retains the workspace and continuing-task reservations
+until the owning run can prove cleanup. A continuation's durable History binding commits with the
+successor row and the acknowledged predecessor releases. Linked across two tasks, the CI-repair lineage refused
 every model call of the new run (`git.ci-repair.budget` `invalid-binding`, then
 `coding-sidecar.gateway.rejected` `runtime-model-call-denied`) (#4666).
+
+A start whose workspace proof changes during preparation records the closed
+`stage=start-scope:reason=workspace-proof-changed` diagnostic under its run id and returns
+`workspace-selection-mismatch`. The workspace identity and branch stay out of this diagnostic.
+A competing checkout change reports the existing `RUN_ACTIVE` lifecycle refusal.
+
+A manual or scheduled continuation checks the same durable predecessor. Before acknowledgement,
+a start can report `active-run-conflict` and record `coding-runtime.start` with
+`stage=start-scope:reason=recovery-acknowledgement-required`. Scheduled work waits with
+`run-active` until that predecessor is acknowledged, including when its old Workbench is closed.
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, `graceful-failed`,
@@ -1165,6 +1194,27 @@ tree, under the run's correlation id: the closed `stage` (`graceful-timed-out`, 
 (`escalated`, `reaped`, `unproven`, `failed`) and `durationMs`; a failing step adds `frames` and
 `causeChain`. A run that needs recovery therefore names the step that left its tree unproven
 (#4491).
+
+A run ended by its native resource policy carries `native-memory-bound`, `native-process-bound`,
+or `native-resource-monitor-unavailable` as the closed `failureCode` on `coding-runtime.run.settled`
+under its own correlation. An exit diagnostic can carry the same closed reason if the supervisor
+has reported it by the time the exit arrives. The run stays `recovery-required` when reap proof is
+unavailable. The record carries no process names, PIDs, or memory samples. On Windows,
+`native-memory-bound` reflects commitment accounting on the run's owning Job Object.
+`native-process-bound` means a sample observed that Job's live count at its cap. The kernel
+enforces both caps between samples. A brief arrival at the process cap can pass unobserved, and a
+nested Job notification alone does not establish that the owning run reached its cap. ADR-0187
+records the platform policies and qualification cases.
+
+`coding-runtime.host-memory-admission` records a native start's `queued`, `admitted`, or
+`cancelled` state with its run correlation and the current pending and starting counts. A queued
+record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
+The host records a queued reason when it changes. Memory readings and process details stay private.
+
+`runner.subscriber.failed` records an event listener failure under the runner's correlation with
+the closed `runner` lane and lifecycle `eventKind`, plus safe `frames` and `causeChain`. Event
+delivery continues to the other listeners. Verification also writes its existing diagnostic.
+The line carries no event body, subscriber identity, absolute path or exception text.
 
 `coding-runtime.history.export` records the human's local export of a Coding History task (Export
 JSON or Export Markdown; the browser saves the file, nothing is uploaded): `requested`, then
@@ -1208,15 +1258,18 @@ never interpolated, a resolver never reads a `KEIKO_*` or provider variable, and
 user-level files are read.
 
 `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and `coding-runtime.schedule.lease`
-record scheduled continuations (#4271, ADR-0137): a schedule a native run's model created wakes its
-task at the due time while Keiko runs. The wake line records `started`, `waiting` (closed `wait`:
+record scheduled continuations (#4271, ADR-0137). The scheduler inspects retained tasks across all
+Workbenches and re-proves the task's workspace from its prior run. The wake line records `started`, `waiting` (closed `wait`:
 `run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
 slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
 counts and the due lag; the control line records a human's pause, resume, delete or list, or the
 pause after three missed wakes (`initiator` `missed-wakes`), and a listing names its closed
 `scheduleSource`: `live` when the task's run held its session and the rows came from that run's
-database, `retained` otherwise; the lease line records Keiko's hold on
+database, `retained` otherwise. Controls for retained schedules remain available while all
+open Workbenches are busy with other tasks. A due schedule waits with `run-active` when
+execution capacity is unavailable or its prior run still requires recovery acknowledgement. The
+lease line records Keiko's hold on
 the runtime's scheduler, its release in the wake run and the re-hold once the schedule fired. Lines
 of one wake run carry its run id as correlation; lines that belong to no run carry a correlation
 derived from the schedule's digest. Never a schedule id, name, cadence or prompt.
@@ -1305,6 +1358,20 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 `attribute-encoding`, `attribute-ident`, `attribute-line-ending`, `attribute-unreadable` or
 `content-conversion`) that names which check refused, never a path, an attribute value or a setting.
 
+## Parallel Chats and Coding Workbenches (2026-12-12)
+
+A refused further Chat or Coding Workbench window is recorded as the client stage `chat window
+limit` or `workbench window limit`: `started` when the notice opens, `settled` with how the person
+resolved it, under one correlation id, with no title, id or content. A request that finds no
+Coding Workbench to serve it is answered `409 WORKBENCH_SLOT_UNAVAILABLE` and records
+`coding-runtime.workbench-slot.refused` with a closed `reason`. `malformed` means the selection
+number could not be read, and `not-open` means the Workbench is outside the configured limit.
+Reports from the per-slot release can contain the historical `run-owner-closed` reason. The
+runtime now resolves known run ids through the ledger independently of the current selection limit.
+A pause, handoff or Local branch switch of a workspace another Workbench's
+run executes in is refused as `RUN_ACTIVE` on the task-workspace route lines. A governed commit that
+meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
+
 ## Coding Workbench request deadlines, Editor and window binding
 
 `client.coding-workbench.request-timed-out` records, at warn on the failure budget, a runtime
@@ -1312,13 +1379,12 @@ request the Coding Workbench gave up on at its own client-side deadline (#4109):
 (`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `recovery-ack`, `pause`,
 `resume`, `follow-up`, `revert`, `inbox`, `research-revoke`, `question-answer`,
 `question-reject`) and `deadlineMs`, under the failed request's correlation id; a mutation that
-Stop preempted is not a timeout and is not reported. The deadlines come from measurements: 10 s for
-status and snapshot reads, 15 s for Stop, 180 s for start (a cold start is unmeasured) and 60 s for
-every other, unmeasured, mutation. A start that hit its deadline re-reads the run, because the
-server may have started it; when the client hung up before a run existed, the server creates none
-and records `coding-runtime.operation.refused` with the route-level reason `start-abandoned`, a
-reason never stored or sent as a failure code. Stop is never queued behind another mutation: it ends the client
-wait of the one in flight (no alert, no failure) and drops those still waiting, and stays enabled
+Stop preempted is excluded. Readiness, status and snapshot reads have a 10 s client deadline.
+Stop has 15 s and the remaining bounded controls have 60 s. Start and recovery Retry use the
+server's readiness and launch deadlines. When the caller cancels an admission before its run exists,
+the server records `coding-runtime.operation.refused` with the route reason `start-abandoned`.
+The browser reconciles a timed-out transport against the server's run state. Stop cancels the
+client wait of the mutation in flight, drops queued mutations, and stays enabled
 while another mutation is pending. Closed values and one duration only.
 
 `client.editor.line-ending.adopted` records, at info and on the routine budget, that the Editor's
@@ -1839,6 +1905,20 @@ Coding Workbench composer reuses that store per Workbench window (`surface: "cod
 Draft text belongs to the authenticated, chat-bound private UiStore and never enters logs or
 browser persistence; stale revisions fail closed (ADR-0114 D1).
 
+## BFF route authority
+
+`bff.route-authority.refused` records rejected HTTP and voice WebSocket admission using the
+request correlation, the declared route template, and `errorKind: authority-denied`. The closed
+reason is `missing-human-authority`, `authorization-header-on-human-route`, or
+`unclassified-route`. The operation carries no request target, object identifier, headers, or
+body.
+
+`bff.route-authority.internal-dispatch` records each human route the BFF's own Editor agent client
+(the Editor producer turn and the OpenCode Editor bridge) reached with its in-memory dispatch
+credential instead of a paired browser: the route template and the closed `method` (`GET` or
+`POST`), never the credential, target or body. The client sends that credential only to the listed
+method and route on the BFF's own loopback origin and never follows a redirect.
+
 ## Voice WebSocket admission
 
 Both voice WebSocket transports (dialogue control and live dictation) share one admission contract,
@@ -1856,6 +1936,10 @@ refused records no second outcome when that deadline passes. A refused opening f
 `unknown-chat-context`, `idempotency-mismatch`, `session-already-attached`); it carries nothing from
 the frame. A refused socket that cannot be terminated after the grace is recorded as the
 `voice.transport.terminate-rejected-socket` diagnostic under the socket's own correlation id.
+Both voice planes stay bound to the browser session that opened the socket (ADR-0141): once it is
+signed out, revoked or expired, no further frame reaches the transport, the socket closes with
+1008 within one second, and `voice.transport.session-authority-ended` records the transport with
+`errorKind: "authority-denied"`. Frames and heartbeats never renew the session.
 
 ## Attachment text
 
@@ -2112,12 +2196,34 @@ accessory policy was refused, activation still requested) or `failed` (the AppKi
 returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
 this line first (#4596).
 
+## Failed first pairing
+
+`coding-app-session.pairing.failure-reported` is written when a browser whose first pairing failed
+reports it through the public pairing-failure route: one line under the pairing request's own
+correlation id with the closed `reportedErrorKind`, never anything else from the request. The route
+admits at most eight reports a minute; the rest are refused with 429 and record nothing.
+
+## Operator capability
+
+`bff.route-authority.operator-capability` is written for each `keiko task-workspace` request the
+ingress admitted on the operator capability: the route template and method, never the token. The
+capability opens only the task-workspace reconciliation, health, repair, cleanup and orphan-cleanup
+routes; its file is removed when the UI stops.
+
 ## Browser approval
 
 `coding-app-session.browser-approval.state` with `action: inspect` is written once per distinct
 reader and again only when what that reader sees changes, never once per poll. `reader` records
 whether a session cookie was presented (`with-session`) or not (`without-session`), not whether it
 was valid: a stale tab reads `with-session` together with `outcome: unavailable`.
+
+`coding-app-session.launcher-secret.resolved` is written once when the BFF starts. `channel` names
+how its launcher handed over the pairing secret (`stdin`, `file`, `environment` for a lab harness,
+`self` for a foreground `keiko ui` that has no launcher and draws its own secret in memory, or
+`none`), and `outcome` whether the secret was `provisioned`, `absent` or `rejected` (unreadable,
+a link, a FIFO or other non-regular file, a file others may read, a file other than this launch's
+own artifact, the file channel on Windows, or outside the length bounds). A browser that can never pair is
+read from this line first; it never carries the secret or the file's path (ADR-0141 F3).
 
 `git.delivery.commit-refused` is written once for every interactive commit on a prepared branch that was refused or failed (the bound lane, ADR-0006). It carries the closed `refusal`: `not-on-prepared-branch`, `authority-lapsed`, `sequencer-in-progress`, `sequencer-unreadable` (the read failed; `frames`, `causeChain` and `failureKind` name the error, never its text), `index-changed` (the final proof and the single `update-ref` run under Git's `index.lock`; the live index no longer yields the tree the commit was built from, or it has conflicts; nothing is moved), `index-locked` (another Git process holds the repository's `index.lock`, or a stale one stayed after a crash; the lock is never taken over or removed, nothing is moved, and the person retries or removes a stale `.git/index.lock` when no Git process runs), `empty-message`, `message-invalid`, `message-too-large` (the effective message exceeds the 64 KiB bounded input), `cleanup-unavailable` (the `commit.cleanup` mode or the comment marker cannot be read, Git itself rejects it, or `auto` finds no free comment character; result `precondition-failed`), `landed-after-failure` (see below), `nothing-to-commit`, `ref-symbolic` (the branch ref is a symbolic ref; nothing is moved, result `precondition-failed`; the verified commit lane writes this line too, for this refusal only), `ref-moved` (the compare-and-swap on the HEAD the commit was built on failed; the result code is `conflict` and nothing was written), `checkout-unreadable`, `revision-unreadable`, `git-command-failed`, `interrupted` and `unexpected-error`. Every refusal other than `ref-moved` answers `precondition-failed`. The bound commit also writes the reflog entry `git commit` writes (`commit: <first line>` or `commit (initial): <first line>`, on the branch and on HEAD) and removes the merge state a successful `git commit` removes, but only the files whose digest it read under the lock and only while no merge, cherry-pick or revert has begun; otherwise they stay and `git.index-transaction.cleanup-incomplete` (`caller` `commit-state`) reports them. The message is cleaned by Git itself according to the effective `commit.cleanup` (`cleanup-unavailable` when the mode cannot be read or is invalid), so both commit lanes record the same bytes (ADR-0084, #4491). A late failure of `update-ref` after the branch already names the new commit is a success: it records `landed-after-failure` and the result carries the closed `completionNote` `recorded-despite-late-error`, which the Git window shows in English and German. A non-zero `update-ref` is `ref-moved` (result `conflict`) only when the branch tip differs from the value the commit was built on; with the tip unchanged (a held ref lock, for example) it is `git-command-failed` and the plain `precondition-failed`. A throwing log port never replaces the refusal; its lost line surfaces as the process warning `KEIKO_GIT_COMMIT_REFUSAL_UNREPORTED`. When the merge-state cleanup itself throws, `git.index-transaction.cleanup-incomplete` (`caller` `commit-state`) carries `failureKind`, `frames` and `causeChain`.
 

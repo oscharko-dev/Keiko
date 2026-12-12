@@ -247,7 +247,20 @@ async function awaitSettledUsage(stateDir, runId) {
     .toBe(true);
 }
 
+// The workspace store answers a paired person only (ADR-0141), so the browser pairs through the
+// launcher fragment first, then the lane seeds the Workbench window under the paired store's keys.
 async function pairWorkbench(page, repository, pairingSecret) {
+  const fragment = encodeCodingAppSessionPairingFragment(
+    mintLauncherPairingAttestation({
+      secret: pairingSecret,
+      requestId: `qualification-${randomBytes(8).toString("hex")}`,
+      issuedAtMs: Date.now(),
+    }),
+  );
+  await page.goto(`/${fragment}`);
+  await expect
+    .poll(async () => (await page.request.get("/api/workspace/state")).status())
+    .toBe(200);
   await page.addInitScript(
     ({ argument: { root, windowId }, storageKeys }) => {
       globalThis.localStorage.setItem(
@@ -270,14 +283,7 @@ async function pairWorkbench(page, repository, pairingSecret) {
     },
     await workspaceStorageArgs(page, { root: repository, windowId: WORKBENCH_WINDOW_ID }),
   );
-  const fragment = encodeCodingAppSessionPairingFragment(
-    mintLauncherPairingAttestation({
-      secret: pairingSecret,
-      requestId: `qualification-${randomBytes(8).toString("hex")}`,
-      issuedAtMs: Date.now(),
-    }),
-  );
-  await page.goto(`/${fragment}`);
+  await page.goto("/");
   await expect(page.locator('section[aria-label="Coding Workbench"][data-state]')).toBeVisible();
 }
 

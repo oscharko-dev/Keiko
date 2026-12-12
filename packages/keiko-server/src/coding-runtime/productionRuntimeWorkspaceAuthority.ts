@@ -101,7 +101,7 @@ export interface ProductionWorkspaceAuthorityInput {
   readonly governedTaskBranch?: (runId: string) => GovernedTaskBranch | undefined;
   readonly workspaceLifecycle: Pick<
     WorkspaceLifecycleService,
-    "getActive" | "admitTaskBranch" | "adoptTaskBranch"
+    "getBoundWorkspace" | "admitTaskBranch" | "adoptTaskBranch"
   >;
   readonly managedTaskWorkspaceRoot: string;
   readonly deploymentCeiling: CodingWorkbenchMode;
@@ -162,7 +162,7 @@ export function resolveProductionRuntimeContext(
   input: ProductionWorkspaceAuthorityInput,
   request: LaunchResolutionInput,
 ): CodingRuntimeTrustedContext {
-  const active = input.workspaceLifecycle.getActive();
+  const active = input.workspaceLifecycle.getBoundWorkspace?.(request.workspaceId, request.runId);
   if (active?.instance.workspaceId !== request.workspaceId) invalidWorkspace("active-workspace");
   const workspaceRoot = qualifiedWorkspaceRoot(
     input,
@@ -405,7 +405,7 @@ export function productionWorkspaceMatches(
   context: CodingRuntimeTrustedContext,
 ): boolean {
   try {
-    const active = input.workspaceLifecycle.getActive();
+    const active = input.workspaceLifecycle.getBoundWorkspace?.(context.workspaceId, context.runId);
     if (active === undefined) return false;
     const workspaceRoot = qualifiedWorkspaceRoot(
       input,

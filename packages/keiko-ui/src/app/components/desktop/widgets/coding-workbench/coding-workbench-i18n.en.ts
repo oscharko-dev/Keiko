@@ -50,6 +50,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.scheduled": "Scheduled continuation",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.new": "New task",
+  "codingWorkbench.newWorkbench": "Open another Workbench",
+  "codingWorkbench.slotUnavailable.title": "Coding Workbench {number} is not available",
+  "codingWorkbench.slotUnavailable.body":
+    "Keiko currently allows fewer Coding Workbenches at once than this layout holds. Close this window and continue in another Workbench.",
   "codingWorkbench.history.retry": "Try again",
   "codingWorkbench.history.noBranch": "Folder",
   "codingWorkbench.history.search": "Search coding tasks",
@@ -1499,6 +1503,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "This step could not be completed. Try again. If the error recurs, create an error report below and pass it to your support.",
   "codingWorkbench.event.failure.envelope-duration-exhausted":
     "The run used up its time limit, how long one run may work, so it ended before the task was done. This is a limit, not an error. Your changes so far stay in the task workspace: start the task again as a new run, which gets a fresh time limit, or split the task into smaller ones. The limit is set with KEIKO_CODING_RUNTIME_MAX_DURATION_MINUTES, up to 480 minutes, which is also the default. Keiko reads the setting only when it starts: restart Keiko after changing it.",
+  "codingWorkbench.event.failure.native-memory-bound":
+    "Keiko ended the run because its processes reached the memory limit.",
+  "codingWorkbench.event.failure.native-process-bound":
+    "Keiko ended the run because it reached the maximum number of running processes.",
+  "codingWorkbench.event.failure.native-resource-monitor-unavailable":
+    "Keiko could not verify resource monitoring for this run.",
   "codingWorkbench.event.failure.output-limit-reached":
     "The model used up the output allowance of one step, usually by thinking at length, before it answered or used a tool, so Keiko ended the run. Your changes so far stay in the task workspace. Start the task again or split it into smaller steps. If it happens again, choose another model or ask your administrator to raise the model's output limit.",
   "codingWorkbench.event.failure.output-exhausted-repeated":

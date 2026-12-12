@@ -466,6 +466,13 @@ export function prepareCSourcePreservingLiterals(rawSource) {
   return stripDisabledPreprocessorBranches(stripCComments(preprocessCLineSplices(rawSource)));
 }
 
+/** Pin the Windows startup guard against compiled source with literal bodies preserved. */
+export function windowsDllSearchGuard(entryPoint, following = /(?:)/u) {
+  const startup =
+    /if\s*\(\s*!SetDefaultDllDirectories\(LOAD_LIBRARY_SEARCH_SYSTEM32\)\s*\|\|\s*!SetDllDirectoryW\(L""\)\s*\)\s*return\s+1\s*;/u;
+  return new RegExp(`${entryPoint.source}[\\s\\S]*?${startup.source}${following.source}`, "u");
+}
+
 // ---------------------------------------------------------------------------
 // Phase 4: preprocessor ladder handling
 // ---------------------------------------------------------------------------

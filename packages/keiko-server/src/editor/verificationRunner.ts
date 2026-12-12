@@ -97,6 +97,15 @@ import {
 import { evidenceRetentionObserver } from "../evidence-retention-log.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import {
+  CodingRunnerAdmission,
+  type ReleaseRunnerAdmission,
+} from "../coding-runtime/codingRunnerAdmission.js";
+import {
+  abortRunnerExecution,
+  createRunnerEventSubscriptions,
+  type CancellableRunnerExecution,
+} from "../runtime/runner-lifecycle.js";
 
 const DEFAULT_MAX_CONCURRENT_RUNS = 4;
 const CATALOG_KINDS: readonly VerificationKind[] = [
@@ -393,6 +402,9 @@ export interface VerificationRunInput {
   readonly requestId?: string | undefined;
   // Server-minted request correlation. Never accepted from the parsed client payload.
   readonly correlationId?: string | undefined;
+  // Server-owned Coding run identity and authority checked after any admission wait.
+  readonly codingRunId?: string | undefined;
+  readonly beforeEffect?: (() => boolean) | undefined;
   // Server-owned: the native coding runtime's platform when it shares the workspace's dependencies.
   readonly sharedHostPlatform?: ExecuteVerificationArgs["sharedHostPlatform"];
   // Workspace-relative folder of the nested package to verify (a monorepo member whose package.json
@@ -691,10 +703,8 @@ function targetedProjectSelectionFields(plan: VerificationPlan): {
 
 // ─── Manager ─────────────────────────────────────────────────────────────────────
 
-interface InFlightRun {
-  readonly controller: AbortController;
+interface InFlightRun extends CancellableRunnerExecution {
   readonly correlationId: string;
-  cancelledByUser: boolean;
   terminalEmitted: boolean;
 }
 
@@ -735,6 +745,20 @@ interface AgentExecution {
   readonly failureOutput: readonly VerificationStepOutput[];
 }
 
+function verificationAdmissionCancelled(): DOMException {
+  return new DOMException("Verification cancelled before execution.", "AbortError");
+}
+
+function verificationRunLimitExceeded(): VerificationRunnerError {
+  return new VerificationRunnerError("RUN_LIMIT_EXCEEDED", "Too many in-flight verification runs.");
+}
+
+function assertCodingRunCanVerify(input: VerificationRunInput, signal: AbortSignal): void {
+  if (signal.aborted || (input.beforeEffect !== undefined && !input.beforeEffect())) {
+    throw verificationAdmissionCancelled();
+  }
+}
+
 class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly store: UiStore;
   private readonly fs: WorkspaceFs;
@@ -745,14 +769,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   private readonly executePort: VerificationExecutePort;
   private readonly probeIsolation: VerificationRunnerManagerOptions["probeIsolation"];
   private readonly mavenRepository: VerificationRunnerManagerOptions["windowsMavenRepository"];
-  private readonly maxConcurrentRuns: number;
+  private readonly admission: CodingRunnerAdmission;
   private readonly evidenceStore: EvidenceStore | undefined;
   private readonly redactor: (input: string) => string;
   private readonly diagnostics: ServerDiagnosticSink | undefined;
   private readonly activityLog: ServerLogSink;
   private readonly rootAccessResolver: VerificationWorkspaceRootAccessResolver | undefined;
   private readonly runs = new Map<string, InFlightRun>();
-  private readonly subscribers = new Set<VerificationRunnerEventEmitter>();
+  private readonly subscriptions = createRunnerEventSubscriptions<EditorVerificationEvent>();
 
   public constructor(opts: VerificationRunnerManagerOptions) {
     this.store = opts.store;
@@ -764,30 +788,24 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     this.executePort = opts.execute ?? executeVerificationEnforced;
     this.probeIsolation = opts.probeIsolation;
     this.mavenRepository = opts.windowsMavenRepository;
-    this.maxConcurrentRuns = opts.maxConcurrentRuns ?? DEFAULT_MAX_CONCURRENT_RUNS;
     this.evidenceStore = opts.evidenceStore;
     this.redactor = opts.redactor ?? ((input: string): string => input);
     this.diagnostics = opts.diagnostics;
     this.activityLog = opts.activityLog ?? processServerLogSink();
+    this.admission = new CodingRunnerAdmission({
+      runner: "verification",
+      maxConcurrent: opts.maxConcurrentRuns ?? DEFAULT_MAX_CONCURRENT_RUNS,
+      maxConcurrentPerRun: 1,
+      activityLog: this.activityLog,
+    });
     this.rootAccessResolver = opts.resolveWorkspaceRootAccess;
   }
 
   public readonly inFlightCount = (): number => this.runs.size;
 
-  public readonly subscribe = (listener: VerificationRunnerEventEmitter): (() => void) => {
-    this.subscribers.add(listener);
-    return (): void => {
-      this.subscribers.delete(listener);
-    };
-  };
+  public readonly subscribe = this.subscriptions.subscribe;
 
-  public readonly abort = (runId: string): boolean => {
-    const entry = this.runs.get(runId);
-    if (entry === undefined) return false;
-    entry.cancelledByUser = true;
-    entry.controller.abort();
-    return true;
-  };
+  public readonly abort = (runId: string): boolean => abortRunnerExecution(this.runs.get(runId));
 
   public readonly discover = (projectId: string): EditorVerificationCatalogDiscovery => {
     const resolved = this.resolveWorkspace(projectId);
@@ -803,7 +821,8 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   };
 
   public readonly execute = (input: VerificationRunInput): VerificationRunStart => {
-    const { resolved, plan } = this.prepare(input);
+    const { resolved, plan, runnerWorkspace } = this.prepare(input);
+    const release = this.requireImmediateAdmission(runnerWorkspace, input.correlationId);
     const runId = randomUUID();
     const controller = new AbortController();
     this.runs.set(runId, {
@@ -821,7 +840,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       startedAtMs: this.now(),
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
     };
-    void this.runPlan(run, resolved, plan);
+    void this.runPlan(run, resolved, plan, release);
     return { runId, run };
   };
 
@@ -836,13 +855,45 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     input: VerificationRunInput,
     signal: AbortSignal,
   ): Promise<VerificationRunOutcome> => {
-    // Without a probe the run is prepared and registered synchronously, exactly as before.
-    const {
-      resolved,
-      plan,
-      runnerWorkspace: workspace,
-      isolation,
-    } = this.probeIsolation === undefined ? this.prepare(input) : await this.prepareAgentRun(input);
+    const runId = input.codingRunId;
+    if (runId === undefined) return this.runAdmittedReport(input, signal);
+    const admission = await this.admission.acquire(
+      { runId, correlationId: input.correlationId },
+      signal,
+    );
+    if (admission.kind === "cancelled") throw verificationAdmissionCancelled();
+    if (admission.kind !== "admitted") this.refuseCapacity(undefined, input.correlationId);
+    return this.runAdmittedReport(input, signal, admission.release);
+  };
+
+  private async runAdmittedReport(
+    input: VerificationRunInput,
+    signal: AbortSignal,
+    reserved?: ReleaseRunnerAdmission,
+  ): Promise<VerificationRunOutcome> {
+    let release = reserved;
+    try {
+      if (reserved !== undefined) assertCodingRunCanVerify(input, signal);
+      // Without a probe, non-Coding calls are prepared and registered synchronously as before.
+      const admissionReserved = reserved !== undefined;
+      const prepared =
+        this.probeIsolation === undefined
+          ? this.prepare(input, undefined, admissionReserved)
+          : await this.prepareAgentRun(input, admissionReserved);
+      if (reserved !== undefined) assertCodingRunCanVerify(input, signal);
+      release ??= this.requireImmediateAdmission(prepared.runnerWorkspace, input.correlationId);
+      return await this.executePreparedReport(input, signal, prepared);
+    } finally {
+      release?.();
+    }
+  }
+
+  private async executePreparedReport(
+    input: VerificationRunInput,
+    signal: AbortSignal,
+    prepared: PreparedVerificationRun,
+  ): Promise<VerificationRunOutcome> {
+    const { resolved, plan, runnerWorkspace: workspace, isolation } = prepared;
     const runId = randomUUID();
     const controller = new AbortController();
     const forwardAbort = (): void => {
@@ -852,7 +903,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     else signal.addEventListener("abort", forwardAbort, { once: true });
     const entry: InFlightRun = {
       controller,
-      correlationId: input.correlationId ?? runId,
+      correlationId: input.correlationId ?? input.codingRunId ?? runId,
       cancelledByUser: false,
       terminalEmitted: false,
     };
@@ -886,7 +937,25 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       signal.removeEventListener("abort", forwardAbort);
       this.runs.delete(runId);
     }
-  };
+  }
+
+  private requireImmediateAdmission(
+    runnerWorkspace: VerificationRunner,
+    correlationId: string | undefined,
+  ): ReleaseRunnerAdmission {
+    const release = this.admission.tryAcquire();
+    if (release === undefined) this.refuseCapacity(runnerWorkspace, correlationId);
+    return release;
+  }
+
+  private refuseCapacity(
+    runnerWorkspace: VerificationRunner | undefined,
+    correlationId: string | undefined,
+  ): never {
+    const error = verificationRunLimitExceeded();
+    this.recordRunnerFailure(runnerWorkspace, correlationId, error);
+    throw error;
+  }
 
   // #3452 review: the agent path (executeAgentPlan) and the human path (executeAndReport) each
   // built this same ExecuteVerificationArgs object by hand -- the `dependencyBootstrap: "auto"`
@@ -947,9 +1016,12 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
 
   // The agent path probes the host's isolation before it asks for package-script trust, when the
   // manager has a probe (#4519): the probe needs the resolved root, and the trust rule its verdict.
-  private async prepareAgentRun(input: VerificationRunInput): Promise<PreparedVerificationRun> {
+  private async prepareAgentRun(
+    input: VerificationRunInput,
+    admissionReserved: boolean,
+  ): Promise<PreparedVerificationRun> {
     const probe = this.probeIsolation;
-    if (probe === undefined) return this.prepare(input);
+    if (probe === undefined) return this.prepare(input, undefined, admissionReserved);
     let probed: Parameters<typeof this.prepare>[1];
     try {
       const resolved = this.resolveWorkspace(input.projectId, input.correlationId);
@@ -959,7 +1031,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       this.recordRunnerFailure(undefined, input.correlationId, error);
       throw error;
     }
-    return this.prepare(input, probed);
+    return this.prepare(input, probed, admissionReserved);
   }
 
   private prepare(
@@ -968,6 +1040,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
       readonly resolved: ResolvedVerificationWorkspace;
       readonly isolation: TimedNetworkIsolationProbe;
     },
+    admissionReserved = false,
   ): PreparedVerificationRun {
     let runner: VerificationRunner | undefined;
     const isolationAvailable = probed?.isolation.probe.available;
@@ -981,7 +1054,7 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
         trust,
         isolation: probed?.isolation.probe,
       });
-      this.assertRunnable(plan);
+      this.assertRunnable(plan, admissionReserved);
       this.assertWorkspaceTrustForSteps(
         resolved,
         plan.steps,
@@ -995,19 +1068,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     }
   }
 
-  private assertRunnable(plan: VerificationPlan): void {
+  private assertRunnable(plan: VerificationPlan, admissionReserved: boolean): void {
     if (plan.steps.length === 0) {
       throw new VerificationRunnerError(
         "NO_RUNNABLE_STEPS",
         "No runnable verification step was resolved for the requested kinds.",
       );
     }
-    if (this.runs.size >= this.maxConcurrentRuns) {
-      throw new VerificationRunnerError(
-        "RUN_LIMIT_EXCEEDED",
-        "Too many in-flight verification runs.",
-      );
-    }
+    if (!admissionReserved && this.admission.atCapacity()) throw verificationRunLimitExceeded();
   }
 
   private persistAndEmitTerminalOrThrow(
@@ -1219,12 +1287,17 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     run: EditorVerificationRun,
     resolved: ResolvedVerificationWorkspace,
     plan: ApprovedVerificationPlan,
+    release: ReleaseRunnerAdmission,
   ): Promise<void> {
-    const entry = this.runs.get(run.runId);
-    if (entry === undefined) return;
-    this.emitRunStarted(run.runId, run, run.startedAtMs);
-    this.emitStepsStarted(run.runId, plan);
-    await this.executeAndReport(run.runId, resolved, plan, entry, run.startedAtMs);
+    try {
+      const entry = this.runs.get(run.runId);
+      if (entry === undefined) return;
+      this.emitRunStarted(run.runId, run, run.startedAtMs);
+      this.emitStepsStarted(run.runId, plan);
+      await this.executeAndReport(run.runId, resolved, plan, entry, run.startedAtMs);
+    } finally {
+      release();
+    }
   }
 
   // Shared by `execute`/`runPlan` (human path) and `runToReport` (agent path, Issue #2214/#2215
@@ -1756,12 +1829,14 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
   }
 
   private emit(event: EditorVerificationEvent): void {
-    [...this.subscribers].forEach((listener) => {
-      try {
-        listener(event);
-      } catch {
-        this.recordSubscriberFailure(event.runId);
-      }
+    const correlationId = this.runs.get(event.runId)?.correlationId ?? event.runId;
+    this.subscriptions.emit(event, {
+      activityLog: this.activityLog,
+      runner: "verification",
+      correlationId,
+      onSubscriberFailure: (): void => {
+        this.recordSubscriberFailure(correlationId);
+      },
     });
   }
 
@@ -1778,9 +1853,9 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     });
   }
 
-  private recordSubscriberFailure(runId: string): void {
+  private recordSubscriberFailure(correlationId: string): void {
     emitServerDiagnostic(this.diagnostics, {
-      correlationId: this.runs.get(runId)?.correlationId ?? runId,
+      correlationId,
       timestamp: new Date(this.now()).toISOString(),
       operation: "editor.verification.subscriber",
       source: "editor.verification-runner",

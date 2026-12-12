@@ -24,6 +24,12 @@ import {
   stageDevCodingRuntime,
 } from "./stage-dev-coding-runtime.mjs";
 import { probePortFree } from "./lib/port-probe.mjs";
+import {
+  LAUNCHER_SECRET_CHANNEL_ENV,
+  LAUNCHER_SECRET_ENV,
+  LAUNCHER_SECRET_STDIN_CHANNEL,
+  writeLauncherSecret,
+} from "./lib/dev-launcher-secret.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(scriptPath), "..");
@@ -45,8 +51,7 @@ const devLaneModule = join(
   "devLanePortableCodingRuntime.js",
 );
 const CODING_RUNTIME_DEV_LANE_ENV = "KEIKO_CODING_RUNTIME_DEV_LANE";
-const CODING_RUNTIME_READINESS_PATH =
-  "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist";
+const BFF_HEALTH_PATH = "/api/health";
 const RUNNER_STOP_TIMEOUT_MS = 40_000;
 const gatewayConfigSeedCandidates = [
   join(repoRoot, ".keiko", "ui", "keiko.config.json"),
@@ -67,12 +72,12 @@ function publicBrowserUrl(port) {
 }
 
 // #2478 (ADR-0141 W1.5): `dev:start` is the trusted launcher of the dev BFF. It provisions a
-// process-scoped app-session pairing secret through the runner's inherited environment (never a
-// disk file, never a URL), and opens the browser with one single-use pairing attestation in the
+// process-scoped app-session pairing secret on the runner's standard input (never its exec
+// environment, never a disk file, never a URL), and opens the browser with one single-use pairing attestation in the
 // boot URL fragment so runtime question content is readable in the dev lane. `--no-open` is the
 // explicit headless opt-out; CI never opens a browser. An operator-provisioned secret in the
 // environment is respected.
-const APP_SESSION_SECRET_ENV = "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET";
+const APP_SESSION_SECRET_ENV = LAUNCHER_SECRET_ENV;
 
 export function resolveOpenBrowserRequested(argv = process.argv, env = process.env) {
   if (argv.includes("--no-open")) return false;
@@ -132,13 +137,26 @@ function openExternal(url) {
   child.unref();
 }
 
+// A process's argument list is readable by every process of the same user, so the opener never
+// gets the pairing URL: it gets the `file:` URL of a one-shot owner-only page in the dev state,
+// written by the same writer the installed launcher uses (ADR-0141). The dev BFF sweeps it.
+export async function devBrowserHandoffPage(url, directory = join(stateDir, "browser-handoff")) {
+  const security = await import(
+    pathToFileURL(join(repoRoot, "packages", "keiko-security", "dist", "index.js")).href
+  );
+  return security.writeBrowserHandoffPage(directory, url, {
+    securityLogSink: security.unwiredSecurityLogSink(),
+  });
+}
+
 export async function maybeOpenPairedBrowser(pairingSecret, seams = {}) {
   const requested = seams.requested ?? openBrowserRequested;
   const buildUrl = seams.buildUrl ?? pairedDevBrowserUrl;
+  const handoff = seams.handoff ?? devBrowserHandoffPage;
   const open = seams.open ?? openExternal;
   if (!requested) return;
   try {
-    open(await buildUrl(pairingSecret));
+    open(await handoff(await buildUrl(pairingSecret)));
     console.log("[dev:start] opened a paired browser window (single-use app-session pairing).");
   } catch (error) {
     console.error(
@@ -352,11 +370,14 @@ function windowsGatewayHealth(reason) {
 }
 
 export async function codingRuntimeHealth(baseUrl, fetchFn = globalThis.fetch) {
-  const response = await fetchFn(`${baseUrl}${CODING_RUNTIME_READINESS_PATH}`, {
+  const response = await fetchFn(`${baseUrl}${BFF_HEALTH_PATH}`, {
     cache: "no-store",
   });
   if (!response.ok) return `HTTP ${String(response.status)}`;
-  const body = await response.json();
+  return formatCodingRuntimeAvailability((await response.json())?.codingRuntime);
+}
+
+function formatCodingRuntimeAvailability(body) {
   // The launcher's success line must not imply platform qualification either (ADR-0163 D9). An
   // available runtime always declares how strong its evidence is; an absent or weak class reports
   // the honest posture instead of a bare "ok".
@@ -416,7 +437,7 @@ async function devServerHealth(port) {
   const checks = [
     {
       name: "api",
-      url: `${baseUrl}/api/health`,
+      url: `${baseUrl}${BFF_HEALTH_PATH}`,
       validate: async (response) => {
         const body = await response.json();
         return body?.status === "ok";
@@ -586,20 +607,24 @@ function spawnDevelopmentRunner(bffPort, nextPort, pairingSecret) {
     // First run in this state dir — nothing to rotate.
   }
   const logFd = openSync(logFile, "w", 0o600);
+  const inherited = { ...process.env };
+  Reflect.deleteProperty(inherited, APP_SESSION_SECRET_ENV);
+  // ADR-0141 D2: the secret goes to the runner on standard input, never in its exec environment.
   const child = spawn(process.execPath, [runnerScript], {
     cwd: repoRoot,
     detached: true,
-    stdio: ["ignore", logFd, logFd],
+    stdio: ["pipe", logFd, logFd],
     env: {
-      ...process.env,
+      ...inherited,
       KEIKO_DEV_UI_PORT: String(publicPort),
       KEIKO_DEV_BFF_PORT: String(bffPort),
       KEIKO_DEV_NEXT_PORT: String(nextPort),
       KEIKO_DEV_PID_FILE: pidFile,
       KEIKO_STATE_DIR: stateDir,
-      [APP_SESSION_SECRET_ENV]: pairingSecret,
+      [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
     },
   });
+  writeLauncherSecret(child, pairingSecret);
   closeSync(logFd);
   child.unref();
   if (child.pid === undefined) throw new Error("failed to spawn development runner");

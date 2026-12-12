@@ -1,0 +1,245 @@
+import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
+import {
+  CodingRunAdmissionWindow,
+  type CodingRunAdmissionActor,
+} from "./codingRunAdmissionWindow.js";
+import type { CodingRunOperations, CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
+import type { CodingSafeActivityProjection } from "./codingSafeActivityProjection.js";
+import {
+  finishRepositoryRemoval,
+  type CodingRuntimeOrchestrator,
+  type RepositoryRemovalOutcome,
+} from "./codingRuntimeOrchestrator.js";
+import { codingRuntimeIdleSnapshot } from "./codingRuntimeOrchestratorState.js";
+import type {
+  CodingRuntimeOrchestratorResult,
+  CodingRuntimeStartResult,
+} from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeSnapshot,
+  CodingRuntimeSnapshotStore,
+} from "./codingRuntimeSnapshotStore.js";
+import type { ScheduledWakeHost, ScheduledWakeStart } from "./codingScheduledWakes.js";
+
+const CLOSED_START = { ok: false, failureCode: "runtime-unavailable" } as const;
+const CONFLICTING_START = { ok: false, failureCode: "active-run-conflict" } as const;
+const CLOSED_WAKE = { ok: false, refusal: "active-run-conflict" } as const;
+
+export interface CodingRunWindowView {
+  readonly control: CodingWorkbenchRuntimeControl;
+  readonly wakeHost: ScheduledWakeHost;
+  readonly projection?: CodingSafeActivityProjection | undefined;
+  readonly withRepositoryRemoval: CodingRuntimeOrchestrator["withRepositoryRemoval"];
+  readonly close: () => readonly CodingRuntimeOrchestrator[];
+}
+
+export interface CodingRunWindowViewInput {
+  readonly fallback: CodingRuntimeOrchestrator;
+  readonly controlForRun: (runId: string) => CodingWorkbenchRuntimeControl | undefined;
+  readonly snapshots: CodingRuntimeSnapshotStore;
+  readonly projection?: CodingSafeActivityProjection | undefined;
+  readonly createActor: (durable: () => void) => CodingRunAdmissionActor<CodingRuntimeOrchestrator>;
+}
+
+/** One interactive selection and serial admission lane over distinct run actors. */
+export function createCodingRunWindowView(input: CodingRunWindowViewInput): CodingRunWindowView {
+  const window = new CodingRunAdmissionWindow(
+    input.createActor,
+    (actor) => actor.workspaceSelectionBlock()?.cause === "runtime-slot-held",
+  );
+  const control = scopedWorkbenchControl(input, window);
+  return {
+    control,
+    wakeHost: scheduledWindowControl(input, window),
+    projection: input.projection,
+    close: () => window.close(),
+    withRepositoryRemoval: (owns, next, correlationId) =>
+      window.serial(
+        () => window.current()?.withRepositoryRemoval(owns, next, correlationId) ?? next(),
+      ),
+  };
+}
+
+/** Hold the windows in their stable order around one repository write. */
+export function removeRepositoryThroughRunWindows<T>(
+  windows: readonly Pick<CodingRunWindowView, "withRepositoryRemoval">[],
+  owns: (projectPath: string) => boolean,
+  commit: () => T | undefined,
+  correlationId?: string,
+): Promise<RepositoryRemovalOutcome<T>> {
+  const throughWindow = async (index: number): Promise<RepositoryRemovalOutcome<T>> => {
+    const window = windows[index];
+    return window === undefined
+      ? finishRepositoryRemoval(commit)
+      : window.withRepositoryRemoval(owns, () => throughWindow(index + 1), correlationId);
+  };
+  return throughWindow(0);
+}
+
+function readViewStatus(
+  input: CodingRunWindowViewInput,
+  current: CodingRuntimeOrchestrator | undefined,
+): CodingWorkbenchRuntimeSnapshot {
+  if (current !== undefined) return current.status();
+  const recent =
+    input.snapshots.listRecentActive(1)[0] ??
+    input.snapshots.listAll(1).find((row) => row.terminalAt !== undefined);
+  const snapshot = recent === undefined ? undefined : input.fallback.getSnapshot(recent.runId);
+  return snapshot ?? codingRuntimeIdleSnapshot(new Date());
+}
+
+function activeRow(input: CodingRunWindowViewInput): CodingRuntimeSnapshot | undefined {
+  return input.snapshots.listRecentActive(1)[0];
+}
+
+/** Every actor finishes writing its terminal row and evidence before shared services close. */
+export async function shutdownCodingRunActors(
+  actors: Iterable<Pick<CodingWorkbenchRuntimeControl, "shutdown">>,
+  correlationId?: string,
+): Promise<CodingRuntimeOrchestratorResult[]> {
+  const stops = await Promise.allSettled(
+    Array.from(actors, async (actor) => actor.shutdown(correlationId)),
+  );
+  const faults: unknown[] = [];
+  const results: CodingRuntimeOrchestratorResult[] = [];
+  for (const stop of stops) {
+    if (stop.status === "rejected") faults.push(stop.reason);
+    else results.push(stop.value);
+  }
+  if (faults.length === 1 && faults[0] instanceof Error) throw faults[0];
+  if (faults.length > 0) throw new AggregateError(faults, "Coding run shutdown failed.");
+  return results;
+}
+
+function unacknowledgedRecovery(input: CodingRunWindowViewInput): boolean {
+  const row = activeRow(input);
+  return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined;
+}
+
+type WindowOperation =
+  | Exclude<keyof CodingWorkbenchRuntimeControl, keyof CodingRunOperations | "refreshHistory">
+  | "start"
+  | "retry"
+  | "status";
+
+function scopedWorkbenchControl(
+  input: CodingRunWindowViewInput,
+  window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
+): CodingWorkbenchRuntimeControl {
+  const view: Pick<CodingWorkbenchRuntimeControl, WindowOperation> = {
+    start: (body, correlationId, abandoned) =>
+      window.admit<CodingRuntimeStartResult>(CLOSED_START, async (actor, previous) => {
+        if (abandoned?.aborted === true) return actor.start(body, correlationId, abandoned);
+        if (!(await preparePrecedingActor(previous))) return CONFLICTING_START;
+        return actor.start(body, correlationId, abandoned);
+      }),
+    retry: (runId, body, correlationId, abandoned) =>
+      window.admit<CodingRuntimeStartResult>(CLOSED_START, (actor, previous) =>
+        actor.retry(runId, body, correlationId, abandoned, () => preparePrecedingActor(previous)),
+      ),
+    status: () => readViewStatus(input, window.current()),
+    getHistory: () => input.fallback.getHistory(),
+    pruneRetainedSessions: () => input.fallback.pruneRetainedSessions(),
+    removeRepository: (owns, commit, correlationId) =>
+      window.serial(() =>
+        (window.current() ?? input.fallback).removeRepository(owns, commit, correlationId),
+      ),
+    shutdown: async (correlationId) => {
+      const results = await shutdownCodingRunActors(window.close(), correlationId);
+      return (
+        results.find((result) => !result.ok) ??
+        results.at(-1) ?? { ok: true, snapshot: readViewStatus(input, undefined) }
+      );
+    },
+    hasLiveRun: () => activeRow(input) !== undefined,
+    hasExecutingRun: () => {
+      const row = activeRow(input);
+      return row !== undefined && row.state !== "recovery-required";
+    },
+    ...windowSelection(input, window),
+  };
+  return withLocalControl(input.fallback, view, input.controlForRun);
+}
+
+function windowSelection(
+  input: CodingRunWindowViewInput,
+  window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
+): Pick<
+  CodingWorkbenchRuntimeControl,
+  "workspaceSelectionBlock" | "workspaceSelectionRefused" | "admitWorkspaceSelection"
+> {
+  const block = (): ReturnType<CodingRuntimeOrchestrator["workspaceSelectionBlock"]> => {
+    const current = window.current();
+    if (current !== undefined) return current.workspaceSelectionBlock();
+    const row = activeRow(input);
+    return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined
+      ? { cause: "recovery-unacknowledged", runId: row.runId }
+      : undefined;
+  };
+  const selectionRefused = (correlationId?: string): boolean =>
+    window.current()?.workspaceSelectionRefused(correlationId) ??
+    input.fallback.workspaceSelectionRecoveryRefused(block()?.runId, correlationId);
+  return {
+    workspaceSelectionBlock: block,
+    workspaceSelectionRefused: selectionRefused,
+    admitWorkspaceSelection: (correlationId) =>
+      window.serial(
+        () =>
+          window.current()?.admitWorkspaceSelection(correlationId) ??
+          !selectionRefused(correlationId),
+      ),
+  };
+}
+
+async function preparePrecedingActor(
+  actor: CodingRuntimeOrchestrator | undefined,
+): Promise<boolean> {
+  await actor?.prepareRunReplacement();
+  return actor?.workspaceSelectionBlock() === undefined;
+}
+
+/** Binding to the receiving actor preserves its private serial lane for inherited operations. */
+export function withLocalControl(
+  control: CodingWorkbenchRuntimeControl,
+  overrides: Partial<CodingWorkbenchRuntimeControl>,
+  controlForRun?: CodingRunWindowViewInput["controlForRun"],
+): CodingWorkbenchRuntimeControl {
+  return new Proxy(control, {
+    get(target, key): unknown {
+      if (Object.hasOwn(overrides, key)) return Reflect.get(overrides, key);
+      const member: unknown = Reflect.get(target, key, target);
+      if (typeof member !== "function") return member;
+      if (controlForRun === undefined || typeof key !== "string") return member.bind(target);
+      return (runId: string, ...args: unknown[]): unknown => {
+        const owner = controlForRun(runId) ?? target;
+        const operation = owner[key as keyof CodingWorkbenchRuntimeControl];
+        return Reflect.apply(operation, owner, [runId, ...args]) as unknown;
+      };
+    },
+  });
+}
+
+function scheduledWindowControl(
+  input: CodingRunWindowViewInput,
+  window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
+): ScheduledWakeHost {
+  const read = input.fallback.scheduledWakeHost();
+  const current = (): ScheduledWakeHost | undefined => window.current()?.scheduledWakeHost();
+  const blocked: ScheduledWakeHost["blocked"] = () => {
+    if (window.starting() || unacknowledgedRecovery(input)) return "run-active";
+    return current()?.blocked();
+  };
+  return {
+    ...read,
+    blocked,
+    liveTaskId: () => current()?.liveTaskId(),
+    liveSchedules: (taskId) => current()?.liveSchedules?.(taskId),
+    start: (plan) =>
+      window.admit<ScheduledWakeStart>(CLOSED_WAKE, (actor, previous) => {
+        if (previous?.scheduledWakeHost().blocked() !== undefined)
+          return Promise.resolve(CLOSED_WAKE);
+        return actor.scheduledWakeHost().start(plan);
+      }),
+    serial: (work) => window.serial(work),
+  };
+}

@@ -15,7 +15,11 @@ enum keiko_monitor_command {
   KEIKO_MONITOR_PING = 1,
   KEIKO_MONITOR_ARM = 2,
   KEIKO_MONITOR_STOP = 3,
-  KEIKO_MONITOR_RECONCILE = 4
+  KEIKO_MONITOR_RECONCILE = 4,
+  KEIKO_MONITOR_PING_BOUNDED = 5,
+  KEIKO_MONITOR_ARM_BOUNDED = 6,
+  KEIKO_MONITOR_ARM_QUALIFY_MEMORY = 7,
+  KEIKO_MONITOR_ARM_QUALIFY_PROCESSES = 8
 };
 
 enum keiko_monitor_response {
@@ -40,7 +44,18 @@ enum keiko_monitor_response {
   // an unknown handle supplies no empty-tree proof and receives KEIKO_MONITOR_ERROR. Appended,
   // never renumbered: the wire protocol is
   // shared with already-built binaries, so reassigning an existing value would be breaking.
-  KEIKO_MONITOR_ALREADY_ACTIVE = 9
+  KEIKO_MONITOR_ALREADY_ACTIVE = 9,
+  KEIKO_MONITOR_BOUNDED_ARMED = 10,
+  KEIKO_MONITOR_ZERO_LIVE_MEMORY_BOUND = 11,
+  KEIKO_MONITOR_ZERO_LIVE_PROCESS_BOUND = 12,
+  KEIKO_MONITOR_ZERO_LIVE_RESOURCE_UNAVAILABLE = 13
+};
+
+enum keiko_runtime_resource_reason {
+  KEIKO_RESOURCE_NONE = 0,
+  KEIKO_RESOURCE_MEMORY_BOUND = 1,
+  KEIKO_RESOURCE_PROCESS_BOUND = 2,
+  KEIKO_RESOURCE_OBSERVATION_UNAVAILABLE = 3
 };
 
 struct keiko_monitor_request {

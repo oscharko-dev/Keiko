@@ -1082,7 +1082,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.diverged":
     "Dieser Branch und der Remote-Branch haben sich beide geändert. Keiko übernimmt nur Änderungen, die sich sauber anwenden lassen.",
   "chat.git.reason.branchChanged":
-    "Der Branch hat sich geändert, während Keiko gearbeitet hat. Erneut fragen.",
+    "Der Branch hat sich geändert oder ein anderer Git-Vorgang lief in diesem Repository, während Keiko gearbeitet hat. Erneut fragen.",
   "chat.git.reason.gitRefused":
     "Git konnte diese Änderung nicht abschließen. Den Status des Repositorys prüfen.",
   "chat.git.reason.mergeInProgress":
@@ -7383,6 +7383,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.error": "Fehler",
   "gitClientWindow.ui.commitLateError":
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",
+  "gitClientWindow.ui.repositoryBusy":
+    "Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er fertig ist, und versuche es dann erneut.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git konnte diesen Commit nicht signieren. Prüfe den Signaturschlüssel (user.signingKey) und das Signaturformat (gpg.format) des Repositorys. Stelle sicher, dass Keiko das Signaturprogramm ausführen kann (gpg für OpenPGP oder ssh-keygen für SSH). Klicke danach erneut auf Commit.",
   "figmaJson.ui.qiSource": "QI-Quelle",

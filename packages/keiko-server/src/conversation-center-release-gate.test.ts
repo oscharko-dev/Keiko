@@ -39,6 +39,7 @@ import type {
   NormalizedResponse,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 
 const POST_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
 const PATCH_JSON_HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" } as const;
@@ -47,6 +48,7 @@ const ALT_CHAT_MODEL = "release-gate-alt-chat-model";
 
 let server: Server;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let staticRoot: string;
 let tmp: string;
 let projectDir: string;
@@ -186,13 +188,14 @@ async function restartWithDeps(handlerDeps: UiHandlerDeps): Promise<void> {
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
   });
   server = started.server;
   port = started.port;
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = mkdtempSync(join(tmpdir(), "keiko-release-gate-static-"));
   tmp = mkdtempSync(join(tmpdir(), "keiko-release-gate-"));
   projectDir = join(tmp, "repo");
@@ -203,7 +206,7 @@ beforeEach(async () => {
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: deps(),
+    handlerDeps: { ...deps(), codingAppSessionChannel: browser.channel },
   });
   server = started.server;
   port = started.port;
@@ -221,7 +224,7 @@ afterEach(async () => {
 });
 
 async function createChat(modelId: string = CHAT_MODEL): Promise<string> {
-  const res = await fetch(`${base()}/api/desktop/chats`, {
+  const res = await browser.fetch(`${base()}/api/desktop/chats`, {
     method: "POST",
     headers: POST_JSON_HEADERS,
     body: JSON.stringify({ projectPath: projectDir, modelId }),
@@ -236,7 +239,7 @@ describe("Conversation Center release gate (#155)", () => {
   // scenario is the same wire surface; the test exercises the wire path the binary serves).
   it("AC1: text happy path — chat created, user+assistant persisted, gateway called once", async () => {
     const chatId = await createChat();
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -261,7 +264,7 @@ describe("Conversation Center release gate (#155)", () => {
   // AC2 — Image blocked on text-only model, gateway untouched.
   it("AC2: image attachment on text-only model → 400 CONVERSATION_UNSUPPORTED_MODALITY, gateway zero calls", async () => {
     const chatId = await createChat();
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -282,7 +285,7 @@ describe("Conversation Center release gate (#155)", () => {
   // read the format gets the file's text (documentContext), so a text-only model is no refusal.
   it("AC2: document attachment on text-only model is accepted and reaches the gateway", async () => {
     const chatId = await createChat();
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -309,7 +312,7 @@ describe("Conversation Center release gate (#155)", () => {
         configPresent: true,
       }),
     );
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -335,7 +338,7 @@ describe("Conversation Center release gate (#155)", () => {
       truncated: false,
       text: "x",
     }));
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -356,14 +359,14 @@ describe("Conversation Center release gate (#155)", () => {
   it("AC3: PATCH /api/chats updates selectedModel; reload via GET sees the new model", async () => {
     const chatId = await createChat(CHAT_MODEL);
     // Switch via PATCH /api/chats.
-    const patchRes = await fetch(`${base()}/api/chats?id=${encodeURIComponent(chatId)}`, {
+    const patchRes = await browser.fetch(`${base()}/api/chats?id=${encodeURIComponent(chatId)}`, {
       method: "PATCH",
       headers: PATCH_JSON_HEADERS,
       body: JSON.stringify({ selectedModel: ALT_CHAT_MODEL }),
     });
     expect(patchRes.status).toBe(200);
     // Reload the chat list — selectedModel must reflect the new value.
-    const listRes = await fetch(
+    const listRes = await browser.fetch(
       `${base()}/api/chats?projectPath=${encodeURIComponent(projectDir)}`,
     );
     expect(listRes.status).toBe(200);
@@ -379,7 +382,7 @@ describe("Conversation Center release gate (#155)", () => {
   it("AC8: validation error redacts caller-supplied model id and file name from the wire message", async () => {
     const chatId = await createChat();
     const filename = "release-gate-secret-filename-xyz.png";
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({

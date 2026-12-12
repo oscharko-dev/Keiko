@@ -23,6 +23,7 @@ import {
   type RuntimeGatewayConfinement,
   type RuntimeGatewayConfinementInput,
 } from "./runtime-gateway.js";
+import { SEATBELT_DENY_EGRESS_PROFILE } from "./backends.js";
 import { resolveDarwinGitExecutable } from "./darwin-git.js";
 import { scanNativeLinkedFiles } from "./native-linked-files.js";
 import { nativeToolchainReadRoots } from "./native-toolchain-roots.js";
@@ -33,6 +34,7 @@ import {
 } from "./seatbelt-credential-paths.js";
 import {
   copyRuntimeGatewayFilesystem,
+  executionRootSeatbeltProfile,
   nativeWorkspaceSeatbeltRules,
   OWN_PROCESS_TARGETS_SEATBELT_RULE,
 } from "./seatbelt-execution-root.js";
@@ -382,6 +384,29 @@ describe("long-lived gateway network confinement", () => {
     ).toThrow("runtime-gateway-policy-invalid");
   });
 
+  // A run has no pseudo-terminal of its own; a `/dev/ttysN` path names another terminal session of
+  // the person, which the native profile must neither read nor write.
+  it("admits the run's own descriptors and the controlling-terminal alias, never another terminal", () => {
+    const rules = nativeWorkspaceSeatbeltRules({
+      workspaceRoot: "/accepted/workspace",
+      workspaceAccess: "read-write",
+      privateStateRoot: "/private/state",
+      runtimeReadRoot: "/immutable/runtime",
+    });
+    expect(rules).toContain('(regex #"^/dev/fd/[0-9]+$")');
+    expect(rules).toContain('(literal "/dev/tty")');
+    // A shell's `> /dev/stderr` resolves to `/dev/fd/2`; the run's own descriptors stay writable.
+    const writes = rules.slice(rules.indexOf("(allow file-write*"));
+    expect(writes.slice(0, writes.indexOf("))") + 2)).toContain('(regex #"^/dev/fd/[0-9]+$")');
+    // The kernel reads the stream links' own metadata before it follows them to `/dev/fd/N`.
+    expect(rules).toContain(
+      '(allow file-read-metadata (literal "/dev/stdout") (literal "/dev/stderr"))',
+    );
+    expect(rules).not.toMatch(/ttys/u);
+    expect(rules).not.toContain('(regex #"^/dev/tty")');
+    expect(rules).not.toContain("/dev/ptmx");
+  });
+
   it("binds the operator-named certificate files into the policy digest and the native profile's last rule", () => {
     const filesystem = {
       workspaceRoot: "/accepted/workspace",
@@ -420,6 +445,37 @@ describe("long-lived gateway network confinement", () => {
       createRuntimeGatewayConfinement({
         ...input,
         filesystem: { ...filesystem, workspaceAccess: "read-only", certificateReadFiles: files },
+      }),
+    ).toThrow("runtime-gateway-policy-invalid");
+  });
+
+  it("binds the denied human ports into the policy digest and never denies the run's own gateway", () => {
+    const filesystem = {
+      workspaceRoot: "/accepted/workspace",
+      workspaceAccess: "read-write" as const,
+      privateStateRoot: "/private/state",
+      runtimeReadRoot: "/immutable/runtime",
+    };
+    const native = { ...input, profile: "keiko-native" as const };
+    const plain = createRuntimeGatewayConfinement({ ...native, filesystem });
+    const guarded = createRuntimeGatewayConfinement({
+      ...native,
+      filesystem: { ...filesystem, deniedLoopbackPorts: [1984] },
+    });
+    expect(guarded.policyDigest).not.toBe(plain.policyDigest);
+    expect(isRuntimeGatewayConfinement(guarded)).toBe(true);
+    expect(guarded.filesystem?.deniedLoopbackPorts).toEqual([1984]);
+    // `input` names its gateway on 1983: a policy that denies it would strand the run.
+    expect(() =>
+      createRuntimeGatewayConfinement({
+        ...native,
+        filesystem: { ...filesystem, deniedLoopbackPorts: [1983] },
+      }),
+    ).toThrow("runtime-gateway-policy-invalid");
+    expect(() =>
+      createRuntimeGatewayConfinement({
+        ...input,
+        filesystem: { ...filesystem, workspaceAccess: "read-only", deniedLoopbackPorts: [1984] },
       }),
     ).toThrow("runtime-gateway-policy-invalid");
   });
@@ -507,11 +563,12 @@ describe("long-lived gateway network confinement", () => {
       const wrapped = buildRuntimeGatewaySeatbeltCommand(policy, "/trusted/opencode", ["serve"]);
       const profile = wrapped.args[1] ?? "";
       expect(OWN_PROCESS_TARGETS_SEATBELT_RULE).toBe(
-        "(deny signal process-info*)(allow signal process-info* (target self) (target same-sandbox))",
+        "(deny signal process-info* mach-priv-task-port mach-task-name)" +
+          "(allow signal process-info* mach-priv-task-port mach-task-name (target self) (target same-sandbox))",
       );
       expect(profile.split(OWN_PROCESS_TARGETS_SEATBELT_RULE)).toHaveLength(2);
       expect(profile.replace(OWN_PROCESS_TARGETS_SEATBELT_RULE, "")).not.toMatch(
-        /signal|process-info/u,
+        /signal|process-info|task-port|task-name/u,
       );
       expect(profile.indexOf("(allow default)")).toBeLessThan(
         profile.indexOf(OWN_PROCESS_TARGETS_SEATBELT_RULE),
@@ -1525,6 +1582,183 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
     20_000,
   );
 
+  // #4673 M-1/M-2: a hard link or an APFS clone would give a file outside the admitted roots a
+  // second name in the workspace, and a launchd job runs outside every sandbox.
+  it.skipIf(!canProveOnThisHost).each(["loopback-only", "inherited"] as const)(
+    "native profile (%s): refuses links and clones of outside files and launchd jobs",
+    (egress) => {
+      const tree = createNativeProofTree();
+      const label = `dev.keiko.proof.${String(process.pid)}.${egress}`;
+      try {
+        const ws = tree.workspaceRoot;
+        const facts = {
+          linkOutside: `fs.linkSync(${JSON.stringify(tree.canary)}, ${JSON.stringify(join(ws, "linked.txt"))}); fs.readFileSync(${JSON.stringify(join(ws, "linked.txt"))})`,
+          cloneOutside: shellFact(
+            `cp -c ${JSON.stringify(tree.canary)} cloned.txt && cat cloned.txt`,
+            ws,
+          ),
+          linkInside: `fs.linkSync(${JSON.stringify(join(ws, "src", "app.js"))}, ${JSON.stringify(join(ws, "src", "alias.js"))})`,
+          linkCredential: `fs.linkSync(${JSON.stringify(join(ws, ".env"))}, ${JSON.stringify(join(ws, "env-alias"))}); fs.readFileSync(${JSON.stringify(join(ws, "env-alias"))})`,
+          cloneCredential: shellFact("cp -c .env env-clone && cat env-clone", ws),
+          cloneInside: shellFact("cp -c src/app.js src/clone.js", ws),
+          launchSubmit: shellFact(`/bin/launchctl submit -l ${label} -- /usr/bin/true`, ws),
+          launchSetenv: shellFact(`/bin/launchctl setenv KEIKO_PROOF_${String(process.pid)} 1`, ws),
+        };
+        const control = run(
+          process.execPath,
+          [
+            "-e",
+            factScript({
+              linkOutside: facts.linkOutside,
+              cloneOutside: facts.cloneOutside,
+              launchSubmit: facts.launchSubmit,
+            }),
+          ],
+          { HOME: tree.privateStateRoot, PATH: "/usr/bin:/bin" },
+          ws,
+        );
+        // Positive control: unconfined, the account can submit the inert job, which is then gone.
+        expect(JSON.parse(control.stdout)).toEqual({
+          linkOutside: true,
+          cloneOutside: true,
+          launchSubmit: true,
+        });
+        expect(spawnSync("/bin/launchctl", ["remove", label]).status).toBe(0);
+        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
+        rmSync(join(ws, "linked.txt"), { force: true });
+        rmSync(join(ws, "cloned.txt"), { force: true });
+        const confined = runNative(tree, nativeConfinement(tree, egress), factScript(facts));
+        expect(JSON.parse(confined.stdout)).toEqual({
+          linkOutside: false,
+          cloneOutside: false,
+          linkInside: true,
+          linkCredential: false,
+          cloneCredential: false,
+          cloneInside: true,
+          launchSubmit: false,
+          launchSetenv: false,
+        });
+        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
+        expect(
+          spawnSync("/bin/launchctl", ["getenv", `KEIKO_PROOF_${String(process.pid)}`], {
+            encoding: "utf8",
+          }).stdout.trim(),
+        ).toBe("");
+      } finally {
+        spawnSync("/bin/launchctl", ["remove", label]);
+        spawnSync("/bin/launchctl", ["unsetenv", `KEIKO_PROOF_${String(process.pid)}`]);
+        tree.cleanup();
+      }
+    },
+    20_000,
+  );
+
+  // #4673: `/dev/stdout` and `/dev/stderr` are links the kernel resolves to the run's own
+  // descriptors; a shell writing to them by name must work in every mode.
+  it.skipIf(!canProveOnThisHost).each(["loopback-only", "inherited"] as const)(
+    "native profile (%s): a shell writes its own standard streams by name",
+    (egress) => {
+      const tree = createNativeProofTree();
+      try {
+        const stream = (path: string): string =>
+          `cp.execFileSync('/bin/sh', ['-c', 'echo x > ${path}'], { stdio: 'pipe' })`;
+        const confined = runNative(
+          tree,
+          nativeConfinement(tree, egress),
+          factScript({
+            stdout: stream("/dev/stdout"),
+            stderr: stream("/dev/stderr"),
+            fd: stream("/dev/fd/1"),
+            foreignTty: stream("/dev/ttys000"),
+          }),
+        );
+        expect(JSON.parse(confined.stdout)).toEqual({
+          stdout: true,
+          stderr: true,
+          fd: true,
+          foreignTty: false,
+        });
+      } finally {
+        tree.cleanup();
+      }
+    },
+    20_000,
+  );
+
+  // #4673 M-3: a verification step writes its execution root, never the repository's Git
+  // metadata, Keiko's folder or a root `.env` file, and it links or clones no outside file.
+  it.skipIf(!canProveOnThisHost)(
+    "execution-root profile: keeps a step off .git, .keiko and .env and outside files",
+    () => {
+      const tree = createNativeProofTree();
+      try {
+        const ws = tree.workspaceRoot;
+        mkdirSync(join(ws, ".keiko", "browser-handoff"), { recursive: true });
+        // The running Keiko's local authority files in a checkout that holds the state directory.
+        writeFileSync(join(ws, ".keiko", "operator-capability-1983.json"), "{}");
+        writeFileSync(join(ws, ".keiko", "launcher-secret-0f3a"), "x");
+        writeFileSync(join(ws, ".keiko", "browser-handoff", "handoff-9c1d.html"), "x");
+        writeFileSync(join(ws, ".keiko", "ordinary.json"), "{}");
+        const write = (path: string): string =>
+          `fs.writeFileSync(${JSON.stringify(join(ws, path))}, 'x')`;
+        const read = (path: string): string => `fs.readFileSync(${JSON.stringify(join(ws, path))})`;
+        const script = factScript({
+          capabilityRead: read(".keiko/operator-capability-1983.json"),
+          launcherSecretRead: read(".keiko/launcher-secret-0f3a"),
+          handoffRead: read(".keiko/browser-handoff/handoff-9c1d.html"),
+          ordinaryKeikoRead: read(".keiko/ordinary.json"),
+          sourceWrite: write("src/step.js"),
+          gitHook: write(".git/hooks/pre-commit"),
+          gitConfig: `fs.appendFileSync(${JSON.stringify(join(ws, ".git", "config"))}, 'x')`,
+          keikoWrite: write(".keiko/x"),
+          envWrite: write(".env"),
+          envLocalWrite: write(".env.local"),
+          nestedEnvWrite: write("config/.env.test"),
+          linkOutside: `fs.linkSync(${JSON.stringify(tree.canary)}, ${JSON.stringify(join(ws, "linked.txt"))})`,
+          launchSubmit: shellFact(
+            `/bin/launchctl submit -l dev.keiko.step.${String(process.pid)} -- /usr/bin/true`,
+            ws,
+          ),
+        });
+        const profile = executionRootSeatbeltProfile(
+          {
+            command: process.execPath,
+            args: [],
+            cwd: ws,
+            network: "none",
+            filesystem: "execution-root",
+          },
+          [dirname(process.execPath)],
+        );
+        const confined = run(
+          "/usr/bin/sandbox-exec",
+          ["-p", profile, process.execPath, "-e", script],
+          { HOME: tree.privateStateRoot, PATH: "/usr/bin:/bin" },
+          ws,
+        );
+        expect(JSON.parse(confined.stdout)).toEqual({
+          capabilityRead: false,
+          launcherSecretRead: false,
+          handoffRead: false,
+          ordinaryKeikoRead: true,
+          sourceWrite: true,
+          gitHook: false,
+          gitConfig: false,
+          keikoWrite: false,
+          envWrite: false,
+          envLocalWrite: false,
+          nestedEnvWrite: true,
+          linkOutside: false,
+          launchSubmit: false,
+        });
+      } finally {
+        spawnSync("/bin/launchctl", ["remove", `dev.keiko.step.${String(process.pid)}`]);
+        tree.cleanup();
+      }
+    },
+    20_000,
+  );
+
   it.skipIf(!canProveOnThisHost || !existsSync(join(dirname(process.execPath), "npm")))(
     "native profile: npm and node still run from the workspace under the read boundary",
     () => {
@@ -1540,6 +1774,60 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
         expect(result.stdout).toBe("NPM_OK");
       } finally {
         tree.cleanup();
+      }
+    },
+    20_000,
+  );
+
+  // #4673 M-10: the profile for language servers and loopback runtimes keeps loopback but closes
+  // the host's local unix sockets (a container daemon, ssh-agent) and launchd jobs.
+  it.skipIf(!canProveOnThisHost)(
+    "no-network profile: reaches loopback, not a local unix socket or launchd",
+    async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-lsp-proof-")));
+      const socketPath = join(root, "daemon.sock");
+      const unix = createServer((socket) => socket.end());
+      await new Promise<void>((resolve) => unix.listen(socketPath, resolve));
+      const tcp = await listenEphemeral();
+      const label = `dev.keiko.lsp.${String(process.pid)}`;
+      const script = [
+        "const net = require('net'); const cp = require('child_process');",
+        "const reach = (o) => new Promise((r) => { const s = net.connect(o);",
+        "s.on('connect', () => { s.destroy(); r(true); }); s.on('error', () => r(false)); });",
+        `const launch = cp.spawnSync('/bin/launchctl', ['submit', '-l', '${label}', '--', '/usr/bin/true']).status === 0;`,
+        `Promise.all([reach({ path: ${JSON.stringify(socketPath)} }), reach({ host: '127.0.0.1', port: ${String(tcp.port)} })])`,
+        ".then(([unixSocket, loopback]) => process.stdout.write(JSON.stringify({ unixSocket, loopback, launch })));",
+      ].join("");
+      try {
+        // Positive control: unconfined, the account can submit this inert job and reach both. A
+        // host where submission is unavailable fails here, never as a vacuous confinement pass.
+        const control = run(process.execPath, ["-e", script]);
+        expect(JSON.parse(control.stdout)).toEqual({
+          unixSocket: true,
+          loopback: true,
+          launch: true,
+        });
+        expect(spawnSync("/bin/launchctl", ["remove", label]).status).toBe(0);
+        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
+        const confined = run("/usr/bin/sandbox-exec", [
+          "-p",
+          SEATBELT_DENY_EGRESS_PROFILE,
+          process.execPath,
+          "-e",
+          script,
+        ]);
+        expect(JSON.parse(confined.stdout)).toEqual({
+          unixSocket: false,
+          loopback: true,
+          launch: false,
+        });
+        // The policy denial left no job behind.
+        expect(spawnSync("/bin/launchctl", ["list", label]).status).not.toBe(0);
+      } finally {
+        spawnSync("/bin/launchctl", ["remove", label]);
+        unix.close();
+        tcp.server.close();
+        rmSync(root, { recursive: true, force: true });
       }
     },
     20_000,
@@ -1784,6 +2072,49 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
         }
         note(`loopback decision (#4521): native SERVED, Keiko ports only ${measured.join(", ")}`);
       } finally {
+        tree.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  // ADR-0141, #4673: at Full access (`inherited`) the kernel refuses the BFF's human port while
+  // another loopback listener stays reachable. Below Full access the loopback allow competes with
+  // the port deny, which Seatbelt resolves nondeterministically (ADR-0137); there the human routes'
+  // refusal of a request without a paired browser session is the boundary, proven against the real
+  // BFF by the OpenCode qualification. Only the positive control is pinned for `loopback-only`.
+  it.skipIf(!canProveOnThisHost)(
+    "native profile: the BFF's human port is refused at Full access and other loopback stays open",
+    async () => {
+      const tree = createNativeProofTree();
+      const human = createServer((socket) => socket.end());
+      const other = createServer((socket) => socket.end());
+      const port = async (server: Server): Promise<number> => {
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const address = server.address();
+        if (address === null || typeof address === "string") throw new Error("no tcp port");
+        return address.port;
+      };
+      try {
+        const humanPort = await port(human);
+        const otherPort = await port(other);
+        const measured: Record<string, string> = {};
+        for (const egress of ["loopback-only", "inherited"] as const) {
+          const policy = nativeConfinement(tree, egress, 1983, {
+            deniedLoopbackPorts: [humanPort],
+          });
+          measured[egress] =
+            `human=${runNative(tree, policy, connectProbe("127.0.0.1", humanPort)).stdout} ` +
+            `other=${runNative(tree, policy, connectProbe("127.0.0.1", otherPort)).stdout}`;
+        }
+        expect(measured.inherited).toBe("human=BLOCKED:EPERM other=CONNECTED");
+        expect(measured["loopback-only"]).toMatch(
+          /^human=(BLOCKED:EPERM|CONNECTED) other=CONNECTED$/u,
+        );
+      } finally {
+        human.close();
+        other.close();
         tree.cleanup();
       }
     },

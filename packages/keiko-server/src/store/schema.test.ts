@@ -212,7 +212,14 @@ it("upgrades an existing v40 run and admits only the closed verification settlem
   runMigrations(db);
   expect(
     db.prepare("SELECT * FROM coding_runtime_snapshots WHERE run_id = ?").get("run-v41"),
-  ).toEqual({ ...before, verification_gap: null, stop_cause: null, verification_gap_detail: null });
+  ).toEqual({
+    ...before,
+    verification_gap: null,
+    stop_cause: null,
+    verification_gap_detail: null,
+    workbench_slot: 0,
+    workspace_id: null,
+  });
   settle("verification-not-evidenced");
   expect(
     db.prepare("SELECT failure_code FROM coding_runtime_snapshots WHERE run_id = ?").get("run-v41"),
@@ -305,6 +312,9 @@ describe("v40 migration — edit refusal causes (F5, #3873)", () => {
       verification_gap: null,
       stop_cause: null,
       verification_gap_detail: null,
+      // V95: a row written before parallel Workbenches belongs to slot 0.
+      workbench_slot: 0,
+      workspace_id: null,
     });
     const indexes = db
       .prepare(
@@ -659,6 +669,9 @@ describe("v40 migration — terminal run causes (F9, #3873)", () => {
       verification_gap: null,
       stop_cause: null,
       verification_gap_detail: null,
+      // V95: a row written before parallel Workbenches belongs to slot 0.
+      workbench_slot: 0,
+      workspace_id: null,
     });
     const indexes = db
       .prepare(

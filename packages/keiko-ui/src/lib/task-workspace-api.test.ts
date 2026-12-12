@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
   clearActiveTaskWorkspace,
   fetchRepositoryBaseBranch,
@@ -323,5 +324,39 @@ describe("selectFolderWorkspace", () => {
       root: "/plain",
       requestedBy: "u",
     });
+  });
+});
+
+describe("Coding Workbench slot (owner decision 2026-12-12)", () => {
+  function headerOf(init: RequestInit): string | null {
+    return new Headers(init.headers).get(WORKBENCH_SLOT_HEADER);
+  }
+
+  it("names a further Workbench's slot on every pointer call and keeps it out of the body", async () => {
+    const view = { active: null };
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(jsonOk(view)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getActiveTaskWorkspace(3);
+    expect(headerOf(lastInit(fetchMock))).toBe("3");
+
+    await setActiveTaskWorkspace({ workspaceId: "ws-1", requestedBy: "op", workbenchSlot: 3 });
+    expect(headerOf(lastInit(fetchMock))).toBe("3");
+    expect(JSON.parse(String(lastInit(fetchMock).body))).toEqual({
+      workspaceId: "ws-1",
+      requestedBy: "op",
+    });
+
+    await clearActiveTaskWorkspace(3);
+    expect(headerOf(lastInit(fetchMock))).toBe("3");
+  });
+
+  it("sends the first Workbench's calls exactly as before, with no slot header", async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(jsonOk({ active: null })));
+    vi.stubGlobal("fetch", fetchMock);
+    await getActiveTaskWorkspace(0);
+    expect(headerOf(lastInit(fetchMock))).toBeNull();
+    await getActiveTaskWorkspace();
+    expect(headerOf(lastInit(fetchMock))).toBeNull();
   });
 });

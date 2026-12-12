@@ -986,6 +986,8 @@ describe("node git mutation adapter — the bound commit leaves the repository a
       });
 
       expect(result.outcome).toBe("failed");
+      // Another Git operation (another Workbench on this repository) is a conflict to retry.
+      expect(result.errorCode).toBe("conflict");
       expect(causes).toEqual(["index-locked"]);
       expect(gitIn(repo, ["rev-parse", "HEAD"]).trim()).toBe(before);
       expect(readFileSync(lock, "utf8")).toBe("other");
@@ -1361,6 +1363,18 @@ describe("node git mutation adapter — verified unstage", () => {
     expect(unstaged.outcome).toBe("succeeded");
     expect(git(["diff", "--cached", "--name-only"]).trim()).toBe("");
     expect(git(["status", "--short"])).toContain("?? b.txt");
+  });
+
+  it("answers a conflict, changes nothing and keeps the lock while another Git operation holds the index", async () => {
+    const verified = await reviewedState();
+    const lock = join(root, ".git", "index.lock");
+    writeFileSync(lock, "other");
+    const index = readFileSync(join(root, ".git", "index"));
+    const unstaged = await adapter().unstage({ pathspecs: ["b.txt"], verified });
+    expect(unstaged.outcome).toBe("failed");
+    expect(unstaged.errorCode).toBe("conflict");
+    expect(readFileSync(lock, "utf8")).toBe("other");
+    expect(readFileSync(join(root, ".git", "index")).equals(index)).toBe(true);
   });
 
   it.each(Object.keys(DRIFTS))(

@@ -269,6 +269,7 @@ export const DE_MESSAGES = {
   "window.type.runtime.title": "Laufzeit",
   "window.type.runtime.desc": "Laufzeit, Git, Aufgaben und Audit",
   "window.type.coding.title": "Coding Workbench",
+  "window.type.coding.numbered": "Coding Workbench {number}",
   "window.type.coding.desc": "Coding-Agenten steuern",
   "window.type.containerStatus.title": "Container",
   "window.type.containerStatus.desc": "Status und Diagnose der Container-Engine",
@@ -714,6 +715,19 @@ export const DE_MESSAGES = {
   "select.placeholder": "Option auswählen",
   "workspace.empty.newChat": "Neuen Chat beginnen",
   "workspace.notice.dismiss": "Arbeitsbereichshinweis schließen",
+  "workspace.typeLimit.chat.title": "{limit} Chats sind geöffnet",
+  "workspace.typeLimit.chat.body":
+    "Keiko hält bis zu {limit} Chats gleichzeitig offen. Schließe einen, dann öffnet sich dein neuer Chat an seiner Stelle. Ein geschlossener Chat bleibt im Chatverlauf.",
+  "workspace.typeLimit.coding.title": "{limit} Coding Workbenches sind geöffnet",
+  "workspace.typeLimit.coding.body":
+    "Keiko führt bis zu {limit} Coding Workbenches gleichzeitig aus. Schließe eine Workbench, deren Aufgabe erledigt ist, und öffne dann die neue.",
+  "workspace.typeLimit.list": "Geöffnete Fenster dieser Art",
+  "workspace.typeLimit.untitled": "{type} {index}",
+  "workspace.typeLimit.show": "Anzeigen",
+  "workspace.typeLimit.showNamed": "{title} anzeigen",
+  "workspace.typeLimit.replace": "Schließen und neu öffnen",
+  "workspace.typeLimit.replaceNamed": "{title} schließen und den neuen Chat öffnen",
+  "workspace.typeLimit.dismiss": "Jetzt nicht",
   "workspace.windowLimitReached":
     "Im Arbeitsbereich sind bereits {limit} Fenster geöffnet. Schließe ein Fenster und versuche es erneut.",
   "workspace.empty.description": "Der Workspace ist leer. Öffne ein Fenster, um zu beginnen.",

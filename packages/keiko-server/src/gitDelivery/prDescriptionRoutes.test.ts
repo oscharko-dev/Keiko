@@ -19,7 +19,9 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDefaultChatCapability } from "@oscharko-dev/keiko-model-gateway";
+import type { PrDescriptionArtifact } from "@oscharko-dev/keiko-contracts";
 import type { GitPullRequestBodyAdapter } from "@oscharko-dev/keiko-tools";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ServerLogEvent } from "../observability/index.js";
 import {
   buildRedactor,
@@ -37,8 +39,12 @@ import type {
   GitDeliveryDescriptionAuthorityScope,
   GitDeliveryRunAuthorityPort,
 } from "./runBoundAuthority.js";
+import { descriptionAuthorityEnvelopeDigest } from "./runBoundAuthority.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
-import { CodingRuntimeAuthorityService } from "../coding-runtime/runtimeAuthorityService.js";
+import {
+  CodingRuntimeAuthorityService,
+  type CodingRuntimeTrustedContext,
+} from "../coding-runtime/runtimeAuthorityService.js";
 import {
   createCodingRuntimeControlPlane,
   type CodingRuntimeHost,
@@ -53,13 +59,20 @@ import {
   createHandlePrDescriptionReview,
   createHandlePrDescriptionStatus,
   reconcileDescriptionStatusAsReader,
+  resolvePrDescriptionApplicationServiceForContext,
   resolvePrDescriptionApplicationServiceForRequest,
   type PrDescriptionRouteOptions,
 } from "./prDescriptionRoutes.js";
 import { resolveProjectWorkspace } from "./execution.js";
 import { withMarkdownSkillRequestAuthority } from "../markdown-skill-authority.js";
 import { DescriptionFixture } from "./prDescriptionTestSupport.js";
-import type { PrDescriptionApplicationService } from "./prDescriptionTypes.js";
+import { createPrDescriptionApplicationService } from "./prDescriptionService.js";
+import type {
+  PrDescriptionApplicationService,
+  PrDescriptionContext,
+  PrDescriptionPreview,
+} from "./prDescriptionTypes.js";
+import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -136,6 +149,236 @@ function body(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   };
 }
 
+function bindDescriptionWorkbench(deps: UiHandlerDeps, root: string): ActiveWorkspaceView {
+  const instance = deps.workspaceLifecycle?.selectLocal?.({
+    root,
+    branch: "feature",
+    requestedBy: "test-operator",
+  });
+  if (instance?.binding.activeRoot !== root) throw new Error("Expected a bound Workbench");
+  return instance;
+}
+
+function primaryAuthorityContext(
+  active: ActiveWorkspaceView,
+  nowMs: number,
+): CodingRuntimeTrustedContext {
+  const root = active.binding.activeRoot;
+  return {
+    operatorId: "test-operator",
+    taskId: "primary-task",
+    projectId: root,
+    projectDigest: sha256Hex(root),
+    workspaceId: active.instance.workspaceId,
+    workspaceRoot: root,
+    branchRef: "feature",
+    branchHeadDigest: sha256Hex(active.instance.lastVerifiedHead ?? "unborn"),
+    branch: {
+      headRef: "feature",
+      baseRef: "main",
+      allowDetachedHead: false,
+      allowedPrefixes: ["feature"],
+    },
+    deploymentCeiling: "autonomous-delivery",
+    runtimeSource: "keiko-sidecar",
+    actionClasses: ["workspace-read", "workspace-write"],
+    connectorScopes: [],
+    modelProfile: {
+      profileId: "local-model",
+      source: "keiko-model-gateway",
+      supportsStreaming: true,
+      supportsToolCalling: true,
+    },
+    commandPolicy: {
+      mode: "deny",
+      allow: [],
+      deny: [],
+      maxCommandTimeoutMs: 1,
+      requirePerCommandApproval: true,
+    },
+    networkPolicy: { mode: "deny-all", allowLoopback: false, connectorScopes: [] },
+    gates: ["human-approval"],
+    budget: { maxRuntimeMs: 60_000, maxToolCalls: 10, maxPatchBytes: 65_536 },
+    expiresAt: new Date(nowMs + 60_000).toISOString(),
+  };
+}
+
+function executingPrimaryAuthority(active: ActiveWorkspaceView): CodingRuntimeAuthorityService {
+  const authority = new CodingRuntimeAuthorityService(new EditorAgentAuthorityRegistry());
+  const runId = "run-1001";
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const minted = authority.mintConfirmedStartForRun(
+    runId,
+    {
+      schemaVersion: "1",
+      command: "start",
+      requestId: "request-primary",
+      taskIntent: "Work on the primary repository",
+      requestedMode: "supervised-coding",
+      modelSource: "keiko-model-gateway",
+    },
+    primaryAuthorityContext(active, nowMs),
+    sha256Hex("approved-primary-intent"),
+    nowIso,
+  );
+  expect(minted).toMatchObject({ ok: true });
+  authority.transition(runId, "ready", nowIso);
+  authority.transition(runId, "running", nowIso);
+  expect(authority.gitDeliveryAuthorityPort().current(nowIso)?.workspaceRoot).toBe(
+    active.binding.activeRoot,
+  );
+  return authority;
+}
+
+interface HeldSecondaryDescription {
+  readonly request: Record<string, unknown>;
+  readonly held: PrDescriptionPreview;
+  readonly scope: GitDeliveryDescriptionAuthorityScope;
+}
+
+async function holdSecondaryDescription(
+  deps: UiHandlerDeps,
+  active: ActiveWorkspaceView,
+  authority: CodingRuntimeAuthorityService,
+  options: PrDescriptionRouteOptions,
+): Promise<HeldSecondaryDescription> {
+  const artifact = await fixture.generateArtifact();
+  const { snapshotDigest } = artifact.binding;
+  const runId = "run-1002";
+  const scope: GitDeliveryDescriptionAuthorityScope = {
+    remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+    pr: { ownerAndRepo: "owner/repo", prNumber: 123 },
+    snapshotDigest,
+    originatingRunId: runId,
+  };
+  const port = authority.gitDeliveryDescriptionAuthorityPort();
+  authority.mintGitDeliveryDescriptionAuthority({
+    scope,
+    requestedMode: "supervised-coding",
+    deploymentCeiling: "autonomous-delivery",
+    nowIso: new Date().toISOString(),
+  });
+  const stillAuthorized = (): boolean =>
+    deps.workspaceLifecycle?.getBoundWorkspace?.(active.instance.workspaceId, runId)?.binding
+      .activeRoot === fixture.root && port.current(scope, new Date().toISOString()) !== undefined;
+  const request = { projectId, ownerAndRepo: "owner/repo", prNumber: 123, snapshotDigest };
+  const context: PrDescriptionContext = {
+    ...fixture.context,
+    accessScope: {},
+    authorityDigest: descriptionAuthorityEnvelopeDigest(scope),
+    correlationId: runId,
+    originatingRunId: runId,
+    stillAuthorized,
+  };
+  const resolved = resolvePrDescriptionApplicationServiceForContext(
+    deps,
+    request,
+    () => (stillAuthorized() ? context : undefined),
+    options,
+    scope,
+  );
+  if (!resolved.ok) throw new Error("Expected description holder for the secondary run");
+  const result = await resolved.service.previewArtifact(artifact);
+  expect(result).toMatchObject({ outcome: "preview" });
+  if (result.outcome !== "preview") throw new Error("Expected a held description preview");
+  return {
+    request: body({ snapshotDigest, proposalId: result.preview.proposalId }),
+    held: result.preview,
+    scope,
+  };
+}
+
+async function reviewAndApproveHeldDescription(
+  deps: UiHandlerDeps,
+  options: PrDescriptionRouteOptions,
+  { request, held }: HeldSecondaryDescription,
+): Promise<void> {
+  await expect(
+    createHandlePrDescriptionReview(options)(ctxFor(REVIEW, request), deps),
+  ).resolves.toEqual({
+    status: 200,
+    body: { outcome: "preview", preview: held },
+  });
+  await expect(
+    createHandlePrDescriptionApprove(options)(ctxFor(APPROVE, request), deps),
+  ).resolves.toMatchObject({ status: 200 });
+}
+
+async function expectHeldDescriptionDenied(
+  deps: UiHandlerDeps,
+  options: PrDescriptionRouteOptions,
+  request: Record<string, unknown>,
+): Promise<void> {
+  await expect(
+    createHandlePrDescriptionReview(options)(ctxFor(REVIEW, request), deps),
+  ).resolves.toMatchObject({
+    status: 403,
+    body: { error: { code: "GIT_DELIVERY_AUTHORITY_DENIED" } },
+  });
+  await expect(
+    createHandlePrDescriptionApply(options)(ctxFor(APPLY, request), deps),
+  ).resolves.toMatchObject({
+    status: 403,
+    body: { error: { code: "GIT_DELIVERY_AUTHORITY_DENIED" } },
+  });
+  expect(fixture.writes).toEqual([]);
+}
+
+async function applyHeldDescription(
+  deps: UiHandlerDeps,
+  options: PrDescriptionRouteOptions,
+  { request }: HeldSecondaryDescription,
+): Promise<void> {
+  await expectHeldDescriptionDenied(deps, options, {
+    ...request,
+    snapshotDigest: sha256Hex("different snapshot"),
+  });
+  const apply = await createHandlePrDescriptionApply(options)(ctxFor(APPLY, request), deps);
+  expect(apply).toMatchObject({ status: 200, body: { outcome: "observed" } });
+  expect(fixture.writes).toHaveLength(1);
+  expect(fixture.status?.state).toBe("current");
+}
+
+async function retainDescriptionForOrigin(
+  deps: UiHandlerDeps,
+  artifact: PrDescriptionArtifact,
+  scope: GitDeliveryDescriptionAuthorityScope,
+  current: () => boolean,
+): Promise<{ service: PrDescriptionApplicationService; request: Record<string, unknown> }> {
+  const { snapshotDigest, originatingRunId } = scope;
+  if (originatingRunId === undefined) throw new Error("Missing originating run");
+  const target = { projectId, ownerAndRepo: "owner/repo", prNumber: 123, snapshotDigest };
+  const context: PrDescriptionContext = {
+    ...fixture.context,
+    accessScope: {},
+    authorityDigest: descriptionAuthorityEnvelopeDigest(scope),
+    correlationId: originatingRunId,
+    originatingRunId,
+    stillAuthorized: (): boolean =>
+      current() &&
+      deps.gitDeliveryDescriptionAuthority?.current(scope, new Date().toISOString()) !== undefined,
+  };
+  const resolution = resolvePrDescriptionApplicationServiceForContext(
+    deps,
+    target,
+    () => (context.stillAuthorized() ? context : undefined),
+    {
+      serviceFactory: (current) =>
+        createPrDescriptionApplicationService({ ...fixture.options, context: current }),
+    },
+    scope,
+  );
+  if (!resolution.ok) throw new Error("Expected description holder for the originating run");
+  const retained = await resolution.service.previewArtifact(artifact);
+  if (retained.outcome !== "preview")
+    throw new Error("Expected a held description for the originating run");
+  return {
+    service: resolution.service,
+    request: body({ snapshotDigest, proposalId: retained.preview.proposalId }),
+  };
+}
+
 // Minimal server-owned lifecycle surface for a `CodingRuntimeControlPlane` composition test that
 // never exercises the manager/launch resolver itself — only `gitDeliveryDescriptionAuthority`'s
 // threading through `createCodingRuntimeControlPlane` matters here (the manager/lifecycle wiring
@@ -203,6 +446,105 @@ describe("pr-description routes — mount (#3399)", () => {
     );
 
     expect(review).toEqual({ status: 200, body: { outcome: "preview", preview: held } });
+  });
+
+  it.each(["current", "revoked"] as const)(
+    "uses the secondary run's %s description grant while the primary runs in another repository",
+    async (grant) => {
+      const state = mkdtempSync(join(tmpdir(), "keiko-description-workbench-"));
+      const primaryRepository = new DescriptionFixture({ ownerAndRepo: "owner/primary" });
+      const graph = buildUiHandlerDeps({
+        configPath: undefined,
+        uiDbPath: join(state, "keiko-ui.db"),
+        evidenceDir: join(state, "evidence"),
+        env: { KEIKO_PARALLEL_SESSION_LIMIT: "2" },
+      });
+      try {
+        graph.store.createProject(primaryRepository.root);
+        graph.store.createProject(fixture.root);
+        const second = graph.workbenchSelection?.(1);
+        if (second === undefined) throw new Error("Expected a second Workbench");
+        const primary = executingPrimaryAuthority(
+          bindDescriptionWorkbench(graph, primaryRepository.root),
+        );
+        const secondary = bindDescriptionWorkbench(second, fixture.root);
+        const retention = new CodingRuntimeAuthorityService(new EditorAgentAuthorityRegistry());
+        const gitDeliveryAuthority = primary.gitDeliveryAuthorityPort();
+        Object.assign(graph, {
+          gitDeliveryAuthority,
+          gitDeliveryDescriptionAuthority: retention.gitDeliveryDescriptionAuthorityPort(),
+        });
+        const serviceFactory = vi.fn((context: () => PrDescriptionContext | undefined) =>
+          createPrDescriptionApplicationService({ ...fixture.options, context }),
+        );
+        const options = { serviceFactory };
+        const held = await holdSecondaryDescription(second, secondary, retention, options);
+        await reviewAndApproveHeldDescription(graph, options, held);
+        if (grant === "revoked") {
+          retention.revokeGitDeliveryDescriptionAuthority(held.scope);
+          await expectHeldDescriptionDenied(graph, options, held.request);
+        } else {
+          await applyHeldDescription(graph, options, held);
+        }
+        expect(serviceFactory).toHaveBeenCalledOnce();
+        expect(gitDeliveryAuthority.current(new Date().toISOString())?.runId).toBe("run-1001");
+      } finally {
+        await graph.dispose?.();
+        primaryRepository.close();
+        rmSync(state, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("requires each background proposal's originating grant for the same PR snapshot", async () => {
+    const artifact = await fixture.generateArtifact();
+    const scope: GitDeliveryDescriptionAuthorityScope = {
+      remoteDigest: codingWorkbenchRemoteDigest("owner/repo"),
+      pr: { ownerAndRepo: "owner/repo", prNumber: 123 },
+      snapshotDigest: artifact.binding.snapshotDigest,
+    };
+    const retention = new CodingRuntimeAuthorityService(new EditorAgentAuthorityRegistry());
+    const firstScope = { ...scope, originatingRunId: "run-1001" };
+    const secondScope = { ...scope, originatingRunId: "run-1002" };
+    for (const grant of [scope, firstScope, secondScope]) {
+      retention.mintGitDeliveryDescriptionAuthority({
+        scope: grant,
+        requestedMode: "supervised-coding",
+        deploymentCeiling: "autonomous-delivery",
+        nowIso: new Date().toISOString(),
+      });
+    }
+    const graph = deps({
+      gitDeliveryAuthority: undefined,
+      gitDeliveryDescriptionAuthority: retention.gitDeliveryDescriptionAuthorityPort(),
+    });
+    let firstCurrent = true;
+    const first = await retainDescriptionForOrigin(graph, artifact, firstScope, () => firstCurrent);
+    const second = await retainDescriptionForOrigin(graph, artifact, secondScope, () => true);
+    const approve = createHandlePrDescriptionApprove();
+    const review = createHandlePrDescriptionReview();
+    await expect(approve(ctxFor(APPROVE, first.request), graph)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(second.service).not.toBe(first.service);
+    expect(first.service.matchesApproval(String(first.request.proposalId))).toBe(true);
+    expect(second.service.matchesApproval(String(second.request.proposalId))).toBe(false);
+    await expect(approve(ctxFor(APPROVE, second.request), graph)).resolves.toMatchObject({
+      status: 200,
+    });
+    firstCurrent = false;
+    await expect(review(ctxFor(REVIEW, first.request), graph)).resolves.toMatchObject({
+      status: 409,
+    });
+    retention.revokeGitDeliveryDescriptionAuthority(firstScope);
+    await expectHeldDescriptionDenied(graph, {}, first.request);
+    await expect(review(ctxFor(REVIEW, second.request), graph)).resolves.toMatchObject({
+      status: 200,
+    });
+    expect(second.service.matchesApproval(String(second.request.proposalId))).toBe(true);
+    await expect(
+      createHandlePrDescriptionApply()(ctxFor(APPLY, second.request), graph),
+    ).resolves.toMatchObject({ status: 200, body: { outcome: "observed" } });
   });
 
   it("returns the closed unknown-proposal result when no matching preview is held", async () => {
@@ -1015,6 +1357,7 @@ describe("pr-description routes — an apply that rejects is logged as failed an
       previewArtifact: () => Promise.resolve({ outcome: "preview", preview }),
       holdDraftArtifact: () => undefined,
       reviewDraft: () => undefined,
+      hasHeldApplication: () => false,
       review: () => undefined,
       issueApproval: () => undefined,
       matchesApproval: () => false,

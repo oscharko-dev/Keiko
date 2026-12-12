@@ -1,5 +1,5 @@
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -280,6 +280,27 @@ describe("POST /api/editor/workspace-search", () => {
     const body = result.body as { readonly results: readonly { path: string; snippet: string }[] };
     expect(body.results[0]?.path, JSON.stringify(body)).toBe("src/managed.ts");
     expect(body.results[0]?.snippet).toContain("managedNeedle");
+  });
+
+  it("admits an Editor delegation for exactly its own managed worktree (#4673)", async () => {
+    const fixture = await managedSearchFixture();
+    const body = searchBody({ root: fixture.managedWorktree, query: "managedNeedle" });
+    const delegated = await handleEditorWorkspaceSearch(
+      { ...postContext(body), delegatedManagedRoot: realpathSync(fixture.managedWorktree) },
+      fixture.deps,
+    );
+    expect(delegated.status).toBe(200);
+    const found = delegated.body as { readonly results: readonly { path: string }[] };
+    expect(found.results[0]?.path, JSON.stringify(found)).toBe("src/managed.ts");
+
+    // Another delegated root, or no session and no delegation, is refused.
+    for (const ctx of [
+      { ...postContext(body), delegatedManagedRoot: realpathSync(root) },
+      postContext(body),
+    ]) {
+      ctx.req.headers = {};
+      expect((await handleEditorWorkspaceSearch(ctx, fixture.deps)).status).toBe(403);
+    }
   });
 
   it("returns literal search results with bounded snippets", async () => {

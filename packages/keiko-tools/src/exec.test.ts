@@ -556,7 +556,11 @@ describe.runIf(process.platform === "darwin")("native profile containment only",
         childDenied: true,
       });
       expectConfinedTemporaryDirectory(facts);
-      expect(result.profile).toContain("(deny signal process-info*)");
+      expect(result.profile).toContain(
+        "(deny signal process-info* mach-priv-task-port mach-task-name)" +
+          "(allow signal process-info* mach-priv-task-port mach-task-name " +
+          "(target self) (target same-sandbox))",
+      );
       expect(result.profile).toContain("(deny file-read* file-write* network*");
     } finally {
       rmSync(outside, { recursive: true, force: true });
@@ -705,7 +709,11 @@ describe.runIf(process.platform === "darwin")("native profile containment only",
       expect(result.stdout).toContain("owned-task-passed");
       expect(result.stderr).toBe("");
       expect(calls[0]?.[2]).toMatchObject({ shell: false, env: { PATH: path } });
-      expect(result.profile).toContain("(deny signal process-info*)");
+      expect(result.profile).toContain(
+        "(deny signal process-info* mach-priv-task-port mach-task-name)" +
+          "(allow signal process-info* mach-priv-task-port mach-task-name " +
+          "(target self) (target same-sandbox))",
+      );
       expect(result.profile).toContain("(deny file-read* file-write* network*");
     } finally {
       rmSync(caller, { recursive: true, force: true });

@@ -288,8 +288,34 @@ are unchanged because they bound one model request, not the run.
 Each adapter delegation has a fresh idempotency/replay
 identity. Before every delegation, the BFF re-resolves live facts and rejects task, workspace,
 project, branch, action/connector scope, budget, runtime source, or model source drift. Expiry,
-delegation replay, stop, and takeover fail closed. V1 permits exactly one active run per BFF; a
-concurrent start returns `active-run-conflict` deterministically.
+delegation replay, stop, and takeover fail closed. Each Coding Workbench slot permits exactly one
+active run; a concurrent start in the same slot returns `active-run-conflict` deterministically.
+**Parallel Workbenches — owner decision (2026-12-12, ADR-0187).**
+`KEIKO_PARALLEL_SESSION_LIMIT` remains 5 by default and 16 at maximum. Interactive requests name a
+Workbench selection with `x-keiko-workbench-slot` or `?workbenchSlot=`. An unavailable selection
+answers `409 WORKBENCH_SLOT_UNAVAILABLE`. A start persists the verified workspace identity and
+the digests of the binding and canonical root, and subsequent operations re-prove that binding by
+workspace id. The server routes capability and run-scoped requests by run identity. One local
+implementation of the run-host port owns runtime authority, supervision and per-run evidence. The
+Workbench keeps its selection and a serial admission lane. Reading an idle window allocates no
+run controller. A new run owns its controller, and its browser operations and content reads
+resolve by run id. Coding History checks the requested task's starting or executing run before
+completing it. A Jira input advances the originating run's revision after its prompt is persisted.
+Process-wide startup recovery, orphan sweep
+and scheduled continuations use the whole durable run ledger. Schedule controls use the live
+session owner or retained task even when the open Workbenches have no execution capacity.
+An acknowledged recovery stays addressable by run id and releases the workspace lifecycle guard.
+A retained Workbench PR description keeps its originating run's workspace proof and proposal
+state. Review and apply recheck the exact description grant and keep the existing approval binding.
+Grants for the same checkout and snapshot retain the producing run's mode and expiry independently.
+Manual and scheduled continuations recover a verified draft through the shared run ledger when its
+workspace, task, operator and Coding History conversation identify a unique source. A new
+conversation starts with its own draft history.
+The run host projects a native memory, process-count, or observation failure from its own
+supervisor. It records that cause after a proven reap, including when Stop or takeover joins the
+same reap. Shutdown waits for each active or preparing actor before closing MCP connections and
+the durable stores. ADR-0187 records the platform-specific
+accounting and enforcement rules.
 
 **Default envelope widened — owner decision (2026-10-07, PR #3876; the duration default is superseded below).** Raising the duration
 default widens the default Authority Envelope of every installation: four times the duration, and
@@ -1085,12 +1111,16 @@ and bounded, and it is never authority, because a later run mints, bounds and ap
 
 ### D5 — Process-tree ownership and platform qualification are fail-closed invariants
 
-The BFF process supervisor owns the complete spawned runtime process tree from the first spawn until
+Each run's local process supervisor owns its complete spawned runtime process tree from the first spawn until
 it has observed and recorded that every descendant is reaped. Stop, takeover, runtime crash, Keiko
 shutdown, and product update first revoke the run's Authority Envelope and block new delegations,
 then terminate the complete tree. A run reaches a terminal/reusable slot only after the supervisor
 proves tree exit. If complete exit cannot be proven, state becomes `recovery-required`; the active-run
 slot remains occupied and no replacement run may start until reconciliation proves reap.
+Command and verification runners schedule work across run ids so one run's queued work cannot take
+every admission opportunity. Keiko bounds its retained per-run evidence and runner output. Native
+process confinement follows the qualified platform. Per-tree RSS enforcement remains a qualification
+item.
 
 The `starting` state admits the same `stopping` path as an established run. Its server-owned
 startup cancellation signal covers asynchronous preparation, handshake and initial context loading;
@@ -2783,7 +2813,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   and a dev server a second process of the run calls both run natively and are refused `EPERM` under
   that rule (`runtime-gateway.test.ts`, "loopback decision"). What follows is published as a limit:
   below Full access a run's shell can reach any port a program on this machine serves on loopback,
-  a local forwarding proxy included. The child inherits the launcher's allowlisted
+  a local forwarding proxy included, with one kernel exception: the ports that serve Keiko's human
+  routes. The model gateway, tool facade, and repository and MCP relays are served on a dedicated
+  runtime loopback listener (`KEIKO_RUNTIME_PORT`) that answers runtime routes only and 404 for
+  everything else; the run's configuration names only that port. The macOS native profile denies
+  the BFF's own port and, in the dev lane, the runner's public proxy port after every network
+  allow, in every mode, Full access included; on Windows the supervisor relays a run only to the
+  runtime port. At the application level the runtime routes still verify run-bound credentials at
+  their own ingress, and the human BFF routes and voice upgrades require a paired browser session
+  in every operating mode ([ADR-0141](ADR-0141-authenticated-local-app-session-channel.md)), so the
+  authority boundary does not rest on either check alone. The child inherits the launcher's allowlisted
   environment (`PATH`, locale, `TZ`, `TERM`, `SHELL`) with the attested Git directory first, so the
   agent's shell finds the project's toolchains the way it does standalone; the mapped profiles
   still inherit nothing. An operator's explicit OpenSSL and FIPS configuration is kept as a
@@ -3309,9 +3348,10 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
       in: a retain keeps the narrower of the recorded and the settled run's mode, a new id takes the
       settled run's mode, and an edit through the store never widens it.
     - *The wake.* While Keiko runs, `CodingScheduledWakes` looks at the retained schedules every 15
-      seconds. A due schedule waits while any run holds the runtime slot (live, held for undo, or to
-      be recovered), while its task's workspace is not the active one or the task is not the
-      operator's, and for at least a minute after the task's previous wake. Otherwise the server
+      seconds across all retained tasks. A due schedule waits for its task's existing run to stop
+      holding the session, for run admission, for a verified workspace and operator binding, and
+      for at least a minute after the task's previous wake. The task's latest run identifies that
+      workspace. When these conditions hold, the server
       starts a scheduled continuation run: the ordinary start of the task's retained session, in the
       narrower of the schedule's consent and the requested mode of the task's latest run, clamped by
       the deployment ceiling like every start. This is the one start the server originates; it uses
@@ -3335,7 +3375,7 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     - *Evidence.* `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and
       `coding-runtime.schedule.lease` record closed outcomes, counts, durations and digests of the
       task and the schedule; never an id, a name, a cadence or a prompt.
-    - *Limits.* Nothing fires while Keiko is not running. A schedule due during a person's run fires
+    - *Limits.* A schedule fires while Keiko is running. A schedule due during its task's run fires
       after it, as its own wake run. A passed repeating slot fires once, late. A wake carries no Jira
       Pod or MCP selection of the run that created the schedule, and it keeps the delivery authority
       of the task it continues.

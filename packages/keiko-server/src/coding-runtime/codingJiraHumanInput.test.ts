@@ -9,6 +9,19 @@ import {
 import { privateJiraCustodyFixture } from "../../../../tests/support/jira-private-custody-fixture.js";
 import { response } from "../../../../tests/support/jira-managed-remote.js";
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
+import { DatabaseSync } from "node:sqlite";
+import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
+import { runMigrations } from "../store/schema.js";
+import {
+  createCodingRuntimeRunStore,
+  type CodingRuntimeRunStore,
+} from "./codingRuntimeSnapshotStore.js";
+import {
+  createCodingRuntimeControlPlane,
+  type CodingRuntimeControlPlane,
+} from "./codingRuntimeControlPlane.js";
+import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
+import { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
 
 const ownedStores: UiStore[] = [];
 afterEach(() => {
@@ -188,7 +201,7 @@ function heldInputFixture(operation = "jira.login"): {
   const input: Parameters<typeof prepareCodingJiraHumanInput>[0] = {
     deps: {
       store,
-      codingRuntimeOrchestrator: { refreshHistory },
+      refreshCodingHistoryForRun: refreshHistory,
       atlassianConnectorCredentials: {
         custody: privateState.custody,
         httpBodyPortFactory: () => http,
@@ -221,6 +234,74 @@ function heldInputFixture(operation = "jira.login"): {
     revoke: (): void => {
       active = false;
     },
+  };
+}
+
+function unexpectedWorkspaceMutation(): never {
+  throw new Error("Refreshing a Jira input must not change its workspace");
+}
+
+function liveHistoryControl(
+  ledger: CodingRuntimeRunStore,
+  eventHub: CodingRuntimeEventHub,
+  slot: number,
+  runId: string,
+): CodingRuntimeControlPlane {
+  const snapshots = ledger.forWorkbench(slot);
+  const startedAt = new Date().toISOString();
+  const digest = "d".repeat(64);
+  snapshots.create({
+    schemaVersion: "1",
+    runId,
+    state: "running",
+    revision: 4,
+    requestedMode: "supervised-coding",
+    runtimeSource: "keiko-sidecar",
+    modelSource: "keiko-model-gateway",
+    createdAt: startedAt,
+    updatedAt: startedAt,
+    taskDigest: digest,
+    workspaceDigest: digest,
+    operatorDigest: digest,
+    authorityDigest: digest,
+    bindingDigest: digest,
+    provenanceDigest: digest,
+    patchByteCount: 0,
+    modelRequestCount: 0,
+  });
+  return createCodingRuntimeControlPlane({
+    snapshots,
+    startupReconciled: true,
+    eventHub,
+    evidence: createCodingRuntimeEvidenceAggregator(createInMemoryEvidenceStore()),
+    workspaceLifecycle: {
+      list: () => [],
+      listAll: () => [],
+      getActive: () => undefined,
+      activeWorkspaceId: () => undefined,
+      activeRepositoryRoot: () => undefined,
+      setActive: unexpectedWorkspaceMutation,
+      clearActive: unexpectedWorkspaceMutation,
+      pause: unexpectedWorkspaceMutation,
+      resume: unexpectedWorkspaceMutation,
+      prepareHandoff: unexpectedWorkspaceMutation,
+    },
+    serverPrincipal: () => "jira-input-test-operator",
+  });
+}
+
+function runningJiraInputControls(db: DatabaseSync): {
+  readonly primary: CodingRuntimeControlPlane["orchestrator"];
+  readonly secondary: CodingRuntimeControlPlane["orchestrator"];
+  readonly eventHub: CodingRuntimeEventHub;
+} {
+  runMigrations(db);
+  const ledger = createCodingRuntimeRunStore(db);
+  const eventHub = new CodingRuntimeEventHub();
+  return {
+    primary: liveHistoryControl(ledger, eventHub, 0, "primary-run").orchestrator,
+    secondary: liveHistoryControl(ledger, eventHub, 1, "input-run").orchestrator,
+    eventHub,
   };
 }
 
@@ -320,6 +401,46 @@ describe("Coding protected input on the existing native invocation and history",
     expect(prepared?.current()).toBe(false);
     expect(currentCodingJiraInput(prepared, pending.binding, view.requestId)).toBeUndefined();
   });
+  it("publishes the persisted Jira input to its secondary run while the primary remains live", async () => {
+    const f = heldInputFixture();
+    using db = new DatabaseSync(":memory:");
+    const { primary, secondary, eventHub } = runningJiraInputControls(db);
+    const controls = new Map([
+      ["primary-run", primary],
+      ["input-run", secondary],
+    ]);
+    const deps = {
+      ...f.input.deps,
+      refreshCodingHistoryForRun: (id: string): Promise<void> =>
+        controls.get(id)?.refreshHistory(id) ?? Promise.resolve(),
+    };
+    expect(primary.status()).toMatchObject({ runId: "primary-run", state: "running", revision: 4 });
+    expect(secondary.status()).toMatchObject({ runId: "input-run", state: "running", revision: 4 });
+
+    const preparation = prepareCodingJiraHumanInput({ ...f.input, deps });
+    try {
+      const view = await f.requested;
+      const turn = f.history.nativeTurn("input-run");
+      const persisted = f.history
+        .detail(f.task.id, "a".repeat(64))
+        ?.messages.find((message) => message.id === turn?.userMessageId);
+      expect(persisted?.toolTranscript?.exchanges).toMatchObject([{ humanInput: view }]);
+
+      await primary.scheduledWakeHost().serial(() => undefined);
+      await secondary.scheduledWakeHost().serial(() => undefined);
+      expect(primary.status()).toMatchObject({ state: "running", revision: 4 });
+      expect(secondary.status()).toMatchObject({ state: "running", revision: 5 });
+      expect(eventHub.replay("primary-run")).toEqual({ ok: true, events: [] });
+      expect(eventHub.replay("input-run")).toMatchObject({
+        ok: true,
+        events: [{ kind: "status", runId: "input-run", state: "running", revision: 5 }],
+      });
+    } finally {
+      f.controller.abort();
+      await expect(preparation).rejects.toMatchObject({ reason: "aborted" });
+    }
+  });
+
   it("refuses changed current authority while awaiting input and cancels the held call", async () => {
     const f = heldInputFixture();
     const preparation = prepareCodingJiraHumanInput(f.input);

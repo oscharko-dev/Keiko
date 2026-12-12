@@ -59,6 +59,7 @@ import {
   VerificationRunnerError,
 } from "./verificationRunnerErrors.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import { deferred } from "../_support.js";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { isVerificationDependencySummary } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
@@ -1212,9 +1213,11 @@ describe("VerificationRunnerManager — async failure observability", () => {
   it("records a content-free subscriber failure and continues lifecycle fan-out", async () => {
     const secret = "subscriber-secret-payload";
     const diagnostics: ServerDiagnosticRecord[] = [];
+    const activity: ServerLogEvent[] = [];
     const manager = makeManager({
       execute: fakePort(report(["targeted-test"])).port,
       diagnostics: { record: (record): void => void diagnostics.push(record) },
+      activityLog: { write: (event): void => void activity.push(event) },
       now: () => 10,
     });
     manager.subscribe((event) => {
@@ -1241,6 +1244,10 @@ describe("VerificationRunnerManager — async failure observability", () => {
     ]);
     expect(JSON.stringify(diagnostics)).not.toContain(secret);
     expect(JSON.stringify(diagnostics)).not.toContain(workspaceRoot);
+    expect(activity.find((event) => event.op === "runner.subscriber.failed")).toMatchObject({
+      correlationId: "subscriber-correlation-1",
+      extra: { runner: "verification", eventKind: "run-started" },
+    });
   });
 
   it("persists and emits only static failure data while recording the route correlation id", async () => {
@@ -1296,6 +1303,75 @@ describe("VerificationRunnerManager — bounded concurrency (Issue #2211)", () =
       expect((error as VerificationRunnerError).code).toBe("RUN_LIMIT_EXCEEDED");
     }
   });
+
+  it("admits five Coding runs through the shared verifier instead of refusing the fifth", async () => {
+    const gate = deferred<undefined>();
+    const fourthStarted = deferred<undefined>();
+    const started: string[] = [];
+    const manager = makeManager({
+      isWorkspaceTrustedForPackageScripts: () => true,
+      execute: async ({ correlationId }) => {
+        started.push(correlationId ?? "");
+        if (started.length === 4) fourthStarted.resolve(undefined);
+        await gate.promise;
+        return { report: report(["typecheck"]), ...DEFAULT_EXECUTION };
+      },
+    });
+    const signal = new AbortController().signal;
+    const runIds = ["run-101", "run-102", "run-103", "run-104", "run-105"];
+    const all = Promise.allSettled(
+      runIds.map((codingRunId) => {
+        const request = { ...input({ correlationId: codingRunId }), codingRunId };
+        return manager.runToReport(request, signal);
+      }),
+    );
+    try {
+      await fourthStarted.promise;
+      expect(started).toEqual(runIds.slice(0, 4));
+    } finally {
+      gate.resolve(undefined);
+    }
+    expect((await all).map(({ status }) => status)).toEqual(runIds.map(() => "fulfilled"));
+    expect(started).toEqual(runIds);
+    expect(manager.inFlightCount()).toBe(0);
+  });
+
+  it.each(["signal", "authority"] as const)(
+    "does not execute a queued verifier after its %s is revoked",
+    async (revoked) => {
+      const releaseFirst = deferred<undefined>();
+      const firstStarted = deferred<undefined>();
+      const checkRunIds: string[] = [];
+      const manager = makeManager({
+        isWorkspaceTrustedForPackageScripts: () => true,
+        maxConcurrentRuns: 1,
+        execute: async ({ correlationId }) => {
+          checkRunIds.push(correlationId ?? "");
+          firstStarted.resolve(undefined);
+          await releaseFirst.promise;
+          return { report: report(["typecheck"]), ...DEFAULT_EXECUTION };
+        },
+      });
+      const first = manager.runToReport(
+        input({ codingRunId: "run-101" }),
+        new AbortController().signal,
+      );
+      await firstStarted.promise;
+      const abort = new AbortController();
+      let permit = true;
+      const blocked = manager.runToReport(
+        input({ codingRunId: "run-102", beforeEffect: () => permit }),
+        abort.signal,
+      );
+      const refused = expect(blocked).rejects.toMatchObject({ name: "AbortError" });
+      if (revoked === "signal") abort.abort();
+      else permit = false;
+      releaseFirst.resolve(undefined);
+      await Promise.all([first, refused]);
+      expect(checkRunIds).toEqual(["run-101"]);
+      expect(manager.inFlightCount()).toBe(0);
+    },
+  );
 });
 
 describe("VerificationRunnerManager — audit-evidence trail (Issue #2211 fix-up)", () => {

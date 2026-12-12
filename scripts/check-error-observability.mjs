@@ -921,8 +921,29 @@ function throwingDeps(mod, records) {
   };
 }
 
+async function pairedBrowserFixture() {
+  const builtSession = (name) =>
+    import(moduleUrl(distPath("keiko-server", `coding-app-session/${name}.js`)));
+  const [
+    { createSessionRegistry },
+    { createCodingAppSessionChannel },
+    { APP_SESSION_COOKIE_NAME },
+  ] = await Promise.all([
+    builtSession("sessionRegistry"),
+    builtSession("sessionChannel"),
+    builtSession("sessionCookie"),
+  ]);
+  const registry = createSessionRegistry();
+  const { cookieToken } = registry.mint("observability-gate");
+  return {
+    channel: createCodingAppSessionChannel({ registry }),
+    cookie: `${APP_SESSION_COOKIE_NAME}=${cookieToken}`,
+  };
+}
+
 // Two-phase bind so the Host/Origin allow-check validates against the real listening port.
 async function startServer(mod, records) {
+  const browser = await pairedBrowserFixture();
   const probe = mod.createUiServer({ staticRoot: here, csp: mod.buildCspHeader([]), port: 0 });
   const port = await new Promise((res) => {
     probe.listen(0, HOST, () => res(probe.address().port));
@@ -932,10 +953,10 @@ async function startServer(mod, records) {
     staticRoot: here,
     csp: mod.buildCspHeader([]),
     port,
-    handlerDeps: throwingDeps(mod, records),
+    handlerDeps: { ...throwingDeps(mod, records), codingAppSessionChannel: browser.channel },
   });
   await new Promise((res) => server.listen(port, HOST, res));
-  return { server, port };
+  return { server, port, cookie: browser.cookie };
 }
 
 function parse500Body(res) {
@@ -1000,9 +1021,12 @@ function assertDiagnosticCaptured(records, cid) {
     fail("raw cause leaked into the operator diagnostic record");
 }
 
-async function assertClientIdHonoured(port) {
+async function assertClientIdHonoured(port, cookie) {
   const clientId = "gate-ui-req-0123456789";
-  const echoed = await rawGet(port, "/api/projects", { "x-keiko-correlation-id": clientId });
+  const echoed = await rawGet(port, "/api/projects", {
+    cookie,
+    "x-keiko-correlation-id": clientId,
+  });
   const parsed = JSON.parse(echoed.body);
   if (
     echoed.headers["x-keiko-correlation-id"] !== clientId ||
@@ -1483,11 +1507,11 @@ async function runProbe(probe, exercised) {
 async function runServerTopLevelSite(exercised) {
   const mod = await loadServerModule();
   const records = [];
-  const { server, port } = await startServer(mod, records);
+  const { server, port, cookie } = await startServer(mod, records);
   try {
-    const cid = assertOpaque500WithId(await rawGet(port, "/api/projects"));
+    const cid = assertOpaque500WithId(await rawGet(port, "/api/projects", { cookie }));
     assertDiagnosticCaptured(records, cid);
-    await assertClientIdHonoured(port);
+    await assertClientIdHonoured(port, cookie);
     exercised.push(SERVER_TOP_LEVEL_SITE_ID);
   } finally {
     await new Promise((res) => server.close(res));

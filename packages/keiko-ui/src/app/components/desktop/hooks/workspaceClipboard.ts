@@ -5,6 +5,7 @@ import type { AppWindow, WindowCfgValue } from "../windows/types";
 import { clampWorkspaceGroupOrigin } from "../windowRecovery";
 import type { ViewportWorld } from "./useWorkspace.types";
 import { MAX_WORKSPACE_WINDOWS, sanitizePersistedWindows } from "./workspace-persistence";
+import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 const WORKSPACE_CLIPBOARD_KIND = "keiko.workspace.windows";
 const WORKSPACE_CLIPBOARD_VERSION = 1;
@@ -34,10 +35,14 @@ export interface DuplicateWorkspaceClipboardArgs {
   readonly zStart: number;
   readonly nowMs: number;
   readonly pasteOffsetPx: number;
+  /** The live parallel-session limit; a paste never opens a limited type past it (2026-12-12). */
+  readonly parallelSessionLimit?: number;
 }
 
 export interface DuplicateWorkspaceClipboardResult {
   readonly limitReached: boolean;
+  /** A limited type (Chat) the paste left out because its parallel-session limit is reached. */
+  readonly typeLimitReached?: WindowType;
   readonly wins: readonly AppWindow[];
   readonly pastedWindowIds: readonly string[];
   readonly nextZ: number;
@@ -243,6 +248,33 @@ function clampPastedWindows(
   return wins.map((win) => ({ ...win, x: win.x + dx, y: win.y + dy }));
 }
 
+// The descriptors a paste may open: limited types only up to their remaining room, then the
+// workspace-wide capacity.
+function admittedDescriptors(
+  wins: readonly AppWindow[],
+  descriptors: readonly WorkspaceClipboardWindowDescriptor[],
+  parallelSessionLimit: number,
+): {
+  readonly admitted: readonly WorkspaceClipboardWindowDescriptor[];
+  readonly typeLimitReached?: WindowType;
+} {
+  const open = new Map<WindowType, number>();
+  for (const win of wins) open.set(win.type, (open.get(win.type) ?? 0) + 1);
+  let typeLimitReached: WindowType | undefined;
+  const withinTypeLimit = descriptors.filter((descriptor) => {
+    if (WIN_TYPES[descriptor.type].parallelLimited !== true) return true;
+    const count = open.get(descriptor.type) ?? 0;
+    if (count >= parallelSessionLimit) {
+      typeLimitReached ??= descriptor.type;
+      return false;
+    }
+    open.set(descriptor.type, count + 1);
+    return true;
+  });
+  const admitted = withinTypeLimit.slice(0, Math.max(0, MAX_WORKSPACE_WINDOWS - wins.length));
+  return typeLimitReached === undefined ? { admitted } : { admitted, typeLimitReached };
+}
+
 export function duplicateWorkspaceClipboardWindows({
   wins,
   payload,
@@ -250,14 +282,19 @@ export function duplicateWorkspaceClipboardWindows({
   zStart,
   nowMs,
   pasteOffsetPx,
+  parallelSessionLimit = DEFAULT_PARALLEL_SESSION_LIMIT,
 }: DuplicateWorkspaceClipboardArgs): DuplicateWorkspaceClipboardResult | null {
   const descriptors = parseWorkspaceClipboardPayload(payload);
   if (descriptors.length === 0 || !Number.isFinite(pasteOffsetPx)) return null;
-  const capacity = Math.max(0, MAX_WORKSPACE_WINDOWS - wins.length);
-  const acceptedDescriptors = descriptors.slice(0, capacity);
+  const admission = admittedDescriptors(wins, descriptors, parallelSessionLimit);
+  const acceptedDescriptors = admission.admitted;
+  const typeLimit =
+    admission.typeLimitReached === undefined
+      ? {}
+      : { typeLimitReached: admission.typeLimitReached };
   const limitReached = acceptedDescriptors.length < descriptors.length;
   if (acceptedDescriptors.length === 0) {
-    return { limitReached, wins, pastedWindowIds: [], nextZ: zStart };
+    return { limitReached, ...typeLimit, wins, pastedWindowIds: [], nextZ: zStart };
   }
   const existingIds = new Set(wins.map((win) => win.id));
   let z = zStart;
@@ -280,6 +317,7 @@ export function duplicateWorkspaceClipboardWindows({
   const clamped = clampPastedWindows(duplicated, viewport);
   return {
     limitReached,
+    ...typeLimit,
     wins: [...wins, ...clamped],
     pastedWindowIds: clamped.map((win) => win.id),
     nextZ: z,

@@ -25,6 +25,10 @@ import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const MODEL = "questionless-diagnostic-native-proof";
 const TARGET = "src/deep/window.ts";
@@ -125,7 +129,7 @@ async function nativeJson(
   readonly status: number;
   readonly json: unknown;
 }> {
-  const response = await fetch(`${base}${path}`, {
+  const response = await pairedBrowser.fetch(`${base}${path}`, {
     method,
     headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
     body: JSON.stringify(body),
@@ -152,7 +156,7 @@ async function ask(
   const started = await startUiTestServer({
     staticRoot: directory,
     csp: buildCspHeader([]),
-    handlerDeps: deps,
+    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
     activityLog: log,
   });
   servers.push(started.server);

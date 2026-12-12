@@ -39,6 +39,7 @@ import {
 } from "@oscharko-dev/keiko-tools";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { bffInternalDispatchFetch } from "../packages/keiko-server/src/bff-internal-dispatch.js";
 import { buildCspHeader } from "../packages/keiko-server/src/csp.js";
 import {
   buildRedactor,
@@ -67,6 +68,10 @@ import {
 } from "../packages/keiko-server/src/editor/lsp/testing/fakeLspProcess.js";
 import { createWorkspaceMutexRegistry } from "../packages/keiko-server/src/task-workspace/mutex.js";
 import { createWorkspaceScriptTrustService } from "../packages/keiko-server/src/workspace-script-trust.js";
+import { createPairedBrowserFixture } from "../packages/keiko-server/src/test-support/paired-browser.js";
+
+// The browser-side Editor routes are human routes: they come from one paired browser (ADR-0141).
+const pairedBrowser = createPairedBrowserFixture();
 
 const SESSION_ID = "session-2281";
 const HASH = "a".repeat(64);
@@ -398,6 +403,7 @@ async function createFixture(
         root,
       ),
     },
+    codingAppSessionChannel: pairedBrowser.channel,
   } satisfies UiHandlerDeps;
   let server = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0, handlerDeps: deps });
   const port = await listen(server);
@@ -407,7 +413,13 @@ async function createFixture(
   const queuedRequests: EditorAgentHttpTransportRequest[] = [];
   const client = new EditorAgentHttpClient({
     baseUrl: `http://${UI_HOST}:${String(port)}`,
-    transport: recordingTransport(createFetchEditorAgentHttpTransport(), queuedRequests),
+    transport: recordingTransport(
+      // The BFF's own Editor agent client (OpenCode bridge) authority (ADR-0141).
+      createFetchEditorAgentHttpTransport(
+        bffInternalDispatchFetch(`http://${UI_HOST}:${String(port)}`),
+      ),
+      queuedRequests,
+    ),
     // The default 2 000 ms client budget matches the LSP request deadline exactly, so a
     // server-resolved operation that legitimately takes the full deadline (the "unresponsive
     // request" fail-closed test below, ~2 000 ms) or that then disposes a terminally unhealthy
@@ -496,15 +508,18 @@ async function postSnapshot(fixture: Fixture, root: string): Promise<Response> {
   if (address === null || typeof address === "string") {
     throw new Error("fixture server did not bind a TCP address");
   }
-  return fetch(`http://${UI_HOST}:${String(address.port)}/api/editor/agent/snapshot`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-    body: JSON.stringify({
-      schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
-      kind: "snapshot",
-      snapshot: snapshot(root),
-    }),
-  });
+  return pairedBrowser.fetch(
+    `http://${UI_HOST}:${String(address.port)}/api/editor/agent/snapshot`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+      body: JSON.stringify({
+        schemaVersion: EDITOR_AGENT_SCHEMA_VERSION,
+        kind: "snapshot",
+        snapshot: snapshot(root),
+      }),
+    },
+  );
 }
 
 async function registerSnapshot(fixture: Fixture, root: string): Promise<void> {
@@ -691,7 +706,7 @@ describe("docked-agent managed-LSP integration (#2281)", () => {
     await activate(fixture, "python", 0);
     await registerSnapshot(fixture, fixture.root);
     const port = (fixture.server.address() as AddressInfo).port;
-    const capabilityResponse = await fetch(
+    const capabilityResponse = await pairedBrowser.fetch(
       `http://${UI_HOST}:${String(port)}/api/editor/language/capabilities?root=${encodeURIComponent(fixture.root)}`,
     );
     const capabilityBody = (await capabilityResponse.json()) as {

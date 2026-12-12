@@ -40,7 +40,8 @@ static uint16_t monitor_status(void) {
   memset(&request, 0, sizeof(request));
   memcpy(request.magic, "KEM1", 4);
   request.version = KEIKO_MONITOR_VERSION;
-  request.command = KEIKO_MONITOR_PING;
+  /* A legacy active monitor cannot admit a new bounded session. Activate the bundled generation. */
+  request.command = KEIKO_MONITOR_PING_BOUNDED;
   request.supervisor_pid = (uint32_t)getpid();
   if (!write_exact(descriptor, &request, sizeof(request)) ||
       !read_exact(descriptor, &reply, sizeof(reply))) {

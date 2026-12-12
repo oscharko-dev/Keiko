@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -22,12 +22,14 @@ import type {
   CodingAppSessionAnswerResponse,
   CodingAppSessionChannelSnapshot,
   CodingWorkbenchRuntimeQuestionRequest,
+  CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
   EditorVerificationEvent,
 } from "@oscharko-dev/keiko-contracts";
 import { CODING_SAFE_ACTIVITY_MAX_MESSAGE_UTF8_BYTES } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { WORKBENCH_SLOT_QUERY_PARAM } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
-import type { GatewayRequest } from "@oscharko-dev/keiko-model-gateway";
+import type { GatewayRequest, NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
 
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
@@ -37,7 +39,12 @@ import {
 } from "../../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { createUiServer, UI_HOST } from "../server.js";
-import { productionOpenCodeToolProfile, type UiHandlerDeps } from "../deps.js";
+import * as sidecarGateway from "../coding-sidecar-gateway.js";
+import { deferred } from "../_support.js";
+import { CodingRuntimeLaunchResolutionError } from "./launchFailure.js";
+import { buildUiHandlerDeps, productionOpenCodeToolProfile, type UiHandlerDeps } from "../deps.js";
+import { createFakeSessionPairingPort } from "../coding-app-session/_support.js";
+import { KEIKO_RUNTIME_PORT_ENV, listenRuntimeLoopback } from "../runtime-loopback.js";
 import {
   defaultServerDiagnosticSink,
   type ServerDiagnosticRecord,
@@ -52,9 +59,10 @@ import {
   withLocalCheckout,
   type LocalCheckoutLifecycle,
 } from "../task-workspace/local-checkout.js";
+import type { ActiveWorkspaceView } from "../task-workspace/types.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeEditorMutationLeaseBroker } from "./codingRuntimeEditorMutationLeaseCoordinator.js";
-import type { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
+import type { CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
 import { resolveProductionRuntimeContext } from "./productionRuntimeWorkspaceAuthority.js";
 import { readProductionWorkspaceHead } from "./productionWorkspaceHeadReader.js";
 import type {
@@ -90,6 +98,10 @@ import {
   FUNCTIONAL_LIFECYCLE_FOREGROUND_COMMAND,
   FUNCTIONAL_PLAN_STEP_READ,
   FUNCTIONAL_PLAN_STEP_VERIFY,
+  functionalGatewayConfig,
+  functionalReadinessFetch,
+  scriptedResponse,
+  scriptedTranscript,
   type ScriptState,
 } from "./productionOpenCodeBackend.functional/_support.js";
 import {
@@ -98,11 +110,15 @@ import {
   type FunctionalTaskWorkspaceOwners,
 } from "../test-support/functional-task-workspace.js";
 import {
+  activateFunctionalModel,
+  functionalChatModelId,
+  functionalGet,
   functionalPost,
   functionalSessionCookie,
   listenOnLoopback,
   reserveLoopbackPort,
   startFunctionalDiscoveryServer,
+  withFunctionalChat,
 } from "../test-support/functional-bff-server.js";
 
 const SECRET = "TASK_SECRET_2258";
@@ -141,7 +157,7 @@ interface FunctionalVerificationFixture {
 interface FunctionalPipeline {
   readonly baseUrl: string;
   readonly deps: UiHandlerDeps;
-  readonly orchestrator: CodingRuntimeOrchestrator;
+  readonly orchestrator: CodingWorkbenchRuntimeControl;
   readonly timeline: CodingWorkbenchRuntimeSseEvent[];
   readonly verification: FunctionalVerificationFixture;
   readonly evidenceBodies: ReadonlyMap<string, string>;
@@ -224,6 +240,7 @@ describe("production OpenCode backend functional pipeline", () => {
       workspaceLifecycle: fixture.lifecycle,
       script: fixture.script,
       uiPort: await reserveLoopbackPort(),
+      runtimePort: await reserveLoopbackPort(),
     });
     disposers.push(async () => {
       await deps.codingRuntimeOrchestrator?.shutdown();
@@ -311,12 +328,579 @@ describe("production OpenCode backend functional pipeline", () => {
     },
     120_000,
   );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] five independent native OpenCode runs overlap in one production BFF",
+    async () => {
+      const root = parallelTestRoot();
+      const checkouts = Array.from({ length: 5 }, (_, slot) => parallelCheckout(root, slot));
+      const scenario = await setupParallelNativeRuns(root, checkouts);
+      await Promise.all(
+        checkouts.map((checkout) => selectParallelCheckout(scenario.base, checkout)),
+      );
+      await proveParallelNativeRuns(scenario, checkouts);
+    },
+    180_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] holds a native start under simulated host pressure while a peer completes",
+    async () => {
+      const roomy = totalmem();
+      const availableMemory = vi.spyOn(process, "availableMemory").mockReturnValue(roomy);
+      const root = parallelTestRoot();
+      const firstCheckout = parallelCheckout(root, 0);
+      const peerCheckout = parallelCheckout(root, 1);
+      const pendingResponse = new AbortController();
+      try {
+        const { base, log, observedReads } = await setupParallelNativeRuns(root, [
+          firstCheckout,
+          peerCheckout,
+        ]);
+        await selectParallelLocalCheckout(base, firstCheckout);
+        await selectParallelLocalCheckout(base, peerCheckout);
+        const first = await startParallelRun(base, firstCheckout);
+        await vi.waitFor(() => parallelQuestion(base, first), { timeout: 60_000 });
+        availableMemory.mockReturnValue(1);
+        const starting = startParallelRun(base, peerCheckout, pendingResponse.signal);
+        void starting.catch(() => undefined);
+        try {
+          const queued = await queuedParallelMemoryAdmission(log);
+          expect(await parallelSnapshot(base, queued)).toMatchObject({ state: "starting" });
+          await answerParallelQuestion(base, first);
+          await waitForParallelSuccess(base, [first]);
+          expect(await parallelSnapshot(base, queued)).toMatchObject({ state: "starting" });
+          expect(observedReads.has(peerCheckout.slot)).toBe(false);
+          expect(readinessPhases(log, queued)).toEqual([]);
+
+          availableMemory.mockReturnValue(roomy);
+          await expect(starting).resolves.toBe(queued);
+          await vi.waitFor(() => parallelQuestion(base, queued), { timeout: 60_000 });
+          await answerParallelQuestion(base, queued);
+          await waitForParallelSuccess(base, [first, queued]);
+          expect([...observedReads.values()]).toEqual([
+            [firstCheckout.marker],
+            [peerCheckout.marker],
+          ]);
+          expect(
+            readinessPhases(log, queued).filter((phase) => phase === "target-attestation"),
+          ).toHaveLength(1);
+        } finally {
+          pendingResponse.abort();
+          await starting.catch(() => undefined);
+        }
+      } finally {
+        availableMemory.mockRestore();
+      }
+    },
+    180_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] guards the shared Local branch during gateway readiness and releases it after refusal",
+    async () => {
+      const root = parallelTestRoot();
+      const checkout = parallelCheckout(root, 0);
+      git(checkout.root, ["branch", "feature"]);
+      const peer = { ...checkout, slot: 1 };
+      const { base } = await setupParallelNativeRuns(root, [checkout, peer]);
+      await selectParallelLocalCheckout(base, checkout);
+      await selectParallelLocalCheckout(base, peer);
+      const preparing = deferred<undefined>();
+      const resume = deferred<undefined>();
+      const probe = vi
+        .spyOn(sidecarGateway, "awaitCodingRunModelReadiness")
+        .mockImplementationOnce(async () => {
+          preparing.resolve(undefined);
+          await resume.promise;
+          throw new CodingRuntimeLaunchResolutionError("managed-model-unqualified");
+        });
+      const starting = post(
+        base,
+        parallelSlotPath("/api/coding-workbench/runtime/runs", checkout),
+        {
+          requestId: randomUUID(),
+          taskIntent: checkout.task,
+          requestedMode: "governed-assist",
+          expectedWorkspace: { root: checkout.root },
+        },
+      );
+      const selectPeerBranch = (): Promise<Response> =>
+        post(base, parallelSlotPath("/api/task-workspaces/local", peer), {
+          root: checkout.root,
+          branch: "feature",
+          requestedBy: "native-concurrency-operator",
+        });
+      try {
+        await Promise.race([
+          preparing.promise,
+          starting.then(() => {
+            throw new Error("Run finished before checking the gateway");
+          }),
+        ]);
+        const refused = await selectPeerBranch();
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+        expect(git(checkout.root, ["branch", "--show-current"])).toBe("main");
+      } finally {
+        resume.resolve(undefined);
+        await starting;
+        probe.mockRestore();
+      }
+      expect((await starting).ok).toBe(false);
+      expect((await selectPeerBranch()).status).toBe(200);
+      expect(git(checkout.root, ["branch", "--show-current"])).toBe("feature");
+    },
+    120_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] releases admission when Stop cancels a start waiting for gateway readiness",
+    async () => {
+      const root = parallelTestRoot();
+      const checkout = parallelCheckout(root, 0);
+      const { base, log, snapshots } = await setupParallelNativeRuns(root, [checkout]);
+      await selectParallelLocalCheckout(base, checkout);
+      const readiness = holdOneParallelReadinessResult();
+      const client = new AbortController();
+      const cancelled = startParallelRun(base, checkout, client.signal).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      try {
+        expect(
+          await Promise.race([
+            readiness.entered.then(() => "preparing"),
+            cancelled.then(() => "finished"),
+          ]),
+        ).toBe("preparing");
+        client.abort();
+        await expect(cancelled).resolves.toMatchObject({ name: "AbortError" });
+        await expectStartAbandonedOnServer(log);
+        expect(snapshots?.listAll()).toEqual([]);
+
+        // Admission must already be free while the cancelled request's readiness is still held.
+        const successor = await startParallelRun(base, checkout);
+        await readiness.release();
+        await vi.waitFor(() => parallelQuestion(base, successor), { timeout: 60_000 });
+        await answerParallelQuestion(base, successor);
+        await waitForParallelSuccess(base, [successor]);
+        expect(snapshots?.listAll().map(({ runId }) => runId)).toEqual([successor]);
+        expect(
+          log.events
+            .filter(({ op }) => op === "coding-runtime.run.started")
+            .map(({ correlationId }) => correlationId),
+        ).toEqual([successor]);
+      } finally {
+        client.abort();
+        await readiness.release();
+        readiness.restore();
+        await cancelled;
+      }
+    },
+    120_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] five native OpenCode runs overlap on one shared Local checkout",
+    async () => {
+      const root = parallelTestRoot();
+      const shared = parallelCheckout(root, 0);
+      const checkouts = Array.from({ length: 5 }, (_, slot) => ({
+        ...shared,
+        slot,
+        task: parallelTask(slot),
+      }));
+      const originalWorktrees = git(shared.root, ["worktree", "list", "--porcelain"]);
+      const scenario = await setupParallelNativeRuns(root, checkouts);
+      const workspaceIds = await Promise.all(
+        checkouts.map((checkout) => selectParallelLocalCheckout(scenario.base, checkout)),
+      );
+      expect(new Set(workspaceIds).size).toBe(1);
+      await proveParallelNativeRuns(scenario, checkouts);
+      expect(git(shared.root, ["worktree", "list", "--porcelain"])).toBe(originalWorktrees);
+      expect(git(shared.root, ["status", "--porcelain"])).toBe("");
+    },
+    180_000,
+  );
 });
 
 function devLaneDiscoveryFunctionalEnabled(): boolean {
   return (
     process.platform === "darwin" &&
     devLaneEnvEnabled(process.env.KEIKO_OPENCODE_DEV_LANE_FUNCTIONAL)
+  );
+}
+
+interface ParallelCheckout {
+  readonly root: string;
+  readonly slot: number;
+  readonly marker: string;
+  readonly task: string;
+}
+
+interface ParallelNativeRuns {
+  readonly base: string;
+  readonly snapshots: UiHandlerDeps["codingRuntimeSnapshotStore"];
+  readonly log: BufferedServerLogSink;
+  readonly observedReads: ReadonlyMap<number, readonly string[]>;
+}
+
+function parallelTestRoot(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-five-native-runs-")));
+  roots.push(root);
+  return root;
+}
+
+function parallelTask(slot: number): string {
+  return `Read the source for native concurrency task ${String(slot)}.`;
+}
+
+function parallelCheckout(parent: string, slot: number): ParallelCheckout {
+  const root = join(parent, `repository-${String(slot)}`);
+  const marker = `parallel-native-content-${String(slot)}-end`;
+  mkdirSync(join(root, "src"), { recursive: true });
+  git(root, ["init", "-q", "-b", "main"]);
+  git(root, ["config", "user.email", "native-fixture@keiko.example"]);
+  git(root, ["config", "user.name", "Keiko native fixture"]);
+  git(root, ["config", "commit.gpgsign", "false"]);
+  writeFileSync(join(root, "src", "example.ts"), `export const marker = "${marker}";\n`);
+  git(root, ["add", "."]);
+  git(root, ["commit", "-qm", "Native concurrency fixture"]);
+  return {
+    root,
+    slot,
+    marker,
+    task: parallelTask(slot),
+  };
+}
+
+async function setupParallelNativeRuns(
+  root: string,
+  checkouts: readonly ParallelCheckout[],
+): Promise<ParallelNativeRuns> {
+  const log = recordActivityLog();
+  const observedReads = new Map<number, readonly string[]>();
+  const { base, snapshots } = await bootParallelDiscovery(root, checkouts, observedReads);
+  await assertLiveReadiness(base);
+  return { base, log, snapshots, observedReads };
+}
+
+function holdOneParallelReadinessResult(): {
+  readonly entered: Promise<undefined>;
+  readonly release: () => Promise<void>;
+  readonly restore: () => void;
+} {
+  const entered = deferred<undefined>();
+  const gate = deferred<undefined>();
+  const original = sidecarGateway.awaitCodingRunModelReadiness;
+  let readiness: Promise<void> | undefined;
+  const probe = vi
+    .spyOn(sidecarGateway, "awaitCodingRunModelReadiness")
+    .mockImplementationOnce((...args): Promise<void> => {
+      readiness = Promise.all([original(...args), gate.promise]).then(() => undefined);
+      entered.resolve(undefined);
+      return readiness;
+    });
+  return {
+    entered: entered.promise,
+    release: (): Promise<void> => {
+      gate.resolve(undefined);
+      return readiness ?? Promise.resolve();
+    },
+    restore: (): void => {
+      probe.mockRestore();
+    },
+  };
+}
+
+async function expectStartAbandonedOnServer(log: BufferedServerLogSink): Promise<void> {
+  await vi.waitFor(() => {
+    const refusal = log.events.find(
+      (event) =>
+        event.op === "coding-runtime.operation.refused" &&
+        event.extra?.reason === "start-abandoned",
+    );
+    expect(refusal).toMatchObject({
+      errorKind: "cancelled",
+      extra: { operation: "start", reason: "start-abandoned" },
+    });
+  });
+}
+
+async function queuedParallelMemoryAdmission(log: BufferedServerLogSink): Promise<string> {
+  return vi.waitFor(
+    () => {
+      const queued = log.events.find(
+        ({ op, extra }) =>
+          op === "coding-runtime.host-memory-admission" &&
+          extra?.state === "queued" &&
+          extra.reason === "memory-pressure",
+      );
+      if (queued?.correlationId === undefined) throw new Error("Missing queued native start");
+      return queued.correlationId;
+    },
+    { timeout: 30_000 },
+  );
+}
+
+async function proveParallelNativeRuns(
+  { base, log, observedReads }: ParallelNativeRuns,
+  checkouts: readonly ParallelCheckout[],
+): Promise<void> {
+  const runIds = await Promise.all(checkouts.map((checkout) => startParallelRun(base, checkout)));
+  expect(new Set(runIds).size).toBe(checkouts.length);
+
+  // A genuine runtime question holds each native turn open until the test answers it.
+  await vi.waitFor(() => Promise.all(runIds.map((runId) => parallelQuestion(base, runId))), {
+    timeout: 60_000,
+    interval: 200,
+  });
+  expect(checkouts.map(({ slot }) => observedReads.get(slot))).toEqual(
+    checkouts.map(({ marker }) => [marker]),
+  );
+  for (const runId of runIds) {
+    expect(orderedSubsequence(readinessPhases(log, runId), ATTESTED_SERVICE_PHASES)).toBe(true);
+  }
+
+  const [first, ...peers] = runIds;
+  if (first === undefined) throw new Error("native-parallel-run-missing");
+  await answerParallelQuestion(base, first);
+  await waitForParallelSuccess(base, [first]);
+  await Promise.all(peers.map((runId) => answerParallelQuestion(base, runId)));
+  await waitForParallelSuccess(base, peers);
+}
+
+async function bootParallelDiscovery(
+  root: string,
+  checkouts: readonly ParallelCheckout[],
+  observedReads: Map<number, readonly string[]>,
+): Promise<Pick<ParallelNativeRuns, "base" | "snapshots">> {
+  mkdirSync(join(root, "ui-db"), { mode: 0o700 });
+  writeFileSync(
+    join(root, "ui-db", "keiko.config.json"),
+    JSON.stringify(functionalGatewayConfig()),
+    {
+      mode: 0o600,
+    },
+  );
+  // Keep the OS-assigned human listener while composing the routes that require its port.
+  const listener = createServer();
+  await listenOnLoopback(listener, 0);
+  servers.push(listener);
+  const address = listener.address();
+  if (address === null || typeof address === "string") throw new Error("parallel-ui-port-missing");
+  const { port } = address;
+  const runtimeLoopback = await listenRuntimeLoopback();
+  disposers.push(() => runtimeLoopback.close());
+  const deps = parallelDiscoveryDeps(root, port, runtimeLoopback.port);
+  disposers.unshift(async () => {
+    await deps.codingRuntimeOrchestrator?.shutdown();
+    await deps.dispose?.();
+  });
+  for (const repository of new Set(checkouts.map((checkout) => checkout.root)))
+    deps.store.createProject(repository, "native fixture");
+  Object.assign(
+    deps,
+    withFunctionalChat(deps, (request) => parallelModel(request, checkouts, observedReads)),
+  );
+  const routed = createUiServer({
+    port,
+    handlerDeps: deps,
+    staticRoot: root,
+    csp: "default-src 'none'",
+    runtimeLoopback,
+  });
+  listener.on("request", (request, response) => routed.emit("request", request, response));
+  listener.once("close", () => routed.emit("close"));
+  const base = `http://${UI_HOST}:${String(port)}`;
+  await activateFunctionalModel(base, assertResponseMetadata);
+  return { base, snapshots: deps.codingRuntimeSnapshotStore };
+}
+
+function parallelDiscoveryDeps(root: string, port: number, runtimePort: number): UiHandlerDeps {
+  return buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: join(root, "evidence"),
+    uiDbPath: join(root, "ui-db", "keiko-ui.db"),
+    gatewayReadinessFetch: functionalReadinessFetch,
+    env: {
+      PATH: process.env.PATH ?? "",
+      KEIKO_OS_KEYCHAIN: "off",
+      KEIKO_STATE_DIR: join(root, "state"),
+      KEIKO_UI_PORT: String(port),
+      [KEIKO_RUNTIME_PORT_ENV]: String(runtimePort),
+      KEIKO_CODING_RUNTIME_DEV_LANE: "1",
+      KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
+    },
+    codingRuntimeServerPrincipal: () => "native-concurrency-operator",
+    sessionPairingPort: createFakeSessionPairingPort(),
+  });
+}
+
+function parallelModel(
+  request: GatewayRequest,
+  checkouts: readonly ParallelCheckout[],
+  observedReads: Map<number, readonly string[]>,
+): NormalizedResponse {
+  const transcript = scriptedTranscript(request);
+  const checkout = checkouts.find(({ task }) => transcript.includes(task));
+  const results = request.messages.filter(({ role }) => role === "tool");
+  const completed: NormalizedResponse = {
+    modelId: functionalChatModelId(),
+    content: "Native workspace check complete.",
+    finishReason: "stop",
+    toolCalls: [],
+    structuredOutput: null,
+    usage: {
+      requestId: "native-concurrency",
+      promptTokens: 0,
+      completionTokens: 0,
+      latencyMs: 0,
+      costClass: "low",
+    },
+  };
+  if (
+    checkout === undefined ||
+    transcript.includes("Generate a title for this conversation:") ||
+    results.length > 1
+  ) {
+    return completed;
+  }
+  if (results.length === 1) {
+    const toolResult = JSON.stringify(results);
+    observedReads.set(
+      checkout.slot,
+      [...new Set(checkouts.map(({ marker }) => marker))].filter((marker) =>
+        toolResult.includes(marker),
+      ),
+    );
+  }
+  return scriptedResponse({ mode: "discovery", calls: results.length, old: "", next: "" });
+}
+
+function parallelSlotPath(path: string, checkout: ParallelCheckout): string {
+  return `${path}?${WORKBENCH_SLOT_QUERY_PARAM}=${String(checkout.slot)}`;
+}
+
+async function selectParallelCheckout(base: string, checkout: ParallelCheckout): Promise<void> {
+  const workspaces = "/api/task-workspaces";
+  const provided = await post(base, parallelSlotPath(workspaces, checkout), {
+    root: checkout.root,
+    taskId: `parallel-native-${String(checkout.slot)}`,
+    baseBranch: "main",
+    requestedBy: "native-concurrency-operator",
+  });
+  expect(provided.status, await provided.clone().text()).toBe(201);
+  const { instance } = (await provided.json()) as {
+    readonly instance: { readonly workspaceId: string };
+  };
+  const reconciled = await post(base, parallelSlotPath(`${workspaces}/reconciliation`, checkout), {
+    root: checkout.root,
+  });
+  expect(reconciled.status, await reconciled.clone().text()).toBe(200);
+  const selected = await post(base, parallelSlotPath(`${workspaces}/active`, checkout), {
+    workspaceId: instance.workspaceId,
+    requestedBy: "native-concurrency-operator",
+    acquireLock: false,
+  });
+  expect(selected.status, await selected.clone().text()).toBe(200);
+}
+
+async function selectParallelLocalCheckout(
+  base: string,
+  checkout: ParallelCheckout,
+): Promise<string> {
+  const selected = await post(base, parallelSlotPath("/api/task-workspaces/local", checkout), {
+    root: checkout.root,
+    branch: "main",
+    requestedBy: "native-concurrency-operator",
+  });
+  expect(selected.status, await selected.clone().text()).toBe(200);
+  const { active } = (await selected.json()) as { readonly active: ActiveWorkspaceView };
+  expect(active).toMatchObject({
+    instance: { executionLocation: "local", repositoryRoot: checkout.root },
+    binding: { activeRoot: checkout.root },
+  });
+  return active.instance.workspaceId;
+}
+
+async function startParallelRun(
+  base: string,
+  checkout: ParallelCheckout,
+  signal?: AbortSignal,
+): Promise<string> {
+  const response = await post(
+    base,
+    parallelSlotPath("/api/coding-workbench/runtime/runs", checkout),
+    {
+      requestId: randomUUID(),
+      taskIntent: checkout.task,
+      requestedMode: "autonomous-delivery",
+      expectedWorkspace: { root: checkout.root },
+    },
+    signal,
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+  const state = (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+  expect(state).toMatchObject({ state: "running" });
+  if (state.runId === undefined) throw new Error("parallel-run-id-missing");
+  return state.runId;
+}
+
+function parallelRunPath(runId: string): string {
+  return `/api/coding-workbench/runtime/runs/${runId}`;
+}
+
+async function parallelSnapshot(
+  base: string,
+  runId: string,
+): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const response = await functionalGet(`${base}${parallelRunPath(runId)}`);
+  expect(response.status, await response.clone().text()).toBe(200);
+  return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+}
+
+async function parallelQuestion(
+  base: string,
+  runId: string,
+): Promise<{ id: string; revision: number }> {
+  const snapshot = await parallelSnapshot(base, runId);
+  expect(snapshot).toMatchObject({ runId, state: "running" });
+  const response = await post(base, `${parallelRunPath(runId)}/questions`, {
+    requestId: randomUUID(),
+    expectedRevision: snapshot.revision,
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { questions } = (await response.json()) as {
+    readonly questions: readonly CodingWorkbenchRuntimeQuestionRequest[];
+  };
+  const [question] = questions;
+  expect(questions).toHaveLength(1);
+  if (question === undefined) throw new Error("parallel-native-question-missing");
+  return { id: question.id, revision: snapshot.revision };
+}
+
+async function answerParallelQuestion(base: string, runId: string): Promise<void> {
+  const question = await parallelQuestion(base, runId);
+  const response = await post(base, `${parallelRunPath(runId)}/questions/answer`, {
+    requestId: randomUUID(),
+    expectedRevision: question.revision,
+    questionId: question.id,
+    answers: [["Approve"]],
+  });
+  expect(response.status, await response.clone().text()).toBe(200);
+}
+
+async function waitForParallelSuccess(base: string, runIds: readonly string[]): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      const snapshots = await Promise.all(runIds.map((runId) => parallelSnapshot(base, runId)));
+      expect(
+        snapshots.map(({ runId, state, failureCode }) => ({ runId, state, failureCode })),
+      ).toEqual(runIds.map((runId) => ({ runId, state: "succeeded", failureCode: undefined })));
+    },
+    { timeout: 60_000, interval: 200 },
   );
 }
 
@@ -409,7 +993,7 @@ async function bootDiscoveryPipeline(
 }
 
 async function assertLiveReadiness(baseUrl: string): Promise<void> {
-  const response = await fetch(
+  const response = await functionalGet(
     `${baseUrl}/api/coding-workbench/runtime/readiness?requestedMode=autonomous-delivery`,
   );
   expect(response.status).toBe(200);
@@ -625,12 +1209,14 @@ async function runProductiveScenario(
   expect(activity).toContain(FUNCTIONAL_PLAN_STEP_READ);
   expect(activity).toContain(FUNCTIONAL_PLAN_STEP_VERIFY);
   expect(activity).not.toContain('"todowrite"');
-  const unpaired = await codingAppSessionSnapshot(pipeline.baseUrl);
-  expect(unpaired).toEqual({ schemaVersion: "1", content: null });
+  // ADR-0141: an unpaired browser meets the BFF's ingress refusal, which carries no activity.
+  const unpaired = await fetch(`${pipeline.baseUrl}/api/coding-workbench/app-session/channel`);
+  expect(unpaired.status).toBe(401);
+  const unpairedText = await unpaired.text();
   const unauthenticatedTimeline = JSON.stringify(pipeline.timeline);
   for (const canary of rawActivityCanaries()) {
     expect(unauthenticatedTimeline).not.toContain(canary);
-    expect(JSON.stringify(unpaired)).not.toContain(canary);
+    expect(unpairedText).not.toContain(canary);
   }
   expect(
     pipeline.timeline.filter(
@@ -659,10 +1245,10 @@ async function runProductiveScenario(
 
 async function codingAppSessionSnapshot(
   baseUrl: string,
-  cookie?: string,
+  cookie: string,
 ): Promise<CodingAppSessionChannelSnapshot> {
   const response = await fetch(`${baseUrl}/api/coding-workbench/app-session/channel`, {
-    headers: cookie === undefined ? {} : { Cookie: cookie },
+    headers: { Cookie: cookie },
   });
   assertResponseMetadata(response);
   expect(response.status).toBe(200);
@@ -1072,8 +1658,27 @@ function startBody(requestId: string): {
 }
 
 // The paired browser's transport, with this suite's redaction canaries checked on every response.
-function post(base: string, path: string, body: unknown): Promise<Response> {
-  return functionalPost(base, path, body, assertResponseMetadata);
+async function post(
+  base: string,
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  if (signal === undefined) return functionalPost(base, path, body, assertResponseMetadata);
+  const cookie = await pipelineSessionCookie(base);
+  const response = await fetch(`${base}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Keiko-CSRF": "1",
+      Origin: base,
+      Cookie: cookie,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  assertResponseMetadata(response);
+  return response;
 }
 
 function pipelineSessionCookie(base: string): Promise<string> {
@@ -1095,7 +1700,7 @@ async function stopRun(base: string, runId: string): Promise<void> {
     expect(body).toMatchObject({ runId, state: "cancelled" });
     return;
   }
-  const settled = await fetch(`${base}/api/coding-workbench/runtime/runs/${runId}`);
+  const settled = await functionalGet(`${base}/api/coding-workbench/runtime/runs/${runId}`);
   assertResponseMetadata(settled);
   expect(settled.status).toBe(200);
   const snapshot = (await settled.json()) as {
@@ -1114,7 +1719,7 @@ async function stopRun(base: string, runId: string): Promise<void> {
 let questionPollSequence = 0;
 
 async function waitForQuestion(
-  orchestrator: CodingRuntimeOrchestrator,
+  orchestrator: CodingWorkbenchRuntimeControl,
   runId: string,
   tag: string,
 ): Promise<CodingWorkbenchRuntimeQuestionRequest> {
@@ -1143,7 +1748,7 @@ async function waitForQuestion(
 }
 
 async function answerQuestion(
-  orchestrator: CodingRuntimeOrchestrator,
+  orchestrator: CodingWorkbenchRuntimeControl,
   runId: string,
   questionId: string,
   answers: readonly (readonly string[])[],
@@ -1160,7 +1765,7 @@ async function answerQuestion(
 }
 
 async function rejectQuestion(
-  orchestrator: CodingRuntimeOrchestrator,
+  orchestrator: CodingWorkbenchRuntimeControl,
   runId: string,
   questionId: string,
 ): Promise<boolean> {

@@ -172,12 +172,15 @@ function gatewayConfinement(): ReturnType<typeof createRuntimeGatewayConfinement
 }
 
 // The production macOS profile: the native workspace policy, whose run gets a sandbox member.
-function nativeConfinement(fixture: Fixture): ReturnType<typeof createRuntimeGatewayConfinement> {
+function nativeConfinement(
+  fixture: Fixture,
+  runId = "run-2475",
+): ReturnType<typeof createRuntimeGatewayConfinement> {
   const privateStateRoot = join(dirname(fixture.cwd), "state");
   mkdirSync(privateStateRoot, { recursive: true, mode: 0o700 });
   return createRuntimeGatewayConfinement({
     gatewayUrl: "http://127.0.0.1:1983/api/coding-sidecar/gateway",
-    runId: "run-2475",
+    runId,
     treeBindingId: "f".repeat(64),
     envelopeDigest: "a".repeat(64),
     runtimeArtifactDigest: "b".repeat(64),
@@ -343,6 +346,103 @@ function launchRequest(fixture: Fixture, executable?: string): RuntimeSupervisor
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const MIB = 1024 * 1024;
+
+interface NativeResourceFixture {
+  readonly backend: RuntimeProcessBackend;
+  readonly tree: RuntimeProcessTree;
+  readonly output: () => string;
+  readonly exit: Promise<number | null>;
+}
+
+function startNativeResourceFixture(
+  runId: string,
+  program: string,
+  resourceLimits: { readonly maxResidentBytes: number; readonly maxProcesses: number },
+): NativeResourceFixture {
+  const fixture = stageFixture();
+  writeFileSync(fixture.executable, `#!/bin/sh\nexec /usr/bin/perl -e '${program}'\n`);
+  const options = {
+    identity: IDENTITY,
+    runtimeRoot: fixture.runtimeRoot,
+    gatewayConfinement: nativeConfinement(fixture, runId),
+    resourceLimits,
+  };
+  const backend = createDevLaneRuntimeProcessBackend(options);
+  const tree = backend.spawnOwnedTree({
+    ...launchRequest(fixture),
+    runId,
+    parentLifetime: "stdin-eof",
+  });
+  let output = "";
+  tree.stdout.on("data", (value: Buffer) => {
+    output += value.toString("utf8");
+  });
+  const exit = new Promise<number | null>((resolve): void => {
+    tree.onTreeExit(resolve);
+  });
+  return { backend, tree, output: () => output, exit };
+}
+
+function reapNativeResourceFixture(fixture: NativeResourceFixture): Promise<boolean> {
+  fixture.backend.signalTree(fixture.tree, "force");
+  return fixture.backend.waitForCompleteTreeExit(fixture.tree, 10_000);
+}
+
+describe("real Seatbelt run resource limits", () => {
+  it.skipIf(currentPlatform() !== "darwin" || !probeBackends().seatbelt).each([
+    {
+      reason: "native-memory-bound",
+      // Both processes hold a private 64 MiB after the fork. The run-wide 100 MiB limit is
+      // above either process's allocation and below what they hold together.
+      program:
+        '$| = 1; defined(my $child = fork()) or die; my $buffer = "m" x (64 * 1024 * 1024); print "ready\n"; while (<STDIN>) {}',
+      resourceLimits: { maxResidentBytes: 100 * MIB, maxProcesses: 1_024 },
+    },
+    {
+      reason: "native-process-bound",
+      program: '$| = 1; defined(my $child = fork()) or die; print "ready\n"; while (<STDIN>) {}',
+      resourceLimits: { maxResidentBytes: 1_024 * MIB, maxProcesses: 1 },
+    },
+  ] as const)(
+    "reports $reason, reaps that tree, and allows a concurrent peer to complete",
+    async ({ reason, program, resourceLimits }) => {
+      const peer = startNativeResourceFixture(
+        "native-resource-peer",
+        '$| = 1; print "ready\n"; while (<STDIN>) {}',
+        resourceLimits,
+      );
+      try {
+        await expect.poll(peer.output).toContain("ready");
+        const exhausted = startNativeResourceFixture(
+          "native-resource-outlier",
+          program,
+          resourceLimits,
+        );
+        try {
+          await expect.poll(exhausted.output).toContain("ready");
+          await expect
+            .poll(() => exhausted.tree.resourceLimitReason?.(), { timeout: 8_000 })
+            .toBe(reason);
+          await expect(
+            exhausted.backend.waitForCompleteTreeExit(exhausted.tree, 10_000),
+          ).resolves.toBe(true);
+          await expect(exhausted.exit).resolves.toBeNull();
+          expect(peer.tree.resourceLimitReason?.()).toBeUndefined();
+          peer.backend.signalTree(peer.tree, "graceful");
+          await expect(peer.backend.waitForCompleteTreeExit(peer.tree, 10_000)).resolves.toBe(true);
+          await expect(peer.exit).resolves.toBe(0);
+        } finally {
+          await reapNativeResourceFixture(exhausted);
+        }
+      } finally {
+        await reapNativeResourceFixture(peer);
+      }
+    },
+    30_000,
+  );
 });
 
 describe("dev-lane runtime process backend", () => {

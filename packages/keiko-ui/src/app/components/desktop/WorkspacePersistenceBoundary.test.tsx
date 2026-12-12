@@ -2,6 +2,9 @@ import { StrictMode, useRef, type ReactElement } from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspacePersistenceBoundary } from "./WorkspacePersistenceBoundary";
+// The boundary loads its restoration notices on demand; loading the module first keeps that
+// on-demand import from racing the fake clock these tests drive.
+import "./WorkspaceRestorationNotice";
 import { useWorkspace } from "./hooks/useWorkspace";
 import { APP_BOOT_RECOVERY_HANDOFF_EVENT } from "./AppBootPlaceholder";
 import {

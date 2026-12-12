@@ -5743,6 +5743,43 @@ describe("coding sidecar gateway turn failure projection", () => {
     ]);
   });
 
+  it("publishes the authenticated secondary run's failure at its own revision", async () => {
+    const sink = captureServerLog("warn");
+    const hub = new CodingRuntimeEventHub();
+    const runId = "run-gateway-test";
+    const primarySnapshot = vi.fn(() => undefined);
+    const secondary = {
+      getSnapshot: vi.fn(() => ({ state: "running", revision: 23 })),
+    } as unknown as NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>;
+    const deps: UiHandlerDeps = {
+      ...depsValue(
+        configValue(provider(), capability()),
+        () => () => Promise.reject(new ConfigInvalidError("spend-budget-exceeded")),
+      ),
+      codingRuntimeOrchestrator: {
+        getSnapshot: primarySnapshot,
+      } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      codingRuntimeEventHub: hub,
+      codingRunControlFor: (id) => (id === runId ? secondary : undefined),
+    };
+    await handleCodingSidecarGatewayChatCompletions(
+      routeContext({ messages: [{ role: "user", content: "synthetic" }] }),
+      deps,
+    );
+    expect(primarySnapshot).not.toHaveBeenCalled();
+    expect(secondary.getSnapshot).toHaveBeenCalledWith(runId);
+    expect(
+      sink.events.find((event) => event.op === "coding-sidecar.gateway.turn-failed"),
+    ).toMatchObject({
+      correlationId: runId,
+      extra: { runId, revision: 23, publicationReason: "published" },
+    });
+    const replay = hub.replay(runId);
+    expect(replay.ok && replay.events).toMatchObject([
+      { revision: 23, failureCode: "turn-rejected" },
+    ]);
+  });
+
   it("records a failed SSE projection for an active run when the event hub is unavailable", async () => {
     const sink = captureServerLog("warn");
     const deps: UiHandlerDeps = {

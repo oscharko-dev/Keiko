@@ -1245,6 +1245,8 @@ function resolveInheritedSpawnTarget(
 // resolver as the inner command, so the wrapper is PATH-resolved and proven to live outside the
 // workspace before it is ever spawned.
 function resolveWrapperExecutable(name: string, deps: RunCommandDeps): string {
+  // Seatbelt's launcher is the OS-owned absolute path, never a PATH lookup (#4673 L-3).
+  if (name === "/usr/bin/sandbox-exec") return name;
   const resolver = deps.resolveExecutable ?? defaultResolveExecutable;
   return resolver(name, {
     workspace: deps.workspace,

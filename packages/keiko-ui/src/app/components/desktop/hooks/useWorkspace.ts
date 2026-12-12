@@ -14,7 +14,7 @@ import {
   type SetStateAction,
 } from "react";
 import type { SnapZone } from "../windows/connectionUtils";
-import { WIN_TYPES } from "../windows/WindowsRegistry";
+import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { chatWindowCloseGuard, isChatWindowCloseReady } from "../windows/chatWindowActivity";
 import type { AppWindow, Connection, ConnectingState, SnapPrev, View } from "../windows/types";
 import { createVisibilityPoller } from "@/lib/visibility-poller";
@@ -61,7 +61,10 @@ import {
   toggleWorkspaceSelection,
   type GitChangeBindSelection,
   type ConnectArgs,
+  topmostWindowOfType,
 } from "./workspaceActions";
+import { lowestFreeWorkbenchSlot, opensNewWorkbench } from "./codingWorkbenchSlots";
+import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { ChatConnectedScope, ChatGitChangeScope, ChatConnectorSelection } from "@/lib/types";
 import type { WorkspaceUiSelectionState } from "@oscharko-dev/keiko-contracts";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -74,6 +77,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
 import {
@@ -682,9 +686,13 @@ function cfgString(cfg: AppWindow["cfg"] | undefined, key: "chatId" | "runId"): 
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function singletonWindowId(wins: readonly AppWindow[], type: AppWindow["type"]): string | null {
-  if (WIN_TYPES[type].singleton !== true) return null;
-  return wins.find((win) => win.type === type)?.id ?? null;
+function singletonWindowId(
+  wins: readonly AppWindow[],
+  type: AppWindow["type"],
+  cfg: AppWindow["cfg"] | undefined,
+): string | null {
+  if (WIN_TYPES[type].singleton !== true || opensNewWorkbench(type, cfg)) return null;
+  return topmostWindowOfType(wins, type)?.id ?? null;
 }
 
 function reusableWindowIdentity(
@@ -717,7 +725,7 @@ function existingAddWindowId(
   type: AppWindow["type"],
   cfg: AppWindow["cfg"] | undefined,
 ): string | null {
-  const singletonId = singletonWindowId(wins, type);
+  const singletonId = singletonWindowId(wins, type, cfg);
   if (singletonId !== null) return singletonId;
   const identity = reusableWindowIdentity(type, cfg);
   return identity === null ? null : reusableWindowId(wins, identity);
@@ -727,10 +735,16 @@ function predictableAddWindowId(
   wins: readonly AppWindow[],
   type: AppWindow["type"],
   cfg: AppWindow["cfg"] | undefined,
+  parallelSessionLimit: number,
 ): string | null {
   const existingId = existingAddWindowId(wins, type, cfg);
   if (existingId !== null) return existingId;
   if (wins.length >= MAX_WORKSPACE_WINDOWS) return null;
+  // A further Workbench takes the lowest free slot; past the limit the allocation refuses it.
+  if (type === "coding") {
+    const slot = lowestFreeWorkbenchSlot(wins, parallelSessionLimit);
+    return slot === null ? null : codingWorkbenchWindowId(slot);
+  }
   return WIN_TYPES[type].singleton === true ? type : null;
 }
 
@@ -2339,6 +2353,11 @@ export interface UseWorkspaceOptions extends Pick<
   readonly storageScope?: string | undefined;
   readonly cameraSmoothness?: number | undefined;
   readonly onWindowLimitReached?: ((limit: number) => void) | undefined;
+  /** The parallel-session limit refused a new window of a limited type (`parallelLimited`). */
+  readonly onWindowTypeLimitReached?:
+    ((type: WindowType, limit: number, cfg?: AppWindow["cfg"]) => void) | undefined;
+  /** How many Chats and Coding Workbenches may be open at once (`/api/health`, default 5). */
+  readonly parallelSessionLimit?: number | undefined;
 }
 
 // S3776 — closeWithTeardown's per-connection unbind logic (below) used to run inside a
@@ -2579,6 +2598,8 @@ export function useWorkspace(
     onGitChangeBind,
     onGitChangeUnbind,
     onWindowLimitReached,
+    onWindowTypeLimitReached,
+    parallelSessionLimit = DEFAULT_PARALLEL_SESSION_LIMIT,
   } = opts;
   // GEN-PERF-RENDER-001 — route the optional scope-bind callbacks through refs so the
   // connectActions/api memos never rebind when a parent (AppShell) passes NEW callback
@@ -2600,6 +2621,10 @@ export function useWorkspace(
   onGitChangeUnbindRef.current = onGitChangeUnbind;
   const onWindowLimitReachedRef = useRef(onWindowLimitReached);
   onWindowLimitReachedRef.current = onWindowLimitReached;
+  const onWindowTypeLimitReachedRef = useRef(onWindowTypeLimitReached);
+  onWindowTypeLimitReachedRef.current = onWindowTypeLimitReached;
+  const parallelSessionLimitRef = useRef(parallelSessionLimit);
+  parallelSessionLimitRef.current = parallelSessionLimit;
   const stableScopeBind = useCallback(
     (
       chatWindowId: string,
@@ -2658,6 +2683,13 @@ export function useWorkspace(
   const stableWindowLimitReached = useCallback((limit: number): void => {
     onWindowLimitReachedRef.current?.(limit);
   }, []);
+  const stableWindowTypeLimitReached = useCallback(
+    (type: WindowType, limit: number, cfg?: AppWindow["cfg"]): void => {
+      onWindowTypeLimitReachedRef.current?.(type, limit, cfg);
+    },
+    [],
+  );
+  const readParallelSessionLimit = useCallback((): number => parallelSessionLimitRef.current, []);
 
   const zc = useRef<number>(3);
   const snapZone = useRef<SnapZone | null>(null);
@@ -2840,12 +2872,22 @@ export function useWorkspace(
       makeMutations({
         onWindowAllocated: automaticSizing.remember,
         onWindowLimitReached: stableWindowLimitReached,
+        onWindowTypeLimitReached: stableWindowTypeLimitReached,
+        parallelSessionLimit: readParallelSessionLimit,
         setWins,
         zc,
         worldVP,
         winsRef,
       }),
-    [setWins, stableWindowLimitReached, worldVP, winsRef, automaticSizing],
+    [
+      setWins,
+      stableWindowLimitReached,
+      stableWindowTypeLimitReached,
+      readParallelSessionLimit,
+      worldVP,
+      winsRef,
+      automaticSizing,
+    ],
   );
   const focusWindow = useCallback<WorkspaceApi["focus"]>(
     (id) => {
@@ -2900,13 +2942,18 @@ export function useWorkspace(
   const addWithActivation = useCallback<WorkspaceApi["add"]>(
     (type, cfg) => {
       if (worldVP() === null) return null;
-      const predictedId = predictableAddWindowId(winsRef.current, type, cfg);
+      const predictedId = predictableAddWindowId(
+        winsRef.current,
+        type,
+        cfg,
+        readParallelSessionLimit(),
+      );
       const createdId = mutations.add(type, cfg);
       const activatedId = createdId ?? predictedId;
       activateLayoutOwner(activatedId);
       return activatedId;
     },
-    [activateLayoutOwner, mutations, winsRef, worldVP],
+    [activateLayoutOwner, mutations, readParallelSessionLimit, winsRef, worldVP],
   );
   const toggleToolWithActivation = useCallback<WorkspaceApi["toggleTool"]>(
     (type) => {
@@ -3308,9 +3355,12 @@ export function useWorkspace(
       zStart: zc.current,
       nowMs: Date.now(),
       pasteOffsetPx: WORKSPACE_CLIPBOARD_PASTE_OFFSET_PX * workspaceClipboardPasteCountRef.current,
+      parallelSessionLimit: readParallelSessionLimit(),
     });
     if (result === null) return none;
-    if (result.limitReached) stableWindowLimitReached(MAX_WORKSPACE_WINDOWS);
+    if (result.typeLimitReached !== undefined) {
+      onWindowTypeLimitReachedRef.current?.(result.typeLimitReached, readParallelSessionLimit());
+    } else if (result.limitReached) stableWindowLimitReached(MAX_WORKSPACE_WINDOWS);
     if (result.pastedWindowIds.length === 0)
       return { pasted: 0, limitReached: result.limitReached };
     zc.current = result.nextZ;
@@ -3318,7 +3368,16 @@ export function useWorkspace(
     setWins(result.wins as AppWindow[]);
     setSelection(replaceWorkspaceSelection(result.wins, result.pastedWindowIds));
     return { pasted: result.pastedWindowIds.length, limitReached: result.limitReached };
-  }, [restoreCutWindows, setWins, stableWindowLimitReached, winsReadyRef, winsRef, worldVP, zc]);
+  }, [
+    readParallelSessionLimit,
+    restoreCutWindows,
+    setWins,
+    stableWindowLimitReached,
+    winsReadyRef,
+    winsRef,
+    worldVP,
+    zc,
+  ]);
 
   // Component unmount must also drop the global listener.
   useEffect(

@@ -317,9 +317,9 @@ describe("POST /api/runs", () => {
   it("fails closed without a launcher-paired app session", async () => {
     await start(fakeModel("unused"), { appSessionPaired: false });
     const created = await createRun();
-    expect(created.status).toBe(403);
+    expect(created.status).toBe(401);
     expect(created.body).toMatchObject({
-      error: { code: "AGENT_RUN_AUTHORITY_REQUIRED" },
+      error: { code: "BROWSER_SESSION_REQUIRED" },
     });
   });
 
@@ -528,7 +528,7 @@ describe("POST /api/runs carries an explicitly selected private skill (#4025 AC1
 
     const res = await launch(skill);
 
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(401);
     expect(sent).toHaveLength(0);
   });
 });
@@ -1371,9 +1371,9 @@ describe("Security #1 — workflow workspaceRoot project-allowlist check", () =>
       }),
     });
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(401);
     await expect(res.json()).resolves.toMatchObject({
-      error: { code: "VERIFY_AUTHORITY_REQUIRED" },
+      error: { code: "BROWSER_SESSION_REQUIRED" },
     });
   });
 
@@ -1389,9 +1389,9 @@ describe("Security #1 — workflow workspaceRoot project-allowlist check", () =>
       }),
     });
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(401);
     await expect(res.json()).resolves.toMatchObject({
-      error: { code: "VERIFY_AUTHORITY_REQUIRED" },
+      error: { code: "BROWSER_SESSION_REQUIRED" },
     });
   });
 
@@ -1680,6 +1680,7 @@ describe("GAP-E — workspace detection failure returns 400 not 500 (run launch 
         registry,
         modelPortFactory: (): ModelPort => fakeModel("an explanation"),
         store,
+        codingAppSessionChannel: testAppSessionChannel(true),
       },
     });
     server = started.server;

@@ -3,6 +3,7 @@
 // and serves the static export from a contained root.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { OperatorCapability } from "./operator-capability.js";
 import { extname, join, resolve, sep } from "node:path";
 import { type Duplex, Readable } from "node:stream";
 import { createGzip } from "node:zlib";
@@ -28,6 +29,11 @@ import {
 } from "./routes.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
+  logWorkbenchSlotRefused,
+  routesByCodingRun,
+  selectWorkbenchRequest,
+} from "./workbench-selection.js";
+import {
   configureActivityLogRouteRedactor,
   MAX_LOG_STRING_LENGTH,
   REDACTED_PATH,
@@ -42,6 +48,8 @@ import { createVoiceLiveDictationPlane } from "./voice-live-dictation.js";
 import { createRunRegistry } from "./runs.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { processServerLogSink } from "./process-log-sink.js";
+import { checkBffRouteAuthority } from "./bff-route-authority.js";
+import type { RuntimeLoopbackListener } from "./runtime-loopback.js";
 
 configureActivityLogRouteRedactor(ROUTE_TEMPLATE_REDACTOR_ID, redactRoutePath);
 
@@ -98,6 +106,17 @@ export interface UiServerDeps {
   // health, API, static, and upgrade traffic; the CLI opens it only after in-process post-listen
   // reconciliation succeeds.
   readonly readiness?: (() => boolean) | undefined;
+  // The reserved runtime loopback listener (runtime-loopback.ts). Present, it serves the runtime
+  // routes only, on its own port, and closes with this server.
+  readonly runtimeLoopback?: RuntimeLoopbackListener | undefined;
+}
+
+// Which surface a listener serves: the BFF port serves every route; the runtime loopback port
+// serves the runtime routes and nothing else, not even static assets.
+interface ListenerSurface {
+  // Read per request: a caller may bind first and name the bound port afterwards.
+  readonly port: () => number;
+  readonly runtimeOnly: boolean;
 }
 
 // Per-request scratch space the http-request line reads at response `close`, populated as the
@@ -177,10 +196,8 @@ function rejectCsrf(req: IncomingMessage, res: ServerResponse): void {
   writeJson(req, res, 403, errorBody("FORBIDDEN_CSRF", "Missing state-changing request guard."));
 }
 
-// A minimal default deps object so a 3-arg server can still serve the deps-bound read routes (e.g.
-// `/api/models` and `/api/workspace`, which need no config) without a config or evidence dir. The
-// fallback UI store is in-memory: a 3-arg server is used by the Wave 1 host smoke and by tests that
-// never exercise the store routes, so an ephemeral in-memory store is the safe degraded shape.
+// A server without composed dependencies can still serve health and static assets. The
+// fallback has no app-session channel or runtime authority and cannot dispatch private requests.
 function fallbackDeps(): UiHandlerDeps {
   return {
     config: undefined,
@@ -259,16 +276,33 @@ function isRequestedCatalogRefresh(method: string, url: URL): boolean {
   );
 }
 
+// On the runtime loopback port a route that is not a runtime route does not exist.
+function matchListenerRoute(
+  method: string,
+  pathname: string,
+  runtimeOnly: boolean,
+): ReturnType<typeof matchRoute> {
+  const match = matchRoute(method, pathname);
+  if (!runtimeOnly) return match;
+  return typeof match === "object" && match.definition.authority === "runtime" ? match : undefined;
+}
+
+interface ApiRequest {
+  readonly method: string;
+  readonly url: URL;
+  readonly correlationId: string;
+  readonly context: RequestLogContext;
+  readonly runtimeOnly: boolean;
+}
+
 async function dispatchApi(
   handlerDeps: UiHandlerDeps,
   req: IncomingMessage,
   res: ServerResponse,
-  method: string,
-  url: URL,
-  correlationId: string,
-  context: RequestLogContext,
+  request: ApiRequest,
 ): Promise<void> {
-  const match = matchRoute(method, url.pathname);
+  const { method, url, correlationId, context, runtimeOnly } = request;
+  const match = matchListenerRoute(method, url.pathname, runtimeOnly);
   if (match === undefined) {
     setFallbackRouteTemplate(context, url.pathname);
     writeJson(req, res, 404, notFoundBody());
@@ -289,12 +323,80 @@ async function dispatchApi(
   if (invalidStateChange) {
     return;
   }
-  const ctx: RouteContext = { req, res, params: match.params, url, correlationId };
-  const outcome = await match.definition.handler(ctx, handlerDeps);
+  if (!checkBffRouteAuthority(handlerDeps, req, match.definition)) {
+    writeJson(
+      req,
+      res,
+      401,
+      browserSessionRequiredBody(method, match.definition.pattern, correlationId),
+    );
+    return;
+  }
+  await runRoute(handlerDeps, { req, res, params: match.params, url, correlationId }, match);
+}
+
+async function runRoute(
+  handlerDeps: UiHandlerDeps,
+  ctx: RouteContext,
+  match: Exclude<ReturnType<typeof matchListenerRoute>, undefined | "method-not-allowed">,
+): Promise<void> {
+  const { req, res } = ctx;
+  const selection =
+    match.definition.authority === "runtime" || routesByCodingRun(match.definition.pattern)
+      ? { kind: "selected" as const, deps: handlerDeps }
+      : selectWorkbenchRequest(handlerDeps, req);
+  if (selection.kind === "unavailable") {
+    logWorkbenchSlotRefused(selection.reason, ctx.correlationId);
+    writeJson(
+      req,
+      res,
+      409,
+      errorBody("WORKBENCH_SLOT_UNAVAILABLE", "This Coding Workbench is not available."),
+    );
+    return;
+  }
+  const outcome = await match.definition.handler(ctx, selection.deps);
   if (outcome === STREAMING) {
     return;
   }
   writeJson(req, res, outcome.status, outcome.body, outcome.headers);
+}
+
+// #4673: only the port's holder publishes the capability, once its listener is bound, and withdraws
+// it while it still holds the port, before `close` releases it, so a successor that binds the port
+// next can never have its publication removed.
+function bindOperatorCapability(server: Server, capability: OperatorCapability | undefined): void {
+  if (capability === undefined) return;
+  server.on("listening", () => {
+    capability.publish();
+  });
+  const close = server.close.bind(server);
+  server.close = (callback?: (error?: Error) => void): Server => {
+    capability.dispose();
+    return close(callback);
+  };
+}
+
+// The ingress refuses before any handler runs or any request body is read. Only Coding Start replays
+// its one request after a session repair (#4673), so only its refusal says so; every other route keeps
+// the shared refusal envelope.
+const PRE_BODY_REPLAY_ROUTES: ReadonlySet<string> = new Set([
+  "POST /api/coding-workbench/runtime/runs",
+]);
+
+function browserSessionRequiredBody(
+  method: string,
+  pattern: string,
+  correlationId: string,
+): ReturnType<typeof errorBody> & { readonly preBodySessionDenied?: true } {
+  const body = errorBody(
+    "BROWSER_SESSION_REQUIRED",
+    "Connect a browser to use this route.",
+    correlationId,
+  );
+  return PRE_BODY_REPLAY_ROUTES.has(`${method} ${pattern}`)
+    ? { ...body, preBodySessionDenied: true }
+    : body;
 }
 
 // The Next.js build namespace holds content-hashed assets only, never a client route. A miss there
@@ -421,6 +523,7 @@ export function computeQueryParamFields(url: URL, context: RequestLogContext): v
 
 async function handle(
   deps: UiServerDeps,
+  surface: ListenerSurface,
   handlerDeps: UiHandlerDeps,
   req: IncomingMessage,
   res: ServerResponse,
@@ -435,7 +538,7 @@ async function handle(
   applySecurityHeaders(res, await resolveCsp(deps), apiPath, {
     allowMicrophone: isVoiceDictationCapable(handlerDeps) || isVoiceRealtimeCapable(handlerDeps),
   });
-  if (!isAllowedHost(req, deps.port)) {
+  if (!isAllowedHost(req, surface.port())) {
     rejectForbiddenHost(req, res);
     return;
   }
@@ -453,7 +556,18 @@ async function handle(
   computeQueryParamFields(url, context);
   const method = (req.method ?? "GET").toUpperCase();
   if (apiPath) {
-    await dispatchApi(handlerDeps, req, res, method, url, correlationId, context);
+    await dispatchApi(handlerDeps, req, res, {
+      method,
+      url,
+      correlationId,
+      context,
+      runtimeOnly: surface.runtimeOnly,
+    });
+    return;
+  }
+  if (surface.runtimeOnly) {
+    setFallbackRouteTemplate(context, url.pathname);
+    writeJson(req, res, 404, notFoundBody());
     return;
   }
   await serveStatic(req, res, deps.staticRoot, url.pathname, context);
@@ -667,6 +781,19 @@ function routeUpgrade(
   socket.destroy();
 }
 
+// A runtime-listener fault is this server's fault: its lifetime handler shuts both down. A fault held
+// from before `createUiServer` returned is raised once the caller could install that handler, never
+// while the factory is still constructing the server.
+function raiseOnOwner(server: Server): (error: Error) => void {
+  return (error): void => {
+    if (server.listenerCount("error") > 0) server.emit("error", error);
+    else
+      setImmediate(() => {
+        server.emit("error", error);
+      });
+  };
+}
+
 export function createUiServer(deps: UiServerDeps): Server {
   const handlerDeps = deps.handlerDeps ?? fallbackDeps();
   const { voiceControl, liveDictation } = createVoicePlanes(
@@ -676,26 +803,37 @@ export function createUiServer(deps: UiServerDeps): Server {
   );
   const activityLog: ServerLogSink = deps.activityLog ?? processServerLogSink();
   let unregisterAtlassianListener: (() => void) | undefined;
-  const server = createServer((req, res) => {
-    const correlationId = resolveCorrelationId(req);
-    res.setHeader(CORRELATION_RESPONSE_HEADER, correlationId);
-    const requestLogContext: RequestLogContext = {};
-    logRequestOnClose(req, res, correlationId, activityLog, requestLogContext);
-    void handle(deps, handlerDeps, req, res, correlationId, requestLogContext).catch(
-      (error: unknown) => {
-        reportTopLevelFailure(req, res, correlationId, handlerDeps, requestLogContext, error);
-      },
-    );
-  });
+  const serve =
+    (surface: ListenerSurface) =>
+    (req: IncomingMessage, res: ServerResponse): void => {
+      const correlationId = resolveCorrelationId(req);
+      res.setHeader(CORRELATION_RESPONSE_HEADER, correlationId);
+      const requestLogContext: RequestLogContext = {};
+      logRequestOnClose(req, res, correlationId, activityLog, requestLogContext);
+      void handle(deps, surface, handlerDeps, req, res, correlationId, requestLogContext).catch(
+        (error: unknown) => {
+          reportTopLevelFailure(req, res, correlationId, handlerDeps, requestLogContext, error);
+        },
+      );
+    };
+  const server = createServer(serve({ port: () => deps.port, runtimeOnly: false }));
+  const runtimeLoopback = deps.runtimeLoopback;
+  runtimeLoopback?.attach(
+    serve({ port: () => runtimeLoopback.port, runtimeOnly: true }),
+    raiseOnOwner(server),
+  );
+
   server.on("upgrade", (req, socket, head) => {
     routeUpgrade(deps, [voiceControl, liveDictation], req, socket, head);
   });
   server.on("close", () => {
+    void runtimeLoopback?.close();
     disposeMemoryLearningRuntime(handlerDeps);
     unregisterAtlassianListener?.();
     voiceControl.closeAll();
     liveDictation.closeAll();
   });
+  bindOperatorCapability(server, handlerDeps.operatorCapability);
   server.on("listening", () => {
     // #4213: what was left unlearned before the last stop is learned once this server is idle.
     memoryLearningRuntime(handlerDeps).start();

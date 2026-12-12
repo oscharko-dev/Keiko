@@ -63,6 +63,7 @@ import {
 } from "./evidence.js";
 import type {
   ActiveWorkspaceView,
+  BoundWorkspaceView,
   SetActiveWorkspaceRequest,
   WorkspaceLifecycleActionRequest,
   WorkspaceLifecycleActionResult,
@@ -580,6 +581,10 @@ async function setActiveImpl(
         );
       }
       assertBindableManagedPath(ctx, current);
+      // Repository removal can commit while provisioning or the active-pointer lock yields.
+      if (ctx.deps.repositoryRegistered?.(current.repositoryRoot) === false) {
+        throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
+      }
       return ctx.deps.activePointerStore.set({
         workspaceId: current.workspaceId,
         setBy: request.requestedBy,
@@ -590,6 +595,18 @@ async function setActiveImpl(
   return { instance: result.instance, binding: result.binding, pointer };
 }
 
+function proveBoundWorkspace(
+  ctx: LifecycleCtx,
+  instance: WorkspaceInstance,
+  correlationId: string | undefined,
+): BoundWorkspaceView | undefined {
+  if (!exposableOrThrow(ctx, instance, correlationId)) return undefined;
+  // Older instances can lack managed-root Project/Manifest identity. The same proof repairs
+  // server-owned identity for selection and runs while preserving the operator's trust decision.
+  if (!activeIdentityAvailable(ctx, instance, correlationId)) return undefined;
+  return { instance, binding: buildBinding(instance) };
+}
+
 function getActiveImpl(
   ctx: LifecycleCtx,
   correlationId: string | undefined,
@@ -597,26 +614,13 @@ function getActiveImpl(
   const pointer = ctx.deps.activePointerStore.get();
   if (pointer === undefined) return undefined;
   const instance = ctx.deps.store.getById(pointer.workspaceId);
-  if (instance === undefined) {
-    // Defensive: a dangling pointer (instance deleted without the FK cascade firing) self-heals to
-    // unbound mode rather than reporting a phantom active workspace.
-    ctx.deps.activePointerStore.clear();
-    return undefined;
-  }
-  if (instance.executionLocation === "local") return undefined;
-  if (!exposableOrThrow(ctx, instance, correlationId)) {
-    ctx.deps.activePointerStore.clear();
-    return undefined;
-  }
-  // Persisted active pointers can outlive the server version that introduced managed-root
-  // Project/Manifest identity. Repair that server-owned identity before any surface receives the
-  // binding; this seam deliberately cannot initialize trust. Failure clears the pointer and leaves
-  // the application unbound instead of exposing a root that verification cannot authorize.
-  if (!activeIdentityAvailable(ctx, instance, correlationId)) {
-    ctx.deps.activePointerStore.clear();
-    return undefined;
-  }
-  return { instance, binding: buildBinding(instance), pointer };
+  if (instance?.executionLocation === "local") return undefined;
+  const workspace =
+    instance === undefined ? undefined : proveBoundWorkspace(ctx, instance, correlationId);
+  if (workspace !== undefined) return { ...workspace, pointer };
+  // A dangling or definitively invalid selection is no longer visible in the Workbench.
+  ctx.deps.activePointerStore.clear();
+  return undefined;
 }
 
 function listImpl(ctx: LifecycleCtx, repositoryRoot: string): readonly WorkspaceInstance[] {
@@ -718,6 +722,11 @@ export function createWorkspaceLifecycleService(
       deps.store.listAll().filter((instance) => instance.executionLocation !== "local"),
     getActive: (correlationId?: string): ActiveWorkspaceView | undefined =>
       getActiveImpl(ctx, correlationId),
+    getBoundWorkspace: (workspaceId, correlationId): BoundWorkspaceView | undefined => {
+      const instance = deps.store.getById(workspaceId);
+      if (instance === undefined || instance.executionLocation === "local") return undefined;
+      return proveBoundWorkspace(ctx, instance, correlationId);
+    },
     setActive: (request: SetActiveWorkspaceRequest): Promise<ActiveWorkspaceView> =>
       runLoggedSetActive(ctx, request),
     activeWorkspaceId: (): string | undefined => deps.activePointerStore.get()?.workspaceId,

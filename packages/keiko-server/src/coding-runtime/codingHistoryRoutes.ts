@@ -1,7 +1,12 @@
 import type { JiraHumanInputView } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 import { currentAuditRedactString, type UiHandlerDeps } from "../deps.js";
-import { errorBody, type RouteContext, type RouteDefinition, type RouteResult } from "../routes.js";
+import {
+  errorBody,
+  type RouteContext,
+  type HumanRouteTableEntry,
+  type RouteResult,
+} from "../routes.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import {
   CODING_TASK_IMPORT_MAX_BYTES,
@@ -293,7 +298,7 @@ export async function updateCodingHistory(
   const outcome = await readJsonRequestBodyOutcome(ctx.req, 4096, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
   const raw = outcome.value;
-  const refusal = updateRefusal(raw, ctx, deps);
+  const refusal = updateRefusal(raw, id, ctx, deps);
   if (refusal !== undefined) {
     history.refuse(correlationId, refusal.kind, id);
     return refusal.result;
@@ -304,10 +309,11 @@ export async function updateCodingHistory(
 
 function updateRefusal(
   raw: Record<string, unknown>,
+  taskId: string,
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): { readonly kind: "conflict" | "invalid-request"; readonly result: RouteResult } | undefined {
-  const blocked = updateBlocked(raw, ctx, deps);
+  const blocked = updateBlocked(raw, taskId, ctx, deps);
   if (blocked !== undefined) return { kind: "conflict", result: blocked };
   if (validPatch(raw)) return undefined;
   return {
@@ -321,10 +327,15 @@ function updateRefusal(
 
 function updateBlocked(
   raw: Record<string, unknown>,
+  taskId: string,
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): RouteResult | undefined {
-  if (deps.codingRuntimeOrchestrator?.hasExecutingRun() && raw.status === "completed")
+  if (raw.status !== "completed") return undefined;
+  const blocked =
+    deps.codingHistoryCompletionBlocked?.(taskId) ??
+    deps.codingRuntimeOrchestrator?.hasExecutingRun();
+  if (blocked === true)
     return {
       status: 409,
       body: errorBody(
@@ -355,7 +366,7 @@ function validTitle(value: unknown): boolean {
   );
 }
 
-export const CODING_HISTORY_ROUTES: readonly RouteDefinition[] = [
+export const CODING_HISTORY_ROUTES: readonly HumanRouteTableEntry[] = [
   { method: "GET", pattern: "/api/coding-workbench/history", handler: listCodingHistory },
   { method: "POST", pattern: "/api/coding-workbench/history/import", handler: importCodingHistory },
   { method: "GET", pattern: "/api/coding-workbench/history/:id", handler: readCodingHistory },

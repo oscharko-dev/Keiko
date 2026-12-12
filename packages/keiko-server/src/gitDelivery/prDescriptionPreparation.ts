@@ -73,6 +73,7 @@ export function sameDescriptionContext(a: PrDescriptionContext, b: PrDescription
     a.repository === b.repository &&
     a.prNumber === b.prNumber &&
     a.workspace.root === b.workspace.root &&
+    a.originatingRunId === b.originatingRunId &&
     a.runId === b.runId
   );
 }

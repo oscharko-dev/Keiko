@@ -7,6 +7,7 @@
 // The tests spin up a real in-process TCP server so the port-in-use path is
 // fully exercised without mocking. All servers are closed in afterEach.
 
+import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { EventEmitter, once } from "node:events";
@@ -17,6 +18,8 @@ import { PassThrough } from "node:stream";
 import { URL } from "node:url";
 import { clearTimeout, setTimeout } from "node:timers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bffInternalDispatchFetch } from "../../packages/keiko-server/dist/bff-internal-dispatch.js";
+import { productionOpenCodeLoopbackEndpoints } from "../../packages/keiko-server/dist/coding-runtime/productionOpenCodeActivation.js";
 
 import {
   DEV_RUNNER_SHUTDOWN_GRACE_MS,
@@ -838,8 +841,9 @@ describe("static UI export mode", () => {
 });
 
 describe("bffChildEnv", () => {
-  // #2475: the dev lane mirrors the packaged CLI's KEIKO_UI_PORT export so coding-runtime
-  // activation can compose its loopback gateway URL against the public proxy port.
+  // #2475: the dev lane mirrors the packaged CLI's KEIKO_UI_PORT export (the public proxy port);
+  // KEIKO_DEV_BFF_PORT names the BFF's own listener, which coding-runtime activation addresses for
+  // internal Editor dispatch so that it never crosses the proxy.
   it("exports the public UI port alongside the BFF listen port and state dir", () => {
     expect(bffChildEnv(1984, 1983, "/state/dir")).toEqual({
       KEIKO_CODING_RUNTIME_DEV_LANE: "1",
@@ -847,6 +851,22 @@ describe("bffChildEnv", () => {
       KEIKO_UI_PORT: "1983",
       KEIKO_STATE_DIR: "/state/dir",
     });
+  });
+
+  it("sends internal Editor dispatch to the BFF listener, never the public proxy", async () => {
+    const env = { ...bffChildEnv(1985, 1983, "/state/dir"), KEIKO_RUNTIME_PORT: "1987" };
+    const endpoints = productionOpenCodeLoopbackEndpoints(env);
+    expect(endpoints?.bffOrigin).toBe("http://127.0.0.1:1985");
+    const destinations = [];
+    const dispatch = bffInternalDispatchFetch(endpoints.bffOrigin, (input) => {
+      destinations.push(new URL(String(input)).port);
+      return Promise.resolve(new globalThis.Response(null, { status: 204 }));
+    });
+    await dispatch(`${endpoints.bffOrigin}/api/editor/agent/sessions`, { method: "GET" });
+    await expect(
+      dispatch("http://127.0.0.1:1983/api/editor/agent/sessions", { method: "GET" }),
+    ).rejects.toThrow("bff-internal-dispatch-target-refused");
+    expect(destinations).toEqual(["1985"]);
   });
 
   it("gives runtime disposal its complete bounded shutdown window", () => {
@@ -974,6 +994,27 @@ describe("child supervision", () => {
       timeout: 10_000,
     });
     expect(respawned).toEqual([]);
+  });
+
+  // ADR-0141 D2: the BFF's pairing secret reaches it on a fresh pipe, never in its environment.
+  it("hands a child its input on standard input and never in its environment", async () => {
+    const secret = "p".repeat(64);
+    let spawnedEnv;
+    const { supervisor } = supervised((command, args, options) => {
+      spawnedEnv = options.env;
+      expect(options.stdio).toEqual(["pipe", "inherit", "inherit"]);
+      expect(options).not.toHaveProperty("input");
+      return spawn(command, args, { ...options, stdio: ["pipe", "pipe", "inherit"] });
+    });
+    const echo = ["-e", "process.stdin.pipe(process.stdout)"];
+    const child = supervisor.spawn("bff", process.execPath, echo, { input: secret });
+    let received = "";
+    child.stdout.on("data", (chunk) => {
+      received += String(chunk);
+    });
+    await once(child, "exit");
+    expect(received).toBe(secret);
+    expect(JSON.stringify(spawnedEnv)).not.toContain(secret);
   });
 
   it("leaves a child that is not running alone", () => {

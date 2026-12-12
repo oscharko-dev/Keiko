@@ -4,7 +4,9 @@
 // "runtime" is Node.js inside the run's AppContainer: it serves HTTP, calls the gateway through the
 // URL the relay rewrote, and tries the host's gateway port directly and the internet. The proof
 // holds only when the host reaches the runtime, the runtime reaches the gateway through the relay
-// with large bodies in both directions, and both direct paths are refused.
+// with large bodies in both directions, and both direct paths are refused. ADR-0141: the BFF's
+// human port (a second host listener here) is never reached, neither directly nor through the relay,
+// which forwards to the runtime port the open names and to nothing else.
 //
 //   node scripts/testing/test-windows-relay-confinement.mjs --helper <keiko-runtime-supervisor.exe>
 import assert from "node:assert/strict";
@@ -33,6 +35,7 @@ const RUNTIME_SOURCE = String.raw`const http = require("node:http");
 const net = require("node:net");
 const gateway = process.env.KEIKO_MODEL_GATEWAY_URL;
 const hostPort = Number(process.env.KEIKO_RELAY_TEST_HOST_PORT);
+const humanPort = Number(process.env.KEIKO_RELAY_TEST_HUMAN_PORT);
 function tcp(host, port) {
   return new Promise((resolve) => {
     const socket = net.connect({ host, port });
@@ -46,8 +49,9 @@ const server = http.createServer(async (req, res) => {
     .then((response) => response.text())
     .catch((error) => "fetch-error:" + error.message);
   const direct = await tcp("127.0.0.1", hostPort);
+  const human = await tcp("127.0.0.1", humanPort);
   const internet = await tcp("1.1.1.1", 443);
-  res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, internet }));
+  res.end(JSON.stringify({ gatewayUrl: gateway, head: viaGateway.slice(0, 40), length: viaGateway.length, direct, human, internet }));
 });
 server.listen(0, "127.0.0.1", () => console.log("opencode server listening on http://127.0.0.1:" + server.address().port));
 `;
@@ -69,6 +73,18 @@ function startGateway() {
     });
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+// Stands in for the BFF's human port: any connection that reaches it fails the proof.
+function startHumanPort() {
+  const reached = { count: 0 };
+  const server = createServer((_req, res) => res.end("human"));
+  server.on("connection", () => {
+    reached.count += 1;
+  });
+  return new Promise((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve({ server, reached })),
+  );
 }
 
 function hostRequest(port) {
@@ -93,6 +109,7 @@ function assertAnswer(text, gatewayPort) {
   assert.equal(answer.head.startsWith(`gateway-ok received=${String(REQUEST_BYTES)} `), true);
   assert.equal(answer.length >= RESPONSE_BYTES, true, "the streamed answer arrives whole");
   assert.notEqual(answer.direct, "connected", "the host gateway port is unreachable directly");
+  assert.notEqual(answer.human, "connected", "the BFF's human port is unreachable directly");
   assert.notEqual(answer.internet, "connected", "the internet is unreachable");
   return answer;
 }
@@ -114,39 +131,88 @@ async function exercise(child, gatewayPort) {
 }
 
 // Owner-held directories: the supervisor grants the tree access to them by its own token.
-function stageRun(helper, root, gatewayPort) {
+function stageRelayRun(helper, root, gatewayPort, prepareRuntime) {
   const runtimeDirectory = join(root, "runtime");
   const supervisorDirectory = join(root, "supervisor");
-  for (const directory of [runtimeDirectory, supervisorDirectory]) mkdirSync(directory);
+  for (const directory of [runtimeDirectory, supervisorDirectory]) {
+    mkdirSync(directory, { recursive: true });
+  }
   const supervisor = join(supervisorDirectory, "keiko-runtime-supervisor.exe");
   copyFileSync(helper, supervisor);
-  copyFileSync(process.execPath, join(runtimeDirectory, "node.exe"));
-  writeFileSync(join(runtimeDirectory, "runtime.js"), RUNTIME_SOURCE);
+  const { executable, args, environment } = prepareRuntime(runtimeDirectory);
   const handle = randomBytes(16).toString("hex");
-  // Node.js resolves C:\ itself unless told to keep symlinked paths, which an AppContainer
-  // may not read; the OpenCode runtime does not need these flags.
-  const args = [
-    "--preserve-symlinks-main",
-    "--preserve-symlinks",
-    join(runtimeDirectory, "runtime.js"),
-  ];
-  const environment = [
-    [
-      "KEIKO_MODEL_GATEWAY_URL",
-      `http://127.0.0.1:${String(gatewayPort)}/api/coding-sidecar/gateway`,
-    ],
-    ["KEIKO_RELAY_TEST_HOST_PORT", String(gatewayPort)],
-    ["TEMP", runtimeDirectory],
-    ["TMP", runtimeDirectory],
-  ].sort(([left], [right]) => left.localeCompare(right));
   const frames = Buffer.concat([
-    launchFrame(handle, join(runtimeDirectory, "node.exe"), runtimeDirectory, args, environment),
+    launchFrame(handle, executable, runtimeDirectory, args, environment),
     grantsFrame(
-      [runtimeDirectory, supervisorDirectory].map((path) => ({ access: GRANT_READ, path })),
+      [runtimeDirectory, supervisorDirectory].map((path) => ({
+        access: GRANT_READ,
+        path,
+      })),
     ),
     openFrame(handle, gatewayPort),
   ]);
   return { supervisor, frames };
+}
+
+function stageRun(helper, root, gatewayPort, humanPort) {
+  return stageRelayRun(helper, root, gatewayPort, (runtimeDirectory) => {
+    const executable = join(runtimeDirectory, "node.exe");
+    const runtimeScript = join(runtimeDirectory, "runtime.js");
+    copyFileSync(process.execPath, executable);
+    writeFileSync(runtimeScript, RUNTIME_SOURCE);
+    // Node.js resolves C:\ itself unless told to keep symlinked paths, which an AppContainer
+    // may not read. The OpenCode runtime does not need these flags.
+    const args = ["--preserve-symlinks-main", "--preserve-symlinks", runtimeScript];
+    const environment = [
+      [
+        "KEIKO_MODEL_GATEWAY_URL",
+        `http://127.0.0.1:${String(gatewayPort)}/api/coding-sidecar/gateway`,
+      ],
+      ["KEIKO_RELAY_TEST_HOST_PORT", String(gatewayPort)],
+      ["KEIKO_RELAY_TEST_HUMAN_PORT", String(humanPort)],
+      ["TEMP", runtimeDirectory],
+      ["TMP", runtimeDirectory],
+    ].sort(([left], [right]) => left.localeCompare(right));
+    return { executable, args, environment };
+  });
+}
+
+function stageBudgetProbe(helper, runtime, root, gatewayPort, argument) {
+  return stageRelayRun(helper, root, gatewayPort, (directory) => {
+    const executable = join(directory, "qualification-fixture.exe");
+    copyFileSync(runtime, executable);
+    return {
+      executable,
+      args: [argument],
+      environment: [["SystemRoot", process.env.SystemRoot ?? String.raw`C:\Windows`]],
+    };
+  });
+}
+
+export async function withRelayBudgetStage(helper, runtime, verify) {
+  const root = mkdtempSync(join(tmpdir(), "keiko-relay-budget-"));
+  const gateway = await startGateway();
+  try {
+    const gatewayPort = gateway.address().port;
+    const healthy = stageBudgetProbe(
+      helper,
+      runtime,
+      join(root, "peer"),
+      gatewayPort,
+      "--relayed-budget-peer",
+    );
+    const affected = stageBudgetProbe(
+      helper,
+      runtime,
+      join(root, "pressure"),
+      gatewayPort,
+      "--relayed-memory-budget",
+    );
+    await verify(healthy, affected);
+  } finally {
+    gateway.close();
+    rmSync(root, { force: true, recursive: true, maxRetries: 5 });
+  }
 }
 
 async function superviseRun(child, frames, gatewayPort) {
@@ -169,22 +235,25 @@ async function main() {
   const helper = helperArgument();
   const root = mkdtempSync(join(tmpdir(), "keiko-relay-confinement-"));
   const gateway = await startGateway();
+  const human = await startHumanPort();
   let child;
   try {
     const gatewayPort = gateway.address().port;
-    const { supervisor, frames } = stageRun(helper, root, gatewayPort);
+    const { supervisor, frames } = stageRun(helper, root, gatewayPort, human.server.address().port);
     child = spawn(supervisor, ["--relay-supervised"], {
       stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"],
     });
     const answers = await superviseRun(child, frames, gatewayPort);
+    assert.equal(human.reached.count, 0, "nothing in the run reaches the BFF's human port");
     console.log(
       `windows-relay-confinement: PASS (${String(answers.length)} host requests, direct=${answers[0].direct}, internet=${answers[0].internet})`,
     );
   } finally {
     if (child !== undefined && child.exitCode === null) child.kill();
     gateway.close();
+    human.server.close();
     rmSync(root, { force: true, recursive: true, maxRetries: 5 });
   }
 }
 
-await main();
+if (import.meta.main) await main();

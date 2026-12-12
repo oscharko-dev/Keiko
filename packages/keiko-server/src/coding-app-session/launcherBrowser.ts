@@ -2,18 +2,27 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
-import { resolveWindowsUrlOpener, type WindowsBrowserApp } from "@oscharko-dev/keiko-security";
+import { join } from "node:path";
+import {
+  resolveWindowsUrlOpener,
+  startBrowserHandoffSweeper,
+  writeBrowserHandoffPage,
+  type WindowsBrowserApp,
+} from "@oscharko-dev/keiko-security";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session-pairing";
 import {
   mintLauncherPairingAttestation,
   SESSION_PAIRING_LAUNCHER_SECRET_ENV,
 } from "./launcherSessionPairingPort.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
 const BROWSERS = new Set(["default", "chrome", "firefox", "edge", "safari"] as const);
 export type LauncherBrowserTarget = "default" | "chrome" | "firefox" | "edge" | "safari";
 export type LauncherBrowserOutcome = "opened" | "busy" | "unavailable" | "failed";
 export interface LauncherBrowser {
   readonly open: (target: LauncherBrowserTarget, origin: string) => Promise<LauncherBrowserOutcome>;
+  /** Stops the owner's handoff-page sweeper at shutdown. */
+  readonly close?: (() => void) | undefined;
 }
 export function isLauncherBrowserTarget(value: unknown): value is LauncherBrowserTarget {
   return typeof value === "string" && BROWSERS.has(value as LauncherBrowserTarget);
@@ -175,7 +184,14 @@ function openNativeBrowser(target: LauncherBrowserTarget, url: string): Promise<
   });
 }
 
-export function resolveLauncherBrowser(env: EnvSource): LauncherBrowser | undefined {
+/**
+ * `stateRoot` is Keiko's own runtime state, which a native run cannot read: the opener gets a
+ * one-shot page there, never the pairing URL as an argument (ADR-0141).
+ */
+export function resolveLauncherBrowser(
+  env: EnvSource,
+  stateRoot: string,
+): LauncherBrowser | undefined {
   const secret = env[SESSION_PAIRING_LAUNCHER_SECRET_ENV];
   const port = Number(env.KEIKO_UI_PORT);
   if (
@@ -187,9 +203,23 @@ export function resolveLauncherBrowser(env: EnvSource): LauncherBrowser | undefi
     port > 65535
   )
     return undefined;
-  return createLauncherBrowser({
+  const handoffDirectory = join(stateRoot, "browser-handoff");
+  // This process outlives the launcher that wrote a page into Keiko's state; it removes what is left.
+  const launcherState = env.KEIKO_STATE_DIR;
+  const stopSweeper = startBrowserHandoffSweeper(
+    launcherState === undefined || launcherState === ""
+      ? [handoffDirectory]
+      : [handoffDirectory, join(launcherState, "browser-handoff")],
+    processServerLogSink(),
+  );
+  const browser = createLauncherBrowser({
     secret,
     port,
-    open: openNativeBrowser,
+    open: (target, url) =>
+      openNativeBrowser(
+        target,
+        writeBrowserHandoffPage(handoffDirectory, url, { securityLogSink: processServerLogSink() }),
+      ),
   });
+  return { ...browser, close: stopSweeper };
 }

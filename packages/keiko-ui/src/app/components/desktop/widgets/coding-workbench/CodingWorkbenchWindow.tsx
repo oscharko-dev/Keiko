@@ -113,6 +113,7 @@ import {
   type CodingWorkbenchRuntimeActions,
   type UseCodingWorkbenchRuntimeInput,
 } from "@/lib/useCodingWorkbenchRuntime";
+import { isCodingWorkbenchRunAdmission } from "@/lib/coding-workbench-runtime-hooks";
 import { useAutonomyModePolicy } from "../../hooks/useAutonomyModePolicy";
 import {
   codingWorkbenchVisibleIdentity,
@@ -154,7 +155,12 @@ import {
   type ChatSessionCatalog,
 } from "../../context/ChatSessionContext";
 import { useGatewayModelCatalogSettled } from "../../hooks/useChatSession";
-import { usePrivateDraft, useChatDraftUnloadGuard } from "../../hooks/useChatDraft";
+import {
+  usePrivateDraft,
+  useChatDraftUnloadGuard,
+  type ChatDraftPersistence,
+} from "../../hooks/useChatDraft";
+import { ChatDraftStatus } from "../../ChatDraftStatus";
 import {
   useRepositoryBranchState,
   type RepositoryBranchState,
@@ -219,6 +225,8 @@ import {
 } from "./codingWorkbenchLabels";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
+import historyStyles from "./CodingHistory.module.css";
+import { Icons } from "../../Icons";
 import {
   CodingWorkbenchRunAnnouncement,
   CodingWorkbenchRunStatus,
@@ -1270,12 +1278,13 @@ const RUN_STARTING_MUTATIONS: ReadonlySet<CodingWorkbenchMutationKind | null> = 
  */
 function useWorkbenchComposerDraft(
   draftKey: string | undefined,
-): readonly [string, (value: string) => void] {
+): readonly [string, (value: string) => void, ChatDraftPersistence | undefined] {
   const key =
     draftKey !== undefined && isCodingWorkbenchDraftWindowId(draftKey) ? draftKey : undefined;
   const draft = usePrivateDraft(key, "coding-workbench");
   useChatDraftUnloadGuard(draft.controller, 0);
-  return [draft.text, draft.setText];
+  // A refused or failed save keeps the typed task and is shown with a retry, as in Chat.
+  return [draft.text, draft.setText, key === undefined ? undefined : draft.persistence];
 }
 
 export function CodingWorkbenchWindow({
@@ -1292,6 +1301,7 @@ export function CodingWorkbenchWindow({
   historySelection,
   onHistorySelectionHandled,
   onOpenHistory = (): void => undefined,
+  onOpenWorkbench,
   onOpenSettings,
   leftRun,
   onLeftRun,
@@ -1304,6 +1314,8 @@ export function CodingWorkbenchWindow({
   readonly historySelection?: string | undefined;
   readonly onHistorySelectionHandled?: (() => void) | undefined;
   readonly onOpenHistory?: (() => void) | undefined;
+  /** Opens a further Coding Workbench beside this one, up to the parallel-session limit. */
+  readonly onOpenWorkbench?: (() => void) | undefined;
   /** Opens Settings > Models, where a model's readiness check is explained. */
   readonly onOpenSettings?: (() => void) | undefined;
   /** The run this window left with New task, persisted in its window configuration. */
@@ -1326,7 +1338,7 @@ export function CodingWorkbenchWindow({
     workspace: activeWorkspace,
   });
   useCodingWorkbenchIdentityEvidence(runtimeState);
-  const [draftIntent, setDraftIntent] = useWorkbenchComposerDraft(draftKey);
+  const [draftIntent, setDraftIntent, draftPersistence] = useWorkbenchComposerDraft(draftKey);
   const activeRunConflict = useActiveRunConflictNotice({
     state: runtimeState,
     taskIntent: draftIntent,
@@ -1491,6 +1503,7 @@ export function CodingWorkbenchWindow({
       <WorkbenchContent
         history={history}
         onOpenHistory={onOpenHistory}
+        onOpenWorkbench={onOpenWorkbench}
         state={state}
         actions={actions}
         activeWorkspace={activeWorkspace}
@@ -1498,6 +1511,7 @@ export function CodingWorkbenchWindow({
         selectedBranch={selectedBranch}
         taskIntent={taskIntent}
         draftOwner={draftOwner}
+        draftPersistence={draftPersistence}
         onTaskIntentChange={activeRunConflict.onTaskIntentChange}
         activeRunElsewhere={activeRunConflict.visible}
         focusRef={focusRef}
@@ -1786,9 +1800,30 @@ function useWorkbenchCatalogEvidence(
   }, [catalog?.modelCatalogRead, human, state.runtimePreference, state.selectedModelId]);
 }
 
+// Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's
+// run, so the control is offered in every state; past the limit the workspace explains why not.
+function NewWorkbenchButton({ onOpen }: { readonly onOpen: (() => void) | undefined }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (onOpen === undefined) return null;
+  const label = t("codingWorkbench.newWorkbench");
+  const Icon = Icons.codingWorkbench;
+  return (
+    <button
+      type="button"
+      className={historyStyles.cmpSessionAction}
+      onClick={onOpen}
+      aria-label={label}
+      title={label}
+    >
+      <Icon />
+    </button>
+  );
+}
+
 interface WorkbenchContentProps {
   readonly history: CodingTaskSession;
   readonly onOpenHistory: () => void;
+  readonly onOpenWorkbench: (() => void) | undefined;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: CodingWorkbenchRuntimeActions;
   readonly activeWorkspace: UseCodingWorkbenchRuntimeInput["workspace"];
@@ -1799,6 +1834,8 @@ interface WorkbenchContentProps {
   readonly taskIntent: string;
   /** Who the draft belongs to; counted up each time the task is left and the draft reset. */
   readonly draftOwner: number;
+  /** The private draft's save state; a refused or failed save is shown above the composer. */
+  readonly draftPersistence: ChatDraftPersistence | undefined;
   readonly onTaskIntentChange: (taskIntent: string) => void;
   /** Another window of this installation holds the active run; the typed task was kept (U-14). */
   readonly activeRunElsewhere: boolean;
@@ -2018,6 +2055,7 @@ function WorkbenchHeader({
           active={runIsActive}
           onHistory={columns.onOpenHistory}
         />
+        <NewWorkbenchButton onOpen={columns.onOpenWorkbench} />
       </div>
       <CodingWorkbenchTrustAffordance
         binding={sessionRepositoryTrustBinding(state, runWorkspace, activeWorkspace)}
@@ -2117,6 +2155,7 @@ function WorkbenchColumns(
     locationState,
     taskIntent,
     draftOwner,
+    draftPersistence,
     onTaskIntentChange,
     activeRunElsewhere,
     focusRef,
@@ -2281,6 +2320,8 @@ function WorkbenchColumns(
     fork: history.fork,
     resumeMode,
   });
+  const admissionPending =
+    state.mutation.status === "pending" && isCodingWorkbenchRunAdmission(state.mutation.kind);
   const taskComposer = (
     <TaskStartSection
       taskIntent={taskIntent}
@@ -2299,10 +2340,8 @@ function WorkbenchColumns(
       canResume={operatorResumeAvailable(resumeMode, pausedRun?.pauseReason)}
       mutationPending={issuePending || state.mutation.status === "pending"}
       stopPending={state.mutation.kind === "stop" && state.mutation.status === "pending"}
-      startBusy={
-        issuePending || (state.mutation.kind === "start" && state.mutation.status === "pending")
-      }
-      startCancellable={state.mutation.kind === "start" && state.mutation.status === "pending"}
+      startBusy={issuePending || admissionPending}
+      startCancellable={admissionPending}
       startBlockedReason={startBlocker}
       projectMemoryEnabled={projectMemoryEnabled}
       onProjectMemoryEnabledChange={setProjectMemoryEnabled}
@@ -2614,6 +2653,7 @@ function WorkbenchColumns(
             the repository control, its growth (readiness, a wrapped announcement) never moves that
             control while a gesture on it is under way, also when a small window overflows the dock. */}
         {runStatus}
+        <ChatDraftStatus persistence={draftPersistence} />
         {taskComposer}
       </div>
     </div>

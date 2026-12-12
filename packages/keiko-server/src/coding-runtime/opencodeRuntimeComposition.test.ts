@@ -762,6 +762,7 @@ type FixtureSafeActivity = NonNullable<
 type ReadinessChallengePhase = "before-prompt" | "prompt-pending" | "aborted";
 
 interface StartBridgeControl {
+  readonly runId?: string;
   readonly buildSettingsHome?: string;
   /**
    * Host environment beside the fixture's PATH and HOME that the launch inherits by name, as the
@@ -919,6 +920,7 @@ interface StartBridgeControl {
       messages: unknown[];
       /** What `POST .../revert/stage` answers. */
       staged: unknown;
+      readonly beforeWrite?: (action: "undo" | "restore") => void | Promise<void>;
     };
     readonly abortSessions: string[];
     /** When set, `POST .../interrupt` answers this failing status instead of settling. */
@@ -1272,6 +1274,10 @@ function fixtureRelease(control: StartBridgeControl | undefined, runId: string):
   return true;
 }
 
+function fixtureRunId(control: StartBridgeControl | undefined): string {
+  return control?.runId ?? FIXTURE_RUN_ID;
+}
+
 function fixtureWorkspaceRoot(root: string, control: StartBridgeControl | undefined): string {
   return control?.workspaceRoot ?? join(root, "workspace");
 }
@@ -1307,9 +1313,10 @@ function fixturePreparation(
   captured: RuntimeSupervisorLaunchRequest | undefined,
   executablePath: string,
   verification: PortableSidecarRuntimeVerification,
+  runId: string,
 ): OpenCodeLifecyclePrepareRequest {
   return {
-    runId: FIXTURE_RUN_ID,
+    runId,
     executablePath,
     env: captured?.env ?? {},
     verification,
@@ -1445,6 +1452,7 @@ async function startBridgeFixture(
   readonly stateBaseRoot: string;
   stop(): Promise<void>;
 }> {
+  const runId = fixtureRunId(control);
   const root = tempDir("keiko-opencode-tool-bridge-");
   const resourceRoot = join(root, "resources");
   const portable = portableFixture(resourceRoot);
@@ -1459,7 +1467,7 @@ async function startBridgeFixture(
       spawnOwnedTree: (request): RuntimeProcessTree => {
         capturedLaunch = request;
         control?.onSpawn?.();
-        createRuntimeDatabase(join(root, "state", FIXTURE_RUN_ID));
+        createRuntimeDatabase(join(root, "state", runId));
         stdout.end(fixtureStartupLine(request, control));
         return {
           treeId: "tool-bridge-tree",
@@ -1558,8 +1566,11 @@ async function startBridgeFixture(
         path,
         ...(typeof init?.body === "string" ? { body: init.body } : {}),
       });
-      return Promise.resolve(
-        path.endsWith("/stage")
+      const stage = path.endsWith("/stage");
+      const action = stage ? "undo" : init?.method === "DELETE" ? "restore" : undefined;
+      const beforeWrite = control?.runControl?.revert?.beforeWrite;
+      return Promise.resolve(action === undefined ? undefined : beforeWrite?.(action)).then(() =>
+        stage
           ? v2Envelope(control?.runControl?.revert?.staged ?? {})
           : new Response(null, { status: 204 }),
       );
@@ -1747,7 +1758,7 @@ async function startBridgeFixture(
   const mode = runtimeMode(control);
   const started = await Promise.resolve(
     runtime.manager.start({
-      runId: FIXTURE_RUN_ID,
+      runId,
       treeBindingId: "b".repeat(64),
       authorityEnvelopeDigest: "c".repeat(64),
       taskRef: "issue-2254",
@@ -1775,21 +1786,20 @@ async function startBridgeFixture(
       },
     }),
   );
-  expect(started).toEqual(
-    control?.expectedStart ?? { ok: true, runId: FIXTURE_RUN_ID, status: "ready" },
-  );
-  await control?.afterStart?.(runtime, join(root, "state", FIXTURE_RUN_ID));
+  expect(started).toEqual(control?.expectedStart ?? { ok: true, runId, status: "ready" });
+  await control?.afterStart?.(runtime, join(root, "state", runId));
   const preparation = fixturePreparation(
     capturedLaunch,
     portable.executablePath,
     portable.verification,
+    runId,
   );
   return {
     runtime,
     preparation,
     stateBaseRoot: join(root, "state"),
     stop: async (): Promise<void> => {
-      await runtime.manager.stop(FIXTURE_RUN_ID);
+      await runtime.manager.stop(runId);
     },
   };
 }
@@ -8594,7 +8604,7 @@ function nativeBridgeWorkspace(
   };
   return {
     workspaceLifecycle: {
-      getActive: () => ({ instance, binding: { activeRoot: authority.root } }),
+      getBoundWorkspace: () => ({ instance, binding: { activeRoot: authority.root } }),
     } as unknown as ProductionWorkspaceAuthorityInput["workspaceLifecycle"],
     managedTaskWorkspaceRoot: dirname(dirname(authority.root)),
     deploymentCeiling: "autonomous-delivery",
@@ -9896,7 +9906,10 @@ describe("turn revert on the run port (B3, S04)", () => {
     { file: "a.txt", patch: "SECRET-PATCH", additions: 3, deletions: 1, status: "modified" },
   ];
 
-  function revertControl(profile: "native" | "direct" | "code-mode" = "native"): {
+  function revertControl(
+    profile: "native" | "direct" | "code-mode" = "native",
+    beforeWrite?: (action: "undo" | "restore") => void | Promise<void>,
+  ): {
     readonly control: StartBridgeControl;
     readonly revert: NonNullable<NonNullable<StartBridgeControl["runControl"]>["revert"]>;
     readonly promptBodies: string[];
@@ -9909,6 +9922,7 @@ describe("turn revert on the run port (B3, S04)", () => {
       diff: CHANGED as unknown[],
       messages: [] as unknown[],
       staged: { messageID: "msg_turn_user", files: CHANGED } as unknown,
+      ...(beforeWrite === undefined ? {} : { beforeWrite }),
     };
     return {
       revert,
@@ -10122,6 +10136,274 @@ describe("turn revert on the run port (B3, S04)", () => {
     } finally {
       await fixture.stop();
     }
+  });
+  describe("shared native checkout", () => {
+    type RevertAction = "undo" | "restore";
+    type BridgeFixture = Awaited<ReturnType<typeof startBridgeFixture>>;
+    type BeforeWrite = (action: RevertAction) => void | Promise<void>;
+    const PEER = "run-4682";
+    const PEER_CAPABILITY = "p".repeat(43);
+    const CONFLICT_PATH = "a.txt";
+    const DISJOINT_PATH = "disjoint-peer.txt";
+    const BEFORE_TURN = "synthetic bytes before the turn\n";
+    const AFTER_TURN = "synthetic bytes after the turn\n";
+    const PEER_BYTES = "synthetic bytes written by the peer\n";
+
+    function applyRevert(
+      fixture: BridgeFixture,
+      action: RevertAction,
+    ): ReturnType<NonNullable<OpenCodeRuntimeComposition["runPort"]["revertTurn"]>> {
+      const revert = fixture.runtime.runPort.revertTurn;
+      if (revert === undefined) throw new Error("expected native Undo and Restore");
+      return revert(fixture.preparation.runId, action);
+    }
+
+    async function nativePolicy(
+      fixture: BridgeFixture,
+      permission: "edit" | "shell",
+      resource: string,
+      callId: string,
+    ): Promise<{ readonly effect?: unknown; readonly message?: unknown }> {
+      const { runId } = fixture.preparation;
+      const capability = runId === PEER ? PEER_CAPABILITY : TOOL_CAPABILITY;
+      const decision = await fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers({ authorization: `Bearer ${capability}` }),
+        body: JSON.stringify({
+          action: "native-policy",
+          runId,
+          sessionID: "ses_tool",
+          permission,
+          resources: [resource],
+          configured: "allow",
+          source: { type: "tool", messageID: "msg_peer", id: callId },
+        }),
+      });
+      expect(decision.status).toBe(200);
+      return JSON.parse(decision.body) as { readonly effect?: unknown; readonly message?: unknown };
+    }
+
+    interface SharedCheckoutFixture {
+      readonly owner: BridgeFixture;
+      readonly peer: BridgeFixture;
+      readonly root: string;
+      readonly revertRequests: NonNullable<
+        NonNullable<StartBridgeControl["runControl"]>["revert"]
+      >["requests"];
+      readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
+      beforeWrite(callback: BeforeWrite): void;
+    }
+
+    async function withSharedCheckout(
+      action: RevertAction,
+      test: (fixture: SharedCheckoutFixture) => Promise<void>,
+    ): Promise<void> {
+      const root = realpathSync(tempDir("keiko-shared-native-checkout-"));
+      execFileSync("git", ["init", "--quiet", root]);
+      const target = join(root, CONFLICT_PATH);
+      writeFileSync(target, AFTER_TURN);
+      let beforeWrite: BeforeWrite | undefined;
+      const { control, revert, activityLog } = revertControl("native", async (operation) => {
+        await beforeWrite?.(operation);
+        if (operation === "undo" && action === "restore") rmSync(target);
+        else writeFileSync(target, operation === "undo" ? BEFORE_TURN : AFTER_TURN);
+      });
+      if (action === "restore") {
+        // The native producer proves that an added file must be absent after Undo.
+        const added = CHANGED.map((entry) => ({ ...entry, status: "added", deletions: 0 }));
+        revert.diff = added;
+        revert.staged = { messageID: "msg_turn_user", files: added };
+      }
+      const facade: CodingToolFacade = {
+        ...revertFacade,
+        nativeEffect: { admit: () => ({ ok: true, charge: "charged" }) },
+      };
+      const owner = await startBridgeFixture(facade, undefined, {
+        ...control,
+        workspaceRoot: root,
+        mode: "autonomous-delivery",
+      });
+      let peer: BridgeFixture | undefined;
+      try {
+        revert.messages = TURN;
+        await owner.runtime.runPort.waitForTerminal(FIXTURE_RUN_ID, AbortSignal.abort());
+        if (action === "restore") {
+          await expect(applyRevert(owner, "undo")).resolves.toMatchObject({ ok: true });
+          revert.messages = [];
+        }
+        peer = await startBridgeFixture(facade, undefined, {
+          runId: PEER,
+          workspaceRoot: root,
+          mode: "autonomous-delivery",
+          readToolProfile: () => "native",
+          toolFacadeCapability: PEER_CAPABILITY,
+          activityLog,
+        });
+        expect(peer.preparation.runId).not.toBe(owner.preparation.runId);
+        for (const fixture of [owner, peer])
+          expect(fixture.preparation.env.KEIKO_CODING_WORKSPACE_ROOT).toBe(root);
+        revert.requests.length = 0;
+        await test({
+          owner,
+          peer,
+          root,
+          activityLog,
+          revertRequests: revert.requests,
+          beforeWrite: (callback): void => {
+            beforeWrite = callback;
+          },
+        });
+      } finally {
+        try {
+          await peer?.stop();
+        } finally {
+          await owner.stop();
+        }
+      }
+    }
+
+    function expectBodyFreeEvidence(log: SharedCheckoutFixture["activityLog"], root: string): void {
+      const evidence = JSON.stringify(log.events);
+      for (const content of [root, CONFLICT_PATH, DISJOINT_PATH, PEER_BYTES, "SECRET-PATCH"])
+        expect(evidence).not.toContain(content.trim());
+    }
+
+    it.each(["undo", "restore"] as const)(
+      "refuses %s while a conflicting ordinary peer edit is admitted on a shared native checkout",
+      (action) =>
+        withSharedCheckout(action, async ({ owner, peer, root, revertRequests, activityLog }) => {
+          const target = join(root, CONFLICT_PATH);
+          const startingBytes = existsSync(target) ? readFileSync(target, "utf8") : undefined;
+          await expect(
+            nativePolicy(peer, "edit", CONFLICT_PATH, "call_overlap"),
+          ).resolves.toMatchObject({
+            effect: "allow",
+          });
+          await expect(
+            nativePolicy(peer, "edit", DISJOINT_PATH, "call_disjoint"),
+          ).resolves.toMatchObject({
+            effect: "allow",
+          });
+          await expect(applyRevert(owner, action)).resolves.toEqual({
+            ok: false,
+            reason: "workspace-changed",
+          });
+          expect(revertRequests.every(({ method }) => method === "GET")).toBe(true);
+          expect(existsSync(target) ? readFileSync(target, "utf8") : undefined).toBe(startingBytes);
+          const refused = activityLog.events.find(
+            ({ op, correlationId }) =>
+              op === "coding-runtime.revert.refused" && correlationId === FIXTURE_RUN_ID,
+          );
+          expect(refused?.extra).toMatchObject({
+            runId: FIXTURE_RUN_ID,
+            reason: "workspace-changed",
+          });
+          expectBodyFreeEvidence(activityLog, root);
+          await expect(peer.runtime.manager.hold?.(PEER)).resolves.toMatchObject({
+            status: "held",
+          });
+          await expect(applyRevert(owner, action)).resolves.toMatchObject({
+            reason: "workspace-changed",
+          });
+          await peer.stop();
+          await expect(applyRevert(owner, action)).resolves.toMatchObject({ ok: true });
+        }),
+    );
+
+    function pauseNativeWrite(
+      fixture: SharedCheckoutFixture,
+      action: RevertAction,
+    ): {
+      readonly entered: Promise<undefined>;
+      readonly pending: ReturnType<typeof applyRevert>;
+      readonly finish: () => void;
+    } {
+      const enteredWrite = deferred<undefined>();
+      const continueWrite = deferred<undefined>();
+      fixture.beforeWrite(async () => {
+        enteredWrite.resolve(undefined);
+        await continueWrite.promise;
+      });
+      const pending = applyRevert(fixture.owner, action);
+      return {
+        entered: enteredWrite.promise,
+        pending,
+        finish: (): void => {
+          continueWrite.resolve(undefined);
+        },
+      };
+    }
+
+    it.each(["undo", "restore"] as const)(
+      "refuses an ordinary peer edit after %s checks its files on a shared native checkout",
+      (action) =>
+        withSharedCheckout(action, async (fixture) => {
+          const { peer, root, activityLog } = fixture;
+          const path = join(root, CONFLICT_PATH);
+          const write = pauseNativeWrite(fixture, action);
+          let decision: Awaited<ReturnType<typeof nativePolicy>>;
+          try {
+            await Promise.race([
+              write.entered,
+              write.pending.then(() => {
+                throw new Error("the native write had already returned");
+              }),
+            ]);
+            decision = await nativePolicy(peer, "edit", CONFLICT_PATH, "call_during_revert");
+            if (decision.effect === "allow") writeFileSync(path, PEER_BYTES);
+          } finally {
+            write.finish();
+            await write.pending;
+          }
+          await expect(write.pending).resolves.toMatchObject({ ok: true });
+          const expected = action === "undo" ? BEFORE_TURN : AFTER_TURN;
+          expect(readFileSync(path, "utf8")).toBe(
+            decision.effect === "allow" ? PEER_BYTES : expected,
+          );
+          expect(decision.effect).toBe("deny");
+          expect(decision.message).toMatch(/RUN_ACTIVE/u);
+          const refused = activityLog.events.find(
+            ({ op, correlationId }) =>
+              op === "coding-runtime.native-policy.decided" && correlationId === PEER,
+          );
+          expect(refused?.extra).toMatchObject({ permission: "edit", outcome: "workspace-busy" });
+          expectBodyFreeEvidence(activityLog, root);
+        }),
+    );
+
+    it("keeps disjoint peer edits intact when undo writes on a shared native checkout", () =>
+      withSharedCheckout("undo", async ({ owner, peer, root, activityLog }) => {
+        const path = join(root, DISJOINT_PATH);
+        await expect(
+          nativePolicy(peer, "edit", DISJOINT_PATH, "call_disjoint"),
+        ).resolves.toMatchObject({
+          effect: "allow",
+        });
+        await expect(
+          nativePolicy(owner, "edit", "owner-disjoint.txt", "call_owner_edit"),
+        ).resolves.toMatchObject({
+          effect: "allow",
+        });
+        writeFileSync(path, PEER_BYTES);
+        await expect(applyRevert(owner, "undo")).resolves.toMatchObject({ ok: true });
+        expect(readFileSync(path, "utf8")).toBe(PEER_BYTES);
+        expect(readFileSync(join(root, CONFLICT_PATH), "utf8")).toBe(BEFORE_TURN);
+        expectBodyFreeEvidence(activityLog, root);
+      }));
+
+    it("honors a peer shell reservation on a shared native checkout", () =>
+      withSharedCheckout("undo", async ({ owner, peer, revertRequests }) => {
+        await expect(
+          nativePolicy(peer, "shell", `touch ${DISJOINT_PATH}`, "call_shell"),
+        ).resolves.toMatchObject({
+          effect: "allow",
+        });
+        await expect(applyRevert(owner, "undo")).resolves.toEqual({
+          ok: false,
+          reason: "workspace-changed",
+        });
+        expect(revertRequests.every(({ method }) => method === "GET")).toBe(true);
+      }));
   });
 });
 
@@ -11336,11 +11618,15 @@ it.each(["head", "root", "revoked", "expired"] as const)(
       const { facet, begun } = await beginOriginalBridgeRead(fixture);
       if (cause === "head") f.readHead.mockReturnValue("2".repeat(40));
       else if (cause === "root") {
-        const active = f.workspace.workspaceLifecycle.getActive();
+        const active = f.workspace.workspaceLifecycle.getBoundWorkspace?.(
+          f.authority.trusted.workspaceId,
+        );
         if (active === undefined) throw new TypeError("Expected active workspace");
-        vi.spyOn(f.workspace.workspaceLifecycle, "getActive").mockReturnValue({
-          ...active,
-          binding: { ...active.binding, activeRoot: join(dirname(f.authority.root), "other") },
+        Object.assign(f.workspace.workspaceLifecycle, {
+          getBoundWorkspace: (): typeof active => ({
+            ...active,
+            binding: { ...active.binding, activeRoot: join(dirname(f.authority.root), "other") },
+          }),
         });
       } else if (cause === "revoked") f.authority.registry.revoke(f.authority.minted.authorityRef);
       else vi.setSystemTime(new Date(Date.parse(f.authority.trusted.expiresAt) + 1));

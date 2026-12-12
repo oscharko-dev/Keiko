@@ -71,6 +71,10 @@ import {
 } from "./sessionCookie.js";
 
 import { SESSION_EXPIRY_REFUSAL_REASONS } from "./sessionRegistry.js";
+import {
+  CODING_APP_SESSION_PAIRING_FAILURE_PATH,
+  handleCodingAppSessionPairingFailure,
+} from "./pairingFailureRoute.js";
 
 const MAX_PAIRING_BODY_BYTES = 8 * 1_024;
 export { CODING_APP_SESSION_STREAM_DRAIN_TIMEOUT_MS };
@@ -661,15 +665,20 @@ export function handleCodingAppSessionChannelSnapshot(
 const ANSWER_QUERY_KEYS: ReadonlySet<string> = new Set(["runId", "messageId", "part", "offset"]);
 const ANSWER_OFFSET = /^(?:0|[1-9]\d{0,8})$/u;
 
+function uniqueQueryValue(params: URLSearchParams, key: string): string | undefined {
+  const [value, duplicate] = params.getAll(key);
+  return duplicate === undefined ? value : undefined;
+}
+
 /** The answer a request names, or undefined for any other query shape. */
 function answerRequest(url: URL): CodingAppSessionAnswerRequest | undefined {
   const params = url.searchParams;
   if ([...params.keys()].some((key) => !ANSWER_QUERY_KEYS.has(key))) return undefined;
-  const runId = params.get("runId");
+  const runId = uniqueQueryValue(params, "runId");
   const messageId = params.get("messageId");
   const offset = params.get("offset");
   const part = params.get("part") ?? "answer";
-  if (runId === null || messageId === null || offset === null) return undefined;
+  if (runId === undefined || messageId === null || offset === null) return undefined;
   if (!isCodingSafeActivityIdentifier(runId) || !isCodingSafeActivityIdentifier(messageId)) {
     return undefined;
   }
@@ -686,7 +695,7 @@ function answerResponse(
   req: IncomingMessage,
   request: CodingAppSessionAnswerRequest | undefined,
 ): CodingAppSessionAnswerResponse {
-  const channel = deps.codingAppSessionChannel;
+  const channel = deps.codingRunReadChannel ?? deps.codingAppSessionChannel;
   if (channel === undefined || request === undefined) {
     return contentFreeCodingAppSessionAnswerResponse();
   }
@@ -764,10 +773,9 @@ const TOOL_DETAIL_QUERY_KEYS: ReadonlySet<string> = new Set(["runId", "callId"])
 function toolDetailRequest(url: URL): CodingAppSessionToolDetailRequest | undefined {
   const params = url.searchParams;
   if ([...params.keys()].some((key) => !TOOL_DETAIL_QUERY_KEYS.has(key))) return undefined;
-  if (params.getAll("runId").length !== 1 || params.getAll("callId").length !== 1) return undefined;
-  const runId = params.get("runId");
-  const callId = params.get("callId");
-  if (runId === null || callId === null) return undefined;
+  const runId = uniqueQueryValue(params, "runId");
+  const callId = uniqueQueryValue(params, "callId");
+  if (runId === undefined || callId === undefined) return undefined;
   if (!isCodingSafeActivityIdentifier(runId) || !isCodingSafeActivityIdentifier(callId)) {
     return undefined;
   }
@@ -779,7 +787,7 @@ function toolDetailResponse(
   req: IncomingMessage,
   request: CodingAppSessionToolDetailRequest | undefined,
 ): CodingAppSessionToolDetailResponse {
-  const channel = deps.codingAppSessionChannel;
+  const channel = deps.codingRunReadChannel ?? deps.codingAppSessionChannel;
   if (channel === undefined || request === undefined) {
     return contentFreeCodingAppSessionToolDetailResponse();
   }
@@ -1042,41 +1050,55 @@ export function handleCodingAppSessionSignOut(ctx: RouteContext, deps: UiHandler
 
 export const CODING_APP_SESSION_ROUTE_GROUP: readonly RouteDefinition[] = [
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/pair",
     handler: handleCodingAppSessionPair,
   },
   {
+    authority: "public",
+    method: "POST",
+    pattern: CODING_APP_SESSION_PAIRING_FAILURE_PATH,
+    handler: handleCodingAppSessionPairingFailure,
+  },
+  {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/local-session",
     handler: handleCodingAppSessionLocalSession,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel",
     handler: handleCodingAppSessionChannelSnapshot,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel/stream",
     handler: handleCodingAppSessionChannelStream,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel/answer",
     handler: handleCodingAppSessionAnswerPage,
   },
   {
+    authority: "human",
     method: "GET",
     pattern: "/api/coding-workbench/app-session/channel/tool-detail",
     handler: handleCodingAppSessionToolDetail,
   },
   {
+    authority: "human",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/rotate",
     handler: handleCodingAppSessionRotate,
   },
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/sign-out",
     handler: handleCodingAppSessionSignOut,

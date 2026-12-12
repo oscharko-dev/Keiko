@@ -27,7 +27,7 @@ import type {
   CodingHistoryTaskScope,
 } from "../store/codingHistory.js";
 import type { UiStore } from "../store/types.js";
-import type { ActiveWorkspaceView } from "../task-workspace/types.js";
+import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { CodingSafeActivityContent } from "./codingSafeActivityProjection.js";
 import { OPENCODE_RUNTIME_READINESS_PROMPT } from "./opencodeLaunchProfile.js";
@@ -338,7 +338,7 @@ function taskScopeOf(instance: WorkspaceInstance): CodingHistoryTaskScope {
 
 function forkSourceFields(
   fork: CodingWorkbenchRuntimeForkRequest,
-  active: ActiveWorkspaceView,
+  active: BoundWorkspaceView,
   source: WorkspaceInstance | undefined,
 ): CodingHistoryTaskScope & {
   readonly sourceId: string;
@@ -465,13 +465,13 @@ export class CodingRuntimeHistory {
    */
   public importTask(
     request: CodingTaskImportRequest,
-    active: ActiveWorkspaceView | undefined,
+    active: BoundWorkspaceView | undefined,
     ports: Omit<CodingTaskImportPorts, "target">,
   ): Promise<CodingTaskImportResult> {
     return runCodingTaskImport(this.log, request, { ...ports, target: this.importTarget(active) });
   }
 
-  private importTarget(active: ActiveWorkspaceView | undefined): CodingTaskImportTarget {
+  private importTarget(active: BoundWorkspaceView | undefined): CodingTaskImportTarget {
     const history = this.store.codingHistory;
     const operatorDigest = this.operator();
     if (history === undefined || operatorDigest === undefined) return "unavailable";
@@ -542,7 +542,7 @@ export class CodingRuntimeHistory {
     return task?.status === "active";
   }
 
-  public admits(id: string | undefined, active: ActiveWorkspaceView): boolean {
+  public admits(id: string | undefined, active: BoundWorkspaceView): boolean {
     if (id === undefined) return true;
     return this.taskIn(id, active.instance);
   }
@@ -553,7 +553,7 @@ export class CodingRuntimeHistory {
    */
   public admitsForkSource(
     id: string,
-    active: ActiveWorkspaceView,
+    active: BoundWorkspaceView,
     source: WorkspaceInstance | undefined,
   ): boolean {
     return this.taskIn(id, active.instance) || (source !== undefined && this.taskIn(id, source));
@@ -573,7 +573,7 @@ export class CodingRuntimeHistory {
 
   public begin(
     request: CodingWorkbenchRuntimeStartRequest,
-    active: ActiveWorkspaceView,
+    active: BoundWorkspaceView,
     runId: string,
     options: { readonly scheduled?: boolean } = {},
   ): void {
@@ -614,7 +614,7 @@ export class CodingRuntimeHistory {
    */
   public planFork(
     fork: CodingWorkbenchRuntimeForkRequest,
-    active: ActiveWorkspaceView,
+    active: BoundWorkspaceView,
     source?: WorkspaceInstance,
   ): CodingHistoryForkPlan | undefined {
     const operatorDigest = this.operator();
@@ -631,7 +631,7 @@ export class CodingRuntimeHistory {
    */
   public beginFork(
     request: CodingWorkbenchRuntimeStartRequest,
-    active: ActiveWorkspaceView,
+    active: BoundWorkspaceView,
     runId: string,
     source?: WorkspaceInstance,
   ): CodingHistoryFork {

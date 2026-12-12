@@ -84,6 +84,10 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const PREVIEW = "/api/git-delivery/merge/preview";
 const APPROVE = "/api/git-delivery/merge/approve";
@@ -406,7 +410,7 @@ async function startBound(overrides: Partial<UiHandlerDeps> = {}): Promise<void>
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: deps(overrides),
+    handlerDeps: { ...deps(overrides), codingAppSessionChannel: pairedBrowser.channel },
   });
   server = started.server;
   port = started.port;
@@ -450,7 +454,7 @@ describe("merge routes — central enforcement", () => {
     await closeServer();
     await startBound({ env: {} });
     for (const path of [PREVIEW, APPROVE, EXECUTE]) {
-      const res = await fetch(`http://${UI_HOST}:${String(port)}${path}`, {
+      const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
         body: JSON.stringify(mergeBody({ projectId: "/no/such/project" })),
@@ -463,7 +467,7 @@ describe("merge routes — central enforcement", () => {
   });
 
   it("403s without the central CSRF header", async () => {
-    const res = await fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
+    const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(mergeBody()),

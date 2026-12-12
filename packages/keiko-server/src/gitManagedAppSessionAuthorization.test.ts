@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -254,6 +254,43 @@ describe("managed task-worktree Git read authorization (#2482)", () => {
       body: { available: true },
     });
     expect(JSON.stringify(result.body)).toContain("+new");
+  });
+
+  it("admits an in-process delegation for exactly the managed root it names (#4673)", async () => {
+    const diff =
+      "diff --git a/src/value.ts b/src/value.ts\n--- a/src/value.ts\n+++ b/src/value.ts\n@@ -1 +1 @@\n-old\n+newValue\n";
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${managedWorktree}\n`))
+      .mockResolvedValueOnce(ok(""))
+      .mockResolvedValueOnce(ok(diff));
+    const dependencies = deps(runner);
+    const path = `/api/git/diff?root=${encodeURIComponent(managedWorktree)}&path=src%2Fvalue.ts&scope=all`;
+    const delegated = await handleGitDiff(
+      { ...route(path), delegatedManagedRoot: realpathSync(managedWorktree) },
+      dependencies,
+    );
+    expect(delegated).toMatchObject({ status: 200, body: { available: true } });
+    expect(JSON.stringify(delegated.body)).toContain("+new");
+
+    // A delegation never widens to another root, and no delegation is no authority.
+    const otherRunner = vi.fn<GitProcessRunner>();
+    const other = deps(otherRunner);
+    // A mismatched delegation, which only a server-built context can carry, is denied outright; an
+    // unpaired request keeps the content-free projection. Neither ever reaches Git.
+    for (const delegatedManagedRoot of [
+      realpathSync(repositoryRoot),
+      join(managedRoot, REPOSITORY_ID),
+    ]) {
+      expect(await handleGitDiff({ ...route(path), delegatedManagedRoot }, other)).toMatchObject({
+        status: 403,
+      });
+    }
+    expect(await handleGitDiff(route(path), other)).toMatchObject({
+      status: 200,
+      body: { available: false, diff: "" },
+    });
+    expect(otherRunner).not.toHaveBeenCalled();
   });
 
   it("authorizes paired status reads for canonical variants in the production .keiko layout", async () => {

@@ -1404,6 +1404,8 @@ function buildCommandRunner(
         projectId: input.workspaceRoot,
         taskId: request.commandId,
         requestId: request.actionId,
+        codingRunId: input.authorityRef.runId,
+        correlationId: toolRunCorrelationId(input),
         signal,
         timeoutMs: guard.resolveParentAuthority?.()?.commandPolicy.maxCommandTimeoutMs,
         beforeSpawn: (): boolean => guard.check() && live(input),
@@ -2047,7 +2049,13 @@ async function runVerificationAttempt(
     const beforeRun = verificationLivenessRefusal(input, guard, signal);
     if (beforeRun !== undefined) return revoked(beforeRun);
     const { report, failureOutput } = await input.verificationRunner.runToReport(
-      verificationRunInput(input, request, kind, bound),
+      verificationRunInput(
+        input,
+        request,
+        kind,
+        bound,
+        () => verificationLivenessRefusal(input, guard, signal) === undefined,
+      ),
       signal ?? new AbortController().signal,
     );
     const afterRun = verificationLivenessRefusal(input, guard, signal);
@@ -2055,6 +2063,8 @@ async function runVerificationAttempt(
     const commitProof = await completeCandidateVerification(input, begun, report, guard, signal);
     return { outcome: "completed", report, failureOutput, commitProof };
   } catch (error) {
+    const refusal = verificationLivenessRefusal(input, guard, signal);
+    if (refusal !== undefined) return revoked(refusal);
     // The plan built for the effect is no longer the one the person approved: the same closed
     // refusal as the entry check, before any step started.
     if (error instanceof VerificationPlanChangedError) {
@@ -2178,7 +2188,7 @@ function recordScriptTrustWait(
       CODING_RUNTIME_OPERATOR_DECISION_OPERATION,
       {
         level: outcome === "granted" ? "info" : "warn",
-        correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
+        correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
         ...(outcome === "granted" ? {} : { errorKind: scriptTrustErrorKind(outcome) }),
       },
       {
@@ -2230,7 +2240,7 @@ function passedVerificationOutcome(
   (input.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       CODING_RUNTIME_VERIFICATION_OPERATION,
-      { correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
+      { correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
       {
         state: "passed",
         stepCount: completed.length,
@@ -2461,7 +2471,7 @@ function recordVerificationNotRun(
       CODING_RUNTIME_VERIFICATION_OPERATION,
       {
         level: "warn",
-        correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
+        correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
         errorKind: verificationNotRunErrorKind(steps),
       },
       {
@@ -2591,7 +2601,7 @@ function recordCommitProofFailure(
     activityLogEvent(
       CODING_RUNTIME_VERIFICATION_OPERATION,
       {
-        correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
+        correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
         level: "warn",
         errorKind: "unavailable",
       },
@@ -2720,14 +2730,17 @@ function verificationRunInput(
   >,
   kind: VerificationKind,
   expectedPlanDigest: string | undefined,
+  beforeEffect: () => boolean,
 ): VerificationRunInput {
-  const correlationId = verificationCorrelationId(input);
+  const correlationId = toolRunCorrelationId(input);
   recordVerificationTarget(input, request, kind);
   const sharedHostPlatform = input.toolProfile === "native" ? nativeHostPlatform() : undefined;
   return {
     projectId: input.workspaceRoot,
     kinds: [kind],
     requestId: request.actionId,
+    codingRunId: input.authorityRef.runId,
+    beforeEffect,
     ...(request.targetPath === undefined ? {} : { targetPath: request.targetPath }),
     ...(request.packageDir === undefined ? {} : { packageDir: request.packageDir }),
     ...(correlationId === undefined ? {} : { correlationId }),
@@ -2763,7 +2776,7 @@ function recordVerificationTarget(
   (input.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       CODING_RUNTIME_VERIFICATION_OPERATION,
-      { correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
+      { correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
       {
         state: "target-bound",
         verifierId: kind,
@@ -2776,7 +2789,7 @@ function recordVerificationTarget(
 
 // The run id is the timeline every verification line belongs to; the tool action id carries the
 // sidecar's `session:call` shape, which is not a correlation id.
-function verificationCorrelationId(input: ProductionManagedWorktreeToolInput): string | undefined {
+function toolRunCorrelationId(input: ProductionManagedWorktreeToolInput): string | undefined {
   const runId = input.authorityRef.runId;
   return isValidCorrelationId(runId) ? runId : undefined;
 }
@@ -2804,7 +2817,7 @@ function emitVerificationDiagnostic(
   const detail = error === undefined ? undefined : describeError(error);
   const closedCode = code ?? detail?.code;
   emitServerDiagnostic(input.diagnostics, {
-    correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
+    correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
     timestamp: new Date().toISOString(),
     source: "production-managed-worktree-tools.verification",
     errorClass,
@@ -3015,7 +3028,7 @@ function recordNativeCommitProof(
   (input.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       CODING_RUNTIME_VERIFICATION_OPERATION,
-      { correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
+      { correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
       {
         state: "native-proof",
         stepCount: outcome.kinds.length,
@@ -3136,7 +3149,7 @@ function recordVerificationCreditUnavailable(
     activityLogEvent(
       CODING_RUNTIME_VERIFICATION_OPERATION,
       {
-        correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
+        correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
         level: "warn",
         errorKind: "unavailable",
       },
@@ -3158,7 +3171,7 @@ function recordVerificationCredited(
   (input.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       CODING_RUNTIME_VERIFICATION_OPERATION,
-      { correlationId: verificationCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
+      { correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
       { state: "credited", verifierId, creditedBy },
     ),
   );

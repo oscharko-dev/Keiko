@@ -28,6 +28,7 @@ import { createCodingToolReadEditPorts } from "./codingToolReadEditPorts.js";
 import {
   createSecureWorkspaceTextReadPort,
   exactWorkspaceRead,
+  workspaceReadForRun,
   isSecureWorkspaceNativeRelativePath,
   SECURE_WORKSPACE_NATIVE_MAX_WAITERS,
   type SecureWorkspaceTextReadResult,
@@ -80,8 +81,9 @@ function createPort(
     readonly signal: AbortSignal;
   }) => Promise<Uint8Array>,
   platform: { readonly os: string; readonly arch: string } = { os: "darwin", arch: "arm64" },
-  resolveWorkspaceRoot: () => string | undefined | Promise<string | undefined> = () =>
-    "/server-owned/workspace",
+  resolveWorkspaceRoot: Parameters<
+    typeof createSecureWorkspaceTextReadPort
+  >[0]["resolveWorkspaceRoot"] = () => "/server-owned/workspace",
   lstat?: WorkspacePathLstat,
 ): {
   readonly port: ReturnType<typeof createSecureWorkspaceTextReadPort>;
@@ -114,6 +116,31 @@ function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value
 }
 
 describe("SecureWorkspaceTextReadPort", () => {
+  it("routes five simultaneous reads to the workspace bound to each server run", async () => {
+    const runIds = ["run-alpha", "run-bravo", "run-charlie", "run-delta", "run-echo"];
+    const roots = new Map(runIds.map((id) => [id, `/local/${id}`]));
+    const { port } = createPort(
+      ({ stdin }) => {
+        const { root } = decodeSecureWorkspaceReadRequest(stdin);
+        return Promise.resolve(response(0, Buffer.from(root)));
+      },
+      undefined,
+      (runId) => (runId === undefined ? undefined : roots.get(runId)),
+    );
+
+    const reads = runIds.map((id) =>
+      workspaceReadForRun(port, id).readText({ relativePath: "AGENTS.md", runId: "run-other" }),
+    );
+    await expect(Promise.all(reads)).resolves.toEqual(
+      [...roots.values()].map((root) => ({
+        ok: true,
+        text: root,
+      })),
+    );
+    await expect(
+      workspaceReadForRun(port, "run-unknown").readText({ relativePath: "AGENTS.md" }),
+    ).resolves.toEqual({ ok: false, reason: "workspace-unavailable" });
+  });
   it("uses the verified legacy helper's request ceiling during a runtime upgrade", async () => {
     const caps: number[] = [];
     const run = (request: { readonly stdin: Uint8Array }): Promise<Uint8Array> => {

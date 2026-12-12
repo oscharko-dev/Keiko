@@ -31,7 +31,11 @@ import {
 // (the SSE events route). Non-2xx bodies use the redacted error envelope `{ error: { code, message } }`.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { HealthResponse } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  PARALLEL_SESSION_LIMIT_ENV,
+  parseParallelSessionLimit,
+  type HealthResponse,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { currentWindowsVaultCustody } from "@oscharko-dev/keiko-security";
 import {
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -168,7 +172,10 @@ import {
   handleCodingCodexSubscriptionSetup,
 } from "./coding-codex-subscription.js";
 import { CODING_CONTEXT_ROUTE_GROUP } from "./coding-context/codingContextRoutes.js";
-import { CODING_RUNTIME_ROUTE_GROUP } from "./coding-runtime/codingRuntimeRoutes.js";
+import {
+  CODING_RUNTIME_ROUTE_GROUP,
+  codingRuntimeAvailability,
+} from "./coding-runtime/codingRuntimeRoutes.js";
 import { handleLauncherBrowserOpen } from "./coding-app-session/launcherBrowserRoutes.js";
 import { CODING_APP_SESSION_ROUTE_GROUP } from "./coding-app-session/codingAppSessionRoutes.js";
 import { BROWSER_APPROVAL_ROUTES } from "./coding-app-session/browserApprovalRoutes.js";
@@ -483,6 +490,13 @@ export interface RouteContext {
   // request says so explicitly); what no longer compiles is a construction that never considered
   // it. That turns an open-ended class of defect into a closed one (AGENTS.md §7, §8 Rule 1).
   readonly correlationId: string | undefined;
+  /**
+   * The canonical managed task-worktree root an in-process delegation already admitted for this one
+   * operation (the Editor action reading its own worktree through Git or search, #4673). Only a
+   * server-built context sets it, never a request; it stands in for the paired browser session for
+   * exactly that root, and the managed-root identity, containment and presence checks still run.
+   */
+  readonly delegatedManagedRoot?: string | undefined;
 }
 
 export type RouteHandler = (
@@ -490,11 +504,30 @@ export type RouteHandler = (
   deps: UiHandlerDeps,
 ) => HandlerOutcome | Promise<HandlerOutcome>;
 
+export type RouteAuthority = "human" | "runtime" | "public";
+
 export interface RouteDefinition {
+  readonly authority: RouteAuthority;
   readonly method: string;
   // Path template with `:name` segments captured into `RouteContext.params`.
   readonly pattern: string;
   readonly handler: RouteHandler;
+}
+
+/** A route entry of a table whose authority the table itself declares. */
+export type HumanRouteTableEntry = Omit<RouteDefinition, "authority"> & {
+  readonly authority?: RouteAuthority;
+};
+
+/**
+ * Classify a browser route table (ADR-0141): every entry the table owns needs a paired human
+ * session unless it names `runtime` or `public` itself. Entries spread in from another table keep
+ * the authority that table declared, so the dispatcher never sees an unclassified route.
+ */
+export function humanRouteTable(
+  entries: readonly HumanRouteTableEntry[],
+): readonly RouteDefinition[] {
+  return entries.map((entry) => ({ ...entry, authority: entry.authority ?? "human" }));
 }
 
 // `diagnostics` is additive (#3532): the Activity Log readiness evaluated before this server
@@ -512,7 +545,11 @@ function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
     ...(deps.memoryReadiness === undefined ? {} : { memory: deps.memoryReadiness }),
     ...(isKeikoUiLaunchId(launchId) ? { launchId } : {}),
     instanceId: SERVER_INSTANCE_ID,
+    ...(deps.env.KEIKO_CODING_RUNTIME_DEV_LANE === "1"
+      ? { codingRuntime: codingRuntimeAvailability(deps) }
+      : {}),
     ...(credentialCustody === undefined ? {} : { credentialCustody }),
+    parallelSessionLimit: parseParallelSessionLimit(deps.env[PARALLEL_SESSION_LIMIT_ENV]),
   };
   return { status: 200, body };
 }
@@ -560,7 +597,7 @@ function dispatchGitChangeApplyDescription(
 // endpoint, the 10 additive UI-store routes (ADR-0013 D7), three Issue #66 run-summary routes,
 // two desktop chat routes, desktop terminal JSON routes, and read-only Files widget routes.
 // Terminal byte I/O uses a token-scoped WebSocket upgrade path.
-export const API_ROUTES: readonly RouteDefinition[] = [
+export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   {
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/authorization",
@@ -589,7 +626,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
     pattern: "/api/mcp/servers/:serverName/connect",
     handler: handleConnectMcpServer,
   },
-  { method: "GET", pattern: "/api/health", handler: health },
+  { authority: "public", method: "GET", pattern: "/api/health", handler: health },
   ...WORKSPACE_MANIFEST_ROUTE_GROUP,
   ...EDITOR_LOCAL_HISTORY_ROUTE_GROUP,
   ...DAP_DEBUG_ROUTE_GROUP,
@@ -639,11 +676,13 @@ export const API_ROUTES: readonly RouteDefinition[] = [
       handleEditorLanguageSemanticTokens(ctx, deps, deps.editorLanguageRouteOptions),
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/gateway/chat/completions",
     handler: handleCodingSidecarGatewayChatCompletions,
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/tool",
     handler: handleCodingSidecarToolFacade,
@@ -652,27 +691,32 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // repository path, which the relay validates segment by segment against its ecosystem's grammar.
   // The method set is the whole surface: a repository is read through the relay, never written.
   {
+    authority: "runtime",
     method: "GET",
     pattern: REPOSITORY_RELAY_ROUTE,
     handler: handleCodingSidecarRepositoryRelay,
   },
   {
+    authority: "runtime",
     method: "HEAD",
     pattern: REPOSITORY_RELAY_ROUTE,
     handler: handleCodingSidecarRepositoryRelay,
   },
   // #3903 AC3: the MCP Streamable HTTP transport of a relayed remote server, per method.
   {
+    authority: "runtime",
     method: "GET",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
   },
   {
+    authority: "runtime",
     method: "POST",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
   },
   {
+    authority: "runtime",
     method: "DELETE",
     pattern: "/api/coding-sidecar/mcp/:relayId",
     handler: handleCodingSidecarMcpRelay,
@@ -1765,6 +1809,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   // union above; content-bearing reads fail closed to a content-free projection without a session.
   ...CODING_APP_SESSION_ROUTE_GROUP,
   {
+    authority: "public",
     method: "POST",
     pattern: "/api/coding-workbench/app-session/open-browser",
     handler: handleLauncherBrowserOpen,
@@ -1807,7 +1852,7 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   },
   ...githubConnectionRoutes,
   ...githubPodRoutes,
-];
+]);
 
 interface PreparedRoute {
   readonly definition: RouteDefinition;

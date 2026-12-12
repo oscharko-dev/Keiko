@@ -43,6 +43,7 @@ export interface ProcessTable {
 }
 
 export type ProcessTableReader = () => Promise<ProcessTable>;
+export type DarwinProcessIdsReader = () => Promise<readonly number[]>;
 
 /** `execFile`, promisified: runs a program without a shell and returns its standard output. */
 export type ProcessTableExec = (
@@ -88,6 +89,13 @@ const TABLE_SCRIPT = [
   String.raw`    print "$pid ", ($other ? "foreign" : "unidentified"), "\n";`,
   String.raw`  } else { print "$pid unidentified\n"; }`,
   "}",
+].join("\n");
+const USER_PROCESS_IDS_SCRIPT = [
+  String.raw`my $size = 4 * 65536; my $buf = "\0" x $size;`,
+  // LISTPIDS (1), PROC_UID_ONLY (4). A run's Seatbelt profile prevents changing its effective UID.
+  "my $read = syscall(336, 1, 4, $> + 0, 0, $buf, $size);",
+  String.raw`die "listpids\n" unless $read > 0 && $read < $size && $read % 4 == 0;`,
+  String.raw`print join(" ", grep { $_ > 0 } unpack("l*", substr($buf, 0, $read))), "\n";`,
 ].join("\n");
 const RECORD = /^(\d+) (\d+) (\d+) (\d+)$/u;
 const UNREAD = /^\d+ (foreign|gone|unidentified)$/u;
@@ -150,5 +158,22 @@ export function darwinProcessTableReader(exec: ProcessTableExec): ProcessTableRe
       killSignal: "SIGKILL",
     });
     return parseProcessTable(stdout);
+  };
+}
+
+/** Host candidates only. The sandbox member separately proves each sampled process belongs to its run. */
+export function darwinProcessIdsReader(exec: ProcessTableExec): DarwinProcessIdsReader {
+  return async () => {
+    const { stdout } = await exec(PERL_PATH, ["-e", USER_PROCESS_IDS_SCRIPT], {
+      encoding: "utf8",
+      env: {},
+      maxBuffer: 11 * 65_536,
+      timeout: 2_000,
+      killSignal: "SIGKILL",
+    });
+    const pids = stdout.trim().split(" ").map(Number);
+    if (pids.some((pid) => !Number.isInteger(pid) || pid <= 0 || pid > 2_147_483_647))
+      throw new TypeError("darwin-resource-pid-list-invalid");
+    return [...new Set(pids)];
   };
 }

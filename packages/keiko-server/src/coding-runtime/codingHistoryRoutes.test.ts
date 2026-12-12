@@ -28,6 +28,7 @@ import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js"
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
 import { TaskWorkspaceError } from "../task-workspace/errors.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
+import { createCodingRunAdmission } from "./codingRunAdmission.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
 import { privateJiraCustodyFixture } from "../../../../tests/support/jira-private-custody-fixture.js";
 import { currentCodingJiraInput, type PendingCodingJiraInput } from "./codingJiraHumanInput.js";
@@ -220,6 +221,41 @@ describe("paired coding history routes", () => {
     expect((await updateCodingHistory(context('{"title":"Still running"}'), deps)).status).toBe(
       200,
     );
+  });
+
+  it("completes an idle task while an unrelated Workbench run is executing", async () => {
+    live.mockReturnValue(true);
+    executing.mockReturnValue(true);
+    const taskDeps = { ...deps, codingHistoryCompletionBlocked: (): boolean => false };
+
+    expect(await updateCodingHistory(context('{"status":"completed"}'), taskDeps)).toMatchObject({
+      status: 200,
+      body: { task: { id, status: "completed" } },
+    });
+  });
+
+  it("checks a task claim acquired while the completion request is reading its body", async () => {
+    const admission = createCodingRunAdmission();
+    const taskDeps = {
+      ...deps,
+      codingHistoryCompletionBlocked: (taskId: string): boolean =>
+        admission.owner(taskId) !== undefined,
+    };
+    const completing = updateCodingHistory(context('{"status":"completed"}'), taskDeps);
+    const release = admission.claim(id, "secondary-starting-run");
+    if (release === undefined) throw new Error("Missing task admission");
+    try {
+      expect(await completing).toMatchObject({
+        status: 409,
+        body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+      });
+      expect(history.detail(id, "verify")?.task.status).toBe("active");
+    } finally {
+      release();
+    }
+    expect(await updateCodingHistory(context('{"status":"completed"}'), taskDeps)).toMatchObject({
+      status: 200,
+    });
   });
 
   it.each([

@@ -6,6 +6,7 @@ import {
 } from "../diagnostics-log.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import {
+  endSseStreamIfAuthorityEnded,
   markSseStreamBackpressureKilled,
   markSseStreamServerErrored,
   recordSseStreamFrame,
@@ -351,6 +352,12 @@ class AppSessionStreamWriter implements SessionStreamWriter {
       return;
     }
     if (next === undefined) return;
+    // The snapshot waited for the drain: the browser session that opened the stream may have
+    // ended or rotated meanwhile, so its proof is checked again at this final write.
+    if (endSseStreamIfAuthorityEnded(this.input.res)) {
+      this.finish();
+      return;
+    }
     const written = guardedSessionStreamFrame(
       this.input,
       snapshotFrame(next),

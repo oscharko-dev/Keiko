@@ -116,6 +116,13 @@ class DescriptionService implements PrDescriptionApplicationService {
   private releaseAllHeldSnapshots(): void {
     for (const held of this.proposals.values()) this.releaseHeldSnapshot(held);
   }
+  public hasHeldApplication(proposalId: string, snapshotDigest: string): boolean {
+    const held = this.proposals.get(proposalId);
+    return (
+      held?.kind === "application" &&
+      held.proposal.artifact.binding.snapshotDigest === snapshotDigest
+    );
+  }
   private held(id: string): PreparedPrDescription | undefined {
     const held = this.proposals.get(id);
     if (held?.kind !== "application") return undefined;

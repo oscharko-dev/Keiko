@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import {
+  RUN_CHANNEL_READS,
+  refuseLostSessionReads,
+  WORKBENCH_SESSION_READS,
+} from "./support/lost-browser-session.js";
 
 const MODES = [
   {
@@ -57,17 +62,18 @@ function deferred(): { readonly promise: Promise<void>; readonly resolve: () => 
   return { promise, resolve };
 }
 
-async function holdRealPairingResponse(page: Page): Promise<{
+// The window lost its session after its shell loaded: the browser inventory names no connected
+// browser, and the session reads answer the BFF's ingress refusal.
+async function holdLostSessionInventory(page: Page): Promise<{
   readonly held: Promise<void>;
   readonly release: () => void;
 }> {
   const gate = deferred();
   const held = deferred();
   await page.route("**/api/coding-workbench/app-session/browser", async (route) => {
-    const response = await route.fetch();
     held.resolve();
     await gate.promise;
-    await route.fulfill({ response });
+    await route.fulfill({ json: { state: "unavailable" } });
   });
   return { held: held.promise, release: gate.resolve };
 }
@@ -85,6 +91,9 @@ for (const mode of MODES) {
       eventCount: 100,
       runtimeAvailable: false,
     });
+    // Registered after the fixture, whose catch-all sends unanswered reads to the real BFF: the
+    // run's private channels meet the ingress refusal that a window without a session meets.
+    await refuseLostSessionReads(page, [RUN_CHANNEL_READS]);
     await fixture.open();
     await expect(fixture.workbench).toHaveAttribute("data-state", "running");
     const log = fixture.workbench.getByRole("log");
@@ -147,9 +156,13 @@ for (const mode of MODES) {
         localStorage.setItem("keiko.locale", locale);
       }, mode.locale);
       await installRepositoryCatalog(page);
+      await refuseLostSessionReads(page, WORKBENCH_SESSION_READS);
+      await page.route("**/api/coding-workbench/app-session/browser", (route) =>
+        route.fulfill({ json: { state: "unavailable" } }),
+      );
       await page.goto("/");
       await expect(page.getByRole("button", { name: mode.connect, exact: true })).toBeVisible();
-      const pairing = await holdRealPairingResponse(page);
+      const pairing = await holdLostSessionInventory(page);
       try {
         await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
         const region = page.getByRole("region", { name: "Coding Workbench", exact: true });

@@ -3,14 +3,21 @@
 // generic install smoke stays fast and focused on the root artifact contract.
 
 import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
 import { SALIENCE_SYSTEM_PROMPT } from "../packages/keiko-memory-capture/dist/salience.js";
+import {
+  LAUNCHER_SECRET_CHANNEL_ENV,
+  LAUNCHER_SECRET_STDIN_CHANNEL,
+  writeLauncherSecret,
+} from "./lib/dev-launcher-secret.mjs";
+import { pairSmokeBrowser, unpairedRefusalProblem } from "./lib/smoke-browser-pairing.mjs";
 
 const NPM_INSTALL_TIMEOUT_MS = 90_000;
 const HEALTH_TIMEOUT_MS = 30_000;
@@ -29,9 +36,13 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const rootPackageJson = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
 const rootVersion = rootPackageJson.version;
 
-function fail(message) {
-  console.error(`installable-memory-smoke failed: ${message}`);
-  process.exit(1);
+class MemorySmokeFailure extends Error {
+  name = "MemorySmokeFailure";
+}
+
+// Every failure unwinds through main()'s cleanup; the entry point reports it afterwards.
+function fail(message, options) {
+  throw new MemorySmokeFailure(message, options);
 }
 
 function assert(condition, message) {
@@ -190,6 +201,16 @@ async function startFakeProvider() {
   };
 }
 
+// Each installed process is paired once, the way the launcher pairs a browser (ADR-0141); product
+// requests present that process's session, while health and the HTML shell stay public.
+const pairedFetchByOrigin = new Map();
+
+function uiFetch(url, init) {
+  const paired = pairedFetchByOrigin.get(new URL(url).origin);
+  assert(paired !== undefined, `no paired session for ${new URL(url).origin}`);
+  return paired(url, init);
+}
+
 async function readHealthProblem(baseUrl) {
   try {
     const res = await globalThis.fetch(`${baseUrl}/api/health`);
@@ -212,6 +233,24 @@ async function waitForHealth(
   if (problem === undefined) return;
   await sleep(HEALTH_POLL_INTERVAL_MS);
   return waitForHealth(baseUrl, deadline, problem);
+}
+
+const UI_STOP_GRACE_MS = 10_000;
+
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// The one owner of a failed startup: stop the child, wait until it has exited (SIGKILL after a
+// grace period), then fail with the original cause and the child's output.
+async function abortStartedUi(child, exitPromise, cause) {
+  child.kill("SIGTERM");
+  const escalation = globalThis.setTimeout(() => child.kill("SIGKILL"), UI_STOP_GRACE_MS);
+  const exited = await exitPromise;
+  globalThis.clearTimeout(escalation);
+  fail(`${cause}\nstdout:\n${exited.stdout}\nstderr:\n${exited.stderr}`, {
+    cause: exited.spawnError,
+  });
 }
 
 // eslint-disable-next-line max-lines-per-function
@@ -245,43 +284,61 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
           KEIKO_MEMORY_DIR: memoryDir,
           KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
           KEIKO_OS_KEYCHAIN: "off",
+          [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
         },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       },
     );
+    const pairingSecret = randomBytes(32).toString("hex");
+    writeLauncherSecret(child, pairingSecret);
     const stdout = [];
     const stderr = [];
     child.stdout.on("data", (chunk) => stdout.push(chunk));
     child.stderr.on("data", (chunk) => stderr.push(chunk));
     const baseUrl = `http://127.0.0.1:${String(port)}`;
-    const exitPromise = new Promise((resolvePromise) =>
-      child.once("exit", (code, signal) =>
+    // "close" follows the exit and the end of the child's stdio; a spawn "error" ends it too.
+    const exitPromise = new Promise((resolvePromise) => {
+      const settle = (code, signal, spawnError) =>
         resolvePromise({
           code,
           signal,
+          spawnError,
           stdout: Buffer.concat(stdout).toString("utf8"),
           stderr: Buffer.concat(stderr).toString("utf8"),
-        }),
-      ),
-    );
+        });
+      child.once("close", (code, signal) => settle(code, signal, undefined));
+      child.once("error", (error) => settle(null, null, error));
+    });
     const healthPromise = waitForHealth(baseUrl);
-    const timeoutPromise = new Promise((_, reject) =>
-      globalThis.setTimeout(() => reject(new Error("UI start timed out")), UI_START_TIMEOUT_MS),
-    );
+    let startTimer;
+    const timeoutPromise = new Promise((_, reject) => {
+      startTimer = globalThis.setTimeout(
+        () => reject(new Error("UI start timed out")),
+        UI_START_TIMEOUT_MS,
+      );
+    });
     try {
       await Promise.race([healthPromise, timeoutPromise]);
     } catch (error) {
-      child.kill("SIGTERM");
-      const exited = await exitPromise;
-      fail(
-        `installed UI did not become healthy: ${error instanceof Error ? error.message : String(error)}\n` +
-          `stdout:\n${exited.stdout}\n` +
-          `stderr:\n${exited.stderr}`,
+      await abortStartedUi(
+        child,
+        exitPromise,
+        `installed UI did not become healthy: ${errorText(error)}`,
       );
+    } finally {
+      globalThis.clearTimeout(startTimer);
+    }
+    try {
+      const unpaired = await unpairedRefusalProblem(baseUrl, "/api/memory?limit=10");
+      if (unpaired !== undefined) throw new Error(`installed UI ${unpaired}`);
+      pairedFetchByOrigin.set(baseUrl, await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot));
+    } catch (error) {
+      await abortStartedUi(child, exitPromise, errorText(error));
     }
     return {
       baseUrl,
       stop: async () => {
+        pairedFetchByOrigin.delete(baseUrl);
         child.kill("SIGTERM");
         const exited = await exitPromise;
         if (exited.code !== 0 && exited.signal !== "SIGTERM") {
@@ -310,7 +367,7 @@ async function api(baseUrl, path, options = {}) {
     ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
     ...options.headers,
   };
-  const res = await globalThis.fetch(`${baseUrl}${path}`, {
+  const res = await uiFetch(`${baseUrl}${path}`, {
     ...options,
     method,
     headers,
@@ -441,7 +498,7 @@ async function memoryContext(baseUrl, projectPath, chatId, queryText) {
 }
 
 async function fetchMemory(baseUrl, memoryId) {
-  const res = await globalThis.fetch(`${baseUrl}/api/memory/${encodeURIComponent(memoryId)}`, {
+  const res = await uiFetch(`${baseUrl}/api/memory/${encodeURIComponent(memoryId)}`, {
     headers: { Accept: "application/json" },
   });
   const text = await res.text();
@@ -658,4 +715,9 @@ async function main() {
   }
 }
 
-await main();
+try {
+  await main();
+} catch (error) {
+  console.error(`installable-memory-smoke failed: ${errorText(error)}`);
+  process.exitCode = 1;
+}

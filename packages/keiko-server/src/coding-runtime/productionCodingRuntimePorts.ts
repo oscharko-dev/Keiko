@@ -54,6 +54,7 @@ import {
   type CodingRuntimeRunOperation,
 } from "./productionCodingRuntimeHost.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import type { RuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import type { CodingRuntimeIssueAttachment } from "./codingRuntimeIssueIntake.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type {
@@ -295,6 +296,7 @@ export interface ProductionRuntimeRunRecord {
   readonly manager?: CodingRuntimeManager | undefined;
   readonly turnPort: ProductionRuntimeTurnPort;
   readonly controller: AbortController;
+  readonly startupAbandoned?: AbortSignal | undefined;
   readonly operationGuard: ProductionRuntimeOperationGuard;
   /**
    * Set once the run settled and its runtime is held for the post-completion undo window (#3904
@@ -395,27 +397,31 @@ function inadmissibleOperation(
 }
 
 interface ProductionRuntimeManagerContext {
-  readonly slot: ProductionRuntimeSlot;
-  readonly authority: CodingRuntimeAuthorityService;
+  readonly lifetimes: ProductionRuntimeLifetimes;
+  readonly authorityForRun: (runId: string) => CodingRuntimeAuthorityService | undefined;
+  readonly startupMemoryAdmission: RuntimeStartupMemoryAdmission | undefined;
   readonly now: () => Date;
-  lastResult:
-    | {
-        readonly runId: string;
-        readonly result: NonNullable<ReturnType<CodingRuntimeManager["result"]>>;
-      }
-    | undefined;
+  readonly results: Map<string, NonNullable<ReturnType<CodingRuntimeManager["result"]>>>;
 }
+
+// Durable snapshots own completed run history. This cache bridges cleanup to the orchestrator's
+// terminal transition while capping the transient result summaries held by the local host.
+const MAX_RECENT_RUNTIME_RESULTS = 64;
 
 export function createProductionRuntimeManager(
   runs: Map<string, ProductionRuntimeRunRecord>,
-  authority: CodingRuntimeAuthorityService,
+  authority: CodingRuntimeAuthorityService | ProductionRuntimeManagerContext["authorityForRun"],
   now: () => Date = () => new Date(),
+  onRunReleased?: (runId: string) => void,
+  startupMemoryAdmission?: RuntimeStartupMemoryAdmission,
 ): CodingRuntimeManager {
   const context: ProductionRuntimeManagerContext = {
-    slot: createProductionRuntimeSlot(runs),
-    authority,
+    lifetimes: new ProductionRuntimeLifetimes(runs, onRunReleased),
+    authorityForRun:
+      typeof authority === "function" ? authority : (): CodingRuntimeAuthorityService => authority,
+    startupMemoryAdmission,
     now,
-    lastResult: undefined,
+    results: new Map(),
   };
   return buildProductionRuntimeManager(runs, context);
 }
@@ -427,24 +433,20 @@ function buildProductionRuntimeManager(
   return {
     start: (request) => startProductionRuntime(runs, context, request),
     issueApproval: (request) =>
-      context.slot.manager()?.issueApproval(request) ?? stoppedApprovalIssue(),
-    declineApproval: (request) => context.slot.manager()?.declineApproval?.(request) ?? false,
+      context.lifetimes.manager(request.runId)?.issueApproval(request) ?? stoppedApprovalIssue(),
+    declineApproval: (request) =>
+      context.lifetimes.manager(request.runId)?.declineApproval?.(request) ?? false,
     pause: (runId) => pauseProductionRuntime(context, runId),
     resume: (runId, requestedMode) => resumeProductionRuntime(context, runId, requestedMode),
     stop: (runId, resultStatus) => stopProductionRuntime(runs, context, runId, resultStatus),
     hold: (runId, resultStatus) => holdProductionRuntime(runs, context, runId, resultStatus),
     takeover: (runId) => settleProductionRuntime(context, runId, "takeover"),
     reconcile: (runId) => settleProductionRuntime(context, runId, "reconcile"),
-    health: () => context.slot.manager()?.health() ?? { status: "stopped" },
-    // Delegated to the slot's live manager and additionally slot-matched, so a review can never be
-    // read from a run the slot no longer owns (#2802).
+    health: (runId) => context.lifetimes.health(runId),
     pendingApprovalReview: (runId, requestId) =>
-      context.slot.matches(runId)
-        ? context.slot.manager()?.pendingApprovalReview(runId, requestId)
-        : undefined,
+      context.lifetimes.manager(runId)?.pendingApprovalReview(runId, requestId),
     result: (runId) =>
-      (context.slot.matches(runId) ? context.slot.manager()?.result(runId) : undefined) ??
-      (context.lastResult?.runId === runId ? context.lastResult.result : undefined),
+      context.lifetimes.manager(runId)?.result(runId) ?? context.results.get(runId),
   };
 }
 
@@ -453,27 +455,81 @@ async function startProductionRuntime(
   context: ProductionRuntimeManagerContext,
   request: Parameters<CodingRuntimeManager["start"]>[0],
 ): Promise<CodingRuntimeStartResult> {
-  await context.slot.cleanupIfStopped();
-  const record = runs.get(request.runId);
-  if (record?.manager === undefined || !context.slot.claim(request.runId)) return startMismatch();
-  const result = await record.manager.start(request);
-  if (result.ok) {
-    context.authority.transition(request.runId, "ready", context.now().toISOString());
-    context.authority.transition(request.runId, "running", context.now().toISOString());
-  } else if (record.manager.health().status === "stopped") {
-    context.authority.abandonUnlaunched(request.runId, context.now().toISOString());
-    await context.slot.cleanup(request.runId);
+  const { runId } = request;
+  const authority = context.authorityForRun(runId);
+  if (authority === undefined) return startMismatch();
+  await context.lifetimes.cleanupStoppedForAuthority(authority);
+  const record = runs.get(runId);
+  if (record?.manager === undefined || !context.lifetimes.claim(runId, authority)) {
+    return startMismatch();
   }
-  return result;
+  try {
+    const result =
+      context.startupMemoryAdmission === undefined
+        ? await record.manager.start(request)
+        : await startWithHostMemoryAdmission(
+            context.startupMemoryAdmission,
+            record,
+            record.manager,
+            request,
+          );
+    if (!result.ok && record.manager.health(runId).status === "stopped") {
+      await abandonUnlaunchedRuntime(context, runId, authority);
+    } else if (result.ok && !record.controller.signal.aborted) {
+      authority.transition(runId, "ready", context.now().toISOString());
+      authority.transition(runId, "running", context.now().toISOString());
+    }
+    return result;
+  } finally {
+    context.lifetimes.finishStart(runId);
+  }
+}
+
+async function startWithHostMemoryAdmission(
+  admission: RuntimeStartupMemoryAdmission,
+  record: ProductionRuntimeRunRecord,
+  manager: CodingRuntimeManager,
+  request: Parameters<CodingRuntimeManager["start"]>[0],
+): Promise<CodingRuntimeStartResult> {
+  const signal = hostStartupSignal(record, request.signal);
+  const release = await admission.acquire(request.runId, signal);
+  try {
+    if (release === undefined || signal.aborted)
+      return { ok: false, failureCode: "start-aborted", retryable: true };
+    return await manager.start(request);
+  } finally {
+    release?.();
+  }
+}
+
+function hostStartupSignal(
+  record: ProductionRuntimeRunRecord,
+  signal: AbortSignal | undefined,
+): AbortSignal {
+  const sources = [record.controller.signal];
+  if (signal !== undefined) sources.push(signal);
+  if (record.startupAbandoned !== undefined) sources.push(record.startupAbandoned);
+  return AbortSignal.any(sources);
+}
+
+function abandonUnlaunchedRuntime(
+  context: ProductionRuntimeManagerContext,
+  runId: string,
+  authority: CodingRuntimeAuthorityService | undefined,
+): Promise<void> {
+  return context.lifetimes.cleanup(runId, () => {
+    authority?.abandonUnlaunched(runId, context.now().toISOString());
+  });
 }
 
 function pauseProductionRuntime(
   context: ProductionRuntimeManagerContext,
   runId: string,
 ): ReturnType<CodingRuntimeManager["pause"]> {
-  const manager = context.slot.manager();
-  if (manager === undefined || !context.slot.matches(runId)) return pauseRunMismatch();
-  const admitted = context.authority.pause(runId, context.now().toISOString());
+  const manager = context.lifetimes.manager(runId);
+  const authority = context.lifetimes.authority(runId);
+  if (manager === undefined || authority === undefined) return pauseRunMismatch();
+  const admitted = authority.pause(runId, context.now().toISOString());
   return admitted.ok ? manager.pause(runId) : authorityBoundaryFailure(admitted.reason);
 }
 
@@ -482,11 +538,12 @@ function resumeProductionRuntime(
   runId: string,
   requestedMode: Parameters<CodingRuntimeManager["resume"]>[1],
 ): ReturnType<CodingRuntimeManager["resume"]> {
-  const manager = context.slot.manager();
-  if (manager === undefined || !context.slot.matches(runId) || requestedMode === undefined) {
+  const manager = context.lifetimes.manager(runId);
+  const authority = context.lifetimes.authority(runId);
+  if (manager === undefined || authority === undefined || requestedMode === undefined) {
     return pauseRunMismatch();
   }
-  const admitted = context.authority.resume(runId, requestedMode, context.now().toISOString());
+  const admitted = authority.resume(runId, requestedMode, context.now().toISOString());
   return admitted.ok
     ? manager.resume(runId, admitted.effectiveMode)
     : authorityBoundaryFailure(admitted.reason);
@@ -498,7 +555,12 @@ function captureTerminalResult(
   runId: string,
 ): void {
   const terminal = manager.result(runId);
-  if (terminal !== undefined) context.lastResult = { runId, result: terminal };
+  if (terminal === undefined) return;
+  context.results.delete(runId);
+  context.results.set(runId, terminal);
+  if (context.results.size <= MAX_RECENT_RUNTIME_RESULTS) return;
+  const oldest = context.results.keys().next();
+  if (!oldest.done) context.results.delete(oldest.value);
 }
 
 async function settleProductionRuntime(
@@ -506,19 +568,20 @@ async function settleProductionRuntime(
   runId: string,
   action: "takeover" | "reconcile",
 ): ReturnType<CodingRuntimeManager["stop"]> {
-  const manager = context.slot.manager();
-  if (manager === undefined || !context.slot.matches(runId)) return stoppedRun();
+  const manager = context.lifetimes.manager(runId);
+  if (manager === undefined) return stoppedRun();
+  const startingAuthority = context.lifetimes.interruptStart(runId);
   const result = await manager[action](runId);
   if (result.ok) {
     captureTerminalResult(context, manager, runId);
-    await context.slot.cleanup(runId);
+    await abandonUnlaunchedRuntime(context, runId, startingAuthority);
   }
   return result;
 }
 
 /**
- * Holds a settled healthy native run's runtime for the post-completion undo window (#3904 AC3). The slot
- * stays claimed until `stop` reaps it, so no run can start over a held runtime; a runtime that could
+ * Holds a settled healthy native run's runtime for the post-completion undo window (#3904 AC3). Its
+ * run stays claimed until `stop` reaps it; a runtime that could
  * not be held was stopped instead and is cleaned up like any stopped one.
  */
 async function holdProductionRuntime(
@@ -527,16 +590,14 @@ async function holdProductionRuntime(
   runId: string,
   resultStatus: "succeeded" | "failed" = "succeeded",
 ): Promise<CodingRuntimeHoldResult> {
-  const manager = context.slot.manager();
+  const manager = context.lifetimes.manager(runId);
   const record = runs.get(runId);
-  if (manager === undefined || record === undefined || !context.slot.matches(runId)) {
-    return stoppedRun();
-  }
+  if (manager === undefined || record === undefined) return stoppedRun();
   const result = await (manager.hold?.(runId, resultStatus) ?? manager.stop(runId, resultStatus));
   if (!result.ok) return result;
   captureTerminalResult(context, manager, runId);
   if (result.status === "held") record.held = true;
-  else await context.slot.cleanup(runId);
+  else await context.lifetimes.cleanup(runId);
   return result;
 }
 
@@ -546,32 +607,38 @@ async function stopProductionRuntime(
   runId: string,
   resultStatus?: Parameters<CodingRuntimeManager["stop"]>[1],
 ): ReturnType<CodingRuntimeManager["stop"]> {
-  const manager = context.slot.manager();
-  if (manager === undefined || !context.slot.matches(runId))
-    return releaseUnlaunchedRun(runs, context, runId);
+  const manager = context.lifetimes.manager(runId);
+  if (manager === undefined) return releaseUnlaunchedRun(runs, context, runId);
+  const startingAuthority = context.lifetimes.interruptStart(runId);
   const result = await manager.stop(runId, resultStatus);
   if (result.ok) {
     captureTerminalResult(context, manager, runId);
-    await context.slot.cleanup(runId);
+    await abandonUnlaunchedRuntime(context, runId, startingAuthority);
   }
   return result;
 }
 
 /**
- * A run the launch resolver minted but that never reached `start` holds no slot and no process,
+ * A run the launch resolver minted but that never reached `start` holds no process,
  * only its backend record and its starting authority (r4368287263: history initialization failed
  * in between). Stopping it disposes exactly that record first and only then releases the
  * unlaunched authority, so a disposal that throws keeps the authority and the start stays
- * recovery-required. A run that is neither the slot's nor minted is a mismatch with no effect.
+ * recovery-required. A run with no minted record is a mismatch with no effect.
  */
 async function releaseUnlaunchedRun(
   runs: Map<string, ProductionRuntimeRunRecord>,
   context: ProductionRuntimeManagerContext,
   runId: string,
 ): ReturnType<CodingRuntimeManager["stop"]> {
-  if (context.slot.matches(runId) || !runs.has(runId)) return stoppedRun();
-  await cleanupRun(runs, runId);
-  context.authority.abandonUnlaunched(runId, context.now().toISOString());
+  const authority = context.authorityForRun(runId);
+  if (
+    context.lifetimes.authority(runId) !== undefined ||
+    !runs.has(runId) ||
+    authority === undefined
+  ) {
+    return stoppedRun();
+  }
+  await abandonUnlaunchedRuntime(context, runId, authority);
   return { ok: true, status: "stopped" };
 }
 
@@ -583,62 +650,94 @@ function authorityBoundaryFailure(reason: string): ReturnType<CodingRuntimeManag
   };
 }
 
-interface ProductionRuntimeSlot {
-  readonly manager: () => CodingRuntimeManager | undefined;
-  readonly matches: (runId: string) => boolean;
-  readonly claim: (runId: string) => boolean;
-  readonly cleanup: (runId: string) => Promise<void>;
-  readonly cleanupIfStopped: () => Promise<void>;
+interface ProductionRuntimeClaim {
+  readonly authority: CodingRuntimeAuthorityService;
+  starting: boolean;
 }
 
-function createProductionRuntimeSlot(
-  runs: Map<string, ProductionRuntimeRunRecord>,
-): ProductionRuntimeSlot {
-  let activeRunId: string | undefined;
-  let activeCleanup: { readonly runId: string; readonly completion: Promise<void> } | undefined;
-  const manager = (): CodingRuntimeManager | undefined =>
-    activeRunId === undefined ? undefined : runs.get(activeRunId)?.manager;
-  const cleanup = async (runId: string): Promise<void> => {
-    const pending = activeCleanup;
-    if (pending?.runId === runId) {
-      await pending.completion;
-      return;
+class ProductionRuntimeLifetimes {
+  private readonly claims = new Map<string, ProductionRuntimeClaim>();
+  private readonly byAuthority = new WeakMap<CodingRuntimeAuthorityService, string>();
+  private readonly disposing = new Map<string, Promise<void>>();
+
+  public constructor(
+    private readonly runs: Map<string, ProductionRuntimeRunRecord>,
+    private readonly onRunReleased: ((runId: string) => void) | undefined,
+  ) {}
+
+  public authority(runId: string): CodingRuntimeAuthorityService | undefined {
+    return this.claims.get(runId)?.authority;
+  }
+
+  public manager(runId: string): CodingRuntimeManager | undefined {
+    return this.claims.has(runId) ? this.runs.get(runId)?.manager : undefined;
+  }
+
+  public health(runId?: string): ReturnType<CodingRuntimeManager["health"]> {
+    if (runId !== undefined) return this.manager(runId)?.health(runId) ?? { status: "stopped" };
+    if (this.claims.size !== 1) return { status: "stopped" };
+    const only = this.claims.keys().next();
+    return only.done ? { status: "stopped" } : this.health(only.value);
+  }
+
+  public claim(runId: string, authority: CodingRuntimeAuthorityService): boolean {
+    // Sharing one authority object cannot authorize two live runtimes. Independent run
+    // authorities do not block each other while starting or while keeping an undo window.
+    if (this.claims.has(runId) || this.byAuthority.has(authority) || this.disposing.has(runId)) {
+      return false;
     }
-    const completion = cleanupRun(runs, runId).then((): void => {
-      if (activeRunId === runId) activeRunId = undefined;
+    this.claims.set(runId, { authority, starting: true });
+    this.byAuthority.set(authority, runId);
+    return true;
+  }
+
+  public finishStart(runId: string): void {
+    const claim = this.claims.get(runId);
+    if (claim !== undefined) claim.starting = false;
+  }
+
+  public interruptStart(runId: string): CodingRuntimeAuthorityService | undefined {
+    const claim = this.claims.get(runId);
+    if (claim?.starting !== true) return undefined;
+    this.runs.get(runId)?.controller.abort();
+    return claim.authority;
+  }
+
+  public async cleanupStoppedForAuthority(authority: CodingRuntimeAuthorityService): Promise<void> {
+    const runId = this.byAuthority.get(authority);
+    if (runId === undefined || this.claims.get(runId)?.starting !== false) return;
+    if (this.manager(runId)?.health(runId).status === "stopped") await this.cleanup(runId);
+  }
+
+  public async cleanup(runId: string, beforeRelease?: () => void): Promise<void> {
+    const pending = this.disposing.get(runId);
+    if (pending !== undefined) return pending;
+    const record = this.runs.get(runId);
+    if (record === undefined) return;
+    // Claim disposal before running the first abort listener or asynchronous cleanup callback.
+    const completion = Promise.resolve().then(async (): Promise<void> => {
+      record.controller.abort();
+      await record.dispose?.();
+      beforeRelease?.();
+      if (this.runs.get(runId) !== record) return;
+      this.runs.delete(runId);
+      this.releaseClaim(runId);
+      this.onRunReleased?.(runId);
     });
-    activeCleanup = { runId, completion };
+    this.disposing.set(runId, completion);
     try {
       await completion;
     } finally {
-      activeCleanup = undefined;
+      this.disposing.delete(runId);
     }
-  };
-  return {
-    manager,
-    matches: (runId): boolean => activeRunId === runId,
-    claim: (runId): boolean => {
-      if (activeRunId !== undefined) return false;
-      activeRunId = runId;
-      return true;
-    },
-    cleanup,
-    cleanupIfStopped: async (): Promise<void> => {
-      const runId = activeRunId;
-      if (runId === undefined || manager()?.health().status !== "stopped") return;
-      await cleanup(runId);
-    },
-  };
-}
+  }
 
-async function cleanupRun(
-  runs: Map<string, ProductionRuntimeRunRecord>,
-  runId: string,
-): Promise<void> {
-  const record = runs.get(runId);
-  record?.controller.abort();
-  await record?.dispose?.();
-  runs.delete(runId);
+  private releaseClaim(runId: string): void {
+    const claim = this.claims.get(runId);
+    if (claim === undefined) return;
+    this.byAuthority.delete(claim.authority);
+    this.claims.delete(runId);
+  }
 }
 
 function stoppedApprovalIssue(): ReturnType<CodingRuntimeManager["issueApproval"]> {
@@ -1526,7 +1625,7 @@ async function abortRuntimeTask(
 // having been minted: every scope then admits closed (`model-egress-denied`), never open.
 export interface ProductionWorkbenchDescriptionDeps {
   /** Best-effort: the single-slot active workspace root at dispatch time, never a stored path. */
-  readonly activeWorkspaceRoot: () => string | undefined;
+  readonly activeWorkspaceRoot: (runId: string) => string | undefined;
   readonly snapshots: GitChangeSnapshotService;
   /** `undefined` -- no configured model profile for this deployment (#3399's own closed reason). */
   readonly generation:
@@ -1655,7 +1754,7 @@ async function dispatchWorkbenchDescription(
   scope: WorkbenchDescriptionScope,
   signal: AbortSignal,
 ): Promise<ProductionWorkbenchDescriptionOutcome> {
-  const root = deps.activeWorkspaceRoot();
+  const root = deps.activeWorkspaceRoot(scope.runId);
   if (root === undefined) return { reason: "generation-unavailable" };
   const accessScope = {};
   const captureInput: GitChangeSnapshotCaptureInput = {
@@ -1777,6 +1876,7 @@ function admitWorkbenchGenerationAuthority(
       headRef: scope.headRef ?? scope.headSha,
     },
     snapshotDigest: captured.snapshotDigest,
+    originatingRunId: scope.runId,
   };
   const nowIso = new Date(deps.now()).toISOString();
   mintWorkbenchDescriptionAuthority(deps, scope, authorityScope, nowIso);
@@ -1891,7 +1991,7 @@ function workbenchSnapshotStillCurrent(
   return (
     input.signal?.aborted !== true &&
     state === "current" &&
-    deps.activeWorkspaceRoot() === input.workspace.root
+    deps.activeWorkspaceRoot(input.correlationId) === input.workspace.root
   );
 }
 

@@ -22,11 +22,15 @@ import type {
 import type { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
-import { createProductionTaskBranchPort } from "./productionTaskBranchPort.js";
+import {
+  createProductionTaskBranchPort,
+  type ProductionTaskBranchCheckoutGuard,
+} from "./productionTaskBranchPort.js";
 import type { GitDeliveryDescriptionAuthorityMintRequest } from "../gitDelivery/runBoundAuthority.js";
 import { createProductionCiObservationService } from "./productionCiObservationRuntime.js";
 import { createProductionCiRepairBudget } from "./productionCiRepairRuntime.js";
 import { admitModelCallWithCiRepair } from "./ciRepairModelCallAdmission.js";
+import { RuntimeRunAuthorities } from "./runtimeRunAuthorities.js";
 import type { CiRepairExecutionBudget } from "./codingRuntimeCiRepairController.js";
 import type { CiObservationService } from "../gitDelivery/ciObservationService.js";
 import {
@@ -134,6 +138,7 @@ import {
   type ResolvedChildModelInput,
 } from "./productionManagedWorktreeTools.js";
 import type { OpenCodeOptionalToolName } from "./opencodeLaunchProfile.js";
+import { workspaceReadForRun } from "./secureWorkspaceTextRead.js";
 import {
   productionRuntimeAuthorityFacts,
   productionWorkspaceMatches,
@@ -143,6 +148,7 @@ import {
 } from "./productionRuntimeWorkspaceAuthority.js";
 import {
   CodingRuntimeAuthorityService,
+  runtimeCapabilityAdmissionFailure,
   type CodingRuntimeMintResult,
   type CodingRuntimeTrustedContext,
   type CodingRuntimeResolution,
@@ -154,6 +160,7 @@ import {
 import { createServerApprovedSkillCatalog, type SkillCatalog } from "./skillCatalog.js";
 import type { RepositorySemanticSearchResolver } from "./codingRuntimeControlPlane.js";
 import { operatorSkillProjection } from "./skillDiscovery.js";
+import type { RuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { PRODUCTION_SKILL_STATIC_FACTS } from "./productionAuxiliaryPorts.js";
 import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
 import type { WorkspaceScriptTrustService } from "../workspace-script-trust.js";
@@ -220,10 +227,13 @@ export interface QualifiedProductionRuntimeRun {
 }
 
 export interface ProductionRuntimeBackendResolver {
+  /** Startup headroom shared by all runs of the native host. */
+  readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
   readonly safeActivityProjection?: CodingSafeActivityProjection | undefined;
+  readonly scopeSafeActivityProjection?: QualifiedProductionCodingRuntime["scopeSafeActivityProjection"];
   /**
    * Removes the per-run state directories of runs that are neither live nor recoverable, given the
    * server's own answer to which runs are. Called once at startup (audit 2026-10, finding 8).
@@ -247,6 +257,7 @@ export interface ProductionCodingRuntimeResolverInput {
    * `verifiedCommit.governedTaskBranch`; absent, a run cannot be given a task branch.
    */
   readonly governedTaskBranches?: GovernedTaskBranches | undefined;
+  readonly taskBranchCheckoutGuard?: ProductionTaskBranchCheckoutGuard | undefined;
   /** Moves a run's Coding History task onto the task branch the run adopted (#4491). */
   readonly followTaskBranchInHistory?: ((runId: string, branch: string) => void) | undefined;
   readonly backend: ProductionRuntimeBackendResolver;
@@ -413,16 +424,22 @@ function operatorSkillsFor(catalog: SkillCatalog): () => SkillDiscoveryResultV1 
 //   production. The caller's action-specific accepted mode reaches the owner here and is clamped by
 //   the deployment ceiling; an absent or invalid mode mints nothing.
 function deliveryAuthorityPorts(
-  authority: CodingRuntimeAuthorityService,
+  descriptionAuthority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   input: ProductionCodingRuntimeResolverInput,
 ): Pick<
   QualifiedProductionCodingRuntime,
   "gitDeliveryAuthority" | "gitDeliveryDescriptionAuthority" | "mintDescriptionAuthority"
 > {
   return {
-    gitDeliveryAuthority: authority.gitDeliveryAuthorityPort(),
-    gitDeliveryDescriptionAuthority: authority.gitDeliveryDescriptionAuthorityPort(),
-    mintDescriptionAuthority: mintDescriptionAuthorityFor(authority, input),
+    gitDeliveryAuthority: {
+      current: (nowIso, runId = authorities.soleRun()) =>
+        runId === undefined
+          ? undefined
+          : authorities.running(runId)?.gitDeliveryAuthorityPort().current(nowIso, runId),
+    },
+    gitDeliveryDescriptionAuthority: descriptionAuthority.gitDeliveryDescriptionAuthorityPort(),
+    mintDescriptionAuthority: mintDescriptionAuthorityFor(descriptionAuthority, input),
   };
 }
 
@@ -458,9 +475,9 @@ function lateBoundAttachers(
 function composeRuntime(
   input: ProductionCodingRuntimeResolverInput,
 ): QualifiedProductionCodingRuntime {
-  const authority = new CodingRuntimeAuthorityService(
-    input.authorityRegistry ?? editorAgentAuthorityRegistry,
-  );
+  const registry = input.authorityRegistry ?? editorAgentAuthorityRegistry;
+  const authorities = new RuntimeRunAuthorities(registry);
+  const descriptionAuthority = new CodingRuntimeAuthorityService(registry);
   const runs = new Map<string, ResolverRunRecord>();
   // Arity matches the declared slot deliberately (not just `() => undefined`): the placeholder
   // is itself a value of type `(event: CodingWorkbenchRuntimeEvent) => void`, so every call site
@@ -474,13 +491,15 @@ function composeRuntime(
   // mutable slot a run-bound closure reads through, filled in once by
   // `attachVerifiedHeadNotifier` right after the control plane builds its orchestrator.
   const verifiedHeadNotifier: { current: (runId: string) => void } = { current: () => undefined };
-  // ADR-0043 D11-D14 (#3390): at most one run's tool bridge is ever active (the singleton-run
-  // governance gate in codingRuntimeOrchestrator.ts), so "the current bridge" is one mutable slot
-  // -- the SAME idiom as `receiver`/`verifiedHeadNotifier` above -- set when a run's backend
-  // composes its bridge and cleared on that run's own disposal (guarded by identity so a
-  // late-settling dispose can never clear a NEWER run's bridge).
-  const toolFacadeBridge: { current: OpenCodeToolBridge | undefined } = { current: undefined };
-  const manager = createProductionRuntimeManager(runs, authority, () => runtimeNow(input));
+  const manager = createProductionRuntimeManager(
+    runs,
+    (runId) => authorities.running(runId),
+    () => runtimeNow(input),
+    (runId) => {
+      authorities.release(runId);
+    },
+    input.backend.startupMemoryAdmission,
+  );
   const shared = sharedRunComposition(input);
   const { research, skillCatalog } = shared;
   return {
@@ -490,16 +509,15 @@ function composeRuntime(
     },
     mintLaunch: composedMintLaunch(
       input,
-      authority,
+      authorities,
       runs,
       shared,
       (event): void => {
         receiver(event);
       },
       verifiedHeadNotifier,
-      toolFacadeBridge,
     ),
-    toolFacadeBridge: { resolve: (): OpenCodeToolBridge | undefined => toolFacadeBridge.current },
+    ...runtimeInteractionPorts(runs, authorities, input.diagnostics),
     // The approved `research` action mints its grant here — the one seam that sees both the
     // manager's approval issuance (approval digest + expiry) and the retained approved URL.
     approvalAuthority: researchIssuingApprovalAuthority(manager, research, () => runtimeNow(input)),
@@ -508,26 +526,46 @@ function composeRuntime(
     // The operator's view of the approved skills (#3417): the catalog's own readiness, never the
     // live authority or budget of a call, which belong to the invocation that asks them.
     approvedSkills: operatorSkillsFor(skillCatalog),
-    taskDispatcher: createProductionRuntimeTaskDispatcher(runs, input.diagnostics),
-    questionPort: createProductionRuntimeQuestionPort(runs),
-    permissionPort: createProductionRuntimePermissionPort(runs),
-    cancellationRegistry: { signalFor: (runId) => runs.get(runId)?.controller.signal },
     contextUsage: { read: shared.contextUsage.read },
     // The same verified secure-read helper every run's `keiko_workspace_read` goes through, so the
     // control plane's repository-instructions loader never opens a second filesystem path.
     secureWorkspaceTextRead: input.secureWorkspaceTextRead,
-    ...runBoundFacts(authority, input, shared),
-    runtimeCapabilityAuthenticator: runtimeCapabilityAuthenticatorFor(authority, runs, shared),
-    ...deliveryAuthorityPorts(authority, input),
+    ...runBoundFacts(authorities, input, shared),
+    runtimeCapabilityAuthenticator: runtimeCapabilityAuthenticatorFor(authorities, runs, shared),
+    ...deliveryAuthorityPorts(descriptionAuthority, authorities, input),
     ...lateBoundAttachers(verifiedHeadNotifier, shared),
     ...backendOptionalPorts(input.backend),
   };
 }
 
+function runtimeInteractionPorts(
+  runs: Map<string, ResolverRunRecord>,
+  authorities: RuntimeRunAuthorities,
+  diagnostics: ServerDiagnosticSink | undefined,
+): Pick<
+  QualifiedProductionCodingRuntime,
+  "toolFacadeBridge" | "taskDispatcher" | "questionPort" | "permissionPort" | "cancellationRegistry"
+> {
+  return {
+    toolFacadeBridge: {
+      resolve: (runId = authorities.soleRun()): OpenCodeToolBridge | undefined =>
+        runId === undefined ? undefined : runs.get(runId)?.toolBridge,
+    },
+    taskDispatcher: createProductionRuntimeTaskDispatcher(runs, diagnostics),
+    questionPort: createProductionRuntimeQuestionPort(runs),
+    permissionPort: createProductionRuntimePermissionPort(runs),
+    cancellationRegistry: { signalFor: (runId) => runs.get(runId)?.controller.signal },
+  };
+}
+
 function backendOptionalPorts(
   backend: ProductionRuntimeBackendResolver,
-): Pick<QualifiedProductionCodingRuntime, "safeActivityProjection" | "sweepOrphanedRunState"> {
+): Pick<
+  QualifiedProductionCodingRuntime,
+  "safeActivityProjection" | "scopeSafeActivityProjection" | "sweepOrphanedRunState"
+> {
   return {
+    scopeSafeActivityProjection: backend.scopeSafeActivityProjection,
     ...(backend.safeActivityProjection
       ? { safeActivityProjection: backend.safeActivityProjection }
       : {}),
@@ -542,7 +580,7 @@ function backendOptionalPorts(
 // run's effort roll-up from the shared run composition that counts it. Grouped here so
 // `composeRuntime` stays under AGENTS.md section 6's 50-line ceiling.
 function runBoundFacts(
-  authority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   input: ProductionCodingRuntimeResolverInput,
   { runEffort, toolProfile }: Pick<RunComposition, "runEffort" | "toolProfile">,
 ): Pick<
@@ -555,34 +593,23 @@ function runBoundFacts(
     // is the governed verifier.
     taskHasShellTool: toolProfile === "native",
     envelopeDurationExhausted: (runId) =>
-      authority.envelopeDurationExhausted(runId, runtimeNow(input).getTime()),
-    toolBudgetExhausted: (runId) => authority.toolBudgetExhausted(runId),
+      authorities.known(runId)?.envelopeDurationExhausted(runId, runtimeNow(input).getTime()) ===
+      true,
+    toolBudgetExhausted: (runId) => authorities.known(runId)?.toolBudgetExhausted(runId) === true,
   };
 }
 
-// Extracted so `composeRuntime` stays under AGENTS.md §6's 50-line ceiling: bundles the
-// verified-head and tool-facade-bridge notification slots onto `launchResolver`'s call, which
-// `composeRuntime` otherwise builds inline.
 function composedMintLaunch(
   input: ProductionCodingRuntimeResolverInput,
-  authority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   runs: Map<string, ResolverRunRecord>,
   shared: RunComposition,
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
   verifiedHeadNotifier: { current: (runId: string) => void },
-  toolFacadeBridge: { current: OpenCodeToolBridge | undefined },
 ): QualifiedProductionCodingRuntime["mintLaunch"] {
-  return launchResolver(
-    input,
-    authority,
-    runs,
-    shared,
-    onRuntimeEvent,
-    (runId): void => {
-      verifiedHeadNotifier.current(runId);
-    },
-    toolFacadeBridge,
-  );
+  return launchResolver(input, authorities, runs, shared, onRuntimeEvent, (runId): void => {
+    verifiedHeadNotifier.current(runId);
+  });
 }
 
 // #3384 wave-3 W3-3 "needs": `settlePromptTokens` records a call's real reported usage; it is
@@ -624,19 +651,31 @@ type ResolverCapabilityAuthenticator = NonNullable<
   ) => ReadonlySet<OpenCodeOptionalToolName> | undefined;
 };
 
+function admitRunModelCall(
+  authorities: RuntimeRunAuthorities,
+  runs: ReadonlyMap<string, ResolverRunRecord>,
+  capability: string,
+): ReturnType<CodingRuntimeAuthorityService["admitModelCall"]> {
+  const authenticated = authorities.authenticate(capability, "model-gateway");
+  if (!authenticated.ok) return runtimeCapabilityAdmissionFailure(authenticated.reason);
+  const authority = authorities.running(authenticated.binding.runId);
+  if (authority === undefined) return { ok: false, reason: "authority-resolution-failed" };
+  return admitModelCallWithCiRepair(
+    authority,
+    (runId) => runs.get(runId)?.ciRepairBudget,
+    capability,
+  );
+}
+
 function runtimeCapabilityAuthenticatorFor(
-  authority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   runs: Map<string, ResolverRunRecord>,
   { runEffort, contextUsage }: Pick<RunComposition, "runEffort" | "contextUsage">,
 ): ResolverCapabilityAuthenticator {
   return {
-    authenticate: (capability, audience) => authority.authenticateCapability(capability, audience),
+    authenticate: (capability, audience) => authorities.authenticate(capability, audience),
     admitModelCall: (capability, estimatedPromptTokens): ModelCallAdmission => {
-      const admitted = admitModelCallWithCiRepair(
-        authority,
-        (runId) => runs.get(runId)?.ciRepairBudget,
-        capability,
-      );
+      const admitted = admitRunModelCall(authorities, runs, capability);
       if (!admitted.ok) return admitted;
       const modelCallId = runEffort.modelCallReserved(admitted.runId, estimatedPromptTokens);
       return modelCallId === undefined ? admitted : { ...admitted, modelCallId };
@@ -647,7 +686,7 @@ function runtimeCapabilityAuthenticatorFor(
       actualPromptTokens,
       modelCallId,
     ): { readonly ok: boolean } => {
-      const authenticated = authority.authenticateCapability(capability, "model-gateway");
+      const authenticated = authorities.authenticate(capability, "model-gateway");
       if (!authenticated.ok) return { ok: false };
       runEffort.modelCallSettled(authenticated.binding.runId, modelCallId, actualPromptTokens);
       return { ok: true };
@@ -658,7 +697,7 @@ function runtimeCapabilityAuthenticatorFor(
       conversation,
       modelCallId,
     ): void => {
-      const authenticated = authority.authenticateCapability(capability, "model-gateway");
+      const authenticated = authorities.authenticate(capability, "model-gateway");
       if (!authenticated.ok) return;
       observeGatewayPromptTokens(
         contextUsage,
@@ -752,12 +791,11 @@ function launchContext(
 
 function launchResolver(
   input: ProductionCodingRuntimeResolverInput,
-  authority: CodingRuntimeAuthorityService,
+  authorities: RuntimeRunAuthorities,
   runs: Map<string, ResolverRunRecord>,
   shared: RunComposition,
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
   notifyVerifiedHeadAdvanced: (runId: string) => void,
-  toolFacadeBridge: { current: OpenCodeToolBridge | undefined },
 ): QualifiedProductionCodingRuntime["mintLaunch"] {
   const preparation = repositoryPreparationFor(input);
   const prepare = launchPreparation(input, preparation);
@@ -772,18 +810,18 @@ function launchResolver(
       // The Pod the human chose is checked here too, and its identity joins the confirmation claim.
       const jira = withBoundJiraPod(input, requested, context, shared.toolProfile);
       const request = withBoundGitHubPod(input, jira, context, shared.toolProfile);
-      const intent = startIntent(request, context);
       const nowIso = runtimeNow(input).toISOString();
       const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
-      const minted = authority.mintConfirmedStartForRun(
-        request.runId,
-        intent,
-        context,
-        approvalDigest,
-        nowIso,
-      );
-      if (!minted.ok) throw new Error(minted.reason);
+      const authority = authorities.begin(request.runId);
       try {
+        const minted = authority.mintConfirmedStartForRun(
+          request.runId,
+          startIntent(request, context),
+          context,
+          approvalDigest,
+          nowIso,
+        );
+        if (!minted.ok) throw new Error(minted.reason);
         const record = createRunRecord({
           input,
           request,
@@ -794,10 +832,11 @@ function launchResolver(
           onRuntimeEvent,
           notifyVerifiedHeadAdvanced,
         });
-        runs.set(request.runId, withCurrentToolFacadeBridge(record, toolFacadeBridge));
+        runs.set(request.runId, record);
         return launchRequest(record, context, minted);
       } catch (error) {
         authority.abandonUnlaunched(request.runId, runtimeNow(input).toISOString());
+        authorities.release(request.runId);
         throw error;
       }
     },
@@ -1085,7 +1124,7 @@ function runtimeGitServiceFor(
     () => authority.effectiveMode(),
     () => held.verifiedCommitService?.invalidate(),
     {
-      port: taskBranchPortFor(input, binding.context, authority),
+      port: taskBranchPortFor(input, binding, authority),
       invalidateDelivery: () => held.draftDeliveryService?.invalidate(),
     },
   );
@@ -1096,20 +1135,25 @@ function runtimeGitServiceFor(
 // `keiko_git_branch` refuses with `not-local-checkout`.
 function taskBranchPortFor(
   input: ProductionCodingRuntimeResolverInput,
-  context: CodingRuntimeTrustedContext,
+  binding: VerifiedCommitRuntimeBinding,
   authority: CodingRuntimeAuthorityService,
 ): RuntimeGitTaskBranchPort | undefined {
-  return input.governedTaskBranches === undefined
-    ? undefined
-    : createProductionTaskBranchPort({
-        workspaceId: context.workspaceId,
-        lifecycle: input.workspaceAuthority.workspaceLifecycle,
-        branches: input.governedTaskBranches,
-        authority,
-        ...(input.followTaskBranchInHistory === undefined
-          ? {}
-          : { followHistory: input.followTaskBranchInHistory }),
-      });
+  if (input.governedTaskBranches === undefined) return undefined;
+  const { runId, context } = binding;
+  const checkoutGuard = input.taskBranchCheckoutGuard;
+  return createProductionTaskBranchPort({
+    workspaceId: context.workspaceId,
+    lifecycle: input.workspaceAuthority.workspaceLifecycle,
+    branches: input.governedTaskBranches,
+    authority,
+    ...(input.followTaskBranchInHistory === undefined
+      ? {}
+      : { followHistory: input.followTaskBranchInHistory }),
+    checkout:
+      checkoutGuard === undefined
+        ? undefined
+        : { ...checkoutGuard, runId, workspaceRoot: context.workspaceRoot },
+  });
 }
 
 function runtimeCiServices(
@@ -1305,6 +1349,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
     launch: backend.launch,
     turnPort: bindExplicitSkillTurns(backend.turnPort, surface.explicitSkills),
     controller,
+    startupAbandoned: request.abandoned,
     operationGuard: createProductionRuntimeOperationGuard(request.runId, () =>
       runtimeAuthorityLive(input, context, minted, authority),
     ),
@@ -1394,26 +1439,6 @@ function attachedRuntimeMutationLease(
   }
 }
 
-// ADR-0043 D11-D14 (#3390): registers this run's tool bridge as "the current" one the BFF route
-// dispatches to, and wraps disposal so it clears itself -- identity-guarded so a disposal that
-// settles after a NEWER run has already composed its own bridge can never clear the newer one.
-// Kept outside `createRunRecord`/`createRunDisposer` (AGENTS.md §6's 50-line ceiling) since only
-// `launchResolver`'s `resolve` closure, where the record is about to be stored, needs it.
-function withCurrentToolFacadeBridge(
-  record: ResolverRunRecord,
-  toolFacadeBridge: { current: OpenCodeToolBridge | undefined },
-): ResolverRunRecord {
-  toolFacadeBridge.current = record.toolBridge;
-  const dispose = record.dispose;
-  return {
-    ...record,
-    dispose: async (): Promise<void> => {
-      if (toolFacadeBridge.current === record.toolBridge) toolFacadeBridge.current = undefined;
-      await dispose?.();
-    },
-  };
-}
-
 function runWorkspaceRootAccessResolver(
   input: ProductionCodingRuntimeResolverInput,
   context: CodingRuntimeTrustedContext,
@@ -1422,7 +1447,10 @@ function runWorkspaceRootAccessResolver(
     const access = input.resolveWorkspaceRootAccess(context.workspaceRoot);
     if (access?.canonicalRoot !== context.workspaceRoot) return undefined;
     if (access.kind === "managed-task") return access;
-    const active = input.workspaceAuthority.workspaceLifecycle.getActive();
+    const active = input.workspaceAuthority.workspaceLifecycle.getBoundWorkspace?.(
+      context.workspaceId,
+      context.runId,
+    );
     return active?.instance.executionLocation === "local" &&
       active.instance.workspaceId === context.workspaceId &&
       active.binding.activeRoot === context.workspaceRoot
@@ -1621,8 +1649,10 @@ function runtimeWorkspaceIsCurrent(
   return (): boolean => {
     try {
       return (
-        input.workspaceAuthority.workspaceLifecycle.getActive()?.instance.workspaceId ===
-        context.workspaceId
+        input.workspaceAuthority.workspaceLifecycle.getBoundWorkspace?.(
+          context.workspaceId,
+          context.runId,
+        )?.binding.activeRoot === context.workspaceRoot
       );
     } catch (error) {
       if (isIdentityProofFailure(error)) return false;
@@ -1767,6 +1797,18 @@ function runIdentityOptions(
   };
 }
 
+function runWorkspaceReadPort(
+  input: ProductionCodingRuntimeResolverInput,
+  minted: MintedRuntime,
+): Pick<ProductionManagedWorktreeToolInput, "secureWorkspaceTextRead"> {
+  return {
+    secureWorkspaceTextRead: workspaceReadForRun(
+      input.secureWorkspaceTextRead,
+      minted.authorityRef.runId,
+    ),
+  };
+}
+
 function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFacade {
   const {
     input,
@@ -1802,7 +1844,7 @@ function createManagedToolFacade(options: ManagedToolFacadeInput): CodingToolFac
     admitModelCall: managedModelCallAdmission(options),
     deploymentCeiling: context.deploymentCeiling,
     liveFacts: () => productionRuntimeAuthorityFacts(input.workspaceAuthority, context),
-    secureWorkspaceTextRead: input.secureWorkspaceTextRead,
+    ...runWorkspaceReadPort(input, minted),
     editorAgentClient: input.editorAgentClient,
     ...mutationPortOptions(options),
     invocationRegistry,

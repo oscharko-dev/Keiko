@@ -346,38 +346,46 @@ describe("automatic Workbench probes — a live run keeps the gateway", () => {
 
   // Startup no longer renews any proof (ADR-0171 D2, amended 2026-11-16). A re-proof that a changed
   // configuration queues is the background work that remains: a live run keeps the gateway for it.
-  it("withholds the re-proof a configuration change queued while a run is live", async () => {
-    const { deps, calls, events, setLive } = twoModelDeps();
-    const holder = deps.gatewayConfig;
-    if (holder === undefined) throw new TypeError("Missing gateway holder");
-    let generation = holder.generation();
-    holder.generation = (): number => generation;
-    const originalFetch = deps.gatewayReadinessFetch;
-    if (originalFetch === undefined) throw new TypeError("Missing readiness fetch");
-    Object.assign(deps, {
-      gatewayReadinessFetch: (...args: Parameters<typeof fetch>): Promise<Response> => {
-        if (calls() === 0) {
-          generation += 1;
-          setLive(true);
-        }
-        return originalFetch(...args);
-      },
-    });
-    await ensureCodingWorkbenchContextWindows(deps, "hosted-chat", "corr-stale-live-run");
-    await codingWorkbenchProbesSettledForTests();
-    expect(calls()).toBe(CALLS_PER_MODEL);
-    const withheld = events.filter((event) => event.op === "gateway.readiness.automatic.withheld");
-    expect(withheld).toHaveLength(1);
-    const [event] = withheld;
-    if (event === undefined) throw new TypeError("Expected a withheld line");
-    expect(
-      expectActivityLogProof(
-        "gateway.readiness.automatic.withheld.line",
-        formatActivityLogProofLine(event),
-      ),
-    ).toMatchObject({ reason: "live-run" });
-    expect(event.extra).not.toHaveProperty("modelId");
-  });
+  it.each(["primary", "secondary"])(
+    "withholds the re-proof a configuration change queued while a %s run is live",
+    async (owner) => {
+      const { deps, calls, events, setLive } = twoModelDeps();
+      let secondaryLive = false;
+      if (owner === "secondary") Object.assign(deps, { hasLiveCodingRun: () => secondaryLive });
+      const holder = deps.gatewayConfig;
+      if (holder === undefined) throw new TypeError("Missing gateway holder");
+      let generation = holder.generation();
+      holder.generation = (): number => generation;
+      const originalFetch = deps.gatewayReadinessFetch;
+      if (originalFetch === undefined) throw new TypeError("Missing readiness fetch");
+      Object.assign(deps, {
+        gatewayReadinessFetch: (...args: Parameters<typeof fetch>): Promise<Response> => {
+          if (calls() === 0) {
+            generation += 1;
+            if (owner === "secondary") secondaryLive = true;
+            else setLive(true);
+          }
+          return originalFetch(...args);
+        },
+      });
+      await ensureCodingWorkbenchContextWindows(deps, "hosted-chat", "corr-stale-live-run");
+      await codingWorkbenchProbesSettledForTests();
+      expect(calls()).toBe(CALLS_PER_MODEL);
+      const withheld = events.filter(
+        (event) => event.op === "gateway.readiness.automatic.withheld",
+      );
+      expect(withheld).toHaveLength(1);
+      const [event] = withheld;
+      if (event === undefined) throw new TypeError("Expected a withheld line");
+      expect(
+        expectActivityLogProof(
+          "gateway.readiness.automatic.withheld.line",
+          formatActivityLogProofLine(event),
+        ),
+      ).toMatchObject({ reason: "live-run" });
+      expect(event.extra).not.toHaveProperty("modelId");
+    },
+  );
 
   // A single-slot model that a background proof of an unchosen model is loading must give the slot
   // to a run that starts: withholding only before a queued probe started left an in-flight probe

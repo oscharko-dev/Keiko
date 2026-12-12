@@ -5,8 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 import { runMigrations } from "../store/schema.js";
 import {
   createCodingRuntimeControlPlane,
+  wakeHostBesideOtherWorkbenches,
   type CodingRuntimeHost,
 } from "./codingRuntimeControlPlane.js";
+import type { ScheduledWakeHost } from "./codingScheduledWakes.js";
+import { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
@@ -202,6 +205,27 @@ describe("coding runtime control plane", () => {
       extra: { eventKind: "runtime-stopped", reason: "ingest-rejected" },
     });
     expect(JSON.stringify(line)).not.toContain("snapshot store unavailable");
+  });
+
+  it("allocates a run actor without repeating bootstrap reconciliation or changing a peer feed", () => {
+    const { snapshots, evidence } = minimalControlPlaneSnapshots();
+    const sweep = vi.fn();
+    const restore = vi.spyOn(CodingRuntimeOrchestrator.prototype, "restoreRecoveryProjection");
+    try {
+      createCodingRuntimeControlPlane({
+        snapshots,
+        evidence,
+        workspaceLifecycle: { getActive: () => undefined } as never,
+        serverPrincipal: () => "local-operator",
+        runtimeHost: { ...minimalRuntimeHost(), sweepOrphanedRunState: sweep },
+        startupReconciled: true,
+      });
+      expect(restore).not.toHaveBeenCalled();
+      expect(sweep).not.toHaveBeenCalled();
+      expect(snapshots.markNonterminalRecoveryRequired).not.toHaveBeenCalled();
+    } finally {
+      restore.mockRestore();
+    }
   });
 
   it("asks the runtime host to sweep orphaned run state, keeping only unsettled runs", () => {
@@ -548,3 +572,40 @@ function qualifiedLaunch(): ReturnType<CodingRuntimeHost["launchResolver"]["reso
     startTimeoutMs: 1_000,
   };
 }
+
+// Owner decision 2026-12-12: slot 0 wakes retained sessions for every Workbench, but never a task a
+// further Workbench holds live, which would run one task twice.
+describe("scheduled wakes beside further Workbenches", () => {
+  function ownHost(): ScheduledWakeHost {
+    return {
+      blocked: () => undefined,
+      taskAdmitted: () => true,
+      taskOwned: () => true,
+      liveTaskId: () => undefined,
+      start: vi.fn(),
+      serial: (work) => Promise.resolve(work()),
+    };
+  }
+
+  it("refuses a task another Workbench holds live and admits every other", () => {
+    let elsewhere: readonly string[] = ["task-held"];
+    const host = wakeHostBesideOtherWorkbenches(ownHost(), {
+      liveTaskIdsElsewhere: () => elsewhere,
+    } as never);
+    expect(host.taskAdmitted("task-held")).toBe(false);
+    expect(host.taskAdmitted("task-free")).toBe(true);
+    elsewhere = [];
+    expect(host.taskAdmitted("task-held")).toBe(true);
+  });
+
+  it("keeps its own admission: a task its workspace refuses stays refused", () => {
+    const own = { ...ownHost(), taskAdmitted: () => false };
+    const host = wakeHostBesideOtherWorkbenches(own, { liveTaskIdsElsewhere: () => [] } as never);
+    expect(host.taskAdmitted("task-free")).toBe(false);
+  });
+
+  it("is the Workbench's own host where no further Workbench exists", () => {
+    const own = ownHost();
+    expect(wakeHostBesideOtherWorkbenches(own, {} as never)).toBe(own);
+  });
+});

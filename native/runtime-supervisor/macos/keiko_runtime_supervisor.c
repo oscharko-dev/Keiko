@@ -145,6 +145,27 @@ static int wait_owned_root(pid_t *root, int *status) {
   }
 }
 
+static enum keiko_runtime_resource_reason resource_reap_reason(uint16_t kind) {
+  switch (kind) {
+    case KEIKO_MONITOR_ZERO_LIVE_MEMORY_BOUND: return KEIKO_RESOURCE_MEMORY_BOUND;
+    case KEIKO_MONITOR_ZERO_LIVE_PROCESS_BOUND: return KEIKO_RESOURCE_PROCESS_BOUND;
+    case KEIKO_MONITOR_ZERO_LIVE_RESOURCE_UNAVAILABLE: return KEIKO_RESOURCE_OBSERVATION_UNAVAILABLE;
+    default: return KEIKO_RESOURCE_NONE;
+  }
+}
+
+static int send_owned_reap(const struct keiko_monitor_reply *reply, pid_t *root) {
+  int status = 0;
+  unsigned char proof[12] = {0};
+  enum keiko_runtime_resource_reason reason = resource_reap_reason(reply->kind);
+  if (!wait_owned_root(root, &status)) return 0;
+  write_u32(proof, WIFEXITED(status) ? (uint32_t)WEXITSTATUS(status) : 137u);
+  // KEIKO-0270: carry the monitor's observed containment count into the reap proof.
+  write_u32(proof + 4, reply->live_processes);
+  if (reason != KEIKO_RESOURCE_NONE) write_u32(proof + 8, (uint32_t)reason);
+  return send_response(RESPONSE_REAPED, proof, reason == KEIKO_RESOURCE_NONE ? 8u : sizeof(proof));
+}
+
 static int supervise(int monitor, const char *handle, pid_t *root) {
   struct pollfd descriptors[2] = {{3, POLLIN | POLLHUP, 0}, {monitor, POLLIN | POLLHUP, 0}};
   struct keiko_monitor_reply reply;
@@ -165,17 +186,9 @@ static int supervise(int monitor, const char *handle, pid_t *root) {
       if (!monitor_reply(monitor, &reply)) return 0;
       if (reply.kind == KEIKO_MONITOR_ROOT_OBSERVED) {
         if (!send_response(RESPONSE_LAUNCHED, NULL, 0)) return 0;
-      } else if (reply.kind == KEIKO_MONITOR_ZERO_LIVE && reply.live_processes == 0) {
-        int status = 0;
-        unsigned char proof[8] = {0};
-        if (!wait_owned_root(root, &status)) return 0;
-        write_u32(proof, WIFEXITED(status) ? (uint32_t)WEXITSTATUS(status) : 137u);
-        // KEIKO-0270: proof+4 is the containment count the harness asserts is zero. It was never
-        // written here, so those four bytes stayed at their initialiser and the assertion could
-        // not fail — it read a constant the producer hard-coded, not an observation. Carry the
-        // monitor's own live_processes so the check becomes load-bearing.
-        write_u32(proof + 4, reply.live_processes);
-        return send_response(RESPONSE_REAPED, proof, sizeof(proof));
+      } else if (reply.live_processes == 0 && (reply.kind == KEIKO_MONITOR_ZERO_LIVE ||
+                  resource_reap_reason(reply.kind) != KEIKO_RESOURCE_NONE)) {
+        return send_owned_reap(&reply, root);
       } else {
         return 0;
       }
@@ -199,6 +212,8 @@ static int reconcile(const char *handle) {
     return 1;
   }
   close(monitor);
+  const int zero_live = reply.live_processes == 0 && (reply.kind == KEIKO_MONITOR_ZERO_LIVE ||
+                        resource_reap_reason(reply.kind) != KEIKO_RESOURCE_NONE);
   // KEIKO-0433: an already-supervised tree now answers KEIKO_MONITOR_ALREADY_ACTIVE instead of
   // borrowing ZERO_LIVE. Without this branch the new code would fall into the generic
   // ERROR_TREE_OBSERVE below and be exactly as opaque as the collapse it was added to fix.
@@ -208,7 +223,7 @@ static int reconcile(const char *handle) {
     (void)send_error(ERROR_TREE_ALREADY_SUPERVISED);
     return 1;
   }
-  if (reply.kind != KEIKO_MONITOR_ZERO_LIVE || reply.live_processes != 0) {
+  if (!zero_live) {
     (void)send_error(ERROR_TREE_OBSERVE);
     return 1;
   }
@@ -223,7 +238,7 @@ static int probe_monitor(void) {
   if (monitor != -1 &&
       setsockopt(monitor, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0 &&
       setsockopt(monitor, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) == 0 &&
-      monitor_request(monitor, KEIKO_MONITOR_PING, NULL) &&
+      monitor_request(monitor, KEIKO_MONITOR_PING_BOUNDED, NULL) &&
       monitor_reply(monitor, &reply) && reply.kind == KEIKO_MONITOR_ACTIVE) {
     available = 1;
   }
@@ -235,6 +250,15 @@ static int probe_monitor(void) {
 #include "keiko_app_runtime.h"
 #include "keiko_app_job.h"
 #endif
+
+static uint16_t launch_monitor_command(int argc, char **argv) {
+  if (argc == 1) return KEIKO_MONITOR_ARM_BOUNDED;
+  if (argc == 2 && strcmp(argv[1], "--qualify-memory-bound") == 0)
+    return KEIKO_MONITOR_ARM_QUALIFY_MEMORY;
+  if (argc == 2 && strcmp(argv[1], "--qualify-process-bound") == 0)
+    return KEIKO_MONITOR_ARM_QUALIFY_PROCESSES;
+  return 0;
+}
 
 int main(int argc, char **argv) {
   struct launch_request request = {0};
@@ -250,14 +274,15 @@ int main(int argc, char **argv) {
 #endif
   if (argc == 2 && strcmp(argv[1], "--probe-monitor") == 0) return probe_monitor();
   if (argc == 3 && strcmp(argv[1], "--reconcile") == 0) return reconcile(argv[2]);
-  if (argc != 1 || !read_launch_request(&request)) {
+  uint16_t command = launch_monitor_command(argc, argv);
+  if (command == 0 || !read_launch_request(&request)) {
     (void)send_error(ERROR_PROTOCOL);
     clear_request(&request);
     return 1;
   }
   monitor = monitor_connect();
-  if (monitor == -1 || !monitor_request(monitor, KEIKO_MONITOR_ARM, request.recovery_handle) ||
-      !monitor_reply(monitor, &reply) || reply.kind != KEIKO_MONITOR_ARMED) {
+  if (monitor == -1 || !monitor_request(monitor, command, request.recovery_handle) ||
+      !monitor_reply(monitor, &reply) || reply.kind != KEIKO_MONITOR_BOUNDED_ARMED) {
     (void)send_error(ERROR_MONITOR_UNAVAILABLE);
     goto cleanup;
   }

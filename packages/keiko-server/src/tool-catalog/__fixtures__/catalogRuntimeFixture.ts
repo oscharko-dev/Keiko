@@ -51,7 +51,9 @@ function workspaceInput(mode: CodingWorkbenchMode): {
       rmSync(managed, { recursive: true, force: true });
     },
     input: {
-      workspaceLifecycle: { getActive: () => active } as unknown as WorkspaceLifecycleService,
+      workspaceLifecycle: {
+        getBoundWorkspace: () => active,
+      } as unknown as WorkspaceLifecycleService,
       managedTaskWorkspaceRoot: managed,
       deploymentCeiling: mode,
       readWorkspaceHead: () => "1".repeat(40),

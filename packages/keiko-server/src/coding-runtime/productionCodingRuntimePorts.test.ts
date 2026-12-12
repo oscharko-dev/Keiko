@@ -7,8 +7,10 @@ import type { CodexRuntimeControl } from "./codexRuntimeComposition.js";
 import type { OpenCodeRunPort } from "./opencodeRuntimeComposition.js";
 import type { AdmittedPromptInputs, PromptInputsRequest } from "./opencodePromptInputs.js";
 import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
-import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import { deferred } from "../_support.js";
 import type { GitChangeSnapshotService } from "../gitChangeSnapshotService.js";
 import {
   GIT_CHANGE_SNAPSHOT_SCHEMA_VERSION,
@@ -1259,7 +1261,7 @@ describe("production coding runtime turn ports", () => {
   });
 });
 
-describe("production runtime singleton manager", () => {
+describe("production runtime manager", () => {
   function fakeManager(
     overrides: Partial<CodingRuntimeManager> = {},
   ): CodingRuntimeManager & { readonly start: ReturnType<typeof vi.fn> } {
@@ -1330,6 +1332,168 @@ describe("production runtime singleton manager", () => {
       ["run-1", "running", expect.any(String)],
     ]);
     expect(manager.health()).toEqual({ status: "running" });
+  });
+
+  it("starts another run while a different run's supervisor is still starting", async () => {
+    const firstStarted = deferred<undefined>();
+    const releaseFirst = deferred<undefined>();
+    const first = fakeManager({
+      start: async () => {
+        firstStarted.resolve(undefined);
+        await releaseFirst.promise;
+        return { ok: true, runId: "run-1", status: "ready" };
+      },
+      health: () => ({ status: "stopped" }),
+    });
+    const second = fakeManager({
+      start: () => ({ ok: true, runId: "run-2", status: "ready" }),
+      health: () => ({ status: "ready", activeRunId: "run-2" }),
+    });
+    const authority1 = fakeAuthority();
+    const authority2 = fakeAuthority();
+    const authorities = new Map([
+      ["run-1", authority1],
+      ["run-2", authority2],
+    ]);
+    const runs = new Map([
+      ["run-1", managedRecord("run-1", first)],
+      ["run-2", managedRecord("run-2", second)],
+    ]);
+    const manager = createProductionRuntimeManager(runs, (runId) => authorities.get(runId));
+    const starting = manager.start(launch("run-1"));
+    try {
+      await firstStarted.promise;
+      await expect(manager.start(launch("run-2"))).resolves.toMatchObject({
+        ok: true,
+        runId: "run-2",
+      });
+      expect(manager.health("run-2")).toMatchObject({ status: "ready", activeRunId: "run-2" });
+      expect(authority2.transition.mock.calls).toEqual([
+        ["run-2", "ready", expect.any(String)],
+        ["run-2", "running", expect.any(String)],
+      ]);
+    } finally {
+      releaseFirst.resolve(undefined);
+      await starting;
+    }
+    expect(runs.has("run-1")).toBe(true);
+    expect(authority1.transition.mock.calls).toEqual([
+      ["run-1", "ready", expect.any(String)],
+      ["run-1", "running", expect.any(String)],
+    ]);
+  });
+
+  function waitForControlledStartup(runId: string): {
+    readonly settled: ReturnType<typeof vi.fn>;
+    readonly waiting: Promise<AbortSignal>;
+    readonly admission: NonNullable<Parameters<typeof createProductionRuntimeManager>[4]>;
+  } {
+    const settled = vi.fn();
+    const waiting = deferred<AbortSignal>();
+    const admission = {
+      acquire: (requestedRun: string, signal: AbortSignal) => {
+        if (requestedRun !== runId) return Promise.resolve(settled);
+        waiting.resolve(signal);
+        return new Promise<undefined>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              resolve(undefined);
+            },
+            { once: true },
+          );
+        });
+      },
+    };
+    return { settled, waiting: waiting.promise, admission };
+  }
+
+  it.each(["stop", "reconcile", "response closed"] as const)(
+    "cancels a host-memory wait on %s and keeps the ready peer responsive",
+    async (cancel) => {
+      const { settled, waiting, admission } = waitForControlledStartup("run-2");
+      const first = fakeManager({ pause: () => ({ ok: true, paused: true }) });
+      const second = fakeManager({ health: () => ({ status: "stopped" }) });
+      const abandoned = new AbortController();
+      const pending = { ...managedRecord("run-2", second), startupAbandoned: abandoned.signal };
+      const replacement = fakeManager({
+        start: () => ({ ok: true, runId: "run-3", status: "ready" }),
+      });
+      const runs = new Map([
+        ["run-1", managedRecord("run-1", first)],
+        ["run-2", pending],
+        ["run-3", managedRecord("run-3", replacement)],
+      ]);
+      const authorities = new Map([...runs.keys()].map((runId) => [runId, fakeAuthority()]));
+      const manager = createProductionRuntimeManager(
+        runs,
+        (runId) => authorities.get(runId),
+        undefined,
+        undefined,
+        admission,
+      );
+
+      await expect(manager.start(launch("run-1"))).resolves.toMatchObject({ ok: true });
+      const secondStart = manager.start(launch("run-2"));
+      await Promise.race([secondStart, waiting]);
+      expect(second.start.mock.calls).toEqual([]);
+      expect(manager.pause("run-1")).toEqual({ ok: true, paused: true });
+      expect(settled).toHaveBeenCalledOnce();
+      if (cancel === "response closed") abandoned.abort();
+      else await expect(manager[cancel]("run-2")).resolves.toEqual({ ok: true, status: "stopped" });
+      await expect(secondStart).resolves.toMatchObject({ ok: false, failureCode: "start-aborted" });
+      expect(second.start.mock.calls).toEqual([]);
+      expect(pending.dispose).toHaveBeenCalledOnce();
+      expect(runs.has("run-1")).toBe(true);
+      expect(runs.has("run-2")).toBe(false);
+      await expect(manager.start(launch("run-3"))).resolves.toMatchObject({
+        ok: true,
+        runId: "run-3",
+      });
+      expect(settled).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("awaits disposal once per unlaunched run while an independent run starts", async () => {
+    const disposalStarted = deferred<undefined>();
+    const finishDisposal = deferred<undefined>();
+    const dispose = vi.fn(async () => {
+      disposalStarted.resolve(undefined);
+      await finishDisposal.promise;
+    });
+    const authority = fakeAuthority();
+    const release = vi.fn((runId: string) => {
+      expect(authority.abandonUnlaunched.mock.calls).toEqual([[runId, expect.any(String)]]);
+    });
+    const authorities = new Map([
+      ["run-1", authority],
+      ["run-2", fakeAuthority()],
+    ]);
+    const runs = new Map([
+      ["run-1", { ...managedRecord("run-1", fakeManager()), dispose }],
+      ["run-2", managedRecord("run-2", fakeManager())],
+    ]);
+    const manager = createProductionRuntimeManager(
+      runs,
+      (runId) => authorities.get(runId),
+      undefined,
+      release,
+    );
+    const first = manager.stop("run-1");
+    await disposalStarted.promise;
+    const second = manager.stop("run-1");
+    try {
+      expect(authority.abandonUnlaunched.mock.calls).toEqual([]);
+      expect(release).not.toHaveBeenCalled();
+      await expect(manager.start(launch("run-2"))).resolves.toMatchObject({ ok: true });
+    } finally {
+      finishDisposal.resolve(undefined);
+      await Promise.all([first, second]);
+    }
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(authority.abandonUnlaunched.mock.calls).toEqual([["run-1", expect.any(String)]]);
+    expect(release).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(runs.has("run-2")).toBe(true);
   });
 
   // #3904 AC3: a succeeded run held for the undo window keeps the slot until it is stopped.
@@ -1463,7 +1627,10 @@ describe("production runtime singleton manager", () => {
     const authority = fakeAuthority();
     const failed = managedRecord("run-1", inner);
     const runs = new Map([["run-1", failed]]);
-    const manager = createProductionRuntimeManager(runs, authority);
+    const releaseMemory = vi.fn();
+    const manager = createProductionRuntimeManager(runs, authority, undefined, undefined, {
+      acquire: () => Promise.resolve(releaseMemory),
+    });
 
     await expect(manager.start(launch("run-1"))).resolves.toMatchObject({ ok: false });
     expect(authority.abandonUnlaunched.mock.calls).toEqual([["run-1", expect.any(String)]]);
@@ -1471,6 +1638,7 @@ describe("production runtime singleton manager", () => {
     expect(failed.controller.signal.aborted).toBe(true);
     expect(runs.size).toBe(0);
     expect(manager.health()).toEqual({ status: "stopped" });
+    expect(releaseMemory).toHaveBeenCalledOnce();
   });
 
   it("releases a runtime that stopped itself before admitting the next run", async () => {
@@ -1566,11 +1734,12 @@ describe("production runtime singleton manager", () => {
     const runs = new Map([["run-1", managedRecord("run-1", inner)]]);
     const manager = createProductionRuntimeManager(runs, fakeAuthority());
 
-    expect(manager.issueApproval({} as never)).toMatchObject({
+    const request = { runId: "run-1" } as Parameters<CodingRuntimeManager["issueApproval"]>[0];
+    expect(manager.issueApproval(request)).toMatchObject({
       failureCode: "runtime-stopped",
     });
     await manager.start(launch("run-1"));
-    expect(manager.issueApproval({} as never)).toBe(approval);
+    expect(manager.issueApproval(request)).toBe(approval);
   });
 
   function launch(runId: string): Parameters<CodingRuntimeManager["start"]>[0] {
@@ -2231,10 +2400,55 @@ describe("createProductionWorkbenchDescriptionDispatcher (#3401)", () => {
         remoteDigest: REMOTE,
         pr: { baseRef: BASE_REF, headRef: HEAD_REF },
         snapshotDigest: "a".repeat(64),
+        originatingRunId: "run-1",
       },
       requestedMode: "supervised-coding",
       nowIso: "2026-01-01T00:00:00.000Z",
       correlationId: "run-1",
+    });
+  });
+
+  it("keeps description mode and expiry independent for runs with an equivalent snapshot", async () => {
+    const authority = new CodingRuntimeAuthorityService(new EditorAgentAuthorityRegistry());
+    const port = authority.gitDeliveryDescriptionAuthorityPort();
+    const grants: ReturnType<
+      CodingRuntimeAuthorityService["mintGitDeliveryDescriptionAuthority"]
+    >[] = [];
+    let now = Date.parse("2026-01-01T00:00:00.000Z");
+    const dispatcher = createProductionWorkbenchDescriptionDispatcher(
+      fakeDeps({
+        now: () => now,
+        snapshots: fakeSnapshots(() =>
+          Promise.resolve({ reference: "ref-1", snapshot: snapshotFixture() }),
+        ),
+        descriptionAuthority: port,
+        mintDescriptionAuthority: ({ correlationId, ...request }) => {
+          grants.push(
+            authority.mintGitDeliveryDescriptionAuthority({
+              ...request,
+              deploymentCeiling: "autonomous-delivery",
+              ...(correlationId === undefined ? {} : { correlationId }),
+            }),
+          );
+        },
+      }),
+    );
+
+    const signal = new AbortController().signal;
+    await dispatcher.generate({ ...SCOPE, acceptedMode: "autonomous-delivery" }, signal);
+    now = Date.parse("2026-01-01T00:09:00.000Z");
+    await dispatcher.generate(
+      { ...SCOPE, runId: "run-2", acceptedMode: "governed-assist" },
+      signal,
+    );
+    const [first, second] = grants;
+    if (first === undefined || second === undefined) throw new Error("Missing description grants");
+    expect(first.scope.snapshotDigest).toBe(second.scope.snapshotDigest);
+    expect(port.current(first.scope, "2026-01-01T00:09:59.000Z")).toEqual(first);
+    expect(port.current(first.scope, "2026-01-01T00:10:01.000Z")).toBeUndefined();
+    expect(port.current(second.scope, "2026-01-01T00:10:01.000Z")).toMatchObject({
+      effectiveMode: "governed-assist",
+      expiresAt: "2026-01-01T00:19:00.000Z",
     });
   });
 

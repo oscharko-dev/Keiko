@@ -13,6 +13,7 @@ import { CODING_WORKBENCH_OPERATOR_DECISIONS } from "@oscharko-dev/keiko-contrac
 import { restoreV13SchemaFixture } from "../store/legacySchemaTestFixture.js";
 import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "../store/schema.js";
 import {
+  createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
   type CodingRuntimeSnapshot,
 } from "./codingRuntimeSnapshotStore.js";
@@ -176,17 +177,20 @@ describe("CodingRuntimeSnapshotStore", () => {
   // SQLITE_CONSTRAINT instead of recording the failure. Round-trip every literal so the two lists
   // are pinned in sync, not just the ones a hand-picked example happens to cover.
   it("round-trips every CODING_WORKBENCH_RUNTIME_FAILURE_CODES literal as a terminal failure_code", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const s = createCodingRuntimeSnapshotStore(db);
     for (const failureCode of CODING_WORKBENCH_RUNTIME_FAILURE_CODES) {
-      const s = store();
-      s.create(snapshot());
-      const failed = s.transition("run-1", {
+      const runId = `run-${failureCode}`;
+      s.create(snapshot(runId));
+      const failed = s.transition(runId, {
         state: "failed",
         revision: 1,
         updatedAt: at,
         failureCode,
       });
       expect(failed.failureCode).toBe(failureCode);
-      expect(s.get("run-1")?.failureCode).toBe(failureCode);
+      expect(s.get(runId)?.failureCode).toBe(failureCode);
     }
   });
 
@@ -395,6 +399,54 @@ describe("CodingRuntimeSnapshotStore", () => {
       expect(s.get("run-1")).toEqual(acknowledged);
       expect(s.listRecentActive()).toEqual([acknowledged]);
     });
+
+    it("rolls back the successor and predecessor release when the durable history binding fails", () => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const ledger = createCodingRuntimeRunStore(db, {
+        bindRun: (_taskId: string, runId: string): void => {
+          expect(
+            db
+              .prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?")
+              .get(runId),
+          ).toEqual({ workbench_slot: 0 });
+          throw new Error("test Coding History binding refusal");
+        },
+      });
+      ledger.create(snapshot(), undefined, 15);
+      ledger.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
+      const acknowledged = ledger.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+      const attach = ledger.forWorkbench(0).createWithHistory;
+      if (attach === undefined) throw new Error("expected a shared-database history binding");
+
+      expect(() => attach(replacement, "task-one", "run-1")).toThrow(
+        "test Coding History binding refusal",
+      );
+      expect(ledger.get("run-1")).toEqual(acknowledged);
+      expect(ledger.get("run-2")).toBeUndefined();
+      expect(ledger.listRecentActive()).toEqual([acknowledged]);
+    });
+
+    it.each(["missing", "unacknowledged"])(
+      "rolls back both Workbench releases when one selected recovery is %s",
+      (proof) => {
+        using db = new DatabaseSync(":memory:");
+        runMigrations(db);
+        const ledger = createCodingRuntimeRunStore(db);
+        ledger.create(snapshot());
+        if (proof === "unacknowledged") ledger.create(snapshot("run-other"), undefined, 1);
+        ledger.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
+        const acknowledged = ledger.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+        const other = ledger.get("run-other");
+
+        expect(() => ledger.create(replacement, ["run-1", "run-other"])).toThrow(
+          "acknowledged recovery runtime snapshot was not found",
+        );
+        expect(ledger.get("run-1")).toEqual(acknowledged);
+        expect(ledger.get("run-other")).toEqual(other);
+        expect(ledger.get("run-2")).toBeUndefined();
+      },
+    );
   });
 
   it("prunes oldest settled entries in one bounded transaction", () => {
@@ -1073,5 +1125,130 @@ describe("verificationGapDetail persistence (schema v86)", () => {
     expect(() => failedWith("no-check-run", "unchanged-after-continuation")).toThrow(
       "verificationGapDetail is only valid with the check-failed gap",
     );
+  });
+});
+
+// Owner decision 2026-12-12: parallel Coding Workbenches. Each Workbench slot holds one live run.
+describe("workbench slots", () => {
+  function slotStores(): {
+    readonly first: ReturnType<typeof createCodingRuntimeSnapshotStore>;
+    readonly second: ReturnType<typeof createCodingRuntimeSnapshotStore>;
+  } {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    return {
+      first: createCodingRuntimeSnapshotStore(db),
+      second: createCodingRuntimeSnapshotStore(db, 1),
+    };
+  }
+
+  it("admits one live run per slot, not one per process", () => {
+    const { first, second } = slotStores();
+    first.create(snapshot("run-a"));
+    second.create(snapshot("run-b"));
+    expect(() => second.create(snapshot("run-c"))).toThrow(/UNIQUE/u);
+    expect(() => first.create(snapshot("run-d"))).toThrow(/UNIQUE/u);
+  });
+
+  it("lists only the slot's own runs but reads any run by id", () => {
+    const { first, second } = slotStores();
+    first.create(snapshot("run-a"));
+    second.create(snapshot("run-b"));
+    expect(first.listRecentActive().map(({ runId }) => runId)).toEqual(["run-a"]);
+    expect(second.listRecentActive().map(({ runId }) => runId)).toEqual(["run-b"]);
+    expect(second.listAll().map(({ runId }) => runId)).toEqual(["run-b"]);
+    expect(first.get("run-b")?.runId).toBe("run-b");
+  });
+
+  it("contains only the slot's own live runs at startup", () => {
+    const { first, second } = slotStores();
+    first.create(snapshot("run-a"));
+    second.create(snapshot("run-b"));
+    expect(second.markNonterminalRecoveryRequired(at)).toEqual(["run-b"]);
+    expect(first.get("run-a")?.state).toBe("starting");
+    expect(first.markNonterminalRecoveryRequired(at)).toEqual(["run-a"]);
+  });
+
+  it("refuses a slot outside the schema's range", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    for (const slot of [-1, 16, 1.5, Number.NaN]) {
+      expect(() => createCodingRuntimeSnapshotStore(db, slot)).toThrow(RangeError);
+    }
+  });
+
+  it("keeps rows written before V95 in slot 0", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    createCodingRuntimeSnapshotStore(db).create(snapshot("run-a"));
+    const row = db
+      .prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = 'run-a'")
+      .get() as { workbench_slot: number };
+    expect(row.workbench_slot).toBe(0);
+  });
+});
+
+describe("run ledger", () => {
+  it("recovers every occupied Workbench, even when its slot is no longer offered", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const slots = [0, 1, 2, 4, 15];
+    for (const slot of slots) {
+      ledger.create(
+        { ...snapshot(`run-${String(slot)}`), workspaceId: `ws-${String(slot)}` },
+        undefined,
+        slot,
+      );
+    }
+
+    expect(ledger.listRecentActive()).toHaveLength(slots.length);
+    const recovered = ledger.markNonterminalRecoveryRequired(at);
+    expect(recovered).toHaveLength(slots.length);
+    for (const slot of slots) {
+      const runId = `run-${String(slot)}`;
+      expect(recovered).toContain(runId);
+      expect(ledger.get(runId)).toMatchObject({
+        state: "recovery-required",
+        failureCode: "recovery-required",
+        workspaceId: `ws-${String(slot)}`,
+        revision: 1,
+      });
+      expect(ledger.workbenchSlotOf(runId)).toBe(slot);
+    }
+    expect(ledger.markNonterminalRecoveryRequired(at)).toEqual([]);
+    expect(
+      ledger
+        .forWorkbench(4)
+        .listRecentActive()
+        .map(({ runId }) => runId),
+    ).toEqual(["run-4"]);
+  });
+
+  it("keeps the accepted workspace and affiliation across transitions and a new ledger view", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    ledger.forWorkbench(2).create({ ...snapshot(), workspaceId: "workspace-accepted" });
+    ledger.transition("run-1", { state: "running", revision: 1, updatedAt: at });
+
+    const reopened = createCodingRuntimeRunStore(db);
+    expect(reopened.get("run-1")).toMatchObject({
+      workspaceId: "workspace-accepted",
+      state: "running",
+    });
+    expect(reopened.workbenchSlotOf("run-1")).toBe(2);
+    expect(reopened.forWorkbench(0).listAll()).toEqual([]);
+  });
+
+  it("only accepts an opaque workspace id in the binding field", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+
+    for (const workspaceId of ["", "/fixture/workspace", "a".repeat(129)]) {
+      expect(() => ledger.create({ ...snapshot(), workspaceId })).toThrow(/workspaceId/u);
+    }
+    expect(ledger.listAll()).toEqual([]);
   });
 });

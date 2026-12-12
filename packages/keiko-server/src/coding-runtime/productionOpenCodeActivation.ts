@@ -9,6 +9,8 @@ import type {
   CodingWorkbenchRuntimeUnavailableReason,
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts";
+import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
+import { KEIKO_RUNTIME_PORT_ENV } from "../runtime-loopback.js";
 import {
   createFetchEditorAgentHttpTransport,
   EditorAgentHttpClient,
@@ -74,7 +76,10 @@ import type {
 import { createPackagedSecureWorkspaceTextReadPort } from "./packagedSecureWorkspaceTextRead.js";
 import type { ProductionCodingRuntimeResolverInput } from "./productionCodingRuntimeResolver.js";
 import { portableInstallLayoutPresent } from "./productionPortableCodingRuntime.js";
-import type { SecureWorkspaceTextReadPort } from "./secureWorkspaceTextRead.js";
+import type {
+  SecureWorkspaceTextReadDeps,
+  SecureWorkspaceTextReadPort,
+} from "./secureWorkspaceTextRead.js";
 
 type ProductionOpenCodePorts = Pick<
   ProductionCodingRuntimeResolverInput,
@@ -249,9 +254,8 @@ export interface ProductionOpenCodeActivationInput {
   readonly gatewayCodingModelIds?: (() => readonly string[]) | undefined;
   /** Explicit test/composition override; packaged production constructs its own verified port. */
   readonly secureWorkspaceTextRead?: SecureWorkspaceTextReadPort | undefined;
-  /** Live active-task-workspace root resolution for the dev-lane secure-read port. */
-  readonly resolveWorkspaceRoot?:
-    (() => string | undefined | Promise<string | undefined>) | undefined;
+  /** Live run-workspace proof for the secure-read port. */
+  readonly resolveWorkspaceRoot?: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"] | undefined;
   readonly editorAgentClient?:
     ProductionCodingRuntimeResolverInput["editorAgentClient"] | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
@@ -285,18 +289,29 @@ export type ProductionOpenCodeActivationResult =
 export interface ProductionOpenCodeLoopbackEndpoints {
   readonly gatewayUrl: string;
   readonly toolFacadeUrl: string;
+  /** The BFF's own origin, where the Editor client reaches the human Editor routes. */
+  readonly bffOrigin: string;
 }
 
-/** Derives both sidecar endpoints from the one attested BFF loopback origin. */
+/**
+ * Derives both sidecar endpoints from the runtime loopback origin, which serves the runtime routes
+ * only, and keeps the BFF's own origin apart for the Editor client. Both ports are required. In the
+ * dev runner's lane `KEIKO_UI_PORT` names the public proxy, so where the runner names the BFF's own
+ * listener (`KEIKO_DEV_BFF_PORT`) only that port is used, and an invalid one names no origin: the
+ * internal dispatch never falls back to the proxy. Outside the dev lane a leftover dev variable is
+ * ignored and the BFF's own `KEIKO_UI_PORT` is used.
+ */
 export function productionOpenCodeLoopbackEndpoints(
   env: NodeJS.ProcessEnv,
 ): ProductionOpenCodeLoopbackEndpoints | undefined {
-  const loopback = loopbackBaseUrl(env);
-  return loopback === undefined
+  const runtime = loopbackBaseUrl(env, KEIKO_RUNTIME_PORT_ENV);
+  const bffOrigin = loopbackBaseUrl(env, bffListenerPortVariable(env));
+  return runtime === undefined || bffOrigin === undefined
     ? undefined
     : {
-        gatewayUrl: `${loopback}/api/coding-sidecar/gateway`,
-        toolFacadeUrl: `${loopback}/api/coding-sidecar/tool`,
+        gatewayUrl: `${runtime}/api/coding-sidecar/gateway`,
+        toolFacadeUrl: `${runtime}/api/coding-sidecar/tool`,
+        bffOrigin,
       };
 }
 
@@ -409,6 +424,7 @@ function activatedPorts(
       portable,
       runtimeStateRoot: input.runtimeStateDir,
       processEnv: input.env,
+      humanLoopbackPorts: humanLoopbackPorts(input.env),
       // #3903: the native profile admits the workspace's Markdown agents, commands and skills as
       // sanitized copies, read through this same helper.
       secureWorkspaceTextRead,
@@ -430,8 +446,7 @@ function activatedPorts(
       resolveGatewayRunMetadata:
         input.resolveGatewayRunMetadata ??
         ((): CodingWorkbenchSidecarGatewayRunMetadata | undefined => undefined),
-      // ADR-0043 D11-D14 (#3390): the SAME single attested loopback origin as the model
-      // gateway above, never a second listener's own port.
+      // ADR-0043 D11-D14 (#3390): the same runtime loopback origin as the model gateway above.
       toolFacadeUrl: endpoints.toolFacadeUrl,
       runtimeEvidence: input.runtimeEvidence,
       gatewayReadiness: input.gatewayReadiness,
@@ -443,8 +458,11 @@ function activatedPorts(
     editorAgentClient:
       input.editorAgentClient ??
       new EditorAgentHttpClient({
-        baseUrl: new URL(endpoints.gatewayUrl).origin,
-        transport: createFetchEditorAgentHttpTransport(input.fetch ?? fetch),
+        baseUrl: endpoints.bffOrigin,
+        // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
+        transport: createFetchEditorAgentHttpTransport(
+          bffInternalDispatchFetch(endpoints.bffOrigin, input.fetch ?? fetch),
+        ),
       }),
   };
 }
@@ -705,8 +723,30 @@ function isDevLaneRuntime(
   return "lane" in portable;
 }
 
-function loopbackBaseUrl(env: NodeJS.ProcessEnv): string | undefined {
-  const port = Number(env.KEIKO_UI_PORT);
-  if (!Number.isSafeInteger(port) || port <= 0 || port > 65_535) return undefined;
+// The ports a browser reaches the BFF's human routes on: the BFF's own, and in the dev lane the
+// BFF behind the runner's public proxy. Never the runtime loopback port.
+function humanLoopbackPorts(env: NodeJS.ProcessEnv): readonly number[] {
+  return [...new Set([env.KEIKO_UI_PORT, env.KEIKO_DEV_BFF_PORT].map(Number))].filter(
+    (port) => isLoopbackPort(port) && port !== Number(env[KEIKO_RUNTIME_PORT_ENV]),
+  );
+}
+
+function isLoopbackPort(port: number): boolean {
+  return Number.isSafeInteger(port) && port > 0 && port <= 65_535;
+}
+
+// Only the dev runner names KEIKO_DEV_BFF_PORT, and only in the dev lane does it mean anything.
+function bffListenerPortVariable(env: NodeJS.ProcessEnv): "KEIKO_UI_PORT" | "KEIKO_DEV_BFF_PORT" {
+  return env.KEIKO_CODING_RUNTIME_DEV_LANE === "1" && env.KEIKO_DEV_BFF_PORT !== undefined
+    ? "KEIKO_DEV_BFF_PORT"
+    : "KEIKO_UI_PORT";
+}
+
+function loopbackBaseUrl(
+  env: NodeJS.ProcessEnv,
+  variable: typeof KEIKO_RUNTIME_PORT_ENV | "KEIKO_UI_PORT" | "KEIKO_DEV_BFF_PORT",
+): string | undefined {
+  const port = Number(env[variable]);
+  if (!isLoopbackPort(port)) return undefined;
   return `http://127.0.0.1:${String(port)}`;
 }

@@ -38,6 +38,13 @@ const JSON_HEADERS = {
   "X-Keiko-Correlation-Id": TEST_CORRELATION_ID,
   Cookie: TEST_SESSION_COOKIE,
 } as const;
+const BROWSER_SESSION_REQUIRED = {
+  error: {
+    code: "BROWSER_SESSION_REQUIRED",
+    message: "Connect a browser to use this route.",
+    correlationId: TEST_CORRELATION_ID,
+  },
+};
 const UNPAIRED_JSON_HEADERS = {
   "Content-Type": "application/json",
   "X-Keiko-CSRF": "1",
@@ -173,10 +180,14 @@ afterEach(async () => {
 
 describe("workspace manifest routes", () => {
   it("withholds canonical roots from an unpaired caller and serves them to the paired app", async () => {
-    const unpaired = await fetch(requestUrl("/api/workspaces"));
+    // ADR-0141: the BFF refuses an unpaired browser at ingress, before the route's own constant
+    // unpaired projection; the refusal is constant and names no root.
+    const unpaired = await fetch(requestUrl("/api/workspaces"), {
+      headers: { "X-Keiko-Correlation-Id": TEST_CORRELATION_ID },
+    });
     const unpairedText = await unpaired.text();
-    expect(unpaired.status).toBe(200);
-    expect(JSON.parse(unpairedText)).toEqual({ session: "unpaired", manifests: [] });
+    expect(unpaired.status).toBe(401);
+    expect(JSON.parse(unpairedText)).toEqual(BROWSER_SESSION_REQUIRED);
     expect(unpairedText).not.toContain(rootA);
     expect(unpairedText).not.toContain(rootB);
 
@@ -208,8 +219,8 @@ describe("workspace manifest routes", () => {
     });
     const knownText = await known.text();
     const unknownText = await unknown.text();
-    expect(known.status).toBe(403);
-    expect(unknown.status).toBe(403);
+    expect(known.status).toBe(401);
+    expect(unknown.status).toBe(401);
     expect(knownText).toBe(unknownText);
     expect(knownText).not.toContain(rootA);
     expect(knownText).not.toContain(rootB);
@@ -224,14 +235,8 @@ describe("workspace manifest routes", () => {
     });
     const responseText = await response.text();
 
-    expect(response.status).toBe(403);
-    expect(JSON.parse(responseText)).toEqual({
-      error: {
-        code: "APP_SESSION_REQUIRED",
-        message: "The local app session is not paired.",
-        correlationId: TEST_CORRELATION_ID,
-      },
-    });
+    expect(response.status).toBe(401);
+    expect(JSON.parse(responseText)).toEqual(BROWSER_SESSION_REQUIRED);
     expect(responseText).not.toContain(rootA);
     expect(responseText).not.toContain(rootB);
     expect(new WorkspaceManifestService(store).get(manifest.workspaceId).roots).toHaveLength(1);

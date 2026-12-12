@@ -2,7 +2,7 @@
 // are consume-once (the producer advances its published offset as it takes them), so the dropped
 // snapshot's deltas must travel in the newer one or the reader sees a gap in the streamed text.
 import { EventEmitter } from "node:events";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { describe, expect, it } from "vitest";
 import {
   CODING_APP_SESSION_CHANNEL_CONTRACT_VERSION,
@@ -16,6 +16,7 @@ import {
   type CodingSafeActivityFeed,
   type CodingSafeActivityTextDelta,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
+import { bindRequestStreamAuthority } from "../sse-write.js";
 import { createSessionStreamWriter, type SessionStreamFlowCounts } from "./sessionStreamWriter.js";
 
 class FakeResponse extends EventEmitter {
@@ -23,6 +24,10 @@ class FakeResponse extends EventEmitter {
   public writableEnded = false;
   public readonly frames: string[] = [];
   public accept = false;
+  public readonly req = new EventEmitter() as unknown as IncomingMessage;
+  public destroy(): void {
+    this.destroyed = true;
+  }
   public write(frame: string): boolean {
     this.frames.push(frame);
     return this.accept;
@@ -320,5 +325,56 @@ describe("coalesced text deltas", () => {
     };
     expect(deltasAfter(limit - 1).map((d) => d.text.length)).toEqual([limit]);
     expect(deltasAfter(limit).map((d) => d.text.length)).toEqual([limit, 1]);
+  });
+});
+
+describe("app-session stream authority at the drained write (ADR-0141)", () => {
+  it("never writes a queued snapshot after the stream's browser session ended", () => {
+    const res = new FakeResponse();
+    let live = true;
+    bindRequestStreamAuthority(res.req, () => live);
+    let closed = 0;
+    const writer = createSessionStreamWriter({
+      res: res as unknown as ServerResponse,
+      correlationId: undefined,
+      diagnostics: undefined,
+      close: () => {
+        closed += 1;
+      },
+      onStalled: () => undefined,
+    });
+    writer.publish(snapshot([delta("answer", 0, "ab")]));
+    writer.publish(snapshot([delta("answer", 2, "cd")]));
+    expect(res.frames).toHaveLength(1);
+
+    live = false;
+    res.accept = true;
+    res.emit("drain");
+
+    expect(res.frames).toHaveLength(1);
+    expect(res.destroyed).toBe(true);
+    expect(writer.isClosing()).toBe(true);
+    expect(writer.flowCounts().drainWaitCount).toBe(1);
+    return Promise.resolve().then(() => {
+      expect(closed).toBe(1);
+    });
+  });
+
+  it("writes the queued snapshot while the session stays live", () => {
+    const res = new FakeResponse();
+    bindRequestStreamAuthority(res.req, () => true);
+    const writer = createSessionStreamWriter({
+      res: res as unknown as ServerResponse,
+      correlationId: undefined,
+      diagnostics: undefined,
+      close: () => undefined,
+      onStalled: () => undefined,
+    });
+    writer.publish(snapshot([delta("answer", 0, "ab")]));
+    writer.publish(snapshot([delta("answer", 2, "cd")]));
+    res.accept = true;
+    res.emit("drain");
+    expect(res.frames).toHaveLength(2);
+    expect(res.destroyed).toBe(false);
   });
 });

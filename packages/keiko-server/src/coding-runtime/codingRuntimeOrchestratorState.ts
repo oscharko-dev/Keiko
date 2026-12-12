@@ -129,12 +129,7 @@ export class CodingRuntimeOrchestratorState {
   }
 
   public idle(): PublicSnapshot {
-    return {
-      schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
-      state: "idle",
-      revision: 0,
-      updatedAt: this.deps.now().toISOString(),
-    };
+    return codingRuntimeIdleSnapshot(this.deps.now());
   }
 
   public publish(
@@ -187,5 +182,15 @@ function snapshotDetail(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot
     ...(snapshot.verifiedCommitResult === undefined
       ? {}
       : { verifiedCommitResult: snapshot.verifiedCommitResult }),
+  };
+}
+
+/** The lifecycle shape a Workbench shows before any run is selected. */
+export function codingRuntimeIdleSnapshot(now: Date): PublicSnapshot {
+  return {
+    schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
+    state: "idle",
+    revision: 0,
+    updatedAt: now.toISOString(),
   };
 }

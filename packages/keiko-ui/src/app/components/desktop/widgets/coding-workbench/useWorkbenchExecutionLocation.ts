@@ -17,6 +17,7 @@ import { reportCodingWorkbenchActivationRequested } from "@/lib/coding-workbench
 import { ApiError, fetchGitStatus, fetchProjects } from "@/lib/api";
 import { selectFolderWorkspace, selectLocalCheckout } from "@/lib/task-workspace-api";
 import { bindVerifiedTaskWorkspace } from "@/lib/verified-task-workspace-binding";
+import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot } from "@/lib/workbench-slot";
 import { secureRandomId } from "@/lib/secure-random";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -103,9 +104,21 @@ async function targetBranch(
   return status.branch;
 }
 
-async function bindWorktree(root: string, branch: string, correlationId: string): Promise<void> {
+async function bindWorktree(
+  root: string,
+  branch: string,
+  correlationId: string,
+  workbenchSlot: number | undefined,
+): Promise<void> {
   const taskId = codingWorkbenchSetupTaskId(branch);
-  const input = { root, baseBranch: branch, taskId, requestedBy: OPERATOR, correlationId };
+  const input = {
+    root,
+    baseBranch: branch,
+    taskId,
+    requestedBy: OPERATOR,
+    correlationId,
+    workbenchSlot,
+  };
   let result = await bindVerifiedTaskWorkspace(input);
   if (!result.ok && result.stage === "provision" && result.code === "BRANCH_CONFLICT") {
     result = await bindVerifiedTaskWorkspace({
@@ -186,10 +199,21 @@ interface LocationInput {
   readonly locationsPending?: boolean | undefined;
   /** Where the window took its repository from; only names an automatic activation's trigger. */
   readonly activationTrigger?: ClientCodingWorkbenchActivationTrigger | undefined;
+  /** The Workbench this window owns: every binding request moves only that slot's pointer. */
+  readonly workbenchSlot?: number | undefined;
   readonly refresh: () => Promise<boolean>;
 }
 
 function useStableLocationInput(input: LocationInput): LocationInput {
+  const fields = useStableLocationFields(input);
+  const { workbenchSlot } = input;
+  return useMemo(
+    () => (workbenchSlot === undefined ? fields : { ...fields, workbenchSlot }),
+    [fields, workbenchSlot],
+  );
+}
+
+function useStableLocationFields(input: LocationInput): LocationInput {
   const {
     root,
     branch,
@@ -328,16 +352,22 @@ async function runBindingAttempt(attempt: BindingAttempt): Promise<void> {
     }
     reportCodingWorkbenchActivationRequested(attempt.activationTrigger, correlationId);
     if (input.folderMode) {
-      await selectFolderWorkspace({ root: input.root, requestedBy: OPERATOR, correlationId });
+      await selectFolderWorkspace({
+        root: input.root,
+        requestedBy: OPERATOR,
+        correlationId,
+        workbenchSlot: input.workbenchSlot,
+      });
     } else if (input.location === "local") {
       await selectLocalCheckout({
         root: input.root,
         branch,
         requestedBy: OPERATOR,
         correlationId,
+        workbenchSlot: input.workbenchSlot,
       });
     } else {
-      await bindWorktree(input.root, branch, correlationId);
+      await bindWorktree(input.root, branch, correlationId, input.workbenchSlot);
     }
     if (!(await input.refresh())) throw new Error("WORKSPACE_REFRESH_UNAVAILABLE");
     setErrorKey(null);
@@ -513,7 +543,15 @@ export function useWorkbenchExecutionLocation(
     return refreshed;
   }, [refreshWorkspace, recheck]);
   // A held binding the folder no longer backs is stale: it counts as no binding at all.
-  const input = { ...rawInput, activeInstance: unbound ? null : rawInput.activeInstance, refresh };
+  // The primary Workbench sends its requests exactly as before: no slot named.
+  const slot = useWorkbenchSlot();
+  const workbenchSlot = slot === PRIMARY_WORKBENCH_SLOT ? undefined : slot;
+  const input = {
+    ...rawInput,
+    activeInstance: unbound ? null : rawInput.activeInstance,
+    workbenchSlot,
+    refresh,
+  };
   const key = `${input.root ?? ""}\0${input.branch ?? ""}\0${input.location}\0${String(input.folderMode)}\0${String(unbound)}`;
   const ready = selectionReady(input);
   const attempt = useBindingAttempt(input, ready, key);

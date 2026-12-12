@@ -18,8 +18,8 @@ import { jiraChatActorDigest } from "./jiraPodAccess.js";
 import { requestJiraChatReadGrant } from "./jiraChatAuthority.js";
 import { requestJiraChatWriteApproval } from "./jiraChatWriteApproval.js";
 import { handleDecideChatWriteApproval } from "./chatWriteApprovalRoutes.js";
-import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 
 const POD = "d5f5681e-ce98-4c3c-b27e-51d707c9d018";
 const HEADERS = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" };
@@ -32,6 +32,11 @@ let rows: AtlassianCredentialMetadata[];
 let registry: AtlassianActionApprovalRegistry;
 let pending: ChatWriteApprovalEntry;
 let clock: { now: () => number };
+let pairedBrowser: ReturnType<typeof createPairedBrowserFixture>;
+// Every request comes from the paired browser unless a test states its own Cookie header, so the
+// exact-action checks below run behind the human ingress instead of stopping at its 401.
+const fetch = (input: string | URL, init?: RequestInit): Promise<Response> =>
+  pairedBrowser.fetch(input, init);
 
 function metadata(): AtlassianCredentialMetadata {
   const ownerDigest = jiraChatActorDigest(deps);
@@ -178,6 +183,8 @@ beforeEach(async () => {
     autonomousDeliveryDeploymentCeiling: "autonomous-delivery",
     atlassianActionApprovalRegistry: registry,
   });
+  pairedBrowser = createPairedBrowserFixture();
+  Object.assign(deps, { codingAppSessionChannel: pairedBrowser.channel });
   deps.store.createProject(root);
   rows = [metadata()];
   const credentials = deps.atlassianConnectorCredentials;
@@ -261,27 +268,36 @@ describe("authenticated Chat exact-action write approval routes", () => {
     );
   });
 
-  it("never consults the app-session cookie on the generic action-approval routes", async () => {
+  it("admits the generic action-approval routes only through the paired human ingress", async () => {
     const channel = deps.codingAppSessionChannel;
     if (channel === undefined) throw new Error("Missing app-session channel");
     const verify = vi.spyOn(channel, "verifySession");
-    const cookie = { Cookie: `${APP_SESSION_COOKIE_NAME}=forged-fixture-proof` };
-    // Positive control: the production authority resolver does reach the spied channel.
-    resolveAppSessionReadAuthority(deps, { headers: cookie } as unknown as IncomingMessage);
-    expect(verify).toHaveBeenCalledOnce();
-    verify.mockClear();
     const generic = `${baseUrl}/api/atlassian-connectors/action-approvals`;
     const id = pending.approval.approvalId;
-    const post = { method: "POST", headers: { ...HEADERS, ...cookie }, body: "{}" };
-    const responses = await Promise.all([
-      fetch(generic, { headers: cookie }),
-      fetch(`${generic}/${id}`, { headers: cookie }),
-      fetch(`${generic}/${id}/approve`, post),
-      fetch(`${generic}/${id}/reject`, post),
-    ]);
-    expect(verify).not.toHaveBeenCalled();
+    const requests = (cookie: Record<string, string>): Promise<Response>[] => {
+      const post = { method: "POST", headers: { ...HEADERS, ...cookie }, body: "{}" };
+      return [
+        fetch(generic, { headers: cookie }),
+        fetch(`${generic}/${id}`, { headers: cookie }),
+        fetch(`${generic}/${id}/approve`, post),
+        fetch(`${generic}/${id}/reject`, post),
+      ];
+    };
+    // A forged or absent proof never reaches a generic approval handler.
+    for (const cookie of [
+      { Cookie: `${APP_SESSION_COOKIE_NAME}=forged-fixture-proof` },
+      { Cookie: "" },
+    ]) {
+      const refused = await Promise.all(requests(cookie));
+      expect(refused.map((response) => response.status)).toEqual([401, 401, 401, 401]);
+    }
+    verify.mockClear();
+    const paired = await Promise.all(requests({ Cookie: pairedBrowser.cookie }));
+    // The ingress verifies each request once; no generic approval handler consults the session.
+    expect(verify).toHaveBeenCalledTimes(4);
+    expect(paired[0]?.status).toBe(200);
     // A Chat review is not a generic connector approval: no generic route reads or decides it.
-    expect(responses.slice(1).map((response) => response.status)).not.toContain(200);
+    expect(paired.slice(1).map((response) => response.status)).not.toContain(200);
     expect(registry.getChatWriteApproval(id)?.approval.state).toBe("pending");
   });
 

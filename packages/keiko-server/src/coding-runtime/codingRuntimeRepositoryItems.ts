@@ -318,7 +318,12 @@ async function scanWorkspace(
   tally: Tally,
 ): Promise<readonly AdmittedRepositoryFile[]> {
   if (input.source === undefined) throw new RepositoryItemsStop("source-unavailable");
-  const source = exactWorkspaceRead(input.source, input.isRunWorkspace, "workspace-unavailable");
+  const source = exactWorkspaceRead(
+    input.source,
+    input.isRunWorkspace,
+    "workspace-unavailable",
+    request.runId,
+  );
   if (source.nativeFileIO === undefined) throw new RepositoryItemsStop("listing-unavailable");
   const signal = AbortSignal.any([
     ...(request.signal === undefined ? [] : [request.signal]),
