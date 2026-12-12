@@ -2711,6 +2711,202 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  // ADR-0141 (#4673): a turn admitted on a browser session that ends while the turn waits for the
+  // gateway readiness neither persists nor dispatches; a live session's turn on another chat still
+  // completes once the same readiness settles.
+  it.each(["buffered", "streamed", "regenerated"] as const)(
+    "refuses a %s turn whose browser session ended during the readiness wait",
+    async (surface) => {
+      const endedChat = seedChat();
+      const liveChat = seedChat();
+      for (const chatId of [endedChat, liveChat]) {
+        seedMessage(chatId, "user", "Earlier question");
+        seedMessage(chatId, "assistant", "Earlier answer");
+      }
+      const endedHistory = store.listMessages(endedChat);
+      const liveHistory = store.listMessages(liveChat);
+      const holder = readyRuntimeGatewayConfig(customModelConfig(CHAT_MODEL));
+      holder.clearVerifiedCapability(CHAT_MODEL, holder.generation());
+      const response = deferred<Response>();
+      const events: ServerLogEvent[] = [];
+      const model = streamingModel("live answer");
+      const handlerDeps = deps(model.model, {
+        gatewayConfig: holder,
+        gatewayReadinessFetch: (): Promise<Response> => response.promise,
+        activityLog: {
+          write: (event): void => {
+            events.push(event);
+          },
+        },
+      });
+      initializeConfiguredConversationReadiness(handlerDeps, "session-end-readiness-proof");
+      const handlers = {
+        buffered: handleSendDesktopChat,
+        streamed: handleSendDesktopChatStream,
+        regenerated: handleRegenerateDesktopChat,
+      };
+      const send = (chatId: string, live: () => boolean): Promise<unknown> => {
+        const body =
+          surface === "regenerated"
+            ? {
+                chatId,
+                projectPath: projectDir,
+                assistantMessageId: store.listMessages(chatId).at(-1)?.id,
+              }
+            : { chatId, projectPath: projectDir, content: "New question" };
+        const req = makeReq(body);
+        const captured = captureRes();
+        Object.assign(captured.res, { req });
+        bindRequestStreamAuthority(req, live);
+        return handlers[surface](routeContext(req, captured.res), handlerDeps);
+      };
+      let endedLive = true;
+      const ended = send(endedChat, () => endedLive);
+      const live = send(liveChat, () => true);
+      await vi.waitFor(() => {
+        expect(
+          events.filter((event) => event.op === "gateway.readiness.automatic.joined").length,
+        ).toBeGreaterThanOrEqual(2);
+      });
+      endedLive = false;
+      response.resolve(
+        new Response(
+          JSON.stringify({ choices: [{ message: { role: "assistant", content: "OK" } }] }),
+          { headers: { "content-type": "application/json" } },
+        ),
+      );
+      await expect(ended).resolves.toMatchObject({
+        status: 401,
+        body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+      });
+      const liveOutcome = await live;
+      if (surface === "streamed") expect(liveOutcome).toBe(STREAMING);
+      else expect(liveOutcome).toMatchObject({ status: 200 });
+      expect(store.listMessages(endedChat)).toEqual(endedHistory);
+      expect(store.listMessages(liveChat)).not.toEqual(liveHistory);
+    },
+  );
+
+  // ADR-0141 (#4673): the provider dispatch is the last re-check. A buffered or regenerated turn
+  // whose session passes every earlier check and ends during its preparation never reaches the
+  // provider, while another chat's live turn still completes. The earlier checks are counted, so
+  // only the final provider-boundary check sees the ended session.
+  it.each([
+    { surface: "buffered", earlierChecks: 2 },
+    { surface: "regenerated", earlierChecks: 1 },
+  ] as const)(
+    "refuses a $surface provider dispatch once the session ended during preparation",
+    async ({ surface, earlierChecks }) => {
+      const endedChat = seedChat();
+      const liveChat = seedChat();
+      for (const chatId of [endedChat, liveChat]) {
+        seedMessage(chatId, "user", "Earlier question");
+        seedMessage(chatId, "assistant", "Earlier answer");
+      }
+      const liveHistory = store.listMessages(liveChat);
+      const calls = { count: 0 };
+      const model: ModelPort = {
+        call: (): Promise<NormalizedResponse> => {
+          calls.count += 1;
+          return Promise.resolve(normalizedResponse("live answer"));
+        },
+      };
+      const handlerDeps = deps(model);
+      const handler = surface === "buffered" ? handleSendDesktopChat : handleRegenerateDesktopChat;
+      const send = (chatId: string, live: () => boolean): Promise<unknown> => {
+        const body =
+          surface === "regenerated"
+            ? {
+                chatId,
+                projectPath: projectDir,
+                assistantMessageId: store.listMessages(chatId).at(-1)?.id,
+              }
+            : { chatId, projectPath: projectDir, content: "New question" };
+        const req = makeReq(body);
+        bindRequestStreamAuthority(req, live);
+        return handler(routeContext(req, captureRes().res), handlerDeps);
+      };
+      let checks = 0;
+      await expect(send(endedChat, () => ++checks <= earlierChecks)).resolves.toMatchObject({
+        status: 401,
+        body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+      });
+      expect(checks).toBe(earlierChecks + 1);
+      expect(calls.count).toBe(0);
+      await expect(send(liveChat, () => true)).resolves.toMatchObject({ status: 200 });
+      expect(calls.count).toBe(1);
+      expect(store.listMessages(liveChat)).not.toEqual(liveHistory);
+    },
+  );
+
+  // #4673: the streamed turn binds the same request-scoped liveness check, so a session that ends
+  // after admission and the readiness checks never reaches the streamed model; a live chat streams.
+  it("refuses a streamed provider dispatch once the session ended during preparation", async () => {
+    const endedChat = seedChat();
+    const liveChat = seedChat();
+    const streaming = streamingModel("live answer");
+    const handlerDeps = deps(streaming.model);
+    const send = (chatId: string, live: () => boolean): Promise<CapturedRes> => {
+      const req = makeReq({ chatId, projectPath: projectDir, content: "New question" });
+      bindRequestStreamAuthority(req, live);
+      const captured = captureRes();
+      return handleSendDesktopChatStream(routeContext(req, captured.res), handlerDeps).then(
+        () => captured,
+      );
+    };
+    let checks = 0;
+    const ended = await send(endedChat, () => ++checks <= 2);
+    expect(checks).toBe(3);
+    expect(streaming.calls.count).toBe(0);
+    expect(ended.writes.join("")).toContain("event: cancelled");
+    const live = await send(liveChat, () => true);
+    expect(streaming.calls.count).toBe(1);
+    expect(live.writes.join("")).toContain("event: done");
+  });
+
+  // #4673: the gateway can issue a further transport attempt inside one model call. Each physical
+  // attempt re-checks the session, so a session that ends after the first attempt sends no second.
+  it.each(["buffered", "streamed"] as const)(
+    "refuses a %s transport retry once the session ended after the first attempt",
+    async (surface) => {
+      const chatId = seedChat();
+      let live = true;
+      const attempts = { admitted: 0 };
+      const retryingAttempts = (request: GatewayCallRequest): void => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          attempts.admitted += 1;
+          live = false; // the first attempt fails in transport while the session ends
+        }
+      };
+      const model: ModelPort = {
+        call: (request): Promise<NormalizedResponse> => {
+          retryingAttempts(request);
+          return Promise.resolve(normalizedResponse("never"));
+        },
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          retryingAttempts(request);
+          await Promise.resolve();
+          yield { type: "done", response: normalizedResponse("never") };
+        },
+      };
+      const req = makeReq({ chatId, projectPath: projectDir, content: "New question" });
+      bindRequestStreamAuthority(req, () => live);
+      const captured = captureRes();
+      const handler = surface === "buffered" ? handleSendDesktopChat : handleSendDesktopChatStream;
+      const outcome = await handler(routeContext(req, captured.res), deps(model));
+      expect(attempts.admitted).toBe(1);
+      if (surface === "buffered") {
+        expect(outcome).toMatchObject({
+          status: 401,
+          body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+        });
+      } else {
+        expect(captured.writes.join("")).toContain("event: cancelled");
+      }
+    },
+  );
+
   it("joins initialization before regenerating without exposing the original turn to its probe", async () => {
     const chatId = seedChat();
     seedMessage(chatId, "user", "private regeneration question");

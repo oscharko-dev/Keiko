@@ -301,6 +301,43 @@ describe("proxyHttp request target validation", () => {
     }
   });
 
+  // #4673: the BFF ends an event stream by destroying it when the browser session ends. The proxy
+  // must end the browser-facing response then too, and still finish normally on upstream EOF.
+  it.each([
+    ["disconnects", true],
+    ["ends normally", false],
+  ])("ends the downstream response when the upstream %s", async (_label, disconnect) => {
+    const upstream = createHttpServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("data: first\n\n");
+      setTimeout(() => (disconnect ? response.destroy() : response.end("data: last\n\n")), 0);
+    });
+    try {
+      await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+      const address = upstream.address();
+      if (address === null || typeof address === "string") throw new Error("Expected TCP address.");
+      const request = new PassThrough();
+      Object.assign(request, { headers: {}, method: "GET", url: "/api/events" });
+      const response = new PassThrough();
+      response.writeHead = vi.fn();
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(String(chunk)));
+      const closed = new Promise((resolve) => response.on("close", resolve));
+      proxyHttp(request, response, address.port);
+      request.end();
+      await closed;
+      expect(response.destroyed).toBe(true);
+      expect(response.writableEnded).toBe(!disconnect);
+      expect(chunks.join("")).toContain("data: first");
+      if (!disconnect) expect(chunks.join("")).toContain("data: last");
+    } finally {
+      upstream.closeAllConnections();
+      await new Promise((resolve, reject) =>
+        upstream.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+  });
+
   // The 502 above was unattributable because the upstream error was discarded outright: the browser
   // saw a failed chunk fetch and the runner said nothing, so the cause had to be reconstructed from
   // a Playwright trace. Pin that the failure now names itself.

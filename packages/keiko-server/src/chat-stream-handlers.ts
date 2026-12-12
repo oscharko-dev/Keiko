@@ -17,10 +17,16 @@ import { createStreamingRedactor } from "@oscharko-dev/keiko-security/redaction"
 import { currentRedactionSecrets } from "./deps.js";
 import { raceAbort } from "./abort-race.js";
 import { iterateSequentialResults } from "./bounded-concurrency.js";
+import { withAttemptCheck } from "./gateway-attempt-check.js";
 import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
 import { protectMarkdownSkillRequest } from "./markdown-skill-admission.js";
 import { gatewayAssemblyOutputAllocation } from "./chat-prompt-budget.js";
 import { beginAppSessionOperation } from "./coding-app-session/appSessionReadAuthority.js";
+import {
+  chatTurnBrowserSessionEnded,
+  chatTurnBrowserSessionRefusal,
+  withChatTurnBrowserSession,
+} from "./chat-browser-session-authority.js";
 import {
   withAdoptedContextWindowRetry,
   type ContextWindowAttempt,
@@ -645,7 +651,7 @@ async function buildPreparedStreamAssembly(
       turn.executionAdmission,
       signal,
       ctx.correlationId,
-      { userMessageId: turn.gatewayTurn.currentUserMessageId },
+      { userMessageId: turn.gatewayTurn.currentUserMessageId, browserRoute: STREAM_OP },
     );
     return assemblyWithConversationImages(
       deps,
@@ -698,7 +704,10 @@ export async function handleSendDesktopChatStream(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<HandlerOutcome> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  const deps = withChatTurnBrowserSession(
+    withMarkdownSkillRequestAuthority(requestDeps, ctx.req),
+    ctx.req,
+  );
   const continuationOwner: { current?: ReturnType<typeof createChatApprovalContinuation> } = {};
   const cancellation = createRequestCancellation(ctx, "desktop chat stream cancelled", {
     retainOnClose: () => continuationOwner.current?.retainOnClose() === true,
@@ -1078,13 +1087,37 @@ async function prepareDesktopChatProviderStream(
     legacyCall ?? resolveDesktopChatStreamCall(prepared, executionAdmission, deps, correlationId);
   if (typeof callStream === "function")
     return {
-      callStream,
+      callStream: sessionGuardedStreamCall(callStream, deps, controller, correlationId),
       memory,
       toolTurn,
       deps,
     };
   settleRejectedDesktopChatTurn(deps, prepared, admitted);
   return callStream;
+}
+
+// #4673: every streamed provider call, tool rounds and context-window retries included, first
+// re-checks the admitted browser session without renewing it, on every physical attempt. An ended session cancels the turn
+// before the model is reached; the refusal is recorded on the request's correlation.
+function sessionGuardedStreamCall(
+  call: StreamCall,
+  deps: UiHandlerDeps,
+  controller: AbortController,
+  correlationId: string | undefined,
+): StreamCall {
+  const ended = deps.chatTurnBrowserSessionEnded;
+  if (ended === undefined) return call;
+  const check = (): void => {
+    if (!ended()) return;
+    chatTurnBrowserSessionRefusal(deps, correlationId, STREAM_OP);
+    controller.abort();
+    controller.signal.throwIfAborted();
+  };
+  // Checked at the call and again on every physical attempt, a gateway transport retry included.
+  return (request, signal) => {
+    check();
+    return call(withAttemptCheck(request, check), signal);
+  };
 }
 
 interface StreamedChatPreflight {
@@ -1134,6 +1167,8 @@ async function runAdmittedDesktopChatStream(
   markStreamStarted: () => void,
   onAdmitted: (message: ChatMessage) => void,
 ): Promise<HandlerOutcome> {
+  const sessionEnded = chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, STREAM_OP);
+  if (sessionEnded !== undefined) return sessionEnded;
   const resolved = resolveStreamedChatPreflight(ctx, deps, start);
   if ("status" in resolved) return resolved;
   const { prepared, preflight } = resolved;
@@ -1156,6 +1191,16 @@ async function runAdmittedDesktopChatStream(
     ctx.correlationId,
   );
   if ("status" in provider) return provider;
+  const endedBeforeDispatch = chatTurnBrowserSessionEnded(
+    ctx.req,
+    deps,
+    ctx.correlationId,
+    STREAM_OP,
+  );
+  if (endedBeforeDispatch !== undefined) {
+    settleRejectedDesktopChatTurn(deps, prepared, admission, "cancelled");
+    return endedBeforeDispatch;
+  }
   return dispatchPreparedProviderStream(
     ctx,
     provider,
@@ -1198,6 +1243,8 @@ function dispatchPreparedProviderStream(
   );
 }
 
+const STREAM_OP = "POST /api/desktop/chat/stream";
+
 interface DesktopChatStreamState {
   started: boolean;
 }
@@ -1230,7 +1277,9 @@ async function runGitChangeDescriptionStream(
     async () => {
       const prepared = validateCurrentDesktopChatSend(start.parsed, deps);
       if ("status" in prepared) return prepared;
-      const denial = admitPreparedGitChangeTurn(deps, prepared, ctx.correlationId);
+      const denial =
+        chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, STREAM_OP) ??
+        admitPreparedGitChangeTurn(deps, prepared, ctx.correlationId);
       return denial ?? persistGitChangeDescriptionTurn(ctx, deps, prepared, controller.signal);
     },
     controller,

@@ -13,9 +13,9 @@ import {
   CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV,
-  CODING_APP_SESSION_LAUNCHER_SECRET_MAX_CHARS,
-  CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS,
+  CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES,
   CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL,
+  acceptedCodingAppSessionLauncherSecret,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
   activityLogEvent,
@@ -83,7 +83,7 @@ const LAUNCHER_NAMES = [
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV,
 ] as const;
-const SECRET_FILE_MAX_BYTES = CODING_APP_SESSION_LAUNCHER_SECRET_MAX_CHARS;
+const SECRET_FILE_MAX_BYTES = CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES;
 
 function readStandardInput(): string {
   return readFileSync(STANDARD_INPUT_FD, "utf8");
@@ -118,13 +118,10 @@ function readSecretFile(path: string): string | undefined {
   }
 }
 
+// The launcher's own acceptance rule, applied unchanged: every channel verifies the value the
+// launcher signed with, under the one byte bound both ends share (#4673).
 function boundedSecret(text: string | undefined): string | undefined {
-  const secret = text?.trim();
-  if (secret === undefined) return undefined;
-  return secret.length >= CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS &&
-    secret.length <= CODING_APP_SESSION_LAUNCHER_SECRET_MAX_CHARS
-    ? secret
-    : undefined;
+  return acceptedCodingAppSessionLauncherSecret(text);
 }
 
 /** What the launcher handed over, read before any launcher name leaves the environment (#4673). */

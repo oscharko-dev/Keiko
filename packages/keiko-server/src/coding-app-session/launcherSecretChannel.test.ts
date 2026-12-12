@@ -7,8 +7,9 @@ import {
   CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV,
-  CODING_APP_SESSION_LAUNCHER_SECRET_MAX_CHARS,
+  CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES,
   CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS,
+  acceptedCodingAppSessionLauncherSecret,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import {
   expectActivityLogProof,
@@ -154,7 +155,7 @@ describe("resolveLauncherSecretEnv", () => {
 
   it.each([
     { name: "short", secret: "s".repeat(CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS - 1) },
-    { name: "oversized", secret: "s".repeat(CODING_APP_SESSION_LAUNCHER_SECRET_MAX_CHARS + 1) },
+    { name: "oversized", secret: "s".repeat(CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES + 1) },
     { name: "empty", secret: "" },
   ])("rejects a $name secret on standard input (fail closed)", ({ secret }) => {
     const { view, fields } = resolve(
@@ -163,6 +164,46 @@ describe("resolveLauncherSecretEnv", () => {
     );
     expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
     expect(fields).toMatchObject({ channel: "stdin", outcome: "rejected" });
+  });
+
+  // #4673: the launcher and the BFF apply one acceptance rule, so every channel hands the BFF the
+  // value the launcher signs with under the same UTF-8 byte bound, or refuses it on both.
+  describe.each(["stdin", "file"] as const)("on the %s channel", (channel) => {
+    const through = (secret: string): Resolution => {
+      if (channel === "stdin") {
+        return resolve({ [CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV]: "stdin" }, () => secret);
+      }
+      const path = secretFile(secret);
+      return resolve(
+        { [CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV]: path },
+        undefined,
+        fileLane(path),
+      );
+    };
+
+    it.each([
+      { name: "a plain", secret: SECRET },
+      { name: "a padded", secret: `  ${SECRET}\n` },
+      // 256 characters, 512 UTF-8 bytes: inside the shared byte bound.
+      {
+        name: "a multibyte",
+        secret: "\u00e4".repeat(CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES / 2),
+      },
+    ])("keeps $name secret identical to what the launcher signs with", ({ secret }) => {
+      const { view, fields } = through(secret);
+      expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBe(
+        acceptedCodingAppSessionLauncherSecret(secret),
+      );
+      expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBe(secret.trim());
+      expect(fields).toMatchObject({ channel, outcome: "provisioned" });
+    });
+
+    it("refuses a multibyte secret over the shared byte bound", () => {
+      const secret = "\u00e4".repeat(CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES / 2 + 1);
+      const { view, fields } = through(secret);
+      expect(view[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]).toBeUndefined();
+      expect(fields).toMatchObject({ channel, outcome: "rejected" });
+    });
   });
 
   it("honours a secret a lab launcher still provisions in the environment", () => {

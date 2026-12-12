@@ -372,14 +372,25 @@ function enrichRuntimeIssueFailure(error: ApiError, envelope: unknown): void {
   }
 }
 
+interface PostSnapshotOptions {
+  /** The Workbench the request belongs to; slot 0 sends none. */
+  readonly workbenchSlot?: number | undefined;
+  /** The caller repairs its own marked session refusal, so the shared client must not. */
+  readonly ownsSessionRepair?: boolean;
+}
+
 function postSnapshot<T>(
   call: ClientCodingRuntimeCall,
   path: string,
   body: T,
   signal?: AbortSignal,
   repairedCorrelationId?: string,
-  workbenchSlot?: number,
+  options: PostSnapshotOptions = {},
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const { workbenchSlot, ownsSessionRepair = false } = options;
+  // A replay after a repair, and a Start that repairs its own marked refusal, never let the shared
+  // client start a second repair of the same refusal (#4673).
+  const repairSession = repairedCorrelationId === undefined && !ownsSessionRepair;
   return sendBounded(
     call,
     signal,
@@ -394,7 +405,7 @@ function postSnapshot<T>(
           validator: snapshotValidator,
           enrichError: enrichRuntimeIssueFailure,
           correlationId,
-          ...(repairedCorrelationId === undefined ? {} : { repairSession: false }),
+          ...(repairSession ? {} : { repairSession: false }),
         },
       ),
     repairedCorrelationId,
@@ -446,7 +457,7 @@ async function retryStartAfterSessionRepair(
       input,
       signal,
       correlationId,
-      workbenchSlot,
+      { workbenchSlot },
     );
     report("replayed");
     return snapshot;
@@ -541,14 +552,11 @@ export async function startCodingWorkbenchRuntime(
   workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   try {
-    return await postSnapshot(
-      "start",
-      `${RUNTIME_ROOT}/runs`,
-      input,
-      signal,
-      undefined,
+    // Start owns the repair of its marked pre-body refusal: one repair, then at most one replay.
+    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal, undefined, {
       workbenchSlot,
-    );
+      ownsSessionRepair: true,
+    });
   } catch (error) {
     if (!isPreBodyStartDenial(error)) throw error;
     return retryStartAfterSessionRepair(input, error, signal, workbenchSlot);

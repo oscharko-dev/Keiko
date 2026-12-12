@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "bf8788f981d00aff92a230386ebf5353dffb72fd007b46d5806dd210539185f5",
+    "catalogDigest": "788e9c1a8ebd9e0933d4ea7cf108e16a2b69602df628fa2e74e71959451c7265",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -5646,8 +5646,8 @@
         "failureClasses": ["process-startup"],
         "proofIds": ["cli.launcher-secret.cleanup-failed.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/launcher-secret-file.ts:20",
-        "emitterSites": ["packages/keiko-cli/src/launcher-secret-file.ts:56"]
+        "registrationSite": "packages/keiko-cli/src/launcher-secret-file.ts:21",
+        "emitterSites": ["packages/keiko-cli/src/launcher-secret-file.ts:70"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -9897,7 +9897,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:40",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:186"
+          "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:183"
         ]
       },
       {
@@ -42999,7 +42999,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["speech-audio", "pdf-preview"]
+            "values": ["speech-audio", "pdf-preview", "image-preview"]
           }
         },
         "causal": "correlation",
@@ -55260,8 +55260,8 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.browser-handoff.cleanup-failed.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:58",
-        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:93"]
+        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:69",
+        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:104"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -138466,7 +138466,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 113,
+    "dynamicCount": 114,
     "unknownCategoryCount": 89,
     "authoritative": false
   },
@@ -138912,7 +138912,7 @@
     {
       "op": "cli.launcher-secret.cleanup-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/launcher-secret-file.ts:23",
+      "site": "packages/keiko-cli/src/launcher-secret-file.ts:24",
       "package": "keiko-cli"
     },
     {
@@ -140556,7 +140556,7 @@
     {
       "op": "security.browser-handoff.cleanup-failed",
       "category": "security",
-      "site": "packages/keiko-security/src/browser-handoff-page.ts:61",
+      "site": "packages/keiko-security/src/browser-handoff-page.ts:72",
       "package": "keiko-security"
     },
     {
@@ -140747,6 +140747,13 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
+      "site": "packages/keiko-server/src/chat-browser-session-authority.ts:39",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "<dynamic>",
+      "category": "diagnostic",
       "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:967",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
@@ -140754,7 +140761,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1924",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1931",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140775,7 +140782,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:231",
+      "site": "packages/keiko-server/src/coding-app-session/launcherSecretChannel.ts:228",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140900,14 +140907,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/files.ts:2623",
+      "site": "packages/keiko-server/src/files.ts:2626",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/files.ts:3473",
+      "site": "packages/keiko-server/src/files.ts:3486",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141592,7 +141599,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2309",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2316",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141722,7 +141729,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1476",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1483",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142346,7 +142353,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7319",
+      "site": "packages/keiko-server/src/deps.ts:7324",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143846,7 +143853,7 @@
     {
       "op": "files.copy.cleanup-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/files.ts:2618",
+      "site": "packages/keiko-server/src/files.ts:2621",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143898,7 +143905,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1942",
+      "site": "packages/keiko-server/src/deps.ts:1947",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143911,7 +143918,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7916",
+      "site": "packages/keiko-server/src/deps.ts:7921",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143937,7 +143944,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1770",
+      "site": "packages/keiko-server/src/deps.ts:1775",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144012,7 +144019,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:1841",
+      "site": "packages/keiko-server/src/deps.ts:1846",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145251,7 +145258,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2892",
+      "site": "packages/keiko-server/src/deps.ts:2897",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145883,7 +145890,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5363",
+      "site": "packages/keiko-server/src/deps.ts:5368",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146068,7 +146075,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3814",
+      "site": "packages/keiko-server/src/deps.ts:3819",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

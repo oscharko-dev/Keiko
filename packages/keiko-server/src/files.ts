@@ -94,6 +94,7 @@ import {
   workspaceRootAccessOrUndefined,
   type WorkspaceRootAccess,
 } from "./task-workspace/workspace-root-access.js";
+import { watchByteStreamAuthority } from "./sse-write.js";
 export { requiresManagedRootAuthority } from "./task-workspace/workspace-root-access.js";
 
 const MAX_DIRECTORY_ENTRIES = 1_000;
@@ -289,7 +290,9 @@ function requestedManagedRoot(deps: UiHandlerDeps, rootInput: string | null): st
 export function hasManagedRootReadAuthority(deps: UiHandlerDeps, ctx: RouteContext): boolean {
   return (
     ctx.delegatedManagedRoot !== undefined ||
-    resolveAppSessionReadAuthority(deps, ctx.req) !== undefined
+    // A read or a watch's re-proof is passive: it checks the session without renewing its
+    // inactivity deadline, like ingress. Only explicit activity, such as a save, renews it (#4673).
+    resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false }) !== undefined
   );
 }
 
@@ -3162,10 +3165,20 @@ export async function handleFilesPreviewImage(
       throw new FilesError(413, "PAYLOAD_TOO_LARGE", "The image exceeds the preview size limit.");
     }
     const bytes = await readAdmittedImageBytes(target);
+    // #4673: a session that ended while the image was read gets no bytes, and a delivered image is
+    // never reused from the browser cache after its session, as for the PDF preview.
+    const authority = watchByteStreamAuthority(
+      ctx.req,
+      ctx.res,
+      "image-preview",
+      ctx.correlationId,
+    );
+    authority.stop();
+    if (authority.check()) return STREAMING;
     ctx.res.writeHead(200, {
       "Content-Type": base.mime,
       "Content-Length": String(bytes.byteLength),
-      "Cache-Control": "private, max-age=60",
+      "Cache-Control": "no-store",
     });
     ctx.res.end(bytes);
     return STREAMING;
