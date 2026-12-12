@@ -1150,6 +1150,10 @@ export function handleDeleteProject(ctx: RouteContext, deps: UiHandlerDeps): Pro
     try {
       return await removeProject(ctx, deps);
     } catch (error) {
+      // A folder that joined the project's workspace after the check above is the same refusal.
+      if (error instanceof UiStoreError && error.code === "PROJECT_IN_MULTI_ROOT_WORKSPACE") {
+        return refuseProjectRemoval(ctx, "refused-multi-root");
+      }
       recordProjectRemovalFailure(ctx, error);
       throw error;
     }
