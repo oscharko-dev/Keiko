@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f9f84890cebe235dab90b8f47c91c51226015eed68fcd331f4f70a4280c7bcd0",
+    "catalogDigest": "a7e874eae1654380b07d792737eb1ce93b9d274b9ec80c2a7a08439aa283be74",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -22255,8 +22255,8 @@
         "failureClasses": ["consolidation-summary-generation"],
         "proofIds": ["consolidation.decisions.preserved.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-memory-consolidation/src/consolidate.ts:108",
-        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:128"]
+        "registrationSite": "packages/keiko-memory-consolidation/src/consolidate.ts:106",
+        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:126"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -22335,8 +22335,8 @@
         "failureClasses": ["consolidation-summary-generation"],
         "proofIds": ["consolidation.summary.fallback.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-memory-consolidation/src/consolidate.ts:82",
-        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:523"]
+        "registrationSite": "packages/keiko-memory-consolidation/src/consolidate.ts:80",
+        "emitterSites": ["packages/keiko-memory-consolidation/src/consolidate.ts:521"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -139247,7 +139247,7 @@
     {
       "op": "consolidation.decisions.preserved",
       "category": "consolidation",
-      "site": "packages/keiko-memory-consolidation/src/consolidate.ts:111",
+      "site": "packages/keiko-memory-consolidation/src/consolidate.ts:109",
       "package": "keiko-memory-consolidation"
     },
     {
@@ -139259,7 +139259,7 @@
     {
       "op": "consolidation.summary.fallback",
       "category": "consolidation",
-      "site": "packages/keiko-memory-consolidation/src/consolidate.ts:85",
+      "site": "packages/keiko-memory-consolidation/src/consolidate.ts:83",
       "package": "keiko-memory-consolidation"
     },
     {
@@ -139966,7 +139966,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1924",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1928",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140241,7 +140241,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3523",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3529",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140772,7 +140772,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2309",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2313",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144008,7 +144008,7 @@
     {
       "op": "grounded.memory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/grounded-qa.ts:3961",
+      "site": "packages/keiko-server/src/grounded-qa.ts:3967",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
