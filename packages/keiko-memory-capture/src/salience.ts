@@ -1074,6 +1074,28 @@ function statesCondition(rest: string): boolean {
   return CHOICE_CONDITION_RE.test(rest) || CHOICE_PROVISO_RE.test(rest);
 }
 
+// A fronted alternative ("Instead of felt for the walls, I chose wool", "Statt Filz, ich wähle
+// Wolle") belongs to the choice after it: the evidence keeps it, so the choice is stored as the
+// person stated it and the model's span of the same words is the same fact.
+const FRONTED_ALTERNATIVE_RE = /^(?:instead\s+of|rather\s+than|(?:an)?statt|anstelle)\s+\S/iu;
+
+function withFrontedAlternative(
+  placed: readonly PlacedClause[],
+  index: number,
+  evidence: string,
+  userText: string,
+): string {
+  const previous = placed[index - 1];
+  const current = placed[index];
+  if (previous === undefined || current === undefined) return evidence;
+  if (!FRONTED_ALTERNATIVE_RE.test(previous.text) || chosenOption(previous.text) !== undefined)
+    return evidence;
+  const between = userText.slice(previous.at + previous.text.length, current.at);
+  return /^\s*,\s*$/u.test(between)
+    ? `${userText.slice(previous.at, current.at)}${evidence}`
+    : evidence;
+}
+
 // The option a claim chooses, unless it could mean either option of a comparison stated before it
 // ("the course" of two courses): such a choice says too little.
 function unambiguousOption(
@@ -1096,7 +1118,12 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     const claim = statedClaim(whole);
     const option = unambiguousOption(claim, stated, placed[index]?.at ?? 0);
     if (option === undefined) return [];
-    const evidence = statesCondition(clause.slice(whole.length)) ? clause : claim;
+    const evidence = withFrontedAlternative(
+      placed,
+      index,
+      statesCondition(clause.slice(whole.length)) ? clause : claim,
+      input.userText,
+    );
     const comparison = admittedComparison(clauses[index - 1], option.key, input);
     if (!option.clear && comparison === undefined) return [];
     if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);
@@ -1120,6 +1147,7 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
         standsAlone ||
         distinct.length > 1 ||
         CHOICE_ALTERNATIVE_RE.test(claim) ||
+        FRONTED_ALTERNATIVE_RE.test(evidence) ||
         comparisons.has(evidence.normalize("NFC")),
     )
     .map(({ evidence }) => statedItem(evidence, "decision"));

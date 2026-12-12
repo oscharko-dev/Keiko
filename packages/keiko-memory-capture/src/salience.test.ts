@@ -736,6 +736,18 @@ describe("extractSalientMemories", () => {
   );
 
   it.each([
+    "Instead of felt for the walls, I chose wool",
+    "Instead of felt, I chose wool",
+    "Rather than felt, I chose wool",
+    "Statt Filz, ich wähle Wolle",
+    "Anstatt Filz für die Wände, ich wähle Wolle",
+  ])("keeps a fronted alternative with the choice it belongs to (%s)", async (sentence) => {
+    expect(bodies(await learn(`${sentence}.`, []))).toEqual([sentence]);
+    const item = fact(sentence, sentence, { type: "decision" });
+    expect(bodies(await learn(`${sentence}.`, [item]))).toEqual([sentence]);
+  });
+
+  it.each([
     "I chose cork, felt and wool",
     "I chose cork, a felt panel and wool",
     "Ich wähle Kork, Filz und Wolle",

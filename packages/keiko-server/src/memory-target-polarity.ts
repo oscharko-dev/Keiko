@@ -153,6 +153,7 @@ function nextSide(side: OptionSide, words: readonly string[], index: number): Op
   const word = words[index] ?? "";
   if (ALTERNATIVE_MARKERS.has(word)) return "rejected";
   if (side === "chosen") return side;
+  if (opensFrontedChoice(words, index)) return "chosen";
   if (side === "purpose" && continuesList(words, index)) return "rejected";
   if (!endsOption(words, index)) return side;
   return side === "rejected" && PURPOSE_WORDS.has(word) ? "purpose" : "chosen";
@@ -190,6 +191,22 @@ function opensClause(words: readonly string[], index: number): boolean {
   if (words[index] !== LIST_COMMA) return CLAUSE_STARTS.has(next);
   if (!ALTERNATIVE_MARKERS.has(words[0] ?? "") || RELATIVE_WORDS.has(next)) return false;
   return CLAUSE_STARTS.has(next) || INVERTED_SUBJECTS.has(words[index + 2] ?? "");
+}
+
+// After a fronted alternative the choice starts where a clause with its own subject does, after a
+// purpose too and with or without a comma ("Instead of felt for the walls, I chose wool", "Instead
+// of felt I chose wool", "Statt Filz für die Wände nehme ich Wolle"). Inside a relative clause about
+// the rejected option ("…, den ich im Keller habe") a subject starts nothing.
+function opensFrontedChoice(words: readonly string[], index: number): boolean {
+  if (!ALTERNATIVE_MARKERS.has(words[0] ?? "") || insideRelativeClause(words, index)) return false;
+  const word = words[index] ?? "";
+  if (word === LIST_COMMA || LIST_JOINS.has(word)) return opensClause(words, index);
+  return CLAUSE_STARTS.has(word) || INVERTED_SUBJECTS.has(words[index + 1] ?? "");
+}
+
+function insideRelativeClause(words: readonly string[], index: number): boolean {
+  const comma = words.lastIndexOf(LIST_COMMA, index - 1);
+  return comma >= 0 && RELATIVE_WORDS.has(words[comma + 1] ?? "");
 }
 
 function endsOption(words: readonly string[], index: number): boolean {

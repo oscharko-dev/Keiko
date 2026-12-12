@@ -2873,6 +2873,21 @@ describe("what a forget covers (#4223)", () => {
       named: "Vergiss, dass ich Kork statt Filz und ES Leisten wähle",
     },
     {
+      choice: "Instead of felt for the walls, I chose wool",
+      rejected: "Forget that I chose felt for the walls",
+      named: "Forget that instead of felt for the walls, I chose wool",
+    },
+    {
+      choice: "Instead of felt I chose wool",
+      rejected: "Forget that I chose felt",
+      named: "Forget that instead of felt I chose wool",
+    },
+    {
+      choice: "Statt Filz für die Wände nehme ich Wolle",
+      rejected: "Vergiss, dass ich Filz für die Wände nehme",
+      named: "Vergiss, dass ich statt Filz für die Wände Wolle nehme",
+    },
+    {
       choice: "I prefer spaces over tabs",
       rejected: "Forget that I prefer tabs",
       named: "Forget that I prefer spaces over tabs",
