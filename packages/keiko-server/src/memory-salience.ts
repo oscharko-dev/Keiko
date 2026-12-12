@@ -464,6 +464,7 @@ function noveltyOptions(
         record,
         relation.memoryId,
         seen.get(relation.memoryId),
+        relation.basis,
       );
       if (applied.superseded !== undefined) onDecision("superseded");
       return applied.record;

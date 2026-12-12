@@ -1,6 +1,7 @@
 import {
   explicitStatementKind,
   isMemoryForgetReference,
+  isNegated,
   sameFactWord,
   type CaptureMemoryResolver,
 } from "@oscharko-dev/keiko-memory-capture";
@@ -173,10 +174,15 @@ function namesRecord(target: string, record: MemoryRecord): boolean {
   if (words.length === 0) return false;
   // A single word can occur in many reasons and comparisons, so a detail names its decision only
   // with at least two of the person's words; the body keeps its single-word match.
+  // A detail also has to agree on negation: "because it is quiet" never names "because it is not
+  // quiet".
+  const negated = isNegated(target);
   const details =
     words.length < 2
       ? []
-      : [decisionDetailOf(record, "comparison"), decisionDetailOf(record, "reason")];
+      : [decisionDetailOf(record, "comparison"), decisionDetailOf(record, "reason")].filter(
+          (detail) => isNegated(detail) === negated,
+        );
   const statements = [`${record.body} ${personMemoryTags(record.tags).join(" ")}`, ...details];
   return statements.some((statement) => {
     const candidates = tokenize(statement);

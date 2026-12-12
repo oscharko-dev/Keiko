@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   UNCONFIRMED_MEMORY_UPDATE_REASON,
+  validateMemoryProvenance,
   type MemoryEdgeId,
   type MemoryId,
   type MemoryRecord,
@@ -15,6 +16,7 @@ import {
   supersededValidity,
 } from "@oscharko-dev/keiko-memory-governance";
 import { standingProfileSuccession } from "@oscharko-dev/keiko-memory-retrieval";
+import type { FactChangeBasis } from "@oscharko-dev/keiko-memory-capture";
 import type { MemoryGraphPrecondition, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
 const LEARNED_SUPERSESSION_REASON = "A newer statement by the person replaced this fact.";
@@ -88,6 +90,32 @@ export function supersedeMemoryFact(
   return { record: inserted, superseded, edgeId };
 }
 
+// A decision given a reason or comparison it lacked is still the same decision: it keeps its end
+// date, pin and tags, and the messages its kept details came from (#4684).
+export function withRetainedDecisionState(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): MemoryRecord {
+  const validUntil = record.validity.validUntil ?? predecessor.validity.validUntil;
+  const keepsEnd = validUntil !== undefined && validUntil > record.validity.validFrom;
+  const sources = [
+    ...new Set([
+      ...(predecessor.provenance.sourceMessageIds ?? []),
+      ...(record.provenance.sourceMessageIds ?? []),
+    ]),
+  ];
+  const provenance = { ...record.provenance, sourceMessageIds: sources };
+  // Learned records carry no tags of their own, so the person's tags move over unchanged.
+  const tags = record.tags.length === 0 ? predecessor.tags : record.tags;
+  return {
+    ...record,
+    pinned: record.pinned || predecessor.pinned,
+    tags,
+    ...(keepsEnd ? { validity: { ...record.validity, validUntil } } : {}),
+    ...(sources.length > 0 && validateMemoryProvenance(provenance).ok ? { provenance } : {}),
+  };
+}
+
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
 // We can keep a weaker statement independently at its original confidence.
 export function applyLearnedSupersession(
@@ -95,6 +123,7 @@ export function applyLearnedSupersession(
   record: MemoryRecord,
   predecessorId: MemoryId,
   seen: SeenFact | undefined,
+  basis?: FactChangeBasis,
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
   if (seen === undefined || !isReplaceable(predecessor)) {
@@ -106,5 +135,7 @@ export function applyLearnedSupersession(
       record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
     };
   }
-  return supersedeMemoryFact(vault, record, predecessor, seen);
+  const successor =
+    basis === "details-added" ? withRetainedDecisionState(record, predecessor) : record;
+  return supersedeMemoryFact(vault, successor, predecessor, seen);
 }

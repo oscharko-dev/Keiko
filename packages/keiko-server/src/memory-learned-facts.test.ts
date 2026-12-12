@@ -1485,6 +1485,67 @@ describe("learning leaves body-free evidence", () => {
     expect(recordsWith(vault, ctx, "accepted").map((record) => record.id)).toEqual(before);
   });
 
+  it.each([
+    {
+      choice: "I chose ash",
+      reasoned: "I chose ash because it stays straight.",
+      reason: "it stays straight",
+      badReason: "I compared oak and ash for the handles. I chose ash because it\fbends.",
+      comparison: "I compared oak and ash for the handles",
+    },
+    {
+      choice: "Ich wähle Esche",
+      reasoned: "Ich wähle Esche, weil sie gerade bleibt.",
+      reason: "sie gerade bleibt",
+      badReason:
+        "Ich habe Eiche und Esche für die Griffe verglichen. Ich wähle Esche, weil sie\fbiegt.",
+      comparison: "Ich habe Eiche und Esche für die Griffe verglichen",
+    },
+  ])("keeps what the person set on a decision that gains details ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    const decision = { ...stated(row.choice), type: "decision" };
+    await say(vault, ctx, `${row.choice}.`, [decision]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected a learned decision");
+    const validUntil = first.validity.validFrom + 30 * 24 * 60 * 60 * 1000;
+    vault.updateMemory(
+      first.id,
+      {
+        pinned: true,
+        tags: ["workshop"],
+        validity: { ...first.validity, validUntil },
+      },
+      first.updatedAt + 1,
+    );
+
+    await say(vault, ctx, row.reasoned, [decision]);
+    const [reasoned] = recordsWith(vault, ctx, "accepted");
+    expect(reasoned?.id).not.toBe(first.id);
+    expect(reasoned).toMatchObject({
+      pinned: true,
+      tags: ["workshop"],
+      validity: { validUntil },
+    });
+    expect(reasoned?.payload).toMatchObject({
+      entries: [{}, { key: "reason", value: row.reason }],
+    });
+
+    // A comparison with an invalid new reason keeps the stored reason.
+    await say(vault, ctx, row.badReason, []);
+    const [compared] = recordsWith(vault, ctx, "accepted");
+    expect(compared?.id).not.toBe(reasoned?.id);
+    expect(compared?.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: row.choice },
+        { key: "reason", value: row.reason },
+        { key: "comparison", value: row.comparison },
+      ],
+    });
+    expect(compared).toMatchObject({ pinned: true, tags: ["workshop"], validity: { validUntil } });
+  });
+
   it("counts the person's message the fact came from", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -2023,6 +2084,55 @@ describe("what a forget covers (#4223)", () => {
     expect(single).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
     expect(liveBodies(vault, ctx)).toEqual([row.choice]);
     expect(await forgetByWords(vault, ctx, row.byReason)).toEqual([
+      {
+        kind: "forget",
+        memoryId: expect.any(String) as string,
+        requiresConfirmation: false,
+        forgotten: true,
+      },
+    ]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+  });
+
+  it.each([
+    {
+      text: "I chose cork because it is light.",
+      choice: "I chose cork",
+      stored: "it is not loud",
+      opposite: "Forget that it is loud",
+      same: "Forget that it is not loud",
+    },
+    {
+      text: "Ich wähle Kork, weil er leicht ist.",
+      choice: "Ich wähle Kork",
+      stored: "er nicht laut ist",
+      opposite: "Vergiss, dass er laut ist",
+      same: "Vergiss, dass er nicht laut ist",
+    },
+  ])("names a decision by its reason only with the same negation ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, row.text, [{ ...stated(row.choice), type: "decision" }]);
+    const [learned] = recordsWith(vault, ctx, "accepted");
+    if (learned === undefined) throw new Error("expected a learned decision");
+    expect(learned.body).toBe(row.choice);
+    vault.updateMemory(
+      learned.id,
+      {
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: learned.body },
+            { key: "reason", value: row.stored },
+          ],
+        },
+      },
+      learned.updatedAt + 1,
+    );
+    const opposite = await forgetByWords(vault, ctx, row.opposite);
+    expect(opposite).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(await forgetByWords(vault, ctx, row.same)).toEqual([
       {
         kind: "forget",
         memoryId: expect.any(String) as string,

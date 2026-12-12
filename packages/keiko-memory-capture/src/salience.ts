@@ -389,18 +389,30 @@ function decisionPayload(
   known?: KnownFact,
 ): MemoryStructuredPayload | undefined {
   if (fact.type !== "decision") return undefined;
-  const reason =
-    safeDecisionReason(decisionClauseForEvidence(fact.sentence, fact.evidence), turn.policy) ??
-    knownDetail(known, "reason") ??
-    null;
-  const comparison =
-    turn.comparisons.get(fact.evidence.trim().normalize("NFC")) ?? knownDetail(known, "comparison");
-  const details = [
-    ...(reason === null ? [] : [{ key: "reason", value: reason }]),
-    ...(comparison === undefined ? [] : [{ key: "comparison", value: comparison }]),
-  ].filter((detail) => storableDetail(fact.body, detail));
+  const reason = firstStorableDetail(fact.body, "reason", [
+    safeDecisionReason(decisionClauseForEvidence(fact.sentence, fact.evidence), turn.policy),
+    knownDetail(known, "reason"),
+  ]);
+  const comparison = firstStorableDetail(fact.body, "comparison", [
+    turn.comparisons.get(fact.evidence.trim().normalize("NFC")),
+    knownDetail(known, "comparison"),
+  ]);
+  const details = [reason, comparison].filter((detail) => detail !== undefined);
   if (details.length === 0) return undefined;
   return { kind: "key-value", entries: [{ key: "decision", value: fact.body }, ...details] };
+}
+
+// A newly stated detail replaces the stored one only when the Vault would keep it; otherwise the
+// stored detail stays (#4684).
+function firstStorableDetail(
+  body: string,
+  key: "reason" | "comparison",
+  values: readonly (string | null | undefined)[],
+): { readonly key: string; readonly value: string } | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && storableDetail(body, { key, value })) return { key, value };
+  }
+  return undefined;
 }
 
 // A detail the Vault would refuse is left out, so it never fails the decision it belongs to or the
