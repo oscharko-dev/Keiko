@@ -846,264 +846,264 @@ table with an owner. The diff unit test pins both fixtures.
 
 <!-- service-inventory:begin -->
 
-| Disposition | HTTP operations | CLI commands |
-| --- | --- | --- |
-| `admitted` | 36 | 0 |
-| `covered` | 6 | 0 |
-| `keiko-operation` | 15 | 6 |
-| `refused` | 131 | 38 |
-| refused: `leaves-machine` | 21 | 7 |
-| refused: `keiko-owns-workspace-binding` | 8 | 0 |
-| refused: `keiko-owns-authority` | 8 | 0 |
-| refused: `keiko-owns-configuration` | 5 | 1 |
-| refused: `keiko-owns-credentials` | 12 | 6 |
-| refused: `experimental-unadmitted` | 35 | 0 |
-| refused: `host-surface` | 19 | 17 |
-| refused: `not-yet-implemented` | 23 | 7 |
-| refused: `producer-inert` | 0 | 0 |
-| Total | 188 | 44 |
+| Disposition                             | HTTP operations | CLI commands |
+| --------------------------------------- | --------------- | ------------ |
+| `admitted`                              | 36              | 0            |
+| `covered`                               | 6               | 0            |
+| `keiko-operation`                       | 15              | 6            |
+| `refused`                               | 131             | 38           |
+| refused: `leaves-machine`               | 21              | 7            |
+| refused: `keiko-owns-workspace-binding` | 8               | 0            |
+| refused: `keiko-owns-authority`         | 8               | 0            |
+| refused: `keiko-owns-configuration`     | 5               | 1            |
+| refused: `keiko-owns-credentials`       | 12              | 6            |
+| refused: `experimental-unadmitted`      | 35              | 0            |
+| refused: `host-surface`                 | 19              | 17           |
+| refused: `not-yet-implemented`          | 23              | 7            |
+| refused: `producer-inert`               | 0               | 0            |
+| Total                                   | 188             | 44           |
 
 #### HTTP operations (188)
 
-| operationId | Endpoint | Disposition | Detail | Owner | Rows |
-| --- | --- | --- | --- | --- | --- |
-| `agent.get` | `GET /api/agent/{agentID}` | `refused` | `not-yet-implemented` | #3903 | C01 |
-| `agent.list` | `GET /api/agent` | `admitted` | digest-pinned protocol surface | - | - |
-| `command.list` | `GET /api/command` | `admitted` | digest-pinned protocol surface | - | - |
-| `config.get` | `GET /api/config` | `refused` | `keiko-owns-configuration` | #3903 | C06 |
-| `config.shells` | `GET /api/config/shell` | `refused` | `keiko-owns-configuration` | #3903 | C06 |
-| `credential.activate` | `POST /api/credential/{credentialID}/activate` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `credential.create` | `POST /api/credential` | `admitted` | digest-pinned protocol surface | - | - |
-| `credential.list` | `GET /api/credential` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `credential.remove` | `DELETE /api/credential/{credentialID}` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `credential.update` | `PATCH /api/credential/{credentialID}` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `debug.heapDump` | `POST /api/debug/heap-dump` | `refused` | `host-surface` | #3899 | S18 |
-| `debug.location.evict` | `DELETE /api/debug/location` | `refused` | `host-surface` | #3899 | S18 |
-| `debug.location.list` | `GET /api/debug/location` | `refused` | `host-surface` | #3899 | S18 |
-| `event.subscribe` | `GET /api/event` | `admitted` | digest-pinned protocol surface | - | - |
-| `experimental.artifacts.create` | `POST /api/experimental/artifacts` | `refused` | `experimental-unadmitted` | #4271 | - |
-| `experimental.artifacts.delete` | `DELETE /api/experimental/artifacts/{artifactID}` | `refused` | `experimental-unadmitted` | #4271 | - |
-| `experimental.artifacts.get` | `GET /api/experimental/artifacts/{artifactID}` | `refused` | `experimental-unadmitted` | #4271 | - |
-| `experimental.artifacts.list` | `GET /api/experimental/artifacts` | `refused` | `experimental-unadmitted` | #4271 | - |
-| `experimental.artifacts.providers` | `GET /api/experimental/artifacts/providers` | `refused` | `experimental-unadmitted` | #4271 | - |
-| `experimental.artifacts.update` | `PATCH /api/experimental/artifacts/{artifactID}` | `refused` | `experimental-unadmitted` | #4271 | - |
-| `experimental.artifacts.view` | `GET /api/experimental/artifacts/{artifactID}/view/*` | `refused` | `experimental-unadmitted` | #4271 | - |
-| `experimental.automation.create` | `POST /api/experimental/automation` | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`) | - | C09 |
-| `experimental.automation.delete` | `DELETE /api/experimental/automation/{automationID}` | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`) | - | C09 |
-| `experimental.automation.get` | `GET /api/experimental/automation/{automationID}` | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`) | - | C09 |
-| `experimental.automation.list` | `GET /api/experimental/automation` | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`) | - | C09 |
-| `experimental.automation.pause` | `POST /api/experimental/automation/{automationID}/pause` | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`) | - | C09 |
-| `experimental.automation.resume` | `POST /api/experimental/automation/{automationID}/resume` | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`) | - | C09 |
-| `experimental.blob.get` | `GET /api/experimental/blob/{id}` | `refused` | `experimental-unadmitted` | #4546 | S14 |
-| `experimental.config.update` | `PATCH /api/experimental/config` | `refused` | `keiko-owns-configuration` | #3903 | C06 |
-| `experimental.fs.unwatch` | `DELETE /api/experimental/fs/watch` | `refused` | `keiko-owns-authority` | #3900 | T06 |
-| `experimental.fs.watch` | `POST /api/experimental/fs/watch` | `refused` | `keiko-owns-authority` | #3900 | T06 |
-| `experimental.fs.write` | `POST /api/experimental/fs/write` | `refused` | `keiko-owns-authority` | #3900 | T06 |
-| `experimental.generate.decisions` | `POST /api/experimental/generate/decisions` | `refused` | `experimental-unadmitted` | #3908 | - |
-| `experimental.generate.image` | `POST /api/experimental/generate/image` | `refused` | `experimental-unadmitted` | #3908 | - |
-| `experimental.generate.text` | `POST /api/experimental/generate/text` | `refused` | `experimental-unadmitted` | #3908 | - |
-| `experimental.generate.textLegacy` | `POST /api/experimental/generate` | `refused` | `experimental-unadmitted` | #3908 | - |
-| `experimental.generate.video.create` | `POST /api/experimental/generate/video` | `refused` | `experimental-unadmitted` | #4546 | S14 |
-| `experimental.generate.video.get` | `GET /api/experimental/generate/video/{id}` | `refused` | `experimental-unadmitted` | #4546 | S14 |
-| `experimental.integration.wellknown.add` | `POST /api/experimental/integration/wellknown` | `refused` | `leaves-machine` | #3905 | S11 |
-| `experimental.job.cancel` | `POST /api/experimental/job/{id}/cancel` | `refused` | `not-yet-implemented` | #4546 | T13, T16 |
-| `experimental.job.list` | `GET /api/experimental/job` | `refused` | `not-yet-implemented` | #4546 | T13, T16 |
-| `experimental.machine.add` | `POST /api/experimental/machine` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.machine.link` | `GET /api/experimental/machine/link` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.machine.list` | `GET /api/experimental/machine` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.machine.remove` | `DELETE /api/experimental/machine/{name}` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.mcp.add` | `PUT /api/experimental/mcp/{server}` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `experimental.mcp.client` | `GET /api/experimental/client-mcp` | `refused` | `host-surface` | #3899 | C04 |
-| `experimental.mcp.client.token` | `POST /api/experimental/client-mcp/token` | `refused` | `host-surface` | #3899 | C04 |
-| `experimental.mcp.connect` | `POST /api/experimental/mcp/{server}/connect` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `experimental.mcp.disconnect` | `POST /api/experimental/mcp/{server}/disconnect` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `experimental.mcp.remove` | `DELETE /api/experimental/mcp/{server}` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `experimental.media.get` | `GET /api/experimental/media/{hash}` | `refused` | `experimental-unadmitted` | #4271 | - |
-| `experimental.migration.v1.status` | `GET /api/experimental/migration/v1` | `refused` | `experimental-unadmitted` | #3908 | - |
-| `experimental.persistentPty.connect` | `GET /api/experimental/persistent-pty/{ptyID}/connect` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.connectToken` | `POST /api/experimental/persistent-pty/{ptyID}/connect-token` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.create` | `POST /api/experimental/session/{sessionID}/terminal` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.get` | `GET /api/experimental/persistent-pty/{ptyID}` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.handoff` | `POST /api/experimental/persistent-pty/handoff` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.list` | `GET /api/experimental/session/{sessionID}/terminal` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.read` | `GET /api/experimental/session/{sessionID}/terminal/read` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.remove` | `DELETE /api/experimental/persistent-pty/{ptyID}` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.shutdown` | `POST /api/experimental/persistent-pty/shutdown` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.snapshot` | `GET /api/experimental/persistent-pty/{ptyID}/snapshot` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.persistentPty.update` | `PUT /api/experimental/persistent-pty/{ptyID}` | `refused` | `experimental-unadmitted` | #3901 | T13 |
-| `experimental.push.device.register` | `PUT /api/experimental/push/device/{deviceID}` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.push.device.remove` | `DELETE /api/experimental/push/device/{deviceID}` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.push.device.session.remove` | `DELETE /api/experimental/push/device/{deviceID}/session/{sessionID}` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.push.device.session.set` | `PUT /api/experimental/push/device/{deviceID}/session/{sessionID}` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.push.device.update` | `PATCH /api/experimental/push/device/{deviceID}` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.push.get` | `GET /api/experimental/push` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.push.session.remove` | `DELETE /api/experimental/push/session/{sessionID}` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.push.session.set` | `PUT /api/experimental/push/session/{sessionID}` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.push.settings.set` | `PUT /api/experimental/push/settings` | `refused` | `leaves-machine` | #4546 | S18 |
-| `experimental.session.export` | `GET /api/experimental/session/{sessionID}/export` | `keiko-operation` | Coding History task export (local, redacted) (`coding-runtime/codingTaskExport.ts`) | - | S05 |
-| `experimental.session.import` | `POST /api/experimental/session/import` | `keiko-operation` | Coding History task import (local, redacted) (`coding-runtime/codingTaskImport.ts`) | - | S05 |
-| `experimental.session.instructions.entry.list` | `GET /api/experimental/session/{sessionID}/instructions/entries` | `refused` | `experimental-unadmitted` | #3900 | C03 |
-| `experimental.session.instructions.entry.put` | `PUT /api/experimental/session/{sessionID}/instructions/entries/{key}` | `refused` | `experimental-unadmitted` | #3900 | C03 |
-| `experimental.session.instructions.entry.remove` | `DELETE /api/experimental/session/{sessionID}/instructions/entries/{key}` | `refused` | `experimental-unadmitted` | #3900 | C03 |
-| `experimental.session.log` | `GET /api/experimental/session/{sessionID}/log` | `refused` | `experimental-unadmitted` | #3908 | S01 |
-| `experimental.session.skill` | `POST /api/experimental/session/{sessionID}/skill` | `refused` | `not-yet-implemented` | #3903 | T17 |
-| `experimental.session.stats` | `GET /api/experimental/session/stats` | `refused` | `experimental-unadmitted` | #3899 | S18 |
-| `experimental.session.wait` | `POST /api/experimental/session/{sessionID}/wait` | `refused` | `experimental-unadmitted` | #3908 | S01 |
-| `experimental.skill.file` | `GET /api/experimental/skill/{skillID}/file/*` | `refused` | `experimental-unadmitted` | #4546 | T17 |
-| `experimental.usage.limits` | `GET /api/experimental/usage/limits` | `refused` | `experimental-unadmitted` | #3908 | - |
-| `experimental.voice.models` | `GET /api/experimental/voice/models` | `refused` | `leaves-machine` | #3899 | - |
-| `experimental.voice.session` | `POST /api/experimental/voice/session` | `refused` | `leaves-machine` | #3899 | - |
-| `form.list` | `GET /api/form` | `admitted` | digest-pinned protocol surface | - | - |
-| `fs.find` | `GET /api/fs/find` | `keiko-operation` | Files and Editor, human-operated (`files.ts`) | - | - |
-| `fs.list` | `GET /api/fs/list` | `keiko-operation` | Files and Editor, human-operated (`files.ts`) | - | - |
-| `fs.read` | `GET /api/fs/read/*` | `keiko-operation` | Files and Editor, human-operated (`files.ts`) | - | - |
-| `integration.command.cancel` | `DELETE /api/integration/{integrationID}/connect/command/{attemptID}` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `integration.command.connect` | `POST /api/integration/{integrationID}/connect/command` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `integration.command.status` | `GET /api/integration/{integrationID}/connect/command/{attemptID}` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `integration.connect.external` | `POST /api/integration/{integrationID}/connect/external` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `integration.connect.key` | `POST /api/integration/{integrationID}/connect/key` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `integration.get` | `GET /api/integration/{integrationID}` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `integration.list` | `GET /api/integration` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `integration.oauth.cancel` | `DELETE /api/integration/{integrationID}/connect/oauth/{attemptID}` | `admitted` | digest-pinned protocol surface | - | - |
-| `integration.oauth.complete` | `POST /api/integration/{integrationID}/connect/oauth/{attemptID}/complete` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `integration.oauth.connect` | `POST /api/integration/{integrationID}/connect/oauth` | `admitted` | digest-pinned protocol surface | - | - |
-| `integration.oauth.status` | `GET /api/integration/{integrationID}/connect/oauth/{attemptID}` | `admitted` | digest-pinned protocol surface | - | - |
-| `location.get` | `GET /api/location` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17 |
-| `location.reload` | `POST /api/location/reload` | `refused` | `keiko-owns-configuration` | #3903 | C06 |
-| `mcp.list` | `GET /api/mcp` | `admitted` | digest-pinned protocol surface | - | - |
-| `mcp.resource.catalog` | `GET /api/mcp/resource` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `model.default` | `GET /api/model/default` | `keiko-operation` | Model Gateway model catalog (`read-handlers.ts`) | - | S11 |
-| `model.list` | `GET /api/model` | `keiko-operation` | Model Gateway model catalog (`read-handlers.ts`) | - | S11 |
-| `permission.request.list` | `GET /api/permission/request` | `admitted` | digest-pinned protocol surface | - | - |
-| `permission.saved.list` | `GET /api/permission/saved` | `refused` | `keiko-owns-authority` | #3899 | S16 |
-| `permission.saved.remove` | `DELETE /api/permission/saved/{id}` | `refused` | `keiko-owns-authority` | #3899 | S16 |
-| `permission.saved.update` | `PATCH /api/permission/saved/{id}` | `refused` | `keiko-owns-authority` | #3899 | S16 |
-| `plugin.check` | `POST /api/plugin/check` | `refused` | `leaves-machine` | #3903 | C05 |
-| `plugin.gui` | `GET /api/plugin/gui` | `refused` | `leaves-machine` | #3903 | C05 |
-| `plugin.list` | `GET /api/plugin` | `admitted` | digest-pinned protocol surface | - | - |
-| `plugin.update` | `POST /api/plugin/update` | `refused` | `leaves-machine` | #3903 | C05 |
-| `project.list` | `GET /api/project` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17 |
-| `project.update` | `PATCH /api/project/{projectID}` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17 |
-| `provider.get` | `GET /api/provider/{providerID}` | `keiko-operation` | Model Gateway readiness and provider settings (`gateway-readiness.ts`) | - | S11 |
-| `provider.list` | `GET /api/provider` | `keiko-operation` | Model Gateway readiness and provider settings (`gateway-readiness.ts`) | - | S11 |
-| `pty.connect` | `GET /api/pty/{ptyID}/connect` | `refused` | `host-surface` | #3901 | T13 |
-| `pty.connect.token` | `POST /api/pty/{ptyID}/connect-token` | `refused` | `host-surface` | #3901 | T13 |
-| `pty.create` | `POST /api/pty` | `refused` | `host-surface` | #3901 | T13 |
-| `pty.get` | `GET /api/pty/{ptyID}` | `refused` | `host-surface` | #3901 | T13 |
-| `pty.list` | `GET /api/pty` | `refused` | `host-surface` | #3901 | T13 |
-| `pty.remove` | `DELETE /api/pty/{ptyID}` | `refused` | `host-surface` | #3901 | T13 |
-| `pty.update` | `PUT /api/pty/{ptyID}` | `refused` | `host-surface` | #3901 | T13 |
-| `reference.list` | `GET /api/reference` | `refused` | `not-yet-implemented` | #3900 | C08 |
-| `rpc.call` | `POST /api/rpc/{rpcID}/{method}` | `refused` | `host-surface` | #3899 | C05 |
-| `server.connect` | `GET /auth/connect/{code}` | `refused` | `host-surface` | #3899 | S18 |
-| `server.info` | `GET /api/info` | `admitted` | digest-pinned protocol surface | - | - |
-| `server.pair` | `POST /api/pair` | `refused` | `host-surface` | #3899 | S18 |
-| `session.active` | `GET /api/session/active` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.background` | `POST /api/session/{sessionID}/background` | `refused` | `not-yet-implemented` | #3901 | T13 |
-| `session.command` | `POST /api/session/{sessionID}/command` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.compact` | `POST /api/session/{sessionID}/compact` | `refused` | `not-yet-implemented` | #3904 | S08 |
-| `session.context` | `GET /api/session/{sessionID}/context` | `refused` | `not-yet-implemented` | #3904 | S08 |
-| `session.create` | `POST /api/session` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.diff` | `GET /api/session/{sessionID}/diff` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.environment` | `PUT /api/session/{sessionID}/environment` | `refused` | `keiko-owns-authority` | #3901 | T11 |
-| `session.fork` | `POST /api/session/{sessionID}/fork` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.form.cancel` | `DELETE /api/session/{sessionID}/form/{formID}` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.form.create` | `POST /api/session/{sessionID}/form` | `refused` | `host-surface` | #3899 | T18 |
-| `session.form.get` | `GET /api/session/{sessionID}/form/{formID}` | `covered` | through `form.list` | - | T18 |
-| `session.form.list` | `GET /api/session/{sessionID}/form` | `covered` | through `form.list` | - | T18 |
-| `session.form.reply` | `POST /api/session/{sessionID}/form/{formID}/reply` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.generate` | `POST /api/session/{sessionID}/generate` | `refused` | `host-surface` | #3899 | S01 |
-| `session.get` | `GET /api/session/{sessionID}` | `covered` | through `session.list` | - | S01 |
-| `session.inbox.cancel` | `DELETE /api/session/{sessionID}/inbox/{inboxID}` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.inbox.list` | `GET /api/session/{sessionID}/inbox` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.inbox.update` | `PATCH /api/session/{sessionID}/inbox/{inboxID}` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.interrupt` | `POST /api/session/{sessionID}/interrupt` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.list` | `GET /api/session` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.message.get` | `GET /api/session/{sessionID}/message/{messageID}` | `covered` | through `session.message.list` | - | S01 |
-| `session.message.list` | `GET /api/session/{sessionID}/message` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.move` | `POST /api/session/{sessionID}/move` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.permission.create` | `POST /api/session/{sessionID}/permission` | `refused` | `keiko-owns-authority` | #3899 | S16 |
-| `session.permission.get` | `GET /api/session/{sessionID}/permission/{requestID}` | `covered` | through `permission.request.list` | - | S16 |
-| `session.permission.list` | `GET /api/session/{sessionID}/permission` | `covered` | through `permission.request.list` | - | S16 |
-| `session.permission.reply` | `POST /api/session/{sessionID}/permission/{requestID}/reply` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.prompt` | `POST /api/session/{sessionID}/prompt` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.remove` | `DELETE /api/session/{sessionID}` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.revert.clear` | `DELETE /api/session/{sessionID}/revert` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.revert.commit` | `POST /api/session/{sessionID}/revert/commit` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.revert.stage` | `POST /api/session/{sessionID}/revert/stage` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.shell` | `POST /api/session/{sessionID}/shell` | `refused` | `not-yet-implemented` | #3901 | T11 |
-| `session.switchAgent` | `POST /api/session/{sessionID}/agent` | `admitted` | digest-pinned protocol surface | - | - |
-| `session.switchModel` | `POST /api/session/{sessionID}/model` | `refused` | `keiko-owns-configuration` | #3905 | S11, S12 |
-| `session.synthetic` | `POST /api/session/{sessionID}/synthetic` | `refused` | `host-surface` | #3899 | S01 |
-| `session.update` | `PATCH /api/session/{sessionID}` | `refused` | `not-yet-implemented` | #3904 | S02 |
-| `session.view` | `POST /api/session/{sessionID}/view` | `refused` | `host-surface` | #3899 | S01 |
-| `shell.create` | `POST /api/shell` | `refused` | `not-yet-implemented` | #3901 | T13 |
-| `shell.get` | `GET /api/shell/{id}` | `refused` | `not-yet-implemented` | #3901 | T13 |
-| `shell.list` | `GET /api/shell` | `admitted` | digest-pinned protocol surface | - | - |
-| `shell.output` | `GET /api/shell/{id}/output` | `refused` | `not-yet-implemented` | #3901 | T13 |
-| `shell.remove` | `DELETE /api/shell/{id}` | `admitted` | digest-pinned protocol surface | - | - |
-| `skill.list` | `GET /api/skill` | `admitted` | digest-pinned protocol surface | - | - |
-| `vcs.base` | `GET /api/vcs/base` | `refused` | `not-yet-implemented` | #3902 | T12 |
-| `vcs.branch.list` | `GET /api/vcs/branch` | `refused` | `not-yet-implemented` | #3902 | T12 |
-| `vcs.diff` | `GET /api/vcs/diff` | `refused` | `not-yet-implemented` | #3902 | T12 |
-| `vcs.get` | `GET /api/vcs` | `refused` | `not-yet-implemented` | #3902 | T12 |
-| `vcs.init` | `POST /api/vcs/init` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17 |
-| `vcs.status` | `GET /api/vcs/status` | `refused` | `not-yet-implemented` | #3902 | T12 |
-| `websearch.providers` | `GET /api/websearch/provider` | `refused` | `leaves-machine` | #3903 | T15 |
-| `websearch.query` | `POST /api/websearch` | `refused` | `leaves-machine` | #3903 | T15 |
-| `worktree.create` | `POST /api/worktree` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17, T22 |
-| `worktree.list` | `GET /api/worktree` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17, T22 |
-| `worktree.refresh` | `POST /api/worktree/refresh` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17, T22 |
-| `worktree.remove` | `DELETE /api/worktree` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17, T22 |
+| operationId                                      | Endpoint                                                                   | Disposition       | Detail                                                                              | Owner | Rows     |
+| ------------------------------------------------ | -------------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------- | ----- | -------- |
+| `agent.get`                                      | `GET /api/agent/{agentID}`                                                 | `refused`         | `not-yet-implemented`                                                               | #3903 | C01      |
+| `agent.list`                                     | `GET /api/agent`                                                           | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `command.list`                                   | `GET /api/command`                                                         | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `config.get`                                     | `GET /api/config`                                                          | `refused`         | `keiko-owns-configuration`                                                          | #3903 | C06      |
+| `config.shells`                                  | `GET /api/config/shell`                                                    | `refused`         | `keiko-owns-configuration`                                                          | #3903 | C06      |
+| `credential.activate`                            | `POST /api/credential/{credentialID}/activate`                             | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `credential.create`                              | `POST /api/credential`                                                     | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `credential.list`                                | `GET /api/credential`                                                      | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `credential.remove`                              | `DELETE /api/credential/{credentialID}`                                    | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `credential.update`                              | `PATCH /api/credential/{credentialID}`                                     | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `debug.heapDump`                                 | `POST /api/debug/heap-dump`                                                | `refused`         | `host-surface`                                                                      | #3899 | S18      |
+| `debug.location.evict`                           | `DELETE /api/debug/location`                                               | `refused`         | `host-surface`                                                                      | #3899 | S18      |
+| `debug.location.list`                            | `GET /api/debug/location`                                                  | `refused`         | `host-surface`                                                                      | #3899 | S18      |
+| `event.subscribe`                                | `GET /api/event`                                                           | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `experimental.artifacts.create`                  | `POST /api/experimental/artifacts`                                         | `refused`         | `experimental-unadmitted`                                                           | #4271 | -        |
+| `experimental.artifacts.delete`                  | `DELETE /api/experimental/artifacts/{artifactID}`                          | `refused`         | `experimental-unadmitted`                                                           | #4271 | -        |
+| `experimental.artifacts.get`                     | `GET /api/experimental/artifacts/{artifactID}`                             | `refused`         | `experimental-unadmitted`                                                           | #4271 | -        |
+| `experimental.artifacts.list`                    | `GET /api/experimental/artifacts`                                          | `refused`         | `experimental-unadmitted`                                                           | #4271 | -        |
+| `experimental.artifacts.providers`               | `GET /api/experimental/artifacts/providers`                                | `refused`         | `experimental-unadmitted`                                                           | #4271 | -        |
+| `experimental.artifacts.update`                  | `PATCH /api/experimental/artifacts/{artifactID}`                           | `refused`         | `experimental-unadmitted`                                                           | #4271 | -        |
+| `experimental.artifacts.view`                    | `GET /api/experimental/artifacts/{artifactID}/view/*`                      | `refused`         | `experimental-unadmitted`                                                           | #4271 | -        |
+| `experimental.automation.create`                 | `POST /api/experimental/automation`                                        | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
+| `experimental.automation.delete`                 | `DELETE /api/experimental/automation/{automationID}`                       | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
+| `experimental.automation.get`                    | `GET /api/experimental/automation/{automationID}`                          | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
+| `experimental.automation.list`                   | `GET /api/experimental/automation`                                         | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
+| `experimental.automation.pause`                  | `POST /api/experimental/automation/{automationID}/pause`                   | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
+| `experimental.automation.resume`                 | `POST /api/experimental/automation/{automationID}/resume`                  | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
+| `experimental.blob.get`                          | `GET /api/experimental/blob/{id}`                                          | `refused`         | `experimental-unadmitted`                                                           | #4546 | S14      |
+| `experimental.config.update`                     | `PATCH /api/experimental/config`                                           | `refused`         | `keiko-owns-configuration`                                                          | #3903 | C06      |
+| `experimental.fs.unwatch`                        | `DELETE /api/experimental/fs/watch`                                        | `refused`         | `keiko-owns-authority`                                                              | #3900 | T06      |
+| `experimental.fs.watch`                          | `POST /api/experimental/fs/watch`                                          | `refused`         | `keiko-owns-authority`                                                              | #3900 | T06      |
+| `experimental.fs.write`                          | `POST /api/experimental/fs/write`                                          | `refused`         | `keiko-owns-authority`                                                              | #3900 | T06      |
+| `experimental.generate.decisions`                | `POST /api/experimental/generate/decisions`                                | `refused`         | `experimental-unadmitted`                                                           | #3908 | -        |
+| `experimental.generate.image`                    | `POST /api/experimental/generate/image`                                    | `refused`         | `experimental-unadmitted`                                                           | #3908 | -        |
+| `experimental.generate.text`                     | `POST /api/experimental/generate/text`                                     | `refused`         | `experimental-unadmitted`                                                           | #3908 | -        |
+| `experimental.generate.textLegacy`               | `POST /api/experimental/generate`                                          | `refused`         | `experimental-unadmitted`                                                           | #3908 | -        |
+| `experimental.generate.video.create`             | `POST /api/experimental/generate/video`                                    | `refused`         | `experimental-unadmitted`                                                           | #4546 | S14      |
+| `experimental.generate.video.get`                | `GET /api/experimental/generate/video/{id}`                                | `refused`         | `experimental-unadmitted`                                                           | #4546 | S14      |
+| `experimental.integration.wellknown.add`         | `POST /api/experimental/integration/wellknown`                             | `refused`         | `leaves-machine`                                                                    | #3905 | S11      |
+| `experimental.job.cancel`                        | `POST /api/experimental/job/{id}/cancel`                                   | `refused`         | `not-yet-implemented`                                                               | #4546 | T13, T16 |
+| `experimental.job.list`                          | `GET /api/experimental/job`                                                | `refused`         | `not-yet-implemented`                                                               | #4546 | T13, T16 |
+| `experimental.machine.add`                       | `POST /api/experimental/machine`                                           | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.machine.link`                      | `GET /api/experimental/machine/link`                                       | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.machine.list`                      | `GET /api/experimental/machine`                                            | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.machine.remove`                    | `DELETE /api/experimental/machine/{name}`                                  | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.mcp.add`                           | `PUT /api/experimental/mcp/{server}`                                       | `refused`         | `not-yet-implemented`                                                               | #3903 | C04      |
+| `experimental.mcp.client`                        | `GET /api/experimental/client-mcp`                                         | `refused`         | `host-surface`                                                                      | #3899 | C04      |
+| `experimental.mcp.client.token`                  | `POST /api/experimental/client-mcp/token`                                  | `refused`         | `host-surface`                                                                      | #3899 | C04      |
+| `experimental.mcp.connect`                       | `POST /api/experimental/mcp/{server}/connect`                              | `refused`         | `not-yet-implemented`                                                               | #3903 | C04      |
+| `experimental.mcp.disconnect`                    | `POST /api/experimental/mcp/{server}/disconnect`                           | `refused`         | `not-yet-implemented`                                                               | #3903 | C04      |
+| `experimental.mcp.remove`                        | `DELETE /api/experimental/mcp/{server}`                                    | `refused`         | `not-yet-implemented`                                                               | #3903 | C04      |
+| `experimental.media.get`                         | `GET /api/experimental/media/{hash}`                                       | `refused`         | `experimental-unadmitted`                                                           | #4271 | -        |
+| `experimental.migration.v1.status`               | `GET /api/experimental/migration/v1`                                       | `refused`         | `experimental-unadmitted`                                                           | #3908 | -        |
+| `experimental.persistentPty.connect`             | `GET /api/experimental/persistent-pty/{ptyID}/connect`                     | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.connectToken`        | `POST /api/experimental/persistent-pty/{ptyID}/connect-token`              | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.create`              | `POST /api/experimental/session/{sessionID}/terminal`                      | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.get`                 | `GET /api/experimental/persistent-pty/{ptyID}`                             | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.handoff`             | `POST /api/experimental/persistent-pty/handoff`                            | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.list`                | `GET /api/experimental/session/{sessionID}/terminal`                       | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.read`                | `GET /api/experimental/session/{sessionID}/terminal/read`                  | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.remove`              | `DELETE /api/experimental/persistent-pty/{ptyID}`                          | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.shutdown`            | `POST /api/experimental/persistent-pty/shutdown`                           | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.snapshot`            | `GET /api/experimental/persistent-pty/{ptyID}/snapshot`                    | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.persistentPty.update`              | `PUT /api/experimental/persistent-pty/{ptyID}`                             | `refused`         | `experimental-unadmitted`                                                           | #3901 | T13      |
+| `experimental.push.device.register`              | `PUT /api/experimental/push/device/{deviceID}`                             | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.push.device.remove`                | `DELETE /api/experimental/push/device/{deviceID}`                          | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.push.device.session.remove`        | `DELETE /api/experimental/push/device/{deviceID}/session/{sessionID}`      | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.push.device.session.set`           | `PUT /api/experimental/push/device/{deviceID}/session/{sessionID}`         | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.push.device.update`                | `PATCH /api/experimental/push/device/{deviceID}`                           | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.push.get`                          | `GET /api/experimental/push`                                               | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.push.session.remove`               | `DELETE /api/experimental/push/session/{sessionID}`                        | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.push.session.set`                  | `PUT /api/experimental/push/session/{sessionID}`                           | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.push.settings.set`                 | `PUT /api/experimental/push/settings`                                      | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.session.export`                    | `GET /api/experimental/session/{sessionID}/export`                         | `keiko-operation` | Coding History task export (local, redacted) (`coding-runtime/codingTaskExport.ts`) | -     | S05      |
+| `experimental.session.import`                    | `POST /api/experimental/session/import`                                    | `keiko-operation` | Coding History task import (local, redacted) (`coding-runtime/codingTaskImport.ts`) | -     | S05      |
+| `experimental.session.instructions.entry.list`   | `GET /api/experimental/session/{sessionID}/instructions/entries`           | `refused`         | `experimental-unadmitted`                                                           | #3900 | C03      |
+| `experimental.session.instructions.entry.put`    | `PUT /api/experimental/session/{sessionID}/instructions/entries/{key}`     | `refused`         | `experimental-unadmitted`                                                           | #3900 | C03      |
+| `experimental.session.instructions.entry.remove` | `DELETE /api/experimental/session/{sessionID}/instructions/entries/{key}`  | `refused`         | `experimental-unadmitted`                                                           | #3900 | C03      |
+| `experimental.session.log`                       | `GET /api/experimental/session/{sessionID}/log`                            | `refused`         | `experimental-unadmitted`                                                           | #3908 | S01      |
+| `experimental.session.skill`                     | `POST /api/experimental/session/{sessionID}/skill`                         | `refused`         | `not-yet-implemented`                                                               | #3903 | T17      |
+| `experimental.session.stats`                     | `GET /api/experimental/session/stats`                                      | `refused`         | `experimental-unadmitted`                                                           | #3899 | S18      |
+| `experimental.session.wait`                      | `POST /api/experimental/session/{sessionID}/wait`                          | `refused`         | `experimental-unadmitted`                                                           | #3908 | S01      |
+| `experimental.skill.file`                        | `GET /api/experimental/skill/{skillID}/file/*`                             | `refused`         | `experimental-unadmitted`                                                           | #4546 | T17      |
+| `experimental.usage.limits`                      | `GET /api/experimental/usage/limits`                                       | `refused`         | `experimental-unadmitted`                                                           | #3908 | -        |
+| `experimental.voice.models`                      | `GET /api/experimental/voice/models`                                       | `refused`         | `leaves-machine`                                                                    | #3899 | -        |
+| `experimental.voice.session`                     | `POST /api/experimental/voice/session`                                     | `refused`         | `leaves-machine`                                                                    | #3899 | -        |
+| `form.list`                                      | `GET /api/form`                                                            | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `fs.find`                                        | `GET /api/fs/find`                                                         | `keiko-operation` | Files and Editor, human-operated (`files.ts`)                                       | -     | -        |
+| `fs.list`                                        | `GET /api/fs/list`                                                         | `keiko-operation` | Files and Editor, human-operated (`files.ts`)                                       | -     | -        |
+| `fs.read`                                        | `GET /api/fs/read/*`                                                       | `keiko-operation` | Files and Editor, human-operated (`files.ts`)                                       | -     | -        |
+| `integration.command.cancel`                     | `DELETE /api/integration/{integrationID}/connect/command/{attemptID}`      | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `integration.command.connect`                    | `POST /api/integration/{integrationID}/connect/command`                    | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `integration.command.status`                     | `GET /api/integration/{integrationID}/connect/command/{attemptID}`         | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `integration.connect.external`                   | `POST /api/integration/{integrationID}/connect/external`                   | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `integration.connect.key`                        | `POST /api/integration/{integrationID}/connect/key`                        | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `integration.get`                                | `GET /api/integration/{integrationID}`                                     | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `integration.list`                               | `GET /api/integration`                                                     | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `integration.oauth.cancel`                       | `DELETE /api/integration/{integrationID}/connect/oauth/{attemptID}`        | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `integration.oauth.complete`                     | `POST /api/integration/{integrationID}/connect/oauth/{attemptID}/complete` | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11      |
+| `integration.oauth.connect`                      | `POST /api/integration/{integrationID}/connect/oauth`                      | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `integration.oauth.status`                       | `GET /api/integration/{integrationID}/connect/oauth/{attemptID}`           | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `location.get`                                   | `GET /api/location`                                                        | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17      |
+| `location.reload`                                | `POST /api/location/reload`                                                | `refused`         | `keiko-owns-configuration`                                                          | #3903 | C06      |
+| `mcp.list`                                       | `GET /api/mcp`                                                             | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `mcp.resource.catalog`                           | `GET /api/mcp/resource`                                                    | `refused`         | `not-yet-implemented`                                                               | #3903 | C04      |
+| `model.default`                                  | `GET /api/model/default`                                                   | `keiko-operation` | Model Gateway model catalog (`read-handlers.ts`)                                    | -     | S11      |
+| `model.list`                                     | `GET /api/model`                                                           | `keiko-operation` | Model Gateway model catalog (`read-handlers.ts`)                                    | -     | S11      |
+| `permission.request.list`                        | `GET /api/permission/request`                                              | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `permission.saved.list`                          | `GET /api/permission/saved`                                                | `refused`         | `keiko-owns-authority`                                                              | #3899 | S16      |
+| `permission.saved.remove`                        | `DELETE /api/permission/saved/{id}`                                        | `refused`         | `keiko-owns-authority`                                                              | #3899 | S16      |
+| `permission.saved.update`                        | `PATCH /api/permission/saved/{id}`                                         | `refused`         | `keiko-owns-authority`                                                              | #3899 | S16      |
+| `plugin.check`                                   | `POST /api/plugin/check`                                                   | `refused`         | `leaves-machine`                                                                    | #3903 | C05      |
+| `plugin.gui`                                     | `GET /api/plugin/gui`                                                      | `refused`         | `leaves-machine`                                                                    | #3903 | C05      |
+| `plugin.list`                                    | `GET /api/plugin`                                                          | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `plugin.update`                                  | `POST /api/plugin/update`                                                  | `refused`         | `leaves-machine`                                                                    | #3903 | C05      |
+| `project.list`                                   | `GET /api/project`                                                         | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17      |
+| `project.update`                                 | `PATCH /api/project/{projectID}`                                           | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17      |
+| `provider.get`                                   | `GET /api/provider/{providerID}`                                           | `keiko-operation` | Model Gateway readiness and provider settings (`gateway-readiness.ts`)              | -     | S11      |
+| `provider.list`                                  | `GET /api/provider`                                                        | `keiko-operation` | Model Gateway readiness and provider settings (`gateway-readiness.ts`)              | -     | S11      |
+| `pty.connect`                                    | `GET /api/pty/{ptyID}/connect`                                             | `refused`         | `host-surface`                                                                      | #3901 | T13      |
+| `pty.connect.token`                              | `POST /api/pty/{ptyID}/connect-token`                                      | `refused`         | `host-surface`                                                                      | #3901 | T13      |
+| `pty.create`                                     | `POST /api/pty`                                                            | `refused`         | `host-surface`                                                                      | #3901 | T13      |
+| `pty.get`                                        | `GET /api/pty/{ptyID}`                                                     | `refused`         | `host-surface`                                                                      | #3901 | T13      |
+| `pty.list`                                       | `GET /api/pty`                                                             | `refused`         | `host-surface`                                                                      | #3901 | T13      |
+| `pty.remove`                                     | `DELETE /api/pty/{ptyID}`                                                  | `refused`         | `host-surface`                                                                      | #3901 | T13      |
+| `pty.update`                                     | `PUT /api/pty/{ptyID}`                                                     | `refused`         | `host-surface`                                                                      | #3901 | T13      |
+| `reference.list`                                 | `GET /api/reference`                                                       | `refused`         | `not-yet-implemented`                                                               | #3900 | C08      |
+| `rpc.call`                                       | `POST /api/rpc/{rpcID}/{method}`                                           | `refused`         | `host-surface`                                                                      | #3899 | C05      |
+| `server.connect`                                 | `GET /auth/connect/{code}`                                                 | `refused`         | `host-surface`                                                                      | #3899 | S18      |
+| `server.info`                                    | `GET /api/info`                                                            | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `server.pair`                                    | `POST /api/pair`                                                           | `refused`         | `host-surface`                                                                      | #3899 | S18      |
+| `session.active`                                 | `GET /api/session/active`                                                  | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.background`                             | `POST /api/session/{sessionID}/background`                                 | `refused`         | `not-yet-implemented`                                                               | #3901 | T13      |
+| `session.command`                                | `POST /api/session/{sessionID}/command`                                    | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.compact`                                | `POST /api/session/{sessionID}/compact`                                    | `refused`         | `not-yet-implemented`                                                               | #3904 | S08      |
+| `session.context`                                | `GET /api/session/{sessionID}/context`                                     | `refused`         | `not-yet-implemented`                                                               | #3904 | S08      |
+| `session.create`                                 | `POST /api/session`                                                        | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.diff`                                   | `GET /api/session/{sessionID}/diff`                                        | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.environment`                            | `PUT /api/session/{sessionID}/environment`                                 | `refused`         | `keiko-owns-authority`                                                              | #3901 | T11      |
+| `session.fork`                                   | `POST /api/session/{sessionID}/fork`                                       | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.form.cancel`                            | `DELETE /api/session/{sessionID}/form/{formID}`                            | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.form.create`                            | `POST /api/session/{sessionID}/form`                                       | `refused`         | `host-surface`                                                                      | #3899 | T18      |
+| `session.form.get`                               | `GET /api/session/{sessionID}/form/{formID}`                               | `covered`         | through `form.list`                                                                 | -     | T18      |
+| `session.form.list`                              | `GET /api/session/{sessionID}/form`                                        | `covered`         | through `form.list`                                                                 | -     | T18      |
+| `session.form.reply`                             | `POST /api/session/{sessionID}/form/{formID}/reply`                        | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.generate`                               | `POST /api/session/{sessionID}/generate`                                   | `refused`         | `host-surface`                                                                      | #3899 | S01      |
+| `session.get`                                    | `GET /api/session/{sessionID}`                                             | `covered`         | through `session.list`                                                              | -     | S01      |
+| `session.inbox.cancel`                           | `DELETE /api/session/{sessionID}/inbox/{inboxID}`                          | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.inbox.list`                             | `GET /api/session/{sessionID}/inbox`                                       | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.inbox.update`                           | `PATCH /api/session/{sessionID}/inbox/{inboxID}`                           | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.interrupt`                              | `POST /api/session/{sessionID}/interrupt`                                  | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.list`                                   | `GET /api/session`                                                         | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.message.get`                            | `GET /api/session/{sessionID}/message/{messageID}`                         | `covered`         | through `session.message.list`                                                      | -     | S01      |
+| `session.message.list`                           | `GET /api/session/{sessionID}/message`                                     | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.move`                                   | `POST /api/session/{sessionID}/move`                                       | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.permission.create`                      | `POST /api/session/{sessionID}/permission`                                 | `refused`         | `keiko-owns-authority`                                                              | #3899 | S16      |
+| `session.permission.get`                         | `GET /api/session/{sessionID}/permission/{requestID}`                      | `covered`         | through `permission.request.list`                                                   | -     | S16      |
+| `session.permission.list`                        | `GET /api/session/{sessionID}/permission`                                  | `covered`         | through `permission.request.list`                                                   | -     | S16      |
+| `session.permission.reply`                       | `POST /api/session/{sessionID}/permission/{requestID}/reply`               | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.prompt`                                 | `POST /api/session/{sessionID}/prompt`                                     | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.remove`                                 | `DELETE /api/session/{sessionID}`                                          | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.revert.clear`                           | `DELETE /api/session/{sessionID}/revert`                                   | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.revert.commit`                          | `POST /api/session/{sessionID}/revert/commit`                              | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.revert.stage`                           | `POST /api/session/{sessionID}/revert/stage`                               | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.shell`                                  | `POST /api/session/{sessionID}/shell`                                      | `refused`         | `not-yet-implemented`                                                               | #3901 | T11      |
+| `session.switchAgent`                            | `POST /api/session/{sessionID}/agent`                                      | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `session.switchModel`                            | `POST /api/session/{sessionID}/model`                                      | `refused`         | `keiko-owns-configuration`                                                          | #3905 | S11, S12 |
+| `session.synthetic`                              | `POST /api/session/{sessionID}/synthetic`                                  | `refused`         | `host-surface`                                                                      | #3899 | S01      |
+| `session.update`                                 | `PATCH /api/session/{sessionID}`                                           | `refused`         | `not-yet-implemented`                                                               | #3904 | S02      |
+| `session.view`                                   | `POST /api/session/{sessionID}/view`                                       | `refused`         | `host-surface`                                                                      | #3899 | S01      |
+| `shell.create`                                   | `POST /api/shell`                                                          | `refused`         | `not-yet-implemented`                                                               | #3901 | T13      |
+| `shell.get`                                      | `GET /api/shell/{id}`                                                      | `refused`         | `not-yet-implemented`                                                               | #3901 | T13      |
+| `shell.list`                                     | `GET /api/shell`                                                           | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `shell.output`                                   | `GET /api/shell/{id}/output`                                               | `refused`         | `not-yet-implemented`                                                               | #3901 | T13      |
+| `shell.remove`                                   | `DELETE /api/shell/{id}`                                                   | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `skill.list`                                     | `GET /api/skill`                                                           | `admitted`        | digest-pinned protocol surface                                                      | -     | -        |
+| `vcs.base`                                       | `GET /api/vcs/base`                                                        | `refused`         | `not-yet-implemented`                                                               | #3902 | T12      |
+| `vcs.branch.list`                                | `GET /api/vcs/branch`                                                      | `refused`         | `not-yet-implemented`                                                               | #3902 | T12      |
+| `vcs.diff`                                       | `GET /api/vcs/diff`                                                        | `refused`         | `not-yet-implemented`                                                               | #3902 | T12      |
+| `vcs.get`                                        | `GET /api/vcs`                                                             | `refused`         | `not-yet-implemented`                                                               | #3902 | T12      |
+| `vcs.init`                                       | `POST /api/vcs/init`                                                       | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17      |
+| `vcs.status`                                     | `GET /api/vcs/status`                                                      | `refused`         | `not-yet-implemented`                                                               | #3902 | T12      |
+| `websearch.providers`                            | `GET /api/websearch/provider`                                              | `refused`         | `leaves-machine`                                                                    | #3903 | T15      |
+| `websearch.query`                                | `POST /api/websearch`                                                      | `refused`         | `leaves-machine`                                                                    | #3903 | T15      |
+| `worktree.create`                                | `POST /api/worktree`                                                       | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17, T22 |
+| `worktree.list`                                  | `GET /api/worktree`                                                        | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17, T22 |
+| `worktree.refresh`                               | `POST /api/worktree/refresh`                                               | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17, T22 |
+| `worktree.remove`                                | `DELETE /api/worktree`                                                     | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17, T22 |
 
 #### CLI commands (44)
 
-| Command | Disposition | Detail | Owner | Rows |
-| --- | --- | --- | --- | --- |
-| `serve` | `keiko-operation` | Coding runtime host starts the service (`coding-runtime/opencodeLaunchProfile.ts`) | - | S18 |
-| `run` | `keiko-operation` | Coding Workbench task run (`coding-runtime/codingRuntimeOrchestrator.ts`) | - | S01 |
-| `session list` | `keiko-operation` | Coding History (`coding-runtime/codingHistoryRoutes.ts`) | - | S02 |
-| `models` | `keiko-operation` | Model Gateway model catalog (`read-handlers.ts`) | - | S11 |
-| `acp` | `refused` | `host-surface` | #3899 | S18 |
-| `api` | `refused` | `host-surface` | #3899 | S18 |
-| `mini` | `refused` | `host-surface` | #3899 | S18 |
-| `pair` | `refused` | `host-surface` | #3899 | S18 |
-| `stats` | `refused` | `host-surface` | #3899 | S18 |
-| `debug agents` | `refused` | `host-surface` | #3899 | S18 |
-| `debug config` | `refused` | `host-surface` | #3899 | S18 |
-| `debug heap-dump` | `refused` | `host-surface` | #3899 | S18 |
-| `debug paths` | `refused` | `host-surface` | #3899 | S18 |
-| `service get` | `refused` | `host-surface` | #3899 | S18 |
-| `service restart` | `refused` | `host-surface` | #3899 | S18 |
-| `service set` | `refused` | `host-surface` | #3899 | S18 |
-| `service start` | `refused` | `host-surface` | #3899 | S18 |
-| `service status` | `refused` | `host-surface` | #3899 | S18 |
-| `service stop` | `refused` | `host-surface` | #3899 | S18 |
-| `service unset` | `refused` | `host-surface` | #3899 | S18 |
-| `uninstall` | `refused` | `host-surface` | #3898 | S06 |
-| `reload` | `refused` | `keiko-owns-configuration` | #3903 | C06 |
-| `auth export` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `auth import` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `auth list` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `auth login` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `auth logout` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `auth switch` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `mcp add` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp auth` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp list` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp logout` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `plugin list` | `refused` | `not-yet-implemented` | #3903 | C05 |
-| `plugin remove` | `refused` | `not-yet-implemented` | #3903 | C05 |
-| `plugin add` | `refused` | `leaves-machine` | #3903 | C05 |
-| `plugin check` | `refused` | `leaves-machine` | #3903 | C05 |
-| `plugin update` | `refused` | `leaves-machine` | #3903 | C05 |
-| `session export` | `keiko-operation` | Coding History task export (local, redacted) (`coding-runtime/codingTaskExport.ts`) | - | S05 |
-| `session import` | `keiko-operation` | Coding History task import (local, redacted) (`coding-runtime/codingTaskImport.ts`) | - | S05 |
-| `session delete` | `refused` | `not-yet-implemented` | #3904 | S02 |
-| `upgrade` | `refused` | `leaves-machine` | #3904 | S06 |
-| `machine add` | `refused` | `leaves-machine` | #4546 | S18 |
-| `machine list` | `refused` | `leaves-machine` | #4546 | S18 |
-| `machine remove` | `refused` | `leaves-machine` | #4546 | S18 |
+| Command           | Disposition       | Detail                                                                              | Owner | Rows |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | ----- | ---- |
+| `serve`           | `keiko-operation` | Coding runtime host starts the service (`coding-runtime/opencodeLaunchProfile.ts`)  | -     | S18  |
+| `run`             | `keiko-operation` | Coding Workbench task run (`coding-runtime/codingRuntimeOrchestrator.ts`)           | -     | S01  |
+| `session list`    | `keiko-operation` | Coding History (`coding-runtime/codingHistoryRoutes.ts`)                            | -     | S02  |
+| `models`          | `keiko-operation` | Model Gateway model catalog (`read-handlers.ts`)                                    | -     | S11  |
+| `acp`             | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `api`             | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `mini`            | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `pair`            | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `stats`           | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `debug agents`    | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `debug config`    | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `debug heap-dump` | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `debug paths`     | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `service get`     | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `service restart` | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `service set`     | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `service start`   | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `service status`  | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `service stop`    | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `service unset`   | `refused`         | `host-surface`                                                                      | #3899 | S18  |
+| `uninstall`       | `refused`         | `host-surface`                                                                      | #3898 | S06  |
+| `reload`          | `refused`         | `keiko-owns-configuration`                                                          | #3903 | C06  |
+| `auth export`     | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11  |
+| `auth import`     | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11  |
+| `auth list`       | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11  |
+| `auth login`      | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11  |
+| `auth logout`     | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11  |
+| `auth switch`     | `refused`         | `keiko-owns-credentials`                                                            | #3905 | S11  |
+| `mcp add`         | `refused`         | `not-yet-implemented`                                                               | #3903 | C04  |
+| `mcp auth`        | `refused`         | `not-yet-implemented`                                                               | #3903 | C04  |
+| `mcp list`        | `refused`         | `not-yet-implemented`                                                               | #3903 | C04  |
+| `mcp logout`      | `refused`         | `not-yet-implemented`                                                               | #3903 | C04  |
+| `plugin list`     | `refused`         | `not-yet-implemented`                                                               | #3903 | C05  |
+| `plugin remove`   | `refused`         | `not-yet-implemented`                                                               | #3903 | C05  |
+| `plugin add`      | `refused`         | `leaves-machine`                                                                    | #3903 | C05  |
+| `plugin check`    | `refused`         | `leaves-machine`                                                                    | #3903 | C05  |
+| `plugin update`   | `refused`         | `leaves-machine`                                                                    | #3903 | C05  |
+| `session export`  | `keiko-operation` | Coding History task export (local, redacted) (`coding-runtime/codingTaskExport.ts`) | -     | S05  |
+| `session import`  | `keiko-operation` | Coding History task import (local, redacted) (`coding-runtime/codingTaskImport.ts`) | -     | S05  |
+| `session delete`  | `refused`         | `not-yet-implemented`                                                               | #3904 | S02  |
+| `upgrade`         | `refused`         | `leaves-machine`                                                                    | #3904 | S06  |
+| `machine add`     | `refused`         | `leaves-machine`                                                                    | #4546 | S18  |
+| `machine list`    | `refused`         | `leaves-machine`                                                                    | #4546 | S18  |
+| `machine remove`  | `refused`         | `leaves-machine`                                                                    | #4546 | S18  |
 
 <!-- service-inventory:end -->
 
@@ -1145,305 +1145,305 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 
 <!-- configuration-inventory:begin -->
 
-| Disposition | Settings |
-| --- | --- |
-| `keiko-set` | 90 |
-| `keiko-operation` | 15 |
-| `refused` | 174 |
-| refused: `leaves-machine` | 6 |
-| refused: `keiko-owns-workspace-binding` | 3 |
-| refused: `keiko-owns-authority` | 10 |
-| refused: `keiko-owns-configuration` | 115 |
-| refused: `keiko-owns-credentials` | 12 |
-| refused: `experimental-unadmitted` | 3 |
-| refused: `host-surface` | 0 |
-| refused: `not-yet-implemented` | 17 |
-| refused: `producer-inert` | 8 |
-| Total | 279 |
+| Disposition                             | Settings |
+| --------------------------------------- | -------- |
+| `keiko-set`                             | 90       |
+| `keiko-operation`                       | 15       |
+| `refused`                               | 174      |
+| refused: `leaves-machine`               | 6        |
+| refused: `keiko-owns-workspace-binding` | 3        |
+| refused: `keiko-owns-authority`         | 10       |
+| refused: `keiko-owns-configuration`     | 115      |
+| refused: `keiko-owns-credentials`       | 12       |
+| refused: `experimental-unadmitted`      | 3        |
+| refused: `host-surface`                 | 0        |
+| refused: `not-yet-implemented`          | 17       |
+| refused: `producer-inert`               | 8        |
+| Total                                   | 279      |
 
 #### Settings (279)
 
-| Setting | Disposition | Detail | Owner | Rows |
-| --- | --- | --- | --- | --- |
-| `$schema` | `refused` | `keiko-owns-configuration` | #3903 | C06 |
-| `agents` | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C01, C06 |
-| `agents.*` | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C01, C06 |
-| `agents.*.color` | `refused` | `not-yet-implemented` | #3903 | C01 |
-| `agents.*.description` | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C01, C06 |
-| `agents.*.disabled` | `refused` | `not-yet-implemented` | #3903 | C01 |
-| `agents.*.hidden` | `refused` | `not-yet-implemented` | #3903 | C01 |
-| `agents.*.mode` | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C01, C06 |
-| `agents.*.model` | `refused` | `keiko-owns-configuration` | #3905 | C01, S11 |
-| `agents.*.model.model` | `refused` | `keiko-owns-configuration` | #3905 | C01, S11 |
-| `agents.*.model.providerID` | `refused` | `keiko-owns-configuration` | #3905 | C01, S11 |
-| `agents.*.model.variant` | `refused` | `keiko-owns-configuration` | #3905 | C01, S11 |
-| `agents.*.permissions` | `refused` | `keiko-owns-authority` | #3903 | C01, S16 |
-| `agents.*.permissions.action` | `refused` | `keiko-owns-authority` | #3903 | C01, S16 |
-| `agents.*.permissions.effect` | `refused` | `keiko-owns-authority` | #3903 | C01, S16 |
-| `agents.*.permissions.resource` | `refused` | `keiko-owns-authority` | #3903 | C01, S16 |
-| `agents.*.request` | `refused` | `keiko-owns-configuration` | #3905 | C01, S11 |
-| `agents.*.request.body` | `refused` | `keiko-owns-configuration` | #3905 | C01, S11 |
-| `agents.*.request.headers` | `refused` | `keiko-owns-configuration` | #3905 | C01, S11 |
-| `agents.*.request.headers.*` | `refused` | `keiko-owns-configuration` | #3905 | C01, S11 |
-| `agents.*.steps` | `refused` | `not-yet-implemented` | #3903 | C01 |
-| `agents.*.system` | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C01, C06 |
-| `automations` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C09 |
-| `commands` | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C02, C06 |
-| `commands.*` | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C02, C06 |
-| `commands.*.agent` | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C02, C06 |
-| `commands.*.description` | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C02, C06 |
-| `commands.*.model` | `refused` | `keiko-owns-configuration` | #3905 | C02, S11 |
-| `commands.*.model.model` | `refused` | `keiko-owns-configuration` | #3905 | C02, S11 |
-| `commands.*.model.providerID` | `refused` | `keiko-owns-configuration` | #3905 | C02, S11 |
-| `commands.*.model.variant` | `refused` | `keiko-owns-configuration` | #3905 | C02, S11 |
-| `commands.*.subagent` | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C02, C06 |
-| `commands.*.subtask` | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C02, C06 |
-| `commands.*.template` | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`) | - | C02, C06 |
-| `compaction` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S08 |
-| `compaction.auto` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S08 |
-| `compaction.background` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S08 |
-| `compaction.buffer` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S08 |
-| `compaction.keep` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S08 |
-| `compaction.keep.tokens` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S08 |
-| `default_agent` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C01 |
-| `enterprise` | `refused` | `leaves-machine` | #3904 | S05 |
-| `enterprise.url` | `refused` | `leaves-machine` | #3904 | S05 |
-| `experimental` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | T19 |
-| `experimental.all_flags` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C05 |
-| `experimental.artifacts` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C05 |
-| `experimental.codemode_vm` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | T21 |
-| `experimental.compaction_jobs` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S08 |
-| `experimental.console_watches` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C06 |
-| `experimental.full_codemode` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | T21 |
-| `experimental.home_memory` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C03 |
-| `experimental.image_generate` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C05 |
-| `experimental.image_generate.model` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `experimental.image_generate.model.model` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `experimental.image_generate.model.providerID` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `experimental.image_generate.model.variant` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `experimental.location_idle_timeout` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S01 |
-| `experimental.machines` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S18 |
-| `experimental.mcp_skills` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `experimental.media_blob` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C05 |
-| `experimental.model_speeds` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `experimental.opencode_api` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | T21 |
-| `experimental.part_rows` | `refused` | `experimental-unadmitted` | #4546 | S01 |
-| `experimental.policies` | `refused` | `keiko-owns-authority` | #3903 | S16, C06 |
-| `experimental.policies.action` | `refused` | `keiko-owns-authority` | #3903 | S16, C06 |
-| `experimental.policies.effect` | `refused` | `keiko-owns-authority` | #3903 | S16, C06 |
-| `experimental.policies.resource` | `refused` | `keiko-owns-authority` | #3903 | S16, C06 |
-| `experimental.portable_shell_scanner` | `refused` | `experimental-unadmitted` | #3901 | S16 |
-| `experimental.project_overlay` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C06 |
-| `experimental.recommended_api` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | T21 |
-| `experimental.sqlite_fts` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S01 |
-| `experimental.subagent_depth` | `refused` | `experimental-unadmitted` | #3903 | T16 |
-| `experimental.todo` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | T19 |
-| `experimental.video_generate` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S14 |
-| `experimental.video_generate.model` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `experimental.video_generate.model.model` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `experimental.video_generate.model.providerID` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `experimental.video_generate.model.variant` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `formatter` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C07 |
-| `formatter.*` | `refused` | `not-yet-implemented` | #3900 | C07 |
-| `formatter.*.command` | `refused` | `not-yet-implemented` | #3900 | C07 |
-| `formatter.*.disabled` | `refused` | `not-yet-implemented` | #3900 | C07 |
-| `formatter.*.environment` | `refused` | `not-yet-implemented` | #3900 | C07 |
-| `formatter.*.environment.*` | `refused` | `not-yet-implemented` | #3900 | C07 |
-| `formatter.*.extensions` | `refused` | `not-yet-implemented` | #3900 | C07 |
-| `instructions` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C03 |
-| `lsp` | `refused` | `producer-inert` | #3900 | T20 |
-| `lsp.*` | `refused` | `producer-inert` | #3900 | T20 |
-| `lsp.*.command` | `refused` | `producer-inert` | #3900 | T20 |
-| `lsp.*.disabled` | `refused` | `producer-inert` | #3900 | T20 |
-| `lsp.*.env` | `refused` | `producer-inert` | #3900 | T20 |
-| `lsp.*.env.*` | `refused` | `producer-inert` | #3900 | T20 |
-| `lsp.*.extensions` | `refused` | `producer-inert` | #3900 | T20 |
-| `lsp.*.initialization` | `refused` | `producer-inert` | #3900 | T20 |
-| `mcp` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.codemode` | `refused` | `not-yet-implemented` | #3903 | C04, T21 |
-| `mcp.servers.*.command` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.cwd` | `refused` | `keiko-owns-workspace-binding` | #3903 | C04 |
-| `mcp.servers.*.disabled` | `keiko-operation` | Operator MCP server registry (`coding-runtime/opencodeNativeMcp.ts`) | - | C04 |
-| `mcp.servers.*.environment` | `keiko-operation` | Operator MCP server registry (`coding-runtime/opencodeNativeMcp.ts`) | - | C04 |
-| `mcp.servers.*.environment.*` | `keiko-operation` | Operator MCP server registry (`coding-runtime/opencodeNativeMcp.ts`) | - | C04 |
-| `mcp.servers.*.headers` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.headers.*` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.oauth` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.oauth.auth_server_metadata_url` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.oauth.callback_port` | `refused` | `keiko-owns-credentials` | #3903 | C04 |
-| `mcp.servers.*.oauth.client_id` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.oauth.client_secret` | `refused` | `keiko-owns-credentials` | #3903 | C04 |
-| `mcp.servers.*.oauth.redirect_uri` | `refused` | `keiko-owns-credentials` | #3903 | C04 |
-| `mcp.servers.*.oauth.scope` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.pool` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.protocol` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp.servers.*.timeout` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp.servers.*.timeout.catalog` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp.servers.*.timeout.execution` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp.servers.*.timeout.startup` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp.servers.*.type` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.servers.*.url` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.timeout` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.timeout.catalog` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `mcp.timeout.execution` | `refused` | `not-yet-implemented` | #3903 | C04 |
-| `mcp.timeout.startup` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C04 |
-| `media` | `refused` | `keiko-owns-configuration` | #3906 | S14 |
-| `media.image` | `refused` | `keiko-owns-configuration` | #3906 | S14 |
-| `media.image.auto_resize` | `refused` | `keiko-owns-configuration` | #3906 | S14 |
-| `media.image.max_base64_bytes` | `refused` | `keiko-owns-configuration` | #3906 | S14 |
-| `media.image.max_height` | `refused` | `keiko-owns-configuration` | #3906 | S14 |
-| `media.image.max_width` | `refused` | `keiko-owns-configuration` | #3906 | S14 |
-| `model` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `model.model` | `refused` | `keiko-owns-configuration` | #3905 | S11, S12 |
-| `model.providerID` | `refused` | `keiko-owns-configuration` | #3905 | S11, S12 |
-| `model.variant` | `refused` | `keiko-owns-configuration` | #3905 | S11, S12 |
-| `permissions` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S16, C08 |
-| `permissions.action` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S16, C08 |
-| `permissions.effect` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S16, C08 |
-| `permissions.resource` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S16, C08 |
-| `plugins` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C05 |
-| `plugins.options` | `refused` | `keiko-owns-authority` | #3903 | C05 |
-| `plugins.package` | `refused` | `keiko-owns-authority` | #3903 | C05 |
-| `policies` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `policies.action` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `policies.effect` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `policies.resource` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.body` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.canonical` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility.cacheFormat` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility.maxTokensField` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility.mediaInput` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility.reasoningField` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.compatibility.requireAssistantAfterTool` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility.requireFinishReason` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility.requireReasoning` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility.streamUsage` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.compatibility.supportsPromptCacheKey` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.env` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `providers.*.headers` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.headers.*` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.body` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.capabilities` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.capabilities.freeform` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `providers.*.models.*.capabilities.input` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.capabilities.output` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.capabilities.reasoning` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.capabilities.reasoning.budget` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.capabilities.reasoning.budget.max` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.capabilities.reasoning.budget.min` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.capabilities.reasoning.effort` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.capabilities.reasoning.supported` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.capabilities.reasoning.toggle` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.capabilities.temperature` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.capabilities.tools` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.compatibility` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.cacheFormat` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.maxTokensField` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.mediaInput` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.reasoningField` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.compatibility.requireAssistantAfterTool` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.requireFinishReason` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.requireReasoning` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.streamUsage` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.supportsEffortUpdates` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.supportsPromptCacheKey` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.compatibility.supportsThinkingBlockBinding` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.cost` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.cost.cache` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.cost.cache.read` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.cost.cache.write` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.cost.input` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.cost.output` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.cost.tier` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.cost.tier.size` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.cost.tier.type` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.disabled` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.family` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.headers` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `providers.*.models.*.headers.*` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `providers.*.models.*.limit` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.limit.context` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.limit.input` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.limit.output` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.modelID` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.name` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.models.*.package` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.releaseDate` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.settings` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.settings.*` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.settings.cache` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.settings.cache.ttl` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.settings.cache.warming` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `providers.*.models.*.settings.cache.warming.duration` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `providers.*.models.*.settings.cache.warming.interval` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `providers.*.models.*.settings.compaction` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.settings.compaction.type` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.settings.encoding` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.type` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.models.*.variants` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.variants.body` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.variants.headers` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `providers.*.models.*.variants.headers.*` | `refused` | `keiko-owns-credentials` | #3905 | S11 |
-| `providers.*.models.*.variants.id` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.variants.settings` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.variants.settings.*` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.variants.settings.compaction` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.variants.settings.compaction.type` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.models.*.variants.settings.encoding` | `refused` | `keiko-owns-configuration` | #3905 | S12 |
-| `providers.*.name` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.package` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.settings` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.settings.*` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.settings.cache` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.settings.cache.ttl` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.settings.cache.warming` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `providers.*.settings.cache.warming.duration` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `providers.*.settings.cache.warming.interval` | `refused` | `keiko-owns-configuration` | #4546 | S11 |
-| `providers.*.settings.chunkTimeout` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.settings.compaction` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.settings.compaction.type` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.settings.encoding` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.settings.headerTimeout` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S11 |
-| `providers.*.settings.timeout` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `providers.*.settings.tls` | `refused` | `keiko-owns-credentials` | #4546 | S11 |
-| `providers.*.settings.tls.cert` | `refused` | `keiko-owns-credentials` | #4546 | S11 |
-| `providers.*.settings.tls.key` | `refused` | `keiko-owns-credentials` | #4546 | S11 |
-| `providers.*.settings.tls.passphrase` | `refused` | `keiko-owns-credentials` | #4546 | S11 |
-| `providers.*.settings.transport` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `references` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C08 |
-| `references.*` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C08 |
-| `references.*.branch` | `refused` | `leaves-machine` | #3902 | C08 |
-| `references.*.description` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C08 |
-| `references.*.hidden` | `refused` | `keiko-owns-configuration` | #3900 | C08 |
-| `references.*.path` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | C08 |
-| `references.*.repository` | `refused` | `leaves-machine` | #3902 | C08 |
-| `share` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S05 |
-| `shell` | `refused` | `keiko-owns-configuration` | #3901 | T10, T11 |
-| `skills` | `refused` | `keiko-owns-configuration` | #3903 | T17, C06 |
-| `snapshots` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S04 |
-| `timezone` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `tool_output` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S09 |
-| `tool_output.max_bytes` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S09 |
-| `tool_output.max_lines` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S09 |
-| `update` | `keiko-set` | native profile (`opencodeLaunchProfile.ts`) | - | S06 |
-| `username` | `refused` | `keiko-owns-configuration` | #3906 | C06 |
-| `warming` | `refused` | `keiko-owns-configuration` | #3905 | S10 |
-| `warming.duration` | `refused` | `keiko-owns-configuration` | #3905 | S10 |
-| `warming.interval` | `refused` | `keiko-owns-configuration` | #3905 | S10 |
-| `warming.prompt` | `refused` | `keiko-owns-configuration` | #3905 | S10 |
-| `watcher` | `refused` | `keiko-owns-configuration` | #3900 | C06 |
-| `watcher.ignore` | `refused` | `keiko-owns-configuration` | #3900 | C06 |
-| `websearch` | `refused` | `leaves-machine` | #3900 | T15 |
-| `websearch.provider` | `refused` | `leaves-machine` | #3900 | T15 |
-| `worktree` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17 |
-| `worktree.directory` | `refused` | `keiko-owns-workspace-binding` | #3902 | S17 |
+| Setting                                                           | Disposition       | Detail                                                                                            | Owner | Rows     |
+| ----------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------- | ----- | -------- |
+| `$schema`                                                         | `refused`         | `keiko-owns-configuration`                                                                        | #3903 | C06      |
+| `agents`                                                          | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | -     | C01, C06 |
+| `agents.*`                                                        | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | -     | C01, C06 |
+| `agents.*.color`                                                  | `refused`         | `not-yet-implemented`                                                                             | #3903 | C01      |
+| `agents.*.description`                                            | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | -     | C01, C06 |
+| `agents.*.disabled`                                               | `refused`         | `not-yet-implemented`                                                                             | #3903 | C01      |
+| `agents.*.hidden`                                                 | `refused`         | `not-yet-implemented`                                                                             | #3903 | C01      |
+| `agents.*.mode`                                                   | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | -     | C01, C06 |
+| `agents.*.model`                                                  | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C01, S11 |
+| `agents.*.model.model`                                            | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C01, S11 |
+| `agents.*.model.providerID`                                       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C01, S11 |
+| `agents.*.model.variant`                                          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C01, S11 |
+| `agents.*.permissions`                                            | `refused`         | `keiko-owns-authority`                                                                            | #3903 | C01, S16 |
+| `agents.*.permissions.action`                                     | `refused`         | `keiko-owns-authority`                                                                            | #3903 | C01, S16 |
+| `agents.*.permissions.effect`                                     | `refused`         | `keiko-owns-authority`                                                                            | #3903 | C01, S16 |
+| `agents.*.permissions.resource`                                   | `refused`         | `keiko-owns-authority`                                                                            | #3903 | C01, S16 |
+| `agents.*.request`                                                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C01, S11 |
+| `agents.*.request.body`                                           | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C01, S11 |
+| `agents.*.request.headers`                                        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C01, S11 |
+| `agents.*.request.headers.*`                                      | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C01, S11 |
+| `agents.*.steps`                                                  | `refused`         | `not-yet-implemented`                                                                             | #3903 | C01      |
+| `agents.*.system`                                                 | `keiko-operation` | Repository items, sanitized Markdown subagents (`coding-runtime/codingRuntimeRepositoryItems.ts`) | -     | C01, C06 |
+| `automations`                                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C09      |
+| `commands`                                                        | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`)  | -     | C02, C06 |
+| `commands.*`                                                      | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`)  | -     | C02, C06 |
+| `commands.*.agent`                                                | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`)  | -     | C02, C06 |
+| `commands.*.description`                                          | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`)  | -     | C02, C06 |
+| `commands.*.model`                                                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C02, S11 |
+| `commands.*.model.model`                                          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C02, S11 |
+| `commands.*.model.providerID`                                     | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C02, S11 |
+| `commands.*.model.variant`                                        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | C02, S11 |
+| `commands.*.subagent`                                             | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`)  | -     | C02, C06 |
+| `commands.*.subtask`                                              | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`)  | -     | C02, C06 |
+| `commands.*.template`                                             | `keiko-operation` | Repository items, sanitized Markdown commands (`coding-runtime/codingRuntimeRepositoryItems.ts`)  | -     | C02, C06 |
+| `compaction`                                                      | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S08      |
+| `compaction.auto`                                                 | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S08      |
+| `compaction.background`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S08      |
+| `compaction.buffer`                                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S08      |
+| `compaction.keep`                                                 | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S08      |
+| `compaction.keep.tokens`                                          | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S08      |
+| `default_agent`                                                   | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C01      |
+| `enterprise`                                                      | `refused`         | `leaves-machine`                                                                                  | #3904 | S05      |
+| `enterprise.url`                                                  | `refused`         | `leaves-machine`                                                                                  | #3904 | S05      |
+| `experimental`                                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T19      |
+| `experimental.all_flags`                                          | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
+| `experimental.artifacts`                                          | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
+| `experimental.codemode_vm`                                        | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
+| `experimental.compaction_jobs`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S08      |
+| `experimental.console_watches`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C06      |
+| `experimental.full_codemode`                                      | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
+| `experimental.home_memory`                                        | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C03      |
+| `experimental.image_generate`                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
+| `experimental.image_generate.model`                               | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `experimental.image_generate.model.model`                         | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `experimental.image_generate.model.providerID`                    | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `experimental.image_generate.model.variant`                       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `experimental.location_idle_timeout`                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S01      |
+| `experimental.machines`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S18      |
+| `experimental.mcp_skills`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `experimental.media_blob`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
+| `experimental.model_speeds`                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `experimental.opencode_api`                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
+| `experimental.part_rows`                                          | `refused`         | `experimental-unadmitted`                                                                         | #4546 | S01      |
+| `experimental.policies`                                           | `refused`         | `keiko-owns-authority`                                                                            | #3903 | S16, C06 |
+| `experimental.policies.action`                                    | `refused`         | `keiko-owns-authority`                                                                            | #3903 | S16, C06 |
+| `experimental.policies.effect`                                    | `refused`         | `keiko-owns-authority`                                                                            | #3903 | S16, C06 |
+| `experimental.policies.resource`                                  | `refused`         | `keiko-owns-authority`                                                                            | #3903 | S16, C06 |
+| `experimental.portable_shell_scanner`                             | `refused`         | `experimental-unadmitted`                                                                         | #3901 | S16      |
+| `experimental.project_overlay`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C06      |
+| `experimental.recommended_api`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
+| `experimental.sqlite_fts`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S01      |
+| `experimental.subagent_depth`                                     | `refused`         | `experimental-unadmitted`                                                                         | #3903 | T16      |
+| `experimental.todo`                                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T19      |
+| `experimental.video_generate`                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S14      |
+| `experimental.video_generate.model`                               | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `experimental.video_generate.model.model`                         | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `experimental.video_generate.model.providerID`                    | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `experimental.video_generate.model.variant`                       | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `formatter`                                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C07      |
+| `formatter.*`                                                     | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
+| `formatter.*.command`                                             | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
+| `formatter.*.disabled`                                            | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
+| `formatter.*.environment`                                         | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
+| `formatter.*.environment.*`                                       | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
+| `formatter.*.extensions`                                          | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
+| `instructions`                                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C03      |
+| `lsp`                                                             | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
+| `lsp.*`                                                           | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
+| `lsp.*.command`                                                   | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
+| `lsp.*.disabled`                                                  | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
+| `lsp.*.env`                                                       | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
+| `lsp.*.env.*`                                                     | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
+| `lsp.*.extensions`                                                | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
+| `lsp.*.initialization`                                            | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
+| `mcp`                                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers`                                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*`                                                   | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.codemode`                                          | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04, T21 |
+| `mcp.servers.*.command`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.cwd`                                               | `refused`         | `keiko-owns-workspace-binding`                                                                    | #3903 | C04      |
+| `mcp.servers.*.disabled`                                          | `keiko-operation` | Operator MCP server registry (`coding-runtime/opencodeNativeMcp.ts`)                              | -     | C04      |
+| `mcp.servers.*.environment`                                       | `keiko-operation` | Operator MCP server registry (`coding-runtime/opencodeNativeMcp.ts`)                              | -     | C04      |
+| `mcp.servers.*.environment.*`                                     | `keiko-operation` | Operator MCP server registry (`coding-runtime/opencodeNativeMcp.ts`)                              | -     | C04      |
+| `mcp.servers.*.headers`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.headers.*`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.oauth`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.oauth.auth_server_metadata_url`                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.oauth.callback_port`                               | `refused`         | `keiko-owns-credentials`                                                                          | #3903 | C04      |
+| `mcp.servers.*.oauth.client_id`                                   | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.oauth.client_secret`                               | `refused`         | `keiko-owns-credentials`                                                                          | #3903 | C04      |
+| `mcp.servers.*.oauth.redirect_uri`                                | `refused`         | `keiko-owns-credentials`                                                                          | #3903 | C04      |
+| `mcp.servers.*.oauth.scope`                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.pool`                                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.protocol`                                          | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
+| `mcp.servers.*.timeout`                                           | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
+| `mcp.servers.*.timeout.catalog`                                   | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
+| `mcp.servers.*.timeout.execution`                                 | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
+| `mcp.servers.*.timeout.startup`                                   | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
+| `mcp.servers.*.type`                                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.url`                                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.timeout`                                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.timeout.catalog`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.timeout.execution`                                           | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
+| `mcp.timeout.startup`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `media`                                                           | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |
+| `media.image`                                                     | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |
+| `media.image.auto_resize`                                         | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |
+| `media.image.max_base64_bytes`                                    | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |
+| `media.image.max_height`                                          | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |
+| `media.image.max_width`                                           | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |
+| `model`                                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `model.model`                                                     | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11, S12 |
+| `model.providerID`                                                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11, S12 |
+| `model.variant`                                                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11, S12 |
+| `permissions`                                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S16, C08 |
+| `permissions.action`                                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S16, C08 |
+| `permissions.effect`                                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S16, C08 |
+| `permissions.resource`                                            | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S16, C08 |
+| `plugins`                                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
+| `plugins.options`                                                 | `refused`         | `keiko-owns-authority`                                                                            | #3903 | C05      |
+| `plugins.package`                                                 | `refused`         | `keiko-owns-authority`                                                                            | #3903 | C05      |
+| `policies`                                                        | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `policies.action`                                                 | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `policies.effect`                                                 | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `policies.resource`                                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers`                                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*`                                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.body`                                                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.canonical`                                           | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility`                                       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.cacheFormat`                           | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.maxTokensField`                        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.mediaInput`                            | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.reasoningField`                        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.compatibility.requireAssistantAfterTool`             | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.requireFinishReason`                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.requireReasoning`                      | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.streamUsage`                           | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.supportsPromptCacheKey`                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.env`                                                 | `refused`         | `keiko-owns-credentials`                                                                          | #3905 | S11      |
+| `providers.*.headers`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.headers.*`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models`                                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*`                                            | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.body`                                       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.capabilities`                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.capabilities.freeform`                      | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `providers.*.models.*.capabilities.input`                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.capabilities.output`                        | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.capabilities.reasoning`                     | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.capabilities.reasoning.budget`              | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.capabilities.reasoning.budget.max`          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.capabilities.reasoning.budget.min`          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.capabilities.reasoning.effort`              | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.capabilities.reasoning.supported`           | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.capabilities.reasoning.toggle`              | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.capabilities.temperature`                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.capabilities.tools`                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.compatibility`                              | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.cacheFormat`                  | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.maxTokensField`               | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.mediaInput`                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.reasoningField`               | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.compatibility.requireAssistantAfterTool`    | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.requireFinishReason`          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.requireReasoning`             | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.streamUsage`                  | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.supportsEffortUpdates`        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.supportsPromptCacheKey`       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.supportsThinkingBlockBinding` | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.cost`                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.cost.cache`                                 | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.cost.cache.read`                            | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.cost.cache.write`                           | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.cost.input`                                 | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.cost.output`                                | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.cost.tier`                                  | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.cost.tier.size`                             | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.cost.tier.type`                             | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.disabled`                                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.family`                                     | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.headers`                                    | `refused`         | `keiko-owns-credentials`                                                                          | #3905 | S11      |
+| `providers.*.models.*.headers.*`                                  | `refused`         | `keiko-owns-credentials`                                                                          | #3905 | S11      |
+| `providers.*.models.*.limit`                                      | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.limit.context`                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.limit.input`                                | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.limit.output`                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.modelID`                                    | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.name`                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.models.*.package`                                    | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.releaseDate`                                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.settings`                                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.settings.*`                                 | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.settings.cache`                             | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.settings.cache.ttl`                         | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.settings.cache.warming`                     | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `providers.*.models.*.settings.cache.warming.duration`            | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `providers.*.models.*.settings.cache.warming.interval`            | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `providers.*.models.*.settings.compaction`                        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.settings.compaction.type`                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.settings.encoding`                          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.type`                                       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.variants`                                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.variants.body`                              | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.variants.headers`                           | `refused`         | `keiko-owns-credentials`                                                                          | #3905 | S11      |
+| `providers.*.models.*.variants.headers.*`                         | `refused`         | `keiko-owns-credentials`                                                                          | #3905 | S11      |
+| `providers.*.models.*.variants.id`                                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.variants.settings`                          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.variants.settings.*`                        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.variants.settings.compaction`               | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.variants.settings.compaction.type`          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.models.*.variants.settings.encoding`                 | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S12      |
+| `providers.*.name`                                                | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.package`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.settings`                                            | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.settings.*`                                          | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.settings.cache`                                      | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.settings.cache.ttl`                                  | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.settings.cache.warming`                              | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `providers.*.settings.cache.warming.duration`                     | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `providers.*.settings.cache.warming.interval`                     | `refused`         | `keiko-owns-configuration`                                                                        | #4546 | S11      |
+| `providers.*.settings.chunkTimeout`                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.settings.compaction`                                 | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.settings.compaction.type`                            | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.settings.encoding`                                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.settings.headerTimeout`                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.settings.timeout`                                    | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.settings.tls`                                        | `refused`         | `keiko-owns-credentials`                                                                          | #4546 | S11      |
+| `providers.*.settings.tls.cert`                                   | `refused`         | `keiko-owns-credentials`                                                                          | #4546 | S11      |
+| `providers.*.settings.tls.key`                                    | `refused`         | `keiko-owns-credentials`                                                                          | #4546 | S11      |
+| `providers.*.settings.tls.passphrase`                             | `refused`         | `keiko-owns-credentials`                                                                          | #4546 | S11      |
+| `providers.*.settings.transport`                                  | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `references`                                                      | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C08      |
+| `references.*`                                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C08      |
+| `references.*.branch`                                             | `refused`         | `leaves-machine`                                                                                  | #3902 | C08      |
+| `references.*.description`                                        | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C08      |
+| `references.*.hidden`                                             | `refused`         | `keiko-owns-configuration`                                                                        | #3900 | C08      |
+| `references.*.path`                                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C08      |
+| `references.*.repository`                                         | `refused`         | `leaves-machine`                                                                                  | #3902 | C08      |
+| `share`                                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S05      |
+| `shell`                                                           | `refused`         | `keiko-owns-configuration`                                                                        | #3901 | T10, T11 |
+| `skills`                                                          | `refused`         | `keiko-owns-configuration`                                                                        | #3903 | T17, C06 |
+| `snapshots`                                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S04      |
+| `timezone`                                                        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `tool_output`                                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S09      |
+| `tool_output.max_bytes`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S09      |
+| `tool_output.max_lines`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S09      |
+| `update`                                                          | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S06      |
+| `username`                                                        | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | C06      |
+| `warming`                                                         | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S10      |
+| `warming.duration`                                                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S10      |
+| `warming.interval`                                                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S10      |
+| `warming.prompt`                                                  | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S10      |
+| `watcher`                                                         | `refused`         | `keiko-owns-configuration`                                                                        | #3900 | C06      |
+| `watcher.ignore`                                                  | `refused`         | `keiko-owns-configuration`                                                                        | #3900 | C06      |
+| `websearch`                                                       | `refused`         | `leaves-machine`                                                                                  | #3900 | T15      |
+| `websearch.provider`                                              | `refused`         | `leaves-machine`                                                                                  | #3900 | T15      |
+| `worktree`                                                        | `refused`         | `keiko-owns-workspace-binding`                                                                    | #3902 | S17      |
+| `worktree.directory`                                              | `refused`         | `keiko-owns-workspace-binding`                                                                    | #3902 | S17      |
 
 <!-- configuration-inventory:end -->
 
@@ -1474,119 +1474,119 @@ skills itself as sanitized copies (T17).
 
 <!-- plugin-inventory:begin -->
 
-| Disposition | Plugins |
-| --- | --- |
-| `native` | 31 |
-| `configuration` | 21 |
-| `refused` | 50 |
-| Total | 102 |
+| Disposition     | Plugins |
+| --------------- | ------- |
+| `native`        | 31      |
+| `configuration` | 21      |
+| `refused`       | 50      |
+| Total           | 102     |
 
 #### Built-in plugins (102)
 
-| Plugin | Disposition | Detail | Owner | Rows |
-| --- | --- | --- | --- | --- |
-| `opencode.agent` | `native` | runs as in standalone OpenCode | - | C01 |
-| `opencode.browser` | `refused` | `host-surface` | #3899 | T21, T22 |
-| `opencode.command` | `native` | runs as in standalone OpenCode | - | C02 |
-| `opencode.config.agent` | `configuration` | applies `agents` | - | C01 |
-| `opencode.config.command` | `configuration` | applies `commands` | - | C02 |
-| `opencode.config.compaction` | `configuration` | applies `compaction` | - | S08 |
-| `opencode.config.compatibility` | `refused` | `keiko-owns-configuration` | #3903 | T17, C06 |
-| `opencode.config.formatter` | `configuration` | applies `formatter` | - | C07 |
-| `opencode.config.image` | `configuration` | applies `media` | - | S14 |
-| `opencode.config.instruction` | `configuration` | applies `instructions` | - | C03 |
-| `opencode.config.location-watcher` | `configuration` | applies `watcher` | - | C06 |
-| `opencode.config.mcp` | `configuration` | applies `mcp` | - | C04 |
-| `opencode.config.policy` | `configuration` | applies `policies` | - | S11 |
-| `opencode.config.provider` | `configuration` | applies `providers` | - | S11 |
-| `opencode.config.reference` | `configuration` | applies `references` | - | C08 |
-| `opencode.config.session-search` | `configuration` | applies `experimental.sqlite_fts` | - | S01 |
-| `opencode.config.shell` | `configuration` | applies `shell` | - | T10, T11 |
-| `opencode.config.skill` | `configuration` | applies `skills` | - | T17 |
-| `opencode.config.snapshot` | `configuration` | applies `snapshots` | - | S04 |
-| `opencode.config.tool-output` | `configuration` | applies `tool_output` | - | S09 |
-| `opencode.config.websearch` | `configuration` | applies `websearch` | - | T15 |
-| `opencode.config.worktree` | `configuration` | applies `worktree` | - | S17 |
-| `opencode.fork-notice` | `refused` | `experimental-unadmitted` | #4546 | S03 |
-| `opencode.goal` | `refused` | `not-yet-implemented` | #4271 | C02 |
-| `opencode.home-memory` | `refused` | `experimental-unadmitted` | #4546 | C03 |
-| `opencode.mcp.codemode.defaults` | `configuration` | applies `mcp.servers.*.codemode` | - | C04, T21 |
-| `opencode.mcp.skill` | `refused` | `experimental-unadmitted` | #4546 | C04, T17 |
-| `opencode.models.dev` | `refused` | `leaves-machine` | #3905 | S11 |
-| `opencode.plan` | `native` | runs as in standalone OpenCode | - | C01 |
-| `opencode.prompt.anthropic` | `native` | runs as in standalone OpenCode | - | S11 |
-| `opencode.prompt.arcee` | `native` | runs as in standalone OpenCode | - | S11 |
-| `opencode.prompt.identity` | `native` | runs as in standalone OpenCode | - | S11 |
-| `opencode.prompt.kimi` | `native` | runs as in standalone OpenCode | - | S11 |
-| `opencode.prompt.meta` | `native` | runs as in standalone OpenCode | - | S11 |
-| `opencode.prompt.openai` | `native` | runs as in standalone OpenCode | - | S11 |
-| `opencode.prompt.verbosity` | `native` | runs as in standalone OpenCode | - | S11 |
-| `opencode.provider.amazon.bedrock` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.azure` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.cerebras` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.chatgpt` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.claude-agent` | `refused` | `keiko-owns-configuration` | #4271 | S11 |
-| `opencode.provider.cloudflare.ai.gateway` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.cloudflare.workers.ai` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.databricks` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.digitalocean` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.dynamic` | `native` | runs as in standalone OpenCode | - | S11 |
-| `opencode.provider.github.copilot` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.gitlab` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.google.vertex` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.kilo` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.llmgateway` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.lmstudio` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.modal` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.neon` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.nvidia` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.ollama` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.openai` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.openai-context-caps` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.opencode` | `refused` | `leaves-machine` | #3905 | S11 |
-| `opencode.provider.openrouter` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.poe` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.prompt-cache-key` | `configuration` | applies `providers.*.compatibility.supportsPromptCacheKey` | - | S11 |
-| `opencode.provider.sap.ai.core` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.snowflake.cortex` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.vllm` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.xai` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.provider.zenmux` | `refused` | `keiko-owns-configuration` | #3905 | S11 |
-| `opencode.skill` | `native` | runs as in standalone OpenCode | - | T17 |
-| `opencode.tool.artifact` | `refused` | `experimental-unadmitted` | #4271 | C05 |
-| `opencode.tool.automation` | `native` | runs as in standalone OpenCode | - | C09 |
-| `opencode.tool.cd` | `refused` | `keiko-owns-workspace-binding` | #4546 | S18 |
-| `opencode.tool.edit` | `native` | runs as in standalone OpenCode | - | T05 |
-| `opencode.tool.glob` | `native` | runs as in standalone OpenCode | - | T03 |
-| `opencode.tool.grep` | `native` | runs as in standalone OpenCode | - | T04 |
-| `opencode.tool.image-generate` | `refused` | `experimental-unadmitted` | #4271 | C05 |
-| `opencode.tool.input.repair` | `native` | runs as in standalone OpenCode | - | S01 |
-| `opencode.tool.machine` | `refused` | `leaves-machine` | #4546 | S18 |
-| `opencode.tool.patch` | `native` | runs as in standalone OpenCode | - | T08 |
-| `opencode.tool.question` | `native` | runs as in standalone OpenCode | - | T18 |
-| `opencode.tool.read` | `native` | runs as in standalone OpenCode | - | T01, T02 |
-| `opencode.tool.session-interrupt` | `refused` | `experimental-unadmitted` | #4546 | S01 |
-| `opencode.tool.session-search` | `refused` | `experimental-unadmitted` | #4546 | S01 |
-| `opencode.tool.shell` | `native` | runs as in standalone OpenCode | - | T10, T11, T12, T13 |
-| `opencode.tool.skill` | `native` | runs as in standalone OpenCode | - | T17 |
-| `opencode.tool.subagent` | `native` | runs as in standalone OpenCode | - | T16 |
-| `opencode.tool.todo` | `native` | runs as in standalone OpenCode | - | T19 |
-| `opencode.tool.video-generate` | `refused` | `experimental-unadmitted` | #4546 | S14 |
-| `opencode.tool.webfetch` | `native` | runs as in standalone OpenCode | - | T14 |
-| `opencode.tool.websearch` | `native` | runs as in standalone OpenCode | - | T15 |
-| `opencode.tool.write` | `native` | runs as in standalone OpenCode | - | T06, T07 |
-| `opencode.tools` | `native` | runs as in standalone OpenCode | - | T21, T22 |
-| `opencode.tools.mcp-events` | `refused` | `experimental-unadmitted` | #4546 | C04, C09 |
-| `opencode.tools.mcp-resources` | `native` | runs as in standalone OpenCode | - | C04, T21 |
-| `opencode.vcs.git` | `native` | runs as in standalone OpenCode | - | T12, S17 |
-| `opencode.vcs.hg` | `native` | runs as in standalone OpenCode | - | T12, S17 |
-| `opencode.warming` | `configuration` | applies `warming` | - | S10 |
-| `opencode.websearch.exa` | `refused` | `leaves-machine` | #3900 | T15 |
-| `opencode.websearch.firecrawl` | `refused` | `leaves-machine` | #3900 | T15 |
-| `opencode.websearch.parallel` | `refused` | `leaves-machine` | #3900 | T15 |
-| `opencode.websearch.tavily` | `refused` | `leaves-machine` | #3900 | T15 |
-| `opencode.websearch.tinyfish` | `refused` | `leaves-machine` | #3900 | T15 |
-| `opencode.wellknown` | `refused` | `leaves-machine` | #3905 | S11 |
+| Plugin                                    | Disposition     | Detail                                                     | Owner | Rows               |
+| ----------------------------------------- | --------------- | ---------------------------------------------------------- | ----- | ------------------ |
+| `opencode.agent`                          | `native`        | runs as in standalone OpenCode                             | -     | C01                |
+| `opencode.browser`                        | `refused`       | `host-surface`                                             | #3899 | T21, T22           |
+| `opencode.command`                        | `native`        | runs as in standalone OpenCode                             | -     | C02                |
+| `opencode.config.agent`                   | `configuration` | applies `agents`                                           | -     | C01                |
+| `opencode.config.command`                 | `configuration` | applies `commands`                                         | -     | C02                |
+| `opencode.config.compaction`              | `configuration` | applies `compaction`                                       | -     | S08                |
+| `opencode.config.compatibility`           | `refused`       | `keiko-owns-configuration`                                 | #3903 | T17, C06           |
+| `opencode.config.formatter`               | `configuration` | applies `formatter`                                        | -     | C07                |
+| `opencode.config.image`                   | `configuration` | applies `media`                                            | -     | S14                |
+| `opencode.config.instruction`             | `configuration` | applies `instructions`                                     | -     | C03                |
+| `opencode.config.location-watcher`        | `configuration` | applies `watcher`                                          | -     | C06                |
+| `opencode.config.mcp`                     | `configuration` | applies `mcp`                                              | -     | C04                |
+| `opencode.config.policy`                  | `configuration` | applies `policies`                                         | -     | S11                |
+| `opencode.config.provider`                | `configuration` | applies `providers`                                        | -     | S11                |
+| `opencode.config.reference`               | `configuration` | applies `references`                                       | -     | C08                |
+| `opencode.config.session-search`          | `configuration` | applies `experimental.sqlite_fts`                          | -     | S01                |
+| `opencode.config.shell`                   | `configuration` | applies `shell`                                            | -     | T10, T11           |
+| `opencode.config.skill`                   | `configuration` | applies `skills`                                           | -     | T17                |
+| `opencode.config.snapshot`                | `configuration` | applies `snapshots`                                        | -     | S04                |
+| `opencode.config.tool-output`             | `configuration` | applies `tool_output`                                      | -     | S09                |
+| `opencode.config.websearch`               | `configuration` | applies `websearch`                                        | -     | T15                |
+| `opencode.config.worktree`                | `configuration` | applies `worktree`                                         | -     | S17                |
+| `opencode.fork-notice`                    | `refused`       | `experimental-unadmitted`                                  | #4546 | S03                |
+| `opencode.goal`                           | `refused`       | `not-yet-implemented`                                      | #4271 | C02                |
+| `opencode.home-memory`                    | `refused`       | `experimental-unadmitted`                                  | #4546 | C03                |
+| `opencode.mcp.codemode.defaults`          | `configuration` | applies `mcp.servers.*.codemode`                           | -     | C04, T21           |
+| `opencode.mcp.skill`                      | `refused`       | `experimental-unadmitted`                                  | #4546 | C04, T17           |
+| `opencode.models.dev`                     | `refused`       | `leaves-machine`                                           | #3905 | S11                |
+| `opencode.plan`                           | `native`        | runs as in standalone OpenCode                             | -     | C01                |
+| `opencode.prompt.anthropic`               | `native`        | runs as in standalone OpenCode                             | -     | S11                |
+| `opencode.prompt.arcee`                   | `native`        | runs as in standalone OpenCode                             | -     | S11                |
+| `opencode.prompt.identity`                | `native`        | runs as in standalone OpenCode                             | -     | S11                |
+| `opencode.prompt.kimi`                    | `native`        | runs as in standalone OpenCode                             | -     | S11                |
+| `opencode.prompt.meta`                    | `native`        | runs as in standalone OpenCode                             | -     | S11                |
+| `opencode.prompt.openai`                  | `native`        | runs as in standalone OpenCode                             | -     | S11                |
+| `opencode.prompt.verbosity`               | `native`        | runs as in standalone OpenCode                             | -     | S11                |
+| `opencode.provider.amazon.bedrock`        | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.azure`                 | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.cerebras`              | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.chatgpt`               | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.claude-agent`          | `refused`       | `keiko-owns-configuration`                                 | #4271 | S11                |
+| `opencode.provider.cloudflare.ai.gateway` | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.cloudflare.workers.ai` | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.databricks`            | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.digitalocean`          | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.dynamic`               | `native`        | runs as in standalone OpenCode                             | -     | S11                |
+| `opencode.provider.github.copilot`        | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.gitlab`                | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.google.vertex`         | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.kilo`                  | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.llmgateway`            | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.lmstudio`              | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.modal`                 | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.neon`                  | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.nvidia`                | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.ollama`                | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.openai`                | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.openai-context-caps`   | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.opencode`              | `refused`       | `leaves-machine`                                           | #3905 | S11                |
+| `opencode.provider.openrouter`            | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.poe`                   | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.prompt-cache-key`      | `configuration` | applies `providers.*.compatibility.supportsPromptCacheKey` | -     | S11                |
+| `opencode.provider.sap.ai.core`           | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.snowflake.cortex`      | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.vllm`                  | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.xai`                   | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.zenmux`                | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.skill`                          | `native`        | runs as in standalone OpenCode                             | -     | T17                |
+| `opencode.tool.artifact`                  | `refused`       | `experimental-unadmitted`                                  | #4271 | C05                |
+| `opencode.tool.automation`                | `native`        | runs as in standalone OpenCode                             | -     | C09                |
+| `opencode.tool.cd`                        | `refused`       | `keiko-owns-workspace-binding`                             | #4546 | S18                |
+| `opencode.tool.edit`                      | `native`        | runs as in standalone OpenCode                             | -     | T05                |
+| `opencode.tool.glob`                      | `native`        | runs as in standalone OpenCode                             | -     | T03                |
+| `opencode.tool.grep`                      | `native`        | runs as in standalone OpenCode                             | -     | T04                |
+| `opencode.tool.image-generate`            | `refused`       | `experimental-unadmitted`                                  | #4271 | C05                |
+| `opencode.tool.input.repair`              | `native`        | runs as in standalone OpenCode                             | -     | S01                |
+| `opencode.tool.machine`                   | `refused`       | `leaves-machine`                                           | #4546 | S18                |
+| `opencode.tool.patch`                     | `native`        | runs as in standalone OpenCode                             | -     | T08                |
+| `opencode.tool.question`                  | `native`        | runs as in standalone OpenCode                             | -     | T18                |
+| `opencode.tool.read`                      | `native`        | runs as in standalone OpenCode                             | -     | T01, T02           |
+| `opencode.tool.session-interrupt`         | `refused`       | `experimental-unadmitted`                                  | #4546 | S01                |
+| `opencode.tool.session-search`            | `refused`       | `experimental-unadmitted`                                  | #4546 | S01                |
+| `opencode.tool.shell`                     | `native`        | runs as in standalone OpenCode                             | -     | T10, T11, T12, T13 |
+| `opencode.tool.skill`                     | `native`        | runs as in standalone OpenCode                             | -     | T17                |
+| `opencode.tool.subagent`                  | `native`        | runs as in standalone OpenCode                             | -     | T16                |
+| `opencode.tool.todo`                      | `native`        | runs as in standalone OpenCode                             | -     | T19                |
+| `opencode.tool.video-generate`            | `refused`       | `experimental-unadmitted`                                  | #4546 | S14                |
+| `opencode.tool.webfetch`                  | `native`        | runs as in standalone OpenCode                             | -     | T14                |
+| `opencode.tool.websearch`                 | `native`        | runs as in standalone OpenCode                             | -     | T15                |
+| `opencode.tool.write`                     | `native`        | runs as in standalone OpenCode                             | -     | T06, T07           |
+| `opencode.tools`                          | `native`        | runs as in standalone OpenCode                             | -     | T21, T22           |
+| `opencode.tools.mcp-events`               | `refused`       | `experimental-unadmitted`                                  | #4546 | C04, C09           |
+| `opencode.tools.mcp-resources`            | `native`        | runs as in standalone OpenCode                             | -     | C04, T21           |
+| `opencode.vcs.git`                        | `native`        | runs as in standalone OpenCode                             | -     | T12, S17           |
+| `opencode.vcs.hg`                         | `native`        | runs as in standalone OpenCode                             | -     | T12, S17           |
+| `opencode.warming`                        | `configuration` | applies `warming`                                          | -     | S10                |
+| `opencode.websearch.exa`                  | `refused`       | `leaves-machine`                                           | #3900 | T15                |
+| `opencode.websearch.firecrawl`            | `refused`       | `leaves-machine`                                           | #3900 | T15                |
+| `opencode.websearch.parallel`             | `refused`       | `leaves-machine`                                           | #3900 | T15                |
+| `opencode.websearch.tavily`               | `refused`       | `leaves-machine`                                           | #3900 | T15                |
+| `opencode.websearch.tinyfish`             | `refused`       | `leaves-machine`                                           | #3900 | T15                |
+| `opencode.wellknown`                      | `refused`       | `leaves-machine`                                           | #3905 | S11                |
 
 <!-- plugin-inventory:end -->
 

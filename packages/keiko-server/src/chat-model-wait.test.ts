@@ -26,9 +26,9 @@ function harness(writable = true): {
   return { frames, lines, trace };
 }
 
-function observe(trace: ReturnType<typeof chatModelWaitTrace>): NonNullable<
-  ReturnType<typeof chatModelWaitTrace>["policy"]["retryObserver"]
-> {
+function observe(
+  trace: ReturnType<typeof chatModelWaitTrace>,
+): NonNullable<ReturnType<typeof chatModelWaitTrace>["policy"]["retryObserver"]> {
   const observer = trace.policy.retryObserver;
   if (observer === undefined) throw new Error("expected an observer");
   return observer;
@@ -50,7 +50,10 @@ describe("a Chat turn that waits for an overloaded model gateway", () => {
     observer({ kind: "settled", outcome: "answered" });
     expect(frames).toEqual(["retrying", "recovered"]);
     const proofs = lines.map((line) =>
-      expectActivityLogProof("chat.stream.model-status.emitted-line", formatActivityLogProofLine(line)),
+      expectActivityLogProof(
+        "chat.stream.model-status.emitted-line",
+        formatActivityLogProofLine(line),
+      ),
     );
     expect(proofs).toEqual([
       expect.objectContaining({

@@ -3167,7 +3167,10 @@ export function isModelSpeedThresholds(value: unknown): value is ModelSpeedThres
 export function modelSpeedThresholdsFrom(
   fast: string | undefined,
   slow: string | undefined,
-): { readonly thresholds: ModelSpeedThresholds; readonly source: "configured" | "default" | "invalid" } {
+): {
+  readonly thresholds: ModelSpeedThresholds;
+  readonly source: "configured" | "default" | "invalid";
+} {
   if (fast === undefined && slow === undefined)
     return { thresholds: DEFAULT_MODEL_SPEED_THRESHOLDS, source: "default" };
   const candidate = {

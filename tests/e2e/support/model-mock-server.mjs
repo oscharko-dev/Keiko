@@ -109,7 +109,70 @@ function streamTokens(content) {
   return tokens;
 }
 
+// A paced answer for the slow-gateway journey (owner decision 2026-12-12): a request whose prompt
+// carries `KEIKO_E2E_PACED delay=<ms> cps=<characters per second> chars=<count>` waits `delay` before
+// its first token and then streams `chars` characters at `cps`, like a gateway at peak hours.
+const PACED_PATTERN = /KEIKO_E2E_PACED delay=(\d+) cps=(\d+) chars=(\d+)/u;
+// `KEIKO_E2E_BUSY id=<id> times=<n>` answers the first `n` requests of that id with 503 and a short
+// Retry-After, as an overloaded gateway does, before it answers.
+const BUSY_PATTERN = /KEIKO_E2E_BUSY id=(\w+) times=(\d+)/u;
+const busyAnswers = new Map();
+const PACED_SLICE_MS = 250;
+
+function pacedRequest(rawRequest) {
+  const match = PACED_PATTERN.exec(rawRequest);
+  if (match === null) return undefined;
+  return { delayMs: Number(match[1]), cps: Number(match[2]), chars: Number(match[3]) };
+}
+
+function answersBusy(res, rawRequest) {
+  const match = BUSY_PATTERN.exec(rawRequest);
+  if (match === null) return false;
+  const [, id, times] = match;
+  const answered = busyAnswers.get(id) ?? 0;
+  if (answered >= Number(times)) return false;
+  busyAnswers.set(id, answered + 1);
+  res.writeHead(503, { "content-type": "application/json", "retry-after": "2" });
+  res.end(JSON.stringify({ error: { message: "Synthetic overload", type: "server_error" } }));
+  return true;
+}
+
+function pacedText(chars) {
+  const sentence = "Keiko keeps waiting for a slow model and shows how fast it answers. ";
+  return sentence.repeat(Math.ceil(chars / sentence.length)).slice(0, chars);
+}
+
+function streamPacedCompletion(res, paced) {
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache",
+    connection: "keep-alive",
+  });
+  res.write(chunkFrame({ role: "assistant", content: "" }));
+  const text = pacedText(paced.chars);
+  const slice = Math.max(1, Math.round((paced.cps * PACED_SLICE_MS) / 1000));
+  let offset = 0;
+  const sendSlice = () => {
+    if (res.destroyed) return;
+    if (offset >= text.length) {
+      res.write(chunkFrame({}, "stop"));
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+    res.write(chunkFrame({ content: text.slice(offset, offset + slice) }));
+    offset += slice;
+    setTimeout(sendSlice, PACED_SLICE_MS);
+  };
+  setTimeout(sendSlice, paced.delayMs);
+}
+
 function streamCompletion(res, rawRequest) {
+  const paced = pacedRequest(rawRequest);
+  if (paced !== undefined) {
+    streamPacedCompletion(res, paced);
+    return;
+  }
   const tokens = streamTokens(completionContent(rawRequest));
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
@@ -319,6 +382,7 @@ const server = createServer((req, res) => {
         );
         return;
       }
+      if (answersBusy(res, raw)) return;
       let wantsStream = false;
       try {
         wantsStream = JSON.parse(raw || "{}").stream === true;

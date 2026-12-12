@@ -115,9 +115,10 @@ function recordChatModelStatus(
   );
 }
 
-function triggerFields(
-  notice: Exclude<GatewayRetryNotice, { kind: "settled" }> | undefined,
-): { readonly trigger?: "retry-scheduled" | "admission-wait"; readonly attempt?: number } {
+function triggerFields(notice: Exclude<GatewayRetryNotice, { kind: "settled" }> | undefined): {
+  readonly trigger?: "retry-scheduled" | "admission-wait";
+  readonly attempt?: number;
+} {
   if (notice === undefined) return {};
   return notice.kind === "scheduled"
     ? { trigger: "retry-scheduled", attempt: notice.attempt }
