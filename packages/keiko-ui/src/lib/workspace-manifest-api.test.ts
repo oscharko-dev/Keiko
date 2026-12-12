@@ -16,11 +16,15 @@ import {
 const pairingSettled = vi.hoisted(() => vi.fn(() => Promise.resolve(false)));
 const ensureLocalSession = vi.hoisted(() => vi.fn(() => Promise.resolve(false)));
 const notifySessionChanged = vi.hoisted(() => vi.fn());
+const sharedRepair = vi.hoisted(() =>
+  vi.fn(() => Promise.resolve({ repaired: false, correlationId: "repair-1" })),
+);
 
 vi.mock("./coding-app-session-client", () => ({
   codingAppSessionPairingSettled: pairingSettled,
   ensureLocalCodingAppSession: ensureLocalSession,
   notifyCodingAppSessionEstablished: notifySessionChanged,
+  repairLocalCodingAppSessionWithEvidence: sharedRepair,
 }));
 
 function root(rootRef: string, canonicalRoot: string): WorkspaceRootDescriptor {
@@ -53,6 +57,7 @@ afterEach(() => {
   ensureLocalSession.mockReset();
   ensureLocalSession.mockResolvedValue(false);
   notifySessionChanged.mockReset();
+  sharedRepair.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -118,6 +123,30 @@ describe("workspace manifest API", () => {
     expect(ensureLocalSession).toHaveBeenCalledOnce();
     expect(notifySessionChanged).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // #4673: an ingress refusal is repaired once by the shared client; the manifest client never
+  // starts a second repair for it.
+  it("leaves a refused read with the shared client's single repair", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "BROWSER_SESSION_REQUIRED",
+              message: "Connect a browser to use this route.",
+            },
+          }),
+          { status: 401 },
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchWorkspaceManifestAccess()).resolves.toMatchObject({ session: "unpaired" });
+    expect(sharedRepair).toHaveBeenCalledOnce();
+    expect(ensureLocalSession).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("carries the server's explicit paired assertion through to the caller", async () => {

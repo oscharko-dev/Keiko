@@ -41388,7 +41388,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["speech-audio", "pdf-preview"],
+        values: ["speech-audio", "pdf-preview", "image-preview"],
       },
     },
     causal: "correlation",

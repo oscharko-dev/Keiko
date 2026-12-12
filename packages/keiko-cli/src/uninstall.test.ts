@@ -682,7 +682,12 @@ describe("runUninstallCli — apply", () => {
     const stateDir = seedState(root);
     writeLauncherSecretFile(stateDir, STOP_LAUNCH_ID, "s".repeat(32));
     const pages = [join(stateDir, "browser-handoff"), join(stateDir, "ui", "browser-handoff")].map(
-      (directory) => fileURLToPath(writeBrowserHandoffPage(directory, "http://127.0.0.1:1983/")),
+      (directory) =>
+        fileURLToPath(
+          writeBrowserHandoffPage(directory, "http://127.0.0.1:1983/", {
+            securityLogSink: { write: (): void => undefined },
+          }),
+        ),
     );
     const foreignFile = join(stateDir, "browser-handoff", "notes.html");
     const foreignLink = join(stateDir, "ui", "browser-handoff", `handoff-${"1".repeat(32)}.html`);

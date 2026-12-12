@@ -83,7 +83,7 @@ const SSE_STREAM_CLOSED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-const BYTE_STREAM_SURFACES = ["speech-audio", "pdf-preview"] as const;
+const BYTE_STREAM_SURFACES = ["speech-audio", "pdf-preview", "image-preview"] as const;
 
 /** A human byte stream (not SSE) that observes its admitted browser session. */
 export type ByteStreamSurface = (typeof BYTE_STREAM_SURFACES)[number];

@@ -487,12 +487,15 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     mkdirSync(stateDir, { recursive: true });
     const launchId = "ab".repeat(16);
     writeLauncherSecretFile(stateDir, launchId, "s".repeat(32));
-    const cliPage = fileURLToPath(
-      writeBrowserHandoffPage(join(stateDir, "browser-handoff"), "http://127.0.0.1:1983/"),
+    // Windows requires a sink for its owner-private directory protection.
+    const options = { securityLogSink: { write: (): void => undefined } };
+    const [cliPage, uiPage] = [
+      join(stateDir, "browser-handoff"),
+      join(stateDir, "ui", "browser-handoff"),
+    ].map((directory) =>
+      fileURLToPath(writeBrowserHandoffPage(directory, "http://127.0.0.1:1983/", options)),
     );
-    const uiPage = fileURLToPath(
-      writeBrowserHandoffPage(join(stateDir, "ui", "browser-handoff"), "http://127.0.0.1:1983/"),
-    );
+    if (cliPage === undefined || uiPage === undefined) throw new Error("missing handoff pages");
     const owned = [
       `launcher-secret-${launchId}`,
       relative(stateDir, cliPage).split(sep).join("/"),
@@ -501,7 +504,8 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     const foreign = [
       "launcher-secret-not-a-launch-id",
       `launcher-secret-${launchId}.bak`,
-      `launcher-secret-${"AB".repeat(16)}`,
+      // Uppercase hex is not a launch id; distinct from the owned id on case-insensitive volumes.
+      `launcher-secret-${"CD".repeat(16)}`,
       "browser-handoff/notes.html",
       `browser-handoff/handoff-${"0".repeat(31)}.html`,
       "ui/browser-handoff/notes.txt",

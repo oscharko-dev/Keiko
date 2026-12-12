@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d56f37a23be282b12516f6aa6b79f0826c30f1abbce5191fb9c36f9fb7267b0d",
+    "catalogDigest": "19c43658a329f456c9e21ca30af9b7f561ae436063e11cae8924120fbacd24d1",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -42918,7 +42918,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["speech-audio", "pdf-preview"]
+            "values": ["speech-audio", "pdf-preview", "image-preview"]
           }
         },
         "causal": "correlation",
@@ -140512,7 +140512,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-browser-session-authority.ts:37",
+      "site": "packages/keiko-server/src/chat-browser-session-authority.ts:39",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140526,7 +140526,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1929",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1931",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -140672,14 +140672,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/files.ts:2625",
+      "site": "packages/keiko-server/src/files.ts:2626",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/files.ts:3475",
+      "site": "packages/keiko-server/src/files.ts:3486",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141364,7 +141364,7 @@
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2314",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2316",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141494,7 +141494,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1481",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1483",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143606,7 +143606,7 @@
     {
       "op": "files.copy.cleanup-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/files.ts:2620",
+      "site": "packages/keiko-server/src/files.ts:2621",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
