@@ -462,6 +462,16 @@ const STOPPED_IN_FILTER_PROCESS = [
 ].join("\n");
 
 describe("a machine clone whose checkout stopped in a filter driver", () => {
+  // The checkout reads the person's own Git configuration. A machine with Git LFS installed names an
+  // `lfs` driver there, so these tests start from a home without one.
+  beforeEach(() => {
+    vi.stubEnv("HOME", tmp);
+    vi.stubEnv("XDG_CONFIG_HOME", join(tmp, "xdg"));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it.each([
     ["a smudge filter that failed", STOPPED_IN_FILTER],
     ["a filter process whose program is missing", STOPPED_IN_FILTER_PROCESS],
