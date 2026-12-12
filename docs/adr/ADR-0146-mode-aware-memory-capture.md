@@ -276,9 +276,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   person's words in the clause for that fact. A stated end that has passed means the fact is over,
   so nothing is stored.
   A settled comparison keeps both options in the decision's words or in its key-value payload
-  when the person explicitly compared options in the immediately preceding clause of the same turn.
-  Each part passes admission. Recall uses the comparison terms in the existing lexical ranking and
-  can append the comparison and reason after the admitted decision if they fit the existing budget.
+  when the person explicitly compared the same option in the immediately preceding clause of the
+  same turn. Each part passes admission. Recall uses the comparison terms in the existing lexical
+  ranking and fits each detail within the existing budget. A comparison that supplied a lexical
+  match gets the first chance to fit.
   A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
   day. A day given without a year uses its next calendar occurrence, including February 29.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.

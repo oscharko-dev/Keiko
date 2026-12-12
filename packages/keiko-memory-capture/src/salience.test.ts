@@ -315,6 +315,65 @@ describe("extractSalientMemories", () => {
     }
   });
 
+  it("recognizes an explicitly settled German comparison in the past tense", async () => {
+    const body = "Ich entschied mich für Keramik statt Glas";
+    expect(bodies(await learn(`${body}.`, []))).toEqual([body]);
+  });
+
+  it.each([
+    "I choose wax over varnish, if I need a matte finish",
+    "Ich wähle Wachs statt Lack, wenn ich eine matte Oberfläche brauche",
+  ])("retains the stated condition of a choice (%s)", async (body) => {
+    expect(bodies(await learn(`${body}.`, []))).toEqual([body]);
+  });
+
+  it.each([
+    [
+      "I chose ash over oak",
+      " because it is light",
+      "I chose cork over slate",
+      " because it absorbs echoes",
+      "I live in Ulm",
+    ],
+    [
+      "Ich wähle Esche statt Eiche",
+      ", weil sie leicht ist",
+      "Ich wähle Kork statt Schiefer",
+      ", weil er den Schall dämpft",
+      "Ich wohne in Ulm",
+    ],
+  ])(
+    "counts each source assertion once when the model includes causes (%s)",
+    async (first, reason, second, otherReason, otherFact) => {
+      const clauses = [first + reason, second + otherReason, otherFact];
+      const items = clauses.map((claim, index) =>
+        fact(claim, claim, { type: index === 2 ? "fact" : "decision" }),
+      );
+      expect(bodies(await learn(clauses.join(". ") + ".", items))).toEqual([
+        first,
+        second,
+        otherFact,
+      ]);
+    },
+  );
+
+  it.each([
+    ["I compared dark cork and linen for the walls", "I chose dark slate for the floor"],
+    [
+      "Ich habe dunklen Kork und Leinen für die Wände verglichen",
+      "Ich wähle dunklen Schiefer für den Boden",
+    ],
+  ])(
+    "does not link a decision to a comparison sharing only an adjective (%s)",
+    async (comparison, choice) => {
+      const text = `${comparison}. ${choice}.`;
+      expect(await learn(text, [])).toEqual([]);
+      const [learned] = candidates(await learn(text, [fact(choice, choice, { type: "decision" })]));
+      expect(learned?.proposal.body).toBe(choice);
+      expect(learned?.proposal.payload).toBeUndefined();
+    },
+  );
+
   it.each([
     {
       previous: "I have a new rule for my invoices.",
@@ -478,6 +537,46 @@ describe("extractSalientMemories", () => {
           proposal.payload.entries.find(({ key }) => key === "reason")?.value,
       );
       expect(reasons).toEqual([reason, otherReason]);
+    },
+  );
+
+  it.each([
+    [
+      "I chose cork",
+      " because it absorbs echoes",
+      "it absorbs echoes",
+      "I selected slate",
+      " because it handles spills",
+      "it handles spills",
+      " and ",
+    ],
+    [
+      "Ich wähle Kork",
+      ", weil er den Schall dämpft",
+      "er den Schall dämpft",
+      "ich nehme Schiefer",
+      ", weil er leicht zu reinigen ist",
+      "er leicht zu reinigen ist",
+      " und ",
+    ],
+  ])(
+    "binds reasons across comma and coordinating assertions (%s)",
+    async (first, explanation, reason, second, following, otherReason, coordinator) => {
+      for (const join of [", ", coordinator]) {
+        const text = `${first}${explanation}${join}${second}${following}.`;
+        const outcomes = candidates(
+          await learn(
+            text,
+            [first, second].map((claim) => fact(claim, claim, { type: "decision" })),
+          ),
+        );
+        const reasons = outcomes.map(
+          ({ proposal }) =>
+            proposal.payload?.kind === "key-value" &&
+            proposal.payload.entries.find(({ key }) => key === "reason")?.value,
+        );
+        expect(reasons).toEqual([reason, otherReason]);
+      }
     },
   );
 

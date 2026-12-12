@@ -10,7 +10,7 @@ import {
   tokenizeMemoryText,
   type MemoryRecord,
 } from "@oscharko-dev/keiko-contracts/memory";
-import { decisionDetailOf } from "./context.js";
+import { decisionDetailOf } from "./decision-details.js";
 
 export const tokenize = tokenizeMemoryText;
 

@@ -1,5 +1,9 @@
 import { observedFailureQuery } from "../../../tests/support/observed-failure-query.js";
 import { describe, expect, it } from "vitest";
+import {
+  activityLogLossCounters,
+  resetActivityLogLossCountersForTests,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import { JACCARD_DEFAULT, MAX_AGE_MS_DEFAULT, STALE_CONFIDENCE_DEFAULT } from "./_constants.js";
 import { FIXED_NOW_MS, makeEdgeIdFactory, makeIdFactory, makeRecord, must } from "./_support.js";
@@ -476,6 +480,23 @@ describe("runConsolidation - stale flag integration", () => {
 });
 
 describe("runConsolidation - end-to-end mixed input", () => {
+  it("counts an unwired preservation event without changing the decisions", () => {
+    resetActivityLogLossCountersForTests();
+    try {
+      const result = runConsolidation(
+        [
+          makeRecord({ id: "m-a", body: "I chose cork for the walls", type: "decision" }),
+          makeRecord({ id: "m-b", body: "I chose slate for the floor", type: "decision" }),
+        ],
+        baseOptions({ jaccardThreshold: 0 }),
+      );
+      expect(result.reviewItems).toEqual([]);
+      expect(result.edgesProposed).toEqual([]);
+      expect(activityLogLossCounters()["port-unwired"]).toBe(1);
+    } finally {
+      resetActivityLogLossCountersForTests();
+    }
+  });
   it("logs the count of preserved decision pairs without their contents", () => {
     const records = [
       makeRecord({ id: "m-a", body: "I chose cork for the walls", type: "decision" }),

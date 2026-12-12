@@ -29,7 +29,8 @@ import {
   type MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 
-import { assembleContextBlock, decisionDetailOf, type AssembleContextOptions } from "./context.js";
+import { assembleContextBlock, type AssembleContextOptions } from "./context.js";
+import { decisionDetailOf } from "./decision-details.js";
 import { DEFAULT_MMR_LAMBDA, reorderByMmr } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
@@ -519,6 +520,16 @@ interface StrictFloorInput {
   readonly superseded: ReadonlyMap<MemoryId, readonly string[]>;
 }
 
+function comparisonSuppliedMatch(record: MemoryRecord, request: MemoryRetrievalRequest): boolean {
+  const comparison = decisionDetailOf(record, "comparison");
+  if (comparison === "") return false;
+  const threshold = request.strictRelevanceFloor === true ? strictMinSharedWords(request) : 1;
+  return (
+    sharedInformativeWordCountInText(request.queryText, record.body) < threshold &&
+    sharedInformativeWordCountInText(request.queryText, `${record.body} ${comparison}`) >= threshold
+  );
+}
+
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   const record = input.candidates.get(memoryId);
   if (record === undefined) return 0;
@@ -691,6 +702,7 @@ export function retrieveMemoryContext(
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,
     onDecisionDetailsIncluded: (count): void => port.onDecisionDetailsIncluded?.(count),
+    prioritizeComparison: (record): boolean => comparisonSuppliedMatch(record, relevanceRequest),
     ...earlierValueOption({ port, request, candidateEdges: edgesByMemory }),
   });
   return {

@@ -40,7 +40,6 @@ import {
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import type { ConversationMemoryResultWire } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   buildMemoryResult,
   collectMemoryActions,
@@ -1334,11 +1333,18 @@ describe("learning leaves body-free evidence", () => {
       content: "Why did I choose cork?",
       memory: { enabled: true, budgetTokens: 200, context: {} },
     } as unknown as SendDesktopChatRequest;
-    const result = await buildMemoryResult(request, makeDeps(vault, []), ctx);
+    const correlationId = "decision-recall-fixture";
+    const result = await buildMemoryResult(
+      request,
+      makeDeps(vault, []),
+      ctx,
+      undefined,
+      correlationId,
+    );
     expect(suppliedMemoryText(result)).toContain(reason);
     const event = sink.events.find((line) => line.op === "memory.retrieval.decision-details");
     if (event === undefined) throw new Error("expected a retrieval line");
-    expect(event.correlationId).toBe(UNKNOWN_CORRELATION_ID);
+    expect(event.correlationId).toBe(correlationId);
     expect(event.errorKind).toBeUndefined();
     const line = formatActivityLogProofLine(event);
     expect(expectActivityLogProof("memory.retrieval.decision-details.line", line)).toMatchObject({

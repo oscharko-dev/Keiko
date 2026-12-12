@@ -13,7 +13,12 @@
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
-import { choiceOpening, decisionClauseForEvidence, decisionClauses } from "./decision-text.js";
+import {
+  chosenOption,
+  comparisonIncludesOption,
+  decisionClauseForEvidence,
+  decisionClauses,
+} from "./decision-text.js";
 import {
   admitProposedFact,
   claimClause,
@@ -35,7 +40,7 @@ import {
 import { applyPolicy } from "./policy.js";
 import { inferScopeFromContext } from "./scope-inference.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
-import { anyWordPattern, factWords, hasWord, startsWithStatedPreference } from "./fact-text.js";
+import { startsWithStatedPreference } from "./fact-text.js";
 import { statedDateDots, statedDateEnd, statedReason } from "./stated-validity.js";
 import type {
   CaptureContext,
@@ -786,17 +791,8 @@ const CHOICE_ALTERNATIVE_RE =
 const RULE_FOLLOW_UP_RE = /^(?:it|they|es|sie)\s+(?=\S)/iu;
 const RULE_WORD_RE =
   /(?:^|[^\p{L}])(?:must|always|never|muss|müssen|soll(?:en)?|immer|nie)(?![\p{L}\p{N}])/iu;
-const COMPARISON_CUE = anyWordPattern(["compared", "weighed", "verglichen", "abwog", "abgewogen"]);
-const ALTERNATIVE_JOIN = anyWordPattern([
-  "and",
-  "with",
-  "against",
-  "versus",
-  "und",
-  "mit",
-  "gegen",
-]);
-const OPTION_ARTICLE = /^(?:an?|the|ein(?:e|en|em|er|es)?|d(?:er|ie|as|en|em))\s+/iu;
+const CHOICE_CONDITION_RE =
+  /(?:^|[^\p{L}])(?:wenn|falls|sobald|if|when|while|unless|although|obwohl)(?![\p{L}\p{N}])/iu;
 
 function statedItem(
   evidence: string,
@@ -804,12 +800,6 @@ function statedItem(
   body = evidence,
 ): RawSalienceItem {
   return { body, evidence, about: "self", type, relation: "new", related: null };
-}
-
-function chosenOption(claim: string): string | undefined {
-  const opener = choiceOpening(claim);
-  if (opener === undefined || !balanced(claim)) return;
-  return factWords(claim.slice(opener.length).replace(OPTION_ARTICLE, ""))[0];
 }
 
 interface StatedChoices {
@@ -822,10 +812,9 @@ function admittedComparison(
   option: string,
   input: SalienceInput,
 ): string | undefined {
-  if (source === undefined || !COMPARISON_CUE.test(source) || !ALTERNATIVE_JOIN.test(source))
-    return;
   if (
-    !hasWord(factWords(source), option) ||
+    source === undefined ||
+    !comparisonIncludesOption(claimClause(source), option) ||
     !balanced(source) ||
     isDeniedContent([source], input.policy ?? {})
   )
@@ -835,25 +824,26 @@ function admittedComparison(
 }
 
 function statedChoices(sentences: readonly string[], input: SalienceInput): StatedChoices {
-  const clauses = sentences.flatMap((sentence) =>
-    decisionClauses(sentence).map((clause) => claimClause(clause.trim()).trimEnd()),
-  );
+  const clauses = sentences.flatMap(decisionClauses).map((clause) => clause.trim());
   const comparisons = new Map<string, string>();
-  const choices = clauses.flatMap((claim, index) => {
+  const choices = clauses.flatMap((clause, index) => {
+    if (!balanced(clause)) return [];
+    const claim = claimClause(clause).trimEnd();
     const option = chosenOption(claim);
     if (option === undefined) return [];
+    const evidence = CHOICE_CONDITION_RE.test(clause.slice(claim.length)) ? clause : claim;
     const comparison = admittedComparison(clauses[index - 1], option, input);
-    if (comparison !== undefined) comparisons.set(claim.normalize("NFC"), comparison);
-    return [claim];
+    if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);
+    return [{ claim, evidence }];
   });
   const items = choices
     .filter(
-      (claim) =>
+      ({ claim, evidence }) =>
         choices.length > 1 ||
         CHOICE_ALTERNATIVE_RE.test(claim) ||
-        comparisons.has(claim.normalize("NFC")),
+        comparisons.has(evidence.normalize("NFC")),
     )
-    .map((claim) => statedItem(claim, "decision"));
+    .map(({ evidence }) => statedItem(evidence, "decision"));
   return { items, comparisons };
 }
 
@@ -904,9 +894,14 @@ function ruleCandidates(
 }
 
 function finishesStatedFact(item: RawSalienceItem, outcome: SalienceOutcome): boolean {
-  const evidence = evidenceOf(outcome);
+  if (outcome.kind !== "candidate") return false;
+  const evidence = outcome.proposal.provenance.evidenceSpan;
+  const drafted = item.evidence.trim();
+  if (evidence === undefined || drafted.length === 0) return false;
+  if (evidence.includes(drafted)) return true;
   return (
-    evidence !== null && item.evidence.trim().length > 0 && evidence.includes(item.evidence.trim())
+    outcome.proposal.type === "decision" &&
+    withoutClosingStop(claimClause(evidence)) === withoutClosingStop(claimClause(drafted))
   );
 }
 

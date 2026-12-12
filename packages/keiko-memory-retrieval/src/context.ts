@@ -18,6 +18,8 @@
 
 import type { MemoryId, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 
+import { decisionDetailOf } from "./decision-details.js";
+
 import type {
   AssembledContext,
   IncludedMemory,
@@ -88,6 +90,7 @@ export interface AssembleContextOptions {
   /** The superseded values a record replaced, nearest first; asked only for records considered. */
   readonly earlierValuesOf?: (record: MemoryRecord) => readonly string[];
   readonly onDecisionDetailsIncluded?: (count: number) => void;
+  readonly prioritizeComparison?: (record: MemoryRecord) => boolean;
 }
 
 // One earlier value is a past statement of the same fact, so a short excerpt carries it.
@@ -339,26 +342,28 @@ interface AssemblyStep {
   readonly used: number;
 }
 
-export function decisionDetailOf(record: MemoryRecord, detail: "reason" | "comparison"): string {
-  const { payload } = record;
-  if (
-    record.type !== "decision" ||
-    record.provenance.sourceKind !== "system-default" ||
-    payload?.kind !== "key-value"
-  )
-    return "";
-  if (!payload.entries.some(({ key, value }) => key === "decision" && value === record.body))
-    return "";
-  const value = payload.entries.find(({ key }) => key === detail)?.value.trim();
-  return value === undefined || value.length === 0 || record.body.includes(value) ? "" : value;
-}
+const REASON_FIRST = ["reason", "comparison"] as const;
+const COMPARISON_FIRST = ["comparison", "reason"] as const;
 
-function decisionDetails(record: MemoryRecord): string {
-  const reason = decisionDetailOf(record, "reason");
-  const comparison = decisionDetailOf(record, "comparison");
-  return (
-    (reason === "" ? "" : ` (reason: ${reason})`) + (comparison === "" ? "" : ` (${comparison})`)
-  );
+function fitDecisionDetails(
+  entries: MemoryContextBlockEntry[],
+  index: number,
+  entry: MemoryContextBlockEntry,
+  record: MemoryRecord,
+  options: AssembleContextOptions,
+): boolean {
+  const order = options.prioritizeComparison?.(record) === true ? COMPARISON_FIRST : REASON_FIRST;
+  let fitted = entry;
+  for (const key of order) {
+    const detail = decisionDetailOf(record, key);
+    if (detail === "") continue;
+    const label = key === "reason" ? "reason: " : "";
+    const candidate = { ...fitted, bodyExcerpt: `${fitted.bodyExcerpt} (${label}${detail})` };
+    entries[index] = candidate;
+    if (renderedCost(entries) <= options.budgetTokens) fitted = candidate;
+    else entries[index] = fitted;
+  }
+  return fitted !== entry;
 }
 
 function withDecisionDetails(
@@ -371,11 +376,7 @@ function withDecisionDetails(
   for (const [index, entry] of entries.entries()) {
     const record = recordById.get(entry.memoryId);
     if (record?.body !== entry.bodyExcerpt) continue;
-    const details = decisionDetails(record);
-    if (details.length === 0) continue;
-    enriched[index] = { ...entry, bodyExcerpt: entry.bodyExcerpt + details };
-    if (renderedCost(enriched) <= options.budgetTokens) count += 1;
-    else enriched[index] = entry;
+    if (fitDecisionDetails(enriched, index, entry, record, options)) count += 1;
   }
   if (count > 0) options.onDecisionDetailsIncluded?.(count);
   return enriched;

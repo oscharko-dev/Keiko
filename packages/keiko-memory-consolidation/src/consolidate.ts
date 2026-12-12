@@ -1,8 +1,6 @@
 // runConsolidation: the engine entry point. Pure function; no IO; no clock reads; no
-// randomness. Every impurity is injected via ConsolidationOptions — including the one optional
-// activity-log write (`logSink`, see `log-port.ts`): absent by default, so the default call
-// remains IO-free, and a caller that opts in only ever observes a `consolidation.summary.fallback`
-// event synchronously during the call, never anything that changes the returned result.
+// randomness. The optional Activity Log sink in ConsolidationOptions receives synchronous,
+// body-free observations. The default call remains IO-free.
 //
 // Merge / supersession relationships are routed through ReviewItems; optional body summaries are
 // emitted as MemoryUpdate envelopes in updatesProposed only when the caller supplies the pure
@@ -122,7 +120,7 @@ const CONSOLIDATION_DECISIONS_PRESERVED_OPERATION = defineActivityLogOperation({
 });
 
 function logPreservedDecisions(sink: ConsolidationLogSink | undefined, pairCount: number): void {
-  if (sink === undefined || pairCount === 0) return;
+  if (pairCount === 0) return;
   emitConsolidationLogEvent(
     sink,
     activityLogEvent(CONSOLIDATION_DECISIONS_PRESERVED_OPERATION, {}, { pairCount }),

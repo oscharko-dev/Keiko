@@ -38,18 +38,18 @@ const DECISIONS = [
   [
     "I chose canvas for the cover",
     "it folds flat",
-    "I chose linen for the lining",
+    "I selected linen for the lining",
     "it dries quickly",
     " because ",
-    ["; ", ", and ", " and "],
+    ["; ", ", and ", " and ", ", "],
   ],
   [
     "Ich wähle Leinen für den Bezug",
     "es schnell trocknet",
-    "ich wähle Kork für den Boden",
+    "ich nehme Kork für den Boden",
     "er Wärme speichert",
     ", weil ",
-    ["; ", ", und ", " und "],
+    ["; ", ", und ", " und ", ", "],
   ],
 ] as const;
 
@@ -61,7 +61,7 @@ it("binds reasons to the evidenced decision across coordinating boundaries", asy
     name,
     runs,
     generate: (random) => ({
-      separator: random.pick([0, 1, 2] as const),
+      separator: random.pick([0, 1, 2, 3] as const),
       closing: random.pick([".", "!", ""] as const),
     }),
     property: async ({ separator, closing }) => {
@@ -158,4 +158,41 @@ it("binds a concrete recurring rule only after a stated owned topic", async () =
     },
   });
   expect(checked).toBe(6 * runs);
+});
+
+it("links only a full option from the comparison", async () => {
+  const name = "comparison-option-identity";
+  const { runs } = propertySettings({ name });
+  let checked = 0;
+  await checkProperty({
+    name,
+    runs,
+    generate: (random) => ({
+      english: random.pick(["dark", "light", "smooth"]),
+      german: random.pick(["dunklen", "hellen", "glatten"]),
+      join: random.pick([". ", "; "]),
+    }),
+    property: async ({ english, german, join }) => {
+      const inputs = [
+        [
+          `I compared ${english} cork and linen`,
+          `I chose ${english} cork`,
+          `I chose ${english} slate`,
+        ],
+        [
+          `Ich habe ${german} Kork und Leinen verglichen`,
+          `Ich wähle ${german} Kork`,
+          `Ich wähle ${german} Schiefer`,
+        ],
+      ];
+      for (const [comparison = "", matched = "", different = ""] of inputs) {
+        expect(await learn(comparison + join + matched + ".", [])).toMatchObject([
+          { kind: "candidate", proposal: { body: matched, type: "decision" } },
+        ]);
+        expect(await learn(comparison + join + different + ".", [])).toEqual([]);
+        checked += 2;
+      }
+    },
+  });
+  expect(checked).toBe(4 * runs);
 });

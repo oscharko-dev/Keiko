@@ -195,6 +195,45 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
     },
   );
 
+  it.each([
+    [
+      "I chose ash",
+      "I compared oak and ash",
+      "it stays straight even when stored in a damp cellar through the winter",
+      "What about oak?",
+    ],
+    [
+      "Ich wähle Esche",
+      "Ich habe Eiche und Esche verglichen",
+      "sie bleibt auch nach einem ganzen Winter im feuchten Keller gerade",
+      "Was war mit Eiche?",
+    ],
+  ])(
+    "fits the alternative that matched the question before the reason (%s)",
+    (body, comparison, reason, query) => {
+      const entries = [
+        { key: "decision", value: body },
+        { key: "comparison", value: comparison },
+      ];
+      const decision: MemoryRecord = {
+        ...record("choice", body, { type: "decision", sourceKind: "system-default" }),
+        payload: { kind: "key-value", entries },
+      };
+      const comparisonAlone = retrieveMemoryContext(strict(query), port([decision]));
+      expect(comparisonAlone.contextBlock.text).toContain(comparison);
+      const withReason: MemoryRecord = {
+        ...decision,
+        payload: { kind: "key-value", entries: [...entries, { key: "reason", value: reason }] },
+      };
+      const result = retrieveMemoryContext(
+        strict(query, { budgetTokens: comparisonAlone.budget.used }),
+        port([withReason]),
+      );
+      expect(result.contextBlock.text).toBe(comparisonAlone.contextBlock.text);
+      expect(result.budget.used).toBeLessThanOrEqual(comparisonAlone.budget.used);
+    },
+  );
+
   it("retrieves nothing without a query signal", () => {
     expect(included(strict(undefined), vault)).toEqual([]);
     expect(included(strict("?!"), vault)).toEqual([]);
