@@ -1710,11 +1710,12 @@ describe("memory handlers", () => {
       id: string,
       deps: UiHandlerDeps,
       handler: typeof handleForgetMemory = handleForgetMemory,
+      body: Record<string, unknown> = {},
     ): Promise<{ result: RouteResult; events: BufferedServerLogSink["events"] }> {
       const sink = createBufferedServerLogSink();
       setServerLogger(createServerLogger({ sink, level: "info" }));
       try {
-        const ctx = makeCtx(`/api/memory/${id}/forget`, { acknowledged: true }, { id });
+        const ctx = makeCtx(`/api/memory/${id}/forget`, { acknowledged: true, ...body }, { id });
         const result = await handler({ ...ctx, correlationId: "corr-forget-1" }, deps);
         return { result, events: forgetEvents(sink.events) };
       } finally {
@@ -1791,6 +1792,34 @@ describe("memory handlers", () => {
       );
       expect(result.status).toBe(404);
       expectForgetLine(events, { outcome: "not-found", ...WINDOW_BY_ID, ...NOTHING });
+    });
+
+    it("keeps not-found and refused apart when a revision-checked forget hides both", async () => {
+      const vault = makeVault();
+      vault.insertMemory(
+        makeMemory("window-foreign", "body", {
+          scope: { kind: "workspace", workspaceId: workspaceId("ws-restricted") },
+        }),
+      );
+      const deps = makeDeps({
+        memoryVault: vault,
+        memoryAuthorization: {
+          reviewerId: reviewerId("operator-a"),
+          authorizedScopes: () => [{ kind: "global" }],
+        },
+      });
+      const revision = { expectedUpdatedAt: 1 };
+      const missing = await forgetWithLog("window-missing", deps, handleForgetMemory, revision);
+      const foreign = await forgetWithLog("window-foreign", deps, handleForgetMemory, revision);
+      expect(foreign.result).toEqual(missing.result);
+      expect(missing.result.status).toBe(409);
+      expectForgetLine(missing.events, { outcome: "not-found", ...WINDOW_BY_ID, ...NOTHING });
+      expectForgetLine(foreign.events, {
+        outcome: "refused",
+        ...WINDOW_BY_ID,
+        scopeKind: "workspace",
+        ...NOTHING,
+      });
     });
 
     it("records refused for a memory outside the caller's authorized scopes", async () => {

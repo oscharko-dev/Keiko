@@ -234,6 +234,8 @@ export interface MemoryVaultStore {
   readonly updateMemories: (updates: readonly MemoryBatchUpdate[]) => readonly MemoryRecord[];
   readonly applyGraphMutation: (mutation: MemoryGraphMutation) => MemoryGraphMutationResult;
   readonly getMemory: (id: MemoryId, scopes?: readonly MemoryScope[]) => MemoryRecord | undefined;
+  /** The scope a memory is stored under, read from its metadata without decoding its content. */
+  readonly getMemoryScope: (id: MemoryId) => MemoryScope | undefined;
   readonly deleteMemory: (id: MemoryId, options: DeleteMemoryOptions) => void;
   readonly deleteMemories: (
     deletes: readonly MemoryBatchDelete[],

@@ -28,6 +28,7 @@ import {
   planMemoryMaintenance,
   type MemoryMaintenancePlan,
 } from "@oscharko-dev/keiko-memory-governance";
+import { retrieveMemoryContext } from "@oscharko-dev/keiko-memory-retrieval";
 import {
   createMemoryVault,
   type MemoryForgottenStatement,
@@ -1566,7 +1567,7 @@ describe("learning leaves body-free evidence", () => {
     expect(restated).toMatchObject({ pinned: true, tags: ["work"] });
   });
 
-  it("carries the newest source messages the contract admits and the end only with details", async () => {
+  it("carries the first and the newest source messages the contract admits and the end only with details", async () => {
     const vault = makeVault();
     const ctx = context();
     await say(vault, ctx, "I chose ash.", [{ ...stated("I chose ash"), type: "decision" }]);
@@ -1589,8 +1590,43 @@ describe("learning leaves body-free evidence", () => {
     const sources = kept.provenance.sourceMessageIds ?? [];
     expect(sources).toHaveLength(16);
     expect(sources.slice(-10)).toEqual(ids("new"));
-    expect(sources[0]).toBe("old-4");
+    // The message the decision was learned from stays, then the newest of the older ones.
+    expect(sources.slice(0, 6)).toEqual(["old-0", "old-5", "old-6", "old-7", "old-8", "old-9"]);
+    // So a decision stated in that same message is still recalled with it.
+    const companion = {
+      ...base,
+      id: "companion" as MemoryId,
+      body: "I chose slate for the floor",
+      provenance: { ...base.provenance, sourceMessageIds: ["old-0"] },
+    };
+    const recalled = retrieveMemoryContext(
+      {
+        scopes: [base.scope],
+        nowMs: validFrom + 20,
+        queryText: "Besides ash, what else did I choose?",
+        strictRelevanceFloor: true,
+      },
+      { listByScope: () => [kept, companion] },
+    );
+    expect(recalled.included.map(({ memoryId }) => memoryId)).toEqual([kept.id, companion.id]);
     expect(kept.validity.validUntil).toBe(validFrom + 1000);
+    // A message the new statement cites again counts at its newest place.
+    const recited = withRetainedFactState(
+      {
+        ...record,
+        provenance: { ...record.provenance, sourceMessageIds: ["old-1", ...ids("new")] },
+      },
+      predecessor,
+      "details-added",
+    );
+    expect(recited.provenance.sourceMessageIds?.slice(0, 6)).toEqual([
+      "old-0",
+      "old-6",
+      "old-7",
+      "old-8",
+      "old-9",
+      "old-1",
+    ]);
     // A new end date is the change itself: the old one never comes back.
     const changed = withRetainedFactState(record, predecessor, "validity-changed");
     expect(changed.validity.validUntil).toBeUndefined();

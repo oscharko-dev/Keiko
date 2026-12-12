@@ -1371,6 +1371,29 @@ describe("list filters", () => {
     v.close();
   });
 
+  it("reads a memory's scope without decoding its content", () => {
+    const dir = freshDir();
+    const v = openVault(dir);
+    const userScope = { kind: "user" as const, userId: "u-1" as UserId };
+    v.insertMemory(makeMemory({ id: "scoped-row" as MemoryId, body: "private body marker" }));
+    v.close();
+    const db = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
+    try {
+      db.prepare("UPDATE memories SET body = ? WHERE id = ?").run("kv1.not-valid", "scoped-row");
+    } finally {
+      db.close();
+    }
+    const reopened = openVault(dir);
+    try {
+      expect(reopened.getMemoryScope("scoped-row" as MemoryId)).toEqual(userScope);
+      expect(reopened.getMemoryScope("missing-row" as MemoryId)).toBeUndefined();
+      // Outside the caller's scopes the scoped read decodes nothing, so a broken row stays unread.
+      expect(reopened.getMemory("scoped-row" as MemoryId, [{ kind: "global" }])).toBeUndefined();
+    } finally {
+      reopened.close();
+    }
+  });
+
   it("names the unreadable row id when a corrupt memory row breaks scoped listing", () => {
     const dir = freshDir();
     const v = openVault(dir);

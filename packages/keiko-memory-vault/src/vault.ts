@@ -49,6 +49,7 @@ import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
 import {
   deleteMemoryRow,
   getMemoryRow,
+  getMemoryScopeRow,
   getMemoryRowsByIds,
   backfillMemoryBodyHashes,
   insertMemoryRow,
@@ -694,6 +695,7 @@ type MemoryMutators = Pick<
   | "deleteMemory"
   | "deleteMemories"
   | "getMemory"
+  | "getMemoryScope"
   | "listMemoryScopes"
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
@@ -992,6 +994,7 @@ type MemoryWriteOps = Pick<
 type MemoryReadOps = Pick<
   MemoryMutators,
   | "getMemory"
+  | "getMemoryScope"
   | "listMemoryScopes"
   | "listMemoryCenterPage"
   | "listMemoriesAcrossScopes"
@@ -1193,6 +1196,7 @@ function buildMemoryReadOps(db: DatabaseSync, opts: ResolvedOptions): MemoryRead
       for (const scope of scopes ?? []) gateMemoryScope(scope);
       return getMemoryRow(db, id, opts.cipher, scopes);
     },
+    getMemoryScope: (id): MemoryScope | undefined => getMemoryScopeRow(db, id),
     listMemoryScopes: (): readonly MemoryScope[] => listMemoryScopeRows(db),
     listMemoryCenterPage: (options): MemoryCenterPage => readMemoryCenterPage(db, opts, options),
     listMemoriesAcrossScopes: (scopes, options): readonly MemoryRecord[] => {

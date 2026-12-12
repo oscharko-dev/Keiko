@@ -461,6 +461,13 @@ function appendPagingParams(params: (string | number)[], options: ListMemoriesOp
   }
 }
 
+const SELECT_SCOPE_BY_ID_SQL = "SELECT scope_kind, scope_coordinate FROM memories WHERE id = ?";
+
+export function getMemoryScopeRow(db: DatabaseSync, id: MemoryId): MemoryScope | undefined {
+  const row = cachedPrepare(db, SELECT_SCOPE_BY_ID_SQL).get(id) as unknown as ScopeRow | undefined;
+  return row === undefined ? undefined : scopeFromRow(row.scope_kind, row.scope_coordinate);
+}
+
 export function listMemoryScopeRows(db: DatabaseSync): readonly MemoryScope[] {
   const rows = cachedPrepare(db, LIST_SCOPES_SQL).all() as unknown as readonly ScopeRow[];
   return rows.map((row) => scopeFromRow(row.scope_kind, row.scope_coordinate));

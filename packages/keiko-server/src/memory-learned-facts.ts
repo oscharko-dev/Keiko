@@ -114,22 +114,28 @@ export function withRetainedFactState(
   };
 }
 
-// The newest source messages that the provenance contract admits; the oldest give way first. Both
-// lists come from records the Vault already validated, so only their combined count can fail.
+// The source messages that the provenance contract admits. The message the decision was first
+// learned from stays, since it carries the comparison stated with it and ties the decision to the
+// others stated there (#4684); after it the oldest give way first. Both lists come from records the
+// Vault already validated, so only their combined count can fail.
 function withCombinedSources(
   record: MemoryRecord,
   predecessor: MemoryRecord,
 ): MemoryRecord["provenance"] {
-  const sources = [
-    ...new Set([
-      ...(predecessor.provenance.sourceMessageIds ?? []),
-      ...(record.provenance.sourceMessageIds ?? []),
-    ]),
+  const combined = [
+    ...(predecessor.provenance.sourceMessageIds ?? []),
+    ...(record.provenance.sourceMessageIds ?? []),
   ];
-  while (sources.length > 0) {
-    const provenance = { ...record.provenance, sourceMessageIds: sources };
+  const original = combined[0];
+  // A message cited again counts at its newest place, so it is not the first to give way.
+  const rest = combined.filter(
+    (id, index) => id !== original && combined.lastIndexOf(id) === index,
+  );
+  if (original === undefined) return record.provenance;
+  for (let dropped = 0; dropped <= rest.length; dropped += 1) {
+    const sourceMessageIds = [original, ...rest.slice(dropped)];
+    const provenance = { ...record.provenance, sourceMessageIds };
     if (validateMemoryProvenance(provenance).ok) return provenance;
-    sources.shift();
   }
   return record.provenance;
 }

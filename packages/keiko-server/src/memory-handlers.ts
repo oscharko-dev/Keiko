@@ -1338,12 +1338,10 @@ export async function handleCorrectMemory(
   const { vault, id, body } = request;
   const input = parseEditInput(body);
   if (isRouteResult(input)) return input;
-  // Another caller's memory answers like an unknown id, so the answer never tells whether it exists.
-  const existing = vault.getMemory(id);
-  if (
-    existing === undefined ||
-    !scopeAuthorized(existing.scope, authorizedMemoryScopes(deps, vault))
-  ) {
+  // Another caller's memory answers like an unknown id, so the answer never tells whether it exists;
+  // the scoped read never decodes a memory outside the caller's scopes.
+  const existing = vault.getMemory(id, authorizedMemoryScopes(deps, vault));
+  if (existing === undefined) {
     logMemoryEditSettlement(ctx, 1, "not-found");
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   }
@@ -1624,13 +1622,17 @@ function forbiddenMemoryScopeResult(): RouteResult {
 function listForgetCandidates(
   vault: MemoryVaultStore,
   selector: ForgetSelector,
-): readonly MemoryRecord[] | RouteResult {
+  authorizedScopes: readonly MemoryScope[],
+): readonly MemoryRecord[] | RouteResult | ForgetRefusal {
   if (selector.kind === "by-id") {
-    const record = vault.getMemory(selector.memoryId);
-    if (record === undefined) {
-      return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-    }
-    return [record];
+    // The scoped read decodes only a memory the caller may reach; for any other the scope comes
+    // from its metadata, so the Activity Log still records the refusal.
+    const record = vault.getMemory(selector.memoryId, authorizedScopes);
+    if (record !== undefined) return [record];
+    const storedScope = vault.getMemoryScope(selector.memoryId);
+    return storedScope === undefined
+      ? { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") }
+      : outOfScopeForgetRefusal(selector, storedScope.kind);
   }
   return sortMemories(vault.listMemoriesByScope(selector.scope, { includeExpired: true }));
 }
@@ -1661,7 +1663,7 @@ interface ForgetRefusal {
   readonly route: RouteResult;
   readonly scopeKind: MemoryScopeKind | undefined;
   // The Activity Log keeps the true outcome when the answer hides it (an out-of-scope id).
-  readonly outcome?: "refused";
+  readonly outcome?: "not-found" | "refused";
 }
 
 interface ForgetDone {
@@ -1752,6 +1754,19 @@ function outOfScopeForgetRefusal(
   return { route, scopeKind, outcome: "refused" };
 }
 
+function lookupRefusal(
+  route: RouteResult,
+  selector: RevisionedForgetSelector,
+  requestedScope: MemoryScope | undefined,
+): ForgetRefusal {
+  // A revision-checked forget answers an unknown id with 409; the Activity Log keeps "not-found".
+  return {
+    route: forgetLookupFailure(route, selector.expectedUpdatedAt),
+    scopeKind: requestedScope?.kind,
+    ...(route.status === 404 ? { outcome: "not-found" as const } : {}),
+  };
+}
+
 // The records a selector reaches, or why the caller may not forget them.
 function authorizedForgetCandidates(
   vault: MemoryVaultStore,
@@ -1762,13 +1777,9 @@ function authorizedForgetCandidates(
   if (requestedScope !== undefined && !scopeAuthorized(requestedScope, authorizedScopes)) {
     return { route: forbiddenMemoryScopeResult(), scopeKind: requestedScope.kind };
   }
-  const records = listForgetCandidates(vault, selector);
-  if (isRouteResult(records)) {
-    return {
-      route: forgetLookupFailure(records, selector.expectedUpdatedAt),
-      scopeKind: requestedScope?.kind,
-    };
-  }
+  const records = listForgetCandidates(vault, selector, authorizedScopes);
+  if (isForgetRefusal(records)) return records;
+  if (isRouteResult(records)) return lookupRefusal(records, selector, requestedScope);
   const scopeKind = requestedScope?.kind ?? records[0]?.scope.kind;
   if (records.some((record) => !scopeAuthorized(record.scope, authorizedScopes))) {
     return outOfScopeForgetRefusal(selector, scopeKind);
