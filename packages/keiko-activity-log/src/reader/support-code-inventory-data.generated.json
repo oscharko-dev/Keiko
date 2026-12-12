@@ -3076,6 +3076,8 @@
     "keiko-ui/app/components/desktop/github-result-view",
     "keiko-ui/app/components/desktop/help/HelpTooltip",
     "keiko-ui/app/components/desktop/help/HelpWindow",
+    "keiko-ui/app/components/desktop/help/HelpWindowHost",
+    "keiko-ui/app/components/desktop/help/LazyHelpWindowHost",
     "keiko-ui/app/components/desktop/help/LazyWindowHelpButton",
     "keiko-ui/app/components/desktop/help/WindowHelpButton",
     "keiko-ui/app/components/desktop/help/helpContent",
