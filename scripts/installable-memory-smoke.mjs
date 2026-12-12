@@ -17,7 +17,11 @@ import {
   LAUNCHER_SECRET_STDIN_CHANNEL,
   writeLauncherSecret,
 } from "./lib/dev-launcher-secret.mjs";
-import { pairSmokeBrowser, unpairedRefusalProblem } from "./lib/smoke-browser-pairing.mjs";
+import {
+  loadLauncherAttestation,
+  pairSmokeBrowser,
+  unpairedRefusalProblem,
+} from "./lib/smoke-browser-pairing.mjs";
 
 const NPM_INSTALL_TIMEOUT_MS = 90_000;
 const HEALTH_TIMEOUT_MS = 30_000;
@@ -259,6 +263,9 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
   const portServer = createServer((_, res) => res.end("reserved"));
   // eslint-disable-next-line max-lines-per-function
   return listen(portServer).then(async () => {
+    // Loaded before the UI starts: no module evaluation may stall this process between requests
+    // that share a keep-alive socket with the launched server (#4673).
+    const mintAttestation = await loadLauncherAttestation(repoRoot);
     const port = getPort(portServer);
     await new Promise((resolvePromise, reject) =>
       portServer.close((error) => (error ? reject(error) : resolvePromise())),
@@ -331,7 +338,10 @@ function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
     try {
       const unpaired = await unpairedRefusalProblem(baseUrl, "/api/memory?limit=10");
       if (unpaired !== undefined) throw new Error(`installed UI ${unpaired}`);
-      pairedFetchByOrigin.set(baseUrl, await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot));
+      pairedFetchByOrigin.set(
+        baseUrl,
+        await pairSmokeBrowser(baseUrl, pairingSecret, mintAttestation),
+      );
     } catch (error) {
       await abortStartedUi(child, exitPromise, errorText(error));
     }

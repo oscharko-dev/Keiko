@@ -12,6 +12,7 @@ import {
   cookieForPath,
   liveSessionCookies,
   pairedSmokeFetch,
+  pairSmokeBrowser,
   transportFailureCode,
 } from "../lib/smoke-browser-pairing.mjs";
 
@@ -94,6 +95,38 @@ describe("smoke browser session origin binding", () => {
     } finally {
       paired.server.close();
       other.server.close();
+    }
+  });
+
+  it("pairs with the injected minter and presents the issued session", async () => {
+    // The minter is passed in, loaded before any request to the UI, so no module evaluation sits
+    // between the unpaired probe and the pairing request (#4673).
+    const attestations = [];
+    const paired = await listen((req, res) => {
+      if (req.url === "/api/coding-workbench/app-session/pair") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => {
+          attestations.push(JSON.parse(body));
+          res.writeHead(200, {
+            "Set-Cookie": serializeSessionCookies("token-b", { secure: false, maxAgeSeconds: 60 }),
+          });
+          res.end("{}");
+        });
+        return;
+      }
+      res.end("{}");
+    });
+    try {
+      const fakeMint = (input) => ({ minted: true, requestId: input.requestId });
+      const smokeFetch = await pairSmokeBrowser(paired.origin, "secret", fakeMint);
+      expect(attestations).toEqual([
+        { minted: true, requestId: expect.stringMatching(/^installable-smoke-/u) },
+      ]);
+      expect((await smokeFetch(`${paired.origin}/api/projects`)).status).toBe(200);
+      expect(paired.seen.at(-1)?.cookie).toMatch(/^keiko_coding_app_session=token-b/u);
+    } finally {
+      paired.server.close();
     }
   });
 });

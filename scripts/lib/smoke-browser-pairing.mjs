@@ -9,11 +9,21 @@ import { pathToFileURL, URL } from "node:url";
 
 const APP_SESSION_COOKIE = /^keiko_coding_app_session=.+/u;
 
-/** Redeems one launcher attestation and returns a fetch that presents the paired session. */
-export async function pairSmokeBrowser(baseUrl, secret, repoRoot) {
+/**
+ * Loads the launcher attestation minter from the built server. Load it before the UI starts:
+ * evaluating the server bundle blocks this smoke process's event loop for seconds on a slow runner,
+ * and a keep-alive socket the launched server closed meanwhile is then reused for the next request,
+ * which fails with ECONNRESET before it reaches the server (#4673).
+ */
+export async function loadLauncherAttestation(repoRoot) {
   const { mintLauncherPairingAttestation } = await import(
     pathToFileURL(join(repoRoot, "packages", "keiko-server", "dist", "index.js")).href
   );
+  return mintLauncherPairingAttestation;
+}
+
+/** Redeems one launcher attestation and returns a fetch that presents the paired session. */
+export async function pairSmokeBrowser(baseUrl, secret, mintLauncherPairingAttestation) {
   const paired = await globalThis
     .fetch(`${baseUrl}/api/coding-workbench/app-session/pair`, {
       method: "POST",
