@@ -2,7 +2,7 @@
   "issue": 3405,
   "epic": 3403,
   "verdict": "PASS",
-  "cssSha256": "1f40f2b68c3818a16368196af133baf29d1bc48021c45ef65fc7c9554842aa60",
+  "cssSha256": "f712a680dae2bcc855d7514e8e893e7e77baf1f38fc9dc140181fcd0469d7a17",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -83,11 +83,11 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "1f40f2b68c3818a16368196af133baf29d1bc48021c45ef65fc7c9554842aa60"
+      "sha256": "f712a680dae2bcc855d7514e8e893e7e77baf1f38fc9dc140181fcd0469d7a17"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
-      "sha256": "e79a2568efa526cdebb0a5e95aff9185a092c7b448892ac34da488dba0930f17"
+      "sha256": "f27e50e80fc512ea0cff5ae54b4e1ac8ba124df4bc045e1dd575e14356264eca"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
@@ -99,11 +99,11 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "15817bb22f229a8c1d3c051a2cf80cf58b0cf8acd5ff9b311c57eca3704cb311"
+      "sha256": "13aaf2fe68e630c3ff9d348b883fd75d4b708e638215b0319e2a60c94c895719"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "2ab7d1242b3c08013d961549dbf96db60c4ceb33fb42cb89f347531748172c69"
+      "sha256": "f60bf6bae9727a9cd08d7193d29b239b931c84bff994f0ebdf6058fc208748ba"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-12T13:32:51.521Z",
+  "generatedAt": "2026-12-12T21:57:58.969Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {
