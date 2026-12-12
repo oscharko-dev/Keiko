@@ -12,6 +12,7 @@ import {
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { Readable, Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -33,6 +34,10 @@ import {
   openCodeConfigDirectory,
   OPENCODE_RUNTIME_READINESS_PROMPT,
 } from "./opencodeLaunchProfile.js";
+import {
+  interruptNativeTree,
+  OPENCODE_STOP_QUIESCE_TIMEOUT_MS,
+} from "./opencodeNativeSessionTree.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { projectOpenCodeV2ProtocolSurface } from "./opencodeProtocolSurface.js";
@@ -861,6 +866,63 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
             ).toBe(true);
             expect(users).toContain("AFTER-TERMINAL-TURN");
           },
+        );
+      });
+    },
+    120_000,
+  );
+
+  // A person's Stop: the run's gateway is revoked first, then the process ends. Ended straight away,
+  // the runtime leaves the turn suspended and the task loses its native history (22 of 22 stopped
+  // runs, Activity Log 2026-12-12). Interrupted first, the turn settles and the history stays.
+  it.skipIf(skip).each([
+    [false, { outcome: "refused", reason: "pending-input" }],
+    [true, { outcome: "retained" }],
+  ] as const)(
+    "ends a turn in flight at a stop, interrupted first: %s",
+    async (interrupted, expected) => {
+      await withWorld(async (world) => {
+        const { context: settled } = await terminalHistoryRun(world, "succeeded");
+        const events: ServerLogEvent[] = [];
+        const context: SessionContinuationContext = {
+          ...settled,
+          activityLog: { write: (event) => void events.push(event) },
+        };
+        const marker = "FIXTURE-CANCELLED-TERMINAL-TURN";
+        let sessionId = "";
+        await withRuntime(world, "stopped-run", undefined, async ({ client, gateway }) => {
+          sessionId = String((await client.createSession(world.fixture.workspace)).id);
+          await client.prompt(sessionId, marker);
+          await expect.poll(() => userTexts(gateway.requests.at(-1)).at(-1)).toBe(marker);
+          gateway.server.closeAllConnections();
+          if (!interrupted) return;
+          const tree = { sessionId, workspaceRoot: world.fixture.workspace };
+          await expect(
+            interruptNativeTree(
+              client,
+              { ...tree, children: new Set(), locations: new Set() },
+              {
+                signal: AbortSignal.timeout(OPENCODE_STOP_QUIESCE_TIMEOUT_MS),
+                pause: () => nextTurn(true),
+                runId: "run-100000004",
+                activityLog: undefined,
+              },
+            ),
+          ).resolves.toMatchObject({ settled: true });
+        });
+
+        retainSettledRun(
+          context,
+          {
+            runId: "run-100000004",
+            runRoot: join(world.fixture.root, "stopped-run"),
+            workspaceRoot: world.fixture.workspace,
+            sessionId,
+          },
+          "cancelled",
+        );
+        expect(events.map((event) => event.extra)).toContainEqual(
+          expect.objectContaining({ runId: "run-100000004", action: "retain", ...expected }),
         );
       });
     },

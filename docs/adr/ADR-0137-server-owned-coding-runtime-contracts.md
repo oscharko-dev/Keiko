@@ -3266,7 +3266,12 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     its current session only through the same strict database and binding audit as a successful run.
     Grants, credentials, pending input, staged reverts, unknown state or schema drift still refuse
     retention, remove the stale entry and use history replay. No persisted authority is restored.
-    Unsettled runs retain nothing.
+    Unsettled runs retain nothing. A stop therefore ends the turn in flight before it ends the
+    process: once the run's authority is revoked, `OpenCodeLifecycleAdapter.quiesce` interrupts the
+    session tree and waits at most 3 s for it to settle. Killed mid-turn, the runtime leaves the turn
+    suspended and the audit refuses it as `pending-input`, which is what happened to every stopped
+    run before 2026-12-12. An incomplete revocation, a timeout or an error never delays the reap
+    further. A message still queued in the inbox keeps refusing retention.
   - **Not done.** The mapped (non-native) profile retains nothing; `session.update` (rename) stays
     refused; a fork inside the run the timeline shows is offered only as a whole-task fork.
 

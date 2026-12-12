@@ -292,6 +292,13 @@ export interface NativeTreeInterruptOptions {
 }
 
 /**
+ * How long a Stop waits for the interrupted turn to settle before it ends the process anyway. The
+ * run's authority is already revoked by then, so the wait only decides whether the task keeps its
+ * native history.
+ */
+export const OPENCODE_STOP_QUIESCE_TIMEOUT_MS = 3_000;
+
+/**
  * Stops the run's turn across its whole tree. The primary is interrupted first, as it always was;
  * then every owned child that is still active is interrupted, and so is the primary again when it
  * came back after being idle: the runtime tells a parent that a child it launched in the background

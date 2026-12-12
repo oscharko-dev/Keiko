@@ -423,6 +423,11 @@ export interface OpenCodeLifecycleAdapter {
   monitor?: ((request: OpenCodeLifecycleMonitorRequest) => (() => void) | undefined) | undefined;
   /** A stop began: called before anything is revoked, so reads the stop would break close first. */
   beginStop?: ((runId: string) => void) | undefined;
+  /**
+   * Ends the turn in flight of a stopping run. Called once everything the run may do is revoked and
+   * before its process ends; it bounds its own wait, and the process ends whatever it answers.
+   */
+  quiesce?: ((runId: string) => Promise<void>) | undefined;
   dispose?:
     | ((
         runId: string,
@@ -975,7 +980,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     active.stopRequested = true;
     active.status = "stopping";
     active.openCodeLifecycleAdapter?.beginStop?.(active.context.runId);
-    const receipt = await this.revokeAndTerminate(active);
+    const receipt = await this.revokeAndTerminate(active, () => this.quiesceTurn(active));
     if (receipt === undefined) {
       await this.enterRecoveryRequired(active);
       return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
@@ -1586,14 +1591,32 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     return { ok: true, status: "stopped" };
   }
 
-  private async revokeAndTerminate(active: ActiveRuntime): Promise<RuntimeReapReceipt | undefined> {
+  private async revokeAndTerminate(
+    active: ActiveRuntime,
+    quiesce?: () => Promise<void>,
+  ): Promise<RuntimeReapReceipt | undefined> {
     const barrierComplete = await this.runShutdownBarrier(active);
     active.shutdownBarrierComplete = barrierComplete;
+    // Only a runtime that can do nothing any more is given time; otherwise it ends at once.
+    if (barrierComplete) await quiesce?.();
     const receipt = await this.reapTree(active);
     return barrierComplete ? receipt : undefined;
   }
 
   /** Every independent revocation barrier must fail closed without skipping termination. */
+  /**
+   * A runtime killed mid-turn leaves the turn suspended, and its task loses the native history to
+   * continue from. A run that succeeded has no turn in flight. Never throws.
+   */
+  private async quiesceTurn(active: ActiveRuntime): Promise<void> {
+    if (active.stopResultStatus === "succeeded") return;
+    try {
+      await active.openCodeLifecycleAdapter?.quiesce?.(active.context.runId);
+    } catch (error) {
+      recordLaunchStepFailure(this.deps, active.context.runId, "quiesce-turn", error);
+    }
+  }
+
   private async runShutdownBarrier(active: ActiveRuntime): Promise<boolean> {
     let barrierComplete = true;
     try {
@@ -2968,7 +2991,7 @@ function qualifyCodexEgress(
 function recordLaunchStepFailure(
   deps: Pick<NormalizedCodingRuntimeManagerDeps, "diagnostics" | "now">,
   runId: string,
-  step: "revoke-runtime" | "abort-in-flight-actions" | "qualify-codex-egress",
+  step: "revoke-runtime" | "abort-in-flight-actions" | "quiesce-turn" | "qualify-codex-egress",
   error: unknown,
 ): void {
   const detail = describeError(error);

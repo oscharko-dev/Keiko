@@ -298,6 +298,7 @@ import {
   createNativeTreeStatusPort,
   projectNativeParentHistory,
   interruptNativeTree,
+  OPENCODE_STOP_QUIESCE_TIMEOUT_MS,
   type NativeSessionTreeRun,
   type NativeTreeStatusDeps,
 } from "./opencodeNativeSessionTree.js";
@@ -2128,9 +2129,33 @@ function lifecycleAdapter(
       // A turn still waiting for its index start must not post its prompt into a stopping run.
       run.turnStartStop?.abort();
     },
+    quiesce: (runId): Promise<void> => quiesceStoppingRun(runs.get(runId), input.activityLog),
     dispose: (runId, signal, settlement): Promise<boolean> =>
       disposeRun(input, bridge, runs, runId, signal, settlement),
   };
+}
+
+/**
+ * Interrupts the native turn a Stop found in flight, across the run's session tree, and waits for
+ * it to settle for at most `OPENCODE_STOP_QUIESCE_TIMEOUT_MS`. Messages still queued in the inbox
+ * stay there: the retention audit then refuses the session rather than hand them to a later turn.
+ */
+async function quiesceStoppingRun(
+  run: PreparedRun | undefined,
+  activityLog: ServerLogSink | undefined,
+): Promise<void> {
+  if (run === undefined || !hasRunClient(run)) return;
+  run.interruptSeq += 1;
+  try {
+    await interruptNativeTree(run.client, nativeSessionTree(run, run.sessionId), {
+      signal: AbortSignal.timeout(OPENCODE_STOP_QUIESCE_TIMEOUT_MS),
+      pause: readinessPollDelay,
+      runId: run.runId,
+      activityLog,
+    });
+  } finally {
+    run.interruptSeq += 1;
+  }
 }
 
 /**

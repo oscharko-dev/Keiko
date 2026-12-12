@@ -3513,6 +3513,47 @@ describe("private OpenCode run control", () => {
     }
   });
 
+  it("interrupts the native turn in flight when the run itself is stopped", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      statusResponses: [{}, { ses_tool: { type: "busy" } }, {}, {}, {}, {}] as unknown[],
+    };
+    const fixture = await startBridgeFixture(facade, undefined, { runControl });
+    try {
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      expect(runControl.abortSessions).toContain("ses_tool");
+    } finally {
+      await fixture.stop();
+    }
+  });
+
+  it("ends a runtime whose turn never settles after the bounded wait", async () => {
+    const runControl = {
+      promptBodies: [] as string[],
+      abortSessions: [] as string[],
+      // Idle for the start's readiness, then busy on every read of the stop.
+      statusResponses: [
+        {},
+        ...Array.from({ length: 2_000 }, () => ({ ses_tool: { type: "busy" } })),
+      ] as unknown[],
+    };
+    const fixture = await startBridgeFixture(facade, undefined, { runControl });
+    try {
+      const unread = runControl.statusResponses.length;
+      await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
+        ok: true,
+      });
+      // It kept asking while the turn was busy, then gave up: the stop above resolved all the same.
+      expect(runControl.statusResponses.length).toBeLessThan(unread - 1);
+      expect(runControl.statusResponses.length).toBeGreaterThan(1);
+    } finally {
+      await fixture.stop();
+    }
+  });
+
   it("records a body-free diagnostic when the interrupt of a stopping task throws", async () => {
     const records: Parameters<ServerDiagnosticSink["record"]>[0][] = [];
     const runControl = {
@@ -8307,6 +8348,9 @@ it("keeps real delegate admission private for duplicate and replay bridge respon
   }
 });
 
+/** More than the two idle reads a stop waits for between revocation and reap (10 ms apart). */
+const STOP_QUIESCE_POLLS_MS = 40;
+
 it("retains private state and authority release until the real admitted facade effect settles", async () => {
   let release!: (value: unknown) => void;
   let effectSettled = false;
@@ -8350,7 +8394,8 @@ it("retains private state and authority release until the real admitted facade e
     });
     vi.useFakeTimers();
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
-    await vi.advanceTimersByTimeAsync(21);
+    // The stop's idle reads of the native turn, then the bounded disposal.
+    await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
     expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
     expect(effectSettled).toBe(false);
     expect((): void => {
@@ -8503,7 +8548,8 @@ it("never removes private state after a timed-out adapter close eventually compl
   vi.useFakeTimers();
   try {
     const stopping = fixture.runtime.manager.stop(FIXTURE_RUN_ID);
-    await vi.advanceTimersByTimeAsync(21);
+    // The stop's idle reads of the native turn, then the bounded disposal.
+    await vi.advanceTimersByTimeAsync(STOP_QUIESCE_POLLS_MS + 21);
     expect(await stopping).toMatchObject({ ok: false, failureCode: "runtime-reap-unproven" });
     expect(closing).toHaveBeenCalledOnce();
     expect(onRelease).not.toHaveBeenCalled();

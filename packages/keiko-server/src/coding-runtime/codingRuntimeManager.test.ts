@@ -4649,6 +4649,58 @@ describe("coding runtime manager", () => {
     ]);
   });
 
+  // A runtime killed mid-turn left its task without native history (22 of 22 stopped runs, Activity
+  // Log 2026-12-12). The turn is ended only once nothing can act for the run any more.
+  it.each([
+    { name: "a person's Stop", status: undefined, revoked: true, quiesced: true },
+    { name: "a failed run", status: "failed", revoked: true, quiesced: true },
+    { name: "a run that succeeded", status: "succeeded", revoked: true, quiesced: false },
+    { name: "a revocation that failed", status: undefined, revoked: false, quiesced: false },
+  ] as const)("ends the turn in flight between revocation and reap: $name", async (control) => {
+    const fixture = createManagedFixture();
+    const child = fakeChild();
+    const order: string[] = [];
+    const manager = createTestCodingRuntimeManager({
+      processEnv: {},
+      supervisor: testSupervisor(
+        () => ({
+          ...child.handle,
+          kill: (): void => {
+            order.push("reap");
+            child.exit(0);
+          },
+        }),
+        { setTimer: (callback): unknown => (callback(), undefined) },
+      ),
+      revokeRuntime: (): boolean => {
+        order.push("revoke");
+        return control.revoked;
+      },
+      openCodeLifecycleAdapter: {
+        handshake: () => Promise.resolve({ ok: true }),
+        quiesce: (): Promise<void> => {
+          order.push("quiesce");
+          // A runtime that does not answer never keeps the process alive.
+          return Promise.reject(new Error("fixture-quiesce-failed"));
+        },
+        dispose: (): true => true,
+      },
+    });
+    const started = await manager.start(
+      launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+    );
+    if (!started.ok) throw new Error("the fixture run did not start");
+
+    await expect(manager.stop(started.runId, control.status)).resolves.toMatchObject({
+      ok: control.revoked,
+    });
+
+    expect(order.slice(0, control.quiesced ? 3 : 2)).toEqual(
+      control.quiesced ? ["revoke", "quiesce", "reap"] : ["revoke", "reap"],
+    );
+    expect(order.includes("quiesce")).toBe(control.quiesced);
+  });
+
   it("prepares the fixed OpenCode invocation before spawn and never forwards caller arguments", async () => {
     const fixture = createManagedFixture();
     const child = fakeChild();
