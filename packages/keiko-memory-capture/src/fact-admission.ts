@@ -22,6 +22,7 @@ import {
   opensWithRuleAnnouncement,
   ruleAnnouncementTopic,
   ruleSubjectTopic,
+  ruleTopicAsSaid,
   isDativePluralTopic,
   singleQuoteRole,
 } from "./fact-admission-guards.js";
@@ -1636,6 +1637,23 @@ interface Referent {
   readonly subject: string;
   // The person's own words for it, read for grammatical agreement with the pronoun.
   readonly written: readonly string[];
+  // Where the person's words leave the nominative open, the rule keeps their wording of the topic
+  // and its pronoun ("Zu meinen Berichten: Sie müssen …"); `subject` then only serves the checks.
+  readonly topic?: string;
+}
+
+// A dative plural topic whose nominative the words leave open keeps the person's wording.
+function topicAsSaid(body: string, earlier: string): Referent | null {
+  const topic = ruleTopicAsSaid(earlier, namedSubjectWords(body));
+  if (topic === undefined) return null;
+  const [owner = "", ...words] = topic;
+  const possessive = SUBJECT_POSSESSIVE[owner.toLowerCase()];
+  if (possessive === undefined) return null;
+  return {
+    subject: [possessive, ...words].join(" "),
+    written: [possessive, ...words],
+    topic: `Zu ${topic.join(" ")}:`,
+  };
 }
 
 // The model must name which of the person's things the pronoun stands for: a pronoun alone may
@@ -1651,7 +1669,7 @@ function referent(body: string, earlier: string): Referent | null {
     return subject === null ? null : { subject, written: topic };
   }
   // An announcement with several possible topics cannot resolve to whichever the model guessed.
-  if (topic === undefined && opensWithRuleAnnouncement(earlier)) return null;
+  if (topic === undefined && opensWithRuleAnnouncement(earlier)) return topicAsSaid(body, earlier);
   const named = LEADING_WORDS_RE.exec(body.normalize("NFC").trim())?.[1];
   const thing = named === undefined ? undefined : ownThings(earlier).get(named.toLowerCase());
   return thing === undefined
@@ -1659,16 +1677,30 @@ function referent(body: string, earlier: string): Referent | null {
     : { subject: `${thing.possessive} ${thing.noun}`, written: [thing.written, thing.noun] };
 }
 
+// The claim as stored, and the claim the checks read: the same, except where a rule keeps the
+// person's wording of its topic before its pronoun.
+interface ResolvedClaim {
+  readonly claim: string;
+  readonly checked: string;
+}
+
+// A pronoun agrees with its referent, and a dative plural topic needs a rule about many.
+function referentAgrees(evidence: string, thing: Referent, earlier: string): boolean {
+  if (!pronounAgreesWithSubject(evidence, thing.written)) return false;
+  return !isDativePluralTopic(earlier) || ruleMayBePlural(evidence);
+}
+
 // A pronoun resolves only to a subject it can refer to, whichever source proposed the claim (#4684).
-function resolvedClaim(body: string, evidence: string, context: AdmissionContext): string {
+function resolvedClaim(body: string, evidence: string, context: AdmissionContext): ResolvedClaim {
+  const unresolved = { claim: evidence, checked: evidence };
   const pronoun = evidence.matchAll(THING_PRONOUN_RE).next().value;
   const earlier = context.previousUserText?.normalize("NFC").trim();
   // A question announces nothing ("I have a rule for my printer?"), as on the stated-rule path.
-  if (pronoun?.index !== 0 || earlier === undefined || earlier.endsWith("?")) return evidence;
+  if (pronoun?.index !== 0 || earlier === undefined || earlier.endsWith("?")) return unresolved;
   const thing = referent(body, earlier);
-  if (thing === null || !pronounAgreesWithSubject(evidence, thing.written)) return evidence;
-  if (isDativePluralTopic(earlier) && !ruleMayBePlural(evidence)) return evidence;
-  return `${thing.subject} ${evidence.slice(pronoun[0].length)}`;
+  if (thing === null || !referentAgrees(evidence, thing, earlier)) return unresolved;
+  const checked = `${thing.subject} ${evidence.slice(pronoun[0].length)}`;
+  return { claim: thing.topic === undefined ? checked : `${thing.topic} ${evidence}`, checked };
 }
 
 function dropped(reason: FactDropReason): FactAdmission {
@@ -1703,10 +1735,10 @@ export function admitProposedFact(
     contextDropReason(words, sentence, userText.slice(from, start)) ??
     surroundingDropReason(userText, span, fact.about);
   if (reason !== null) return dropped(reason);
-  const claim = resolvedClaim(fact.body, words, context);
+  const { claim, checked } = resolvedClaim(fact.body, words, context);
   return admittedClaim(
     fact,
-    { claim, evidence: words, opensSentence: start === from },
+    { claim, checked, evidence: words, opensSentence: start === from },
     sentence,
     start - from,
   );
@@ -1799,6 +1831,7 @@ function sentenceCase(claim: string): string {
 
 interface ClaimWords {
   readonly claim: string;
+  readonly checked: string;
   readonly evidence: string;
   // The clause opens its sentence; one from inside it is stored with a capital first letter.
   readonly opensSentence: boolean;
@@ -1827,15 +1860,15 @@ function validityClauseAt(sentence: string, anchor: number): string {
 
 function admittedClaim(
   fact: ProposedFact,
-  { claim, evidence, opensSentence }: ClaimWords,
+  { claim, checked, evidence, opensSentence }: ClaimWords,
   sentence: string,
   anchor: number,
 ): FactAdmission {
   const reason =
-    subjectDropReason(fact.about, claim) ?? polarityDropReason(fact.body.trim(), claim);
+    subjectDropReason(fact.about, checked) ?? polarityDropReason(fact.body.trim(), checked);
   if (reason !== null) return dropped(reason);
   const subject = fact.about.trim().toLowerCase() === "team" ? "team" : "self";
-  const subjectless = subject === "self" && !FIRST_PERSON_RE.test(claim);
+  const subjectless = subject === "self" && !FIRST_PERSON_RE.test(checked);
   return {
     admitted: true,
     sentence,
@@ -1844,6 +1877,6 @@ function admittedClaim(
     claim: opensSentence ? withoutTrailingMarks(claim) : sentenceCase(withoutTrailingMarks(claim)),
     subject,
     subjectless,
-    confidence: derivedConfidence(fact.body, claim, subjectless),
+    confidence: derivedConfidence(fact.body, checked, subjectless),
   };
 }

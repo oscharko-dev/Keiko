@@ -956,14 +956,20 @@ describe("extractSalientMemories", () => {
     expect(await learn(text, [], { previousUserText })).toEqual([]);
   });
 
-  it("takes the nominative of a dative plural topic only from the model's words", async () => {
+  it("invents no nominative for a dative plural topic the words leave open", async () => {
     const previousUserText = "Ich habe eine Regel zu meinen Berichten.";
     const text = "Sie müssen immer datiert sein.";
-    const body = "Meine Berichte müssen immer datiert sein";
+    const kept = "Zu meinen Berichten: Sie müssen immer datiert sein";
     // "Berichten" may come from "Berichte" or be the plural itself, so the words alone resolve nothing.
     expect(await learn(text, [], { previousUserText })).toEqual([]);
-    const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
-    expect(bodies(await learn(text, items, { previousUserText }))).toEqual([body]);
+    // Whether the model writes the nominative or echoes the dative, the person's wording is kept.
+    for (const body of [
+      "Meine Berichte müssen immer datiert sein",
+      "Meine Berichten müssen immer datiert sein",
+    ]) {
+      const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
+      expect(bodies(await learn(text, items, { previousUserText }))).toEqual([kept]);
+    }
     // A singular subject never stands for "zu meinen Berichten".
     const singular = [
       fact("Mein Bericht muss immer datiert sein", "Sie muss immer datiert sein", {
@@ -1018,29 +1024,48 @@ describe("extractSalientMemories", () => {
 
   it.each([
     ["Ich habe eine Regel zu meinen Tabellen.", "Meine Tabellen müssen immer Kopfzeilen haben"],
-    ["Ich habe eine Regel zu meinen Projekten.", "Meine Projekte müssen immer Kopfzeilen haben"],
     ["Ich habe eine Regel zu meinen Feiertagen.", "Meine Feiertage müssen immer Kopfzeilen haben"],
     ["Ich habe eine Regel zu meinen Etagen.", "Meine Etagen müssen immer Kopfzeilen haben"],
-    ["Ich habe eine Regel zu meinen Zahlen.", "Meine Zahlen müssen immer Kopfzeilen haben"],
     ["Ich habe eine Regel zu meinen Aufgaben.", "Meine Aufgaben müssen immer Kopfzeilen haben"],
     [
       "Ich habe eine Regel zu meinen Datenmodellen.",
       "Meine Datenmodelle müssen immer Kopfzeilen haben",
     ],
     ["Ich habe eine Regel zu meinen Dokumenten.", "Meine Dokumente müssen immer Kopfzeilen haben"],
-    // Where common nouns of both kinds share the ending, the model's noun stands.
-    [
-      "Ich habe eine Regel zu meinen Nachrichten.",
-      "Meine Nachrichten müssen immer Kopfzeilen haben",
-    ],
-    ["Ich habe eine Regel zu meinen Regeln.", "Meine Regeln müssen immer Kopfzeilen haben"],
-    ["Ich habe eine Regel zu meinen Preisen.", "Meine Preise müssen immer Kopfzeilen haben"],
   ])(
     "resolves the nominative of a dative plural by its ending (%s)",
     async (previousUserText, body) => {
       const text = "Sie müssen immer Kopfzeilen haben.";
       const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
       expect(bodies(await learn(text, items, { previousUserText }))).toEqual([body]);
+    },
+  );
+
+  // Where common nouns of both kinds share the ending ("Berichte" and "Nachrichten"), the words
+  // cannot tell the nominative, so the rule keeps the person's wording of its topic.
+  it.each([
+    ["Projekten", ["Meine Projekte", "Meine Projekten"]],
+    ["Berichten", ["Meine Berichte", "Meine Berichten"]],
+    ["Nachrichten", ["Meine Nachrichten"]],
+    ["Karten", ["Meine Karten"]],
+    ["Regeln", ["Meine Regeln"]],
+    ["Zahlen", ["Meine Zahlen"]],
+    ["Preisen", ["Meine Preise"]],
+  ])(
+    "keeps the person's wording of a dative plural topic the words leave open (%s)",
+    async (noun, subjects) => {
+      const previousUserText = `Ich habe eine Regel zu meinen ${noun}.`;
+      const text = "Sie müssen immer Kopfzeilen haben.";
+      for (const subject of subjects) {
+        const items = [
+          fact(`${subject} müssen immer Kopfzeilen haben`, text.slice(0, -1), {
+            type: "procedural",
+          }),
+        ];
+        expect(bodies(await learn(text, items, { previousUserText }))).toEqual([
+          `Zu meinen ${noun}: Sie müssen immer Kopfzeilen haben`,
+        ]);
+      }
     },
   );
 
