@@ -1,0 +1,235 @@
+// Owner decision 2026-12-12: a subtle speed indicator per Chat and Workbench while the model
+// answers, and calm wait notices that say Keiko keeps waiting for a slow model or tool call.
+import { act, render, renderHook, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { axe } from "jest-axe";
+import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import type { ChatMessage } from "@/lib/types";
+import { MODEL_SPEED_CHARS_PER_TOKEN } from "@/lib/model-speed";
+import { ModelSpeedIndicator, ModelWaitNotice, ToolWaitNotice } from "./ModelSpeedIndicator";
+import { ModelSpeedThresholdsContext } from "./ModelSpeedThresholdsContext";
+import { useModelSpeed, type ModelSpeedView } from "./useModelSpeed";
+import { runningChatToolExchange } from "./useChatModelProgress";
+
+function view(overrides: Partial<ModelSpeedView>): ModelSpeedView {
+  return {
+    elapsedMs: 0,
+    phase: "streaming",
+    firstTokenMs: 4_200,
+    tokensPerSecond: 24,
+    level: "fast",
+    lastTextAt: 0,
+    now: 0,
+    ...overrides,
+  };
+}
+
+function inLocale(locale: "en" | "de", node: ReactNode): ReturnType<typeof render> {
+  window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+  return render(<I18nProvider>{node}</I18nProvider>);
+}
+
+beforeEach(async () => {
+  await Promise.all(
+    (["en", "de"] as const).flatMap((locale) => [
+      loadLocaleMessages(locale),
+      loadOptionalWidgetMessages(locale),
+    ]),
+  );
+});
+
+afterEach(() => {
+  window.localStorage.removeItem(I18N_STORAGE_KEY);
+  vi.useRealTimers();
+});
+
+describe("ModelSpeedIndicator", () => {
+  it("shows the rate with its level, and the details as its accessible name", async () => {
+    const { container } = inLocale("en", <ModelSpeedIndicator view={view({})} />);
+    const pill = screen.getByRole("img");
+    expect(pill).toHaveAttribute("data-level", "fast");
+    expect(pill).toHaveTextContent("24 tok/s");
+    expect(pill.getAttribute("aria-label")).toContain("Fast");
+    expect(pill.getAttribute("aria-label")).toContain("24");
+    expect(pill.getAttribute("aria-label")).toContain("4.2 s");
+    expect(pill).toHaveAttribute("title", pill.getAttribute("aria-label"));
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("speaks German with a German number format", () => {
+    inLocale("de", <ModelSpeedIndicator view={view({ tokensPerSecond: 3.25, level: "slow" })} />);
+    const pill = screen.getByRole("img");
+    expect(pill).toHaveAttribute("data-level", "slow");
+    expect(pill).toHaveTextContent("3,3 Tok./s");
+    expect(pill.getAttribute("aria-label")).toContain("Langsam");
+  });
+
+  it("shows nothing while the model waits or before a rate is known", () => {
+    const { container } = inLocale(
+      "en",
+      <>
+        <ModelSpeedIndicator view={undefined} />
+        <ModelSpeedIndicator view={view({ phase: "waiting" })} />
+        <ModelSpeedIndicator view={view({ tokensPerSecond: undefined, level: undefined })} />
+      </>,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("ModelWaitNotice", () => {
+  it("stays quiet for the first ten seconds of an ordinary wait", () => {
+    const { container } = inLocale(
+      "en",
+      <ModelWaitNotice view={view({ phase: "waiting", elapsedMs: 9_000 })} retrying={false} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("says the model is slow and Keiko waits, with the time waited hidden from screen readers", async () => {
+    const { container } = inLocale(
+      "de",
+      <ModelWaitNotice view={view({ phase: "waiting", elapsedMs: 185_000 })} retrying={false} />,
+    );
+    expect(container).toHaveTextContent("Das Modell antwortet gerade langsam. Keiko wartet.");
+    expect(container).toHaveTextContent("wartet seit 3:05");
+    expect(container.querySelector("[aria-hidden='true']")).toHaveTextContent("3:05");
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("says at once that Keiko keeps trying while the model service is overloaded", () => {
+    const { container } = inLocale(
+      "en",
+      <ModelWaitNotice view={view({ phase: "waiting", elapsedMs: 2_000 })} retrying />,
+    );
+    expect(container).toHaveTextContent("The model service is busy right now. Keiko keeps trying.");
+  });
+
+  it("disappears once the answer streams", () => {
+    const { container } = inLocale(
+      "en",
+      <ModelWaitNotice view={view({ phase: "streaming", elapsedMs: 60_000 })} retrying />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("ToolWaitNotice", () => {
+  it("names the tool call Keiko waits for after three seconds", () => {
+    const { container, rerender } = inLocale(
+      "en",
+      <ToolWaitNotice
+        view={view({ phase: "waiting", elapsedMs: 2_000 })}
+        tool="mcp_confluence_search"
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+    rerender(
+      <I18nProvider>
+        <ToolWaitNotice
+          view={view({ phase: "waiting", elapsedMs: 75_000 })}
+          tool="mcp_confluence_search"
+        />
+      </I18nProvider>,
+    );
+    expect(container).toHaveTextContent(
+      "mcp_confluence_search is still answering. Keiko keeps waiting.",
+    );
+    expect(container).toHaveTextContent("waiting 1:15");
+  });
+});
+
+describe("useModelSpeed", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(0);
+  });
+
+  function wrapper({ children }: { readonly children: ReactNode }): ReactNode {
+    return (
+      <ModelSpeedThresholdsContext.Provider
+        value={{ fastTokensPerSecond: 20, slowTokensPerSecond: 5 }}
+      >
+        {children}
+      </ModelSpeedThresholdsContext.Provider>
+    );
+  }
+
+  it("measures nothing while inactive", () => {
+    const { result } = renderHook(
+      () => useModelSpeed({ active: false, answerKey: "a", chars: 0 }),
+      {
+        wrapper,
+      },
+    );
+    expect(result.current).toBeUndefined();
+  });
+
+  it("counts the wait, then the first token and a rolling rate", () => {
+    let chars = 0;
+    const { result, rerender } = renderHook(
+      () => useModelSpeed({ active: true, answerKey: "answer-1", chars }),
+      { wrapper },
+    );
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    expect(result.current?.phase).toBe("waiting");
+    expect(result.current?.elapsedMs).toBe(3_000);
+    for (let second = 0; second < 6; second += 1) {
+      chars += 30 * MODEL_SPEED_CHARS_PER_TOKEN;
+      rerender();
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+    }
+    expect(result.current?.phase).toBe("streaming");
+    expect(result.current?.firstTokenMs).toBe(3_000);
+    expect(result.current?.level).toBe("fast");
+    expect(result.current?.tokensPerSecond).toBeGreaterThan(20);
+  });
+
+  it("starts over for a new answer and stops when the answer ends", () => {
+    let key = "answer-1";
+    let active = true;
+    const { result, rerender } = renderHook(
+      () => useModelSpeed({ active, answerKey: key, chars: 0 }),
+      { wrapper },
+    );
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(result.current?.elapsedMs).toBe(5_000);
+    key = "answer-2";
+    rerender();
+    expect(result.current?.elapsedMs ?? 0).toBe(0);
+    active = false;
+    rerender();
+    expect(result.current).toBeUndefined();
+  });
+});
+
+describe("runningChatToolExchange", () => {
+  function exchange(id: string, extra: Partial<ChatToolExchange> = {}): ChatToolExchange {
+    return { call: { id, name: "mcp_docs_search", arguments: {} }, ...extra };
+  }
+  function message(exchanges: readonly ChatToolExchange[]): ChatMessage {
+    return { toolTranscript: { exchanges } } as unknown as ChatMessage;
+  }
+
+  it("finds the newest call still without a result", () => {
+    const done = exchange("1", { result: { status: "completed" } as ChatToolExchange["result"] });
+    expect(runningChatToolExchange([message([done, exchange("2")])])?.call.id).toBe("2");
+  });
+
+  it("skips calls that wait for the person, and finished turns", () => {
+    const pending = exchange("3", {
+      approval: { state: "pending" } as ChatToolExchange["approval"],
+    });
+    expect(runningChatToolExchange([message([pending])])).toBeUndefined();
+    expect(runningChatToolExchange([undefined, message([])])).toBeUndefined();
+  });
+});

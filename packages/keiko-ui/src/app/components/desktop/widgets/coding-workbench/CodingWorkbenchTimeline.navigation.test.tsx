@@ -228,6 +228,55 @@ describe("the wait for the model's first step", () => {
   });
 });
 
+// Owner decision 2026-12-12: the slow wait shows how long it lasts, and the model's speed shows
+// beside its streaming text, but never while it is quiet (running a tool, or waiting).
+describe("the model's speed in a run", () => {
+  function answer(text: string): CodingSafeActivityMessage {
+    return {
+      messageId: "msg-2",
+      role: "assistant",
+      occurredAt: "2026-07-19T12:00:01.000Z",
+      segments: [{ kind: "text", text, truncated: false }],
+      truncated: false,
+    };
+  }
+
+  it("shows the time waited once the first step is slow", () => {
+    vi.useFakeTimers();
+    render(<TimelineOf feed={feedOf([], [userMessage("msg-1")])} active />);
+    act(() => {
+      vi.advanceTimersByTime(42_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("slow to answer.42 s");
+  });
+
+  it("shows the speed while the answer streams and hides it once the model is quiet", () => {
+    vi.useFakeTimers();
+    let text = "";
+    const feed = (): AvailableCodingSafeActivityFeed =>
+      feedOf([], [userMessage("msg-1"), answer(text)]);
+    const { rerender } = render(<TimelineOf feed={feed()} active />);
+    for (let second = 0; second < 4; second += 1) {
+      text += "x".repeat(160);
+      rerender(<TimelineOf feed={feed()} active />);
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+    }
+    const pill = screen.getByRole("img", { name: /model speed/iu });
+    expect(pill).toHaveAttribute("data-level", "fast");
+    act(() => {
+      vi.advanceTimersByTime(7_000);
+    });
+    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
+  });
+
+  it("shows no speed for a run that no longer generates", () => {
+    render(<TimelineOf feed={feedOf([], [userMessage("msg-1"), answer("Done.")])} />);
+    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
+  });
+});
+
 function rows(count: number): readonly string[] {
   return Array.from({ length: count }, (_, index) => `row:${String(index)}`);
 }

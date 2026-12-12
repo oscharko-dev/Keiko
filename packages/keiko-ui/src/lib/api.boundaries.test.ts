@@ -419,6 +419,41 @@ describe("API BFF boundary helpers", () => {
     expect(handlers.onCancelled).toHaveBeenCalledTimes(1);
   });
 
+  it("passes the model-status notices on, and a stream without a listener ignores them", async () => {
+    const body = [
+      "event: model-status",
+      'data: {"state":"retrying"}',
+      "event: token",
+      'data: {"text":"Hi"}',
+      "event: model-status",
+      'data: {"state":"recovered"}',
+      "",
+    ].join("\n");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(streamResponse(body))),
+    );
+    const request = { chatId: "chat-1", projectPath: "/repo", content: "hi", modelId: "model-a" };
+    const handlers = {
+      onToken: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+      onCancelled: vi.fn(),
+      onModelStatus: vi.fn(),
+    };
+    await sendDesktopChatStream(request, new AbortController().signal, handlers);
+    expect(handlers.onModelStatus.mock.calls).toEqual([["retrying"], ["recovered"]]);
+    expect(handlers.onToken).toHaveBeenCalledWith("Hi");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(streamResponse(body))),
+    );
+    const { onModelStatus: _ignored, ...withoutListener } = handlers;
+    await sendDesktopChatStream(request, new AbortController().signal, withoutListener);
+    expect(withoutListener.onError).not.toHaveBeenCalled();
+  });
+
   it("allows explicit capability fallback but preserves ambiguous null-body failures", async () => {
     vi.stubGlobal(
       "fetch",

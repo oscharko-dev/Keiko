@@ -77,7 +77,8 @@ function speedDetails(
 
 /**
  * A small pill beside the answer while the model streams: the rolling rate, coloured and shaped by
- * its level, with the details (rate, level, time to the first token) on hover and focus. Nothing
+ * its level, with the details (rate, level, time to the first token) on hover and as its accessible
+ * name. Nothing
  * while the model has not started or no rate can be told yet.
  */
 export function ModelSpeedIndicator({

@@ -1926,6 +1926,7 @@ function terminalAwareHandlers(handlers: StreamHandlers, onTerminal: () => void)
     ...(handlers.onWriteApproval === undefined
       ? {}
       : { onWriteApproval: handlers.onWriteApproval }),
+    ...(handlers.onModelStatus === undefined ? {} : { onModelStatus: handlers.onModelStatus }),
     onDone: (payload): void => {
       onTerminal();
       handlers.onDone(payload);
