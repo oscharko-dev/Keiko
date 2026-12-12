@@ -16,7 +16,12 @@ import {
   resetActivityLogLossCountersForTests,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { API_ROUTES, isApiPath, matchRoute, STREAMING, type RouteContext } from "./routes.js";
-import { isServerInstanceId } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  DEFAULT_PARALLEL_SESSION_LIMIT,
+  isServerInstanceId,
+  MAX_PARALLEL_SESSION_LIMIT,
+  PARALLEL_SESSION_LIMIT_ENV,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { SERVER_INSTANCE_ID } from "./server-instance.js";
 import {
   checkActivityLogReadiness,
@@ -717,6 +722,7 @@ describe("health handler", () => {
         version: SDK_VERSION,
         diagnostics: currentActivityLogReadiness(),
         instanceId: SERVER_INSTANCE_ID,
+        parallelSessionLimit: DEFAULT_PARALLEL_SESSION_LIMIT,
       },
     });
     expect(isServerInstanceId(SERVER_INSTANCE_ID)).toBe(true);
@@ -724,6 +730,24 @@ describe("health handler", () => {
     expect(isActivityLogReadinessSnapshot(Reflect.get(result.body as object, "diagnostics"))).toBe(
       true,
     );
+  });
+
+  it("reports the configured parallel-session limit, clamped, and the default otherwise", async () => {
+    const route = API_ROUTES.find((r) => r.pattern === "/api/health");
+    const limitFor = async (raw: string | undefined): Promise<unknown> => {
+      const deps = {
+        ...stubDeps,
+        env: raw === undefined ? {} : { [PARALLEL_SESSION_LIMIT_ENV]: raw },
+      };
+      const result = await route?.handler(emptyCtx, deps);
+      if (result === undefined || result === STREAMING) throw new Error("expected a RouteResult");
+      return Reflect.get(result.body as object, "parallelSessionLimit");
+    };
+    expect(await limitFor(undefined)).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
+    expect(await limitFor("3")).toBe(3);
+    expect(await limitFor("999")).toBe(MAX_PARALLEL_SESSION_LIMIT);
+    expect(await limitFor("0")).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
+    expect(await limitFor("five")).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
   });
 
   // Review 4050605306: a throwing storage check froze the last "ready" snapshot, and on a cold start

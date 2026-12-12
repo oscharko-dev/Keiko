@@ -289,6 +289,12 @@ export interface WindowTypeDef {
   readonly tiny: WindowSize;
   readonly tool?: boolean;
   readonly singleton?: boolean;
+  /**
+   * The type counts against the parallel-session limit (`parallelSessionLimit` on `/api/health`,
+   * default 5): opening one more than that is refused with the type-limit notice instead of a new
+   * window. Absent means only the workspace-wide window limit applies.
+   */
+  readonly parallelLimited?: true;
   readonly config?: readonly ConfigField[];
   readonly ctaKey?: MessageKey;
   /**
@@ -320,6 +326,7 @@ interface PartialDef {
   readonly tiny?: WindowSize;
   readonly tool?: boolean;
   readonly singleton?: boolean;
+  readonly parallelLimited?: true;
   readonly config?: readonly ConfigField[];
   readonly ctaKey?: MessageKey;
   readonly status?: WindowStatus;
@@ -336,6 +343,7 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     w: 480,
     h: 480,
     min: { w: 300, h: 260 },
+    parallelLimited: true,
     config: [
       {
         key: "title",
@@ -937,7 +945,7 @@ function buildDef(type: WindowType, partial: PartialDef): WindowTypeDef {
   };
   const base: Omit<
     WindowTypeDef,
-    "accent" | "tool" | "singleton" | "config" | "ctaKey" | "status"
+    "accent" | "tool" | "singleton" | "parallelLimited" | "config" | "ctaKey" | "status"
   > = {
     titleKey: partial.titleKey,
     icon: partial.icon,
@@ -952,6 +960,7 @@ function buildDef(type: WindowType, partial: PartialDef): WindowTypeDef {
     accent?: boolean;
     tool?: boolean;
     singleton?: boolean;
+    parallelLimited?: true;
     config?: readonly ConfigField[];
     ctaKey?: MessageKey;
     status?: WindowStatus;
@@ -959,6 +968,7 @@ function buildDef(type: WindowType, partial: PartialDef): WindowTypeDef {
   if (partial.accent === true) extra.accent = true;
   if (partial.tool === true) extra.tool = true;
   if (partial.singleton === true) extra.singleton = true;
+  if (partial.parallelLimited === true) extra.parallelLimited = true;
   if (partial.config !== undefined) extra.config = partial.config;
   if (partial.ctaKey !== undefined) extra.ctaKey = partial.ctaKey;
   if (partial.status !== undefined) extra.status = partial.status;

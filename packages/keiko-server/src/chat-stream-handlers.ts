@@ -1,4 +1,8 @@
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
+import {
+  PARALLEL_SESSION_LIMIT_ENV,
+  parseParallelSessionLimit,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { browserChatMessages } from "./chat-message-projection.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { hasMixedToolGroundingScope } from "./chat-grounding.js";
@@ -112,16 +116,18 @@ function sseMessage(message: DesktopChatStreamEvent): string {
 // open windows could fan out N unbounded upstream gateway streams. The rejection is a JSON 429
 // BEFORE any SSE header, which the client maps to StreamingUnavailableError and transparently
 // degrades to the buffered /api/desktop/chat path — no user-facing failure, no held SSE socket.
+// The default is the product's parallel-session limit (owner decision 2026-12-12): at most that many
+// Chats are open at once, so as many streams run at once. The explicit stream variable still wins.
 export const MAX_ACTIVE_CHAT_STREAMS_ENV = "KEIKO_CHAT_MAX_ACTIVE_STREAMS";
-const DEFAULT_MAX_ACTIVE_CHAT_STREAMS = 16;
 const HARD_MAX_ACTIVE_CHAT_STREAMS = 64;
 let activeChatStreams = 0;
 
-function maxActiveChatStreams(env: NodeJS.ProcessEnv = process.env): number {
+export function maxActiveChatStreams(env: NodeJS.ProcessEnv = process.env): number {
+  const fallback = parseParallelSessionLimit(env[PARALLEL_SESSION_LIMIT_ENV]);
   const raw = env[MAX_ACTIVE_CHAT_STREAMS_ENV];
-  if (raw === undefined || raw.trim().length === 0) return DEFAULT_MAX_ACTIVE_CHAT_STREAMS;
+  if (raw === undefined || raw.trim().length === 0) return fallback;
   const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_MAX_ACTIVE_CHAT_STREAMS;
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
   return Math.min(parsed, HARD_MAX_ACTIVE_CHAT_STREAMS);
 }
 

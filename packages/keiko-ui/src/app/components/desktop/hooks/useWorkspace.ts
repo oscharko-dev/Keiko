@@ -14,7 +14,7 @@ import {
   type SetStateAction,
 } from "react";
 import type { SnapZone } from "../windows/connectionUtils";
-import { WIN_TYPES } from "../windows/WindowsRegistry";
+import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import { chatWindowCloseGuard, isChatWindowCloseReady } from "../windows/chatWindowActivity";
 import type { AppWindow, Connection, ConnectingState, SnapPrev, View } from "../windows/types";
 import { createVisibilityPoller } from "@/lib/visibility-poller";
@@ -74,6 +74,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
 import {
@@ -2339,6 +2340,11 @@ export interface UseWorkspaceOptions extends Pick<
   readonly storageScope?: string | undefined;
   readonly cameraSmoothness?: number | undefined;
   readonly onWindowLimitReached?: ((limit: number) => void) | undefined;
+  /** The parallel-session limit refused a new window of a limited type (`parallelLimited`). */
+  readonly onWindowTypeLimitReached?:
+    ((type: WindowType, limit: number, cfg?: AppWindow["cfg"]) => void) | undefined;
+  /** How many Chats and Coding Workbenches may be open at once (`/api/health`, default 5). */
+  readonly parallelSessionLimit?: number | undefined;
 }
 
 // S3776 — closeWithTeardown's per-connection unbind logic (below) used to run inside a
@@ -2579,6 +2585,8 @@ export function useWorkspace(
     onGitChangeBind,
     onGitChangeUnbind,
     onWindowLimitReached,
+    onWindowTypeLimitReached,
+    parallelSessionLimit = DEFAULT_PARALLEL_SESSION_LIMIT,
   } = opts;
   // GEN-PERF-RENDER-001 — route the optional scope-bind callbacks through refs so the
   // connectActions/api memos never rebind when a parent (AppShell) passes NEW callback
@@ -2600,6 +2608,10 @@ export function useWorkspace(
   onGitChangeUnbindRef.current = onGitChangeUnbind;
   const onWindowLimitReachedRef = useRef(onWindowLimitReached);
   onWindowLimitReachedRef.current = onWindowLimitReached;
+  const onWindowTypeLimitReachedRef = useRef(onWindowTypeLimitReached);
+  onWindowTypeLimitReachedRef.current = onWindowTypeLimitReached;
+  const parallelSessionLimitRef = useRef(parallelSessionLimit);
+  parallelSessionLimitRef.current = parallelSessionLimit;
   const stableScopeBind = useCallback(
     (
       chatWindowId: string,
@@ -2658,6 +2670,13 @@ export function useWorkspace(
   const stableWindowLimitReached = useCallback((limit: number): void => {
     onWindowLimitReachedRef.current?.(limit);
   }, []);
+  const stableWindowTypeLimitReached = useCallback(
+    (type: WindowType, limit: number, cfg?: AppWindow["cfg"]): void => {
+      onWindowTypeLimitReachedRef.current?.(type, limit, cfg);
+    },
+    [],
+  );
+  const readParallelSessionLimit = useCallback((): number => parallelSessionLimitRef.current, []);
 
   const zc = useRef<number>(3);
   const snapZone = useRef<SnapZone | null>(null);
@@ -2840,12 +2859,22 @@ export function useWorkspace(
       makeMutations({
         onWindowAllocated: automaticSizing.remember,
         onWindowLimitReached: stableWindowLimitReached,
+        onWindowTypeLimitReached: stableWindowTypeLimitReached,
+        parallelSessionLimit: readParallelSessionLimit,
         setWins,
         zc,
         worldVP,
         winsRef,
       }),
-    [setWins, stableWindowLimitReached, worldVP, winsRef, automaticSizing],
+    [
+      setWins,
+      stableWindowLimitReached,
+      stableWindowTypeLimitReached,
+      readParallelSessionLimit,
+      worldVP,
+      winsRef,
+      automaticSizing,
+    ],
   );
   const focusWindow = useCallback<WorkspaceApi["focus"]>(
     (id) => {

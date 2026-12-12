@@ -8660,6 +8660,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "jira-starter-draft",
           "chat-connector-selection",
           "chat-connector-refresh",
+          "chat-window-limit",
+          "workbench-window-limit",
         ],
       },
       ordinal: {
@@ -8875,6 +8877,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "jira-starter-draft",
           "chat-connector-selection",
           "chat-connector-refresh",
+          "chat-window-limit",
+          "workbench-window-limit",
         ],
       },
       ordinal: {

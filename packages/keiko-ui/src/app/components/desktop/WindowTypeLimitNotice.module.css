@@ -1,0 +1,60 @@
+/* Owner decision 2026-12-12 — the parallel-session limit notice (Chat and Coding Workbench).
+   Token-only colors, component-scoped and cmp-prefixed so the global stylesheet's visual-proof
+   gate stays untouched. Informational, not an error: it uses the accent line, never the danger
+   palette, because nothing failed — the person reached a limit and gets a way to continue. */
+.cmp-type-limit {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-surface);
+  background: color-mix(in oklch, var(--accent) 8%, var(--card-surface));
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px color-mix(in oklch, var(--background-primary) 55%, transparent);
+}
+
+.cmp-type-limit-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: var(--weight-strong);
+}
+
+.cmp-type-limit-body {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.cmp-type-limit-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmp-type-limit-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.cmp-type-limit-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmp-type-limit-row > button,
+.cmp-type-limit-actions > button {
+  flex: none;
+}
+
+.cmp-type-limit-actions {
+  display: flex;
+  justify-content: flex-end;
+}

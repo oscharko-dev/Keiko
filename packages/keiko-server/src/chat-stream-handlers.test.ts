@@ -1,4 +1,8 @@
 import * as promptBudget from "./chat-prompt-budget.js";
+import {
+  DEFAULT_PARALLEL_SESSION_LIMIT,
+  PARALLEL_SESSION_LIMIT_ENV,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { createCodingAppSessionChannel } from "./coding-app-session/sessionChannel.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
@@ -35,6 +39,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   handleSendDesktopChatStream,
   MAX_ACTIVE_CHAT_STREAMS_ENV,
+  maxActiveChatStreams,
   _resetActiveChatStreamsForTests,
 } from "./chat-stream-handlers.js";
 import {
@@ -5269,6 +5274,26 @@ describe("concurrent chat stream bulkhead", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     _resetActiveChatStreamsForTests();
+  });
+
+  it("defaults the stream cap to the parallel-session limit and keeps the explicit override", () => {
+    expect(maxActiveChatStreams({})).toBe(DEFAULT_PARALLEL_SESSION_LIMIT);
+    expect(maxActiveChatStreams({ [PARALLEL_SESSION_LIMIT_ENV]: "3" })).toBe(3);
+    expect(maxActiveChatStreams({ [PARALLEL_SESSION_LIMIT_ENV]: "not-a-number" })).toBe(
+      DEFAULT_PARALLEL_SESSION_LIMIT,
+    );
+    expect(
+      maxActiveChatStreams({
+        [PARALLEL_SESSION_LIMIT_ENV]: "3",
+        [MAX_ACTIVE_CHAT_STREAMS_ENV]: "9",
+      }),
+    ).toBe(9);
+    expect(
+      maxActiveChatStreams({
+        [PARALLEL_SESSION_LIMIT_ENV]: "3",
+        [MAX_ACTIVE_CHAT_STREAMS_ENV]: "0",
+      }),
+    ).toBe(3);
   });
 
   it("releases its active slot when a partial request body disconnects", async () => {

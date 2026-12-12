@@ -1,0 +1,209 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { axe } from "jest-axe";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useState, type ReactElement } from "react";
+import { I18nProvider } from "@/lib/i18n";
+import {
+  resetClientDiagnosticWriter,
+  setClientDiagnosticWriter,
+  type ClientDiagnosticMeta,
+} from "@/lib/client-diagnostics";
+import type { AppWindow } from "./windows/types";
+import type { WindowType } from "./windows/WindowsRegistry";
+import {
+  useWindowTypeLimitNotice,
+  WindowTypeLimitNotice,
+  type WindowTypeLimitNoticeApi,
+  type WindowTypeLimitNoticeState,
+} from "./WindowTypeLimitNotice";
+
+function win(type: WindowType, id: string, cfg: AppWindow["cfg"] = {}): AppWindow {
+  return { id, type, x: 0, y: 0, w: 10, h: 10, z: 1, cfg, max: false };
+}
+
+const FIVE_CHATS = [
+  win("chat", "chat-a", { title: "Quarterly report" }),
+  win("chat", "chat-b", { title: "Release notes" }),
+  win("chat", "chat-c"),
+  win("chat", "chat-d", { title: "Onboarding" }),
+  win("chat", "chat-e", { title: "Budget" }),
+];
+
+interface Harness {
+  readonly state: () => WindowTypeLimitNoticeState;
+  readonly api: { readonly [K in keyof WindowTypeLimitNoticeApi]: ReturnType<typeof vi.fn> };
+  readonly container: HTMLElement;
+}
+
+function renderNotice(initial: readonly AppWindow[] = FIVE_CHATS): Harness {
+  let latest: WindowTypeLimitNoticeState | null = null;
+  const api = { add: vi.fn(() => "chat-new"), close: vi.fn(), restore: vi.fn() };
+  function Host(): ReactElement {
+    const [wins, setWins] = useState<readonly AppWindow[]>(initial);
+    const workspaceApi: WindowTypeLimitNoticeApi = {
+      add: api.add,
+      restore: api.restore,
+      close: (id) => {
+        api.close(id);
+        setWins((current) => current.filter((candidate) => candidate.id !== id));
+      },
+    };
+    const state = useWindowTypeLimitNotice(workspaceApi, wins);
+    latest = state;
+    return (
+      <>
+        <button type="button">Elsewhere</button>
+        <WindowTypeLimitNotice state={state} wins={wins} />
+      </>
+    );
+  }
+  const view = render(
+    <I18nProvider>
+      <Host />
+    </I18nProvider>,
+  );
+  return {
+    state: (): WindowTypeLimitNoticeState => {
+      if (latest === null) throw new Error("notice not rendered");
+      return latest;
+    },
+    api,
+    container: view.container,
+  };
+}
+
+const diagnostics: { readonly message: string; readonly meta?: ClientDiagnosticMeta }[] = [];
+
+beforeEach(() => {
+  diagnostics.length = 0;
+  setClientDiagnosticWriter((message, meta) => {
+    diagnostics.push(meta === undefined ? { message } : { message, meta });
+  });
+});
+
+afterEach(() => {
+  resetClientDiagnosticWriter();
+  vi.restoreAllMocks();
+});
+
+function stageReports(): readonly NonNullable<ClientDiagnosticMeta["stageReport"]>[] {
+  return diagnostics.flatMap((entry) =>
+    entry.meta?.stageReport === undefined ? [] : [entry.meta.stageReport],
+  );
+}
+
+describe("WindowTypeLimitNotice", () => {
+  it("renders nothing until a limit is reached", () => {
+    renderNotice();
+    expect(screen.queryByTestId("window-type-limit-notice")).toBeNull();
+    expect(stageReports()).toEqual([]);
+  });
+
+  it("explains the chat limit, lists the open chats and moves focus to the first action", async () => {
+    const h = renderNotice();
+    act(() => h.state().report("chat", 5, { newChatRequestId: "n1" }));
+
+    const notice = screen.getByRole("alert");
+    expect(notice).toHaveAccessibleName("5 chats are open");
+    expect(notice).toHaveAccessibleDescription(/up to 5 chats open at the same time/u);
+    expect(screen.getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Show Quarterly report" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Show Chat 3" })).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("button", { name: /^Close .* and open the new chat$/u }),
+    ).toHaveLength(5);
+    expect(await axe(h.container)).toHaveNoViolations();
+    expect(stageReports()).toEqual([{ stage: "chat window limit", phase: "started", ordinal: 1 }]);
+  });
+
+  it("shows a chosen chat and records the deferral without content", () => {
+    const h = renderNotice();
+    act(() => h.state().report("chat", 5));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show Release notes" }));
+
+    expect(h.api.restore).toHaveBeenCalledExactlyOnceWith("chat-b");
+    expect(screen.queryByRole("alert")).toBeNull();
+    const settled = stageReports().at(-1);
+    expect(settled).toMatchObject({
+      stage: "chat window limit",
+      phase: "settled",
+      ordinal: 1,
+      navigationOutcome: "deferred",
+    });
+    expect(JSON.stringify(diagnostics)).not.toContain("Release notes");
+  });
+
+  it("closes the chosen chat, then opens the refused chat exactly as it was requested", () => {
+    const h = renderNotice();
+    const cfg = { newChatRequestId: "n1", title: "Draft" };
+    act(() => h.state().report("chat", 5, cfg));
+
+    fireEvent.click(screen.getByRole("button", { name: "Close Budget and open the new chat" }));
+
+    expect(h.api.close).toHaveBeenCalledExactlyOnceWith("chat-e");
+    expect(h.api.add).toHaveBeenCalledExactlyOnceWith("chat", cfg);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(stageReports().at(-1)).toMatchObject({ phase: "settled", navigationOutcome: "applied" });
+  });
+
+  it("records a failed reopen when the slot was taken again before the chat could open", () => {
+    const h = renderNotice();
+    h.api.add.mockReturnValue(null as unknown as string);
+    act(() => h.state().report("chat", 5));
+
+    fireEvent.click(screen.getByRole("button", { name: "Close Budget and open the new chat" }));
+
+    expect(stageReports().at(-1)).toMatchObject({ phase: "settled", navigationOutcome: "failed" });
+  });
+
+  it("dismisses with Escape and with Not now, recording a cancellation", () => {
+    const h = renderNotice();
+    act(() => h.state().report("chat", 5));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Show Quarterly report" }), {
+      key: "Escape",
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(stageReports().at(-1)).toMatchObject({ navigationOutcome: "cancelled", ordinal: 1 });
+
+    act(() => h.state().report("chat", 5));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(stageReports().at(-1)).toMatchObject({ navigationOutcome: "cancelled", ordinal: 2 });
+  });
+
+  it("drops an unresolved refusal when the next one arrives", () => {
+    const h = renderNotice();
+    act(() => h.state().report("chat", 5));
+    act(() => h.state().report("chat", 5));
+    expect(stageReports().map((report) => [report.phase, report.ordinal])).toEqual([
+      ["started", 1],
+      ["settled", 1],
+      ["started", 2],
+    ]);
+    expect(stageReports()[1]).toMatchObject({ navigationOutcome: "dropped" });
+  });
+
+  it("offers only Show for Coding Workbenches, because closing one may end a running task", async () => {
+    const h = renderNotice([
+      win("coding", "coding-1"),
+      win("coding", "coding-2"),
+      win("chat", "chat-a"),
+    ]);
+    act(() => h.state().report("coding", 2));
+
+    expect(screen.getByRole("alert")).toHaveAccessibleName("2 Coding Workbenches are open");
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /open the new chat/u })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show Coding Workbench 1" })).toHaveFocus();
+    expect(await axe(h.container)).toHaveNoViolations();
+    expect(stageReports()[0]).toMatchObject({ stage: "workbench window limit" });
+  });
+
+  it("ignores window types without a parallel-session limit", () => {
+    const h = renderNotice();
+    act(() => h.state().report("files", 5));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(stageReports()).toEqual([]);
+  });
+});

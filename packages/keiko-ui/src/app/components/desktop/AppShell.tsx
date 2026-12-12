@@ -10,7 +10,11 @@ import {
   withGroundingScopeRefresh,
   updateGroundingScopes,
 } from "@/lib/chat-grounding-mutation";
-import type { ClientFilesScopeDecision } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  DEFAULT_PARALLEL_SESSION_LIMIT,
+  isParallelSessionLimit,
+  type ClientFilesScopeDecision,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import dynamic, { type DynamicOptionsLoadingProps } from "next/dynamic";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +24,12 @@ import type { ReactNode, SyntheticEvent } from "react";
 import "@/lib/install-client-diagnostics";
 import { GlobalSupportReportAction } from "./SupportReportButton";
 import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
-import { useBackendHealth } from "./hooks/useBackendHealth";
+import { useBackendHealth, type BackendHealth } from "./hooks/useBackendHealth";
+import {
+  useWindowTypeLimitNotice,
+  WindowTypeLimitNotice,
+  type WindowTypeLimitNoticeState,
+} from "./WindowTypeLimitNotice";
 import { AppShellBoundary } from "./AppShellBoundary";
 import { AppBootPlaceholder } from "./AppBootPlaceholder";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
@@ -1690,6 +1699,12 @@ export function opensDirectlyFromPalette(type: WindowType): boolean {
   return type === "connector";
 }
 
+/** The server's parallel-session limit once `/api/health` answered with a valid one, else 5. */
+function parallelSessionLimitOf(health: BackendHealth): number {
+  const limit = health.state === "loaded" ? health.health.parallelSessionLimit : undefined;
+  return isParallelSessionLimit(limit) ? limit : DEFAULT_PARALLEL_SESSION_LIMIT;
+}
+
 function focusCreatedWindow(id: string): void {
   requestAnimationFrame(() => {
     const el = document.querySelector<HTMLElement>(`[data-window-id="${id}"]`);
@@ -2829,8 +2844,20 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
+  const backendHealth = useBackendHealth();
+  const parallelSessionLimit = parallelSessionLimitOf(backendHealth);
+  // The notice is built from the workspace it reports on, so the refusal reaches it through a ref.
+  const reportWindowTypeLimitRef = useRef<WindowTypeLimitNoticeState["report"] | null>(null);
+  const reportWindowTypeLimit = useCallback(
+    (type: WindowType, limit: number, cfg?: AppWindow["cfg"]): void => {
+      reportWindowTypeLimitRef.current?.(type, limit, cfg);
+    },
+    [],
+  );
   const ws = useWorkspace(wsRef, {
     cameraSmoothness,
+    parallelSessionLimit,
+    onWindowTypeLimitReached: reportWindowTypeLimit,
     onScopeBind: handleScopeBind,
     onScopeUnbind: handleScopeUnbind,
     onConnectorBind: handleConnectorBind,
@@ -2839,6 +2866,8 @@ function AppShellInner(): ReactNode {
     onGitChangeUnbind: handleGitChangeUnbind,
     onWindowLimitReached: reportWindowLimit,
   });
+  const windowTypeLimit = useWindowTypeLimitNotice(ws.api, ws.wins);
+  reportWindowTypeLimitRef.current = windowTypeLimit.report;
   wsWinsForBindingRef.current = ws.wins;
   wsConnectionsForBindingRef.current = ws.conns;
   const forgetUnownedFilesConnection = useCallback((): void => {
@@ -2992,7 +3021,6 @@ function AppShellInner(): ReactNode {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [commandPaletteOpener, setCommandPaletteOpener] = useState<HTMLElement | null>(null);
   const [windowPaletteOpen, setWindowPaletteOpen] = useState(false);
-  const backendHealth = useBackendHealth();
   const [editorHosts, setEditorHosts] = useState<ReadonlyMap<string, EditorPaletteHost>>(
     () => new Map(),
   );
@@ -3340,6 +3368,7 @@ function AppShellInner(): ReactNode {
                         {/* Release 0.2.0 — rejected connect gesture (source limit reached). Mirrors the
                   AttachmentStrip rejection-alert pattern: local state + role="alert", inline. */}
                         <div className={styles.cmpSourceAlertStack}>
+                          <WindowTypeLimitNotice state={windowTypeLimit} wins={ws.wins} />
                           <DiagnosticReadinessNotice health={backendHealth} />
                           <GlobalSupportReportAction />
                           {sourceConnectionNotice !== null && (

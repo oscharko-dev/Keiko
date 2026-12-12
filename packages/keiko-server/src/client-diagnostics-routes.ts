@@ -680,6 +680,8 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "jira-starter-draft",
   "chat-connector-selection",
   "chat-connector-refresh",
+  "chat-window-limit",
+  "workbench-window-limit",
 ] as const;
 
 const CLIENT_STAGE_ACTIVITY_LOG_ID_BY_WIRE_ID = {
@@ -728,6 +730,8 @@ const CLIENT_STAGE_ACTIVITY_LOG_ID_BY_WIRE_ID = {
   "jira starter draft": "jira-starter-draft",
   "chat connector selection": "chat-connector-selection",
   "chat connector refresh": "chat-connector-refresh",
+  "chat window limit": "chat-window-limit",
+  "workbench window limit": "workbench-window-limit",
 } as const satisfies Record<ClientStageId, (typeof CLIENT_STAGE_ACTIVITY_LOG_IDS)[number]>;
 
 // KEIKO-3557: routine desktop-window stage evidence (`useWindowStageEvidence`, keiko-ui) rides its

@@ -1175,6 +1175,8 @@ export const CLIENT_STAGE_IDS = [
   "jira starter draft",
   "chat connector selection",
   "chat connector refresh",
+  "chat window limit",
+  "workbench window limit",
 ] as const;
 export type ClientStageId = (typeof CLIENT_STAGE_IDS)[number];
 
@@ -1319,6 +1321,8 @@ export type ClientNavigationOutcome = (typeof CLIENT_NAVIGATION_OUTCOMES)[number
 const NAVIGATION_OUTCOMES: ReadonlySet<string> = new Set(CLIENT_NAVIGATION_OUTCOMES);
 const NAVIGATION_OUTCOME_STAGES: ReadonlySet<string> = new Set([
   "modal focus restoration",
+  "chat window limit",
+  "workbench window limit",
   "chat connector selection",
   "chat connector refresh",
   "knowledge pod selection",
@@ -3120,6 +3124,34 @@ export function isCredentialCustodyState(value: unknown): value is CredentialCus
   return (CREDENTIAL_CUSTODY_STATES as readonly unknown[]).includes(value);
 }
 
+/**
+ * How many Chats and how many Coding Workbenches may be open at the same time: one value for both
+ * (owner decision 2026-12-12). The server reads it from {@link PARALLEL_SESSION_LIMIT_ENV}, sizes
+ * its Workbench runtime pool and Chat stream bulkhead with it, and reports it on `/api/health` so
+ * the workspace enforces the same number.
+ */
+export const PARALLEL_SESSION_LIMIT_ENV = "KEIKO_PARALLEL_SESSION_LIMIT";
+export const DEFAULT_PARALLEL_SESSION_LIMIT = 5;
+/** Upper bound until per-run resource limits exist; a larger configured value is clamped. */
+export const MAX_PARALLEL_SESSION_LIMIT = 16;
+
+export function isParallelSessionLimit(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= MAX_PARALLEL_SESSION_LIMIT
+  );
+}
+
+/** The configured limit: a decimal integer from 1, clamped to the maximum; otherwise the default. */
+export function parseParallelSessionLimit(raw: string | undefined): number {
+  if (raw === undefined || !/^\s*\d{1,6}\s*$/u.test(raw)) return DEFAULT_PARALLEL_SESSION_LIMIT;
+  const parsed = Number.parseInt(raw, 10);
+  if (parsed < 1) return DEFAULT_PARALLEL_SESSION_LIMIT;
+  return Math.min(parsed, MAX_PARALLEL_SESSION_LIMIT);
+}
+
 /** The `GET /api/health` body. Readiness projections are additive; `status` stays server liveness. */
 export interface HealthResponse {
   readonly status: "ok";
@@ -3140,6 +3172,8 @@ export interface HealthResponse {
   readonly instanceId?: string;
   /** Credential custody on Windows; see {@link CredentialCustodyState}. */
   readonly credentialCustody?: CredentialCustodyState;
+  /** How many Chats and Coding Workbenches may be open at once; see {@link isParallelSessionLimit}. */
+  readonly parallelSessionLimit?: number;
 }
 
 const READINESS_STATE_SET: ReadonlySet<string> = new Set(ACTIVITY_LOG_READINESS_STATES);

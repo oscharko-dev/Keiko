@@ -165,6 +165,7 @@ import type {
 import {
   isActivityLogReadinessSnapshot,
   isCredentialCustodyState,
+  isParallelSessionLimit,
   isMemoryReadinessSnapshot,
   isServerInstanceId,
   classifyInvalidActivityLogReadiness,
@@ -444,13 +445,18 @@ export type HealthSnapshot = Omit<HealthResponse, "diagnostics"> & {
 
 export async function fetchHealth(correlationId?: string): Promise<HealthSnapshot> {
   const response = await fetchJson<
-    Omit<HealthResponse, "diagnostics" | "memory" | "credentialCustody"> & {
+    Omit<
+      HealthResponse,
+      "diagnostics" | "memory" | "credentialCustody" | "parallelSessionLimit"
+    > & {
       readonly diagnostics?: unknown;
       readonly memory?: unknown;
       readonly credentialCustody?: unknown;
+      readonly parallelSessionLimit?: unknown;
     }
   >("/api/health", undefined, undefined, correlationId);
-  const { diagnostics, memory, instanceId, credentialCustody, ...health } = response;
+  const { diagnostics, memory, instanceId, credentialCustody, parallelSessionLimit, ...health } =
+    response;
   // The server instance identity is kept only in its closed shape; anything else is dropped (#4370).
   let snapshot: HealthSnapshot = isServerInstanceId(instanceId)
     ? { ...health, instanceId }
@@ -467,6 +473,9 @@ export async function fetchHealth(correlationId?: string): Promise<HealthSnapsho
   if (isMemoryReadinessSnapshot(memory)) snapshot = { ...snapshot, memory };
   // Credential custody is kept only as one of its closed states; any other value is dropped and
   // marked, so the workspace shows nothing for it and reports it once (#4358).
+  // The parallel-session limit is kept only in its closed range; the workspace defaults otherwise.
+  if (isParallelSessionLimit(parallelSessionLimit))
+    snapshot = { ...snapshot, parallelSessionLimit };
   if (isCredentialCustodyState(credentialCustody)) snapshot = { ...snapshot, credentialCustody };
   else if (credentialCustody !== undefined) {
     snapshot = { ...snapshot, credentialCustodyInvalid: true };

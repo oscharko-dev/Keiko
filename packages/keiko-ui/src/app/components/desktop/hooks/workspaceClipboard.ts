@@ -53,6 +53,8 @@ function hasWindowType(value: unknown): value is WindowType {
 
 function isWorkspaceClipboardTypeEligible(type: WindowType): boolean {
   if (WIN_TYPES[type].singleton === true) return false;
+  // A pasted copy would open past the parallel-session limit without its notice (2026-12-12).
+  if (WIN_TYPES[type].parallelLimited === true) return false;
   return type !== "qiRun";
 }
 

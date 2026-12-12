@@ -31,7 +31,11 @@ import {
 // (the SSE events route). Non-2xx bodies use the redacted error envelope `{ error: { code, message } }`.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { HealthResponse } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  PARALLEL_SESSION_LIMIT_ENV,
+  parseParallelSessionLimit,
+  type HealthResponse,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { currentWindowsVaultCustody } from "@oscharko-dev/keiko-security";
 import {
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -545,6 +549,7 @@ function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
       ? { codingRuntime: codingRuntimeAvailability(deps) }
       : {}),
     ...(credentialCustody === undefined ? {} : { credentialCustody }),
+    parallelSessionLimit: parseParallelSessionLimit(deps.env[PARALLEL_SESSION_LIMIT_ENV]),
   };
   return { status: 200, body };
 }
