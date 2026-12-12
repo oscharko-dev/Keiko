@@ -271,6 +271,448 @@ describe("extractSalientMemories", () => {
     expect(learned?.proposal.payload).toBeUndefined();
   });
 
+  it.each([
+    {
+      text: "I chose beeswax over varnish for the shelves because it dries quickly.",
+      fragment: "I chose beeswax",
+      body: "I chose beeswax over varnish for the shelves",
+      reason: "it dries quickly",
+    },
+    {
+      text: "Ich habe mich für Bienenwachs statt Lack entschieden, weil es schnell trocknet.",
+      fragment: "Ich habe mich für Bienenwachs",
+      body: "Ich habe mich für Bienenwachs statt Lack entschieden",
+      reason: "es schnell trocknet",
+    },
+  ])("keeps the complete choice after empty or partial extraction ($body)", async (row) => {
+    for (const items of [[], [fact(row.fragment, row.fragment, { type: "decision" })]]) {
+      const outcomes = candidates(await learn(row.text, items));
+      expect(outcomes.map(({ proposal }) => proposal.body)).toEqual([row.body]);
+      expect(outcomes[0]?.proposal.payload).toMatchObject({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: row.body },
+          { key: "reason", value: row.reason },
+        ],
+      });
+    }
+  });
+
+  it.each([
+    ["I compared oak and ash for the handles", "I chose ash"],
+    ["Ich habe Eiche und Esche für die Griffe verglichen", "Ich wähle Esche"],
+  ])("retains an adjacent comparison with the choice (%s)", async (comparison, choice) => {
+    for (const join of [". ", "; "]) {
+      const outcomes = candidates(await learn(`${comparison}${join}${choice}.`, []));
+      expect(outcomes.map(({ proposal }) => proposal.body)).toEqual([choice]);
+      expect(outcomes[0]?.proposal.payload).toEqual({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: choice },
+          { key: "comparison", value: comparison },
+        ],
+      });
+    }
+  });
+
+  it("recognizes an explicitly settled German comparison in the past tense", async () => {
+    const body = "Ich entschied mich für Keramik statt Glas";
+    expect(bodies(await learn(`${body}.`, []))).toEqual([body]);
+  });
+
+  it.each([
+    "I choose wax over varnish, if I need a matte finish",
+    "Ich wähle Wachs statt Lack, wenn ich eine matte Oberfläche brauche",
+  ])("retains the stated condition of a choice (%s)", async (body) => {
+    expect(bodies(await learn(`${body}.`, []))).toEqual([body]);
+  });
+
+  it.each([
+    [
+      "I chose ash over oak",
+      " because it is light",
+      "I chose cork over slate",
+      " because it absorbs echoes",
+      "I live in Ulm",
+    ],
+    [
+      "Ich wähle Esche statt Eiche",
+      ", weil sie leicht ist",
+      "Ich wähle Kork statt Schiefer",
+      ", weil er den Schall dämpft",
+      "Ich wohne in Ulm",
+    ],
+  ])(
+    "counts each source assertion once when the model includes causes (%s)",
+    async (first, reason, second, otherReason, otherFact) => {
+      const clauses = [first + reason, second + otherReason, otherFact];
+      const items = clauses.map((claim, index) =>
+        fact(claim, claim, { type: index === 2 ? "fact" : "decision" }),
+      );
+      expect(bodies(await learn(clauses.join(". ") + ".", items))).toEqual([
+        first,
+        second,
+        otherFact,
+      ]);
+    },
+  );
+
+  it.each([
+    ["I compared dark cork and linen for the walls", "I chose dark slate for the floor"],
+    [
+      "Ich habe dunklen Kork und Leinen für die Wände verglichen",
+      "Ich wähle dunklen Schiefer für den Boden",
+    ],
+  ])(
+    "does not link a decision to a comparison sharing only an adjective (%s)",
+    async (comparison, choice) => {
+      const text = `${comparison}. ${choice}.`;
+      expect(await learn(text, [])).toEqual([]);
+      const [learned] = candidates(await learn(text, [fact(choice, choice, { type: "decision" })]));
+      expect(learned?.proposal.body).toBe(choice);
+      expect(learned?.proposal.payload).toBeUndefined();
+    },
+  );
+
+  it.each([
+    {
+      earlier: "I compared the workshop in Bonn and independent study",
+      variants: "I compared the workshop in Bonn and the workshop in Ulm",
+      choice: "I chose the workshop in Ulm",
+      ambiguous: "I chose the workshop",
+    },
+    {
+      earlier: "Ich habe den Kurs in Bonn und ein Selbststudium verglichen",
+      variants: "Ich habe den Kurs in Bonn und den Kurs in Ulm verglichen",
+      choice: "Ich wähle den Kurs in Ulm",
+      ambiguous: "Ich wähle den Kurs",
+    },
+  ])("retains qualifiers that distinguish two options ($choice)", async (row) => {
+    expect(await learn(`${row.earlier}. ${row.choice}.`, [])).toEqual([]);
+    const [selected] = candidates(await learn(`${row.variants}. ${row.choice}.`, []));
+    expect(selected?.proposal.body).toBe(row.choice);
+    expect(selected?.proposal.payload).toMatchObject({
+      entries: [
+        { key: "decision", value: row.choice },
+        { key: "comparison", value: row.variants },
+      ],
+    });
+    expect(await learn(`${row.variants}. ${row.ambiguous}.`, [])).toEqual([]);
+  });
+
+  it.each([
+    {
+      comparison: "I compared cork and felt for the walls",
+      choices: ["I chose cork for the walls", "I chose felt for the walls", "I chose cork"],
+      otherPurpose: "I chose cork for the floor",
+      ownQualifier: "I compared cork for the floor and felt for the walls",
+    },
+    {
+      comparison: "Ich habe Kork und Filz für die Wände verglichen",
+      choices: ["Ich wähle Kork für die Wände", "Ich wähle Filz für die Wände", "Ich wähle Kork"],
+      otherPurpose: "Ich wähle Kork für den Boden",
+      ownQualifier: "Ich habe Kork für den Boden und Filz für die Wände verglichen",
+    },
+  ])("keeps a choice that repeats the comparison's shared purpose ($comparison)", async (row) => {
+    for (const choice of row.choices) {
+      const [selected] = candidates(await learn(`${row.comparison}. ${choice}.`, []));
+      expect(selected?.proposal.body).toBe(choice);
+      expect(selected?.proposal.payload).toMatchObject({
+        entries: [
+          { key: "decision", value: choice },
+          { key: "comparison", value: row.comparison },
+        ],
+      });
+    }
+    expect(await learn(`${row.comparison}. ${row.otherPurpose}.`, [])).toEqual([]);
+    // The earlier option names its own purpose, so the repeated one is not shared.
+    expect(await learn(`${row.ownQualifier}. ${row.choices[0] ?? ""}.`, [])).toEqual([]);
+  });
+
+  it.each([
+    [
+      "I compared tea with milk and coffee with oat milk",
+      "I chose coffee with oat milk",
+      "I chose milk",
+    ],
+    [
+      "Ich habe Tee mit Milch und Kaffee mit Hafermilch verglichen",
+      "Ich wähle Kaffee mit Hafermilch",
+      "Ich wähle Milch",
+    ],
+  ])(
+    "keeps the connectors inside compared option names (%s)",
+    async (comparison, choice, ambiguous) => {
+      const [selected] = candidates(await learn(`${comparison}. ${choice}.`, []));
+      expect(selected?.proposal.body).toBe(choice);
+      expect(selected?.proposal.payload).toMatchObject({
+        entries: [
+          { key: "decision", value: choice },
+          { key: "comparison", value: comparison },
+        ],
+      });
+      expect(await learn(`${comparison}. ${ambiguous}.`, [])).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "I picked up a parcel before lunch. I picked up groceries for the weekend.",
+      "I picked the smaller kit rather than the larger kit",
+    ],
+    ["Ich nehme morgens den Bus. Ich nehme einen Umweg nach Hause.", "Ich nehme Filz statt Wolle"],
+  ])(
+    "treats a routine action as a decision only with a stated choice (%s)",
+    async (routine, decision) => {
+      expect(await learn(routine, [])).toEqual([]);
+      expect(bodies(await learn(`${decision}.`, []))).toEqual([decision]);
+    },
+  );
+
+  it.each([
+    {
+      previous: "I have a new rule for my invoices.",
+      text: "They must always show the currency.",
+      body: "My invoices must always show the currency",
+    },
+    {
+      previous: "Für meine Eingangsrechnungen habe ich eine neue Regel.",
+      text: "Sie müssen immer die Währung ausweisen.",
+      body: "Meine Eingangsrechnungen müssen immer die Währung ausweisen",
+    },
+  ])(
+    "learns an announced rule once even when extraction omits the subject ($body)",
+    async (row) => {
+      const evidence = row.text.slice(0, -1);
+      const modelItem = fact(evidence, evidence, { type: "procedural" });
+      for (const items of [[], [modelItem, modelItem]]) {
+        const outcomes = candidates(
+          await learn(row.text, items, { previousUserText: row.previous }),
+        );
+        expect(outcomes.map(({ proposal }) => [proposal.type, proposal.body])).toEqual([
+          ["procedural", row.body],
+        ]);
+        expect(outcomes[0]?.proposal.provenance.evidenceSpan).toBe(evidence);
+      }
+      const seen = await learn(row.text, [modelItem], {
+        previousUserText: row.previous,
+        knownFacts: [{ id: "stored-rule", body: row.body }],
+      });
+      expect(seen).toMatchObject([{ kind: "confirmation", memoryId: "stored-rule" }]);
+    },
+  );
+
+  it.each([
+    ["I have a new rule for my printer.", "They must approve all expenses."],
+    ["I have a new rule for my invoices.", "It must show the currency."],
+    ["Für meinen Drucker habe ich eine neue Regel.", "Sie müssen alle Ausgaben genehmigen."],
+    ["Für mein Notizbuch habe ich eine neue Regel.", "Sie müssen alle Ausgaben genehmigen."],
+  ])(
+    "does not bind a pronoun that cannot refer to the announced subject (%s %s)",
+    async (previousUserText, text) => {
+      const evidence = text.slice(0, -1);
+      for (const items of [[], [fact(evidence, evidence, { type: "procedural" })]]) {
+        expect(await learn(text, items, { previousUserText })).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my printer.",
+      "They must approve all expenses.",
+      "My printer must approve all expenses",
+    ],
+    [
+      "Für meinen Drucker habe ich eine neue Regel.",
+      "Sie müssen alle Ausgaben genehmigen.",
+      "Meine Drucker müssen alle Ausgaben genehmigen",
+    ],
+  ])(
+    "refuses a model-resolved rule whose pronoun cannot refer to the subject (%s)",
+    async (previousUserText, text, resolved) => {
+      const evidence = text.slice(0, -1);
+      const items = [fact(resolved, evidence, { type: "procedural" })];
+      expect(await learn(text, items, { previousUserText })).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my reports.",
+      "they always start with a summary.",
+      "My reports always start with a summary",
+    ],
+    [
+      "Für meine Berichte habe ich eine neue Regel.",
+      "sie beginnen immer mit einer Zusammenfassung.",
+      "Meine Berichte beginnen immer mit einer Zusammenfassung",
+    ],
+  ])(
+    "binds a lowercase pronoun like a capitalized one (%s)",
+    async (previousUserText, text, body) => {
+      const evidence = text.slice(0, -1);
+      for (const items of [[], [fact(body, evidence, { type: "procedural" })]]) {
+        expect(bodies(await learn(text, items, { previousUserText }))).toEqual([body]);
+      }
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my printer.",
+      "It must print double-sided.",
+      "My printer must print double-sided",
+    ],
+    [
+      "Für mein Notizbuch habe ich eine neue Regel.",
+      "Es muss immer datiert sein.",
+      "Mein Notizbuch muss immer datiert sein",
+    ],
+    [
+      "Für meine Mappe habe ich eine neue Regel.",
+      "Sie muss immer beschriftet sein.",
+      "Meine Mappe muss immer beschriftet sein",
+    ],
+  ])(
+    "binds a pronoun that agrees with the announced subject (%s)",
+    async (previousUserText, text, body) => {
+      expect(bodies(await learn(text, [], { previousUserText }))).toEqual([body]);
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my invoices and receipts.",
+      "They must show the currency.",
+      "My invoices must show the currency",
+    ],
+    [
+      "Für meine Rechnungen und Quittungen habe ich eine neue Regel.",
+      "Sie müssen die Währung ausweisen.",
+      "Meine Rechnungen müssen die Währung ausweisen",
+    ],
+  ])(
+    "leaves a rule unbound when the previous turn gives two possible subjects (%s)",
+    async (previousUserText, text, body) => {
+      const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
+      expect(await learn(text, items, { previousUserText })).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "I chose cork over slate because the supplier quote is confidential.",
+      "the supplier quote is confidential",
+    ],
+    [
+      "Ich wähle Kork statt Schiefer, weil das Angebot vertraulich ist.",
+      "das Angebot vertraulich ist",
+    ],
+    ["I compared cork and slate. I chose cork.", undefined],
+  ])("classifies a decision with its stored details (%s)", async (text, reason) => {
+    const [learned] = candidates(await learn(text, []));
+    const entries =
+      learned?.proposal.payload?.kind === "key-value" ? learned.proposal.payload.entries : [];
+    if (reason === undefined) {
+      expect(learned?.proposal.provenance.sensitivity).toBe("public");
+      return;
+    }
+    expect(entries).toContainEqual({ key: "reason", value: reason });
+    expect(learned?.proposal.provenance.sensitivity).toBe("confidential");
+    expect(learned?.requiresApproval).toBe(true);
+  });
+
+  it("classifies a decision as confidential when only its comparison is", async () => {
+    const [learned] = candidates(
+      await learn("I compared cork and the confidential slate offer. I chose cork.", []),
+    );
+    expect(learned?.proposal.payload).toMatchObject({
+      entries: [{ key: "decision" }, { key: "comparison" }],
+    });
+    expect(learned?.proposal.provenance.sensitivity).toBe("confidential");
+  });
+
+  it.each([
+    {
+      text: "I always write reports in English. I chose ash over oak. I chose cork over slate. I chose linen over wool.",
+      rule: ["Always writes reports in English", "I always write reports in English"],
+      choice: "I chose ash over oak",
+    },
+    {
+      text: "Ich schreibe Berichte immer auf Englisch. Ich wähle Esche statt Eiche. Ich wähle Kork statt Schiefer. Ich wähle Leinen statt Wolle.",
+      rule: ["Schreibt Berichte immer auf Englisch", "Ich schreibe Berichte immer auf Englisch"],
+      choice: "Ich wähle Esche statt Eiche",
+    },
+  ])("keeps the model's valid facts ahead of fallback-only choices ($choice)", async (row) => {
+    const [ruleBody = "", ruleEvidence = ""] = row.rule;
+    const learned = bodies(
+      await learn(row.text, [
+        fact(ruleBody, ruleEvidence, { type: "procedural" }),
+        fact(row.choice, row.choice, { type: "decision" }),
+      ]),
+    );
+    expect(learned).toHaveLength(3);
+    expect(learned).toContain(ruleEvidence);
+    expect(learned).toContain(row.choice);
+  });
+
+  it.each([
+    {
+      text: "I chose ash over oak. I chose cork over slate. I chose linen over wool. I always write reports in English.",
+      partial: "I chose",
+      rule: ["Always writes reports in English", "I always write reports in English"],
+      choices: ["I chose ash over oak", "I chose cork over slate", "I chose linen over wool"],
+    },
+    {
+      text: "Ich wähle Esche statt Eiche. Ich wähle Kork statt Schiefer. Ich wähle Leinen statt Wolle. Ich schreibe Berichte immer auf Englisch.",
+      partial: "Ich wähle",
+      rule: ["Schreibt Berichte immer auf Englisch", "Ich schreibe Berichte immer auf Englisch"],
+      choices: [
+        "Ich wähle Esche statt Eiche",
+        "Ich wähle Kork statt Schiefer",
+        "Ich wähle Leinen statt Wolle",
+      ],
+    },
+  ])("lets each model item take at most one stated choice ($partial)", async (row) => {
+    const [ruleBody = "", ruleEvidence = ""] = row.rule;
+    const [first = "", second = "", third = ""] = row.choices;
+    const rule = fact(ruleBody, ruleEvidence, { type: "procedural" });
+    // A partial span that all three choices contain takes one of them, not all three.
+    const { deps, diagnostics } = harness(
+      reply(fact(row.partial, row.partial, { type: "decision" }), rule),
+    );
+    const shared = bodies(await extractSalientMemories(input(row.text), deps));
+    expect(shared).toEqual([first, ruleEvidence, second]);
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "extraction-summary", acceptedCount: 2, statedFactCount: 1 }),
+    );
+    // Three complete choices after the model's rule leave the rule its place.
+    const ruleFirst = bodies(
+      await learn(row.text, [
+        rule,
+        ...[first, second, third].map((choice) => fact(choice, choice, { type: "decision" })),
+      ]),
+    );
+    expect(ruleFirst).toEqual([ruleEvidence, first, second]);
+  });
+
+  it.each([
+    ["I chose ash over oak.", "Chose ash over oak", "I chose ash over oak"],
+    ["Ich wähle Esche statt Eiche.", "Wählt Esche statt Eiche", "Ich wähle Esche statt Eiche"],
+  ])(
+    "confirms a known decision once when the model and the text both state it (%s)",
+    async (text, body, evidence) => {
+      const outcomes = await learn(text, [fact(body, evidence, { type: "decision" })], {
+        knownFacts: [{ id: "known-choice", body: evidence }],
+      });
+      expect(outcomes.filter((outcome) => outcome.kind === "confirmation")).toHaveLength(
+        outcomes.length,
+      );
+      expect(outcomes).toHaveLength(1);
+    },
+  );
+
   it("carries an English decision's reason and leaves other types without a payload", async () => {
     const [decision] = candidates(
       await learn("I decided on a local queue because it works offline.", [
@@ -291,6 +733,139 @@ describe("extractSalientMemories", () => {
     );
     expect(preference?.proposal.payload).toBeUndefined();
   });
+
+  it.each([
+    {
+      first: "I chose cork for the walls",
+      firstReason: "it absorbs echoes",
+      second: "I chose slate for the floor",
+      secondReason: "it handles spills",
+      causal: " because ",
+      join: "; ",
+    },
+    {
+      first: "Ich entscheide mich für Kork an den Wänden",
+      firstReason: "er den Schall dämpft",
+      second: "ich entscheide mich für Schiefer am Boden",
+      secondReason: "er leicht zu reinigen ist",
+      causal: ", weil ",
+      join: ", und ",
+    },
+  ])("keeps each decision with its own stated reason ($first)", async (row) => {
+    const text = `${row.first}${row.causal}${row.firstReason}${row.join}${row.second}${row.causal}${row.secondReason}.`;
+    const outcomes = candidates(
+      await learn(
+        text,
+        [row.first, row.second].map((claim) => fact(claim, claim, { type: "decision" })),
+      ),
+    );
+    expect(
+      outcomes.map(
+        ({ proposal }) =>
+          proposal.payload?.kind === "key-value" &&
+          proposal.payload.entries.find(({ key }) => key === "reason")?.value,
+      ),
+    ).toEqual([row.firstReason, row.secondReason]);
+  });
+
+  it.each([
+    [
+      "I opted for cork",
+      " because it absorbs echoes and I can source it locally",
+      "it absorbs echoes and I can source it locally",
+    ],
+    [
+      "Ich habe mich für Kork entschieden",
+      ", weil er den Schall dämpft und ich ihn vor Ort bekomme",
+      "er den Schall dämpft und ich ihn vor Ort bekomme",
+    ],
+  ])("retains coordination inside a reason (%s)", async (decision, explanation, reason) => {
+    const [outcome] = candidates(
+      await learn(decision + explanation + ".", [fact(decision, decision, { type: "decision" })]),
+    );
+    expect(outcome?.proposal.payload).toMatchObject({
+      entries: [
+        { key: "decision", value: decision },
+        { key: "reason", value: reason },
+      ],
+    });
+  });
+
+  it.each([
+    [
+      "I chose cork",
+      " because it absorbs echoes",
+      "it absorbs echoes",
+      "I chose slate",
+      " because it handles spills",
+      "it handles spills",
+    ],
+    [
+      "Ich wähle Kork",
+      ", weil er den Schall dämpft",
+      "er den Schall dämpft",
+      "ich wähle Schiefer",
+      ", weil er leicht zu reinigen ist",
+      "er leicht zu reinigen ist",
+    ],
+  ])(
+    "keeps reasons separate around a spaced dash (%s)",
+    async (first, explanation, reason, second, following, otherReason) => {
+      const text = `${first}${explanation} — ${second}${following}.`;
+      const outcomes = candidates(
+        await learn(
+          text,
+          [first, second].map((claim) => fact(claim, claim, { type: "decision" })),
+        ),
+      );
+      const reasons = outcomes.map(
+        ({ proposal }) =>
+          proposal.payload?.kind === "key-value" &&
+          proposal.payload.entries.find(({ key }) => key === "reason")?.value,
+      );
+      expect(reasons).toEqual([reason, otherReason]);
+    },
+  );
+
+  it.each([
+    [
+      "I chose cork",
+      " because it absorbs echoes",
+      "it absorbs echoes",
+      "I selected slate",
+      " because it handles spills",
+      "it handles spills",
+      " and ",
+    ],
+    [
+      "Ich wähle Kork",
+      ", weil er den Schall dämpft",
+      "er den Schall dämpft",
+      "ich nehme Schiefer",
+      ", weil er leicht zu reinigen ist",
+      "er leicht zu reinigen ist",
+      " und ",
+    ],
+  ])(
+    "binds reasons across comma and coordinating assertions (%s)",
+    async (first, explanation, reason, second, following, otherReason, coordinator) => {
+      for (const join of [", ", coordinator]) {
+        const text = `${first}${explanation}${join}${second}${following}.`;
+        const outcomes = candidates(
+          await learn(
+            text,
+            [first, second].map((claim) => fact(claim, claim, { type: "decision" })),
+          ),
+        );
+        const reasons = outcomes.map(
+          ({ proposal }) =>
+            proposal.payload?.kind === "key-value" &&
+            proposal.payload.entries.find(({ key }) => key === "reason")?.value,
+        );
+        expect(reasons).toEqual([reason, otherReason]);
+      }
+    },
+  );
 
   it.each([
     [

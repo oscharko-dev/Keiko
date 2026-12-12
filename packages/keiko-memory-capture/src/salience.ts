@@ -14,11 +14,20 @@ import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
 import {
+  chosenOption,
+  comparisonIncludesOption,
+  decisionClauseForEvidence,
+  decisionClauses,
+} from "./decision-text.js";
+import { pronounAgreesWithSubject } from "./rule-antecedent.js";
+import {
   admitProposedFact,
+  claimClause,
   mayResolvePreviousTurn,
   namesOtherPerson,
   reasonNamesOtherPerson,
 } from "./fact-admission.js";
+import { ruleAnnouncementTopic } from "./fact-admission-guards.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -27,6 +36,7 @@ import {
   statesPreference,
   statesSameFact,
   type FactRelationLabel,
+  type KnownDecisionDetail,
   type KnownFact,
 } from "./fact-relation.js";
 import { applyPolicy } from "./policy.js";
@@ -46,6 +56,7 @@ import type {
 } from "./types.js";
 import {
   STANDING_FACT_RETENTION_POLICY_KEY,
+  validateMemoryStructuredPayload,
   type MemoryId,
   type MemoryProposal,
   type MemoryStructuredPayload,
@@ -88,10 +99,10 @@ export const SALIENCE_SYSTEM_PROMPT = `You extract few durable facts about the p
 
 Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null}]}
 
-evidence: the person's exact words for this one fact, copied character for character, one clause only.
-body: one short statement of that fact in the person's language, using their words, without filler; name what a leading pronoun stands for.
-about: "self" for the person, "team" for their team or project as a whole.
-relation and related: how the fact relates to the numbered known facts, with the number of that fact, or "new" and null.
+evidence: copy one clause character for character. Keep both options in a settled comparison, and give each decision its own item.
+body: state the fact briefly in the person's language. Resolve a leading pronoun using the prior topic.
+about: "self" for the person, "team" for their own team or project.
+relation and related: relation and number of the known fact, or "new" and null.
 
 Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
 
@@ -363,30 +374,76 @@ function isDeniedContent(texts: readonly string[], policy: CapturePolicyOptions)
   );
 }
 
+function knownDetail(
+  known: KnownFact | undefined,
+  key: KnownDecisionDetail["key"],
+): string | undefined {
+  return known?.decisionDetails?.find((detail) => detail.key === key)?.value;
+}
+
+// A decision the person repeats keeps the details already stored for it unless they now state
+// another one; `known` is passed only for that same decision.
 function decisionPayload(
-  type: MemoryType,
-  body: string,
-  sentence: string,
-  policy: CapturePolicyOptions,
+  fact: AdmittedFact,
+  turn: LearningTurn,
+  known?: KnownFact,
 ): MemoryStructuredPayload | undefined {
-  if (type !== "decision") return undefined;
-  const reason = statedReason(sentence);
+  if (fact.type !== "decision") return undefined;
+  const reason = firstStorableDetail(fact.body, "reason", [
+    safeDecisionReason(decisionClauseForEvidence(fact.sentence, fact.evidence), turn.policy),
+    knownDetail(known, "reason"),
+  ]);
+  const comparison = firstStorableDetail(fact.body, "comparison", [
+    turn.comparisons.get(fact.evidence.trim().normalize("NFC")),
+    knownDetail(known, "comparison"),
+  ]);
+  const details = [reason, comparison].filter((detail) => detail !== undefined);
+  if (details.length === 0) return undefined;
+  return { kind: "key-value", entries: [{ key: "decision", value: fact.body }, ...details] };
+}
+
+// A newly stated detail replaces the stored one only when the Vault would keep it; otherwise the
+// stored detail stays (#4684).
+function firstStorableDetail(
+  body: string,
+  key: "reason" | "comparison",
+  values: readonly (string | null | undefined)[],
+): { readonly key: string; readonly value: string } | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && storableDetail(body, { key, value })) return { key, value };
+  }
+  return undefined;
+}
+
+// A detail the Vault would refuse is left out, so it never fails the decision it belongs to or the
+// rest of the turn (#4684).
+function storableDetail(
+  body: string,
+  detail: { readonly key: string; readonly value: string },
+): boolean {
+  return validateMemoryStructuredPayload({
+    kind: "key-value",
+    entries: [{ key: "decision", value: body }, detail],
+  }).ok;
+}
+
+function payloadDetails(payload: MemoryStructuredPayload | undefined): readonly string[] {
+  if (payload?.kind !== "key-value") return [];
+  return payload.entries.filter(({ key }) => key !== "decision").map(({ value }) => value);
+}
+
+function safeDecisionReason(clause: string, policy: CapturePolicyOptions): string | null {
+  const reason = statedReason(clause);
   if (
     reason === null ||
     namesOtherPerson(reason) ||
-    reasonNamesOtherPerson(sentence) ||
+    reasonNamesOtherPerson(clause) ||
     looksLikePersonalIdentifier(reason) ||
     memoryTextCaptureRejectionReason(reason, policy) !== null
   ) {
-    return undefined;
+    return null;
   }
-  return {
-    kind: "key-value",
-    entries: [
-      { key: "decision", value: body },
-      { key: "reason", value: reason },
-    ],
-  };
+  return reason;
 }
 
 interface LearningTurn {
@@ -395,6 +452,7 @@ interface LearningTurn {
   readonly policy: CapturePolicyOptions;
   readonly shown: readonly KnownFact[];
   readonly known: readonly KnownFact[];
+  readonly comparisons: ReadonlyMap<string, string>;
   readonly drop: (reason: SalienceDropReason) => void;
 }
 
@@ -475,18 +533,20 @@ function learnedCandidate(
   fact: AdmittedFact,
   relation: LearnedFactRelation,
   turn: LearningTurn,
+  known?: KnownFact,
 ): SalienceOutcome | null {
   // A team's fact belongs to its project and is not learned outside one.
   const scopeKind = fact.subject === "team" ? "project" : "user";
   const scope = inferScopeFromContext(turn.context, { scopeKind });
   if (scope === null) return null;
-  const decision = applyPolicy(fact.evidence, {
+  const payload = decisionPayload(fact, turn, known);
+  // A stored reason or comparison is recalled with the decision, so the whole record is classified.
+  const decision = applyPolicy([fact.evidence, ...payloadDetails(payload)].join("\n"), {
     ...(turn.policy.defaultSensitivity !== undefined && {
       defaultSensitivity: turn.policy.defaultSensitivity,
     }),
   });
   const { validUntil } = fact;
-  const payload = decisionPayload(fact.type, fact.body, fact.sentence, turn.policy);
   const proposal = buildProposal(
     {
       context: turn.context,
@@ -533,15 +593,25 @@ function confirmationOf(
     known !== undefined &&
     known.fixed !== true &&
     known.validUntil !== validUntil;
-  if (newEnd) {
-    const relation = {
-      kind: "supersede",
-      memoryId: factId as MemoryId,
-      basis: "validity-changed",
-    } as const;
-    return learnedCandidate(fact, relation, turn);
+  const basis = newEnd ? "validity-changed" : addedDecisionDetails(fact, known, turn);
+  if (basis !== undefined) {
+    const relation = { kind: "supersede", memoryId: factId as MemoryId, basis } as const;
+    return learnedCandidate(fact, relation, turn, known);
   }
   return { kind: "confirmation", memoryId: factId as MemoryId, relationLabel: fact.item.relation };
+}
+
+// A learned decision said again with a reason or comparison it lacks is replaced by one that carries
+// it, through the same governed, revision-checked replacement as a new end date.
+function addedDecisionDetails(
+  fact: AdmittedFact,
+  known: KnownFact | undefined,
+  turn: LearningTurn,
+): "details-added" | undefined {
+  if (fact.type !== "decision" || known === undefined || known.fixed === true) return undefined;
+  const stored = new Set(known.decisionDetails?.map(({ value }) => value));
+  const stated = payloadDetails(decisionPayload(fact, turn));
+  return stated.some((value) => !stored.has(value)) ? "details-added" : undefined;
 }
 
 function outcomeForItem(
@@ -592,14 +662,25 @@ function isRepeatInTurn(evidence: string, accepted: readonly SalienceOutcome[]):
 function collectOutcomes(
   items: readonly RawSalienceItem[],
   turn: LearningTurn,
-): readonly SalienceOutcome[] {
-  const accepted: SalienceOutcome[] = [];
+  initial: readonly SalienceOutcome[] = [],
+): SalienceOutcome[] {
+  const accepted = [...initial];
   for (const item of items) {
     if (accepted.length >= MAX_CANDIDATES) break;
     const outcome = outcomeForItem(item, turn, accepted);
-    if (outcome !== null) accepted.push(outcome);
+    if (outcome !== null && !repeatsConfirmation(outcome, accepted)) accepted.push(outcome);
   }
   return accepted;
+}
+
+function repeatsConfirmation(
+  outcome: SalienceOutcome,
+  accepted: readonly SalienceOutcome[],
+): boolean {
+  return (
+    outcome.kind === "confirmation" &&
+    accepted.some((prior) => prior.kind === "confirmation" && prior.memoryId === outcome.memoryId)
+  );
 }
 
 function emitExtractionDiagnostics(
@@ -757,6 +838,192 @@ function statedPreferenceItems(
     }));
 }
 
+const CHOICE_ALTERNATIVE_RE =
+  /\S\s+(?:over|rather\s+than|instead\s+of|(?:an)?statt|gegenüber)\s+\S/iu;
+const RULE_FOLLOW_UP_RE = /^(?:it|they|es|sie)\s+(?=\S)/iu;
+const RULE_WORD_RE =
+  /(?:^|[^\p{L}])(?:must|always|never|muss|müssen|soll(?:en)?|immer|nie)(?![\p{L}\p{N}])/iu;
+const CHOICE_CONDITION_RE =
+  /(?:^|[^\p{L}])(?:wenn|falls|sobald|if|when|while|unless|although|obwohl)(?![\p{L}\p{N}])/iu;
+
+function statedItem(
+  evidence: string,
+  type: "decision" | "procedural",
+  body = evidence,
+): RawSalienceItem {
+  return { body, evidence, about: "self", type, relation: "new", related: null };
+}
+
+interface StatedChoices {
+  readonly items: readonly RawSalienceItem[];
+  readonly comparisons: ReadonlyMap<string, string>;
+}
+
+function admittedComparison(
+  source: string | undefined,
+  option: string,
+  input: SalienceInput,
+): string | undefined {
+  if (
+    source === undefined ||
+    !comparisonIncludesOption(claimClause(source), option) ||
+    !balanced(source) ||
+    isDeniedContent([source], input.policy ?? {})
+  )
+    return;
+  const admission = admitProposedFact(statedItem(source, "decision"), input.userText);
+  return admission.admitted && !admission.subjectless ? admission.claim : undefined;
+}
+
+function statedChoices(sentences: readonly string[], input: SalienceInput): StatedChoices {
+  const clauses = sentences.flatMap(decisionClauses).map((clause) => clause.trim());
+  const comparisons = new Map<string, string>();
+  const choices = clauses.flatMap((clause, index) => {
+    if (!balanced(clause)) return [];
+    const claim = claimClause(clause).trimEnd();
+    const option = chosenOption(claim);
+    if (option === undefined) return [];
+    const evidence = CHOICE_CONDITION_RE.test(clause.slice(claim.length)) ? clause : claim;
+    const comparison = admittedComparison(clauses[index - 1], option.key, input);
+    if (!option.clear && comparison === undefined) return [];
+    if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);
+    return [{ claim, evidence }];
+  });
+  const items = choices
+    .filter(
+      ({ claim, evidence }) =>
+        choices.length > 1 ||
+        CHOICE_ALTERNATIVE_RE.test(claim) ||
+        comparisons.has(evidence.normalize("NFC")),
+    )
+    .map(({ evidence }) => statedItem(evidence, "decision"));
+  return { items, comparisons };
+}
+
+function statedRuleItem(
+  sentences: readonly string[],
+  turn: LearningTurn,
+): RawSalienceItem | undefined {
+  const sentence = sentences[0];
+  if (sentence === undefined || !balanced(sentence) || !RULE_WORD_RE.test(sentence)) return;
+  const opener = RULE_FOLLOW_UP_RE.exec(sentence)?.[0];
+  if (opener === undefined) return;
+  const topic = ownedRuleTopic(turn);
+  if (topic === undefined || !pronounAgreesWithSubject(sentence, topic)) return;
+  return statedItem(sentence, "procedural", `${topic.join(" ")} ${sentence.slice(opener.length)}`);
+}
+
+function ownedRuleTopic(turn: LearningTurn): readonly string[] | undefined {
+  const earlier = turn.input.previousUserText?.trim();
+  if (earlier === undefined || earlier.endsWith("?") || isDeniedContent([earlier], turn.policy))
+    return;
+  const topic = ruleAnnouncementTopic(earlier);
+  return topic !== undefined && topic.length >= 2 ? topic : undefined;
+}
+
+function takeStatedItems(
+  turn: LearningTurn,
+  sentences: readonly string[],
+  choices: readonly RawSalienceItem[],
+  modelItems: readonly RawSalienceItem[],
+): SalienceOutcome[] {
+  const rule = statedRuleItem(sentences, turn);
+  const items = rule === undefined ? choices : [...ruleCandidates(rule, modelItems), ...choices];
+  return collectOutcomes(items, { ...turn, drop: () => undefined });
+}
+
+function ruleCandidates(
+  rule: RawSalienceItem,
+  modelItems: readonly RawSalienceItem[],
+): readonly RawSalienceItem[] {
+  const bodyKey = withoutClosingStop(rule.body).toLowerCase();
+  const complete = modelItems.find(
+    (item) =>
+      item.type === rule.type &&
+      withoutClosingStop(item.evidence.trim()) === rule.evidence &&
+      withoutClosingStop(item.body.trim()).toLowerCase() === bodyKey,
+  );
+  return complete === undefined ? [rule] : [{ ...rule, evidence: complete.evidence }, rule];
+}
+
+function finishesStatedFact(item: RawSalienceItem, outcome: SalienceOutcome): boolean {
+  if (outcome.kind !== "candidate") return false;
+  const evidence = outcome.proposal.provenance.evidenceSpan;
+  const drafted = item.evidence.trim();
+  if (evidence === undefined || drafted.length === 0) return false;
+  if (evidence.includes(drafted)) return true;
+  return (
+    outcome.proposal.type === "decision" &&
+    withoutClosingStop(claimClause(evidence)) === withoutClosingStop(claimClause(drafted))
+  );
+}
+
+function withFallbackOnly(
+  accepted: readonly SalienceOutcome[],
+  fallbackOnly: readonly SalienceOutcome[],
+): readonly SalienceOutcome[] {
+  const outcomes = [...accepted];
+  for (const outcome of fallbackOnly) {
+    if (outcomes.length >= MAX_CANDIDATES) break;
+    if (repeatsConfirmation(outcome, outcomes)) continue;
+    const evidence = evidenceOf(outcome);
+    if (evidence === null || !isRepeatInTurn(evidence, outcomes)) outcomes.push(outcome);
+  }
+  return outcomes;
+}
+
+// The model's valid items keep their order. An item that drafts a fact the person stated takes that
+// stated fact, with its full evidence, in its place; each item takes at most one, so a partial span
+// shared by several choices never pushes the model's later items out. Facts only the fallback found
+// take the places left (#4684).
+function selectOutcomes(
+  items: readonly RawSalienceItem[],
+  turn: LearningTurn,
+  stated: readonly SalienceOutcome[],
+): { readonly outcomes: readonly SalienceOutcome[]; readonly fromModel: number } {
+  const accepted: SalienceOutcome[] = [];
+  const taken = new Set<SalienceOutcome>();
+  for (const item of items) {
+    if (accepted.length >= MAX_CANDIDATES) break;
+    const drafted = stated.filter((outcome) => finishesStatedFact(item, outcome));
+    const match = drafted.find((outcome) => !taken.has(outcome));
+    if (match !== undefined) {
+      taken.add(match);
+      accepted.push(match);
+    } else if (drafted.length === 0) {
+      const outcome = outcomeForItem(item, turn, accepted);
+      if (outcome !== null && !repeatsConfirmation(outcome, accepted)) accepted.push(outcome);
+    }
+  }
+  const fromModel = accepted.length;
+  const outcomes = withFallbackOnly(
+    accepted,
+    stated.filter((outcome) => !taken.has(outcome)),
+  );
+  return { outcomes, fromModel };
+}
+
+function settleItems(
+  items: readonly RawSalienceItem[],
+  turn: LearningTurn,
+  sentences: readonly string[],
+  choices: readonly RawSalienceItem[],
+): {
+  readonly outcomes: readonly SalienceOutcome[];
+  readonly statedFactCount: number;
+  readonly statedPreferenceCount: number;
+} {
+  const stated = takeStatedItems(turn, sentences, choices, items);
+  const { outcomes, fromModel } = selectOutcomes(items, turn, stated);
+  if (outcomes.length > 0)
+    return { outcomes, statedFactCount: outcomes.length - fromModel, statedPreferenceCount: 0 };
+  const preferences = collectOutcomes(statedPreferenceItems(turn.input.userText, turn.known), {
+    ...turn,
+    drop: () => undefined,
+  });
+  return { outcomes: preferences, statedFactCount: 0, statedPreferenceCount: preferences.length };
+}
+
 // ─── Public entry point ──────────────────────────────────────────────────────
 export async function extractSalientMemories(
   input: SalienceInput,
@@ -768,6 +1035,8 @@ export async function extractSalientMemories(
   const shown = mostSimilarFacts(input.userText, input.knownFacts, MAX_KNOWN_FACTS_SHOWN);
   const raw = await callSalienceModel(input, shown, deps);
   const items = parseSalienceItems(raw);
+  const sentences = sentencesOf(input.userText).map(withoutClosingStop);
+  const choices = statedChoices(sentences, input);
   const droppedByReason = new Map<SalienceDropReason, number>();
   const turn: LearningTurn = {
     input,
@@ -775,26 +1044,33 @@ export async function extractSalientMemories(
     policy: input.policy ?? {},
     shown,
     known: input.knownFacts,
+    comparisons: choices.comparisons,
     drop: (reason) => {
       droppedByReason.set(reason, (droppedByReason.get(reason) ?? 0) + 1);
     },
   };
-  const outcomes = collectOutcomes(items, turn);
-  // Drops of the person's own sentences are not dropped model items, so they are not counted as such.
-  const stated =
-    outcomes.length === 0
-      ? collectOutcomes(statedPreferenceItems(input.userText, input.knownFacts), {
-          ...turn,
-          drop: () => undefined,
-        })
-      : [];
-  emitExtractionDiagnostics(deps, items, outcomes.length, droppedByReason);
+  const { outcomes, statedFactCount, statedPreferenceCount } = settleItems(
+    items,
+    turn,
+    sentences,
+    choices.items,
+  );
+  const acceptedCount = outcomes.length - statedFactCount - statedPreferenceCount;
+  emitExtractionDiagnostics(deps, items, acceptedCount, droppedByReason);
+  const decisionReasonCount = outcomes.filter(
+    (outcome) =>
+      outcome.kind === "candidate" &&
+      outcome.proposal.payload?.kind === "key-value" &&
+      outcome.proposal.payload.entries.some(({ key }) => key === "reason"),
+  ).length;
   deps.onDiagnostic?.({
     kind: "extraction-summary",
     rawItemCount: items.length,
-    acceptedCount: outcomes.length,
+    acceptedCount,
     knownFactCount: input.knownFacts.length,
-    ...(stated.length === 0 ? {} : { statedPreferenceCount: stated.length }),
+    ...(decisionReasonCount === 0 ? {} : { decisionReasonCount }),
+    ...(statedFactCount === 0 ? {} : { statedFactCount }),
+    ...(statedPreferenceCount === 0 ? {} : { statedPreferenceCount }),
   });
-  return outcomes.length === 0 ? stated : outcomes;
+  return outcomes;
 }

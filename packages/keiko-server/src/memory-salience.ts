@@ -22,6 +22,7 @@ import {
   type MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/keiko-model-gateway";
+import { decisionDetailOf } from "@oscharko-dev/keiko-memory-retrieval";
 import {
   extractSalientMemories,
   isExplicitMemoryStatement,
@@ -29,6 +30,7 @@ import {
   memoryTextSecretEgressRejectionReason,
   SALIENCE_FACT_TYPES,
   type CaptureContext,
+  type KnownDecisionDetail,
   type KnownFact,
   type LearnedFactRelation,
   type RejectionReason,
@@ -131,6 +133,17 @@ interface KnownFactSnapshot {
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
 }
 
+// The reason and comparison stored with a learned decision, read as recall reads them.
+function knownDecisionDetails(record: MemoryRecord): {
+  readonly decisionDetails?: readonly KnownDecisionDetail[];
+} {
+  const details = (["reason", "comparison"] as const).flatMap((key) => {
+    const value = decisionDetailOf(record, key);
+    return value === "" ? [] : [{ key, value }];
+  });
+  return details.length === 0 ? {} : { decisionDetails: details };
+}
+
 function gatherKnownFacts(
   vault: MemoryVaultStore,
   context: ConversationMemoryRuntimeContext,
@@ -155,6 +168,7 @@ function gatherKnownFacts(
         ...(record.validity.validUntil === undefined
           ? {}
           : { validUntil: record.validity.validUntil }),
+        ...knownDecisionDetails(record),
       });
       if (known.length >= MAX_KNOWN_FACTS) return { facts: known, seen };
     }
@@ -286,6 +300,12 @@ function logSalienceDiagnostic(
         admittedCount: diagnostic.acceptedCount,
         knownFactCount: diagnostic.knownFactCount,
         sourceMessageCount,
+        ...(diagnostic.decisionReasonCount === undefined
+          ? {}
+          : { decisionReasonCount: diagnostic.decisionReasonCount }),
+        ...(diagnostic.statedFactCount === undefined
+          ? {}
+          : { statedFactCount: diagnostic.statedFactCount }),
         ...(diagnostic.statedPreferenceCount === undefined
           ? {}
           : { statedPreferenceCount: diagnostic.statedPreferenceCount }),
@@ -403,6 +423,22 @@ function personRefused(
   );
 }
 
+// A paraphrased repeat with another end date replaces the fact it repeats, if the learner may.
+function duplicateReplacer(
+  vault: MemoryVaultStore,
+  seen: LearningTrace["seen"],
+  onDecision: (decision: LearnedRelationDecision) => void,
+): (record: MemoryRecord, duplicateOf: MemoryId) => MemoryRecord | undefined {
+  return (record, duplicateOf) => {
+    const seenFact = seen.get(duplicateOf);
+    if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
+    const change = "validity-changed";
+    const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact, change);
+    if (applied.superseded !== undefined) onDecision("superseded");
+    return applied.record;
+  };
+}
+
 function noveltyOptions(
   vault: MemoryVaultStore,
   relation: LearnedFactRelation,
@@ -420,17 +456,7 @@ function noveltyOptions(
     onDecision(counted ? "confirmed" : "merged");
   };
   const common = { signal: trace.signal, refusedSinceStart, confirmDuplicate };
-  // A paraphrased repeat with another end date replaces the fact it repeats, if the learner may.
-  const replaceDuplicate = (
-    record: MemoryRecord,
-    duplicateOf: MemoryId,
-  ): MemoryRecord | undefined => {
-    const seenFact = seen.get(duplicateOf);
-    if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
-    const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact);
-    if (applied.superseded !== undefined) onDecision("superseded");
-    return applied.record;
-  };
+  const replaceDuplicate = duplicateReplacer(vault, seen, onDecision);
   if (relation.kind === "same-unconfirmed") {
     return { ...common, onlyConfirm: true, replaceDuplicate };
   }
@@ -444,6 +470,7 @@ function noveltyOptions(
         record,
         relation.memoryId,
         seen.get(relation.memoryId),
+        relation.basis,
       );
       if (applied.superseded !== undefined) onDecision("superseded");
       return applied.record;

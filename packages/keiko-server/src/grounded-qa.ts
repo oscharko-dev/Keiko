@@ -3488,7 +3488,13 @@ async function prepareGroundedMemory(
       memory: memoryRequest,
       discussionMode: undefined,
     };
-    const result = await buildMemoryResult(request, deps, context, prepared.signal);
+    const result = await buildMemoryResult(
+      request,
+      deps,
+      context,
+      prepared.signal,
+      prepared.correlationId,
+    );
     const notice =
       memoryOffRememberNotice(prepared, deps) ??
       (rememberRequestRefusedIn(deps, request, context)

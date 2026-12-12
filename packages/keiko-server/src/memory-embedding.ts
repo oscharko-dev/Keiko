@@ -1026,6 +1026,12 @@ function confirmedDuplicate(
 ): MemoryId | null {
   if (duplicateOf === null || duplicateOf === replaces) return null;
   const existing = vault.getMemory(duplicateOf);
+  if (
+    existing?.type === "decision" &&
+    record.type === "decision" &&
+    sameWordingKey(existing.body) !== sameWordingKey(record.body)
+  )
+    return null;
   return existing !== undefined && statesChangedFact(existing.body, record.body)
     ? null
     : duplicateOf;

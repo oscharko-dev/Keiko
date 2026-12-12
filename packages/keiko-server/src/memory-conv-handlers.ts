@@ -28,6 +28,7 @@ import {
   type MemoryRetrievalRequest,
 } from "@oscharko-dev/keiko-memory-retrieval";
 import {
+  classifySensitivity,
   extractCandidatesFromUserText,
   type CaptureContext,
   type CaptureOutcome,
@@ -44,6 +45,7 @@ import type {
   MemoryId,
   MemoryProposalId,
   MemoryRecord,
+  MemorySensitivity,
   MemoryScope,
   MemoryStatus,
   MemoryType,
@@ -60,6 +62,7 @@ import {
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
 import { recordMemoryAudit } from "./memory-audit-handler.js";
+import { logDecisionDetailsIncluded } from "./memory-learned-facts-log.js";
 import {
   recordAutoAcceptedMemoryCaptureDecision,
   recordRefusedCaptureDecision,
@@ -142,7 +145,23 @@ const RECALL_HISTORY_STATUSES: readonly MemoryStatus[] =
 const RECALL_LIST_STATUSES: readonly MemoryStatus[] = RECALL_HISTORY_STATUSES.filter(
   (status) => status !== "superseded",
 );
-export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
+const SENSITIVITY_RANK: Readonly<Record<MemorySensitivity, number>> = {
+  public: 0,
+  confidential: 1,
+  restricted: 2,
+};
+
+// A decision's reason or comparison is recalled only when it is no more sensitive than the record's
+// own label. Records learned before details were classified can carry a more sensitive detail.
+function decisionDetailWithinRecordSensitivity(record: MemoryRecord, detail: string): boolean {
+  const recordRank = SENSITIVITY_RANK[record.provenance.sensitivity];
+  return SENSITIVITY_RANK[classifySensitivity(detail)] <= recordRank;
+}
+
+export function vaultAsQueryPort(
+  vault: MemoryVaultStore,
+  correlationId = UNKNOWN_CORRELATION_ID,
+): MemoryQueryPort {
   // Retrieval must see accepted rows whose validity ended so it can omit them with a concrete
   // suppression reason instead of having storage silently drop them. Rows whose status alone keeps
   // them out of recall are not read at all, so they cannot fill the bounded window and are not
@@ -161,6 +180,10 @@ export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
     listOutgoingEdges: (memoryId) => vault.listOutgoingEdges(memoryId),
     listIncomingEdges: (memoryId) => vault.listIncomingEdges(memoryId),
     listEdgesForMemories: (memoryIds) => vault.listEdgesForMemories(memoryIds),
+    recallsDecisionDetail: decisionDetailWithinRecordSensitivity,
+    onDecisionDetailsIncluded: (count): void => {
+      logDecisionDetailsIncluded(count, correlationId);
+    },
   };
 }
 
@@ -282,8 +305,9 @@ async function retrieveConversationMemory(
   vault: MemoryVaultStore,
   scopes: readonly MemoryScope[],
   input: ContextInput,
+  correlationId: string | undefined,
 ): Promise<ReturnType<typeof retrieveMemoryContext>> {
-  const port = vaultAsQueryPort(vault);
+  const port = vaultAsQueryPort(vault, correlationId);
   const nowMs = Date.now();
   if (input.budgetTokens === 0) return retrieveMemoryWithZeroBudget(deps, port, scopes, nowMs);
   const semanticGate = semanticRetrievalGateForText(
@@ -321,7 +345,7 @@ export async function handleMemoryRetrieveContext(
   const context = resolveConversationMemoryContext(deps, input.projectPath, input.chatId);
   if (isRouteResult(context)) return context;
   const scopes = conversationMemoryScopes(context);
-  const result = await retrieveConversationMemory(deps, vault, scopes, input);
+  const result = await retrieveConversationMemory(deps, vault, scopes, input, ctx.correlationId);
   const settledOff = memoryOffRefusal(deps, ctx.correlationId);
   if (settledOff !== undefined) return settledOff;
   if (result.included.length > 0) {

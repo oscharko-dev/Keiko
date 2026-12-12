@@ -1338,11 +1338,14 @@ export async function handleCorrectMemory(
   const { vault, id, body } = request;
   const input = parseEditInput(body);
   if (isRouteResult(input)) return input;
+  // Another caller's memory answers like an unknown id, so the answer never tells whether it exists.
   const existing = vault.getMemory(id);
-  if (existing === undefined)
+  if (
+    existing === undefined ||
+    !scopeAuthorized(existing.scope, authorizedMemoryScopes(deps, vault))
+  ) {
+    logMemoryEditSettlement(ctx, 1, "not-found");
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-  if (!scopeAuthorized(existing.scope, authorizedMemoryScopes(deps, vault))) {
-    return forbiddenMemoryScopeResult();
   }
   if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {
     return { status: 400, body: errorBody("BAD_REQUEST", "Enter a new wording for this memory.") };
@@ -1657,6 +1660,8 @@ const CHAT_STATEMENT_FORGET_CALLER: ForgetCaller = {
 interface ForgetRefusal {
   readonly route: RouteResult;
   readonly scopeKind: MemoryScopeKind | undefined;
+  // The Activity Log keeps the true outcome when the answer hides it (an out-of-scope id).
+  readonly outcome?: "refused";
 }
 
 interface ForgetDone {
@@ -1731,6 +1736,22 @@ function hasExpectedForgetRevision(
   );
 }
 
+// A memory picked by id that the caller may not reach answers like an unknown id, so the answer
+// never tells whether it exists; the Activity Log still records the refusal.
+function outOfScopeForgetRefusal(
+  selector: RevisionedForgetSelector,
+  scopeKind: MemoryScopeKind | undefined,
+): ForgetRefusal {
+  const route =
+    selector.kind === "by-id"
+      ? forgetLookupFailure(
+          { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") },
+          selector.expectedUpdatedAt,
+        )
+      : forbiddenMemoryScopeResult();
+  return { route, scopeKind, outcome: "refused" };
+}
+
 // The records a selector reaches, or why the caller may not forget them.
 function authorizedForgetCandidates(
   vault: MemoryVaultStore,
@@ -1750,7 +1771,7 @@ function authorizedForgetCandidates(
   }
   const scopeKind = requestedScope?.kind ?? records[0]?.scope.kind;
   if (records.some((record) => !scopeAuthorized(record.scope, authorizedScopes))) {
-    return { route: forbiddenMemoryScopeResult(), scopeKind };
+    return outOfScopeForgetRefusal(selector, scopeKind);
   }
   if (!hasExpectedForgetRevision(selector, records[0])) {
     return { route: changedMemoryResult(), scopeKind };
@@ -1887,8 +1908,8 @@ function forgetFailureOutcome(error: unknown): "refused" | "not-found" | "failed
   return "failed";
 }
 
-function forgetRouteOutcome(result: RouteResult): "not-found" | "refused" {
-  return result.status === 404 ? "not-found" : "refused";
+function forgetRouteOutcome(refusal: ForgetRefusal): "not-found" | "refused" {
+  return refusal.outcome ?? (refusal.route.status === 404 ? "not-found" : "refused");
 }
 
 // A cross-scope edge the forget did not follow is recorded as a count, never silently.
@@ -1921,7 +1942,7 @@ function forgetFromMemoryWindow(
     });
     if (isForgetRefusal(result)) {
       const detail = { ...line, ...NOTHING_FORGOTTEN, scopeKind: result.scopeKind };
-      logExplicitMemoryForget(forgetRouteOutcome(result.route), correlationId, detail);
+      logExplicitMemoryForget(forgetRouteOutcome(result), correlationId, detail);
       return result.route;
     }
     const count = result.memoryIds.length;
@@ -2043,7 +2064,7 @@ export function forgetMemoryFromStatement(
     );
     if (isForgetRefusal(result)) {
       const detail = { ...CHAT_BY_ID_LINE, ...NOTHING_FORGOTTEN, scopeKind: result.scopeKind };
-      logExplicitMemoryForget(forgetRouteOutcome(result.route), correlationId, detail);
+      logExplicitMemoryForget(forgetRouteOutcome(result), correlationId, detail);
       return "refused";
     }
     const count = result.memoryIds.length;

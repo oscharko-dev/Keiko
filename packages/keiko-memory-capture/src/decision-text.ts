@@ -1,0 +1,194 @@
+// A coordinating phrase can stay inside a reason. Only an independently stated choice or
+// a semicolon closes the decision's causal continuation.
+const DECISION_JOIN_RE = /[;,]|(?<!\s)\s+(?:and|und|but|aber|doch|[-–—])(?=\s)/giu;
+const LEADING_CONJUNCTION_RE = /^(?:and|und|but|aber|doch)\s+/iu;
+
+const CHOICE_OPENERS = [
+  /^i\s+(?:have\s+)?(?:decided\s+(?:on|to)|chosen)\s+/iu,
+  /^i\s+(?:chose|choose|opted\s+for|went\s+with|settled\s+on)\s+/iu,
+  /^ich\s+(?:(?:entscheide|entschied)\s+mich\s+für|wähle|wählte)\s+/iu,
+];
+const ENGLISH_ACTION_OPENER = /^i\s+(?:select(?:ed)?|pick(?:ed)?)\s+/iu;
+const GERMAN_ACTION_OPENER = /^ich\s+(?:nehme|nahm)\s+/iu;
+const PICKUP_OPENER = /^i\s+pick(?:ed)?\s+up\b/iu;
+const GERMAN_PERFECT_OPENER = /^ich\s+habe\s+mich\s+für\s+/iu;
+const GERMAN_PERFECT_CLOSER = /\bentschieden\b/iu;
+
+interface ChoiceOpening {
+  readonly text: string;
+  readonly clear: boolean;
+}
+
+function finiteChoiceOpening(text: string): ChoiceOpening | undefined {
+  for (const pattern of CHOICE_OPENERS) {
+    const opener = pattern.exec(text)?.[0];
+    if (opener !== undefined) return { text: opener, clear: true };
+  }
+  if (PICKUP_OPENER.test(text)) return;
+  const action = ENGLISH_ACTION_OPENER.exec(text)?.[0] ?? GERMAN_ACTION_OPENER.exec(text)?.[0];
+  return action === undefined ? undefined : { text: action, clear: false };
+}
+
+function choiceOpening(text: string): ChoiceOpening | undefined {
+  const finite = finiteChoiceOpening(text);
+  if (finite !== undefined) return finite;
+  const perfect = GERMAN_PERFECT_OPENER.exec(text)?.[0];
+  return perfect !== undefined && GERMAN_PERFECT_CLOSER.test(text.slice(perfect.length))
+    ? { text: perfect, clear: true }
+    : undefined;
+}
+
+interface DecisionClause {
+  readonly text: string;
+  readonly end: number;
+}
+
+interface DecisionBoundary {
+  readonly start: number;
+  readonly next: number;
+  readonly unconditional: boolean;
+}
+
+function boundariesOf(sentence: string): readonly DecisionBoundary[] {
+  const boundaries: DecisionBoundary[] = [];
+  for (const join of sentence.matchAll(DECISION_JOIN_RE)) {
+    const tail = sentence.slice(join.index + join[0].length);
+    const following = tail.trimStart().replace(LEADING_CONJUNCTION_RE, "");
+    const next = sentence.length - following.length;
+    if (boundaries.at(-1)?.next === next) continue;
+    const unconditional = join[0] === ";";
+    if (
+      unconditional ||
+      finiteChoiceOpening(following) !== undefined ||
+      GERMAN_PERFECT_OPENER.test(following)
+    ) {
+      boundaries.push({ start: join.index, next, unconditional });
+    }
+  }
+  return boundaries;
+}
+
+function* clauses(sentence: string): Generator<DecisionClause> {
+  let from = 0;
+  const boundaries = boundariesOf(sentence);
+  for (const [index, { start, next, unconditional }] of boundaries.entries()) {
+    // Test a split verb only up to the following possible assertion so the scan is linear.
+    if (
+      !unconditional &&
+      choiceOpening(sentence.slice(next, boundaries[index + 1]?.start)) === undefined
+    )
+      continue;
+    yield { text: sentence.slice(from, start), end: start };
+    from = next;
+  }
+  yield { text: sentence.slice(from), end: sentence.length };
+}
+
+export function decisionClauses(sentence: string): readonly string[] {
+  return Array.from(clauses(sentence), (clause) => clause.text);
+}
+
+export function decisionClauseForEvidence(sentence: string, evidence: string): string {
+  const anchor = sentence.indexOf(evidence);
+  for (const clause of clauses(sentence)) if (clause.end >= anchor) return clause.text;
+  return sentence;
+}
+
+const OPTION_ARTICLE = /^(?:an?|the|ein(?:e|en|em|er|es)?|d(?:er|ie|as|en|em))\s+/iu;
+const OPTION_QUALIFIER = /^ (?:for|für|fuer|in|at|an|am|auf|im|zum|zur) /u;
+const TRAILING_GERMAN_VERB = /(?<!\s)\s+(?:entschieden|verglichen|abgewogen)$/iu;
+// "and" separates two compared options more strongly than "with", which can also join the words
+// of one option: "tea with milk and coffee with oat milk" compares two options, not four.
+const COMPARISON_JOINS = [
+  /(?<!\s)\s+(?:and|und|against|gegen|versus)\s+/iu,
+  /(?<!\s)\s+(?:with|mit)\s+/iu,
+] as const;
+
+function comparedOptions(text: string): readonly string[] {
+  let options: readonly string[] = [text];
+  for (const join of COMPARISON_JOINS) {
+    options = text.split(join);
+    if (options.length === 2) return options;
+  }
+  return options;
+}
+const COMPARISON_OPENER = /^(?:i\s+(?:compared|weighed)|ich\s+(?:verglich|wog))\s+/iu;
+const COMPARISON_PERFECT_OPENER = /^ich\s+habe\s+/iu;
+const COMPARISON_PERFECT_CLOSER = /\b(?:verglichen|abgewogen)$/iu;
+
+function optionKey(text: string): string {
+  return text
+    .trim()
+    .replace(TRAILING_GERMAN_VERB, "")
+    .replace(OPTION_ARTICLE, "")
+    .normalize("NFC")
+    .toLowerCase()
+    .replaceAll(/\s+/gu, " ");
+}
+
+const UNAMBIGUOUS_ALTERNATIVE = /\S\s+(?:rather\s+than|instead\s+of|(?:an)?statt|gegenüber)\s+\S/iu;
+
+export function chosenOption(
+  claim: string,
+): { readonly key: string; readonly clear: boolean } | undefined {
+  const opener = choiceOpening(claim);
+  if (opener === undefined) return;
+  const key = optionKey(claim.slice(opener.text.length));
+  return key === ""
+    ? undefined
+    : { key, clear: opener.clear || UNAMBIGUOUS_ALTERNATIVE.test(claim) };
+}
+
+// Keep the full qualifiers in each alternative. A shorter reference can resolve to one
+// immediately preceding option only if its complete wording names exactly one of them.
+function namesOption(chosen: string, available: string): boolean {
+  return (
+    available === chosen ||
+    (available.startsWith(chosen) && OPTION_QUALIFIER.test(available.slice(chosen.length)))
+  );
+}
+
+function namesExactlyOne(options: readonly string[], option: string): boolean {
+  return options.filter((available) => namesOption(option, available)).length === 1;
+}
+
+// A qualifier after the last option can state the purpose of the whole comparison
+// ("cork and felt for the walls"). A choice that repeats that exact purpose names the option
+// it starts with; a different purpose or a qualifier on another option still does not match.
+// Only an otherwise unqualified earlier option can share the last option's purpose.
+const QUALIFIED_OPTION = / (?:for|für|fuer|in|at|an|am|auf|im|zum|zur) /u;
+
+function sharedPurpose(options: readonly string[], option: string): string | undefined {
+  const last = options.at(-1) ?? "";
+  if (options.slice(0, -1).some((earlier) => QUALIFIED_OPTION.test(earlier))) return undefined;
+  for (const qualifier of option.matchAll(/ (?=\p{L})/gu)) {
+    const purpose = option.slice(qualifier.index);
+    if (OPTION_QUALIFIER.test(purpose) && last.endsWith(purpose) && last !== purpose) {
+      return purpose;
+    }
+  }
+  return undefined;
+}
+
+function namesOptionWithSharedPurpose(options: readonly string[], option: string): boolean {
+  const purpose = sharedPurpose(options, option);
+  if (purpose === undefined) return false;
+  const withoutPurpose = (text: string): string =>
+    text.endsWith(purpose) ? text.slice(0, -purpose.length) : text;
+  return namesExactlyOne(options.map(withoutPurpose), withoutPurpose(option));
+}
+
+export function comparisonIncludesOption(comparison: string, option: string): boolean {
+  const perfect = COMPARISON_PERFECT_CLOSER.test(comparison);
+  const opening = (perfect ? COMPARISON_PERFECT_OPENER : COMPARISON_OPENER).exec(comparison)?.[0];
+  if (opening === undefined) return false;
+  const options = comparedOptions(comparison.slice(opening.length)).map(optionKey);
+  const [first, second] = options;
+  return (
+    options.length === 2 &&
+    first !== "" &&
+    second !== "" &&
+    first !== second &&
+    (namesExactlyOne(options, option) || namesOptionWithSharedPurpose(options, option))
+  );
+}

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   UNCONFIRMED_MEMORY_UPDATE_REASON,
+  validateMemoryProvenance,
   type MemoryEdgeId,
   type MemoryId,
   type MemoryRecord,
@@ -15,6 +16,7 @@ import {
   supersededValidity,
 } from "@oscharko-dev/keiko-memory-governance";
 import { standingProfileSuccession } from "@oscharko-dev/keiko-memory-retrieval";
+import type { FactChangeBasis } from "@oscharko-dev/keiko-memory-capture";
 import type { MemoryGraphPrecondition, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
 const LEARNED_SUPERSESSION_REASON = "A newer statement by the person replaced this fact.";
@@ -88,6 +90,50 @@ export function supersedeMemoryFact(
   return { record: inserted, superseded, edgeId };
 }
 
+// A fact restated with a new end date or, for a decision, a reason or comparison it lacked is
+// still the same fact: it keeps its pin and tags and the messages it came from (#4684). Only new
+// details also keep the old end date; a new end date is the change itself.
+export function withRetainedFactState(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+  basis: "details-added" | "validity-changed",
+): MemoryRecord {
+  const validUntil =
+    basis === "details-added"
+      ? (record.validity.validUntil ?? predecessor.validity.validUntil)
+      : record.validity.validUntil;
+  const keepsEnd = validUntil !== undefined && validUntil > record.validity.validFrom;
+  // Learned records carry no tags of their own, so the person's tags move over unchanged.
+  const tags = record.tags.length === 0 ? predecessor.tags : record.tags;
+  return {
+    ...record,
+    pinned: record.pinned || predecessor.pinned,
+    tags,
+    ...(keepsEnd ? { validity: { ...record.validity, validUntil } } : {}),
+    provenance: withCombinedSources(record, predecessor),
+  };
+}
+
+// The newest source messages that the provenance contract admits; the oldest give way first. Both
+// lists come from records the Vault already validated, so only their combined count can fail.
+function withCombinedSources(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): MemoryRecord["provenance"] {
+  const sources = [
+    ...new Set([
+      ...(predecessor.provenance.sourceMessageIds ?? []),
+      ...(record.provenance.sourceMessageIds ?? []),
+    ]),
+  ];
+  while (sources.length > 0) {
+    const provenance = { ...record.provenance, sourceMessageIds: sources };
+    if (validateMemoryProvenance(provenance).ok) return provenance;
+    sources.shift();
+  }
+  return record.provenance;
+}
+
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
 // We can keep a weaker statement independently at its original confidence.
 export function applyLearnedSupersession(
@@ -95,6 +141,7 @@ export function applyLearnedSupersession(
   record: MemoryRecord,
   predecessorId: MemoryId,
   seen: SeenFact | undefined,
+  basis?: FactChangeBasis,
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
   if (seen === undefined || !isReplaceable(predecessor)) {
@@ -106,5 +153,9 @@ export function applyLearnedSupersession(
       record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
     };
   }
-  return supersedeMemoryFact(vault, record, predecessor, seen);
+  const successor =
+    basis === "details-added" || basis === "validity-changed"
+      ? withRetainedFactState(record, predecessor, basis)
+      : record;
+  return supersedeMemoryFact(vault, successor, predecessor, seen);
 }

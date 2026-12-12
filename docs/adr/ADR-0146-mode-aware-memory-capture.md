@@ -272,8 +272,15 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   dropped, and a resolved leading pronoun is replaced by what it stood for. Provenance keeps the exact
   span of the person's message it rests on (`evidenceSpan`, sealed at rest like the body) and the
   person's turns it came from (`sourceMessageIds`). A decision keeps its reason in the key-value
-  payload, and a stated end in the future closes validity; both are parsed from the words, never
-  taken from the model. A stated end that has passed means the fact is over, so nothing is stored.
+  payload, and a stated end in the future closes validity. Keiko derives both directly from the
+  person's words in the clause for that fact. A stated end that has passed means the fact is over,
+  so nothing is stored.
+  A settled comparison keeps both options in the decision's words or in its key-value payload
+  when the person explicitly compared that option in the immediately preceding clause of the
+  same turn. Option identifiers keep their qualifiers, and a shorter reference must uniquely name
+  one alternative. Each part passes admission. Recall uses the comparison terms in the existing lexical
+  ranking and fits each detail within the existing budget. A comparison that supplied a lexical
+  match gets the first chance to fit.
   A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
   day. A day given without a year uses its next calendar occurrence, including February 29.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
@@ -421,8 +428,16 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   is consulted only then, never beside a model fact, and only for one such sentence that is not a fragment cut at an abbreviation, bracket or quote. Beside any stored preference it only confirms a
   repeat or replaces a reversed or negated one; any other sentence is left to the model, so it never
   stores a second, possibly contradicting preference (Issue #4228).
+- **Paired statements.** A complete, explicitly stated choice from a comparison or from two decision
+  clauses passes the same admission and relation checks even if the model misses part of it.
+  An ordinary action verb needs an unambiguous alternative or an admitted comparison. A
+  concrete rule after an owned-topic announcement can use that topic to bind its pronoun, so an
+  empty extraction or repeat produces the same procedural fact. An announcement without a concrete
+  rule contributes no fact. These candidates share the existing per-message candidate allowance.
 - **Evidence.** `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation`
-  record counts, the source message count and closed reason, label, decision and basis values; no
+  record counts, including decision candidates with their stated reasons, directly evidenced related
+  facts, and the source message count
+  and closed reason, label, decision and basis values; no
   words of the person or of a fact enter the Activity Log.
 
 ### D4d — Learning runs later, in passes, and loses against Chat work

@@ -30,6 +30,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import { assembleContextBlock, type AssembleContextOptions } from "./context.js";
+import { decisionDetailOf, withRecallableDetails } from "./decision-details.js";
 import { DEFAULT_MMR_LAMBDA, reorderByMmr } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
@@ -519,10 +520,22 @@ interface StrictFloorInput {
   readonly superseded: ReadonlyMap<MemoryId, readonly string[]>;
 }
 
+function comparisonSuppliedMatch(record: MemoryRecord, request: MemoryRetrievalRequest): boolean {
+  const comparison = decisionDetailOf(record, "comparison");
+  if (comparison === "") return false;
+  const threshold = request.strictRelevanceFloor === true ? strictMinSharedWords(request) : 1;
+  return (
+    sharedInformativeWordCountInText(request.queryText, record.body) < threshold &&
+    sharedInformativeWordCountInText(request.queryText, `${record.body} ${comparison}`) >= threshold
+  );
+}
+
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   const record = input.candidates.get(memoryId);
   if (record === undefined) return 0;
-  const texts = [record.body, ...(input.superseded.get(memoryId) ?? [])];
+  const comparison = decisionDetailOf(record, "comparison");
+  const text = comparison === "" ? record.body : `${record.body} ${comparison}`;
+  const texts = [text, ...(input.superseded.get(memoryId) ?? [])];
   return Math.max(
     ...texts.map((text) => sharedInformativeWordCountInText(input.request.queryText, text)),
   );
@@ -538,13 +551,90 @@ function applyStrictRelevanceFloor(
   const minShared = strictMinSharedWords(input.request);
   const profileIds = input.request.standingProfileIds;
   const kept: IncludedMemory[] = [];
-  const omitted: OmittedMemory[] = [];
+  const below: IncludedMemory[] = [];
   for (const entry of ranked) {
     const semantic = entry.subscores.semantic > 0 && profileIds?.has(entry.memoryId) !== true;
     if (semantic || sharedWords(input, entry.memoryId) >= minShared) kept.push(entry);
+    else below.push(entry);
+  }
+  return withRequestedCompanions(kept, below, input);
+}
+
+// Below-threshold entries stay out unless the question asks for a companion decision of a kept one.
+function withRequestedCompanions(
+  kept: readonly IncludedMemory[],
+  below: readonly IncludedMemory[],
+  input: CompanionInput,
+): ThresholdStep {
+  const companions = requestedCompanions(kept, below, input);
+  const omitted: OmittedMemory[] = [];
+  const ranked = [...kept];
+  for (const entry of below) {
+    if (companions.has(entry.memoryId)) ranked.push(entry);
     else omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
   }
-  return { ranked: kept, omitted };
+  return { ranked, omitted };
+}
+
+// "What else did I choose?" asks for the decisions the person stated together with the one the
+// question names. They share the message they were learned from and the scope (#4684).
+const COMPANION_REQUEST_WORDS: ReadonlySet<string> = new Set([
+  "else",
+  "other",
+  "another",
+  "besides",
+  "außer",
+  "ausser",
+  "außerdem",
+  "ausserdem",
+  "andere",
+  "anderen",
+  "anderer",
+  "anderes",
+]);
+
+function asksForCompanion(queryText: string | undefined): boolean {
+  return (queryText ?? "")
+    .toLowerCase()
+    .split(/[^\p{L}]+/u)
+    .some((word) => COMPANION_REQUEST_WORDS.has(word));
+}
+
+function decisionSources(record: MemoryRecord | undefined): readonly string[] {
+  if (record?.type !== "decision") return [];
+  return record.provenance.sourceMessageIds ?? [];
+}
+
+interface CompanionInput {
+  readonly request: MemoryRetrievalRequest;
+  readonly candidates: ReadonlyMap<MemoryId, MemoryRecord>;
+}
+
+function requestedCompanions(
+  kept: readonly IncludedMemory[],
+  below: readonly IncludedMemory[],
+  input: CompanionInput,
+): ReadonlySet<MemoryId> {
+  const companions = new Set<MemoryId>();
+  if (below.length === 0 || !asksForCompanion(input.request.queryText)) {
+    return companions;
+  }
+  const anchors = new Set(
+    kept.flatMap((entry) => {
+      const record = input.candidates.get(entry.memoryId);
+      return decisionSources(record).map((source) => `${scopeKey(record)}\u0000${source}`);
+    }),
+  );
+  for (const entry of below) {
+    const record = input.candidates.get(entry.memoryId);
+    const keys = decisionSources(record).map((source) => `${scopeKey(record)}\u0000${source}`);
+    if (keys.some((key) => anchors.has(key))) companions.add(entry.memoryId);
+  }
+  return companions;
+}
+
+function scopeKey(record: MemoryRecord | undefined): string {
+  return record === undefined ? "" : JSON.stringify(record.scope);
 }
 
 function applyRelevanceFloor(
@@ -564,7 +654,7 @@ function applyRelevanceFloor(
     return { ranked, omitted: [] };
   }
   const kept: IncludedMemory[] = [];
-  const omitted: OmittedMemory[] = [];
+  const below: IncludedMemory[] = [];
   for (const entry of ranked) {
     // relevance/semantic/graph are the query-derived subscores, so a zero across all three means
     // "this turn does not touch that memory". pinned and correction are NOT query-derived — the
@@ -582,12 +672,15 @@ function applyRelevanceFloor(
       entry.subscores.semantic === 0 &&
       entry.subscores.graph === 0
     ) {
-      omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
+      below.push(entry);
       continue;
     }
     kept.push(entry);
   }
-  return { ranked: kept, omitted };
+  return withRequestedCompanions(kept, below, {
+    request,
+    candidates: new Map(candidates.map((record) => [record.id, record])),
+  });
 }
 
 function requestWithSemanticFloor(
@@ -646,6 +739,26 @@ function reorderSelection(
   return reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
 }
 
+function recallableRecords(
+  fetched: readonly MemoryRecord[],
+  port: MemoryQueryPort,
+): readonly MemoryRecord[] {
+  const recallable = port.recallsDecisionDetail?.bind(port);
+  return dedupeById(fetched).map((record) => withRecallableDetails(record, recallable));
+}
+
+function decisionDetailOptions(
+  port: MemoryQueryPort,
+  relevanceRequest: MemoryRetrievalRequest,
+): Partial<AssembleContextOptions> {
+  return {
+    // Every candidate's details went through the port's policy in recallableRecords.
+    renderDecisionDetails: true,
+    onDecisionDetailsIncluded: (count): void => port.onDecisionDetailsIncluded?.(count),
+    prioritizeComparison: (record): boolean => comparisonSuppliedMatch(record, relevanceRequest),
+  };
+}
+
 export function retrieveMemoryContext(
   request: MemoryRetrievalRequest,
   port: MemoryQueryPort,
@@ -655,7 +768,7 @@ export function retrieveMemoryContext(
     return emptyResult(request, resolved.budgetTokens);
   }
   const fetched = fetchScoped(port, request.scopes, request.includeSuperseded === true);
-  const deduped = dedupeById(fetched);
+  const deduped = recallableRecords(fetched, port);
   const filtered = applyFilters(deduped, request, resolved);
   const edgesByMemory = buildEdgesIndex(port, filtered.candidates);
   const semanticById = semanticScoresAboveFloor(request.semanticById, resolved.semanticMinScore);
@@ -688,6 +801,7 @@ export function retrieveMemoryContext(
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,
+    ...decisionDetailOptions(port, relevanceRequest),
     ...earlierValueOption({ port, request, candidateEdges: edgesByMemory }),
   });
   return {
