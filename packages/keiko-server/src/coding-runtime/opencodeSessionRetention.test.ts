@@ -484,8 +484,6 @@ describe("retaining a settled run's session state", () => {
     expect(entryNames(f)).toEqual([]);
   });
 
-  // #4546: a turn that ran subagents leaves their sessions under the run's session. The task keeps
-  // its native session all the same; only the run's own session's messages are counted.
   // OpenCode 2.5.1 writes its sync epoch into every database at start and creates it again when
   // it finds none: process state the copy drops, while any other sync row still refuses it.
   it("drops the runtime's sync epoch from the copy and refuses every other sync row", () => {
@@ -511,6 +509,8 @@ describe("retaining a settled run's session state", () => {
     }
   });
 
+  // #4546: a turn that ran subagents leaves their sessions under the run's session. The task keeps
+  // its native session all the same; only the run's own session's messages are counted.
   it("retains the run's session with the subagent sessions its turns spawned", () => {
     const f = fixture({
       sessions: {

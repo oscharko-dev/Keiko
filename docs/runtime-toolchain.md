@@ -108,8 +108,10 @@ customer-shape qualification, the nightly real-binary journey, the portable stag
 package build do, and CI runs it as a setup step there.
 
 Since OpenCode 2.5.1 its release binaries also embed a ripgrep. When no `rg` is on the PATH, the
-runtime unpacks that copy into its own `cache/bin`, checks it against the hash embedded beside it and
-runs it; no network is involved. Keiko accepts that copy only as a fallback (#4679): the bytes are part
+runtime unpacks that copy into its own `cache/bin`, checks it against a hash stored beside it in that
+same cache and runs it; no network is involved. That runtime-side check is not a Keiko verification:
+the cache belongs to the run's state home, so the fallback is reachable only when no verified `rg` is
+on the PATH, and every production launch provisions one. Keiko accepts that copy only as a fallback (#4679): the bytes are part
 of the OpenCode payload Keiko approves by digest, Keiko's verified `rg` stays first on the run's PATH
 and wins whenever it is present, the runtime executes the fallback only from its own `cache/bin`, and
 the real-binary controls in `opencodeRipgrep.real.test.ts` prove that search then fetches nothing.

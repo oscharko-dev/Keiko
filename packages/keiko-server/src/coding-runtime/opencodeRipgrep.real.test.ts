@@ -663,6 +663,9 @@ describe("pinned native OpenCode and the verified ripgrep", () => {
         async (run) => {
           const files = await scriptedTurn(run, { name: "glob", arguments: { pattern: "*.md" } });
           expect(files.split("\n").some((line) => line.trim().endsWith("README.md"))).toBe(true);
+          // The runtime unpacks its embedded copy only when it finds no usable `rg` on the PATH, so
+          // this one install proves the verified directory the kernel does not open was passed over:
+          // the read allowlist still follows the child's PATH, not the launcher's.
           const installs = embeddedRipgrepInstalls(run.fixture);
           expect(installs).toHaveLength(1);
           expect(installs[0]).toMatch(EMBEDDED_INSTALL);

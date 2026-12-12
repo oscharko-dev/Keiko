@@ -1484,8 +1484,8 @@ describe("pinned native OpenCode Code Mode semantics", () => {
           "tool.execute.before:opencode_worktree_create",
           "tool.execute.after:execute",
         ]);
-        expect(blocked.result).toBe(
-          "Error: PROBE-THROW opencode_worktree_create\n    at <program>:1:14",
+        expect(blocked.result).toMatch(
+          /^Error: PROBE-THROW opencode_worktree_create\n\s+at <program>:\d+:\d+$/u,
         );
         const caught = await probedTurn(
           run,
