@@ -1,7 +1,12 @@
 import type { JiraHumanInputView } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 import { currentAuditRedactString, type UiHandlerDeps } from "../deps.js";
-import { errorBody, type RouteContext, type RouteDefinition, type RouteResult } from "../routes.js";
+import {
+  errorBody,
+  type RouteContext,
+  type HumanRouteTableEntry,
+  type RouteResult,
+} from "../routes.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
 import {
   CODING_TASK_IMPORT_MAX_BYTES,
@@ -355,7 +360,7 @@ function validTitle(value: unknown): boolean {
   );
 }
 
-export const CODING_HISTORY_ROUTES: readonly RouteDefinition[] = [
+export const CODING_HISTORY_ROUTES: readonly HumanRouteTableEntry[] = [
   { method: "GET", pattern: "/api/coding-workbench/history", handler: listCodingHistory },
   { method: "POST", pattern: "/api/coding-workbench/history/import", handler: importCodingHistory },
   { method: "GET", pattern: "/api/coding-workbench/history/:id", handler: readCodingHistory },

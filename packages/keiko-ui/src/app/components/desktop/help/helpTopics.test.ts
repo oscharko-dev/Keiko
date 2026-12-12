@@ -17,6 +17,12 @@ import {
   isHelpTopic,
   type HelpTopic,
 } from "./helpTopics";
+import {
+  HELP_FIGURE_LOCALES,
+  HELP_FIGURES,
+  helpFigurePath,
+  type HelpFigureSpec,
+} from "./helpFigures";
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../public");
 const WINDOW_TYPES = Object.keys(WIN_TYPES) as WindowType[];
@@ -110,15 +116,19 @@ describe("help guides", () => {
     },
   );
 
-  it("ships every screenshot at the size the guide reserves for it", () => {
-    const figures = HELP_TOPICS.flatMap((topic) =>
-      helpContent(topic).steps.flatMap((step) => (step.figure === undefined ? [] : [step.figure])),
+  it.each(HELP_TOPICS)("shows every declared %s figure at its own step", (topic) => {
+    const shown = helpContent(topic).steps.flatMap((step, index) =>
+      step.figure === undefined ? [] : [{ step: index + 1, figure: step.figure }],
     );
-    expect(figures.length).toBeGreaterThan(0);
-    for (const figure of figures) {
-      expect(figure.src).toMatch(/^\/help\/[a-zA-Z]+\.png$/);
-      const bytes = readFileSync(`${PUBLIC_DIR}${figure.src}`);
-      expect(pngSize(bytes)).toEqual({ width: figure.width, height: figure.height });
+    const declared: readonly HelpFigureSpec[] = HELP_FIGURES[topic];
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.map(({ step }) => step)).toEqual(declared.map(({ step }) => step));
+    for (const { step, figure } of shown) {
+      for (const locale of HELP_FIGURE_LOCALES) {
+        expect(figure.src[locale]).toBe(helpFigurePath(topic, step, locale));
+        const bytes = readFileSync(`${PUBLIC_DIR}${figure.src[locale]}`);
+        expect(pngSize(bytes)).toEqual({ width: figure.width, height: figure.height });
+      }
     }
   });
 });

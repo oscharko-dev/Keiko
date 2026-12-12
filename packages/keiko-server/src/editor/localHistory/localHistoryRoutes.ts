@@ -8,7 +8,7 @@ import {
   runFilesHandler,
 } from "../../files.js";
 import { errorBody } from "../../routes.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "../../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../../routes.js";
 import { resolveEditorLocalHistoryRoot } from "./localHistoryCapture.js";
 import {
   EditorLocalHistoryError,
@@ -254,7 +254,7 @@ export async function handleDeleteEditorLocalHistory(
   });
 }
 
-export const EDITOR_LOCAL_HISTORY_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const EDITOR_LOCAL_HISTORY_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "GET",
     pattern: "/api/editor/local-history",

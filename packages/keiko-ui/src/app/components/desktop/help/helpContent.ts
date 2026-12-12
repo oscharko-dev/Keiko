@@ -1,8 +1,15 @@
 import type { OptionalWidgetMessageKey } from "@/lib/i18n-messages.optional.en";
+import {
+  HELP_FIGURES,
+  helpFigurePath,
+  type HelpFigureLocale,
+  type HelpFigureSpec,
+} from "./helpFigures";
 import type { HelpTopic } from "./helpTopics";
 
 interface HelpFigure {
-  readonly src: string;
+  /** One image per language, so a guide shows the window in the language it is read in. */
+  readonly src: Readonly<Record<HelpFigureLocale, string>>;
   readonly width: number;
   readonly height: number;
   readonly captionKey: OptionalWidgetMessageKey;
@@ -23,24 +30,18 @@ export interface HelpTopicContent {
   readonly noteKey: OptionalWidgetMessageKey;
 }
 
-// Real screenshots of the windows, shipped under public/help/. All are captured at the same size so
-// the guide reserves their space before they load.
-const FIGURE_WIDTH = 965;
-const FIGURE_HEIGHT = 569;
+/** The caption of every declared figure; a figure without one in the catalog fails to compile. */
+type FigureCaptionKey = {
+  [T in HelpTopic]: `help.topic.${T}.step${(typeof HELP_FIGURES)[T][number]["step"]}.caption`;
+}[HelpTopic];
 
 /** Every guide has these steps. */
 const COMMON_STEPS = ["1", "2", "3", "4", "5"] as const;
-/** The guides with a sixth step, and those that open with a screenshot of their window. */
+/** The guides with a sixth step. */
 const SIX_STEP_TOPICS = [
   "memoria",
   "coding",
   "governedGit",
-] as const satisfies readonly HelpTopic[];
-const FIGURE_TOPICS = [
-  "chat",
-  "files",
-  "coding",
-  "localKnowledge",
 ] as const satisfies readonly HelpTopic[];
 
 function memberOf<T extends HelpTopic>(topics: readonly T[], topic: HelpTopic): topic is T {
@@ -48,14 +49,21 @@ function memberOf<T extends HelpTopic>(topics: readonly T[], topic: HelpTopic): 
   return members.includes(topic);
 }
 
-function firstStepFigure(topic: HelpTopic): Pick<HelpStep, "figure"> {
-  if (!memberOf(FIGURE_TOPICS, topic)) return {};
+// A real screenshot of the window, generated from the running product (#4652). Its size comes from the
+// declaration the producer captures it by, so the guide reserves exactly the space it needs.
+function stepFigure(topic: HelpTopic, step: string): Pick<HelpStep, "figure"> {
+  const specs: readonly HelpFigureSpec[] = HELP_FIGURES[topic];
+  const spec = specs.find((entry) => String(entry.step) === step);
+  if (spec === undefined) return {};
   return {
     figure: {
-      src: `/help/${topic}.png`,
-      width: FIGURE_WIDTH,
-      height: FIGURE_HEIGHT,
-      captionKey: `help.topic.${topic}.step1.caption`,
+      src: {
+        en: helpFigurePath(topic, spec.step, "en"),
+        de: helpFigurePath(topic, spec.step, "de"),
+      },
+      width: spec.width,
+      height: spec.height,
+      captionKey: `help.topic.${topic}.step${step}.caption` as FigureCaptionKey,
     },
   };
 }
@@ -64,7 +72,7 @@ function guideSteps(topic: HelpTopic): readonly HelpStep[] {
   const steps = COMMON_STEPS.map((step): HelpStep => ({
     titleKey: `help.topic.${topic}.step${step}.title`,
     bodyKey: `help.topic.${topic}.step${step}.body`,
-    ...(step === "1" ? firstStepFigure(topic) : {}),
+    ...stepFigure(topic, step),
   }));
   if (!memberOf(SIX_STEP_TOPICS, topic)) return steps;
   return [

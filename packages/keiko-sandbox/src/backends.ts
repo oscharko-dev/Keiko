@@ -19,21 +19,15 @@ import type {
   RuntimeGatewayProfile,
   SandboxBackend,
 } from "./types.js";
+import { sbplString } from "./seatbelt-string.js";
 
 export interface WrappedCommand {
   readonly command: string;
   readonly args: readonly string[];
 }
 
-// macOS Seatbelt profile: allow everything by default, but DENY outbound network to remote hosts.
-// Loopback and unix sockets stay allowed so a test that binds a local server still runs; a connection
-// to a remote IP is denied and fails, satisfying the enforced-egress requirement (ADR-0043).
-export const SEATBELT_DENY_EGRESS_PROFILE: string =
-  "(version 1)" +
-  "(allow default)" +
-  "(deny network-outbound)" +
-  "(allow network-outbound (remote unix-socket))" +
-  '(allow network-outbound (remote ip "localhost:*"))';
+/** The OS-owned Seatbelt launcher; never looked up on PATH (#4673 L-3). */
+const SEATBELT_EXECUTABLE = "/usr/bin/sandbox-exec";
 
 // Default OCI image for the container fallback. node is needed to run the unit-test toolchain; a
 // pinned, widely cached slim image keeps the fallback deterministic. Egress is removed by
@@ -232,7 +226,7 @@ function gatewayProcessExecPolicy(command: string, childExecutable: string): str
     throw new TypeError("gateway-seatbelt-command-not-absolute");
   }
   const executables = new Set([command, childExecutable]);
-  const literals = [...executables].map((path) => `(literal ${JSON.stringify(path)})`).join(" ");
+  const literals = [...executables].map((path) => `(literal ${sbplString(path)})`).join(" ");
   return `(deny process-exec)(allow process-exec ${literals})`;
 }
 
@@ -270,13 +264,17 @@ export function buildGatewaySeatbeltCommand(
     (filesystem === undefined ? "" : gatewayFilesystemSeatbeltRules(filesystem, childExecutable)) +
     `(allow network-outbound (remote ${family} "localhost:${String(closedGateway.port)}"))` +
     `(allow network-inbound (local ${family} "localhost:*"))`;
-  return { command: "/usr/bin/sandbox-exec", args: ["-p", profile, command, ...args] };
+  return { command: SEATBELT_EXECUTABLE, args: ["-p", profile, command, ...args] };
 }
 
 // Below Full access the native process tree reaches loopback only (#3897): the attested Model
 // Gateway and tool facade are loopback, and so are the dev servers a test starts. Every other
 // destination, unix-socket peer included (ssh-agent, container daemons, the resolver), is denied
 // by the kernel before any traffic. `inherited` (Full access) adds no network rule at all.
+// The runtime endpoints have their own loopback listener; the BFF's human ports are denied after
+// this allow (ADR-0141). Seatbelt resolves that deny against the `localhost:*` allow
+// nondeterministically, and `require-not` does not apply to network filters (ADR-0137, #4271), so
+// below Full access the human routes' own refusal of every unpaired request is the boundary.
 const NATIVE_LOOPBACK_ONLY_NETWORK_RULES =
   "(deny network*)" +
   '(allow network-outbound (remote ip "localhost:*"))' +
@@ -299,6 +297,22 @@ const NATIVE_HOST_SECRET_SERVICE_RULE =
   ' (global-name "com.apple.security.agent")' +
   ' (global-name "com.apple.SecurityAgent"))';
 
+// macOS Seatbelt profile for a run with no network and no filesystem boundary of its own: language
+// servers and the long-lived loopback runtimes (ADR-0043). Remote egress is denied; loopback stays,
+// so a test that binds a local server still runs and a runtime reaches its gateway. The host's local
+// services are closed as on the native profile (#4673 M-10): unix sockets other than the resolver
+// (ssh-agent, container daemons), the clipboard and keychain services, Apple events, LaunchServices,
+// launchd jobs, and every process outside the run's own sandbox.
+export const SEATBELT_DENY_EGRESS_PROFILE: string =
+  "(version 1)" +
+  "(allow default)" +
+  "(deny network-outbound)" +
+  '(allow network-outbound (remote ip "localhost:*"))' +
+  '(allow network-outbound (literal "/private/var/run/mDNSResponder"))' +
+  "(deny appleevent-send)(deny lsopen)(deny job-creation)" +
+  NATIVE_HOST_SECRET_SERVICE_RULE +
+  OWN_PROCESS_TARGETS_SEATBELT_RULE;
+
 /**
  * Full access keeps the internet, not the host's local services. A unix socket needs no file rule,
  * so without this a shell reaches ssh-agent, whose keys the file rules deny, and a container daemon,
@@ -307,12 +321,23 @@ const NATIVE_HOST_SECRET_SERVICE_RULE =
  */
 function nativeFullAccessUnixSocketRules(filesystem: RuntimeGatewayFilesystem): string {
   const own = [filesystem.workspaceRoot, filesystem.privateStateRoot]
-    .map((root) => `(subpath ${JSON.stringify(root)})`)
+    .map((root) => `(subpath ${sbplString(root)})`)
     .join(" ");
   return (
     "(deny network-outbound (remote unix-socket))" +
     `(allow network-outbound (literal "/private/var/run/mDNSResponder") ${own})`
   );
+}
+
+/**
+ * ADR-0141: the ports that serve the BFF's human routes. At Full access no network allow matches
+ * them and these denies close them in the kernel; below Full access the loopback allow competes
+ * with them and the kernel does not decide reliably, so they are defence in depth there only.
+ */
+function nativeDeniedLoopbackPortRules(ports: readonly number[]): string {
+  return ports
+    .map((port) => `(deny network-outbound (remote ip "localhost:${String(port)}"))`)
+    .join("");
 }
 
 /**
@@ -343,8 +368,9 @@ function buildNativeSeatbeltCommand(
     nativeWorkspaceSeatbeltRules(filesystem) +
     (egress === "inherited"
       ? nativeFullAccessUnixSocketRules(filesystem)
-      : NATIVE_LOOPBACK_ONLY_NETWORK_RULES);
-  return { command: "/usr/bin/sandbox-exec", args: ["-p", profile, command, ...args] };
+      : NATIVE_LOOPBACK_ONLY_NETWORK_RULES) +
+    nativeDeniedLoopbackPortRules(filesystem.deniedLoopbackPorts ?? []);
+  return { command: SEATBELT_EXECUTABLE, args: ["-p", profile, command, ...args] };
 }
 
 function buildSeatbeltCommand(plan: IsolatedRunPlan): WrappedCommand {
@@ -366,7 +392,7 @@ function buildSeatbeltCommand(plan: IsolatedRunPlan): WrappedCommand {
   ) {
     throw new TypeError("sandbox-network-policy-invalid");
   }
-  return { command: "sandbox-exec", args: seatbeltArgs(plan) };
+  return { command: SEATBELT_EXECUTABLE, args: seatbeltArgs(plan) };
 }
 
 // The container's path for the execution root. A POSIX host path is mirrored, so the wrapped

@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import type {
   JiraChatToolAuthoritySubject,
   ChatToolReadGrant,
@@ -89,6 +90,7 @@ let staticRoot: string;
 let configDir: string;
 let configPath: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let diagnostics: ServerDiagnosticRecord[];
 let wiring: AtlassianConnectorCredentialDeps;
 let fixtureStore: ReturnType<typeof createInMemoryUiStore>;
@@ -130,6 +132,7 @@ function baseDeps(atlassian: AtlassianConnectorCredentialDeps | undefined): UiHa
     serverPrincipal: () => activePrincipal,
     agentAuthorityRegistry: fixtureAuthorityRegistry,
     atlassianActionApprovalRegistry: fixtureApprovalRegistry,
+    codingAppSessionChannel: browser.channel,
     config: undefined,
     configPresent: false,
     evidenceStore: {
@@ -200,7 +203,7 @@ function jiraProbeResponse(
 }
 
 function verifyCredentialRequest(authRef: string): Promise<Response> {
-  return fetch(
+  return browser.fetch(
     `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(authRef)}/verify`,
     { method: "POST", headers: csrfHeaders(), body: "{}" },
   );
@@ -290,7 +293,7 @@ function inMemoryCreateContext(): RouteContext {
 }
 
 async function createCredential(): Promise<AtlassianCredentialMetadata> {
-  const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+  const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
     method: "POST",
     headers: csrfHeaders(),
     body: createBody(),
@@ -305,6 +308,7 @@ function expectNoSecretBytes(text: string): void {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   fixtureStore = createInMemoryUiStore();
   fixtureAuthorityRegistry = new EditorAgentAuthorityRegistry();
   fixtureApprovalRegistry = new AtlassianActionApprovalRegistry();
@@ -349,7 +353,7 @@ afterEach(async () => {
 
 describe("POST /api/atlassian-connectors/credentials", () => {
   it("creates a credential and answers authRef + metadata, never the secret", async () => {
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: createBody(),
@@ -390,7 +394,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
   });
 
   it("rejects invalid input with 400 and never echoes submitted values", async () => {
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: createBody({ baseUrl: `https://user:${SYNTHETIC_TOKEN}@acme.example` }),
@@ -402,7 +406,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
   });
 
   it("rejects the declared-but-unimplemented bearer-pat scheme", async () => {
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: createBody({ authScheme: "bearer-pat" }),
@@ -413,7 +417,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
   });
 
   it("rejects a non-JSON body shape with 400", async () => {
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify(["not", "an", "object"]),
@@ -422,7 +426,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
   });
 
   it("caps the request body at 413", async () => {
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ filler: "x".repeat(20_000) }),
@@ -431,13 +435,13 @@ describe("POST /api/atlassian-connectors/credentials", () => {
   });
 
   it("rejects without the CSRF header and without JSON content type", async () => {
-    const noCsrf = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const noCsrf = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: createBody(),
     });
     expect(noCsrf.status).toBe(403);
-    const noJson = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const noJson = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: { "Content-Type": "text/plain", "X-Keiko-CSRF": "1" },
       body: createBody(),
@@ -470,7 +474,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
     "protects private Jira input from $name before accessing a held request",
     async ({ headers, status }) => {
       const privateValue = "synthetic-protected-route-value";
-      const response = await fetch(
+      const response = await browser.fetch(
         `${baseUrl()}/api/atlassian-connectors/human-inputs/jhi_${"a".repeat(64)}`,
         {
           method: "POST",
@@ -534,7 +538,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
       httpBodyPortFactory: (): AtlassianHttpBodyPort => stubHttpBodyPort,
       activityLog,
     });
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: createBody(),
@@ -604,7 +608,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
       activityLog,
     });
 
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: createBody(),
@@ -625,7 +629,7 @@ describe("POST /api/atlassian-connectors/credentials", () => {
 
   it("answers 503 when custody is not configured", async () => {
     await rebuild(undefined);
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: createBody(),
@@ -698,7 +702,7 @@ describe("Atlassian credential route in-memory failure handling", () => {
 describe("GET /api/atlassian-connectors/credentials", () => {
   it("lists metadata only", async () => {
     const created = await createCredential();
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`);
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`);
     expect(res.status).toBe(200);
     const text = await res.text();
     expectNoSecretBytes(text);
@@ -711,24 +715,24 @@ describe("GET /api/atlassian-connectors/credentials", () => {
 describe("DELETE /api/atlassian-connectors/credentials/:authRef", () => {
   it("removes ciphertext and metadata and invalidates the authRef", async () => {
     const created = await createCredential();
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(created.authRef)}`,
       { method: "DELETE", headers: csrfHeaders() },
     );
     expect(res.status).toBe(200);
     const list = (await (
-      await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`)
+      await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`)
     ).json()) as { credentials: unknown[] };
     expect(list.credentials).toHaveLength(0);
     // Verify against the deleted ref fails closed with a content-free 404.
-    const verify = await fetch(
+    const verify = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(created.authRef)}/verify`,
       { method: "POST", headers: csrfHeaders(), body: "{}" },
     );
     expect(verify.status).toBe(404);
     expectNoSecretBytes(await verify.text());
     // Second delete: the ref no longer resolves.
-    const again = await fetch(
+    const again = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(created.authRef)}`,
       { method: "DELETE", headers: csrfHeaders() },
     );
@@ -736,12 +740,15 @@ describe("DELETE /api/atlassian-connectors/credentials/:authRef", () => {
   });
 
   it("answers 404 for malformed and unknown refs (no oracle)", async () => {
-    const malformed = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials/not-a-ref`, {
-      method: "DELETE",
-      headers: csrfHeaders(),
-    });
+    const malformed = await browser.fetch(
+      `${baseUrl()}/api/atlassian-connectors/credentials/not-a-ref`,
+      {
+        method: "DELETE",
+        headers: csrfHeaders(),
+      },
+    );
     expect(malformed.status).toBe(404);
-    const unknown = await fetch(
+    const unknown = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(
         `atlassian-cred:${"D".repeat(22)}`,
       )}`,
@@ -762,7 +769,7 @@ describe("POST /api/atlassian-connectors/credentials/:authRef/verify", () => {
   ])("maps the transport outcome %o to %s", async (portResult, expected) => {
     const created = await createCredential();
     fakePortResult = portResult;
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(created.authRef)}/verify`,
       { method: "POST", headers: csrfHeaders(), body: "{}" },
     );
@@ -775,7 +782,7 @@ describe("POST /api/atlassian-connectors/credentials/:authRef/verify", () => {
 
   it("contacts ONLY the configured base URL, exactly once, with the D3 timeout", async () => {
     const created = await createCredential();
-    await fetch(
+    await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(created.authRef)}/verify`,
       { method: "POST", headers: csrfHeaders(), body: "{}" },
     );
@@ -785,11 +792,14 @@ describe("POST /api/atlassian-connectors/credentials/:authRef/verify", () => {
   });
 
   it("answers 404 for malformed and unknown refs without contacting the port", async () => {
-    const malformed = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials/junk/verify`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: "{}",
-    });
+    const malformed = await browser.fetch(
+      `${baseUrl()}/api/atlassian-connectors/credentials/junk/verify`,
+      {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: "{}",
+      },
+    );
     expect(malformed.status).toBe(404);
     expect(fakePortRequests).toHaveLength(0);
   });
@@ -817,7 +827,7 @@ describe("redaction under failure", () => {
       httpPortFactory: fakeHttpPortFactory(),
       httpBodyPortFactory: wiring.httpBodyPortFactory,
     });
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: createBody(),
@@ -839,7 +849,7 @@ describe("redaction under failure", () => {
   it("fails closed (opaque 500, diagnostic, no secret bytes) when the metadata store is corrupted", async () => {
     await createCredential();
     await writeFile(atlassianCredentialMetadataPath(configPath), "{corrupted", "utf8");
-    const res = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`);
+    const res = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`);
     expect(res.status).toBe(500);
     const text = await res.text();
     expectNoSecretBytes(text);
@@ -987,7 +997,7 @@ describe("end-to-end verify through the gateway transport adapter", () => {
     });
     const pending = verifyCredentialRequest(created.authRef);
     await entered.promise;
-    const deleted = await fetch(
+    const deleted = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(created.authRef)}`,
       { method: "DELETE", headers: csrfHeaders() },
     );
@@ -1024,7 +1034,7 @@ describe("end-to-end verify through the gateway transport adapter", () => {
     const owner = jiraChatActorDigest(baseDeps(wiring));
     const created = wiring.custody.create(livePodCreateInput(), owner);
     expect(created).toHaveProperty("livePod");
-    const response = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`);
+    const response = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`);
     const body = (await response.json()) as { credentials: readonly Record<string, unknown>[] };
     expect(response.status).toBe(200);
     expect(body.credentials).toHaveLength(1);
@@ -1043,7 +1053,7 @@ describe("end-to-end verify through the gateway transport adapter", () => {
   });
 
   it("creates through the authenticated route with a server owner and public response only", async () => {
-    const response = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const response = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify(livePodCreateInput()),
@@ -1064,13 +1074,13 @@ describe("end-to-end verify through the gateway transport adapter", () => {
     const owner = jiraChatActorDigest(baseDeps(wiring));
     const created = wiring.custody.create(livePodCreateInput(), owner);
     activePrincipal = "another-operator";
-    const list = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`);
+    const list = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`);
     expect(await list.json()).toEqual({ credentials: [] });
     for (const [method, suffix] of [
       ["POST", "/verify"],
       ["DELETE", ""],
     ] as const) {
-      const result = await fetch(
+      const result = await browser.fetch(
         `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(created.authRef)}${suffix}`,
         { method, headers: csrfHeaders(), body: "{}" },
       );
@@ -1327,7 +1337,7 @@ describe("end-to-end verify through the gateway transport adapter", () => {
     });
     await rebuild(realWiring);
     const created = await createCredential();
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(created.authRef)}/verify`,
       { method: "POST", headers: csrfHeaders(), body: "{}" },
     );
@@ -1371,7 +1381,7 @@ function patchJiraChat(
   patch: Record<string, unknown>,
   includePrecondition = true,
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/chats?id=${encodeURIComponent(chat.id)}`, {
+  return browser.fetch(`${baseUrl()}/api/chats?id=${encodeURIComponent(chat.id)}`, {
     method: "PATCH",
     headers: csrfHeaders(),
     body: JSON.stringify({
@@ -1548,7 +1558,7 @@ describe("normal Chat Jira binding through authenticated PATCH", () => {
       .list()
       .find((row) => row.deployment === "data-center" && row.livePod?.podId === podId);
     if (credential === undefined) throw new Error("Expected credential");
-    const response = await fetch(
+    const response = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(credential.authRef)}`,
       { method: "DELETE", headers: csrfHeaders() },
     );
@@ -1627,7 +1637,7 @@ describe("normal Chat Jira binding through authenticated PATCH", () => {
     const sink = createFileServerLogSink(configDir, { level: "debug" });
     setServerLogger(createServerLogger({ sink, level: "debug" }));
     try {
-      const response = await fetch(
+      const response = await browser.fetch(
         `${baseUrl()}/api/atlassian-connectors/credentials/${credential.authRef}`,
         {
           method: "DELETE",
@@ -1746,7 +1756,9 @@ describe("normal Chat Jira binding through authenticated PATCH", () => {
     expect(disconnected.jiraBindingGeneration).toBe(3);
     const full = await updatedJiraChat(disconnected, { toolMode: "autonomous-delivery" });
     expect(full.toolMode).toBe("autonomous-delivery");
-    const list = await fetch(`${baseUrl()}/api/chats?projectPath=${encodeURIComponent(configDir)}`);
+    const list = await browser.fetch(
+      `${baseUrl()}/api/chats?projectPath=${encodeURIComponent(configDir)}`,
+    );
     expect(await list.json()).toMatchObject({
       chats: [{ id: initial.id, toolMode: "autonomous-delivery", jiraBindingGeneration: 4 }],
     });
@@ -1815,7 +1827,7 @@ describe("normal Chat Jira binding through authenticated PATCH", () => {
 });
 
 function updateJiraCredential(authRef: string, patch: Record<string, unknown>): Promise<Response> {
-  return fetch(`${baseUrl()}/api/atlassian-connectors/credentials/${authRef}`, {
+  return browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials/${authRef}`, {
     method: "PATCH",
     headers: csrfHeaders(),
     body: JSON.stringify(patch),
@@ -1947,7 +1959,11 @@ describe("authenticated Live Pod credential updates", () => {
         path: `/api/atlassian-connectors/credentials/${credential.authRef}`,
         method: "PATCH",
         agent: false,
-        headers: { ...csrfHeaders(), "Content-Length": Buffer.byteLength(body) },
+        headers: {
+          ...csrfHeaders(),
+          Cookie: browser.cookie,
+          "Content-Length": Buffer.byteLength(body),
+        },
       });
       const answered = vi.fn();
       client.on("response", answered);
@@ -2024,7 +2040,7 @@ describe("authenticated Live Pod credential updates", () => {
 
   it("applies the existing CSRF guard before token replacement", async () => {
     const credential = credentialForPod(await readyJiraPod());
-    const response = await fetch(
+    const response = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${credential.authRef}`,
       {
         method: "PATCH",
@@ -2057,7 +2073,7 @@ describe("authenticated Live Pod credential updates", () => {
       },
     });
     await rebuild(real);
-    const created = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const created = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({
@@ -2224,14 +2240,17 @@ it("deleting a Chat through the real route revokes its retained read grant", asy
   const podId = await readyJiraPod();
   const bound = await updatedJiraChat(jiraChat(), { jiraPodId: podId });
   const grant = retainedChatReadGrant(bound);
-  const response = await fetch(`${baseUrl()}/api/chats?id=${encodeURIComponent(bound.id)}`, {
-    method: "DELETE",
-    headers: csrfHeaders(),
-    body: JSON.stringify({
-      projectPath: configDir,
-      confirmation: { chatId: bound.id, irreversible: true },
-    }),
-  });
+  const response = await browser.fetch(
+    `${baseUrl()}/api/chats?id=${encodeURIComponent(bound.id)}`,
+    {
+      method: "DELETE",
+      headers: csrfHeaders(),
+      body: JSON.stringify({
+        projectPath: configDir,
+        confirmation: { chatId: bound.id, irreversible: true },
+      }),
+    },
+  );
   expect(response.status).toBe(204);
   expect(fixtureStore.findChatById(bound.id)).toBeUndefined();
   expect(grant()).toBe("revoked");
@@ -2241,10 +2260,13 @@ it("deleting a project revokes grants of its removed Chats", async () => {
   const podId = await readyJiraPod();
   const bound = await updatedJiraChat(jiraChat(), { jiraPodId: podId });
   const grant = retainedChatReadGrant(bound);
-  const response = await fetch(`${baseUrl()}/api/projects?path=${encodeURIComponent(configDir)}`, {
-    method: "DELETE",
-    headers: csrfHeaders(),
-  });
+  const response = await browser.fetch(
+    `${baseUrl()}/api/projects?path=${encodeURIComponent(configDir)}`,
+    {
+      method: "DELETE",
+      headers: csrfHeaders(),
+    },
+  );
   expect(response.status).toBe(204);
   expect(fixtureStore.findChatById(bound.id)).toBeUndefined();
   expect(grant()).toBe("revoked");
@@ -2261,7 +2283,7 @@ it("correlates real credential deletion with read-grant revocation evidence", as
   const sink = createFileServerLogSink(configDir, { level: "debug" });
   setServerLogger(createServerLogger({ sink, level: "debug" }));
   try {
-    const response = await fetch(
+    const response = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(credential.authRef)}`,
       { method: "DELETE", headers: csrfHeaders() },
     );
@@ -2313,11 +2335,11 @@ function isCurrentRetainedReadGrant(grantId: string): boolean {
 
 it("mounts no human read-consent route: a Chat read grant is never decided over HTTP", async () => {
   const pending = await pendingChatReadGrant();
-  expect((await fetch(chatReadConsentUrl(pending.grantId))).status).toBe(404);
+  expect((await browser.fetch(chatReadConsentUrl(pending.grantId))).status).toBe(404);
   const decision = JSON.stringify({ decision: "approve", disclosureVersion: "jira-chat-read-v1" });
   expect(
     (
-      await fetch(chatReadConsentUrl(pending.grantId), {
+      await browser.fetch(chatReadConsentUrl(pending.grantId), {
         method: "POST",
         headers: csrfHeaders(),
         body: decision,
@@ -2330,10 +2352,10 @@ it("mounts no human read-consent route: a Chat read grant is never decided over 
 it("keeps Chat read grants isolated from the legacy approval routes", async () => {
   const pending = await pendingChatReadGrant();
   const legacy = `${baseUrl()}/api/atlassian-connectors/action-approvals/${pending.grantId}`;
-  expect((await fetch(legacy)).status).toBe(404);
+  expect((await browser.fetch(legacy)).status).toBe(404);
   expect(
     (
-      await fetch(`${legacy}/approve`, {
+      await browser.fetch(`${legacy}/approve`, {
         method: "POST",
         headers: csrfHeaders(),
         body: "{}",
@@ -2433,7 +2455,7 @@ it("does not accept or restore an expired read grant", async () => {
 
 describe("public Live Pod projection", () => {
   it("exposes the connectable identity without private custody or authorization facts", async () => {
-    const response = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const response = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify(livePodCreateInput()),
@@ -2509,7 +2531,7 @@ describe("Jira Live Pod direct Data-surface isolation", () => {
     async ({ method, suffix }) => {
       const { podId, dataId, deps } = await livePodDataBoundaryFixture();
       const probeCount = fakePortRequests.length;
-      const response = await fetch(
+      const response = await browser.fetch(
         `${baseUrl()}/api/local-knowledge/capsules/${encodeURIComponent(podId)}${suffix}`,
         {
           method,
@@ -2552,34 +2574,37 @@ describe("Jira Live Pod direct Data-surface isolation", () => {
     const grants = [bound, other].map((chat) => retainedChatReadGrant(chat));
     const probeCount = fakePortRequests.length;
     const createSet = (capsuleIds: readonly string[]): Promise<Response> =>
-      fetch(`${baseUrl()}/api/local-knowledge/capsule-sets`, {
+      browser.fetch(`${baseUrl()}/api/local-knowledge/capsule-sets`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify({ displayName: "Boundary control", capsuleIds }),
       });
     expect((await createSet([dataId, podId])).status).toBe(404);
-    const afterDenied = await fetch(`${baseUrl()}/api/local-knowledge/capsule-sets`);
+    const afterDenied = await browser.fetch(`${baseUrl()}/api/local-knowledge/capsule-sets`);
     expect((await afterDenied.json()) as unknown).toMatchObject({ capsuleSets: [] });
     const dataSet = await createSet([dataId]);
     expect(dataSet.status).toBe(201);
     expect((await dataSet.json()) as unknown).toMatchObject({
       capsuleSet: { capsuleIds: [dataId], capsuleCount: 1 },
     });
-    const dataRead = await fetch(`${baseUrl()}/api/local-knowledge/capsules/${dataId}`);
+    const dataRead = await browser.fetch(`${baseUrl()}/api/local-knowledge/capsules/${dataId}`);
     expect(dataRead.status).toBe(200);
     const dataBefore: unknown = await dataRead.json();
     expect(dataBefore).toMatchObject({ capsule: { id: dataId } });
-    const dataIndex = await fetch(`${baseUrl()}/api/local-knowledge/capsules/${dataId}/index`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: "{}",
-    });
+    const dataIndex = await browser.fetch(
+      `${baseUrl()}/api/local-knowledge/capsules/${dataId}/index`,
+      {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: "{}",
+      },
+    );
     // The Data route admits this identity, then correctly rejects its empty source set.
     expect(dataIndex.status).toBe(409);
     const readDataCollections = (): Promise<readonly unknown[]> =>
       Promise.all(
         ["capsules", "capsule-sets"].map(async (collection): Promise<unknown> => {
-          const response = await fetch(`${baseUrl()}/api/local-knowledge/${collection}`);
+          const response = await browser.fetch(`${baseUrl()}/api/local-knowledge/${collection}`);
           expect(response.status).toBe(200);
           return response.json() as Promise<unknown>;
         }),
@@ -2589,7 +2614,7 @@ describe("Jira Live Pod direct Data-surface isolation", () => {
     try {
       const storedBefore = structuredClone(listCapsules(knowledge.store));
       expect(storedBefore.map((capsule) => capsule.id)).toEqual([dataId]);
-      const deleted = await fetch(
+      const deleted = await browser.fetch(
         `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(credential.authRef)}`,
         { method: "DELETE", headers: csrfHeaders() },
       );
@@ -2599,7 +2624,9 @@ describe("Jira Live Pod direct Data-surface isolation", () => {
       expect(wiring.custody.getMetadata(otherCredential.authRef)).toEqual(otherCredential);
       expect(fixtureStore.findChatById(other.id)).toEqual(otherBefore);
       expect(grants.map((state) => state())).toEqual(["revoked", "granted"]);
-      const afterDelete = await fetch(`${baseUrl()}/api/local-knowledge/capsules/${dataId}`);
+      const afterDelete = await browser.fetch(
+        `${baseUrl()}/api/local-knowledge/capsules/${dataId}`,
+      );
       expect(afterDelete.status).toBe(200);
       expect((await afterDelete.json()) as unknown).toEqual(dataBefore);
       expect(await readDataCollections()).toEqual(collectionsBefore);
@@ -2761,7 +2788,7 @@ describe("invalidation of pending work and current grants (#4353 AC4)", () => {
   it("a Pod deletion invalidates pending work and current grants", async () => {
     const podId = await readyJiraPod();
     const h = await held(podId);
-    const response = await fetch(
+    const response = await browser.fetch(
       `${baseUrl()}/api/atlassian-connectors/credentials/${encodeURIComponent(credentialForPod(podId).authRef)}`,
       { method: "DELETE", headers: csrfHeaders() },
     );
@@ -2815,7 +2842,7 @@ describe("invalidation of pending work and current grants (#4353 AC4)", () => {
       },
     });
     await rebuild(real);
-    const created = await fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
+    const created = await browser.fetch(`${baseUrl()}/api/atlassian-connectors/credentials`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({

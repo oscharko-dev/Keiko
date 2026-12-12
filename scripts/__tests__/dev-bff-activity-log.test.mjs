@@ -4,6 +4,7 @@
 // startup readiness check ever ran, so `/api/health` reported a readiness nothing had evaluated.
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -154,5 +155,44 @@ describe("dev BFF Activity Log lifecycle", () => {
     expect(second.names.filter((name) => name.endsWith(".active.jsonl"))).toEqual([]);
     expect(second.lines.filter((line) => line.op === "activity-log.segment.recovered")).toEqual([]);
     expect(second.lines.filter((line) => line.op === "activity-log.readiness")).toHaveLength(2);
+  }, 120_000);
+
+  it("ends through its supervised shutdown when its listener fails", async () => {
+    const stateDir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-dev-bff-fault-")));
+    dirs.push(stateDir);
+    const projectDir = join(stateDir, "project");
+    mkdirSync(projectDir);
+    const occupant = createServer();
+    await new Promise((ready) => occupant.listen(0, "127.0.0.1", ready));
+    try {
+      const child = spawn(process.execPath, [devBff], {
+        cwd: repoRoot,
+        env: {
+          ...childEnv(stateDir, projectDir),
+          KEIKO_DEV_BFF_PORT: String(occupant.address().port),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      children.add(child);
+      let stderr = "";
+      child.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      const code = await waitFor(
+        child,
+        (proc, done) => proc.once("exit", (exitCode) => done(exitCode)),
+        LISTEN_TIMEOUT_MS + EXIT_TIMEOUT_MS,
+        "exit",
+      );
+      children.delete(child);
+      expect(code).toBe(1);
+      expect(stderr).toContain("[dev:bff] server failed (EADDRINUSE).");
+      expect(stderr).not.toContain("Unhandled 'error' event");
+      expect(
+        persistedLines(stateDir).names.filter((name) => name.endsWith(".active.jsonl")),
+      ).toEqual([]);
+    } finally {
+      await new Promise((closed) => occupant.close(closed));
+    }
   }, 120_000);
 });

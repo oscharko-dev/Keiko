@@ -22,6 +22,7 @@ import {
   type DiscoveryBffDepsInput,
 } from "../coding-runtime/productionOpenCodeBackend.functional/_support.js";
 import type { UiHandlerDeps } from "../deps.js";
+import { listenRuntimeLoopback } from "../runtime-loopback.js";
 import { createUiServer, UI_HOST } from "../server.js";
 
 export const FUNCTIONAL_PAIR_PATH = "/api/coding-workbench/app-session/pair";
@@ -127,6 +128,18 @@ export async function functionalPost(
   return response;
 }
 
+/** A read as the paired Workbench sends it: every human route needs the session (ADR-0141 D2). */
+export async function functionalGet(
+  url: string,
+  init: RequestInit = {},
+  check?: FunctionalResponseCheck,
+): Promise<Response> {
+  const cookie = await functionalSessionCookie(new URL(url).origin, check);
+  const headers = new Headers(init.headers);
+  headers.set("Cookie", cookie);
+  return fetch(url, { ...init, headers });
+}
+
 /**
  * A loopback port that was free a moment ago, for a server the pipeline starts next. Another
  * process can take it before that server binds; `listenOnLoopback` then rejects instead of
@@ -189,7 +202,7 @@ export interface FunctionalDiscoveryServer {
 /** How often a server start tries a new port after another process took the reserved one. */
 const FUNCTIONAL_LISTEN_ATTEMPTS = 3;
 
-type FunctionalDiscoveryServerInput = Omit<DiscoveryBffDepsInput, "uiPort"> & {
+type FunctionalDiscoveryServerInput = Omit<DiscoveryBffDepsInput, "uiPort" | "runtimePort"> & {
   readonly staticRoot: string;
   readonly check?: FunctionalResponseCheck;
   /** Answers the coding-sidecar model calls in place of the functional script (`withFunctionalChat`). */
@@ -206,12 +219,19 @@ export async function startFunctionalDiscoveryServer(
 ): Promise<FunctionalDiscoveryServer> {
   const { staticRoot, check, respond, ...depsInput } = input;
   const port = await reserveLoopbackPort();
-  const composed = productionDiscoveryBffDeps({ ...depsInput, uiPort: port });
+  const runtimeLoopback = await listenRuntimeLoopback();
+  const composed = productionDiscoveryBffDeps({
+    ...depsInput,
+    uiPort: port,
+    runtimePort: runtimeLoopback.port,
+  });
   const deps = respond === undefined ? composed : withFunctionalChat(composed, respond);
-  const server = createUiServer({ staticRoot, csp: "default-src 'none'", port, handlerDeps: deps });
+  const csp = "default-src 'none'";
+  const server = createUiServer({ staticRoot, csp, port, handlerDeps: deps, runtimeLoopback });
   try {
     await listenOnLoopback(server, port);
   } catch (error) {
+    await runtimeLoopback.close();
     // A failed disposal must not hide why the server could not listen.
     await disposeFunctionalDeps(deps).catch((disposeError: unknown) => {
       throw new AggregateError([error, disposeError], "functional-server-listen-failed");

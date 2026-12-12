@@ -26,6 +26,7 @@ import {
   createBufferedServerLogSink,
   type BufferedServerLogSink,
 } from "../../../tests/support/buffered-server-log.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -40,6 +41,7 @@ import {
   VOICE_REJECT_TERMINATE_TIMEOUT_MS,
 } from "./voice-transport.js";
 
+const pairedBrowser = createPairedBrowserFixture();
 const TEST_PORT = 41_998;
 const MAX_ACTIVE_SESSIONS = 64;
 const FIRST_FRAME_DEADLINE_MS = 1_000;
@@ -94,6 +96,7 @@ function fakeUpgrade(): { readonly req: IncomingMessage; readonly socket: FakeVo
     connection: "Upgrade",
     upgrade: "websocket",
     "sec-websocket-key": TEST_WS_KEY,
+    cookie: pairedBrowser.cookie,
     "sec-websocket-version": "13",
   };
   return { req, socket };
@@ -111,6 +114,7 @@ function harness(): {
   store.createProject(projectPath, "Voice admission test");
   const chatId = store.createChat(projectPath, "Voice chat", "chat").id;
   const deps: UiHandlerDeps = {
+    codingAppSessionChannel: pairedBrowser.channel,
     config: REALTIME_CAPABLE_CONFIG,
     configPresent: true,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },

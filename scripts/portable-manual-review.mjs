@@ -1,6 +1,6 @@
 /* global Response */
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -1633,10 +1633,17 @@ async function listenScenario(server, input) {
     bundledCatalog: fakeCatalog(input.scenario === "remediation-required"),
     installMode: () => resolveScenarioMode(input),
   });
+  // ADR-0141: like `keiko ui`, the review server holds a one-process pairing secret, and the
+  // browser it opens is paired through one single-use attestation.
+  const pairingSecret = randomBytes(32).toString("hex");
+  const { CODING_APP_SESSION_LAUNCHER_SECRET_ENV } = await import(
+    pathToFileURL(join(repoRoot, "packages", "keiko-contracts", "dist", "coding-app-session.js"))
+      .href
+  );
   const deps = server.buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir: join(input.root, "evidence"),
-    env: input.env,
+    env: { ...input.env, [CODING_APP_SESSION_LAUNCHER_SECRET_ENV]: pairingSecret },
     uiDbPath: join(input.root, "ui.db"),
     modelPortFactory: () => undefined,
     updateLocalState: input.localState,
@@ -1654,12 +1661,56 @@ async function listenScenario(server, input) {
   await listen(httpServer, input.port);
   const url = `http://${HOST}:${String(input.port)}`;
   writeScenarioReceipt(input.root, input, url);
-  openBrowserIfRequested(url, input.open);
+  let handoffPage;
+  try {
+    handoffPage = input.open
+      ? await openPairedReview(url, pairingSecret, input.env.KEIKO_STATE_DIR)
+      : undefined;
+  } catch (error) {
+    await closeScenarioServer(httpServer, deps);
+    throw error;
+  }
   console.log(`portable-manual-review: ${input.target}/${input.scenario}`);
   console.log(`URL: ${url}`);
   console.log(`Scenario root: ${input.root}`);
   console.log("Press Ctrl-C to stop this scenario.");
   await waitForShutdown(httpServer, deps);
+  retireHandoffPage(handoffPage);
+}
+
+/**
+ * Writes the one-shot handoff page and opens it. When the opener cannot start or reports a
+ * failure, the page is retired at once and the failure is raised, so no ready instructions are
+ * printed for a browser that never opened. Returns the page's path for retirement on shutdown.
+ */
+export async function openPairedReview(
+  url,
+  pairingSecret,
+  stateDir,
+  opener = openBrowserIfRequested,
+) {
+  const handoffUrl = await pairedReviewHandoff(url, pairingSecret, stateDir);
+  const handoffPage = fileURLToPath(handoffUrl);
+  try {
+    opener(handoffUrl, true);
+  } catch (error) {
+    retireHandoffPage(handoffPage);
+    throw error;
+  }
+  return handoffPage;
+}
+
+export function retireHandoffPage(handoffPage) {
+  if (handoffPage !== undefined) rmSync(handoffPage, { force: true });
+}
+
+function closeScenarioServer(server, deps) {
+  return new Promise((resolveClose) => {
+    server.close(() => {
+      deps.dispose?.();
+      resolveClose();
+    });
+  });
 }
 
 function listen(server, port) {
@@ -1675,10 +1726,7 @@ function listen(server, port) {
 function waitForShutdown(server, deps) {
   return new Promise((resolveShutdown) => {
     const stop = () => {
-      server.close(() => {
-        deps.dispose?.();
-        resolveShutdown();
-      });
+      void closeScenarioServer(server, deps).then(resolveShutdown);
     };
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
@@ -1697,11 +1745,41 @@ function writeScenarioReceipt(root, input, url) {
   });
 }
 
+/**
+ * The pairing URL travels only inside a one-shot owner-only handoff page, never in the opener's
+ * argument list, as the installed launcher and `dev:start` do (ADR-0141); returns the page's URL.
+ */
+export async function pairedReviewHandoff(url, pairingSecret, stateDir) {
+  const dist = (pkg, file) =>
+    import(pathToFileURL(join(repoRoot, "packages", pkg, "dist", file)).href);
+  const server = await dist("keiko-server", "coding-app-session/launcherSessionPairingPort.js");
+  const contracts = await dist("keiko-contracts", "coding-app-session.js");
+  const security = await dist("keiko-security", "index.js");
+  const attestation = server.mintLauncherPairingAttestation({
+    secret: pairingSecret,
+    requestId: `req_review-${randomUUID()}`,
+    issuedAtMs: Date.now(),
+  });
+  const pairingUrl = `${url}/${contracts.encodeCodingAppSessionPairingFragment(attestation)}`;
+  return security.writeBrowserHandoffPage(join(stateDir, "browser-handoff"), pairingUrl, {
+    securityLogSink: security.unwiredSecurityLogSink(),
+  });
+}
+
 export function openBrowserIfRequested(url, open) {
   if (!open) return;
   const command = browserOpenCommand(process.platform);
   const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
-  spawnSync(command, args, { stdio: "ignore", detached: true });
+  const result = spawnSync(command, args, { stdio: "ignore", detached: true });
+  if (result.error !== undefined) {
+    throw new Error(`portable-manual-review: the browser opener could not start (${command})`, {
+      cause: result.error,
+    });
+  }
+  if (result.status !== 0) {
+    const outcome = result.signal ?? `exit ${String(result.status)}`;
+    throw new Error(`portable-manual-review: the browser opener failed (${command}, ${outcome})`);
+  }
 }
 
 export function browserOpenCommand(platform) {

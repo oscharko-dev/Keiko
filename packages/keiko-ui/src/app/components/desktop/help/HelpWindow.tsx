@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useLocale } from "@/lib/i18n";
 import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
@@ -254,6 +255,7 @@ interface GuideStepProps {
 }
 
 function GuideStep({ t, step, index, reading, stepRef }: GuideStepProps): ReactNode {
+  const locale = useLocale();
   const number = index + 1;
   return (
     <li
@@ -272,7 +274,7 @@ function GuideStep({ t, step, index, reading, stepRef }: GuideStepProps): ReactN
           <figure className={styles.cmpFigure}>
             {/* eslint-disable-next-line @next/next/no-img-element -- static export ships these screenshots as-is; width/height reserve their space */}
             <img
-              src={step.figure.src}
+              src={step.figure.src[locale]}
               width={step.figure.width}
               height={step.figure.height}
               alt={t(step.figure.captionKey)}

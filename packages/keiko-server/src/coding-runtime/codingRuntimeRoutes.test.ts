@@ -32,7 +32,7 @@ import {
   matchRoute,
   type HandlerOutcome,
   type RouteContext,
-  type RouteDefinition,
+  type HumanRouteTableEntry,
   type RouteResult,
 } from "../routes.js";
 import {
@@ -2399,11 +2399,12 @@ describe("coding runtime routes", () => {
 // a denial, so the sweep asserts that exact shape for it rather than exempting it.
 const UNPAIRED_CONTENT_FREE_POST = "/api/coding-workbench/runtime/runs/:runId/questions";
 
-const STATE_CHANGING_RUNTIME_ROUTES: readonly RouteDefinition[] = CODING_RUNTIME_ROUTE_GROUP.filter(
-  ({ method, pattern }) => method === "POST" && pattern !== UNPAIRED_CONTENT_FREE_POST,
-);
+const STATE_CHANGING_RUNTIME_ROUTES: readonly HumanRouteTableEntry[] =
+  CODING_RUNTIME_ROUTE_GROUP.filter(
+    ({ method, pattern }) => method === "POST" && pattern !== UNPAIRED_CONTENT_FREE_POST,
+  );
 
-const RUNTIME_POST_ROUTES: readonly RouteDefinition[] = CODING_RUNTIME_ROUTE_GROUP.filter(
+const RUNTIME_POST_ROUTES: readonly HumanRouteTableEntry[] = CODING_RUNTIME_ROUTE_GROUP.filter(
   ({ method }) => method === "POST",
 );
 
@@ -2494,7 +2495,7 @@ function statusOf(outcome: HandlerOutcome): number {
 }
 
 async function invokeRoute(
-  route: RouteDefinition,
+  route: HumanRouteTableEntry,
   deps: UiHandlerDeps,
   cookie?: string,
 ): Promise<HandlerOutcome> {
@@ -2507,7 +2508,7 @@ async function invokeRoute(
 const SWEEP_PARAMS = { runId: "run-1", scheduleId: "aut_a", action: "pause" } as const;
 
 /** The smallest valid body: a schedule change names its task, every other mutation sends `{}`. */
-function sweepBody(route: RouteDefinition): string {
+function sweepBody(route: HumanRouteTableEntry): string {
   return route.pattern.includes(":scheduleId") ? '{"taskId":"task-1"}' : "{}";
 }
 

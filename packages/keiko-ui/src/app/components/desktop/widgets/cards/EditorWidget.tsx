@@ -3,6 +3,7 @@
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { discardEditorBufferSafetyFiles } from "./useEditorBufferSafety";
 import EditorSurfaceLoading from "./EditorSurfaceLoading";
+import { loadEditorSurface } from "./EditorSurfaceHost";
 
 import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { useTranslate } from "@/lib/i18n";
@@ -26,13 +27,16 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/editor-layout";
 import { selectWorkspaceFileTarget } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import type { EditorDocumentSymbol } from "@oscharko-dev/keiko-editor";
-import dynamic from "next/dynamic";
+import { clientOnlyComponent } from "@/lib/client-only-component";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
@@ -127,13 +131,28 @@ function splitResizerClassName(direction: EditorSplitDirection): string {
   return `ed-pane-resizer ${editorWidgetStyles.paneResizer} ${directionClass}`;
 }
 
-const EditorRuntimeWidget = dynamic<EditorRuntimeWidgetProps>(
-  () => import("./EditorRuntimeWidget"),
-  {
-    ssr: false,
-    loading: EditorSurfaceLoading,
-  },
-);
+// The runtime card starts the Monaco surface chunk as soon as it loads itself, so a document
+// usually finds the surface loaded (EditorSurfaceHost). The card never waits for it: a pane without
+// a document renders at once, and a failed preload is reported and retried by the surface itself.
+function preloadEditorSurface(): void {
+  loadEditorSurface().then(undefined, (error: unknown) => {
+    reportClientDiagnostic("Editor surface could not be preloaded.", {
+      kind: "other",
+      errorKind: "unavailable",
+      errorEvidence: clientErrorEvidence(error),
+    });
+  });
+}
+
+function loadEditorRuntimeWidget(): Promise<ComponentType<EditorRuntimeWidgetProps>> {
+  preloadEditorSurface();
+  return import("./EditorRuntimeWidget").then((module) => module.default);
+}
+
+// Without Suspense, like every chunk on the editor open path (D12 B4, #4673).
+const EditorRuntimeWidget = clientOnlyComponent<EditorRuntimeWidgetProps>(loadEditorRuntimeWidget, {
+  loading: EditorSurfaceLoading,
+});
 
 function normalizedEditorRoot(root: string): string | undefined {
   return selectWorkspaceFileTarget(root, "__root_identity__")?.root;

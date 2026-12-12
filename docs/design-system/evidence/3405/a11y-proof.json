@@ -100,11 +100,11 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "d7652d9161584c7f131a0ede18b77169799bf4b13d281967f9f6d2dfaddd7e69"
+      "sha256": "b872d4e35f5f65112a16acbd8388f760964f2fb5d3bef36825528c8c181732a2"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "7f6e17f3e4a41dc5dedea0120ce021613d59ba0a83d4f4f9af94eca45b8005ee"
+      "sha256": "0b4cf4cb0faada765aad3116caca4a53a10e29dbe763dc405cd8cfe506c346dd"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
@@ -112,7 +112,7 @@
     }
   ],
   "harnessProvenanceSha256": {
-    "tests/e2e/config/playwright.issue-1696-update-ui.config.ts": "b551f4eb24b74b4cf44d6970b756edad6c9959ea3c89cbe938e8fe8122e09f76",
+    "tests/e2e/config/playwright.issue-1696-update-ui.config.ts": "31000d95568d02894f4cdffa9370d81f2c24566df62b4aa3f79a4a98b8a1da5d",
     "tests/e2e/fixtures/keiko.e2e.config.json": "9ccdb592af0021033cb26f4868ff263badff5dcc4d716bb4a2fbac54c6dd69f6",
     "tests/e2e/support/evidence.ts": "54712c17afcf8c47de426c02c9983c5837fbd2e665f5beccc112d7ec312414fd",
     "tests/e2e/support/update-bff-outage-3405.mjs": "097ca94239ff03ab06c2c8ec341c59ca61ee0138cf6bb9b66d9241b08e24204f",

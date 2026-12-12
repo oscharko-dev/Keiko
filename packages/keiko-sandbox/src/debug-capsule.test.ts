@@ -325,6 +325,9 @@ describe("strict debug capsule planning", () => {
       "--init",
       "--network=none",
       "--read-only",
+      "--cap-drop=ALL",
+      "--security-opt=no-new-privileges",
+      "--pids-limit=4096",
       "--tmpfs",
       "/tmp:rw,nosuid,nodev,size=256m",
       "--volume",
@@ -521,6 +524,8 @@ describe("strict debug capsule planning", () => {
       command: "/usr/bin/docker",
       initMechanism: "ociInit",
     });
+    expect(plan.args).not.toContain("--cap-drop=ALL");
+    expect(plan.args).not.toContain("--security-opt=no-new-privileges");
   });
 
   it.each([undefined, "node:latest", "node@sha256:short"])(

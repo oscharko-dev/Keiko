@@ -8,7 +8,10 @@ import {
   checkActivityLogReadiness,
   createUiServer,
   flushClientDiagnosticsIngestCounts,
+  KEIKO_RUNTIME_PORT_ENV,
+  listenRuntimeLoopback,
   persistActivityLogLossSummary,
+  resolveLauncherSecretEnv,
   UI_HOST,
 } from "../packages/keiko-server/dist/index.js";
 import { installProcessGuards } from "../packages/keiko-cli/dist/process-guards.js";
@@ -53,9 +56,18 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
 // The ONE effective environment every evidence path below shares — the process guards, startup
 // readiness, the heartbeat refresh, and every domain composition site — built BEFORE any of them
 // runs so none can fall back to a bare `process.env` that disagrees with it (#3557).
-const env = buildDevBffEnv({ repoRoot, processEnv: process.env, stateDir });
+const builtEnv = buildDevBffEnv({ repoRoot, processEnv: process.env, stateDir });
 // The process-wide writer reads `process.env`; give it the same directory and log settings (#3557).
-applyProcessWideEvidenceEnv(env, process.env);
+applyProcessWideEvidenceEnv(builtEnv, process.env);
+// ADR-0141 D2: the pairing secret arrives on standard input (or, for a lab harness, the
+// environment) and lives only in this view; `process.env` loses every launcher name, so no child
+// of this BFF inherits it. Resolved after the evidence directory is set, so its line lands there.
+// ADR-0141: the runtime routes get their own loopback port, named before the composition below.
+const runtimeLoopback = await listenRuntimeLoopback();
+const env = {
+  ...resolveLauncherSecretEnv(builtEnv),
+  [KEIKO_RUNTIME_PORT_ENV]: String(runtimeLoopback.port),
+};
 // The product's own crash evidence: an uncaught exception or unhandled rejection is written as a
 // body-free `process.fatal` line before the process exits, as `keiko ui` does — resolved against
 // this SAME effective `env`, so the fatal line lands in `stateDir` like everything else this
@@ -89,6 +101,7 @@ const server = createUiServer({
   csp: buildCspHeader([]),
   port,
   handlerDeps,
+  runtimeLoopback,
 });
 
 server.listen(port, UI_HOST, () => {
@@ -103,7 +116,15 @@ heartbeat.unref();
 
 let shutdownStarted = false;
 
-async function shutdown() {
+// The owner of both listeners: a fault on either (a listen failure, or a runtime-listener fault the
+// server raises on itself) ends the process through the same supervised shutdown, never as an
+// unhandled 'error' event.
+server.on("error", (error) => {
+  console.error(`[dev:bff] server failed (${String(error?.code ?? error?.name ?? "error")}).`);
+  void shutdown(1);
+});
+
+async function shutdown(failureCode = 0) {
   if (shutdownStarted) return;
   shutdownStarted = true;
   clearInterval(heartbeat);
@@ -121,7 +142,7 @@ async function shutdown() {
     ];
     console.error(`[dev:bff] graceful shutdown did not complete (${pending.join("+")}).`);
   }
-  process.exit(outcome.ok ? 0 : 1);
+  process.exit(outcome.ok ? failureCode : 1);
 }
 
 process.once("SIGINT", () => void shutdown());

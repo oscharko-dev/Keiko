@@ -38,6 +38,10 @@ import type {
   LocalKnowledgeRemediationRunResult,
   LocalKnowledgeRemediationScope,
 } from "./local-knowledge-remediation.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const PACKAGE_NAME = "@oscharko-dev/keiko";
 const INSTALL_ROOT = `/usr/local/lib/node_modules/${PACKAGE_NAME}`;
@@ -451,14 +455,19 @@ async function closeServer(srv: Server | undefined = server): Promise<void> {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<void> {
-  const probe = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0, handlerDeps });
+  const probe = createUiServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    port: 0,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: pairedBrowser.channel },
+  });
   const chosenPort = await listen(probe);
   await closeServer(probe);
   const next = createUiServer({
     staticRoot,
     csp: buildCspHeader([]),
     port: chosenPort,
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: pairedBrowser.channel },
   });
   await new Promise<void>((resolve) => next.listen(chosenPort, UI_HOST, resolve));
   server = next;
@@ -478,7 +487,7 @@ async function readJson<T>(response: Response): Promise<T> {
 }
 
 async function updateSessionStatus(): Promise<UpdateSessionStatus> {
-  const response = await fetch(`${baseUrl()}/api/update/session`);
+  const response = await pairedBrowser.fetch(`${baseUrl()}/api/update/session`);
   expect(response.status).toBe(200);
   return readJson<UpdateSessionStatus>(response);
 }
@@ -529,7 +538,7 @@ describe("governed updater integration", () => {
       });
       await buildServer({ ...deps, gatewayReadinessFetch: metadata.fetchImpl });
 
-      const preflightResponse = await fetch(`${baseUrl()}/api/update/preflight`);
+      const preflightResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`);
       const preflight = await readJson<UpdatePreflightReport>(preflightResponse);
 
       expect(preflightResponse.status).toBe(200);
@@ -595,7 +604,7 @@ describe("governed updater integration", () => {
         updateSession,
       });
 
-      const preflightResponse = await fetch(`${baseUrl()}/api/update/preflight`);
+      const preflightResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`);
       const preflight = await readJson<UpdatePreflightReport>(preflightResponse);
 
       expect(preflightResponse.status).toBe(200);
@@ -614,7 +623,7 @@ describe("governed updater integration", () => {
         `https://api.github.com/repos/oscharko-dev/keiko/releases/tags/v${targetVersion}`,
       ]);
 
-      const startedResponse = await fetch(`${baseUrl()}/api/update/session`, {
+      const startedResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/session`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify({
@@ -648,11 +657,14 @@ describe("governed updater integration", () => {
       });
 
       runningVersion = targetVersion;
-      const verifiedResponse = await fetch(`${baseUrl()}/api/update/session/verify-restart`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({ targetVersion }),
-      });
+      const verifiedResponse = await pairedBrowser.fetch(
+        `${baseUrl()}/api/update/session/verify-restart`,
+        {
+          method: "POST",
+          headers: csrfHeaders(),
+          body: JSON.stringify({ targetVersion }),
+        },
+      );
       const verified = await readJson<UpdateSession>(verifiedResponse);
       const finalStatus = await updateSessionStatus();
 
@@ -735,11 +747,11 @@ describe("governed updater integration", () => {
         }),
       });
       const offered = await readJson<UpdatePreflightReport>(
-        await fetch(`${baseUrl()}/api/update/preflight`),
+        await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`),
       );
       liveTarget = secondTarget;
 
-      const response = await fetch(`${baseUrl()}/api/update/session`, {
+      const response = await pairedBrowser.fetch(`${baseUrl()}/api/update/session`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify({
@@ -782,7 +794,7 @@ describe("governed updater integration", () => {
         updatePreflightCatalog: releaseImpactCatalog(targetVersion, SDK_VERSION),
       });
       await buildServer({ ...deps, gatewayReadinessFetch: metadata.fetchImpl });
-      const offeredResponse = await fetch(`${baseUrl()}/api/update/preflight`);
+      const offeredResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`);
       const offered = await readJson<UpdatePreflightReport>(offeredResponse);
       expect(offeredResponse.status).toBe(200);
       expect(offered.candidate).toBeDefined();
@@ -821,7 +833,7 @@ describe("governed updater integration", () => {
         };
       }
 
-      const response = await fetch(`${baseUrl()}/api/update/session`, {
+      const response = await pairedBrowser.fetch(`${baseUrl()}/api/update/session`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify({
@@ -906,7 +918,7 @@ describe("governed updater integration", () => {
         updateSession,
       });
 
-      const preflightResponse = await fetch(`${baseUrl()}/api/update/preflight`);
+      const preflightResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`);
       const preflight = await readJson<UpdatePreflightReport>(preflightResponse);
       const impact = impactInput(preflight);
 
@@ -924,11 +936,14 @@ describe("governed updater integration", () => {
       });
       expect(preflight.impact?.remediations).toEqual(["local-knowledge-reindex-required"]);
 
-      const remediationStatusResponse = await fetch(`${baseUrl()}/api/update/remediation/status`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({ targetVersion, impact, persist: true }),
-      });
+      const remediationStatusResponse = await pairedBrowser.fetch(
+        `${baseUrl()}/api/update/remediation/status`,
+        {
+          method: "POST",
+          headers: csrfHeaders(),
+          body: JSON.stringify({ targetVersion, impact, persist: true }),
+        },
+      );
       const remediationStatus =
         await readJson<UpdateRemediationStatusReport>(remediationStatusResponse);
 
@@ -955,7 +970,7 @@ describe("governed updater integration", () => {
         scopeCounts: { capsules: 2, documents: 11, vectors: 39 },
       });
 
-      const startedResponse = await fetch(`${baseUrl()}/api/update/session`, {
+      const startedResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/session`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify({
@@ -982,11 +997,14 @@ describe("governed updater integration", () => {
       });
 
       runningVersion = targetVersion;
-      const blockedRestartResponse = await fetch(`${baseUrl()}/api/update/session/verify-restart`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({ targetVersion }),
-      });
+      const blockedRestartResponse = await pairedBrowser.fetch(
+        `${baseUrl()}/api/update/session/verify-restart`,
+        {
+          method: "POST",
+          headers: csrfHeaders(),
+          body: JSON.stringify({ targetVersion }),
+        },
+      );
       const blockedRestart = await readJson<UpdateSession>(blockedRestartResponse);
 
       expect(blockedRestartResponse.status).toBe(200);
@@ -997,16 +1015,19 @@ describe("governed updater integration", () => {
       });
       expect(blockedRestart.message).toContain("Complete remaining remediation");
 
-      const actionResponse = await fetch(`${baseUrl()}/api/update/remediation/actions`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({
-          actionId: "local-knowledge-reindex:local-knowledge",
-          targetVersion,
-          impact,
-          decision: "run",
-        }),
-      });
+      const actionResponse = await pairedBrowser.fetch(
+        `${baseUrl()}/api/update/remediation/actions`,
+        {
+          method: "POST",
+          headers: csrfHeaders(),
+          body: JSON.stringify({
+            actionId: "local-knowledge-reindex:local-knowledge",
+            targetVersion,
+            impact,
+            decision: "run",
+          }),
+        },
+      );
       const completedRemediation = await readJson<UpdateRemediationStatusReport>(actionResponse);
 
       expect(actionResponse.status).toBe(200);
@@ -1021,11 +1042,14 @@ describe("governed updater integration", () => {
         status: "completed",
       });
 
-      const verifiedResponse = await fetch(`${baseUrl()}/api/update/session/verify-restart`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: JSON.stringify({ targetVersion }),
-      });
+      const verifiedResponse = await pairedBrowser.fetch(
+        `${baseUrl()}/api/update/session/verify-restart`,
+        {
+          method: "POST",
+          headers: csrfHeaders(),
+          body: JSON.stringify({ targetVersion }),
+        },
+      );
       const verified = await readJson<UpdateSession>(verifiedResponse);
       const finalStatus = await updateSessionStatus();
 
@@ -1108,14 +1132,17 @@ describe("governed updater integration", () => {
       updateSession,
     });
 
-    const preflightResponse = await fetch(`${baseUrl()}/api/update/preflight`);
+    const preflightResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`);
     const loadedPreflight = await readJson<UpdatePreflightReport>(preflightResponse);
     const impact = impactInput(loadedPreflight);
-    const remediationStatusResponse = await fetch(`${baseUrl()}/api/update/remediation/status`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: JSON.stringify({ targetVersion, impact, persist: true }),
-    });
+    const remediationStatusResponse = await pairedBrowser.fetch(
+      `${baseUrl()}/api/update/remediation/status`,
+      {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({ targetVersion, impact, persist: true }),
+      },
+    );
     const remediationStatus =
       await readJson<UpdateRemediationStatusReport>(remediationStatusResponse);
 
@@ -1125,7 +1152,7 @@ describe("governed updater integration", () => {
       updateCanComplete: false,
     });
 
-    const startedResponse = await fetch(`${baseUrl()}/api/update/session`, {
+    const startedResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({
@@ -1165,24 +1192,30 @@ describe("governed updater integration", () => {
     expect(persisted).not.toContain("https://github.com");
     expect(persisted).not.toContain("SECRET");
 
-    const actionResponse = await fetch(`${baseUrl()}/api/update/remediation/actions`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: JSON.stringify({
-        actionId: "local-knowledge-reindex:local-knowledge",
-        targetVersion,
-        impact,
-        decision: "run",
-      }),
-    });
+    const actionResponse = await pairedBrowser.fetch(
+      `${baseUrl()}/api/update/remediation/actions`,
+      {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({
+          actionId: "local-knowledge-reindex:local-knowledge",
+          targetVersion,
+          impact,
+          decision: "run",
+        }),
+      },
+    );
     const completedRemediation = await readJson<UpdateRemediationStatusReport>(actionResponse);
     expect(completedRemediation.updateCanComplete).toBe(true);
 
-    const verifiedResponse = await fetch(`${baseUrl()}/api/update/session/verify-restart`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: JSON.stringify({ targetVersion }),
-    });
+    const verifiedResponse = await pairedBrowser.fetch(
+      `${baseUrl()}/api/update/session/verify-restart`,
+      {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({ targetVersion }),
+      },
+    );
     const verified = await readJson<{ readonly error: { readonly code: string } }>(
       verifiedResponse,
     );
@@ -1220,7 +1253,7 @@ describe("governed updater integration", () => {
     });
     await buildServer(deps);
 
-    const preflightResponse = await fetch(`${baseUrl()}/api/update/preflight`);
+    const preflightResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`);
     const preflight = await readJson<UpdatePreflightReport>(preflightResponse);
 
     expect(preflightResponse.status).toBe(200);
@@ -1233,7 +1266,7 @@ describe("governed updater integration", () => {
       manualUpdateRequired: false,
     });
 
-    const sessionStatusResponse = await fetch(`${baseUrl()}/api/update/session`);
+    const sessionStatusResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/session`);
     const sessionStatus = await readJson<UpdateSessionStatus>(sessionStatusResponse);
 
     expect(sessionStatusResponse.status).toBe(200);
@@ -1246,7 +1279,7 @@ describe("governed updater integration", () => {
       },
     });
 
-    const startedResponse = await fetch(`${baseUrl()}/api/update/session`, {
+    const startedResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/session`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ targetVersion, requestId: "manual-install-integration-test" }),
@@ -1276,14 +1309,17 @@ describe("governed updater integration", () => {
     });
     await buildServer(deps);
 
-    const preflightResponse = await fetch(`${baseUrl()}/api/update/preflight`);
+    const preflightResponse = await pairedBrowser.fetch(`${baseUrl()}/api/update/preflight`);
     const preflight = await readJson<UpdatePreflightReport>(preflightResponse);
     const impact = impactInput(preflight);
-    const remediationStatusResponse = await fetch(`${baseUrl()}/api/update/remediation/status`, {
-      method: "POST",
-      headers: csrfHeaders(),
-      body: JSON.stringify({ targetVersion, impact, persist: true }),
-    });
+    const remediationStatusResponse = await pairedBrowser.fetch(
+      `${baseUrl()}/api/update/remediation/status`,
+      {
+        method: "POST",
+        headers: csrfHeaders(),
+        body: JSON.stringify({ targetVersion, impact, persist: true }),
+      },
+    );
     const remediationStatus =
       await readJson<UpdateRemediationStatusReport>(remediationStatusResponse);
 

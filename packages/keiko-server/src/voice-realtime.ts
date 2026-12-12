@@ -3,6 +3,8 @@ import {
   rawDataByteLength,
   closeRejectedSocket,
   isRejectedVoiceSocket,
+  voiceSocketAuthority,
+  voiceSocketOwner,
   createVoiceSocketPlane,
   type VoiceSocketPlane,
   type VoiceSocketPlaneSpec,
@@ -249,6 +251,10 @@ interface SessionState {
   readonly capabilities: VoiceCapabilityResolution["capabilities"];
   readonly providerLocality: VoiceProviderLocality | undefined;
   readonly chatContext: VoiceSessionChatContext | undefined;
+  // The browser session that created it; only that session may resume it (ADR-0141), and a
+  // detached record ends once that session is no longer live.
+  readonly owner: string | undefined;
+  readonly ownerLive: (() => boolean) | undefined;
   hostSeq: number;
   lastClientSeq: number;
   readonly replay: VoiceControlMessage[];
@@ -842,6 +848,7 @@ function newSessionState(
   sessionId: string,
   idempotencyKey: string,
   chatContext: VoiceSessionChatContext | undefined,
+  ws: WsSocket,
 ): SessionState {
   return {
     sessionId,
@@ -850,6 +857,8 @@ function newSessionState(
     capabilities: { ...voice.capabilities },
     providerLocality: voice.providerLocality,
     chatContext,
+    owner: voiceSocketOwner(ws),
+    ownerLive: voiceSocketAuthority(ws),
     hostSeq: 0,
     lastClientSeq: 0,
     replay: [],
@@ -860,6 +869,8 @@ function newSessionState(
 }
 
 const VOICE_CONTROL_SOCKETS: VoiceSocketPlaneSpec = {
+  authority: "human",
+  pattern: VOICE_CONTROL_PATH,
   transport: "control",
   maxOpenSockets: MAX_OPEN_VOICE_CONTROL_SOCKETS,
   maxFrameBytes: MAX_VOICE_CONTROL_FRAME_BYTES,
@@ -891,7 +902,8 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
 
   private sweepExpired(now: number): void {
     for (const [key, state] of this.sessions) {
-      if (state.detachedAt !== undefined && now - state.detachedAt > SESSION_RESUME_TTL_MS) {
+      if (state.detachedAt === undefined) continue;
+      if (now - state.detachedAt > SESSION_RESUME_TTL_MS || state.ownerLive?.() === false) {
         this.sessions.delete(key);
       }
     }
@@ -980,7 +992,8 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
       const sameBinding =
         resumed.sessionId === sessionId &&
         resumed.profile === voice.profile &&
-        resumed.chatContext?.chatId === chatContext?.chatId;
+        resumed.chatContext?.chatId === chatContext?.chatId &&
+        resumed.owner === voiceSocketOwner(ws);
       if (!sameBinding) {
         emitStandaloneError(ws, sessionId, "invalid-message", redact);
         refusal.refuse("idempotency-mismatch");
@@ -1004,7 +1017,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
       );
       return undefined;
     }
-    const state = newSessionState(voice, sessionId, idempotencyKey, chatContext);
+    const state = newSessionState(voice, sessionId, idempotencyKey, chatContext, ws);
     this.sessions.set(idempotencyKey, state);
     return { state, resume: false };
   }
@@ -1092,6 +1105,9 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     ws.on("close", () => {
       clearTimeout(initialFrameDeadline);
       connection?.dispose();
+      // A socket the server closed (its browser session ended, a refused frame) leaves nothing
+      // resumable behind: the stored negotiation goes with it.
+      if (activeSession !== undefined && isRejectedVoiceSocket(ws)) activeSession.terminal = true;
       if (activeSession?.terminal === true) {
         if (this.sessions.get(activeSession.idempotencyKey) === activeSession) {
           this.sessions.delete(activeSession.idempotencyKey);

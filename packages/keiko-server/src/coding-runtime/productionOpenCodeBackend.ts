@@ -192,9 +192,14 @@ export interface ProductionOpenCodeBackendInput {
   readonly requiresCompleteReasoningHistory?: ((modelId: string) => boolean) | undefined;
   /**
    * ADR-0043 D11-D14 (#3390): the full loopback URL the tool facade rides -- the SAME attested
-   * origin as `gatewayUrl`, at `/api/coding-sidecar/tool` -- never a second listener.
+   * origin as `gatewayUrl` (the runtime loopback port), at `/api/coding-sidecar/tool`.
    */
   readonly toolFacadeUrl: string;
+  /**
+   * ADR-0141: the loopback ports that serve the BFF's human routes (its own, and the dev lane's
+   * public proxy). The native profile denies them, so a run reaches only the runtime port.
+   */
+  readonly humanLoopbackPorts?: readonly number[] | undefined;
   readonly runtimeEvidence: Pick<CodingRuntimeEvidenceAggregator, "observe">;
   readonly gatewayReadiness: Pick<
     OpenCodeGatewayReadinessRegistry,
@@ -1803,6 +1808,9 @@ function nativeFilesystemFields(
     ...certificateReadFilesField(input, run, macos),
     // The plan agent's private notes take no link that could name a workspace file.
     linkFreeWriteRoots: [openCodePlanDirectory(privateStateRoot)],
+    ...(input.humanLoopbackPorts === undefined || input.humanLoopbackPorts.length === 0
+      ? {}
+      : { deniedLoopbackPorts: input.humanLoopbackPorts }),
   };
 }
 

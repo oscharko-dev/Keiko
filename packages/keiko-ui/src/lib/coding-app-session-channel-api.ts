@@ -17,7 +17,12 @@ import {
 import { ApiError } from "./api";
 import { clientErrorSummary } from "./client-error-summary";
 import { reportClientDiagnostic } from "./client-diagnostics";
-import { bffFetchJson, newClientCorrelationId, CORRELATION_HEADER } from "./http";
+import {
+  bffFetchJson,
+  newClientCorrelationId,
+  parseBffErrorBody,
+  CORRELATION_HEADER,
+} from "./http";
 
 const CHANNEL_PATH = "/api/coding-workbench/app-session/channel";
 const CHANNEL_STREAM_PATH = `${CHANNEL_PATH}/stream`;
@@ -146,9 +151,19 @@ export async function streamCodingAppSessionChannelSnapshots(
     headers: { Accept: "text/event-stream", [CORRELATION_HEADER]: newClientCorrelationId() },
     signal: input.signal,
   });
-  if (!response.ok) throw streamError(response.status);
+  if (!response.ok) throw await streamRefusal(response);
   if (response.body === null) throw streamError(502);
   await consumeStream(response.body.getReader(), input);
+}
+
+// The ingress refusal of a missing browser session keeps its own code, as on every other BFF
+// read, so the stream's owner can tell a lost session from an unavailable stream.
+async function streamRefusal(response: Response): Promise<ApiError> {
+  if (response.status !== 401) return streamError(response.status);
+  const body = await parseBffErrorBody(response, undefined);
+  return body.code === "BROWSER_SESSION_REQUIRED"
+    ? new ApiError(body.code, body.message, 401)
+    : streamError(401);
 }
 
 function streamError(status: number): ApiError {

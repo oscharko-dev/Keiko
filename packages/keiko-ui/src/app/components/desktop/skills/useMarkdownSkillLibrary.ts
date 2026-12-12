@@ -18,15 +18,16 @@ import { markdownSkillRefusalOf, type MarkdownSkillRefusal } from "@/lib/markdow
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
-import { bffRequestErrorKind } from "@/lib/http";
+import { bffRequestErrorKind, isBrowserSessionRequired } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 
 /**
- * What the library last failed with: a generic request failure (reload is the advice), a refused
- * file size or name, or a save the server refused for a reason the person can fix in the text.
+ * What the library last failed with: a generic request failure (reload is the advice), a browser
+ * that is no longer paired (the launcher is the advice), a refused file size or name, or a save the
+ * server refused for a reason the person can fix in the text.
  */
 export type MarkdownSkillLibraryError =
-  "request" | "file" | ({ readonly kind: "refused" } & MarkdownSkillRefusal);
+  "request" | "session" | "file" | ({ readonly kind: "refused" } & MarkdownSkillRefusal);
 
 export interface MarkdownSkillLibrary {
   readonly skills: readonly MarkdownSkillMetadata[];
@@ -50,8 +51,12 @@ export function downloadSkillMarkdown(content: string, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-/** A refused save keeps its closed reason; any other failure is the generic request failure. */
+/**
+ * A refused save keeps its closed reason and the ingress's session refusal stays a session loss;
+ * any other failure is the generic request failure.
+ */
 function libraryErrorOf(error: unknown): MarkdownSkillLibraryError {
+  if (isBrowserSessionRequired(error)) return "session";
   const refusal = markdownSkillRefusalOf(error);
   return refusal === undefined ? "request" : { kind: "refused", ...refusal };
 }

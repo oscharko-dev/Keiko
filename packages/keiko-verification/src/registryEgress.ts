@@ -6,6 +6,13 @@
 // no network at all. npm is told to refuse those itself (`registryEgressEnv`). What flows through
 // a tunnel is npm's TLS session with the registry, verified by npm against the registry's
 // certificate; the proxy only decides where a connection may go.
+//
+// #4673 M-5: the proxy listens on loopback, which a native run's shell reaches too, so a CONNECT
+// must carry this install's random credential. npm reads it from an owner-only user configuration
+// (`writeRegistryEgressUserconfig` in registryEgressUserconfig.ts), never from its environment or
+// arguments, which every process of the same OS user can read; a native run is denied every
+// `.npmrc` by name.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 
@@ -28,9 +35,16 @@ export interface RegistryEgressCounts {
 }
 
 export interface RegistryEgressProxy {
-  // `http://127.0.0.1:<port>`, the value npm's `proxy` and `https-proxy` are set to.
+  // `http://127.0.0.1:<port>`, credential-free; npm's `proxy` adds the credential to it.
   readonly url: string;
+  // The install's proxy credential, required on every CONNECT.
+  readonly credential: string;
   readonly counts: () => RegistryEgressCounts;
+  /**
+   * Requests refused because they carried no credential of this install: another local process,
+   * not the install. They never count as the install's refused egress (#4673).
+   */
+  readonly unauthenticated: () => number;
   // The code of a server-level fault (for example EMFILE on accept) that closed the proxy while the
   // install ran, or undefined. The install then fails: its egress was cut, not confined.
   readonly fault: () => string | undefined;
@@ -60,12 +74,12 @@ export interface RegistryEgressOptions {
  * registry tarballs (npm/cli#9347); Keiko requires npm 11.16.0 or later.
  */
 export function registryEgressEnv(
-  proxyUrl: string,
+  userconfig: string,
   registry: string,
 ): Readonly<Record<string, string>> {
   return {
-    npm_config_proxy: proxyUrl,
-    npm_config_https_proxy: proxyUrl,
+    // The proxy, with its credential, comes from this file only (`writeRegistryEgressUserconfig`).
+    npm_config_userconfig: userconfig,
     npm_config_noproxy: "",
     npm_config_allow_git: "none",
     npm_config_allow_remote: "none",
@@ -73,6 +87,23 @@ export function registryEgressEnv(
     npm_config_allow_directory: "root",
     npm_config_registry: registry,
   };
+}
+
+const PROXY_USER = "keiko";
+
+/** The proxy URL with this install's credential, as npm's `proxy` and `https-proxy` name it. */
+export function authenticatedProxyUrl(
+  proxy: Pick<RegistryEgressProxy, "url" | "credential">,
+): string {
+  const url = new URL(proxy.url);
+  url.username = PROXY_USER;
+  url.password = proxy.credential;
+  return url.href;
+}
+
+function proxyAuthorized(request: IncomingMessage, expected: Buffer): boolean {
+  const presented = Buffer.from(request.headers["proxy-authorization"] ?? "", "utf8");
+  return presented.length === expected.length && timingSafeEqual(presented, expected);
 }
 
 interface Destination {
@@ -94,6 +125,7 @@ function approvedDestination(registry: string): Destination {
 interface ProxyState {
   allowed: number;
   refused: number;
+  unauthenticated: number;
   fault?: string;
   readonly sockets: Set<Socket>;
 }
@@ -110,8 +142,9 @@ function track(state: ProxyState, socket: Socket): void {
   });
 }
 
-function refuse(state: ProxyState, client: Socket): void {
-  state.refused += 1;
+function refuse(state: ProxyState, client: Socket, authenticated: boolean): void {
+  if (authenticated) state.refused += 1;
+  else state.unauthenticated += 1;
   client.end(REFUSED_RESPONSE, () => {
     client.destroy();
   });
@@ -183,10 +216,15 @@ export async function startRegistryEgressProxy(
   const destination = approvedDestination(options.registry);
   const connectUpstream =
     options.connectUpstream ?? ((host: string, port: number): Socket => connect({ host, port }));
-  const state: ProxyState = { allowed: 0, refused: 0, sockets: new Set() };
-  const server = createServer((_request, response) => {
-    // A plain-HTTP request names its destination in the request line; none is approved.
-    state.refused += 1;
+  const state: ProxyState = { allowed: 0, refused: 0, unauthenticated: 0, sockets: new Set() };
+  const credential = randomBytes(32).toString("hex");
+  const basic = Buffer.from(`${PROXY_USER}:${credential}`).toString("base64");
+  const expected = Buffer.from(`Basic ${basic}`, "utf8");
+  const server = createServer((request, response) => {
+    // A plain-HTTP request names its destination in the request line; none is approved. Only the
+    // install's own request is the install's refused egress.
+    if (proxyAuthorized(request, expected)) state.refused += 1;
+    else state.unauthenticated += 1;
     response.writeHead(403, { connection: "close" }).end();
   });
   server.maxConnections = MAX_PROXY_CONNECTIONS;
@@ -195,8 +233,9 @@ export async function startRegistryEgressProxy(
   });
   server.on("connect", (request: IncomingMessage, client: Socket, head: Buffer) => {
     track(state, client);
-    if ((request.url ?? "").toLowerCase() !== destination.authority) {
-      refuse(state, client);
+    const authenticated = proxyAuthorized(request, expected);
+    if (!authenticated || (request.url ?? "").toLowerCase() !== destination.authority) {
+      refuse(state, client, authenticated);
       return;
     }
     state.allowed += 1;
@@ -213,7 +252,9 @@ export async function startRegistryEgressProxy(
   options.inspectServer?.(server);
   return {
     url: `http://127.0.0.1:${String(port)}`,
+    credential,
     counts: () => ({ allowed: state.allowed, refused: state.refused }),
+    unauthenticated: () => state.unauthenticated,
     fault: () => state.fault,
     close: () => closeProxy(server, state),
   };
