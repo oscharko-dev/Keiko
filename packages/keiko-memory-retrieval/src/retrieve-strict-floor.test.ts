@@ -403,6 +403,12 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       sameMessage:
         "Which decision about cork did I make, and which other one was in that same message?",
       unmatched: "What else did I choose for the kitchen?",
+      compared: [
+        "Why did I choose cork over both of the choices?",
+        "Why cork instead of the other choices?",
+        "Why cork rather than the other two decisions?",
+        "Why cork over both decisions in that same message?",
+      ],
     },
     {
       named: "Ich wähle Kork für die Wände",
@@ -423,6 +429,11 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       sameMessage:
         "Welche Entscheidung zu Kork habe ich getroffen, und welche andere stand in derselben Nachricht?",
       unmatched: "Was habe ich außerdem für die Küche gewählt?",
+      compared: [
+        "Warum habe ich Kork statt der anderen Entscheidungen gewählt?",
+        "Warum Kork anstatt der beiden Entscheidungen?",
+        "Warum Kork gegenüber den anderen Entscheidungen?",
+      ],
     },
   ])("admits a companion only for a request for more decisions ($named)", (row) => {
     const decision = (
@@ -451,6 +462,10 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       expect(ids(row.sameMessage, [named, companion])).toEqual(["named", "companion"]);
       for (const query of row.more) {
         expect(ids(query, [named, companion])).toEqual(["named", "companion"]);
+      }
+      // Weighed against "the other choices", they are the named decision's alternatives.
+      for (const query of row.compared) {
+        expect(ids(query, [named, companion])).toEqual(["named"]);
       }
       // A companion never takes the only place from the decision the question names. Without the
       // strict floor a pinned memory is kept as a standing one, not as a companion, and keeps its
