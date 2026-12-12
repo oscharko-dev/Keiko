@@ -86,8 +86,9 @@ mutation-robust.
 
 An autonomous coding turn is not an interactive answer a person waits on, so it tolerates an outage
 instead of failing fast (#3873). The policy is an explicit request signal,
-`outagePolicy: "outage-window"` on the `GatewayCallRequest`, and only the coding sidecar route sets
-it, on its buffered and its streamed model calls alike. The `coding-workbench` latency profile does
+`outagePolicy: "outage-window"` on the `GatewayCallRequest`. The coding sidecar route sets it on
+its buffered and its streamed model calls alike; since the owner decision of 2026-12-12 the Chat
+model calls listed below set it too (`withChatOutageWindow`, `chat-model-wait.ts`). The `coding-workbench` latency profile does
 not select it: that profile only raises the timeout floors, and the interactive commit-message
 draft borrows it (#3591) while a person waits on the answer. A call with the signal keeps retrying a
 transiently unavailable provider (429, a retryable 5xx, a refused connection, a silent attempt) for
@@ -141,8 +142,9 @@ carry the applied policy as the closed field `retryPolicy` (`attempts` or `outag
 Activity Log tells a deliberate outage window from a retry loop that ignored its attempt count.
 
 A caller that surfaces an outage to its operator hears the call through the explicit, local
-`GatewayCallRequest.retryObserver` (#3873 review; never serialized into a provider request; only the
-coding sidecar route sets it). The observer is told when a failure that says the provider is
+`GatewayCallRequest.retryObserver` (#3873 review; never serialized into a provider request). The
+coding sidecar route sets it, and so do the Chat model calls that ride out the outage window, which
+turn it into the `model-status` SSE frame or the buffered model status (2026-12-12). The observer is told when a failure that says the provider is
 unavailable (`isNonProviderFault` is false) is met with a scheduled retry — the failed provider
 attempt and the applied `retryPolicy` — and when the call's admission begins to wait for an open
 circuit breaker, a saturated half-open probe slot or a cooldown the provider announced
@@ -866,7 +868,7 @@ from the same effective timeout. Retrieval, indexing and voice retain their own,
 floor (above). The gateway's body-free call-started line records the effective `timeoutMs` so a
 slow self-hosted provider can be distinguished from a hung turn. **`latencyProfile` selects timeout
 floors only.** It never selects the retry policy (the explicit `outagePolicy: "outage-window"`, which
-only the coding sidecar route sets) and never the reasoning delivery (the explicit
+the coding sidecar route and the Chat model calls set, never the profile) and never the reasoning delivery (the explicit
 `reasoningDelivery: "forward"`, below), so an interactive surface that borrows the profile for its
 floors — the commit draft does — still fails fast and still receives its answer without the model's
 reasoning (#3873, F23).

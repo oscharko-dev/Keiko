@@ -146,6 +146,31 @@ describe("ChatModelProgressNotice", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  // CodeRabbit review 2026-12-12: progress 0 -> 64 that never reached the browser, then a retry,
+  // then recovery. The retry notice must win while retrying and the pill must come back after.
+  it("keeps the retry notice over earlier progress and shows the speed again after recovery", () => {
+    const streamed = view({ phase: "streaming", elapsedMs: 12_000 });
+    const { container, rerender } = inLocale(
+      "en",
+      <ChatModelProgressNotice view={streamed} retrying={false} />,
+    );
+    expect(screen.getByRole("img")).toHaveAttribute("data-level", "fast");
+    rerender(
+      <I18nProvider>
+        <ChatModelProgressNotice view={streamed} retrying />
+      </I18nProvider>,
+    );
+    expect(container).toHaveTextContent("The model service is busy right now. Keiko keeps trying.");
+    expect(screen.queryByRole("img")).toBeNull();
+    rerender(
+      <I18nProvider>
+        <ChatModelProgressNotice view={streamed} retrying={false} />
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("img")).toHaveAttribute("data-level", "fast");
+    expect(container).not.toHaveTextContent("Keiko keeps trying.");
+  });
+
   it("says Keiko keeps trying before the step's measurement started", () => {
     const { container } = inLocale("en", <ChatModelProgressNotice view={undefined} retrying />);
     expect(container).toHaveTextContent("The model service is busy right now. Keiko keeps trying.");
