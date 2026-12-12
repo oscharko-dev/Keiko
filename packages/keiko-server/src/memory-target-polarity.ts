@@ -167,11 +167,29 @@ function rejectedWords(words: readonly string[]): string {
   return rejected.join(" ");
 }
 
+// A comma before a clause with its own subject ends a fronted alternative ("Instead of felt, I chose
+// wool", "Statt Filz, ich wähle Wolle"; with the German verb first, "Statt Filz, habe ich Wolle
+// gewählt"). A comma before anything else may go on with the list ("over felt, slate and tile").
+// A relative clause ("…, den ich nicht mag") describes the rejected option and starts no clause.
+const INVERTED_SUBJECTS = new Set(["ich", "wir"]);
+const RELATIVE_WORDS = new Set(["der", "die", "das", "den", "dem", "denen", "dessen", "deren"]);
+RELATIVE_WORDS.add("welche").add("welcher").add("welches").add("welchen").add("welchem");
+
+function opensClause(words: readonly string[], index: number): boolean {
+  const next = words[index + 1] ?? "";
+  if (CLAUSE_STARTS.has(next)) return true;
+  return (
+    words[index] === LIST_COMMA &&
+    !RELATIVE_WORDS.has(next) &&
+    INVERTED_SUBJECTS.has(words[index + 2] ?? "")
+  );
+}
+
 function endsOption(words: readonly string[], index: number): boolean {
   const word = words[index] ?? "";
   return (
     OPTION_END_WORDS.has(word) ||
-    (LIST_JOINS.has(word) && CLAUSE_STARTS.has(words[index + 1] ?? ""))
+    ((LIST_JOINS.has(word) || word === LIST_COMMA) && opensClause(words, index))
   );
 }
 

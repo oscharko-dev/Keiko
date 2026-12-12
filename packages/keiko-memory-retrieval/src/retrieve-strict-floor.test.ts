@@ -391,7 +391,12 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       both: "Which were both decisions in the message about cork?",
       otherDecision: "Which other decision did I make with cork?",
       otherThing: "Why did I choose cork over the other material for the walls?",
-      more: ["Which were the other two decisions next to cork?"],
+      more: [
+        "Which were the other two decisions next to cork?",
+        "What were both of the decisions in the message about cork?",
+      ],
+      bothOfThings: "Why did I choose cork for both of the materials?",
+      otherOfOne: "What was the other of the decision about cork?",
       alternative: "Why cork over the other choice of material for the walls?",
       bothThings: "Why did I choose cork for both walls?",
       bothThingsSameMessage: "Why did I choose cork for both walls in that same message?",
@@ -408,7 +413,10 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       more: [
         "Welche weiteren Entscheidungen standen neben Kork?",
         "Was habe ich neben Kork sonst entschieden?",
+        "Welche andere der Entscheidungen stand in der Nachricht über Kork?",
       ],
+      bothOfThings: "Warum habe ich Kork statt der anderen der Matten gewählt?",
+      otherOfOne: "Was war die Alternative, die andere der Entscheidung zu Kork?",
       alternative: "Warum lag Kork in der anderen Entscheidung zwischen den Materialien vorn?",
       bothThings: "Warum habe ich Kork für beide Wände gewählt?",
       bothThingsSameMessage: "Warum habe ich in derselben Nachricht Kork für beide Wände gewählt?",
@@ -436,6 +444,8 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       expect(ids(row.otherThing, [named, companion])).toEqual(["named"]);
       expect(ids(row.alternative, [named, companion])).toEqual(["named"]);
       expect(ids(row.bothThings, [named, companion])).toEqual(["named"]);
+      expect(ids(row.bothOfThings, [named, companion])).toEqual(["named"]);
+      expect(ids(row.otherOfOne, [named, companion])).toEqual(["named"]);
       // Naming the same message does not turn "both walls" into a request for more decisions.
       expect(ids(row.bothThingsSameMessage, [named, companion])).toEqual(["named"]);
       expect(ids(row.sameMessage, [named, companion])).toEqual(["named", "companion"]);

@@ -638,9 +638,35 @@ const DECISION_WORDS: ReadonlySet<string> = new Set([
   "wahl",
 ]);
 
+// "both of the decisions" names them as "both decisions" does; "both of the materials" does not.
+const PARTITIVE_WORDS: readonly (readonly string[])[] = [
+  ["of", "the"],
+  ["of", "my"],
+  ["of", "those"],
+  ["der"],
+  ["von", "den"],
+];
+
+function afterPartitive(words: readonly string[], start: number): number {
+  const partitive = PARTITIVE_WORDS.find((phrase) =>
+    phrase.every((word, offset) => words[start + offset] === word),
+  );
+  return start + (partitive?.length ?? 0);
+}
+
+// After "of the" only a plural names further decisions: "the other of the decision" is its
+// alternative.
+const PLURAL_DECISION_WORDS: ReadonlySet<string> = new Set([
+  "decisions",
+  "choices",
+  "entscheidungen",
+]);
+
 function namesFurtherDecision(words: readonly string[], index: number): boolean {
-  const next = COUNT_WORDS.has(words[index + 1] ?? "") ? index + 2 : index + 1;
-  return DECISION_WORDS.has(words[next] ?? "") && !ALTERNATIVE_OF_WORDS.has(words[next + 1] ?? "");
+  const start = afterPartitive(words, index + 1);
+  const next = COUNT_WORDS.has(words[start] ?? "") ? start + 1 : start;
+  const nouns = start > index + 1 ? PLURAL_DECISION_WORDS : DECISION_WORDS;
+  return nouns.has(words[next] ?? "") && !ALTERNATIVE_OF_WORDS.has(words[next + 1] ?? "");
 }
 
 // Beside the same message, "other" or "both" asks for more decisions only where it stands for one
