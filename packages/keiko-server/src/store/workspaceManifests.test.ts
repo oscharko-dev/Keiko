@@ -22,6 +22,7 @@ import {
   invalidatedRootRefs,
   releaseStaleObjectIdentity,
   closeReleaseSavepoint,
+  deleteSingletonWorkspaceManifestForProject,
   openReleaseSavepoint,
   rollBackReleaseSavepoint,
   takeReleasedObjectIdentityRoots,
@@ -444,6 +445,36 @@ function expectIdentityKeptAcrossPermissionChange(
     db.close();
   }
 }
+
+describe("removing the manifest of a folder's own workspace", () => {
+  it("refuses with its own conflict when a root joined the workspace after the caller's check", () => {
+    const other = join(tmp, "other");
+    mkdirSync(other);
+    const store = createNodeUiStore(dbPath, { now: () => 1 });
+    const removed = store.createProject(project, "Project");
+    const joined = store.createProject(other, "Other");
+    store.close();
+    const db = new DatabaseSync(dbPath);
+    try {
+      // What another connection's write between the pre-check and the write lock leaves behind.
+      const workspace = db
+        .prepare("SELECT workspace_id FROM workspace_manifest_roots WHERE project_path = ?")
+        .get(removed.path) as unknown as { readonly workspace_id: string };
+      db.prepare(
+        "UPDATE workspace_manifest_roots SET workspace_id = ?, position = 1 WHERE project_path = ?",
+      ).run(workspace.workspace_id, joined.path);
+      expect(() => {
+        deleteSingletonWorkspaceManifestForProject(db, removed.path);
+      }).toThrow(expect.objectContaining({ code: "PROJECT_IN_MULTI_ROOT_WORKSPACE", status: 409 }));
+      const roots = db
+        .prepare("SELECT COUNT(*) AS count FROM workspace_manifest_roots WHERE workspace_id = ?")
+        .get(workspace.workspace_id) as unknown as { readonly count: number };
+      expect(roots.count).toBe(2);
+    } finally {
+      db.close();
+    }
+  });
+});
 
 describe("releasing a stale object identity", () => {
   function holderOf(digest: string): { readonly rootRef: string; readonly db: DatabaseSync } {
