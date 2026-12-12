@@ -52,7 +52,11 @@ import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
-import { withRetainedFactState } from "./memory-learned-facts.js";
+import {
+  withKeptDetailSources,
+  withOwnDetailSources,
+  withRetainedFactState,
+} from "./memory-learned-facts.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
 import {
@@ -1642,6 +1646,37 @@ describe("learning leaves body-free evidence", () => {
       expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
     },
   );
+
+  it("keeps the message of a detail a changed decision keeps unchanged", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, "I chose cork.", [{ ...stated("I chose cork"), type: "decision" }]);
+    const [base] = recordsWith(vault, ctx, "accepted");
+    if (base === undefined) throw new Error("expected a learned decision");
+    const decided = (body: string, reason: string, sources: readonly string[]): MemoryRecord => ({
+      ...base,
+      body,
+      payload: {
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: body },
+          { key: "reason", value: reason },
+        ],
+      },
+      provenance: { ...base.provenance, sourceMessageIds: sources },
+    });
+    const predecessor = withOwnDetailSources(decided("I chose cork", "it is light", ["turn-1"]));
+    const changed = withOwnDetailSources(decided("I chose wool", "it is light", ["turn-2"]));
+    const successor = withKeptDetailSources(changed, predecessor);
+    // The reason stays, so the message it was first stated in stays with it.
+    expect(successor.provenance.sourceMessageIds).toEqual(["turn-2", "turn-1"]);
+    expect(successor.provenance.detailSources).toEqual([
+      { detail: "reason", sourceMessageId: "turn-1" },
+    ]);
+    // A new reason rests on the new message alone.
+    const renewed = withOwnDetailSources(decided("I chose wool", "it is warm", ["turn-2"]));
+    expect(withKeptDetailSources(renewed, predecessor).provenance).toEqual(renewed.provenance);
+  });
 
   it.each([
     {
