@@ -173,11 +173,12 @@ export default defineConfig({
     // serves, and no `next dev` starts. A Next development server stalled for five to ten seconds
     // in the middle of a WebKit suite while it served its development chunks, so a window that
     // asserts on its first render failed on server load rather than on product behaviour.
+    // The packages and the export are built by the npm script before Playwright starts (#4673):
+    // built here, a full UI build ran inside this server's start timeout and a slow runner timed
+    // out before any test ran. The dev runner refuses to start without the export's index.html.
     {
       cwd: root,
-      command:
-        `node -e ${JSON.stringify(prepareRuntimeConfig)} && ` +
-        "npm run build:packages && npm run build:ui && node scripts/dev-runner.mjs",
+      command: `node -e ${JSON.stringify(prepareRuntimeConfig)} && node scripts/dev-runner.mjs`,
       url: `http://127.0.0.1:${String(publicPort)}`,
       reuseExistingServer: false,
       timeout: 120_000,
