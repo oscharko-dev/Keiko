@@ -237,6 +237,23 @@ function retainedDetailSources(
   return sources.filter((source) => source !== undefined);
 }
 
+/**
+ * The sources a decision must keep when a later message joins them: the message each detail it
+ * carries came from. When the lineage cannot tell, every source is kept.
+ */
+export function detailSourcesOf(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  correlationId: string,
+): readonly string[] {
+  const keys = DETAIL_KEYS.filter((key) => detailValue(record, key) !== "");
+  if (keys.length === 0) return [];
+  const lineage = lineageOf(vault, record, correlationId);
+  const sources = keys.map((key) => introducingSource(lineage, key, detailValue(record, key)));
+  if (sources.includes(undefined)) return record.provenance.sourceMessageIds ?? [];
+  return sources.filter((source) => source !== undefined);
+}
+
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
 // We can keep a weaker statement independently at its original confidence.
 export function applyLearnedSupersession(

@@ -79,7 +79,12 @@ import {
   SENSITIVE_MEMORY_REJECTION_REASON,
   type MemoryCaptureSuppressionReason,
 } from "./memory-capture-policy.js";
-import { applyLearnedSupersession, isReplaceable, type SeenFact } from "./memory-learned-facts.js";
+import {
+  applyLearnedSupersession,
+  detailSourcesOf,
+  isReplaceable,
+  type SeenFact,
+} from "./memory-learned-facts.js";
 import {
   logLearnedDrop,
   logLearnedExtraction,
@@ -564,9 +569,20 @@ function confirmKnownFact(
 
 // A decision said again rests on this message too, so a decision first stated here sits beside it
 // when the person asks what else they chose in that message (#4684).
+// The provenance contract holds at most 16 source messages.
+const MEMORY_SOURCE_MESSAGE_IDS_FREE_BELOW = 16;
+
 function recordConfirmingSource(vault: MemoryVaultStore, id: MemoryId, trace: LearningTrace): void {
-  if (trace.sourceMessageId === undefined || vault.getMemory(id)?.type !== "decision") return;
-  vault.recordConfirmingSource(id, trace.sourceMessageId);
+  const record = vault.getMemory(id);
+  if (trace.sourceMessageId === undefined || record?.type !== "decision") return;
+  const sources = record.provenance.sourceMessageIds ?? [];
+  if (sources.includes(trace.sourceMessageId)) return;
+  // Only a full list lets a source give way, so only then is the lineage read.
+  const kept =
+    sources.length < MEMORY_SOURCE_MESSAGE_IDS_FREE_BELOW
+      ? []
+      : detailSourcesOf(vault, record, trace.correlationId);
+  vault.recordConfirmingSource(id, trace.sourceMessageId, kept);
 }
 
 function restsOn(record: MemoryRecord | undefined, sourceMessageId: string | undefined): boolean {

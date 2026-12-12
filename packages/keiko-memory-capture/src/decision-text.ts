@@ -252,6 +252,8 @@ const ONE_OFF_PHRASES: readonly (readonly string[])[] = [
   ),
 ];
 
+// A hyphenated compound ("one-time-only codes", "Nur-einmal-Feld") is one word, so a phrase inside an
+// option's name is no time limit of the choice.
 function containsPhrase(words: readonly string[], phrase: readonly string[]): boolean {
   return words.some((_, start) => phrase.every((word, offset) => words[start + offset] === word));
 }
@@ -265,9 +267,14 @@ export function isOneOffChoice(claim: string): boolean {
     claim
       .normalize("NFC")
       .toLowerCase()
-      .match(/[\p{L}\p{N}]+/gu) ?? [];
+      .match(/[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/gu) ?? [];
+  // A hyphenated phrase at the end ("… just-this-once") still limits the choice; before a noun
+  // ("one-time-only codes") it names the option.
+  const last = words.at(-1)?.split("-") ?? [];
   return (
-    ONE_OFF_PHRASES.some((phrase) => containsPhrase(words, phrase)) ||
+    ONE_OFF_PHRASES.some(
+      (phrase) => containsPhrase(words, phrase) || phrase.join(" ") === last.join(" "),
+    ) ||
     LOWERCASE_DAY_RE.test(claim) ||
     GERMAN_DAY_RE.test(claim)
   );

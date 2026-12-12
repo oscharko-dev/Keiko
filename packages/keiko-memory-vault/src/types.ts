@@ -384,10 +384,14 @@ export interface MemoryVaultStore {
   // maintenance planner. Both operate on the cleartext `memory_access` table — no content.
   readonly recordAccess: (ids: readonly MemoryId[], nowMs: number, conversationId?: string) => void;
   /**
-   * Adds the message a stored fact was said again in to its sources while they have room. Returns
-   * true when the message was added.
+   * Adds the message a stored fact was said again in to its sources. A full list lets its oldest
+   * source give way, never the first one nor one in `kept`. Returns true when the message was added.
    */
-  readonly recordConfirmingSource: (id: MemoryId, sourceMessageId: string) => boolean;
+  readonly recordConfirmingSource: (
+    id: MemoryId,
+    sourceMessageId: string,
+    kept: readonly string[],
+  ) => boolean;
   /** Reinforces a fact once for an ordered learning turn. Returns true when counted. */
   readonly recordLearnedConfirmation: (
     id: MemoryId,

@@ -520,6 +520,8 @@ describe("extractSalientMemories", () => {
     "Ich wähle heute die blaue Tasse für meinen Kaffee",
     "Ich habe mich entschieden, ausnahmsweise den Zug zu nehmen",
     "Ich wähle nur dieses eine Mal die blaue Tasse",
+    "I decided to use the blue mug just-this-once",
+    "I chose the blue mug for-now",
     "Heute wähle ich die blaue Tasse",
   ])("keeps no lasting decision for a one-time choice (%s)", async (sentence) => {
     expect(await learn(`${sentence}.`, [])).toEqual([]);
@@ -590,6 +592,8 @@ describe("extractSalientMemories", () => {
     "I decided to use the Today view for planning",
     "I decided to keep Redis right now",
     "Ich wähle Kork für das Heute Restaurant",
+    "I chose one-time-only activation codes for all devices",
+    "Ich wähle das Nur-einmal-Feld für alle Berichte",
   ])("keeps a lasting decision that only mentions a day (%s)", async (sentence) => {
     expect(bodies(await learn(`${sentence}.`, []))).toHaveLength(1);
   });

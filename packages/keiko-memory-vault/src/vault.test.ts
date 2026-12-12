@@ -1394,7 +1394,7 @@ describe("list filters", () => {
     }
   });
 
-  it("adds a confirming message to a memory's sources while they have room", () => {
+  it("adds a confirming message to a memory's sources without losing the kept ones", () => {
     const v = openVault(freshDir());
     try {
       const sourced = (id: string, sourceMessageIds: readonly string[]): MemoryRecord => {
@@ -1405,7 +1405,7 @@ describe("list filters", () => {
         v.getMemory(id as MemoryId)?.provenance.sourceMessageIds;
       v.insertMemory(sourced("one", ["m-1"]));
       const before = v.getMemory("one" as MemoryId);
-      expect(v.recordConfirmingSource("one" as MemoryId, "m-2")).toBe(true);
+      expect(v.recordConfirmingSource("one" as MemoryId, "m-2", [])).toBe(true);
       expect(sources("one")).toEqual(["m-1", "m-2"]);
       // The content, revision and timestamps stay; the message index follows the sources.
       expect(v.getMemory("one" as MemoryId)?.updatedAt).toBe(before?.updatedAt);
@@ -1413,15 +1413,19 @@ describe("list filters", () => {
         v.listMemoriesByScope(before?.scope ?? { kind: "global" }, { sourceMessageId: "m-2" }),
       ).toHaveLength(1);
       // Once is enough, and nothing is invented or pushed out.
-      expect(v.recordConfirmingSource("one" as MemoryId, "m-2")).toBe(false);
+      expect(v.recordConfirmingSource("one" as MemoryId, "m-2", [])).toBe(false);
       v.insertMemory(makeMemory({ id: "bare" as MemoryId, body: "bare body" }));
-      expect(v.recordConfirmingSource("bare" as MemoryId, "m-2")).toBe(false);
+      expect(v.recordConfirmingSource("bare" as MemoryId, "m-2", [])).toBe(false);
       expect(sources("bare")).toBeUndefined();
       const full = Array.from({ length: 16 }, (_, index) => `m-${String(index)}`);
       v.insertMemory(sourced("full", full));
-      expect(v.recordConfirmingSource("full" as MemoryId, "m-new")).toBe(false);
-      expect(sources("full")).toEqual(full);
-      expect(v.recordConfirmingSource("missing" as MemoryId, "m-2")).toBe(false);
+      // A full list lets its oldest source give way, never the first one nor a kept one.
+      expect(v.recordConfirmingSource("full" as MemoryId, "m-new", ["m-1"])).toBe(true);
+      expect(sources("full")).toEqual(["m-0", "m-1", ...full.slice(3), "m-new"]);
+      v.insertMemory(sourced("kept", full));
+      expect(v.recordConfirmingSource("kept" as MemoryId, "m-new", full)).toBe(false);
+      expect(sources("kept")).toEqual(full);
+      expect(v.recordConfirmingSource("missing" as MemoryId, "m-2", [])).toBe(false);
     } finally {
       v.close();
     }

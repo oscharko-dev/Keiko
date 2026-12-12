@@ -1691,6 +1691,58 @@ describe("learning leaves body-free evidence", () => {
     },
   );
 
+  it.each([
+    {
+      choice: "I chose cork for the walls.",
+      repeated: "I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      ask: "Besides cork, what else did I choose in that message?",
+    },
+    {
+      choice: "Ich wähle Kork für die Wände.",
+      repeated: "Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+      ask: "Was habe ich außer Kork in derselben Nachricht noch gewählt?",
+    },
+  ])(
+    "recalls a decision stated beside one whose sources are full ($companion)",
+    { timeout: 60_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, []), request, ctx, "gpt-test", "ok");
+      };
+      for (let index = 0; index < 16; index += 1) await sayIn(row.choice);
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      expect(live()[0]?.provenance.sourceMessageIds).toHaveLength(16);
+      await sayIn(row.repeated);
+      const named = live().find((record) => record.body !== row.companion);
+      const companion = live().find((record) => record.body === row.companion);
+      const sources = named?.provenance.sourceMessageIds ?? [];
+      expect(sources).toHaveLength(16);
+      expect(sources[0]).toBe("turn-1");
+      expect(sources.at(-1)).toBe("turn-17");
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live() },
+      );
+      expect(recalled.included.map(({ memoryId }) => memoryId)).toEqual([named?.id, companion?.id]);
+    },
+  );
+
   it(
     "keeps the message of a reason past repeats that joined the sources later",
     { timeout: 60_000 },

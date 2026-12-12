@@ -1623,9 +1623,9 @@ function buildStore(db: DatabaseSync, opts: ResolvedOptions): MemoryVaultStore {
     ...buildMemoryMutators(db, opts),
     ...buildEdgeAndEmbeddingOps(db, opts),
     ...buildTombstoneAndAccessOps(db, opts),
-    recordConfirmingSource: (id, sourceMessageId): boolean =>
+    recordConfirmingSource: (id, sourceMessageId, kept): boolean =>
       withSidecarHardening(opts, () =>
-        appendConfirmingSourceRow(db, id, sourceMessageId, opts.cipher),
+        appendConfirmingSourceRow(db, id, { sourceMessageId, kept }, opts.cipher),
       ),
     recordLearnedConfirmation: (id, conversationId, position, nowMs): boolean =>
       withSidecarHardening(opts, () =>
