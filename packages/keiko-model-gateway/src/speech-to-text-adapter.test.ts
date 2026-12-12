@@ -2,11 +2,21 @@ import { describe, expect, it, vi } from "vitest";
 import { classifyDispatchError, requestSpeechToText } from "./speech-to-text-adapter.js";
 import { OutboundHttpEgressError } from "./http.js";
 import { GATEWAY_VOICE_TIMEOUT_FLOOR_MS } from "./resilience.js";
-import type { ModelGatewayLogEvent } from "./observability.js";
+import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
+
+// The sink also receives the transport lines of the request (`http.gateway.*`); these tests pin the
+// adapter's own.
+function adapterLines(events: ModelGatewayLogEvent[]): ModelGatewayLogSink {
+  return {
+    write: (event): void => {
+      if (!event.op.startsWith("http.gateway.")) events.push(event);
+    },
+  };
+}
 
 // A recognizable ASCII audio marker so we can locate the binary `file` part inside the multipart
 // body the adapter builds, without depending on real audio bytes.
@@ -52,7 +62,7 @@ describe("requestSpeechToText", () => {
       audio: AUDIO,
       mimeType: "audio/wav",
       correlationId: "corr-stt-http-status",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => new Response("private provider rejection", { status: 422 })),
     });
     expect(events[0]?.extra).toMatchObject({ audioFormat: "wav", audioBytes: AUDIO.byteLength });
@@ -124,11 +134,7 @@ describe("requestSpeechToText", () => {
       mimeType: "audio/ogg",
       language: "de-DE",
       correlationId: "corr-stt-language",
-      log: {
-        write(event): void {
-          events.push(event);
-        },
-      },
+      log: adapterLines(events),
       fetchImpl,
     });
     expect(outcome.ok).toBe(true);
@@ -220,11 +226,7 @@ describe("requestSpeechToText", () => {
       audio: AUDIO,
       mimeType: "audio/ogg",
       language: "de",
-      log: {
-        write: (event): void => {
-          events.push(event);
-        },
-      },
+      log: adapterLines(events),
       fetchImpl: mockFetch(async (_url, init) => {
         body = await bodyToText(init);
         return ok({ text: "hallo" });
@@ -251,7 +253,7 @@ describe("requestSpeechToText", () => {
       audio: AUDIO,
       mimeType: "audio/ogg",
       language: "",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(async (_url, init) => {
         body = await bodyToText(init);
         return ok({ text: "hallo" });
@@ -279,7 +281,7 @@ describe("requestSpeechToText", () => {
       mimeType: "audio/ogg",
       language: "abc-12345678-12345678-12345678-1234",
       correlationId: "corr-stt-language-boundary",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(async (_url, init) => {
         body = await bodyToText(init);
         return ok({ text: "hallo" });
@@ -382,7 +384,7 @@ describe("requestSpeechToText", () => {
       audio: AUDIO,
       mimeType: "audio/wav",
       correlationId: "corr-stt-segments",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() =>
         ok({
           text: " Füge eine Option hinzu und führe die T\nests aus.\n",
@@ -420,7 +422,7 @@ describe("requestSpeechToText", () => {
       modelId: "keiko-stt",
       audio: AUDIO,
       mimeType: "audio/webm",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => ok(body)),
     });
     expect(outcome).toEqual({ ok: true, value: { transcript: "first line\nsecond line" } });
@@ -648,7 +650,7 @@ describe("requestSpeechToText", () => {
       audio: AUDIO,
       mimeType: "audio/webm",
       correlationId: "corr-stt-timeout",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => {
         throw new DOMException("timed out", "TimeoutError");
       }),
@@ -681,7 +683,7 @@ describe("requestSpeechToText", () => {
       audio: AUDIO,
       mimeType: "audio/webm",
       correlationId: "corr-stt-rate-limit",
-      log: { write: (event): void => void events.push(event) },
+      log: adapterLines(events),
       fetchImpl: mockFetch(() => new Response("", { status: 429 })),
     });
     expect(outcome).toEqual({ ok: false, kind: "rate-limited" });

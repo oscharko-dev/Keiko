@@ -48,6 +48,7 @@ import {
   type RepositoryCredential,
   type RepositoryEcosystem,
 } from "./repositoryRelayTargets.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
 /**
  * Repository credentials of a native coding run, kept out of the run (#4522). A run builds a Maven
@@ -186,6 +187,8 @@ export interface RepositoryRelayUpstreamRequest {
   readonly allowPrivateNetwork: boolean;
   /** Whether this hop may reach a loopback address (on a port that is not denied). */
   readonly allowLoopback: boolean;
+  /** The run the exchange belongs to. */
+  readonly correlationId: string;
 }
 
 export type RepositoryRelayUpstream = (
@@ -218,6 +221,8 @@ export function egressRepositoryRelayUpstream(
       // The ceiling; the relay's own watchdog ends an upstream that goes quiet long before it.
       timeoutMs: REPOSITORY_RELAY_UPSTREAM_TOTAL_MS,
       signal: request.signal,
+      log: processServerLogSink(),
+      logContext: { correlationId: request.correlationId },
     });
 }
 
@@ -712,6 +717,7 @@ async function sendHop(
       headers,
       signal: context.signal,
       deniedLoopbackPorts: ownPorts(target.ownOrigin),
+      correlationId: target.runId,
       ...hop.network,
     });
   } catch (error) {

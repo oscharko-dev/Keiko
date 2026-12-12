@@ -44,6 +44,8 @@ import {
   portableImpactMetadataValid,
   portableReleaseImpactCatalog,
 } from "./update-preflight-portable-impact.js";
+import { processServerLogSink } from "./process-log-sink.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 
 const MAX_CHECKSUM_BYTES = 32_000;
 const UPDATE_PREFLIGHT_TIMEOUT_MS = 8_000;
@@ -98,6 +100,7 @@ async function fetchTextAsset(
   asset: GitHubAsset,
   maxBytes: number,
   deadlineAt: number,
+  correlationId: string | undefined,
 ): Promise<TextAsset | undefined> {
   const response = await fetchGitHubReleaseAsset(asset.downloadUrl, (url) =>
     fetchWithPortableRetry(
@@ -106,6 +109,8 @@ async function fetchTextAsset(
           method: "GET",
           headers: { Accept: "application/octet-stream", "User-Agent": "Keiko" },
           fetchImpl: deps.gatewayReadinessFetch,
+          log: deps.activityLog ?? processServerLogSink(),
+          logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
           timeoutMs: Math.max(1, Math.min(UPDATE_PREFLIGHT_TIMEOUT_MS, deadlineAt - Date.now())),
           maxResponseBytes: maxBytes,
           egress: currentGatewayEgressConfig(deps),
@@ -397,7 +402,7 @@ async function readAssetSafely(
   correlationId: string | undefined,
 ): Promise<TextAsset | undefined> {
   try {
-    return await fetchTextAsset(deps, asset, maxBytes, deadlineAt);
+    return await fetchTextAsset(deps, asset, maxBytes, deadlineAt, correlationId);
   } catch (error) {
     if (error instanceof PortableAssetRedirectError) {
       recordPortableRedirectRefusal(

@@ -13,6 +13,7 @@ import {
   type RealtimeNegotiationRequest,
 } from "./realtime-voice-adapter.js";
 import { OutboundHttpEgressError } from "./http.js";
+import type { ModelGatewayLogEvent } from "./observability.js";
 
 const SECRET_API_KEY = ["sk-", "test-keiko-realtime-1234567890abcdef"].join("");
 const ENDPOINT = "https://realtime.example.invalid/v1";
@@ -732,5 +733,30 @@ describe("requestRealtimeNegotiation", () => {
     expect(json).not.toContain(SECRET_API_KEY);
     expect(json).not.toContain(ENDPOINT);
     expect(json).not.toContain("UDP/TLS/RTP/SAVPF");
+  });
+});
+
+describe("what a failed negotiation leaves in the Activity Log", () => {
+  it("names the transport failure under the session's correlation id, without SDP or key", async () => {
+    const events: ModelGatewayLogEvent[] = [];
+
+    const outcome = await requestConfiguredRealtimeNegotiation({
+      endpoint: ENDPOINT,
+      apiKey: SECRET_API_KEY,
+      modelId: "gpt-realtime",
+      offerSdp: OFFER_SDP,
+      timeoutMs: 1_000,
+      correlationId: "voice-0001",
+      log: { write: (event) => events.push(event) },
+      fetchImpl: mockFetch(() => Promise.reject(new TypeError("fetch failed"))),
+    });
+
+    expect(outcome.ok).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({ op: "http.gateway.fetch.failed", correlationId: "voice-0001" }),
+    );
+    const written = JSON.stringify(events);
+    expect(written).not.toContain(SECRET_API_KEY);
+    expect(written).not.toContain("UDP/TLS/RTP");
   });
 });

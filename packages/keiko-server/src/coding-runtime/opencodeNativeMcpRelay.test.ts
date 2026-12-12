@@ -169,6 +169,7 @@ it("routes local and token-backed servers through the shared manager and revokes
     headers: { "content-type": "application/json" },
     body: new TextEncoder().encode("{}"),
     signal: new AbortController().signal,
+    correlationId: "shared-run",
   };
   await bound?.target.upstream?.(bound.target.url, request);
   expect(serve).toHaveBeenCalledOnce();
@@ -238,6 +239,7 @@ it("withdraws all native relay capabilities once before requesting uncertain-wri
     headers: {},
     body: new TextEncoder().encode("{}"),
     signal: new AbortController().signal,
+    correlationId: "shared-run",
   });
   expect(recover).toHaveBeenCalledOnce();
   expect(bound?.signal.aborted).toBe(true);

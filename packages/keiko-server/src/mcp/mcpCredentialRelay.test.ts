@@ -416,6 +416,7 @@ describe("a relayed MCP exchange (#3903 AC3)", () => {
         headers: {},
         body: new TextEncoder().encode(INITIALIZE),
         signal: new AbortController().signal,
+        correlationId: "relay-run",
       }),
     ).rejects.toThrow();
     expect(upstream.seen).toEqual([]);

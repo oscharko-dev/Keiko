@@ -77,6 +77,7 @@ import {
   type ServerDiagnosticSink,
 } from "./diagnostics-log.js";
 import { getServerLogger } from "./observability/index.js";
+import { processServerLogSink } from "./process-log-sink.js";
 
 // The single loopback path the BFF WebSocket upgrade is re-opened for. Every other upgrade keeps the
 // hard 404 + socket.destroy() default (server.ts).
@@ -359,7 +360,8 @@ function buildNegotiationRequest(
   offerSdp: string,
   deps: UiHandlerDeps,
   signal: AbortSignal,
-  safetyIdentifier?: string,
+  safetyIdentifier: string | undefined,
+  correlationId: string,
 ): RealtimeNegotiationRequest | undefined {
   const tuning = realtimeSessionTuning(config, provider);
   if (tuning === undefined) return undefined;
@@ -382,6 +384,8 @@ function buildNegotiationRequest(
     offerSdp,
     signal,
     timeoutMs: Math.min(provider.timeoutMs, REALTIME_NEGOTIATION_TIMEOUT_MS),
+    log: deps.activityLog ?? processServerLogSink(),
+    correlationId,
     ...(egress !== undefined ? { egress } : {}),
   };
 }
@@ -897,7 +901,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     }
   }
 
-  private buildNegotiate(deps: UiHandlerDeps): NegotiateFn {
+  private buildNegotiate(deps: UiHandlerDeps, correlationId: string): NegotiateFn {
     return async (
       offerSdp: string,
       chatContext: VoiceSessionChatContext | undefined,
@@ -921,6 +925,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
         deps,
         signal,
         safetyIdentifier,
+        correlationId,
       );
       if (negotiationRequest === undefined) return { ok: false, kind: "unsupported-model" };
       return await negotiate(negotiationRequest);
@@ -1037,7 +1042,7 @@ class VoiceControlPlaneImpl implements VoiceControlPlane {
     const voice = resolveVoiceCapability(currentGatewayConfig(deps) ?? { providers: [] }, {
       policyDisabled: isVoiceDisabledByPolicy(deps.env),
     });
-    const negotiate = this.buildNegotiate(deps);
+    const negotiate = this.buildNegotiate(deps, correlationId);
     const socket: VoiceControlSocket = {
       send: (data) => {
         ws.send(data);

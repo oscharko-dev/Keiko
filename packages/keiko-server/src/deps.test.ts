@@ -311,6 +311,7 @@ describe("the repository credential relay of the deps graph (#4522)", () => {
           method: "GET",
           headers: {},
           signal: AbortSignal.timeout(5_000),
+          correlationId: "relay-run",
           deniedLoopbackPorts: [9],
           allowPrivateNetwork: true,
           allowLoopback: true,

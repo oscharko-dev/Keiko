@@ -21,6 +21,7 @@ import {
   type ActivityCountFields,
 } from "../activity-line-fields.js";
 import { RelayCapabilityStore, relayCredentialSpellings } from "../relay/relayCapabilityStore.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
 /**
  * Static credentials of a remote MCP server (#3903 AC3), kept out of the runtime. A registry entry
@@ -289,6 +290,8 @@ export interface McpUpstreamRequest {
   readonly headers: Readonly<Record<string, string>>;
   readonly body?: Uint8Array<ArrayBuffer> | undefined;
   readonly signal: AbortSignal;
+  /** The run the exchange belongs to. */
+  readonly correlationId: string;
 }
 
 export type McpRelayUpstream = (url: string, request: McpUpstreamRequest) => Promise<Response>;
@@ -306,6 +309,8 @@ export function egressMcpRelayUpstream(
       egress: { ...egress(), denyLoopback: true, pinProxiedConnectTarget: true },
       maxResponseBytes: MCP_RELAY_RESPONSE_MAX_BYTES,
       signal: request.signal,
+      log: processServerLogSink(),
+      logContext: { correlationId: request.correlationId },
     });
 }
 
@@ -516,6 +521,7 @@ async function exchange(
     headers: upstreamHeaders(request, admission.target),
     ...(body === undefined ? {} : { body }),
     signal,
+    correlationId: admission.target.runId,
   });
   if (upstream.status >= 300 && upstream.status < 400) {
     await upstream.body?.cancel();

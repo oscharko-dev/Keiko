@@ -85,8 +85,13 @@ function port(
 
 const loaded = (): SkillSourceRegistry => ({ state: "loaded", sources: [SOURCE] });
 
+// The reads leave their transport lines on the same sink.
+function ownRecords(records: readonly ServerLogEvent[]): readonly ServerLogEvent[] {
+  return records.filter((record) => record.op === "coding-runtime.remote-skills.admitted");
+}
+
 function lines(records: readonly ServerLogEvent[]): readonly Readonly<Record<string, unknown>>[] {
-  return records.map((record) =>
+  return ownRecords(records).map((record) =>
     expectActivityLogProof(
       "coding-runtime.remote-skills.admitted.emitted-line",
       formatActivityLogProofLine(record),
@@ -237,7 +242,7 @@ describe("the operator's remote skill sources (#3903 AC3)", () => {
     expect(failed).toMatchObject({ scope: "source", state: "source-failed" });
     expect(failed?.frames).toEqual(expect.any(Array));
     expect(invalid).toMatchObject({ scope: "source", state: "index-invalid" });
-    expect(records.every((record) => record.level === "warn")).toBe(true);
+    expect(ownRecords(records).every((record) => record.level === "warn")).toBe(true);
   });
 
   // #3907 AC10: without a network every fetch could run into its own timeout, one source after the

@@ -56,6 +56,7 @@ import {
   type AliveControlSocket,
   type VoiceControlPlane,
 } from "./voice-realtime.js";
+import { processServerLogSink } from "./process-log-sink.js";
 
 export const VOICE_LIVE_TRANSCRIBE_PATH = "/api/voice/transcribe/live";
 
@@ -181,6 +182,7 @@ function buildLiveDictationNegotiationRequest(
   deps: UiHandlerDeps,
   signal: AbortSignal,
   transcriptionLanguage: string | undefined,
+  correlationId: string,
 ): RealtimeNegotiationRequest {
   const egress = provider.egress ?? currentGatewayEgressConfig(deps);
   return {
@@ -199,6 +201,8 @@ function buildLiveDictationNegotiationRequest(
     offerSdp,
     signal,
     timeoutMs: Math.min(provider.timeoutMs, LIVE_DICTATION_NEGOTIATION_TIMEOUT_MS),
+    log: deps.activityLog ?? processServerLogSink(),
+    correlationId,
     ...(egress !== undefined ? { egress } : {}),
   };
 }
@@ -514,6 +518,7 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
   private buildNegotiate(
     deps: UiHandlerDeps,
     language: string | undefined,
+    correlationId: string,
   ): LiveDictationNegotiateFn {
     return async (offerSdp: string, signal: AbortSignal): Promise<RealtimeNegotiationOutcome> => {
       const config = currentGatewayConfig(deps);
@@ -533,6 +538,7 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
           deps,
           signal,
           language,
+          correlationId,
         ),
       );
     };
@@ -630,7 +636,7 @@ class VoiceLiveDictationPlaneImpl implements VoiceControlPlane {
       state.connection = new VoiceLiveDictationConnection(
         ws,
         session,
-        this.buildNegotiate(deps, session.transcriptionLanguage),
+        this.buildNegotiate(deps, session.transcriptionLanguage, correlationId),
         deps.redactor,
         deps.diagnostics,
         correlationId,

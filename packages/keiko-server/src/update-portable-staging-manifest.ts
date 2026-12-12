@@ -52,6 +52,8 @@ import {
   verifiedWindowsGenerationManifestBinding,
   type WindowsGenerationBinding,
 } from "./update-portable-windows-generation.js";
+import { processServerLogSink } from "./process-log-sink.js";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 
 export interface PortableStageAssets {
   readonly release: PortableRelease;
@@ -190,6 +192,8 @@ function fetchOptions(
     headers: { Accept: extra.accept, "User-Agent": "Keiko" },
     timeoutMs: UPDATE_DOWNLOAD_TIMEOUT_MS,
     maxResponseBytes: extra.maxBytes,
+    log: processServerLogSink(),
+    logContext: { correlationId: UNKNOWN_CORRELATION_ID },
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
     ...(egress === undefined ? {} : { egress }),
     ...(extra.signal === undefined ? {} : { signal: extra.signal }),

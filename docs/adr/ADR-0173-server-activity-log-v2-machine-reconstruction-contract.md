@@ -562,7 +562,14 @@ analyzed failure evidence, including bound seed data and safe failure-site frame
 4. It isolates its sink. A throwing `write` is caught and counted as `port-sink-failed` in the loss
    ledger, every time and not only the first. An event handed to a port with no sink wired is
    counted as `port-unwired`, so a missed composition edge is visible instead of silent.
+   Every production `gatewayFetch` call therefore names its sink and correlation id, including the
+   update checks, the voice negotiations and the credential relays;
+   `tests/outbound-request-log-wiring.test.ts` fails on a call that does not.
 5. It reports a failing sink once per sink instance, on the independent process-warning channel.
+
+A step that the code recovers from is `info`; the line that ends the attempt carries the `warn`. The
+embedding compatibility ladder follows this: its minimal-shape retry is `info`, and only a rejected
+minimal shape, a degraded array or a failed request warns.
 
 **Loss is counted, never silent (#3532).** One bounded, process-wide loss ledger lives in the
 contracts leaf, so every layer can reach it without a dependency edge that points the wrong way.

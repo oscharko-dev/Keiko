@@ -30,6 +30,7 @@ import {
   type SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
 import { SECURE_WORKSPACE_TEXT_READ_MAX_BYTES } from "./secureWorkspaceTextReadProtocol.js";
+import { processServerLogSink } from "../process-log-sink.js";
 
 /**
  * The repository's own working instructions, attached to every coding run as labelled, untrusted
@@ -607,6 +608,8 @@ async function remoteText(
       egress: { ...pull.egress(), denyLoopback: true, pinProxiedConnectTarget: true },
       timeoutMs: REMOTE_FETCH_TIMEOUT_MS,
       maxResponseBytes: REMOTE_SOURCE_MAX_BYTES,
+      log: input.activityLog ?? processServerLogSink(),
+      logContext: { correlationId: request.runId },
       ...(pull.fetchImpl === undefined ? {} : { fetchImpl: pull.fetchImpl }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });
