@@ -3647,6 +3647,55 @@ describe("sendDesktopChatStream — correlation id threading", () => {
     }
   });
 
+  // Codex review #5: a turn that waited behind the same chat's running turn opens its stream
+  // early, so its STREAMING_UNSUPPORTED refusal arrives as a frame and must keep the fallback.
+  it("keeps the buffered fallback for an unsupported-stream frame before any output", async () => {
+    const encoder = new TextEncoder();
+    const frame =
+      'event: error\ndata: {"code":"STREAMING_UNSUPPORTED","message":"no stream","correlationId":"queued-unsupported-0001"}\n\n';
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller): void {
+        controller.enqueue(encoder.encode(": keep-alive\n\n" + frame));
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    const handlers = makeStreamHandlers();
+    const pending = sendDesktopChatStream(
+      { chatId: "c7", projectPath: "/repo", content: "hello" },
+      new AbortController().signal,
+      handlers,
+    );
+    await expect(pending).rejects.toBeInstanceOf(StreamingUnavailableError);
+    await expect(pending).rejects.toMatchObject({ correlationId: "queued-unsupported-0001" });
+    expect(handlers.onError).not.toHaveBeenCalled();
+  });
+
+  it("reports an unsupported-stream frame after output as a stream error", async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller): void {
+        controller.enqueue(
+          encoder.encode(
+            'event: token\ndata: {"text":"Hallo"}\n\nevent: error\ndata: {"code":"STREAMING_UNSUPPORTED","message":"no stream"}\n\n',
+          ),
+        );
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    const handlers = makeStreamHandlers();
+    await sendDesktopChatStream(
+      { chatId: "c8", projectPath: "/repo", content: "hello" },
+      new AbortController().signal,
+      handlers,
+    );
+    expect(handlers.onToken).toHaveBeenCalledWith("Hallo");
+    expect(handlers.onError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "STREAMING_UNSUPPORTED" }),
+    );
+  });
+
   it("keeps the exact request correlation id on a non-envelope pre-stream ApiError", async () => {
     // #3241 review — a well-formed-ID match also passes if the thrown error carries a SECOND,
     // unrelated generated id instead of the id the request actually sent. Read the id off the

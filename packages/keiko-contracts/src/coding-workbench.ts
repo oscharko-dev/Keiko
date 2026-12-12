@@ -270,6 +270,7 @@ export type CodingWorkbenchRuntimeEventKind =
   | "observation-streamed"
   | "native-retry-changed"
   | "native-subagents-changed"
+  | "native-mcp-starting-changed"
   | "native-agent-models-refused"
   | "permission-requested"
   | "diff-summarized"
@@ -291,6 +292,7 @@ export const CODING_WORKBENCH_RUNTIME_EVENT_KINDS: readonly CodingWorkbenchRunti
     "observation-streamed",
     "native-retry-changed",
     "native-subagents-changed",
+    "native-mcp-starting-changed",
     "native-agent-models-refused",
     "permission-requested",
     "diff-summarized",
@@ -795,6 +797,12 @@ export interface CodingWorkbenchRuntimeEvent {
    * the run's own session is idle (U-52). A count, never a name or text; 0 clears.
    */
   readonly activeSubagentCount?: number | undefined;
+  /**
+   * Required only on native-mcp-starting-changed: how many of the MCP servers selected for the run
+   * are still starting while Keiko holds the run's first prompt for their tools (owner decision
+   * 2026-12-12, slow MCP servers). A count, never a server name; 0 clears.
+   */
+  readonly startingMcpServerCount?: number | undefined;
   /**
    * Required only on native-agent-models-refused (U-53): how many per-agent model settings of the
    * repository the run did not use because the Model Gateway does not serve the model. A count,

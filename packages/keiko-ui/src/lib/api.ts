@@ -210,6 +210,9 @@ import {
   type DesktopChatStreamReadConsentEvent,
   type DesktopChatStreamToolExchangeEvent,
   type DesktopChatStreamWriteApprovalEvent,
+  type DesktopChatModelStatusState,
+  type DesktopChatModelStatusView,
+  type DesktopChatStreamModelProgressEvent,
   type GitChangeConnectResponse,
   type GitChangeRefreshResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -232,6 +235,7 @@ import {
   isRecordValue,
 } from "./api-shared-primitives";
 import { withWorkbenchSlot } from "./workbench-slot";
+import { secureRandomId } from "./secure-random";
 
 export { ApiError, GITHUB_ISSUE_BINDING_ID_MAX_CHARS, isBoundedText, isRecordValue };
 export { SHA256_HEX } from "./api-shared-primitives";
@@ -1617,6 +1621,25 @@ function pendingApprovalLeaseHeaders(
   return clientTurnId === undefined || !retain ? {} : { "x-keiko-chat-pending-lease": "bounded" };
 }
 
+// A buffered Chat request (send, regeneration, grounded answer) names a random status key the
+// window polls while the request is open (Codex review #11): one per request, made from its own
+// abort signal, so a second request for the same chat never reads another request's retry state.
+const chatModelStatusKeys = new WeakMap<AbortSignal, string>();
+
+/** The status key of the buffered Chat request that `signal` cancels. */
+export function chatModelStatusKey(signal: AbortSignal): string {
+  let key = chatModelStatusKeys.get(signal);
+  if (key === undefined) {
+    key = secureRandomId("status");
+    chatModelStatusKeys.set(signal, key);
+  }
+  return key;
+}
+
+function chatModelStatusHeaders(signal: AbortSignal | undefined): Record<string, string> {
+  return signal === undefined ? {} : { "x-keiko-chat-status-key": chatModelStatusKey(signal) };
+}
+
 export async function sendDesktopChat(
   input: SendDesktopChatInput,
   signal?: AbortSignal,
@@ -1629,7 +1652,10 @@ export async function sendDesktopChat(
       method: "POST",
       body: JSON.stringify(input),
       signal: signal ?? null,
-      headers: pendingApprovalLeaseHeaders(input.clientTurnId, retainPendingApproval),
+      headers: {
+        ...pendingApprovalLeaseHeaders(input.clientTurnId, retainPendingApproval),
+        ...chatModelStatusHeaders(signal),
+      },
     },
     undefined,
     correlationId,
@@ -1708,7 +1734,25 @@ export async function regenerateDesktopChat(
     method: "POST",
     body: JSON.stringify(input),
     signal: signal ?? null,
+    headers: chatModelStatusHeaders(signal),
   });
+}
+
+/**
+ * Whether the buffered Chat request with this status key waits through an overloaded gateway
+ * (Codex review 2026-12-12). Read while that request is open; anything but `retrying` is waiting.
+ */
+export async function readDesktopChatModelStatus(
+  statusKey: string,
+  signal?: AbortSignal,
+): Promise<DesktopChatModelStatusView> {
+  const value = await fetchJson<unknown>(
+    `/api/desktop/chat/model-status?statusKey=${encodeURIComponent(statusKey)}`,
+    { signal: signal ?? null },
+  );
+  const state =
+    typeof value === "object" && value !== null ? (value as { state?: unknown }).state : undefined;
+  return { state: state === "retrying" ? "retrying" : "waiting" };
 }
 
 // ---------------------------------------------------------------------------
@@ -1743,6 +1787,10 @@ export interface StreamHandlers {
   readonly onStarted?: (correlationId: string) => void;
   /** The turn has waited long for a free connection (`true`), or got one after such a wait. */
   readonly onConnectionWaiting?: (waiting: boolean) => void;
+  /** The gateway rides out an overloaded model service (`retrying`) or answered again. */
+  readonly onModelStatus?: (state: DesktopChatModelStatusState) => void;
+  /** Counts only: how far the model got in the turn's current step, for the speed indicator. */
+  readonly onModelProgress?: (progress: DesktopChatStreamModelProgressEvent["data"]) => void;
   readonly onToken: (text: string) => void;
   readonly onDone: (payload: SseDonePayload) => void;
   readonly onError: (payload: SseErrorPayload) => void;
@@ -1797,6 +1845,26 @@ async function loadDesktopChatStreamEventGuard(): Promise<DesktopChatStreamEvent
   return wire.isDesktopChatStreamEvent;
 }
 
+// A handler set without a model-status listener simply ignores the notice.
+function notifyModelStatus(handlers: StreamHandlers, state: DesktopChatModelStatusState): void {
+  if (handlers.onModelStatus !== undefined) handlers.onModelStatus(state);
+}
+
+type ModelStreamEvent = Extract<
+  DesktopChatStreamEvent,
+  { readonly event: "model-status" | "model-progress" }
+>;
+
+function isModelStreamEvent(event: DesktopChatStreamEvent): event is ModelStreamEvent {
+  return event.event === "model-status" || event.event === "model-progress";
+}
+
+// What the gateway and the model report about the turn, beside its text.
+function dispatchModelStreamEvent(candidate: ModelStreamEvent, handlers: StreamHandlers): void {
+  if (candidate.event === "model-status") notifyModelStatus(handlers, candidate.data.state);
+  else handlers.onModelProgress?.(candidate.data);
+}
+
 // Dispatches a parsed SSE (event, data) pair to the appropriate handler.
 function dispatchSseEvent(
   eventName: DesktopChatStreamEventType | undefined,
@@ -1806,6 +1874,10 @@ function dispatchSseEvent(
 ): void {
   const candidate = { event: eventName, data: parsed };
   if (!isStreamEvent(candidate)) throw malformedDesktopChatStreamError();
+  if (isModelStreamEvent(candidate)) {
+    dispatchModelStreamEvent(candidate, handlers);
+    return;
+  }
   switch (candidate.event) {
     case "tool-write-approval":
     case "tool-read-consent":
@@ -1941,6 +2013,10 @@ function terminalAwareHandlers(handlers: StreamHandlers, onTerminal: () => void)
     ...(handlers.onWriteApproval === undefined
       ? {}
       : { onWriteApproval: handlers.onWriteApproval }),
+    ...(handlers.onModelStatus === undefined ? {} : { onModelStatus: handlers.onModelStatus }),
+    ...(handlers.onModelProgress === undefined
+      ? {}
+      : { onModelProgress: handlers.onModelProgress }),
     onDone: (payload): void => {
       onTerminal();
       handlers.onDone(payload);
@@ -2074,7 +2150,60 @@ async function streamDesktopChatTurn(
   }
 
   handlers.onStarted?.(responseCorrelationId);
-  await consumeSseStream(res.body, signal, handlers, responseCorrelationId, isStreamEvent);
+  const watched = unsupportedBeforeOutput(handlers);
+  await consumeSseStream(res.body, signal, watched.handlers, responseCorrelationId, isStreamEvent);
+  throwIfUnsupportedBeforeOutput(watched.unsupported(), responseCorrelationId);
+}
+
+function throwIfUnsupportedBeforeOutput(
+  unsupported: SseErrorPayload | undefined,
+  responseCorrelationId: string,
+): void {
+  if (unsupported === undefined) return;
+  const unavailable = new StreamingUnavailableError(unsupported.code, unsupported.message);
+  unavailable.correlationId = unsupported.correlationId ?? responseCorrelationId;
+  throw unavailable;
+}
+
+// A turn that waited behind the same chat's running turn opens its stream early to keep the
+// connection alive (Codex review #5). Its STREAMING_UNSUPPORTED refusal then arrives as an SSE
+// error frame instead of a JSON status, so the same buffered fallback stays available when no
+// output was delivered yet.
+function unsupportedBeforeOutput(handlers: StreamHandlers): {
+  readonly handlers: StreamHandlers;
+  readonly unsupported: () => SseErrorPayload | undefined;
+} {
+  let delivered = false;
+  let unsupported: SseErrorPayload | undefined;
+  const mark =
+    <A extends unknown[]>(handler: ((...args: A) => void) | undefined) =>
+    (...args: A): void => {
+      delivered = true;
+      handler?.(...args);
+    };
+  return {
+    handlers: {
+      ...handlers,
+      onToken: mark(handlers.onToken),
+      ...(handlers.onToolExchange === undefined
+        ? {}
+        : { onToolExchange: mark(handlers.onToolExchange) }),
+      ...(handlers.onReadConsent === undefined
+        ? {}
+        : { onReadConsent: mark(handlers.onReadConsent) }),
+      ...(handlers.onWriteApproval === undefined
+        ? {}
+        : { onWriteApproval: mark(handlers.onWriteApproval) }),
+      onError: (payload): void => {
+        if (!delivered && payload.code === "STREAMING_UNSUPPORTED") {
+          unsupported = payload;
+          return;
+        }
+        handlers.onError(payload);
+      },
+    },
+    unsupported: () => unsupported,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -3219,7 +3348,10 @@ export async function askGrounded(
       method: "POST",
       body: JSON.stringify(req),
       signal: signal ?? null,
-      headers: pendingApprovalLeaseHeaders(req.clientTurnId, retainPendingApproval),
+      headers: {
+        ...pendingApprovalLeaseHeaders(req.clientTurnId, retainPendingApproval),
+        ...chatModelStatusHeaders(signal),
+      },
     },
     undefined,
     correlationId,

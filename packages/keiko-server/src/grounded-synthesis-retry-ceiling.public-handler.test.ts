@@ -23,6 +23,7 @@ import {
   type GroundedSynthesisCallBudget,
 } from "./grounded-answer.js";
 import * as groundedSynthesis from "./grounded-answer.js";
+import { readBufferedChatModelStatus } from "./chat-buffered-model-status.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import {
   handleGroundedAsk,
@@ -71,6 +72,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const deps of disposals.splice(0)) await deps.dispose?.();
   resetServerLogger();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -172,6 +174,9 @@ function configuredRuntime(
   ownAssessment?: OwnAssessmentPolicy,
   maxOutputTokens = 1024,
   contextWindow = 32768,
+  // These proofs pin the two-call ceiling of a call that keeps the provider's attempt count; a
+  // grounded answer otherwise rides out an outage (owner decision 2026-12-12), proven below.
+  codingOutageWindowMs = 0,
 ): {
   readonly deps: UiHandlerDeps;
   readonly chatId: string;
@@ -190,6 +195,7 @@ function configuredRuntime(
   deps.gatewayConfig?.set(
     parseGatewayConfig({
       ...(ownAssessment === undefined ? {} : { groundedAnswers: { ownAssessment } }),
+      codingOutageWindowMs,
       providers: [
         {
           modelId: MODEL,
@@ -316,7 +322,11 @@ async function compatibilityLoopback(): Promise<{
   };
 }
 
-function route(chatId: string, content = "Explain src/Feature.ts"): RouteContext {
+function route(
+  chatId: string,
+  content = "Explain src/Feature.ts",
+  headers: IncomingMessage["headers"] = {},
+): RouteContext {
   const req = Readable.from([
     Buffer.from(
       JSON.stringify({
@@ -327,7 +337,7 @@ function route(chatId: string, content = "Explain src/Feature.ts"): RouteContext
       }),
     ),
   ]) as IncomingMessage;
-  req.headers = {};
+  req.headers = headers;
   return {
     req,
     res: new EventEmitter() as RouteContext["res"],
@@ -766,6 +776,71 @@ describe("the shared two-call ceiling across actual configured gateway synthesis
     } finally {
       await provider.close();
     }
+  });
+
+  // Owner decision 2026-12-12 (slow gateways): a grounded answer keeps waiting through a gateway
+  // outage, and the gateway's retries stay inside the logical synthesis attempt they retry.
+  // Codex review #4: the Chat window hears that Keiko keeps trying through the status key it sent.
+  it("rides out a gateway outage without spending the second synthesis call", async () => {
+    const requests = installProvider([TRANSIENT, TRANSIENT, TRANSIENT, TRANSIENT, CITED]);
+    const { deps, chatId } = configuredRuntime(0, undefined, undefined, 1024, 32768, 600_000);
+    const budgets = observeActualSynthesisBudgets();
+    const statusKey = "9c1e2d3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+    const provider = globalThis.fetch;
+    const statusAtRequest: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>((url, init) => {
+        statusAtRequest.push(readBufferedChatModelStatus(deps.store, statusKey).state);
+        return provider(url, init);
+      }),
+    );
+    // The gateway's retry backoff runs on virtual time (CodeRabbit review): only the timers are
+    // faked, and they advance until the answer settles.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const answer = { settled: false };
+    const pending = handleGroundedAsk(
+      route(chatId, undefined, { "x-keiko-chat-status-key": statusKey }),
+      deps,
+    ).finally(() => {
+      answer.settled = true;
+    });
+    while (!answer.settled) await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    const result = await pending;
+    expect(statusAtRequest.at(0)).toBe("waiting");
+    expect(statusAtRequest).toContain("retrying");
+    expect(readBufferedChatModelStatus(deps.store, statusKey).state).toBe("waiting");
+    expect(readPersistedActivityLog(stateDir)).toContain('"delivery":"polled-status"');
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ content: CITED });
+    expect(requests).toHaveLength(5);
+    const budget = budgets[0];
+    if (budget === undefined) throw new TypeError("Expected the actual synthesis budget");
+    expect(budget.completed()).toBe(1);
+    expect(budget.remaining()).toBe(1);
+    expect(readPersistedActivityLog(stateDir)).toContain('"op":"gateway.retry.scheduled"');
+  });
+
+  // Codex review #8: an attempt reset after unmeasured output is retried as the same logical
+  // synthesis attempt, so its reserved output leaves the logical grant. The citation repair is
+  // gated on that logical output, not on the physical total the usage evidence keeps.
+  it("repairs the citations of an answer recovered after an unmeasured reset", async () => {
+    const requests = installProvider([UNMEASURED_PARTIAL_FAULT, UNCITED, CITED]);
+    const { deps, chatId } = configuredRuntime(0, undefined, undefined, 1024, 32768, 600_000);
+    const result = await handleGroundedAsk(route(chatId), deps);
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ content: CITED });
+    expect(requests).toHaveLength(3);
+    const answer = result.body as GroundedAnswer;
+    if (answer.groundingKind !== "connected-context")
+      throw new TypeError("Expected folder grounding");
+    // The physical totals stay in the usage evidence: the reset attempt's reservation is charged.
+    const reset = requests[0];
+    if (reset === undefined) throw new TypeError("Expected the reset attempt");
+    expect(answer.contextPack.usage.modelOutputTokens).toBeGreaterThanOrEqual(
+      requestedOutputTokens(reset),
+    );
   });
 
   it("retains the default provider breaker for genuine dispatched provider failures", async () => {

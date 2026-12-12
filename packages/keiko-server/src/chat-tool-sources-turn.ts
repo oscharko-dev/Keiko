@@ -42,7 +42,7 @@ import {
   mcpChatTurnContext,
   type McpChatTurnOptions,
 } from "./mcp/mcpChatToolTurn.js";
-import type { McpChatCatalog } from "./mcp/mcpChatCatalogRuntime.js";
+import { holdMcpChatCatalog, type McpChatCatalog } from "./mcp/mcpChatCatalogRuntime.js";
 import {
   createJiraChatCatalogConsumerPort,
   type JiraChatCatalogContext,
@@ -267,6 +267,7 @@ class ChatSourcesToolTurn extends ChatToolTurn<ChatSourcesContext> {
             deps,
             context: () => context,
             tools: mcp.managed.tools,
+            retired: mcp.managed.retired,
             ...this.consentPorts(),
             ...sourceReviewPorts(primary, sourcePreparation, {
               writeExchange: (actionId) => this.writeExchange(actionId),
@@ -379,7 +380,7 @@ function primaryCatalog(
       });
 }
 
-export async function createChatSourcesToolTurn(
+export function createChatSourcesToolTurn(
   deps: UiHandlerDeps,
   modelId: string,
   message: ChatMessage,
@@ -388,6 +389,22 @@ export async function createChatSourcesToolTurn(
   mcp: McpChatCatalog,
   primaryKind: "jira" | "knowledge" = "jira",
 ): Promise<ChatToolTurnPort> {
+  // The catalog is held before the first await, so another server's drift cannot close it under
+  // the turn being built (Codex review #7).
+  return holdMcpChatCatalog(mcp, () =>
+    openChatSourcesToolTurn(deps, modelId, message, signal, correlationId, mcp, primaryKind),
+  );
+}
+
+async function openChatSourcesToolTurn(
+  deps: UiHandlerDeps,
+  modelId: string,
+  message: ChatMessage,
+  signal: AbortSignal,
+  correlationId: string | undefined,
+  mcp: McpChatCatalog,
+  primaryKind: "jira" | "knowledge",
+): Promise<ChatSourcesToolTurn> {
   const correlation = correlationIdOrUnknown(correlationId);
   const readinessFailure = chatModelToolReadiness(deps, modelId);
   if (readinessFailure !== undefined) {
@@ -414,7 +431,8 @@ export async function createChatSourcesToolTurn(
   );
   const remaining = Date.parse(authority.envelope.expiresAt) - Date.now();
   requireDispatch(remaining > 0, "denied", "authority-expired");
-  const sharedSignal = AbortSignal.any([signal, mcp.signal, AbortSignal.timeout(remaining)]);
+  // Only a settings change ends the turn; one server's drift retires just that server (#7).
+  const sharedSignal = AbortSignal.any([signal, mcp.revocation, AbortSignal.timeout(remaining)]);
   const common = { deps, message, signal: sharedSignal, correlationId: correlation };
   return new ChatSourcesToolTurn({
     ...common,

@@ -19,6 +19,8 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
+import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
 import { raceAbort } from "./abort-race.js";
 import {
   mappedConversationReadinessError,
@@ -26,7 +28,6 @@ import {
 } from "./conversation-readiness-admission.js";
 import { logChatCreationIntent } from "./store/chatCreationIntents.js";
 import { resolveRegisteredWorkspaceProjectPath } from "./workspace-root-identity.js";
-import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
 import {
   gitDescriptionSkillRefusal,
   parseExpectedSkillSelectionRevision,
@@ -2483,12 +2484,17 @@ function bufferedModelAtProviderBoundary(
   const model = deps.modelPortFactory(modelId);
   if (model === undefined)
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
-  // Every physical attempt, a gateway transport retry included, checks the session again.
-  return withChatTurnBrowserSessionAttempts(withChatContentPolicy(deps, model), deps, () => {
-    throw new ChatTurnSessionEndedRejection(
-      chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute),
-    );
-  });
+  // Every physical attempt, a gateway transport retry included, checks the session again; the
+  // outage window lets the turn ride out a gateway outage instead of failing it.
+  return withChatTurnBrowserSessionAttempts(
+    withChatOutageWindow(withChatContentPolicy(deps, model)),
+    deps,
+    () => {
+      throw new ChatTurnSessionEndedRejection(
+        chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute),
+      );
+    },
+  );
 }
 
 function desktopSkillCompactionReserve(
@@ -2829,8 +2835,10 @@ function settleProviderBoundaryRejection(
 }
 
 /** One Chat request's dependencies, bound to its paired browser session (#4673). */
-function chatTurnRequestDeps(requestDeps: UiHandlerDeps, req: IncomingMessage): UiHandlerDeps {
-  return withChatTurnBrowserSession(withMarkdownSkillRequestAuthority(requestDeps, req), req);
+// A buffered Chat turn's deps: its skill authority and model status (bufferedChatRequestDeps),
+// bound to the browser session that sent it.
+function chatTurnRequestDeps(requestDeps: UiHandlerDeps, ctx: RouteContext): UiHandlerDeps {
+  return withChatTurnBrowserSession(bufferedChatRequestDeps(ctx, requestDeps), ctx.req);
 }
 
 // One assembled attempt: plans the prompt from the CURRENT context profile, re-checks the provider
@@ -4309,7 +4317,7 @@ export async function handleSendDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const deps = chatTurnRequestDeps(requestDeps, ctx.req);
+  const deps = chatTurnRequestDeps(requestDeps, ctx);
   const cancellation = createChatApprovalRequest(ctx, deps, "desktop chat request cancelled");
   try {
     const parsed = await parseDesktopChatSend(ctx, deps, cancellation.signal);
@@ -5015,7 +5023,7 @@ export async function handleRegenerateDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const deps = chatTurnRequestDeps(requestDeps, ctx.req);
+  const deps = chatTurnRequestDeps(requestDeps, ctx);
   const cancellation = createRequestCancellation(ctx, "desktop regeneration cancelled");
   try {
     const prepared = await parseDesktopChatRegenerate(ctx, deps, cancellation.signal);

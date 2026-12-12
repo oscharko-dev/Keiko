@@ -871,6 +871,10 @@ interface StartBridgeControl {
       readonly promptsBefore: number;
     }[];
     readonly agentResponse?: () => Response;
+    /** `GET /api/mcp`: the runtime's MCP server status, read before the first prompt. */
+    readonly mcpStatus?: () => readonly Readonly<Record<string, unknown>>[];
+    /** How many `GET /api/mcp` reads the runtime answered, and prompts posted before each. */
+    readonly mcpStatusReads?: number[];
     /** `GET /api/agent`: the agents the runtime lists for the run's workspace (#3903 AC1). */
     readonly agentListing?: readonly Readonly<Record<string, unknown>>[];
     /** The slash command routes of a native run (C02): the listing and the session command. */
@@ -1601,6 +1605,10 @@ async function startBridgeFixture(
         return storedTurnPrompt(control.runControl, path, init.body);
       }
       return Promise.resolve(v2Envelope(promptReceipt(path, init?.body)));
+    }
+    if (path === "/api/mcp" && control?.runControl?.mcpStatus !== undefined) {
+      control.runControl.mcpStatusReads?.push(control.runControl.promptBodies.length);
+      return Promise.resolve(v2Envelope(control.runControl.mcpStatus()));
     }
     if (path === "/api/agent" && control?.runControl?.agentListing !== undefined) {
       return Promise.resolve(v2Envelope(control.runControl.agentListing));
@@ -3435,6 +3443,230 @@ describe("private OpenCode run control", () => {
         await Promise.allSettled([stopping]);
       } finally {
         indexStartFlag.hang = false;
+        await fixture.stop();
+      }
+    });
+  });
+
+  describe("the first prompt and the run's MCP servers (Codex review #6)", () => {
+    const DOCS_SERVER: McpServerDefinition = {
+      name: "docs",
+      description: undefined,
+      enabled: true,
+      transport: { kind: "local", command: ["docs-mcp"], environment: {} },
+      tools: { search: "read" },
+    };
+    interface McpFixture {
+      readonly fixture: Awaited<ReturnType<typeof startBridgeFixture>>;
+      readonly runControl: NonNullable<StartBridgeControl["runControl"]> & {
+        readonly promptBodies: string[];
+        readonly mcpStatusReads: number[];
+        readonly agentRequests: NonNullable<
+          NonNullable<StartBridgeControl["runControl"]>["agentRequests"]
+        >;
+      };
+      readonly activityLog: ReturnType<typeof createBufferedServerLogSink>;
+      /** Every starting MCP server count the Workbench was told, in order. */
+      readonly starting: number[];
+      /** Every operator diagnostic the run recorded. */
+      readonly diagnosticRecords: unknown[];
+    }
+    async function mcpFixture(
+      mcpStatus: () => readonly Readonly<Record<string, unknown>>[],
+    ): Promise<McpFixture> {
+      const activityLog = createBufferedServerLogSink();
+      const starting: number[] = [];
+      const diagnosticRecords: unknown[] = [];
+      const runControl = {
+        promptBodies: [] as string[],
+        abortSessions: [] as string[],
+        statusResponses: [{}, {}, {}, {}] as unknown[],
+        mcpStatus,
+        mcpStatusReads: [] as number[],
+        agentRequests: [] as NonNullable<
+          NonNullable<StartBridgeControl["runControl"]>["agentRequests"]
+        >,
+      };
+      const fixture = await startBridgeFixture(facade, undefined, {
+        mode: "autonomous-delivery",
+        readToolProfile: () => "native",
+        mcpPlatform: "linux",
+        mcpServers: () => [DOCS_SERVER],
+        activityLog,
+        runControl,
+        diagnostics: {
+          record: (record): void => {
+            diagnosticRecords.push(record);
+          },
+        },
+        safeActivity: {
+          arm: vi.fn(),
+          clear: vi.fn(),
+          ingest: (): boolean => true,
+          recordDrops: vi.fn(),
+          settleTool: vi.fn(),
+          observeStartingMcpServers: (count: number): void => {
+            starting.push(count);
+          },
+        },
+      });
+      return { fixture, runControl, activityLog, starting, diagnosticRecords };
+    }
+    // The runtime's `mcp.list` wire shape: the status is an object of its own.
+    function mcpEntry(name: string, status: string): Readonly<Record<string, unknown>> {
+      return { name, status: { status } };
+    }
+    function readinessLines(
+      activityLog: ReturnType<typeof createBufferedServerLogSink>,
+    ): readonly Readonly<Record<string, unknown>>[] {
+      return activityLog.events
+        .filter((event) => event.op === "coding-runtime.mcp-readiness")
+        .map((event) =>
+          expectActivityLogProof(
+            "coding-runtime.mcp-readiness.emitted-line",
+            formatActivityLogProofLine(event),
+          ),
+        );
+    }
+
+    it("accepts the first turn at once and posts its prompt once the server started", async () => {
+      const status = { connected: false };
+      const { fixture, runControl, activityLog, starting } = await mcpFixture(() => [
+        mcpEntry("docs", status.connected ? "connected" : "pending"),
+      ]);
+      try {
+        // No request waits for a starting server: the turn is accepted while it starts.
+        await expect(
+          fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task"),
+        ).resolves.toBe(true);
+        await vi.waitFor(() => {
+          expect(runControl.mcpStatusReads.length).toBeGreaterThan(1);
+        });
+        expect(runControl.promptBodies).toEqual([]);
+        // A second turn cannot overtake the waiting one, nor switch the agent it was sent for.
+        await expect(
+          fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "second", undefined, "plan"),
+        ).resolves.toBe(false);
+        expect(runControl.agentRequests).toEqual([]);
+        status.connected = true;
+        await vi.waitFor(() => {
+          expect(runControl.promptBodies).toHaveLength(1);
+        });
+        // Every status read came before the prompt; the Workbench was told 1 starting, then 0.
+        expect(new Set(runControl.mcpStatusReads)).toEqual(new Set([0]));
+        expect(starting).toEqual([1, 0]);
+        expect(readinessLines(activityLog)).toEqual([
+          expect.objectContaining({ outcome: "ready", serverCount: 1, pendingCount: 0 }),
+        ]);
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    it("posts at once when the selected server already started", async () => {
+      const { fixture, runControl, starting } = await mcpFixture(() => [
+        mcpEntry("docs", "connected"),
+      ]);
+      try {
+        await expect(
+          fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task"),
+        ).resolves.toBe(true);
+        await vi.waitFor(() => {
+          expect(runControl.promptBodies).toHaveLength(1);
+        });
+        // A server set that was ready at once is never announced as a wait.
+        expect(starting).toEqual([]);
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    it.each([
+      [
+        "the operator's stop",
+        (fixture: Awaited<ReturnType<typeof startBridgeFixture>>): Promise<unknown> =>
+          fixture.runtime.runPort.abortTask(FIXTURE_RUN_ID),
+      ],
+      [
+        "the run lifecycle's stop",
+        (fixture: Awaited<ReturnType<typeof startBridgeFixture>>): Promise<unknown> =>
+          fixture.stop(),
+      ],
+    ])(
+      "never posts the prompt when %s ends the wait for a starting server",
+      async (_label, stopRun) => {
+        const { fixture, runControl, activityLog, starting } = await mcpFixture(() => [
+          mcpEntry("docs", "pending"),
+        ]);
+        try {
+          await expect(
+            fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "must not be sent"),
+          ).resolves.toBe(true);
+          await vi.waitFor(() => {
+            expect(runControl.mcpStatusReads.length).toBeGreaterThan(0);
+          });
+          const terminal = fixture.runtime.runPort.waitForTerminal(
+            FIXTURE_RUN_ID,
+            new AbortController().signal,
+          );
+          await stopRun(fixture);
+          // Stop interrupted the turn: it never counts as a failed one.
+          await expect(terminal).resolves.toBe("interrupted");
+          expect(runControl.promptBodies).toEqual([]);
+          expect(starting).toEqual([1, 0]);
+          expect(readinessLines(activityLog)).toEqual([
+            expect.objectContaining({ outcome: "cancelled", pendingCount: 1 }),
+          ]);
+        } finally {
+          await fixture.stop();
+        }
+      },
+    );
+
+    it("settles a late wait for a first turn Stop ended unsent without a failed turn end", async () => {
+      const status = { connected: false };
+      const { fixture, runControl, diagnosticRecords } = await mcpFixture(() => [
+        mcpEntry("docs", status.connected ? "connected" : "pending"),
+      ]);
+      try {
+        await fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "must not be sent");
+        await vi.waitFor(() => {
+          expect(runControl.mcpStatusReads.length).toBeGreaterThan(0);
+        });
+        await fixture.runtime.runPort.abortTask(FIXTURE_RUN_ID);
+        // The wait begins only after the unsent turn settled: Stop interrupted it, nothing failed.
+        await expect(
+          fixture.runtime.runPort.waitForTerminal(FIXTURE_RUN_ID, new AbortController().signal),
+        ).resolves.toBe("interrupted");
+        expect(diagnosticRecords).toEqual([]);
+        expect(runControl.promptBodies).toEqual([]);
+
+        // The next turn waits for the server again and is posted once it started.
+        await expect(fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "next task")).resolves.toBe(
+          true,
+        );
+        status.connected = true;
+        await vi.waitFor(() => {
+          expect(runControl.promptBodies).toHaveLength(1);
+        });
+      } finally {
+        await fixture.stop();
+      }
+    });
+
+    it("refuses a message into the first turn while its prompt waits", async () => {
+      const { fixture, runControl } = await mcpFixture(() => [mcpEntry("docs", "pending")]);
+      try {
+        await fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "first task");
+        await vi.waitFor(() => {
+          expect(runControl.mcpStatusReads.length).toBeGreaterThan(0);
+        });
+        // Nothing is armed yet: a delivery would otherwise start a turn of its own.
+        const admission = fixture.runtime.runPort.admitPromptInputs?.(FIXTURE_RUN_ID, {
+          delivery: "steer",
+        });
+        expect(admission).toMatchObject({ ok: false, reason: "turn-not-running" });
+      } finally {
         await fixture.stop();
       }
     });
