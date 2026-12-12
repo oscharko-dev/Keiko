@@ -271,6 +271,102 @@ describe("extractSalientMemories", () => {
     expect(learned?.proposal.payload).toBeUndefined();
   });
 
+  it.each([
+    {
+      text: "I chose beeswax over varnish for the shelves because it dries quickly.",
+      fragment: "I chose beeswax",
+      body: "I chose beeswax over varnish for the shelves",
+      reason: "it dries quickly",
+    },
+    {
+      text: "Ich habe mich für Bienenwachs statt Lack entschieden, weil es schnell trocknet.",
+      fragment: "Ich habe mich für Bienenwachs",
+      body: "Ich habe mich für Bienenwachs statt Lack entschieden",
+      reason: "es schnell trocknet",
+    },
+  ])("keeps the complete choice after empty or partial extraction ($body)", async (row) => {
+    for (const items of [[], [fact(row.fragment, row.fragment, { type: "decision" })]]) {
+      const outcomes = candidates(await learn(row.text, items));
+      expect(outcomes.map(({ proposal }) => proposal.body)).toEqual([row.body]);
+      expect(outcomes[0]?.proposal.payload).toMatchObject({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: row.body },
+          { key: "reason", value: row.reason },
+        ],
+      });
+    }
+  });
+
+  it.each([
+    ["I compared oak and ash for the handles", "I chose ash"],
+    ["Ich habe Eiche und Esche für die Griffe verglichen", "Ich wähle Esche"],
+  ])("retains an adjacent comparison with the choice (%s)", async (comparison, choice) => {
+    for (const join of [". ", "; "]) {
+      const outcomes = candidates(await learn(`${comparison}${join}${choice}.`, []));
+      expect(outcomes.map(({ proposal }) => proposal.body)).toEqual([choice]);
+      expect(outcomes[0]?.proposal.payload).toEqual({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: choice },
+          { key: "comparison", value: comparison },
+        ],
+      });
+    }
+  });
+
+  it.each([
+    {
+      previous: "I have a new rule for my invoices.",
+      text: "They must always show the currency.",
+      body: "My invoices must always show the currency",
+    },
+    {
+      previous: "Für meine Eingangsrechnungen habe ich eine neue Regel.",
+      text: "Sie müssen immer die Währung ausweisen.",
+      body: "Meine Eingangsrechnungen müssen immer die Währung ausweisen",
+    },
+  ])(
+    "learns an announced rule once even when extraction omits the subject ($body)",
+    async (row) => {
+      const evidence = row.text.slice(0, -1);
+      const modelItem = fact(evidence, evidence, { type: "procedural" });
+      for (const items of [[], [modelItem, modelItem]]) {
+        const outcomes = candidates(
+          await learn(row.text, items, { previousUserText: row.previous }),
+        );
+        expect(outcomes.map(({ proposal }) => [proposal.type, proposal.body])).toEqual([
+          ["procedural", row.body],
+        ]);
+        expect(outcomes[0]?.proposal.provenance.evidenceSpan).toBe(evidence);
+      }
+      const seen = await learn(row.text, [modelItem], {
+        previousUserText: row.previous,
+        knownFacts: [{ id: "stored-rule", body: row.body }],
+      });
+      expect(seen).toMatchObject([{ kind: "confirmation", memoryId: "stored-rule" }]);
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my invoices and receipts.",
+      "They must show the currency.",
+      "My invoices must show the currency",
+    ],
+    [
+      "Für meine Rechnungen und Quittungen habe ich eine neue Regel.",
+      "Sie müssen die Währung ausweisen.",
+      "Meine Rechnungen müssen die Währung ausweisen",
+    ],
+  ])(
+    "leaves a rule unbound when the previous turn gives two possible subjects (%s)",
+    async (previousUserText, text, body) => {
+      const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
+      expect(await learn(text, items, { previousUserText })).toEqual([]);
+    },
+  );
+
   it("carries an English decision's reason and leaves other types without a payload", async () => {
     const [decision] = candidates(
       await learn("I decided on a local queue because it works offline.", [
@@ -325,6 +421,65 @@ describe("extractSalientMemories", () => {
       ),
     ).toEqual([row.firstReason, row.secondReason]);
   });
+
+  it.each([
+    [
+      "I opted for cork",
+      " because it absorbs echoes and I can source it locally",
+      "it absorbs echoes and I can source it locally",
+    ],
+    [
+      "Ich habe mich für Kork entschieden",
+      ", weil er den Schall dämpft und ich ihn vor Ort bekomme",
+      "er den Schall dämpft und ich ihn vor Ort bekomme",
+    ],
+  ])("retains coordination inside a reason (%s)", async (decision, explanation, reason) => {
+    const [outcome] = candidates(
+      await learn(decision + explanation + ".", [fact(decision, decision, { type: "decision" })]),
+    );
+    expect(outcome?.proposal.payload).toMatchObject({
+      entries: [
+        { key: "decision", value: decision },
+        { key: "reason", value: reason },
+      ],
+    });
+  });
+
+  it.each([
+    [
+      "I chose cork",
+      " because it absorbs echoes",
+      "it absorbs echoes",
+      "I chose slate",
+      " because it handles spills",
+      "it handles spills",
+    ],
+    [
+      "Ich wähle Kork",
+      ", weil er den Schall dämpft",
+      "er den Schall dämpft",
+      "ich wähle Schiefer",
+      ", weil er leicht zu reinigen ist",
+      "er leicht zu reinigen ist",
+    ],
+  ])(
+    "keeps reasons separate around a spaced dash (%s)",
+    async (first, explanation, reason, second, following, otherReason) => {
+      const text = `${first}${explanation} — ${second}${following}.`;
+      const outcomes = candidates(
+        await learn(
+          text,
+          [first, second].map((claim) => fact(claim, claim, { type: "decision" })),
+        ),
+      );
+      const reasons = outcomes.map(
+        ({ proposal }) =>
+          proposal.payload?.kind === "key-value" &&
+          proposal.payload.entries.find(({ key }) => key === "reason")?.value,
+      );
+      expect(reasons).toEqual([reason, otherReason]);
+    },
+  );
 
   it.each([
     [

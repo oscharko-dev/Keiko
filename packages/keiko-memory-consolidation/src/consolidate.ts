@@ -105,6 +105,30 @@ const CONSOLIDATION_SUMMARY_FALLBACK_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const CONSOLIDATION_DECISIONS_PRESERVED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "consolidation.decisions.preserved",
+  category: "consolidation",
+  owner: "keiko-memory-consolidation",
+  emitter: "consolidate.logPreservedDecisions",
+  fields: { pairCount: { type: "integer", dataClass: "count", required: true } },
+  causal: "none",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["consolidation-summary-generation"],
+  proofIds: ["consolidation.decisions.preserved.line"],
+  releaseImpact: "patch",
+});
+
+function logPreservedDecisions(sink: ConsolidationLogSink | undefined, pairCount: number): void {
+  if (sink === undefined || pairCount === 0) return;
+  emitConsolidationLogEvent(
+    sink,
+    activityLogEvent(CONSOLIDATION_DECISIONS_PRESERVED_OPERATION, {}, { pairCount }),
+  );
+}
+
 const DEFAULT_ELIGIBLE_STATUSES: readonly MemoryStatus[] = ["accepted", "conflicted"];
 const DEFAULT_REVIEWER_ID = "memory-consolidation" as MemoryReviewerId;
 
@@ -727,6 +751,23 @@ function prepareConsolidationRun(
   return { kind: "ready", resolved, bounded };
 }
 
+function scanConsolidationClusters(
+  records: readonly MemoryRecord[],
+  resolved: ResolvedOptions,
+): ReturnType<typeof scanDuplicateClusters> {
+  let distinctDecisionPairs = 0;
+  const scan = scanDuplicateClusters(records, resolved.jaccardThreshold, {
+    cancellationSignal: resolved.cancellationSignal,
+    semanticSimilarityThreshold: resolved.semanticSimilarityThreshold,
+    ...(resolved.embeddingFor !== undefined ? { embeddingFor: resolved.embeddingFor } : {}),
+    onDistinctDecisionPair: () => {
+      distinctDecisionPairs += 1;
+    },
+  });
+  logPreservedDecisions(resolved.logSink, distinctDecisionPairs);
+  return scan;
+}
+
 // Public entry. Same input + same options => byte-identical result.
 export function runConsolidation(
   memories: readonly MemoryRecord[],
@@ -735,11 +776,7 @@ export function runConsolidation(
   const prepared = prepareConsolidationRun(memories, options);
   if (prepared.kind === "result") return prepared.result;
   const { resolved, bounded } = prepared;
-  const scanned = scanDuplicateClusters(bounded.records, resolved.jaccardThreshold, {
-    cancellationSignal: resolved.cancellationSignal,
-    semanticSimilarityThreshold: resolved.semanticSimilarityThreshold,
-    ...(resolved.embeddingFor !== undefined ? { embeddingFor: resolved.embeddingFor } : {}),
-  });
+  const scanned = scanConsolidationClusters(bounded.records, resolved);
   if (scanned.canceled && scanned.clusters.length === 0) {
     return emptyResult("canceled", bounded.records.length, bounded.truncated, resolved);
   }

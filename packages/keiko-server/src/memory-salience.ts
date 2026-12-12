@@ -289,6 +289,9 @@ function logSalienceDiagnostic(
         ...(diagnostic.decisionReasonCount === undefined
           ? {}
           : { decisionReasonCount: diagnostic.decisionReasonCount }),
+        ...(diagnostic.statedFactCount === undefined
+          ? {}
+          : { statedFactCount: diagnostic.statedFactCount }),
         ...(diagnostic.statedPreferenceCount === undefined
           ? {}
           : { statedPreferenceCount: diagnostic.statedPreferenceCount }),

@@ -148,14 +148,19 @@ function isOwnedAnnouncementTopic(words: readonly string[], form: RuleAnnounceme
   );
 }
 
-function matchesRuleAnnouncement(words: readonly string[], form: RuleAnnouncementForm): boolean {
-  if (!form.opening.every((word, index) => words[index] === word)) return false;
+function afterRuleOpening(
+  words: readonly string[],
+  form: RuleAnnouncementForm,
+): readonly string[] | undefined {
+  if (!form.opening.every((word, index) => words[index] === word)) return;
   const rest = words.slice(form.opening.length);
   const content = rest[0] === form.qualifier ? rest.slice(1) : rest;
-  return (
-    content[0] === form.noun &&
-    (content.length === 1 || isOwnedAnnouncementTopic(content.slice(1), form))
-  );
+  return content[0] === form.noun ? content.slice(1) : undefined;
+}
+
+function matchesRuleAnnouncement(words: readonly string[], form: RuleAnnouncementForm): boolean {
+  const topic = afterRuleOpening(words, form);
+  return topic !== undefined && (topic.length === 0 || isOwnedAnnouncementTopic(topic, form));
 }
 
 // Both word orders express possession. Keep every topic word and restriction for the same
@@ -172,10 +177,7 @@ function announcementWords(text: string): readonly string[] {
 // with an optional owned topic; content after a colon, a restriction or an exception stays intact.
 // The original turn remains available as pronoun context for the next statement.
 export function ruleAnnouncementTopic(evidence: string): readonly string[] | undefined {
-  const text = evidence.trim();
-  let end = text.length;
-  while (end > 0 && isClausePunctuation(text.charAt(end - 1))) end -= 1;
-  const words = announcementWords(text.slice(0, end).trimEnd());
+  const words = announcementWords(trimAnnouncement(evidence));
   const lower = words.map((word) => word.toLowerCase());
   const form = RULE_ANNOUNCEMENT_FORMS.find((item) => matchesRuleAnnouncement(lower, item));
   if (form === undefined) return undefined;
@@ -185,6 +187,18 @@ export function ruleAnnouncementTopic(evidence: string): readonly string[] | und
 
 export function isBareRuleAnnouncement(evidence: string): boolean {
   return ruleAnnouncementTopic(evidence) !== undefined;
+}
+
+export function opensWithRuleAnnouncement(text: string): boolean {
+  const words = announcementWords(trimAnnouncement(text)).map((word) => word.toLowerCase());
+  return RULE_ANNOUNCEMENT_FORMS.some((form) => afterRuleOpening(words, form) !== undefined);
+}
+
+function trimAnnouncement(evidence: string): string {
+  const text = evidence.trim();
+  let end = text.length;
+  while (end > 0 && isClausePunctuation(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end).trimEnd();
 }
 
 const OWN_SUBJECT = String.raw`(?:ich|i|wir|we|mein\p{L}*|my|unser\p{L}*|our)`;

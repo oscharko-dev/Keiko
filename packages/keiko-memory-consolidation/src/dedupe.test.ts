@@ -60,6 +60,22 @@ describe("findDuplicateClusters - grouping by Jaccard similarity over bigrams", 
 });
 
 describe("findDuplicateClusters - semantic embedding signal", () => {
+  it.each([
+    ["I chose cork for the walls", "I chose slate for the floor"],
+    ["Ich wähle Kork an den Wänden", "Ich wähle Schiefer am Boden"],
+  ])("keeps distinct decisions apart even when their embeddings coincide (%s)", (first, second) => {
+    const a = makeRecord({ id: "m-a", body: first, type: "decision" });
+    const b = makeRecord({ id: "m-b", body: second, type: "decision" });
+    const exact = makeRecord({ id: "m-exact", body: first, type: "decision" });
+    const clusters = findDuplicateClusters([a, b, exact], JACCARD_DEFAULT, {
+      semanticSimilarityThreshold: 0.9,
+      embeddingFor: () => ({ vector: [1, 0], modelId: "fixture" }),
+    });
+    expect(clusters.map((group) => group.members.map((member) => member.id))).toEqual([
+      ["m-a", "m-exact"],
+    ]);
+  });
+
   it("groups semantic paraphrases when lexical similarity is below the Jaccard floor", () => {
     const a = makeRecord({ id: "m-1", body: "deployment target is the Berlin workspace" });
     const b = makeRecord({

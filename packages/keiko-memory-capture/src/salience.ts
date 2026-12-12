@@ -13,12 +13,15 @@
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
+import { choiceOpening, decisionClauseForEvidence, decisionClauses } from "./decision-text.js";
 import {
   admitProposedFact,
+  claimClause,
   mayResolvePreviousTurn,
   namesOtherPerson,
   reasonNamesOtherPerson,
 } from "./fact-admission.js";
+import { ruleAnnouncementTopic } from "./fact-admission-guards.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -32,7 +35,7 @@ import {
 import { applyPolicy } from "./policy.js";
 import { inferScopeFromContext } from "./scope-inference.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
-import { startsWithStatedPreference } from "./fact-text.js";
+import { anyWordPattern, factWords, hasWord, startsWithStatedPreference } from "./fact-text.js";
 import { statedDateDots, statedDateEnd, statedReason } from "./stated-validity.js";
 import type {
   CaptureContext,
@@ -88,10 +91,10 @@ export const SALIENCE_SYSTEM_PROMPT = `You extract few durable facts about the p
 
 Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null}]}
 
-evidence: the person's exact words for this one fact, copied character for character, one clause only.
-body: one short statement of that fact in the person's language, using their words, without filler; name what a leading pronoun stands for.
-about: "self" for the person, "team" for their team or project as a whole.
-relation and related: how the fact relates to the numbered known facts, with the number of that fact, or "new" and null.
+evidence: copy one clause character for character. Keep both options in a settled comparison, and give each decision its own item.
+body: state the fact briefly in the person's language. Resolve a leading pronoun using the prior topic.
+about: "self" for the person, "team" for their own team or project.
+relation and related: relation and number of the known fact, or "new" and null.
 
 Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
 
@@ -364,29 +367,38 @@ function isDeniedContent(texts: readonly string[], policy: CapturePolicyOptions)
 }
 
 function decisionPayload(
-  type: MemoryType,
-  body: string,
-  sentence: string,
-  policy: CapturePolicyOptions,
+  fact: AdmittedFact,
+  turn: LearningTurn,
 ): MemoryStructuredPayload | undefined {
-  if (type !== "decision") return undefined;
-  const reason = statedReason(sentence);
-  if (
-    reason === null ||
-    namesOtherPerson(reason) ||
-    reasonNamesOtherPerson(sentence) ||
-    looksLikePersonalIdentifier(reason) ||
-    memoryTextCaptureRejectionReason(reason, policy) !== null
-  ) {
-    return undefined;
-  }
+  if (fact.type !== "decision") return undefined;
+  const reason = safeDecisionReason(
+    decisionClauseForEvidence(fact.sentence, fact.evidence),
+    turn.policy,
+  );
+  const comparison = turn.comparisons.get(fact.evidence.trim().normalize("NFC"));
+  if (reason === null && comparison === undefined) return undefined;
   return {
     kind: "key-value",
     entries: [
-      { key: "decision", value: body },
-      { key: "reason", value: reason },
+      { key: "decision", value: fact.body },
+      ...(reason === null ? [] : [{ key: "reason", value: reason }]),
+      ...(comparison === undefined ? [] : [{ key: "comparison", value: comparison }]),
     ],
   };
+}
+
+function safeDecisionReason(clause: string, policy: CapturePolicyOptions): string | null {
+  const reason = statedReason(clause);
+  if (
+    reason === null ||
+    namesOtherPerson(reason) ||
+    reasonNamesOtherPerson(clause) ||
+    looksLikePersonalIdentifier(reason) ||
+    memoryTextCaptureRejectionReason(reason, policy) !== null
+  ) {
+    return null;
+  }
+  return reason;
 }
 
 interface LearningTurn {
@@ -395,6 +407,7 @@ interface LearningTurn {
   readonly policy: CapturePolicyOptions;
   readonly shown: readonly KnownFact[];
   readonly known: readonly KnownFact[];
+  readonly comparisons: ReadonlyMap<string, string>;
   readonly drop: (reason: SalienceDropReason) => void;
 }
 
@@ -404,7 +417,7 @@ interface AdmittedFact {
   readonly body: string;
   // The person's verbatim words the fact rests on, as admission settled them.
   readonly evidence: string;
-  readonly clause: string;
+  readonly sentence: string;
   readonly validUntil: number | null;
   readonly subject: "self" | "team";
   readonly confidence: number;
@@ -454,7 +467,7 @@ function admitItem(
     type,
     body,
     evidence: admission.evidence,
-    clause: admission.validityClause,
+    sentence: admission.sentence,
     validUntil,
     subject: admission.subject,
     confidence: admission.confidence,
@@ -486,7 +499,7 @@ function learnedCandidate(
     }),
   });
   const { validUntil } = fact;
-  const payload = decisionPayload(fact.type, fact.body, fact.clause, turn.policy);
+  const payload = decisionPayload(fact, turn);
   const proposal = buildProposal(
     {
       context: turn.context,
@@ -592,14 +605,25 @@ function isRepeatInTurn(evidence: string, accepted: readonly SalienceOutcome[]):
 function collectOutcomes(
   items: readonly RawSalienceItem[],
   turn: LearningTurn,
-): readonly SalienceOutcome[] {
-  const accepted: SalienceOutcome[] = [];
+  initial: readonly SalienceOutcome[] = [],
+): SalienceOutcome[] {
+  const accepted = [...initial];
   for (const item of items) {
     if (accepted.length >= MAX_CANDIDATES) break;
     const outcome = outcomeForItem(item, turn, accepted);
-    if (outcome !== null) accepted.push(outcome);
+    if (outcome !== null && !repeatsConfirmation(outcome, accepted)) accepted.push(outcome);
   }
   return accepted;
+}
+
+function repeatsConfirmation(
+  outcome: SalienceOutcome,
+  accepted: readonly SalienceOutcome[],
+): boolean {
+  return (
+    outcome.kind === "confirmation" &&
+    accepted.some((prior) => prior.kind === "confirmation" && prior.memoryId === outcome.memoryId)
+  );
 }
 
 function emitExtractionDiagnostics(
@@ -757,6 +781,159 @@ function statedPreferenceItems(
     }));
 }
 
+const CHOICE_ALTERNATIVE_RE =
+  /\S\s+(?:over|rather\s+than|instead\s+of|(?:an)?statt|gegenüber)\s+\S/iu;
+const RULE_FOLLOW_UP_RE = /^(?:it|they|es|sie)\s+(?=\S)/iu;
+const RULE_WORD_RE =
+  /(?:^|[^\p{L}])(?:must|always|never|muss|müssen|soll(?:en)?|immer|nie)(?![\p{L}\p{N}])/iu;
+const COMPARISON_CUE = anyWordPattern(["compared", "weighed", "verglichen", "abwog", "abgewogen"]);
+const ALTERNATIVE_JOIN = anyWordPattern([
+  "and",
+  "with",
+  "against",
+  "versus",
+  "und",
+  "mit",
+  "gegen",
+]);
+const OPTION_ARTICLE = /^(?:an?|the|ein(?:e|en|em|er|es)?|d(?:er|ie|as|en|em))\s+/iu;
+
+function statedItem(
+  evidence: string,
+  type: "decision" | "procedural",
+  body = evidence,
+): RawSalienceItem {
+  return { body, evidence, about: "self", type, relation: "new", related: null };
+}
+
+function chosenOption(claim: string): string | undefined {
+  const opener = choiceOpening(claim);
+  if (opener === undefined || !balanced(claim)) return;
+  return factWords(claim.slice(opener.length).replace(OPTION_ARTICLE, ""))[0];
+}
+
+interface StatedChoices {
+  readonly items: readonly RawSalienceItem[];
+  readonly comparisons: ReadonlyMap<string, string>;
+}
+
+function admittedComparison(
+  source: string | undefined,
+  option: string,
+  input: SalienceInput,
+): string | undefined {
+  if (source === undefined || !COMPARISON_CUE.test(source) || !ALTERNATIVE_JOIN.test(source))
+    return;
+  if (
+    !hasWord(factWords(source), option) ||
+    !balanced(source) ||
+    isDeniedContent([source], input.policy ?? {})
+  )
+    return;
+  const admission = admitProposedFact(statedItem(source, "decision"), input.userText);
+  return admission.admitted && !admission.subjectless ? admission.claim : undefined;
+}
+
+function statedChoices(sentences: readonly string[], input: SalienceInput): StatedChoices {
+  const clauses = sentences.flatMap((sentence) =>
+    decisionClauses(sentence).map((clause) => claimClause(clause.trim()).trimEnd()),
+  );
+  const comparisons = new Map<string, string>();
+  const choices = clauses.flatMap((claim, index) => {
+    const option = chosenOption(claim);
+    if (option === undefined) return [];
+    const comparison = admittedComparison(clauses[index - 1], option, input);
+    if (comparison !== undefined) comparisons.set(claim.normalize("NFC"), comparison);
+    return [claim];
+  });
+  const items = choices
+    .filter(
+      (claim) =>
+        choices.length > 1 ||
+        CHOICE_ALTERNATIVE_RE.test(claim) ||
+        comparisons.has(claim.normalize("NFC")),
+    )
+    .map((claim) => statedItem(claim, "decision"));
+  return { items, comparisons };
+}
+
+function statedRuleItem(
+  sentences: readonly string[],
+  turn: LearningTurn,
+): RawSalienceItem | undefined {
+  const sentence = sentences[0];
+  if (sentence === undefined || !balanced(sentence) || !RULE_WORD_RE.test(sentence)) return;
+  const opener = RULE_FOLLOW_UP_RE.exec(sentence)?.[0];
+  if (opener === undefined) return;
+  const topic = ownedRuleTopic(turn);
+  if (topic === undefined) return;
+  return statedItem(sentence, "procedural", `${topic.join(" ")} ${sentence.slice(opener.length)}`);
+}
+
+function ownedRuleTopic(turn: LearningTurn): readonly string[] | undefined {
+  const earlier = turn.input.previousUserText?.trim();
+  if (earlier === undefined || earlier.endsWith("?") || isDeniedContent([earlier], turn.policy))
+    return;
+  const topic = ruleAnnouncementTopic(earlier);
+  return topic !== undefined && topic.length >= 2 ? topic : undefined;
+}
+
+function takeStatedItems(
+  turn: LearningTurn,
+  sentences: readonly string[],
+  choices: readonly RawSalienceItem[],
+  modelItems: readonly RawSalienceItem[],
+): SalienceOutcome[] {
+  const rule = statedRuleItem(sentences, turn);
+  const items = rule === undefined ? choices : [...ruleCandidates(rule, modelItems), ...choices];
+  return collectOutcomes(items, { ...turn, drop: () => undefined });
+}
+
+function ruleCandidates(
+  rule: RawSalienceItem,
+  modelItems: readonly RawSalienceItem[],
+): readonly RawSalienceItem[] {
+  const bodyKey = withoutClosingStop(rule.body).toLowerCase();
+  const complete = modelItems.find(
+    (item) =>
+      item.type === rule.type &&
+      withoutClosingStop(item.evidence.trim()) === rule.evidence &&
+      withoutClosingStop(item.body.trim()).toLowerCase() === bodyKey,
+  );
+  return complete === undefined ? [rule] : [{ ...rule, evidence: complete.evidence }, rule];
+}
+
+function finishesStatedFact(item: RawSalienceItem, outcome: SalienceOutcome): boolean {
+  const evidence = evidenceOf(outcome);
+  return (
+    evidence !== null && item.evidence.trim().length > 0 && evidence.includes(item.evidence.trim())
+  );
+}
+
+function settleItems(
+  items: readonly RawSalienceItem[],
+  turn: LearningTurn,
+  sentences: readonly string[],
+  choices: readonly RawSalienceItem[],
+): {
+  readonly outcomes: readonly SalienceOutcome[];
+  readonly statedFactCount: number;
+  readonly statedPreferenceCount: number;
+} {
+  const stated = takeStatedItems(turn, sentences, choices, items);
+  const pending = items.filter(
+    (item) => !stated.some((outcome) => finishesStatedFact(item, outcome)),
+  );
+  const outcomes = collectOutcomes(pending, turn, stated);
+  if (outcomes.length > 0)
+    return { outcomes, statedFactCount: stated.length, statedPreferenceCount: 0 };
+  const preferences = collectOutcomes(statedPreferenceItems(turn.input.userText, turn.known), {
+    ...turn,
+    drop: () => undefined,
+  });
+  return { outcomes: preferences, statedFactCount: 0, statedPreferenceCount: preferences.length };
+}
+
 // ─── Public entry point ──────────────────────────────────────────────────────
 export async function extractSalientMemories(
   input: SalienceInput,
@@ -768,6 +945,8 @@ export async function extractSalientMemories(
   const shown = mostSimilarFacts(input.userText, input.knownFacts, MAX_KNOWN_FACTS_SHOWN);
   const raw = await callSalienceModel(input, shown, deps);
   const items = parseSalienceItems(raw);
+  const sentences = sentencesOf(input.userText).map(withoutClosingStop);
+  const choices = statedChoices(sentences, input);
   const droppedByReason = new Map<SalienceDropReason, number>();
   const turn: LearningTurn = {
     input,
@@ -775,30 +954,33 @@ export async function extractSalientMemories(
     policy: input.policy ?? {},
     shown,
     known: input.knownFacts,
+    comparisons: choices.comparisons,
     drop: (reason) => {
       droppedByReason.set(reason, (droppedByReason.get(reason) ?? 0) + 1);
     },
   };
-  const outcomes = collectOutcomes(items, turn);
-  // Drops of the person's own sentences are not dropped model items, so they are not counted as such.
-  const stated =
-    outcomes.length === 0
-      ? collectOutcomes(statedPreferenceItems(input.userText, input.knownFacts), {
-          ...turn,
-          drop: () => undefined,
-        })
-      : [];
-  emitExtractionDiagnostics(deps, items, outcomes.length, droppedByReason);
+  const { outcomes, statedFactCount, statedPreferenceCount } = settleItems(
+    items,
+    turn,
+    sentences,
+    choices.items,
+  );
+  const acceptedCount = outcomes.length - statedFactCount - statedPreferenceCount;
+  emitExtractionDiagnostics(deps, items, acceptedCount, droppedByReason);
   const decisionReasonCount = outcomes.filter(
-    (outcome) => outcome.kind === "candidate" && outcome.proposal.payload !== undefined,
+    (outcome) =>
+      outcome.kind === "candidate" &&
+      outcome.proposal.payload?.kind === "key-value" &&
+      outcome.proposal.payload.entries.some(({ key }) => key === "reason"),
   ).length;
   deps.onDiagnostic?.({
     kind: "extraction-summary",
     rawItemCount: items.length,
-    acceptedCount: outcomes.length,
+    acceptedCount,
     knownFactCount: input.knownFacts.length,
     ...(decisionReasonCount === 0 ? {} : { decisionReasonCount }),
-    ...(stated.length === 0 ? {} : { statedPreferenceCount: stated.length }),
+    ...(statedFactCount === 0 ? {} : { statedFactCount }),
+    ...(statedPreferenceCount === 0 ? {} : { statedPreferenceCount }),
   });
-  return outcomes.length === 0 ? stated : outcomes;
+  return outcomes;
 }

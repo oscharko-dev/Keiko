@@ -36,6 +36,7 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
     statedPreferenceCount: { type: "integer", dataClass: "count", required: false },
     decisionReasonCount: { type: "integer", dataClass: "count", required: false },
+    statedFactCount: { type: "integer", dataClass: "count", required: false },
   },
   proofIds: ["memory.learn.extraction.line"],
 });
@@ -48,11 +49,34 @@ export function logLearnedExtraction(
     readonly sourceMessageCount: number;
     readonly statedPreferenceCount?: number;
     readonly decisionReasonCount?: number;
+    readonly statedFactCount?: number;
   },
   correlationId: string,
 ): void {
   getServerLogger().info(
     activityLogEvent(MEMORY_LEARN_EXTRACTION_OPERATION, { correlationId }, fields),
+  );
+}
+
+const MEMORY_DECISION_DETAILS_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "memory.retrieval.decision-details",
+  category: "memory",
+  owner: "keiko-server",
+  emitter: "memory-learned-facts-log.logDecisionDetailsIncluded",
+  fields: { count: { type: "integer", dataClass: "count", required: true } },
+  causal: "none",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["memory-learned-facts"],
+  proofIds: ["memory.retrieval.decision-details.line"],
+  releaseImpact: "patch",
+});
+
+export function logDecisionDetailsIncluded(count: number, correlationId: string): void {
+  getServerLogger().info(
+    activityLogEvent(MEMORY_DECISION_DETAILS_OPERATION, { correlationId }, { count }),
   );
 }
 

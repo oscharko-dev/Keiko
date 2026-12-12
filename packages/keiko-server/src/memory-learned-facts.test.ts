@@ -40,6 +40,7 @@ import {
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import type { ConversationMemoryResultWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import {
   buildMemoryResult,
   collectMemoryActions,
@@ -1109,6 +1110,44 @@ describe("what a pronoun and a team's decision become", () => {
     expect(liveBodies(vault, ctx)).toEqual([body]);
   });
 
+  it.each([
+    [
+      "I have a new rule for my invoices.",
+      "They must show the currency",
+      "My invoices must show the currency",
+    ],
+    [
+      "Für meine Rechnungen habe ich eine neue Regel.",
+      "Sie müssen die Währung ausweisen",
+      "Meine Rechnungen müssen die Währung ausweisen",
+    ],
+  ])(
+    "learns an unresolved rule after a marked user turn and keeps it once on replay (%s)",
+    async (topic, evidence, body) => {
+      const vault = makeVault();
+      const base = context();
+      const deps = makeDeps(vault, [{ body: evidence, evidence, type: "procedural" }]);
+      deps.store.createProject(base.projectId, "Fixture");
+      const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
+      const ctx = { ...base, conversationId: chatId as ConversationId };
+      const previous = userMessage(deps, chatId, topic, 1);
+      const current = userMessage(deps, chatId, `${evidence}.`, 2);
+      const request = {
+        content: current.content,
+        sourceMessageId: current.id,
+        memory: { enabled: true },
+      };
+      await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+      expect(liveBodies(vault, ctx)).toEqual([]);
+      expect(deps.store.memoryLearning?.markMessage(previous.id, { surface: "desktop" })).toBe(
+        true,
+      );
+      await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+      await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+      expect(liveBodies(vault, ctx)).toEqual([body]);
+    },
+  );
+
   it("stores a team's decision in the project", async () => {
     const vault = makeVault();
     const ctx = context();
@@ -1275,11 +1314,37 @@ describe("learning leaves body-free evidence", () => {
     expect(event.errorKind).toBeUndefined();
     const line = formatActivityLogProofLine(event);
     expect(expectActivityLogProof("memory.learn.extraction.line", line)).toMatchObject({
-      admittedCount: 2,
+      admittedCount: 0,
+      statedFactCount: 2,
       decisionReasonCount: 2,
     });
     expect(line).not.toContain("absorbs echoes");
     expect(line).not.toContain("handles spills");
+  });
+
+  it("reports rendered decision details without recording the reason", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const vault = makeVault();
+    const ctx = context();
+    const body = "I chose cork for the walls";
+    const reason = "it absorbs echoes";
+    await say(vault, ctx, `${body} because ${reason}.`, [{ ...stated(body), type: "decision" }]);
+    const request = {
+      content: "Why did I choose cork?",
+      memory: { enabled: true, budgetTokens: 200, context: {} },
+    } as unknown as SendDesktopChatRequest;
+    const result = await buildMemoryResult(request, makeDeps(vault, []), ctx);
+    expect(suppliedMemoryText(result)).toContain(reason);
+    const event = sink.events.find((line) => line.op === "memory.retrieval.decision-details");
+    if (event === undefined) throw new Error("expected a retrieval line");
+    expect(event.correlationId).toBe(UNKNOWN_CORRELATION_ID);
+    expect(event.errorKind).toBeUndefined();
+    const line = formatActivityLogProofLine(event);
+    expect(expectActivityLogProof("memory.retrieval.decision-details.line", line)).toMatchObject({
+      count: 1,
+    });
+    expect(line).not.toContain(reason);
   });
 
   it("counts the person's message the fact came from", async () => {

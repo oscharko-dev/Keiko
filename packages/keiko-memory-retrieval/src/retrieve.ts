@@ -29,7 +29,7 @@ import {
   type MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 
-import { assembleContextBlock, type AssembleContextOptions } from "./context.js";
+import { assembleContextBlock, decisionDetailOf, type AssembleContextOptions } from "./context.js";
 import { DEFAULT_MMR_LAMBDA, reorderByMmr } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
@@ -522,7 +522,9 @@ interface StrictFloorInput {
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   const record = input.candidates.get(memoryId);
   if (record === undefined) return 0;
-  const texts = [record.body, ...(input.superseded.get(memoryId) ?? [])];
+  const comparison = decisionDetailOf(record, "comparison");
+  const text = comparison === "" ? record.body : `${record.body} ${comparison}`;
+  const texts = [text, ...(input.superseded.get(memoryId) ?? [])];
   return Math.max(
     ...texts.map((text) => sharedInformativeWordCountInText(input.request.queryText, text)),
   );
@@ -688,6 +690,7 @@ export function retrieveMemoryContext(
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,
+    onDecisionDetailsIncluded: (count): void => port.onDecisionDetailsIncluded?.(count),
     ...earlierValueOption({ port, request, candidateEdges: edgesByMemory }),
   });
   return {

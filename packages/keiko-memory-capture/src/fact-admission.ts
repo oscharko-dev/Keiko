@@ -19,6 +19,7 @@ import {
   isFirstPersonTaskRequest,
   isInsideCode,
   isOtherPersonsProposition,
+  opensWithRuleAnnouncement,
   ruleAnnouncementTopic,
   singleQuoteRole,
 } from "./fact-admission-guards.js";
@@ -1200,7 +1201,7 @@ function isDeniedByPrefix(prefix: string): boolean {
 }
 
 // The part of the evidence that states the claim, without its reason, condition or time.
-function claimClause(evidence: string): string {
+export function claimClause(evidence: string): string {
   const ends = CLAIM_END_RES.map((pattern) => pattern.exec(evidence)?.index ?? evidence.length);
   return evidence.slice(0, Math.min(...ends));
 }
@@ -1620,6 +1621,8 @@ function compoundRuleSubject(body: string, topic: readonly string[]): string | n
 function referent(body: string, earlier: string): string | null {
   const topic = ruleAnnouncementTopic(earlier);
   if (topic !== undefined && topic.length > 2) return compoundRuleSubject(body, topic);
+  // An announcement with several possible topics cannot resolve to whichever the model guessed.
+  if (topic === undefined && opensWithRuleAnnouncement(earlier)) return null;
   const named = LEADING_WORDS_RE.exec(body.normalize("NFC").trim())?.[1];
   const thing = named === undefined ? undefined : ownThings(earlier).get(named.toLowerCase());
   return thing === undefined ? null : `${thing.possessive} ${thing.noun}`;

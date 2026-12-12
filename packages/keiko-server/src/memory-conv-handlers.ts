@@ -60,6 +60,7 @@ import {
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
 import { recordMemoryAudit } from "./memory-audit-handler.js";
+import { logDecisionDetailsIncluded } from "./memory-learned-facts-log.js";
 import {
   recordAutoAcceptedMemoryCaptureDecision,
   recordRefusedCaptureDecision,
@@ -142,7 +143,10 @@ const RECALL_HISTORY_STATUSES: readonly MemoryStatus[] =
 const RECALL_LIST_STATUSES: readonly MemoryStatus[] = RECALL_HISTORY_STATUSES.filter(
   (status) => status !== "superseded",
 );
-export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
+export function vaultAsQueryPort(
+  vault: MemoryVaultStore,
+  correlationId = UNKNOWN_CORRELATION_ID,
+): MemoryQueryPort {
   // Retrieval must see accepted rows whose validity ended so it can omit them with a concrete
   // suppression reason instead of having storage silently drop them. Rows whose status alone keeps
   // them out of recall are not read at all, so they cannot fill the bounded window and are not
@@ -161,6 +165,9 @@ export function vaultAsQueryPort(vault: MemoryVaultStore): MemoryQueryPort {
     listOutgoingEdges: (memoryId) => vault.listOutgoingEdges(memoryId),
     listIncomingEdges: (memoryId) => vault.listIncomingEdges(memoryId),
     listEdgesForMemories: (memoryIds) => vault.listEdgesForMemories(memoryIds),
+    onDecisionDetailsIncluded: (count): void => {
+      logDecisionDetailsIncluded(count, correlationId);
+    },
   };
 }
 
@@ -282,8 +289,9 @@ async function retrieveConversationMemory(
   vault: MemoryVaultStore,
   scopes: readonly MemoryScope[],
   input: ContextInput,
+  correlationId: string | undefined,
 ): Promise<ReturnType<typeof retrieveMemoryContext>> {
-  const port = vaultAsQueryPort(vault);
+  const port = vaultAsQueryPort(vault, correlationId);
   const nowMs = Date.now();
   if (input.budgetTokens === 0) return retrieveMemoryWithZeroBudget(deps, port, scopes, nowMs);
   const semanticGate = semanticRetrievalGateForText(
@@ -321,7 +329,7 @@ export async function handleMemoryRetrieveContext(
   const context = resolveConversationMemoryContext(deps, input.projectPath, input.chatId);
   if (isRouteResult(context)) return context;
   const scopes = conversationMemoryScopes(context);
-  const result = await retrieveConversationMemory(deps, vault, scopes, input);
+  const result = await retrieveConversationMemory(deps, vault, scopes, input, ctx.correlationId);
   const settledOff = memoryOffRefusal(deps, ctx.correlationId);
   if (settledOff !== undefined) return settledOff;
   if (result.included.length > 0) {

@@ -87,6 +87,7 @@ export interface AssembleContextOptions {
   readonly maxIncluded: number;
   /** The superseded values a record replaced, nearest first; asked only for records considered. */
   readonly earlierValuesOf?: (record: MemoryRecord) => readonly string[];
+  readonly onDecisionDetailsIncluded?: (count: number) => void;
 }
 
 // One earlier value is a past statement of the same fact, so a short excerpt carries it.
@@ -338,6 +339,48 @@ interface AssemblyStep {
   readonly used: number;
 }
 
+export function decisionDetailOf(record: MemoryRecord, detail: "reason" | "comparison"): string {
+  const { payload } = record;
+  if (
+    record.type !== "decision" ||
+    record.provenance.sourceKind !== "system-default" ||
+    payload?.kind !== "key-value"
+  )
+    return "";
+  if (!payload.entries.some(({ key, value }) => key === "decision" && value === record.body))
+    return "";
+  const value = payload.entries.find(({ key }) => key === detail)?.value.trim();
+  return value === undefined || value.length === 0 || record.body.includes(value) ? "" : value;
+}
+
+function decisionDetails(record: MemoryRecord): string {
+  const reason = decisionDetailOf(record, "reason");
+  const comparison = decisionDetailOf(record, "comparison");
+  return (
+    (reason === "" ? "" : ` (reason: ${reason})`) + (comparison === "" ? "" : ` (${comparison})`)
+  );
+}
+
+function withDecisionDetails(
+  entries: readonly MemoryContextBlockEntry[],
+  recordById: ReadonlyMap<MemoryId, MemoryRecord>,
+  options: AssembleContextOptions,
+): readonly MemoryContextBlockEntry[] {
+  const enriched = [...entries];
+  let count = 0;
+  for (const [index, entry] of entries.entries()) {
+    const record = recordById.get(entry.memoryId);
+    if (record?.body !== entry.bodyExcerpt) continue;
+    const details = decisionDetails(record);
+    if (details.length === 0) continue;
+    enriched[index] = { ...entry, bodyExcerpt: entry.bodyExcerpt + details };
+    if (renderedCost(enriched) <= options.budgetTokens) count += 1;
+    else enriched[index] = entry;
+  }
+  if (count > 0) options.onDecisionDetailsIncluded?.(count);
+  return enriched;
+}
+
 function greedyAssemble(
   ranked: readonly IncludedMemory[],
   recordById: ReadonlyMap<MemoryId, MemoryRecord>,
@@ -381,7 +424,11 @@ function greedyAssemble(
     included.push(rank);
     entries.push(fitted);
   }
-  const withValues = withHistory(entries, history, options.budgetTokens);
+  const withValues = withDecisionDetails(
+    withHistory(entries, history, options.budgetTokens),
+    recordById,
+    options,
+  );
   return { included, entries: withValues, omitted, used: renderedCost(withValues) };
 }
 

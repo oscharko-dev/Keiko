@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "b6be238476e7d56089dae093d09e4601e31c6c19eb803af47b59fc066df7ff54"
+    "catalogDigest": "f9f84890cebe235dab90b8f47c91c51226015eed68fcd331f4f70a4280c7bcd0"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 809,
-    "proofCount": 835,
-    "resolvedProofCount": 835,
+    "operationCount": 811,
+    "proofCount": 837,
+    "resolvedProofCount": 837,
     "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -626,6 +626,7 @@
       ],
       "ports": ["ConsolidationLogSink", "KnowledgeLogSink", "MemoryVaultLogSink", "ServerLogSink"],
       "operations": [
+        "consolidation.decisions.preserved",
         "consolidation.log.sink-failed",
         "consolidation.summary.fallback",
         "embedding.batch.budgeting-failed",
@@ -708,6 +709,7 @@
         "memory.learn.relation",
         "memory.maintenance.candidates.selected",
         "memory.recall.withdrawn",
+        "memory.retrieval.decision-details",
         "memory.switch.operator.resolved",
         "memory.switch.person.changed",
         "memory.vault.records.selected",
@@ -2312,6 +2314,9 @@
       "packages/keiko-connector-mcp/src/jira-provider.test.ts",
       "packages/keiko-connector-mcp/src/provider-http.test.ts"
     ],
+    "consolidation.decisions.preserved.line": [
+      "packages/keiko-memory-consolidation/src/consolidate.test.ts"
+    ],
     "consolidation.log.sink-failed.body-free": [
       "packages/keiko-memory-consolidation/src/log-port.test.ts"
     ],
@@ -3326,6 +3331,9 @@
       "packages/keiko-server/src/memory-maintenance-handlers.test.ts"
     ],
     "memory.recall.withdrawn.line": ["packages/keiko-server/src/chat-stream-handlers.test.ts"],
+    "memory.retrieval.decision-details.line": [
+      "packages/keiko-server/src/memory-learned-facts.test.ts"
+    ],
     "memory.switch.operator.resolved.line": ["packages/keiko-server/src/memory-enablement.test.ts"],
     "memory.switch.person.changed.line": ["packages/keiko-server/src/memory-enablement.test.ts"],
     "memory.vault.records.selected.line": ["packages/keiko-server/src/memory-handlers.test.ts"],

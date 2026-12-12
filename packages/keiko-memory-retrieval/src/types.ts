@@ -48,6 +48,8 @@ export interface MemoryQueryPort {
   listEdgesForMemories?(
     memoryIds: readonly MemoryId[],
   ): ReadonlyMap<MemoryId, readonly MemoryEdge[]>;
+  /** Body-free count of decision payloads that fit with the admitted records. */
+  onDecisionDetailsIncluded?(count: number): void;
 }
 
 export interface ListByScopeOptions {

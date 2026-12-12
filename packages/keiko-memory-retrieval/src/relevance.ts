@@ -10,12 +10,14 @@ import {
   tokenizeMemoryText,
   type MemoryRecord,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { decisionDetailOf } from "./context.js";
 
 export const tokenize = tokenizeMemoryText;
 
 function recordTokens(record: MemoryRecord): ReadonlySet<string> {
   const tokens = new Set<string>();
   for (const t of tokenize(record.body)) tokens.add(t);
+  for (const t of tokenize(decisionDetailOf(record, "comparison"))) tokens.add(t);
   // Keiko's own tags are not the person's words about the fact.
   for (const tag of personMemoryTags(record.tags)) {
     for (const t of tokenize(tag)) tokens.add(t);

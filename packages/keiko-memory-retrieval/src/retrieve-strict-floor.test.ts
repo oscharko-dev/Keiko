@@ -115,10 +115,85 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
     expect(result.omitted.filter((entry) => entry.reason === "below-threshold")).toHaveLength(4);
   });
 
+  it.each([
+    {
+      question: "Why did I choose cork and slate?",
+      first: ["I chose cork for the walls", "it absorbs echoes"],
+      second: ["I chose slate for the floor", "it handles spills"],
+    },
+    {
+      question: "Warum habe ich Kork und Schiefer gewählt?",
+      first: ["Ich wähle Kork an den Wänden", "er dämpft den Schall"],
+      second: ["Ich wähle Schiefer am Boden", "er ist leicht zu reinigen"],
+    },
+  ])(
+    "returns both decisions with their own reasons within the existing budget ($question)",
+    (row) => {
+      const records = [row.first, row.second].map(
+        ([body = "", reason = ""], index): MemoryRecord => ({
+          ...record(`decision-${String(index)}`, body, {
+            type: "decision",
+            sourceKind: "system-default",
+          }),
+          payload: {
+            kind: "key-value",
+            entries: [
+              { key: "decision", value: body },
+              { key: "reason", value: reason },
+            ],
+          },
+        }),
+      );
+      const result = retrieveMemoryContext(
+        strict(row.question, { maxIncluded: 2, budgetTokens: 70 }),
+        port(records),
+      );
+      expect(result.included).toHaveLength(2);
+      expect(result.contextBlock.text).toContain(row.first[1]);
+      expect(result.contextBlock.text).toContain(row.second[1]);
+      expect(result.budget.used).toBeLessThanOrEqual(70);
+
+      const bareRecords = records.map(({ payload: _payload, ...rest }) => rest);
+      const bare = retrieveMemoryContext(
+        strict(row.question, { maxIncluded: 2 }),
+        port(bareRecords),
+      );
+      const tight = retrieveMemoryContext(
+        strict(row.question, { maxIncluded: 2, budgetTokens: bare.budget.used }),
+        port(records),
+      );
+      expect(tight.included).toEqual(bare.included);
+      expect(tight.contextBlock.text).toBe(bare.contextBlock.text);
+    },
+  );
+
   it("retrieves only the memories the question is about", () => {
     expect(included(strict("Wie sollst du mir Zahlen zeigen?"), vault)).toEqual(["tables"]);
     expect(included(strict("Wie heißt mein Hund?"), vault)).toEqual(["dog"]);
   });
+
+  it.each([
+    ["I chose ash", "I compared oak and ash", "What about oak?"],
+    ["Ich wähle Esche", "Ich habe Eiche und Esche verglichen", "Was war mit Eiche?"],
+  ])(
+    "recalls an admitted comparison when the question names the alternative (%s)",
+    (body, comparison, query) => {
+      const choice: MemoryRecord = {
+        ...record("choice", body, { type: "decision", sourceKind: "system-default" }),
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: body },
+            { key: "comparison", value: comparison },
+          ],
+        },
+      };
+      const result = retrieveMemoryContext(strict(query), port([choice]));
+      expect(result.included.map(({ memoryId }) => memoryId)).toEqual(["choice"]);
+      expect(result.contextBlock.text).toContain(body);
+      expect(result.contextBlock.text).toContain(comparison);
+    },
+  );
 
   it("retrieves nothing without a query signal", () => {
     expect(included(strict(undefined), vault)).toEqual([]);
