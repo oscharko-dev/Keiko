@@ -181,6 +181,48 @@ test("window help @smoke — the help button never covers a control, also at min
   expect(await helpButtonOverlaps(page)).toEqual([]);
 });
 
+// The column kept free for the help button narrows the window's own header. Its buttons must move to
+// the next row before they cover the heading, at every width between the minimum and a wide window.
+test("window help @smoke — the Knowledge Pods heading stays clear of its buttons", async ({
+  page,
+}) => {
+  await seedHelpWindows(page);
+  await page.goto("/");
+  await expect(helpButton(page, "e2e-help-knowledge")).toBeVisible({ timeout: 30_000 });
+  const frame = windowFrame(page, "e2e-help-knowledge");
+  await expect(
+    frame.getByRole("heading", { level: 1, name: "Knowledge Pods", exact: true }),
+  ).toBeVisible();
+  const measured = await frame.evaluate((element: HTMLElement) => {
+    const heading = element.querySelector("h1");
+    const toolbar = heading?.parentElement;
+    if (!heading || !toolbar) throw new Error("The Knowledge Pods toolbar is missing");
+    const text = document.createRange();
+    text.selectNodeContents(heading);
+    const buttons = [...toolbar.querySelectorAll<HTMLElement>("button")];
+    const widths: number[] = [];
+    const covered: number[] = [];
+    for (let width = 360; width <= 760; width += 10) {
+      element.style.width = `${String(width)}px`;
+      widths.push(element.getBoundingClientRect().width);
+      const title = text.getBoundingClientRect();
+      const hit = buttons.some((button) => {
+        const box = button.getBoundingClientRect();
+        return (
+          Math.min(title.right, box.right) - Math.max(title.left, box.left) > 0.5 &&
+          Math.min(title.bottom, box.bottom) - Math.max(title.top, box.top) > 0.5
+        );
+      });
+      if (hit) covered.push(width);
+    }
+    return { buttons: buttons.length, distinctWidths: new Set(widths).size, covered };
+  });
+  // Positive controls: there were buttons to hit, and the window really took every width.
+  expect(measured.buttons).toBeGreaterThanOrEqual(2);
+  expect(measured.distinctWidths).toBe(41);
+  expect(measured.covered).toEqual([]);
+});
+
 // The other left-rail windows with a guide (#4650), cascaded so each window's east and south resize
 // handles stay reachable: the topmost window sits furthest left and every lower one reaches further
 // right and down than the windows above it. The Prompt Enhancer keeps nothing across a reload, so
