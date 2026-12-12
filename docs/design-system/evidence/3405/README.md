@@ -1318,3 +1318,10 @@ The German optional widget catalog now addresses readers of the help guides info
 of the interface does. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
 The three records were renewed from a clean clone of `420b6d4be`; the Editor bundle record did not
 change. The captures showed no visible change and were kept as committed.
+
+## Reading orb for the help guides — 2026-12-12 (#4653)
+
+The optional widget catalogs gained the texts of the Keiko orb that reads a help guide. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were renewed
+from a clean clone of this branch; the Editor bundle record did not change. A pixel comparison of
+the new captures with the committed ones showed no visible change, so the committed ones were kept.
