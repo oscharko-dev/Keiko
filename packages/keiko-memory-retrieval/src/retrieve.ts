@@ -347,6 +347,9 @@ function hasQuerySignal(request: MemoryRetrievalRequest): boolean {
 interface ThresholdStep {
   readonly ranked: readonly IncludedMemory[];
   readonly omitted: readonly OmittedMemory[];
+  // Below-threshold decisions admitted only as companions of a matched one; they never take a
+  // place ahead of a memory the question matched.
+  readonly companions?: ReadonlySet<MemoryId>;
 }
 
 function strictMinSharedWords(request: MemoryRetrievalRequest): number {
@@ -557,7 +560,7 @@ function applyStrictRelevanceFloor(
     if (semantic || sharedWords(input, entry.memoryId) >= minShared) kept.push(entry);
     else below.push(entry);
   }
-  return withRequestedCompanions(kept, below, input);
+  return withRequestedCompanions(kept, below, { ...input, isAnchor: () => true });
 }
 
 // Below-threshold entries stay out unless the question asks for a companion decision of a kept one.
@@ -573,31 +576,75 @@ function withRequestedCompanions(
     if (companions.has(entry.memoryId)) ranked.push(entry);
     else omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
   }
-  return { ranked, omitted };
+  return companions.size === 0 ? { ranked, omitted } : { ranked, omitted, companions };
 }
 
-// "What else did I choose?" asks for the decisions the person stated together with the one the
-// question names. They share the message they were learned from and the scope (#4684).
+// A companion follows every memory the question matched, whatever its own rank, so a bounded
+// context never trades the named decision for it.
+function companionsLast(
+  ordered: readonly IncludedMemory[],
+  companions: ReadonlySet<MemoryId> | undefined,
+): readonly IncludedMemory[] {
+  if (companions === undefined) return ordered;
+  return [
+    ...ordered.filter((entry) => !companions.has(entry.memoryId)),
+    ...ordered.filter((entry) => companions.has(entry.memoryId)),
+  ];
+}
+
+// "What else did I choose?" or "Which other decision …?" asks for the decisions the person stated
+// together with the one the question names. They share the message they were learned from and the
+// scope (#4684). "other" asks for one only when it names a decision ("the other decision"), never
+// for another thing ("the other material", "other routers").
 const COMPANION_REQUEST_WORDS: ReadonlySet<string> = new Set([
   "else",
-  "other",
-  "another",
   "besides",
+  "both",
   "außer",
   "ausser",
   "außerdem",
   "ausserdem",
+  "sonst",
+  "beide",
+  "beiden",
+  "beides",
+]);
+const OTHER_WORDS: ReadonlySet<string> = new Set([
+  "other",
+  "another",
   "andere",
   "anderen",
   "anderer",
   "anderes",
+  "weitere",
+  "weiteren",
+]);
+// A number between "other" and the noun keeps the request ("the other two decisions").
+const COUNT_WORDS: ReadonlySet<string> = new Set(["two", "three", "zwei", "drei"]);
+// "the other choice of material" names an alternative, not a further decision.
+const ALTERNATIVE_OF_WORDS: ReadonlySet<string> = new Set(["of", "between", "von", "zwischen"]);
+const DECISION_WORDS: ReadonlySet<string> = new Set([
+  "decision",
+  "decisions",
+  "choice",
+  "choices",
+  "entscheidung",
+  "entscheidungen",
+  "wahl",
 ]);
 
+function namesFurtherDecision(words: readonly string[], index: number): boolean {
+  const next = COUNT_WORDS.has(words[index + 1] ?? "") ? index + 2 : index + 1;
+  return DECISION_WORDS.has(words[next] ?? "") && !ALTERNATIVE_OF_WORDS.has(words[next + 1] ?? "");
+}
+
 function asksForCompanion(queryText: string | undefined): boolean {
-  return (queryText ?? "")
-    .toLowerCase()
-    .split(/[^\p{L}]+/u)
-    .some((word) => COMPANION_REQUEST_WORDS.has(word));
+  const words = (queryText ?? "").toLowerCase().split(/[^\p{L}]+/u);
+  return words.some(
+    (word, index) =>
+      COMPANION_REQUEST_WORDS.has(word) ||
+      (OTHER_WORDS.has(word) && namesFurtherDecision(words, index)),
+  );
 }
 
 function decisionSources(record: MemoryRecord | undefined): readonly string[] {
@@ -608,6 +655,9 @@ function decisionSources(record: MemoryRecord | undefined): readonly string[] {
 interface CompanionInput {
   readonly request: MemoryRetrievalRequest;
   readonly candidates: ReadonlyMap<MemoryId, MemoryRecord>;
+  // Whether a kept entry matched the question itself, so a decision kept for another reason
+  // (pinned, a correction) never draws in a companion.
+  readonly isAnchor: (entry: IncludedMemory) => boolean;
 }
 
 function requestedCompanions(
@@ -620,7 +670,7 @@ function requestedCompanions(
     return companions;
   }
   const anchors = new Set(
-    kept.flatMap((entry) => {
+    kept.filter(input.isAnchor).flatMap((entry) => {
       const record = input.candidates.get(entry.memoryId);
       return decisionSources(record).map((source) => `${scopeKey(record)}\u0000${source}`);
     }),
@@ -680,7 +730,13 @@ function applyRelevanceFloor(
   return withRequestedCompanions(kept, below, {
     request,
     candidates: new Map(candidates.map((record) => [record.id, record])),
+    isAnchor: queryMatched,
   });
+}
+
+function queryMatched(entry: IncludedMemory): boolean {
+  const { relevance, semantic, graph } = entry.subscores;
+  return relevance > 0 || semantic > 0 || graph > 0;
 }
 
 function requestWithSemanticFloor(
@@ -734,9 +790,13 @@ function rankAdmitted(
 function reorderSelection(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
+  companions: ReadonlySet<MemoryId> | undefined,
 ): readonly IncludedMemory[] {
-  if (request.embeddingById === undefined) return ranked;
-  return reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
+  const diverse =
+    request.embeddingById === undefined
+      ? ranked
+      : reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
+  return companionsLast(diverse, companions);
 }
 
 function recallableRecords(
@@ -797,7 +857,7 @@ export function retrieveMemoryContext(
     strict: request.strictRelevanceFloor === true,
     edgesByMemory,
   });
-  const selectionOrder = reorderSelection(admittedOrder, request);
+  const selectionOrder = reorderSelection(admittedOrder, request, thresholded.companions);
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,

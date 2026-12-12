@@ -384,6 +384,70 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
     },
   );
 
+  it.each([
+    {
+      named: "I chose cork for the walls",
+      companion: "I chose slate for the floor",
+      both: "Which were both decisions in the message about cork?",
+      otherDecision: "Which other decision did I make with cork?",
+      otherThing: "Why did I choose cork over the other material for the walls?",
+      more: ["Which were the other two decisions next to cork?"],
+      alternative: "Why cork over the other choice of material for the walls?",
+      unmatched: "What else did I choose for the kitchen?",
+    },
+    {
+      named: "Ich wähle Kork für die Wände",
+      companion: "Ich wähle Schiefer für den Boden",
+      both: "Welche beiden Entscheidungen standen in der Nachricht über Kork?",
+      otherDecision: "Welche andere Entscheidung habe ich mit Kork getroffen?",
+      otherThing: "Warum habe ich Kork statt dem anderen Material für die Wände gewählt?",
+      more: [
+        "Welche weiteren Entscheidungen standen neben Kork?",
+        "Was habe ich neben Kork sonst entschieden?",
+      ],
+      alternative: "Warum lag Kork in der anderen Entscheidung zwischen den Materialien vorn?",
+      unmatched: "Was habe ich außerdem für die Küche gewählt?",
+    },
+  ])("admits a companion only for a request for more decisions ($named)", (row) => {
+    const decision = (
+      id: string,
+      body: string,
+      options: { readonly pinned?: boolean } = {},
+    ): MemoryRecord => {
+      const base = record(id, body, { type: "decision", sourceKind: "system-default", ...options });
+      return { ...base, provenance: { ...base.provenance, sourceMessageIds: ["message-1"] } };
+    };
+    const named = decision("named", row.named);
+    const companion = decision("companion", row.companion);
+    for (const strictFloor of [true, false]) {
+      const ids = (query: string, records: readonly MemoryRecord[], maxIncluded = 3): string[] =>
+        included(strict(query, { maxIncluded, strictRelevanceFloor: strictFloor }), records);
+      expect(ids(row.both, [named, companion])).toEqual(["named", "companion"]);
+      expect(ids(row.otherDecision, [named, companion])).toEqual(["named", "companion"]);
+      // "the other material" asks about the named decision's own alternative, not for more.
+      expect(ids(row.otherThing, [named, companion])).toEqual(["named"]);
+      expect(ids(row.alternative, [named, companion])).toEqual(["named"]);
+      for (const query of row.more) {
+        expect(ids(query, [named, companion])).toEqual(["named", "companion"]);
+      }
+      // A companion never takes the only place from the decision the question names. Without the
+      // strict floor a pinned memory is kept as a standing one, not as a companion, and keeps its
+      // pinned rank as before.
+      const pinnedCompanion = decision("companion", row.companion, { pinned: true });
+      expect(ids(row.both, [pinnedCompanion, named], 1)).toEqual(
+        strictFloor ? ["named"] : ["companion"],
+      );
+    }
+    // A decision kept only because it is pinned matched nothing, so it draws in no companion.
+    const pinnedNamed = decision("named", row.named, { pinned: true });
+    expect(
+      included(strict(row.unmatched, { maxIncluded: 3, strictRelevanceFloor: false }), [
+        pinnedNamed,
+        companion,
+      ]),
+    ).toEqual(["named"]);
+  });
+
   it("renders no decision detail when the context assembler is called directly", () => {
     const body = "I chose cork";
     const choice: MemoryRecord = {
