@@ -21409,6 +21409,47 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "coding-workbench.stream-multiplex.opened",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "workbench-stream-multiplex.logStreamMultiplexOpened",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      runStreams: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      activityStreams: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      refusedStreams: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["coding-workbench-stream-multiplex"],
+    proofIds: ["coding-workbench.stream-multiplex.opened.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "command.terminated",
     category: "diagnostic",
     owner: "keiko-server",

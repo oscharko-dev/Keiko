@@ -1,0 +1,290 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
+import { resetBrowserStreamCapacityForTests } from "./browser-stream-capacity";
+import {
+  multiplexedActivityFetch,
+  openMultiplexedRunEventSource,
+  resetWorkbenchStreamMultiplexerForTests,
+  takeSseFrames,
+  WorkbenchStreamInterruptedError,
+  WorkbenchStreamMultiplexer,
+  WORKBENCH_STREAMS_PATH,
+} from "./workbench-stream-multiplexer";
+
+/** One page connection the test serves: its streams, and a way to write and end it. */
+interface ServedConnection {
+  readonly streams: readonly string[];
+  readonly signal: AbortSignal | undefined;
+  readonly send: (key: string, text: string) => void;
+  readonly end: (key: string, refusal?: { status: number; code?: string }) => void;
+  readonly drop: () => void;
+}
+
+// EventSource's ready states; jsdom has no EventSource to read them from.
+const CONNECTING = 0;
+const OPEN = 1;
+const CLOSED = 2;
+
+const served: ServedConnection[] = [];
+let refuseWith: number | undefined;
+
+const encoder = new TextEncoder();
+
+const connectionFetch: typeof fetch = (input, init) => {
+  const url = new URL(String(input), "http://127.0.0.1");
+  const signal = init?.signal ?? undefined;
+  if (refuseWith !== undefined) {
+    return Promise.resolve(
+      new Response(JSON.stringify({ error: { code: "BROWSER_SESSION_REQUIRED" } }), {
+        status: refuseWith,
+      }),
+    );
+  }
+  let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const stream = new ReadableStream<Uint8Array>({
+    start: (controller): void => {
+      body = controller;
+      signal?.addEventListener("abort", () => {
+        controller.error(new DOMException("aborted", "AbortError"));
+      });
+    },
+  });
+  const write = (event: string, data: unknown): void => {
+    body?.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+  };
+  served.push({
+    streams: url.searchParams.getAll("stream"),
+    signal,
+    send: (key, text) => {
+      write("mux", { key, text });
+    },
+    end: (key, refusal) => {
+      write("mux-end", { key, ...refusal });
+    },
+    drop: () => {
+      body?.close();
+    },
+  });
+  expect(url.pathname).toBe(WORKBENCH_STREAMS_PATH);
+  return Promise.resolve(new Response(stream, { status: 200 }));
+};
+
+function live(): ServedConnection {
+  const open = served.filter((connection) => connection.signal?.aborted !== true);
+  expect(open).toHaveLength(1);
+  const [connection] = open;
+  if (connection === undefined) throw new Error("expected one open connection");
+  return connection;
+}
+
+async function settle(ms = 0): Promise<void> {
+  for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(ms);
+  for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+}
+
+function statusFrame(runId: string, sequence: number): string {
+  const cursor = `${runId}:${String(sequence)}`;
+  return `id: ${cursor}\nevent: status\ndata: ${JSON.stringify({ runId, cursor, sequence })}\n\n`;
+}
+
+beforeEach(() => {
+  served.length = 0;
+  refuseWith = undefined;
+  vi.useFakeTimers();
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: createOriginLocksFixture(),
+  });
+  resetBrowserStreamCapacityForTests();
+  resetWorkbenchStreamMultiplexerForTests(new WorkbenchStreamMultiplexer(connectionFetch));
+});
+
+afterEach(() => {
+  resetWorkbenchStreamMultiplexerForTests();
+  Reflect.deleteProperty(navigator, "locks");
+  resetBrowserStreamCapacityForTests();
+  vi.useRealTimers();
+});
+
+describe("takeSseFrames", () => {
+  it("returns complete frames and keeps the unfinished rest", () => {
+    const taken = takeSseFrames(
+      ': open\n\nevent: mux\ndata: {"key":"a"}\n\nevent: mux-end\r\ndata: {"key":"b"}\r\n\r\nevent: mu',
+    );
+    expect(taken.frames).toEqual([
+      { event: "mux", data: '{"key":"a"}' },
+      { event: "mux-end", data: '{"key":"b"}' },
+    ]);
+    expect(taken.rest).toBe("event: mu");
+  });
+});
+
+describe("the page's Workbench stream connection", () => {
+  it("carries every run and activity stream of the page on one connection", async () => {
+    const first = openMultiplexedRunEventSource("run-a");
+    const second = openMultiplexedRunEventSource("run-b", "run-b:3");
+    const statuses: string[] = [];
+    first.addEventListener("status", (event) => {
+      statuses.push(`a:${(event as MessageEvent<string>).lastEventId}`);
+    });
+    second.addEventListener("status", (event) => {
+      statuses.push(`b:${(event as MessageEvent<string>).lastEventId}`);
+    });
+    const opened = vi.fn();
+    first.onopen = opened;
+    const activity = multiplexedActivityFetch(1)("/ignored", {});
+    await settle();
+
+    const connection = live();
+    expect(connection.streams).toEqual(["run:run-a", "run:run-b@run-b:3", "activity:1"]);
+    expect(first.readyState).toBe(CONNECTING);
+    connection.send("run:run-a", ": open\n\n");
+    connection.send("run:run-a", statusFrame("run-a", 1));
+    connection.send("run:run-b", statusFrame("run-b", 4).slice(0, 10));
+    connection.send("run:run-b", statusFrame("run-b", 4).slice(10));
+    connection.send("activity:1", "event: snapshot\ndata: {}\n\n");
+    await settle();
+
+    expect(opened).toHaveBeenCalledOnce();
+    expect(first.readyState).toBe(OPEN);
+    expect(statuses).toEqual(["a:run-a:1", "b:run-b:4"]);
+    const response = await activity;
+    expect(response.status).toBe(200);
+    const reader = response.body?.getReader();
+    const chunk = await reader?.read();
+    expect(new TextDecoder().decode(chunk?.value)).toBe("event: snapshot\ndata: {}\n\n");
+    first.close();
+    second.close();
+    await reader?.cancel();
+    await settle();
+    expect(connection.signal?.aborted).toBe(true);
+  });
+
+  it("reopens with each run's latest cursor when a stream joins", async () => {
+    const first = openMultiplexedRunEventSource("run-a");
+    await settle();
+    live().send("run:run-a", statusFrame("run-a", 7));
+    await settle();
+
+    const second = openMultiplexedRunEventSource("run-b");
+    await settle();
+
+    expect(served[0]?.signal?.aborted).toBe(true);
+    expect(live().streams).toEqual(["run:run-a@run-a:7", "run:run-b"]);
+    first.close();
+    second.close();
+  });
+
+  it("closes a refused run stream and resumes one the server ended from its cursor", async () => {
+    const refused = openMultiplexedRunEventSource("run-gone");
+    const ended = openMultiplexedRunEventSource("run-a");
+    const refusedError = vi.fn();
+    const endedError = vi.fn();
+    refused.onerror = refusedError;
+    ended.onerror = endedError;
+    await settle();
+    const connection = live();
+    connection.send("run:run-a", statusFrame("run-a", 2));
+    connection.end("run:run-gone", { status: 404, code: "NOT_FOUND" });
+    connection.end("run:run-a");
+    await settle();
+
+    expect(refused.readyState).toBe(CLOSED);
+    expect(refusedError).toHaveBeenCalledOnce();
+    expect(ended.readyState).toBe(CONNECTING);
+    expect(endedError).toHaveBeenCalledOnce();
+    await settle(1_000);
+    expect(live().streams).toEqual(["run:run-a@run-a:2"]);
+    ended.close();
+  });
+
+  it("reports a dropped connection as a reconnect and reopens it on a bounded backoff", async () => {
+    const source = openMultiplexedRunEventSource("run-a");
+    const errors = vi.fn();
+    source.onerror = errors;
+    await settle();
+    live().send("run:run-a", statusFrame("run-a", 1));
+    await settle();
+    live().drop();
+    await settle();
+
+    expect(source.readyState).toBe(CONNECTING);
+    expect(errors).toHaveBeenCalledOnce();
+    expect(served).toHaveLength(1);
+    await settle(1_000);
+    expect(served).toHaveLength(2);
+    expect(served[1]?.streams).toEqual(["run:run-a@run-a:1"]);
+    // A connection that answers and closes at once is asked again later each time, never in a loop.
+    served[1]?.send("run:run-a", ": open\n\n");
+    served[1]?.drop();
+    await settle(1_000);
+    expect(served).toHaveLength(2);
+    await settle(1_000);
+    expect(served).toHaveLength(3);
+    source.close();
+  });
+
+  it("answers a refused connection to every stream it carried", async () => {
+    refuseWith = 401;
+    const source = openMultiplexedRunEventSource("run-a");
+    const activity = multiplexedActivityFetch(0)("/ignored", {});
+    await settle();
+
+    expect(source.readyState).toBe(CLOSED);
+    const response = await activity;
+    expect(response.status).toBe(401);
+    // A lost browser session keeps its own code, so the reader can repair the session.
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "BROWSER_SESSION_REQUIRED" },
+    });
+  });
+
+  it("ends an open activity stream with an interruption when the connection drops", async () => {
+    const activity = multiplexedActivityFetch(0)("/ignored", {});
+    await settle();
+    live().send("activity:0", "event: snapshot\ndata: {}\n\n");
+    const response = await activity;
+    const reader = response.body?.getReader();
+    await reader?.read();
+    live().drop();
+    await settle();
+    await expect(reader?.read()).rejects.toBeInstanceOf(WorkbenchStreamInterruptedError);
+  });
+
+  it("pauses longer each time a stream keeps ending without an event, and never doubles a timer", async () => {
+    const source = openMultiplexedRunEventSource("run-a");
+    await settle();
+    live().end("run:run-a");
+    await settle();
+    await settle(1_000);
+    expect(served).toHaveLength(2);
+    live().send("run:run-a", ": open\n\n");
+    live().end("run:run-a");
+    await settle(1_000);
+    expect(served).toHaveLength(2);
+    await settle(1_000);
+    expect(served).toHaveLength(3);
+    source.close();
+  });
+
+  it("resumes a stream with two readers only from a cursor both stand at", async () => {
+    const first = openMultiplexedRunEventSource("run-a", "run-a:2");
+    const second = openMultiplexedRunEventSource("run-a", "run-a:5");
+    await settle();
+    expect(live().streams).toEqual(["run:run-a"]);
+    first.close();
+    second.close();
+  });
+
+  it("removes an aborted activity read and gives the connection up once nothing is left", async () => {
+    const controller = new AbortController();
+    const activity = multiplexedActivityFetch(0)("/ignored", { signal: controller.signal });
+    await settle();
+    const connection = live();
+    controller.abort();
+    await expect(activity).rejects.toMatchObject({ name: "AbortError" });
+    await settle();
+    expect(connection.signal?.aborted).toBe(true);
+  });
+});

@@ -10,7 +10,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import {
@@ -25,7 +31,9 @@ import type { UiHandlerDeps } from "../deps.js";
 import { UI_HOST } from "../server.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { startUiTestServer } from "../ui-test-server/_support.js";
+import { WORKBENCH_STREAM_MULTIPLEX_PATH } from "../workbench-stream-multiplex.js";
 import { createCodingRuntimeControlPlane } from "./codingRuntimeControlPlane.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
@@ -69,7 +77,11 @@ function slotRuntime(managedRoot: string): SlotRuntime {
   const calls: string[] = [];
   const completions = new Map<string, (outcome: CodingRuntimeTaskOutcome) => void>();
   const live = new Set<string>();
-  const authenticate = (capability: string) => {
+  const authenticate = (
+    capability: string,
+  ):
+    | { readonly ok: false }
+    | { readonly ok: true; readonly binding: { readonly runId: string } } => {
     const runId = [...live].find((candidate) => runCapability(candidate) === capability);
     return runId === undefined ? { ok: false } : { ok: true, binding: { runId } };
   };
@@ -198,6 +210,7 @@ async function startTwoWorkbenches(): Promise<{
   readonly cookie: string;
   readonly first: SlotRuntime;
   readonly second: SlotRuntime;
+  readonly hubs: readonly NonNullable<UiHandlerDeps["codingRuntimeEventHub"]>[];
 }> {
   const staticRoot = await mkdtemp(join(tmpdir(), "keiko-runtime-bff-parallel-"));
   roots.push(staticRoot);
@@ -246,6 +259,9 @@ async function startTwoWorkbenches(): Promise<{
     cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`,
     first,
     second,
+    hubs: [slot0, slot1].flatMap((deps) =>
+      deps.codingRuntimeEventHub === undefined ? [] : [deps.codingRuntimeEventHub],
+    ),
   };
 }
 
@@ -353,6 +369,77 @@ async function openEvents(port: number, cookie: string, runId: string): Promise<
   };
 }
 
+/** One frame of the page's multiplexed connection: a stream's text, or its end. */
+type MuxFrame =
+  | { readonly event: "mux"; readonly key: string; readonly text: string }
+  | { readonly event: "mux-end"; readonly key: string; readonly status?: number };
+
+/** The page's one Workbench connection, read frame by frame. */
+interface MuxStream {
+  readonly frames: MuxFrame[];
+  readonly until: (found: (frames: readonly MuxFrame[]) => boolean) => Promise<void>;
+  readonly close: () => Promise<void>;
+}
+
+function parseMuxFrames(block: string): MuxFrame | undefined {
+  const event = /^event: (mux|mux-end)$/mu.exec(block)?.[1];
+  const data = /^data: (.*)$/mu.exec(block)?.[1];
+  if (event === undefined || data === undefined) return undefined;
+  return { event, ...(JSON.parse(data) as { key: string; text: string }) } as MuxFrame;
+}
+
+async function openMux(
+  port: number,
+  cookie: string,
+  streams: readonly string[],
+): Promise<MuxStream> {
+  const query = new URLSearchParams(streams.map((stream) => ["stream", stream]));
+  const controller = new AbortController();
+  const response = await fetch(
+    `http://${UI_HOST}:${String(port)}${WORKBENCH_STREAM_MULTIPLEX_PATH}?${query.toString()}`,
+    { headers: { cookie, Accept: "text/event-stream" }, signal: controller.signal },
+  );
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("text/event-stream");
+  const body = response.body;
+  if (body === null) throw new Error("expected a multiplexed stream body");
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const frames: MuxFrame[] = [];
+  let buffer = "";
+  return {
+    frames,
+    until: async (found) => {
+      while (!found(frames)) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error("multiplexed stream ended early");
+        buffer += decoder.decode(chunk.value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+          const frame = parseMuxFrames(block);
+          if (frame !== undefined) frames.push(frame);
+        }
+      }
+    },
+    close: async () => {
+      controller.abort();
+      await reader.cancel().catch(() => undefined);
+    },
+  };
+}
+
+function textOf(frames: readonly MuxFrame[], key: string): string {
+  return frames
+    .filter((frame) => frame.key === key && frame.event === "mux")
+    .map((frame) => (frame.event === "mux" ? frame.text : ""))
+    .join("");
+}
+
+function ended(frames: readonly MuxFrame[], key: string): MuxFrame | undefined {
+  return frames.find((frame) => frame.key === key && frame.event === "mux-end");
+}
+
 describe("parallel Coding Workbenches through the assembled BFF", () => {
   it("runs two overlapping tasks apart and stops one without touching the other", async () => {
     const { port, cookie, first, second } = await startTwoWorkbenches();
@@ -437,6 +524,124 @@ describe("parallel Coding Workbenches through the assembled BFF", () => {
     } finally {
       await streamA.close();
       await streamB.close();
+    }
+  });
+  // Mac lab 2026-12-12: five running Workbenches waited for a free browser connection, because
+  // each held two of the six an origin gets. One page connection now carries every stream.
+  it("carries every Workbench's run and activity streams on one connection", async () => {
+    const { port, cookie } = await startTwoWorkbenches();
+    const a = await start(port, cookie, "request-a", "/repository-a");
+    const b = await start(port, cookie, "request-b", "/repository-b", 1);
+    const keys = { a: `run:${a.runId}`, b: `run:${b.runId}`, missing: "run:run-missing" };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    let mux: MuxStream | undefined;
+    try {
+      mux = await openMux(port, cookie, [keys.a, keys.b, "activity:0", "activity:1", keys.missing]);
+      const stream = mux;
+      // Each stream opens through its own handler; the unknown run alone is refused.
+      await stream.until(
+        (frames) =>
+          ["activity:0", "activity:1"].every((key) => textOf(frames, key).length > 0) &&
+          ended(frames, keys.missing) !== undefined,
+      );
+      expect(ended(stream.frames, keys.missing)).toMatchObject({ status: 404 });
+      const opened = sink.events
+        .filter((event) => event.op === "coding-workbench.stream-multiplex.opened")
+        .map(formatActivityLogProofLine)
+        .map((line) =>
+          expectActivityLogProof("coding-workbench.stream-multiplex.opened.line", line),
+        );
+      expect(opened).toMatchObject([
+        { runStreams: 2, activityStreams: 2, refusedStreams: 1, completeness: "partial" },
+      ]);
+
+      // Stopping the first run ends its stream only; the other run's stream stays open.
+      expect(
+        (await mutate(port, `/runs/${a.runId}/stop`, { requestId: a.runId }, cookie)).status,
+      ).toBe(200);
+      await stream.until((frames) => ended(frames, keys.a) !== undefined);
+      expect(textOf(stream.frames, keys.a)).toContain("cancelled");
+      expect(ended(stream.frames, keys.b)).toBeUndefined();
+      expect(textOf(stream.frames, keys.b)).not.toContain(a.runId);
+
+      expect(
+        (await mutate(port, `/runs/${b.runId}/stop`, { requestId: b.runId }, cookie)).status,
+      ).toBe(200);
+      await stream.until((frames) => ended(frames, keys.b) !== undefined);
+      expect(textOf(stream.frames, keys.b)).toContain("cancelled");
+      expect(textOf(stream.frames, keys.b)).toContain(b.runId);
+    } finally {
+      resetServerLogger();
+      await mux?.close();
+    }
+  });
+
+  // Independent review of #4681: a stream resumed from a cursor must come back under its own key,
+  // and closing the page's connection must detach every stream it carried.
+  it("resumes a run stream from its cursor under its own key and detaches it with the connection", async () => {
+    const { port, cookie, hubs } = await startTwoWorkbenches();
+    const attached = { count: 0 };
+    for (const hub of hubs) {
+      const subscribe = hub.subscribe.bind(hub);
+      vi.spyOn(hub, "subscribe").mockImplementation((runId, cursor, subscriber) => {
+        const outcome = subscribe(runId, cursor, subscriber);
+        if (!outcome.ok) return outcome;
+        attached.count += 1;
+        return {
+          ...outcome,
+          detach: () => {
+            attached.count -= 1;
+            outcome.detach();
+          },
+        };
+      });
+    }
+    const a = await start(port, cookie, "request-a", "/repository-a");
+    const key = `run:${a.runId}`;
+    const first = await openMux(port, cookie, [key]);
+    await first.until((frames) => /^id: (\S+)$/mu.test(textOf(frames, key)));
+    const cursor = /^id: (\S+)$/mu.exec(textOf(first.frames, key))?.[1];
+    if (cursor === undefined) throw new Error("expected a cursor");
+    await first.close();
+    await vi.waitFor(() => {
+      expect(attached.count).toBe(0);
+    });
+
+    const resumed = await openMux(port, cookie, [`${key}@${cursor}`]);
+    try {
+      await resumed.until((frames) => textOf(frames, key).length > 0);
+      expect(resumed.frames.every((frame) => frame.key === key)).toBe(true);
+      expect(attached.count).toBe(1);
+    } finally {
+      await resumed.close();
+    }
+    await vi.waitFor(() => {
+      expect(attached.count).toBe(0);
+    });
+  });
+
+  it("refuses a malformed, repeated or oversized stream list", async () => {
+    const { port, cookie } = await startTwoWorkbenches();
+    const read = (query: string): Promise<Response> =>
+      fetch(`http://${UI_HOST}:${String(port)}${WORKBENCH_STREAM_MULTIPLEX_PATH}?${query}`, {
+        headers: { cookie },
+      });
+    for (const query of [
+      "",
+      "stream=run:",
+      "stream=run:a%20b",
+      "stream=activity:99",
+      "stream=other:1",
+      "stream=run:run-1&stream=run:run-1@run-1:4",
+      "stream=activity:0&stream=activity:0",
+      Array.from({ length: 33 }, (_, index) => `stream=run:run-${String(index)}`).join("&"),
+    ]) {
+      const response = await read(query);
+      expect([query, response.status]).toEqual([query, 400]);
+      await expect(response.json()).resolves.toMatchObject({
+        error: { code: "WORKBENCH_STREAMS_INVALID" },
+      });
     }
   });
 });

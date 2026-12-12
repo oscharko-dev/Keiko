@@ -178,6 +178,10 @@ import {
 } from "./coding-runtime/codingRuntimeRoutes.js";
 import { handleLauncherBrowserOpen } from "./coding-app-session/launcherBrowserRoutes.js";
 import { CODING_APP_SESSION_ROUTE_GROUP } from "./coding-app-session/codingAppSessionRoutes.js";
+import {
+  handleWorkbenchStreamMultiplex,
+  WORKBENCH_STREAM_MULTIPLEX_PATH,
+} from "./workbench-stream-multiplex.js";
 import { BROWSER_APPROVAL_ROUTES } from "./coding-app-session/browserApprovalRoutes.js";
 import { handleGetUpdatePreflight, handlePostUpdatePreflightCheck } from "./update-preflight.js";
 import {
@@ -1808,6 +1812,13 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
   // fetch/snapshot + stream surface. It does not widen the permanently content-free runtime SSE
   // union above; content-bearing reads fail closed to a content-free projection without a session.
   ...CODING_APP_SESSION_ROUTE_GROUP,
+  // Parallel Coding Workbenches: every Workbench stream of one page (each run's events, each
+  // Workbench's activity) on one connection, so five Workbenches never wait for a free one.
+  {
+    method: "GET",
+    pattern: WORKBENCH_STREAM_MULTIPLEX_PATH,
+    handler: handleWorkbenchStreamMultiplex,
+  },
   {
     authority: "public",
     method: "POST",

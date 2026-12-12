@@ -10,8 +10,8 @@ import {
   fetchCodingWorkbenchCodexSubscriptionProfile,
   fetchCodingWorkbenchSidecarGatewayProfile,
 } from "./coding-workbench-provider-api";
+import { openMultiplexedRunEventSource } from "./workbench-stream-multiplexer";
 import {
-  createCodingWorkbenchRuntimeEventSource,
   decideCodingWorkbenchRuntimeApproval,
   getCodingWorkbenchRuntimeReadiness,
   getCodingWorkbenchRuntimeStatus,
@@ -43,11 +43,15 @@ vi.mock("./coding-workbench-provider-api", async (importOriginal) => {
   };
 });
 
+vi.mock("./workbench-stream-multiplexer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./workbench-stream-multiplexer")>();
+  return { ...actual, openMultiplexedRunEventSource: vi.fn() };
+});
+
 vi.mock("./coding-workbench-runtime-api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./coding-workbench-runtime-api")>();
   return {
     ...actual,
-    createCodingWorkbenchRuntimeEventSource: vi.fn(),
     decideCodingWorkbenchRuntimeApproval: vi.fn(),
     getCodingWorkbenchRuntimeReadiness: vi.fn(),
     getCodingWorkbenchRuntimeStatus: vi.fn(),
@@ -217,7 +221,7 @@ function installBootstrap(initial: CodingWorkbenchRuntimeSnapshot, refreshed = i
 describe("useCodingWorkbenchRuntime", () => {
   beforeEach(() => {
     FakeEventSource.instances = [];
-    vi.mocked(createCodingWorkbenchRuntimeEventSource).mockImplementation(
+    vi.mocked(openMultiplexedRunEventSource).mockImplementation(
       (): EventSource => new FakeEventSource() as unknown as EventSource,
     );
     manifestAccessMock.mockResolvedValue({ session: "paired", manifests: [] });

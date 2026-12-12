@@ -9062,6 +9062,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "coding-workbench-stream-multiplex",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["coding-workbench.stream-multiplex.opened"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["coding-workbench.stream-multiplex.opened"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["coding-workbench.stream-multiplex.opened"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["coding-workbench.stream-multiplex.opened"],
+    requiredEvidenceClasses: ["completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "memory-vault-selection",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

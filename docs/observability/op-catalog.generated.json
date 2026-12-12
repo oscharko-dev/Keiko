@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "dbc1823186ac7bb32c2a0f1954f6abaf8f8d0cdca56e32176fc50016b1916e05",
+    "catalogDigest": "1d71b56310a3fda71fdc6092f163e9fdc89f07915fdcd3f6951be7784f96edc4",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -22277,6 +22277,49 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-context/githubIssueResolution.ts:61",
         "emitterSites": ["packages/keiko-server/src/coding-context/githubIssueResolution.ts:550"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "coding-workbench.stream-multiplex.opened",
+        "owner": "keiko-server",
+        "category": "process",
+        "emitter": "workbench-stream-multiplex.logStreamMultiplexOpened",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "runStreams": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "activityStreams": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "refusedStreams": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["coding-workbench-stream-multiplex"],
+        "proofIds": ["coding-workbench.stream-multiplex.opened.line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/workbench-stream-multiplex.ts:272",
+        "emitterSites": ["packages/keiko-server/src/workbench-stream-multiplex.ts:297"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -72200,6 +72243,27 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "coding-workbench-stream-multiplex",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": ["coding-workbench.stream-multiplex.opened"],
+          "end": [],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["coding-workbench.stream-multiplex.opened"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["coding-workbench.stream-multiplex.opened"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["coding-workbench.stream-multiplex.opened"],
+        "requiredEvidenceClasses": ["completeness-state", "count", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "memory-vault-selection",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -75669,8 +75733,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 437,
-      "completeClassCount": 437,
+      "supportedClassCount": 438,
+      "completeClassCount": 438,
       "completeness": "complete",
       "classes": [
         {
@@ -98069,6 +98133,68 @@
                 "causeChain": true
               },
               "proofIds": ["coding-workbench.issue.resolved.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
+          "failureClass": "coding-workbench-stream-multiplex",
+          "requirementContract": "coding-workbench-stream-multiplex",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["state"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": ["coding-workbench.stream-multiplex.opened"],
+            "end": [],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "coding-workbench.stream-multiplex.opened",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["coding-workbench.stream-multiplex.opened"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "coding-workbench.stream-multiplex.opened",
+              "owner": "keiko-server",
+              "category": "process",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "activityStreams",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "refusedStreams",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "runStreams",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["coding-workbench.stream-multiplex.opened.line"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -143288,6 +143414,12 @@
       "package": "keiko-server"
     },
     {
+      "op": "coding-workbench.stream-multiplex.opened",
+      "category": "process",
+      "site": "packages/keiko-server/src/workbench-stream-multiplex.ts:275",
+      "package": "keiko-server"
+    },
+    {
       "op": "coding.jira-pod.audit",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/coding-runtime/codingJiraPodMcp.ts:826",
@@ -146793,6 +146925,7 @@
     "coding-workbench.issue.preview",
     "coding-workbench.issue.previewed",
     "coding-workbench.issue.resolved",
+    "coding-workbench.stream-multiplex.opened",
     "coding.jira-pod.audit",
     "coding.jira-pod.catalog-cleanup",
     "coding.runtime.discover",

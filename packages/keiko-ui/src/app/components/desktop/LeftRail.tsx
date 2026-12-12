@@ -109,7 +109,7 @@ function CappedLauncherButton({
   return (
     <button
       type="button"
-      className={`rail-new ${styles.capped}`}
+      className={`rail-new ${styles.cmpCapped}`}
       onClick={onClick}
       data-side="left"
       data-launcher={kind}
@@ -121,10 +121,10 @@ function CappedLauncherButton({
       {children}
       {showsCount ? (
         <>
-          <span className={styles.badge} data-full={full ? "true" : "false"} aria-hidden="true">
+          <span className={styles.cmpBadge} data-full={full ? "true" : "false"} aria-hidden="true">
             {count.open}
           </span>
-          <span id={descriptionId} className={styles.description}>
+          <span id={descriptionId} className={styles.cmpDescription}>
             {description}
           </span>
         </>
@@ -149,7 +149,7 @@ function RailLaunchers({
   const t = useTranslate();
   return (
     <>
-      <div className={styles.cappedGroup}>
+      <div className={styles.cmpCappedGroup}>
         <CappedLauncherButton
           kind="chat"
           label={t("rail.newChat")}
@@ -169,7 +169,7 @@ function RailLaunchers({
       </div>
       <button
         type="button"
-        className={`rail-new ${styles.unlimited}`}
+        className={`rail-new ${styles.cmpUnlimited}`}
         onClick={onOpenFiles}
         data-side="left"
         aria-label={t("rail.files")}

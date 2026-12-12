@@ -78,7 +78,6 @@ import {
 } from "./coding-app-session-client";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { reportCodingWorkbenchRequestTimeout } from "./coding-workbench-request-timeout";
-import { createSameOriginApiEventSource } from "./safe-event-source";
 import { runtimeIssueFailure, runtimeModelRefusal } from "./coding-workbench-issue-errors";
 import { secureRandomId } from "./secure-random";
 
@@ -855,23 +854,6 @@ export const answerCodingWorkbenchRuntimeQuestion =
 
 export const rejectCodingWorkbenchRuntimeQuestion =
   runSnapshotPost<CodingWorkbenchRuntimeQuestionRejectBody>("question-reject", "/questions/reject");
-
-export function createCodingWorkbenchRuntimeEventSource(
-  runId: string,
-  cursor?: string,
-): EventSource {
-  const suffix =
-    cursor === undefined || cursor.length === 0
-      ? "/events"
-      : `/events?cursor=${encodeURIComponent(cursor)}`;
-  const source = createSameOriginApiEventSource(runPath(runId, suffix));
-  if (source !== null) return source;
-  throw new ApiError(
-    "CODING_RUNTIME_STREAM_UNAVAILABLE",
-    "The runtime event stream is unavailable in this browser context.",
-    0,
-  );
-}
 
 export function parseCodingWorkbenchRuntimeEvent(data: string): CodingWorkbenchRuntimeSseEvent {
   let value: unknown;

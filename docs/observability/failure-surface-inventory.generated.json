@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "dbc1823186ac7bb32c2a0f1954f6abaf8f8d0cdca56e32176fc50016b1916e05"
+    "catalogDigest": "1d71b56310a3fda71fdc6092f163e9fdc89f07915fdcd3f6951be7784f96edc4"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 819,
-    "proofCount": 845,
-    "resolvedProofCount": 845,
-    "failureClassCount": 437,
+    "operationCount": 820,
+    "proofCount": 846,
+    "resolvedProofCount": 846,
+    "failureClassCount": 438,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -157,6 +157,7 @@
         "chat.tool-turn.result-condensed",
         "chat.turn.started",
         "coding-runtime.workbench-slot.refused",
+        "coding-workbench.stream-multiplex.opened",
         "desktop.attachment.text",
         "figma.snapshot.capture-failed",
         "figma.snapshot.captured",
@@ -1330,6 +1331,7 @@
     "chat-content-policy": ["lifecycle-crash.dependency-failure"],
     "memory-maintenance-selection": ["memory-knowledge.dependency-failure"],
     "coding-runtime-workbench-slot-refused": ["bff.rejection"],
+    "coding-workbench-stream-multiplex": ["bff.dependency-failure"],
     "memory-vault-selection": ["memory-knowledge.dependency-failure"],
     "memory-edit-conflict": ["memory-knowledge.dependency-failure"],
     "memory-audit-state-cache": ["lifecycle-crash.dependency-failure"],
@@ -2333,6 +2335,9 @@
     ],
     "coding-workbench.issue.resolved.line": [
       "packages/keiko-server/src/coding-context/githubIssueResolution.test.ts"
+    ],
+    "coding-workbench.stream-multiplex.opened.line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeBff.parallel.integration.test.ts"
     ],
     "command.terminated.line": [
       "packages/keiko-server/src/process-log-sink.activity-log-proof.test.ts"

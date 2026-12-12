@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 437,
-  "completeClassCount": 437,
+  "supportedClassCount": 438,
+  "completeClassCount": 438,
   "completeness": "complete",
   "classes": [
     {
@@ -22256,6 +22256,68 @@
             "causeChain": true
           },
           "proofIds": ["coding-workbench.issue.resolved.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "coding-workbench-stream-multiplex",
+      "requirementContract": "coding-workbench-stream-multiplex",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["coding-workbench.stream-multiplex.opened"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "coding-workbench.stream-multiplex.opened",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["coding-workbench.stream-multiplex.opened"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "coding-workbench.stream-multiplex.opened",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "activityStreams",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "refusedStreams",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "runStreams",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-workbench.stream-multiplex.opened.line"],
           "replayReferences": [],
           "missingObligations": []
         }

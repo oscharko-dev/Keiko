@@ -3,7 +3,7 @@
    open-count badge. Files opens without a limit and keeps an outline-only look below them; the tool
    buttons further down stay plain icons. */
 
-.cappedGroup {
+.cmpCappedGroup {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -14,16 +14,16 @@
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
-.capped {
+.cmpCapped {
   position: relative;
 }
 
-.unlimited.unlimited {
+.cmpUnlimited.cmpUnlimited {
   margin-top: var(--space-2);
   background: transparent;
 }
 
-.badge {
+.cmpBadge {
   position: absolute;
   top: -6px;
   right: -6px;
@@ -43,7 +43,7 @@
 }
 
 /* At the limit the badge turns to an outlined warning tone: still quiet, but visibly "full". */
-.badge[data-full="true"] {
+.cmpBadge[data-full="true"] {
   background: var(--nav-surface);
   color: var(--warn);
   box-shadow:
@@ -51,7 +51,7 @@
     0 0 0 2px var(--nav-surface);
 }
 
-.description {
+.cmpDescription {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -64,14 +64,14 @@
 }
 
 @media (forced-colors: active) {
-  .badge {
+  .cmpBadge {
     forced-color-adjust: none;
     background: Canvas;
     color: CanvasText;
     box-shadow: inset 0 0 0 1px CanvasText;
   }
 
-  .badge[data-full="true"] {
+  .cmpBadge[data-full="true"] {
     background: Mark;
     color: MarkText;
     box-shadow: inset 0 0 0 2px MarkText;

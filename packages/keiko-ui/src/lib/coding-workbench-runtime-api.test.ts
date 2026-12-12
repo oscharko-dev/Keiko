@@ -9,7 +9,6 @@ import {
   codingWorkbenchFailureStatus,
   codingWorkbenchRuntimeActionError,
   codingWorkbenchRuntimeApiError,
-  createCodingWorkbenchRuntimeEventSource,
   decideCodingWorkbenchRuntimeApproval,
   getCodingWorkbenchRuntimeReadiness,
   getCodingWorkbenchRuntimeDescriptionDraft,
@@ -803,30 +802,6 @@ describe("Coding Workbench runtime API endpoints", () => {
   it("rejects a non-JSON stream payload with a stream-invalid contract error", () => {
     expect(() => parseCodingWorkbenchRuntimeEvent("not json")).toThrowError(
       expect.objectContaining({ code: "CODING_RUNTIME_STREAM_INVALID", status: 502 }),
-    );
-  });
-
-  it("opens the run event stream same-origin and fails closed without EventSource", () => {
-    class FakeEventSource {
-      public readonly url: string;
-      public constructor(url: string) {
-        this.url = url;
-      }
-    }
-    vi.stubGlobal("EventSource", FakeEventSource);
-    const source = createCodingWorkbenchRuntimeEventSource("run-1");
-    expect(source).toBeInstanceOf(FakeEventSource);
-    expect((source as unknown as FakeEventSource).url).toBe(
-      "/api/coding-workbench/runtime/runs/run-1/events",
-    );
-    const resumed = createCodingWorkbenchRuntimeEventSource("run-1", "run-1:42");
-    expect((resumed as unknown as FakeEventSource).url).toBe(
-      "/api/coding-workbench/runtime/runs/run-1/events?cursor=run-1%3A42",
-    );
-
-    vi.unstubAllGlobals();
-    expect(() => createCodingWorkbenchRuntimeEventSource("run-1")).toThrowError(
-      expect.objectContaining({ code: "CODING_RUNTIME_STREAM_UNAVAILABLE" }),
     );
   });
 });

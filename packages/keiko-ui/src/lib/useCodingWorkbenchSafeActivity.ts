@@ -26,7 +26,11 @@ import {
   getCodingAppSessionChannelSnapshot,
   streamCodingAppSessionChannelSnapshots,
 } from "./coding-app-session-channel-api";
-import { admitDirectBrowserStreamAsync } from "./browser-stream-capacity";
+import {
+  multiplexedActivityFetch,
+  WorkbenchStreamInterruptedError,
+  workbenchStreamMultiplexer,
+} from "./workbench-stream-multiplexer";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "./client-error-summary";
 import {
@@ -376,12 +380,11 @@ async function connectActivity(
   // A completed run has a final snapshot, not a live connection to maintain. Keeping an SSE
   // subscription here turns a later server restart into an error on an already finished task.
   if (controller.signal.aborted || endedBeforeRead) return;
-  // The stream gives its connection up when a stream that outranks it waits for one (see
-  // browser-stream-capacity); it is then reopened from a fresh snapshot once a slot is granted again.
-  // A run that settles while its stream is open or queued gives its connection slot back, is never
-  // reopened after a yield, and keeps its feed; the settled-activity confirmation reads it once more
-  // as final. A run that settled during the initial read above may have ended after that snapshot
-  // was taken, so its stream is opened once, for the first snapshot only.
+  // The stream rides the page's one Workbench connection (workbench-stream-multiplexer): when
+  // that connection drops or yields to a visible tab, it reopens and this stream resumes with a
+  // fresh snapshot, without this reader having to reopen anything. A run that settled during the
+  // initial read above may have ended after that snapshot was taken, so its stream is opened once,
+  // for the first snapshot only.
   const settledAtOpen = terminalRunState(runStateRef.current);
   const firstOnly = new AbortController();
   const publish = settledAtOpen
@@ -390,19 +393,13 @@ async function connectActivity(
         firstOnly.abort();
       }
     : enqueue;
-  const keepOpen = (): boolean =>
-    settledAtOpen || !(settle.aborted || terminalRunState(runStateRef.current));
-  await streamWhileOpen(
-    {
-      controller,
-      enqueue: publish,
-      onWaiting,
-      closing: settledAtOpen ? firstOnly.signal : settle,
-      workbenchSlot,
-    },
-    keepOpen,
-    false,
-  );
+  await streamActivity({
+    controller,
+    enqueue: publish,
+    onWaiting,
+    closing: settledAtOpen ? firstOnly.signal : settle,
+    workbenchSlot,
+  });
 }
 
 interface ActivityStreamInput {
@@ -413,49 +410,39 @@ interface ActivityStreamInput {
   readonly workbenchSlot: number;
 }
 
-// Each reopen waits for the previous stream to give its slot up, so the loop is a chain, not a race.
-async function streamWhileOpen(
-  input: ActivityStreamInput,
-  keepOpen: () => boolean,
-  resumed: boolean,
-): Promise<void> {
-  if (!keepOpen()) return;
-  if (await streamUntilYielded(input, resumed)) {
-    await streamWhileOpen(input, keepOpen, true);
+async function streamActivity(input: ActivityStreamInput): Promise<void> {
+  const stopWaiting = workbenchStreamMultiplexer().subscribeWaiting((waiting) => {
+    input.onWaiting(waiting);
+  });
+  try {
+    // An interrupted page connection (dropped, or yielded to a visible tab) is not a failure: the
+    // stream is opened again and resumes with the fresh snapshot the server sends first.
+    while (await streamActivityOnce(input)) {
+      // Opened again on the next turn of the loop.
+    }
+  } finally {
+    stopWaiting();
   }
 }
 
-// Resolves true when the stream gave its slot up and has to be opened again.
-async function streamUntilYielded(input: ActivityStreamInput, resumed: boolean): Promise<boolean> {
-  const { controller, enqueue, onWaiting, closing: settle, workbenchSlot } = input;
-  const yielded = new AbortController();
+// Resolves true when the page connection was interrupted and the stream has to be opened again.
+async function streamActivityOnce(input: ActivityStreamInput): Promise<boolean> {
+  const { controller, enqueue, closing: settle, workbenchSlot } = input;
   const ending = AbortSignal.any([controller.signal, settle]);
-  const release = await admitDirectBrowserStreamAsync(ending, {
-    replayRank: 1,
-    onYield: () => yielded.abort(),
-    onWaiting,
-  });
-  if (release === null) {
-    if (ending.aborted) return false;
-    throw new Error("Workbench activity stream capacity unavailable");
-  }
   try {
-    // What happened while the stream was closed is read again, never assumed.
-    if (resumed) {
-      enqueue(await getCodingAppSessionChannelSnapshot(controller.signal, workbenchSlot));
-    }
     await streamCodingAppSessionChannelSnapshots({
-      signal: AbortSignal.any([ending, yielded.signal]),
+      signal: ending,
       onSnapshot: enqueue,
       workbenchSlot,
+      fetchImpl: multiplexedActivityFetch(workbenchSlot),
     });
+    return false;
   } catch (error) {
-    // An abort the yield caused is the intended end of this connection, not a failure.
-    if (!(yielded.signal.aborted || settle.aborted) || controller.signal.aborted) throw error;
-  } finally {
-    release();
+    if (error instanceof WorkbenchStreamInterruptedError && !ending.aborted) return true;
+    // An abort the run's settlement caused is the intended end of this stream, not a failure.
+    if (!settle.aborted || controller.signal.aborted) throw error;
+    return false;
   }
-  return yielded.signal.aborted && !ending.aborted;
 }
 
 function markDisconnected(

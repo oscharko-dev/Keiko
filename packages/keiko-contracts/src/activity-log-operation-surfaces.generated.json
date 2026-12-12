@@ -274,6 +274,7 @@
   "coding-sidecar.tool-facade.rejected": "tools-workflows",
   "coding-workbench.issue.previewed": "tools-workflows",
   "coding-workbench.issue.resolved": "tools-workflows",
+  "coding-workbench.stream-multiplex.opened": "bff",
   "command.terminated": "tools-workflows",
   "connector.standalone.lifecycle": "tools-workflows",
   "consolidation.log.sink-failed": "memory-knowledge",
