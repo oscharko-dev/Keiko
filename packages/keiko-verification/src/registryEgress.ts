@@ -9,15 +9,11 @@
 //
 // #4673 M-5: the proxy listens on loopback, which a native run's shell reaches too, so a CONNECT
 // must carry this install's random credential. npm reads it from an owner-only user configuration
-// (`writeRegistryEgressUserconfig`), never from its environment or arguments, which every process
+// (`writeRegistryEgressUserconfig` in registryEgressUserconfig.ts), never from its environment or arguments, which every process
 // of the same OS user can read; a native run is denied every `.npmrc` by name.
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
-import { join } from "node:path";
-import { unwiredSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
-import { protectWindowsOwnerPrivateFile } from "@oscharko-dev/keiko-security/windows-owner-private";
 
 // npm opens at most `maxsockets` (15) connections per origin; the ceiling leaves room for that and
 // refuses a flood rather than queueing it.
@@ -102,81 +98,6 @@ export function authenticatedProxyUrl(
   url.username = PROXY_USER;
   url.password = proxy.credential;
   return url.href;
-}
-
-/** Where the user configuration's owner-only custody is established. */
-export interface RegistryEgressUserconfigOptions {
-  /** The host platform; Windows ignores POSIX modes, so its folder gets an owner-private DACL. */
-  readonly platform?: NodeJS.Platform | undefined;
-  /** Where Windows' DACL tool reports a refusal. */
-  readonly securityLogSink?: SecurityLogSink | undefined;
-  /** Test seam: Keiko's owner-private DACL primitive. */
-  readonly protectDirectory?: typeof protectWindowsOwnerPrivateFile | undefined;
-  /** Test seam: removes the folder of a user configuration that could not be written. */
-  readonly removeDirectory?: ((directory: string) => void) | undefined;
-}
-
-/**
- * Writes the install's npm user configuration, owner-only, in a fresh owner-only folder under
- * `parent` (the install's execution root, the only place its step may read), and returns its path.
- * On Windows the folder gets Keiko's owner-private DACL, inherited by the file, before the
- * credential is written; a folder whose protection or write fails is removed and the failure kept.
- */
-export function writeRegistryEgressUserconfig(
-  parent: string,
-  proxy: Pick<RegistryEgressProxy, "url" | "credential">,
-  options: RegistryEgressUserconfigOptions = {},
-): string {
-  const directory = mkdtempSync(join(parent, ".keiko-npm-"));
-  const userconfig = join(directory, ".npmrc");
-  try {
-    if ((options.platform ?? process.platform) === "win32") {
-      (options.protectDirectory ?? protectWindowsOwnerPrivateFile)(directory, {
-        inheritToChildren: true,
-        securityLogSink: options.securityLogSink ?? unwiredSecurityLogSink(),
-      });
-    }
-    assertPlainDirectory(directory);
-    const url = authenticatedProxyUrl(proxy);
-    writeFileSync(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, { mode: 0o600, flag: "wx" });
-    // Checked again after the write: a swap between the check and the write fails closed, so npm
-    // never runs on a credential that went elsewhere. A process of the same OS user can still race
-    // both checks; the folder's owner-private DACL keeps every other account out of it.
-    assertPlainDirectory(directory);
-  } catch (error) {
-    removeUnwrittenUserconfig(directory, error, options.removeDirectory ?? removeFolder);
-    throw error;
-  }
-  return userconfig;
-}
-
-function removeFolder(directory: string): void {
-  rmSync(directory, { recursive: true, force: true });
-}
-
-// The folder the credential goes into must still be the one `mkdtemp` made: a link or junction put
-// in its place would carry the credential (and, on Windows, the DACL change) somewhere else.
-function assertPlainDirectory(directory: string): void {
-  const entry = lstatSync(directory);
-  if (entry.isSymbolicLink() || !entry.isDirectory()) {
-    throw new Error("registry-egress-userconfig-folder-replaced");
-  }
-}
-
-// Removes the folder of a user configuration that could not be written; a removal that fails too is
-// thrown beside the write's failure, never in its place.
-function removeUnwrittenUserconfig(
-  directory: string,
-  error: unknown,
-  remove: (directory: string) => void,
-): void {
-  try {
-    remove(directory);
-  } catch (cleanupError) {
-    throw new AggregateError([error, cleanupError], "registry-egress-userconfig-cleanup-failed", {
-      cause: cleanupError,
-    });
-  }
 }
 
 function proxyAuthorized(request: IncomingMessage, expected: Buffer): boolean {

@@ -1,10 +1,12 @@
 import { once } from "node:events";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -17,9 +19,76 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
-  writeRegistryEgressUserconfig,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
+import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
+import type { inspectWindowsOwnerPrivateFiles } from "@oscharko-dev/keiko-security/windows-owner-private";
+
+// Keiko's descriptor inspection, faked over the real objects: their identity comes from the file
+// system, their descriptor from `descriptorFor` (a self-relative descriptor, as Windows returns it).
+const USER_SID = "S-1-5-21-1-2-3-1001";
+const FULL_CONTROL = 0x001f01ff;
+const READ_EXECUTE = 0x001200a9;
+
+function sidBytes(sid: string): Buffer {
+  const [, , authority, ...subAuthorities] = sid.split("-").map(Number);
+  const bytes = Buffer.alloc(8 + 4 * subAuthorities.length);
+  bytes.set([1, subAuthorities.length, 0, 0, 0, 0, 0, authority ?? 0]);
+  subAuthorities.forEach((value, index) => bytes.writeUInt32LE(value, 8 + 4 * index));
+  return bytes;
+}
+
+function descriptor(grants: readonly (readonly [string, number])[]): Uint8Array {
+  const aces = grants.map(([sid, mask]) => {
+    const body = sidBytes(sid);
+    const ace = Buffer.alloc(8 + body.length);
+    ace.writeUInt16LE(ace.length, 2);
+    ace.writeUInt32LE(mask, 4);
+    body.copy(ace, 8);
+    return ace;
+  });
+  const aceBytes = Buffer.concat(aces);
+  const acl = Buffer.alloc(8);
+  acl.writeUInt8(2, 0);
+  acl.writeUInt16LE(8 + aceBytes.length, 2);
+  acl.writeUInt16LE(aces.length, 4);
+  const owner = sidBytes(USER_SID);
+  const header = Buffer.alloc(20);
+  header.writeUInt8(1, 0);
+  header.writeUInt16LE(0x8004, 2);
+  header.writeUInt32LE(20, 4);
+  header.writeUInt32LE(20 + owner.length, 16);
+  return new Uint8Array(Buffer.concat([header, owner, acl, aceBytes]));
+}
+
+const OWNER_PRIVATE = descriptor([
+  [USER_SID, FULL_CONTROL],
+  ["S-1-5-18", FULL_CONTROL],
+  ["S-1-5-32-544", FULL_CONTROL],
+]);
+const READABLE_BY_OTHERS = descriptor([
+  [USER_SID, FULL_CONTROL],
+  ["S-1-5-11", READ_EXECUTE],
+]);
+
+function fakeInspection(
+  descriptorFor: (path: string) => Uint8Array = () => OWNER_PRIVATE,
+): typeof inspectWindowsOwnerPrivateFiles {
+  return (paths) => ({
+    principal: { userSid: USER_SID, tokenOwnerSid: USER_SID },
+    files: paths.map((path) => {
+      const stat = lstatSync(path, { bigint: true });
+      return {
+        kind: "facts",
+        attributes: stat.isDirectory() ? 0x10 : 0x20,
+        volumeSerial: stat.dev,
+        fileIndex: stat.ino,
+        links: 1,
+        descriptor: descriptorFor(path),
+      };
+    }),
+  });
+}
 
 const REGISTRY = "https://registry.npmjs.org/";
 const cleanups: (() => Promise<void>)[] = [];
@@ -314,6 +383,7 @@ describe("startRegistryEgressProxy", () => {
     const userconfig = writeRegistryEgressUserconfig(parent, proxy, {
       platform: "win32",
       protectDirectory,
+      inspect: fakeInspection(),
     });
     expect(protectedDirectories).toEqual([{ directory: dirname(userconfig), fileExisted: false }]);
     expect(readFileSync(userconfig, "utf8")).toContain(proxy.credential);
@@ -334,11 +404,12 @@ describe("startRegistryEgressProxy", () => {
     expect(readdirSync(parent)).toEqual([]);
   });
 
-  it("refuses to write the credential into a folder replaced by a link", () => {
+  it("refuses to write the credential into a folder replaced by a link, and leaves it", () => {
     const parent = userconfigParent();
     const elsewhere = join(parent, "elsewhere");
     mkdirSync(elsewhere);
-    expect(() =>
+    let thrown: unknown;
+    try {
       writeRegistryEgressUserconfig(
         parent,
         { url: "http://127.0.0.1:4873", credential: "a".repeat(64) },
@@ -349,10 +420,39 @@ describe("startRegistryEgressProxy", () => {
             symlinkSync(elsewhere, directory, "dir");
           },
         },
-      ),
-    ).toThrow("registry-egress-userconfig-folder-replaced");
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    const [failure, cleanup] = (thrown as AggregateError).errors as [Error, Error];
+    expect(failure.message).toBe("registry-egress-userconfig-folder-replaced");
+    expect(cleanup.message).toBe("registry-egress-userconfig-folder-replaced");
     expect(readdirSync(elsewhere)).toEqual([]);
-    expect(readdirSync(parent)).toEqual(["elsewhere"]);
+    expect(readdirSync(parent)).toHaveLength(2);
+  });
+
+  it("refuses a folder replaced by another directory before the credential is written", () => {
+    const parent = userconfigParent();
+    expect(() =>
+      writeRegistryEgressUserconfig(
+        parent,
+        { url: "http://127.0.0.1:4873", credential: "a".repeat(64) },
+        {
+          platform: "win32",
+          protectDirectory: (directory) => {
+            const other = `${directory}-other`;
+            mkdirSync(other);
+            rmSync(directory, { recursive: true });
+            renameSync(other, directory);
+          },
+          inspect: fakeInspection(),
+        },
+      ),
+    ).toThrow(AggregateError);
+    const [folder] = readdirSync(parent);
+    expect(folder).toBeDefined();
+    expect(readdirSync(join(parent, folder ?? ""))).toEqual([]);
   });
 
   it("keeps the protection failure beside a removal that fails too", () => {
@@ -379,6 +479,46 @@ describe("startRegistryEgressProxy", () => {
     }
     expect(thrown).toBeInstanceOf(AggregateError);
     expect((thrown as AggregateError).errors).toEqual([refusal, removal]);
+  });
+
+  it("refuses a Windows user configuration whose descriptor lets other accounts read it", () => {
+    const parent = userconfigParent();
+    expect(() =>
+      writeRegistryEgressUserconfig(
+        parent,
+        { url: "http://127.0.0.1:4873", credential: "c".repeat(64) },
+        {
+          platform: "win32",
+          protectDirectory: () => undefined,
+          inspect: fakeInspection((path) =>
+            path.endsWith(".npmrc") ? READABLE_BY_OTHERS : OWNER_PRIVATE,
+          ),
+        },
+      ),
+    ).toThrow("registry-egress-userconfig-custody-refused");
+    expect(readdirSync(parent)).toEqual([]);
+  });
+
+  it("refuses a Windows user configuration whose inspected file is not the one written", () => {
+    const parent = userconfigParent();
+    const inspect = fakeInspection();
+    expect(() =>
+      writeRegistryEgressUserconfig(
+        parent,
+        { url: "http://127.0.0.1:4873", credential: "c".repeat(64) },
+        {
+          platform: "win32",
+          protectDirectory: () => undefined,
+          inspect: (paths, options) => {
+            const inspection = inspect(paths, options);
+            const [folder, file] = inspection.files;
+            if (file?.kind !== "facts" || folder === undefined) return inspection;
+            return { ...inspection, files: [folder, { ...file, fileIndex: file.fileIndex + 1n }] };
+          },
+        },
+      ),
+    ).toThrow("registry-egress-userconfig-custody-refused");
+    expect(readdirSync(parent)).toEqual([]);
   });
 
   it("leaves a POSIX user configuration to its owner-only modes", () => {

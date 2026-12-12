@@ -58,10 +58,10 @@ import { hostShellRefusal } from "./hostShellDependencies.js";
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
-  writeRegistryEgressUserconfig,
   type RegistryEgressCounts,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
+import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
 import { workspaceMemberRoots } from "./workspaceMembers.js";
 
 // Only `npm install` with lifecycle scripts disabled; the argument vector is fixed by this module
