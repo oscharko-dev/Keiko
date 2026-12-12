@@ -1310,4 +1310,5 @@ the two capture contexts carry that session. On 2026-12-12 (UTC) the eight cases
 `@real-bff-outage` journey passed in 2.2 minutes in a Linux container with Node 26.15.0, and
 `npm run check:update-ui-evidence` passes. Only the three records were kept, now binding the
 changed harness inputs too; the 14 committed screenshots and the updater assertions retain their
-existing values.
+existing values. After `dev` (which changed `api.ts` as well) was merged into the branch, the same eight
+cases passed again in 2.7 minutes and the three records were regenerated the same way.
