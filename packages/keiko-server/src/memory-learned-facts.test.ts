@@ -2941,6 +2941,28 @@ describe("what a forget covers (#4223)", () => {
     expect(liveBodies(vault, ctx)).toEqual([]);
   });
 
+  // A clause that makes its own choice after the rejected list chooses: "cork over felt, I chose
+  // wool" does not name a memory that rejected wool. (Capture stores such a clause as a decision of
+  // its own, so the reverse direction is pinned on the polarity reader.)
+  it.each([
+    {
+      choice: "I chose cork over felt and wool",
+      target: "Forget that I chose cork over felt, I chose wool",
+    },
+    {
+      choice: "Ich wähle Kork statt Filz und Wolle",
+      target: "Vergiss, dass ich Kork statt Filz wähle, ich wähle Wolle",
+    },
+  ])("does not forget a memory that rejects what the words choose ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${row.choice}.`, [{ ...stated(row.choice), type: "decision" }]);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const actions = await forgetByWords(vault, ctx, row.target);
+    expect(actions).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+  });
+
   it("forgets only the old value when the person's words name only the old value", async () => {
     const vault = makeVault();
     const ctx = context();

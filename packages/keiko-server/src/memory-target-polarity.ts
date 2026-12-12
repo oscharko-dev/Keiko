@@ -5,7 +5,7 @@
 // is loud" never reaches "the room is not loud" and "Forget that I chose felt" never reaches "I
 // chose cork over felt". When in doubt the words do not match, and the person is asked instead.
 
-import { isNegated, sameFactWord } from "@oscharko-dev/keiko-memory-capture";
+import { isNegated, sameFactWord, statesChoice } from "@oscharko-dev/keiko-memory-capture";
 
 const WORD_RE = /[\p{L}\p{N}'’-]+/gu;
 // Punctuation and the words that start a new clause end a negation's reach.
@@ -186,8 +186,9 @@ function rejectedWords(words: readonly string[]): string {
 // wool", "Statt Filz, ich wähle Wolle"; with the German verb first, "Statt Filz, habe ich Wolle
 // gewählt"). After the choice the same comma may set off an aside, so the list goes on there ("cork
 // over felt, I should add, and wool"), as it does before anything else ("over felt, slate and
-// tile"). A relative clause ("…, den ich nicht mag") describes the rejected option and starts no
-// clause.
+// tile"), unless the clause makes a choice of its own ("cork over felt, I chose wool"): what it
+// chooses is chosen, not rejected. A relative clause ("…, den ich nicht mag") describes the rejected
+// option and starts no clause.
 const INVERTED_SUBJECTS = new Set(["ich", "wir"]);
 const RELATIVE_WORDS = new Set(["der", "die", "das", "den", "dem", "denen", "dessen", "deren"]);
 RELATIVE_WORDS.add("welche").add("welcher").add("welches").add("welchen").add("welchem");
@@ -195,8 +196,17 @@ RELATIVE_WORDS.add("welche").add("welcher").add("welches").add("welchen").add("w
 function opensClause(words: readonly string[], index: number): boolean {
   const next = words[index + 1] ?? "";
   if (words[index] !== LIST_COMMA) return CLAUSE_STARTS.has(next);
-  if (!ALTERNATIVE_MARKERS.has(words[0] ?? "") || RELATIVE_WORDS.has(next)) return false;
+  if (RELATIVE_WORDS.has(next)) return false;
+  if (!ALTERNATIVE_MARKERS.has(words[0] ?? "")) return opensOwnChoice(words, index);
   return CLAUSE_STARTS.has(next) || INVERTED_SUBJECTS.has(words[index + 2] ?? "");
+}
+
+// "…, I chose wool", "…, ich wähle Wolle", "…, wähle ich Wolle": a subject and a choosing verb.
+function opensOwnChoice(words: readonly string[], index: number): boolean {
+  const next = words[index + 1] ?? "";
+  const after = words[index + 2] ?? "";
+  if (CLAUSE_STARTS.has(next)) return statesChoice(after);
+  return INVERTED_SUBJECTS.has(after) && statesChoice(next);
 }
 
 // After a fronted alternative the choice starts where a clause with its own subject does, after a
@@ -245,6 +255,35 @@ function clausesOf(
   return clauses;
 }
 
+// The options a clause of its own chooses after a rejected list ("cork over felt, I chose wool"
+// chooses wool), without its subject and choosing verb.
+function ownChoiceWords(words: readonly string[]): readonly string[] {
+  const chosen: string[] = [];
+  let side: OptionSide = "chosen";
+  let ownChoice = false;
+  words.forEach((word, index) => {
+    if (ALTERNATIVE_MARKERS.has(word)) ownChoice = false;
+    else if (side !== "chosen" && word === LIST_COMMA && opensOwnChoice(words, index)) {
+      ownChoice = true;
+    } else if (
+      ownChoice &&
+      word !== LIST_COMMA &&
+      !CLAUSE_STARTS.has(word) &&
+      !statesChoice(word)
+    ) {
+      chosen.push(word);
+    }
+    side = nextSide(side, words, index);
+  });
+  return chosen;
+}
+
+function chosenAfterRejection(text: string, tokenize: PolarityTokenizer): readonly string[] {
+  return text
+    .split(OPTION_END_RE)
+    .flatMap((segment) => tokenize(ownChoiceWords(optionTokensOf(segment)).join(" ")));
+}
+
 export function agreesOnPolarity(
   words: readonly string[],
   texts: { readonly target: string; readonly statement: string },
@@ -255,12 +294,18 @@ export function agreesOnPolarity(
   const inStatement = markedWords(texts.statement, kind, tokenize);
   const marked = (list: readonly string[], word: string): boolean =>
     list.some((candidate) => sameFactWord(word, candidate));
+  if (kind !== "alternative") {
+    // A negation has to agree both ways.
+    return words.every((word) => marked(inTarget, word) === marked(inStatement, word));
+  }
   // A rejected option in the statement has to be rejected in the person's words too; their words may
   // reject more (a German verb after "statt Filz" is still the choice), since every word has to
-  // occur in the statement anyway. A negation has to agree both ways.
-  return words.every((word) =>
-    kind === "alternative"
-      ? !marked(inStatement, word) || marked(inTarget, word)
-      : marked(inTarget, word) === marked(inStatement, word),
+  // occur in the statement anyway, but never an option the statement chooses in a clause of its own
+  // ("cork over wool" does not name "cork over felt, I chose wool").
+  const chosen = chosenAfterRejection(texts.statement, tokenize);
+  return words.every(
+    (word) =>
+      (!marked(inStatement, word) || marked(inTarget, word)) &&
+      !(marked(inTarget, word) && marked(chosen, word)),
   );
 }
