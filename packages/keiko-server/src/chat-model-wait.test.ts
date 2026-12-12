@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { DesktopChatModelStatusState } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { chatModelWaitTrace } from "./chat-model-wait.js";
+import type { ModelPort } from "@oscharko-dev/keiko-harness";
+import { chatModelWaitTrace, withChatOutageWindow } from "./chat-model-wait.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -115,5 +116,25 @@ describe("a Chat turn that waits for an overloaded model gateway", () => {
     observer({ kind: "settled", outcome: "failed" });
     observer({ kind: "scheduled", attempt: 1, retryPolicy: "outage-window" });
     expect(frames).toEqual(["retrying", "retrying"]);
+  });
+});
+
+describe("withChatOutageWindow", () => {
+  it("asks for the outage window on every buffered and streamed Chat call", async () => {
+    const seen: unknown[] = [];
+    const model = withChatOutageWindow({
+      call: (request) => {
+        seen.push(request.outagePolicy);
+        return Promise.reject(new Error("not called further"));
+      },
+      callStream: (request) => {
+        seen.push(request.outagePolicy);
+        return [][Symbol.iterator]() as unknown as ReturnType<NonNullable<ModelPort["callStream"]>>;
+      },
+    });
+    const request = { modelId: "m", messages: [] };
+    await model.call(request, new AbortController().signal).catch(() => undefined);
+    model.callStream?.(request, new AbortController().signal);
+    expect(seen).toEqual(["outage-window", "outage-window"]);
   });
 });

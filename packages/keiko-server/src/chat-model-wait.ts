@@ -19,6 +19,7 @@ import type {
   GatewayRetryNotice,
   GatewayRetryObserver,
 } from "@oscharko-dev/keiko-model-gateway";
+import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { processServerLogSink, type ProcessServerLogSink } from "./process-log-sink.js";
 
@@ -58,6 +59,25 @@ export const CHAT_STREAM_MODEL_STATUS_OPERATION = defineActivityLogOperation({
   proofIds: ["chat.stream.model-status.emitted-line"],
   releaseImpact: "patch",
 });
+
+/**
+ * A Chat model call rides out a gateway outage (owner decision 2026-12-12): buffered sends and
+ * regenerations wait like a streamed turn, retrying only retryable failures before content and
+ * honouring `Retry-After`. A streamed turn adds its own observer. Knowledge-grounded answers keep
+ * their two-call synthesis ceiling, which counts every gateway attempt, so they are not wrapped.
+ */
+export function withChatOutageWindow(model: ModelPort): ModelPort {
+  const { callStream } = model;
+  return {
+    call: (request, signal) => model.call({ ...request, outagePolicy: "outage-window" }, signal),
+    ...(callStream === undefined
+      ? {}
+      : {
+          callStream: (request, signal) =>
+            callStream.call(model, { ...request, outagePolicy: "outage-window" }, signal),
+        }),
+  };
+}
 
 /** The request fields that let a Chat turn ride out a gateway outage and hear it. */
 export type ChatModelWaitPolicy = Pick<GatewayCallRequest, "outagePolicy" | "retryObserver">;

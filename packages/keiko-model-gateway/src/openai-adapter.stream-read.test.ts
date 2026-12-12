@@ -621,6 +621,24 @@ describe("OpenAiAdapter.callStream through a LiteLLM proxy", () => {
       true,
     ],
     ["a failure without a status", { message: "upstream connection reset" }, ProviderError, true],
+    [
+      "a refused connection upstream",
+      { message: "upstream connect error: connection refused", code: "502" },
+      ProviderError,
+      true,
+    ],
+    [
+      "a refused connection without a status",
+      { message: "connect ECONNREFUSED: connection refused" },
+      ProviderError,
+      true,
+    ],
+    [
+      "a content filter without a status",
+      { message: "The response was filtered", code: "content_filter" },
+      ModelRefusalError,
+      false,
+    ],
   ])(
     "maps %s reported mid-stream like the same HTTP failure, and releases the body",
     async (_case, error, expected, retryable) => {

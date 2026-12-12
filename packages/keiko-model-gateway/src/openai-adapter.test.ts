@@ -620,6 +620,24 @@ describe("OpenAiAdapter.call", () => {
     await expect(adapter.call(REQUEST, CONFIG)).rejects.toBeInstanceOf(ModelRefusalError);
   });
 
+  // Lab finding 2026-12-12: a gateway's "connection refused" is a server failure, never a model
+  // refusal; only a client-side rejection (4xx) can be the model or its filter refusing.
+  it.each([
+    [502, { error: { message: "upstream connect error: connection refused" } }],
+    [503, { error: { message: "Service unavailable by policy of the upstream" } }],
+    [429, { error: { message: "Rate limit policy exceeded" } }],
+  ])(
+    "keeps HTTP %d a retryable server failure even if its body names a refusal",
+    async (status, body) => {
+      const adapter = adapterWith(() => Promise.resolve(jsonResponse(body, { status })));
+      const failure: unknown = await adapter
+        .call(REQUEST, CONFIG)
+        .catch((thrown: unknown) => thrown);
+      expect(failure).not.toBeInstanceOf(ModelRefusalError);
+      expect(failure).toMatchObject({ retryable: true });
+    },
+  );
+
   it("throws TransportError when fetch rejects with a network TypeError", async () => {
     const adapter = adapterWith(() => Promise.reject(new TypeError("network down")));
     await expect(adapter.call(REQUEST, CONFIG)).rejects.toBeInstanceOf(TransportError);

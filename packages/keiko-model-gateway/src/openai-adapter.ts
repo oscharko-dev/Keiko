@@ -1455,6 +1455,15 @@ function isModelRefusal(payload: unknown): boolean {
   return MODEL_REFUSAL_SIGNAL.test(errorSignal(payload));
 }
 
+// Only a client-side rejection can be the model or its filter refusing. A server failure, a
+// timeout or a rate limit whose body happens to say "connection refused" or "policy" stays the
+// retryable failure its status names (lab finding 2026-12-12).
+function isProviderRefusal(status: number, payload: unknown): boolean {
+  return (
+    status >= 400 && status < 500 && status !== 408 && status !== 429 && isModelRefusal(payload)
+  );
+}
+
 // Exported for readiness-probe.ts (#3641): the raw readiness/setup probe shares this exact
 // detection with the production stream adapter's own compatibility retry below, so a strict
 // OpenAI-compatible gateway that rejects the optional `stream_options` field is retried the same
@@ -1590,7 +1599,7 @@ function mapProviderFailure(
   if (isContextOverflow(status, payload)) {
     throw contextOverflowError(modelId, secrets, payload);
   }
-  if (isModelRefusal(payload)) {
+  if (isProviderRefusal(status, payload)) {
     throw new ModelRefusalError(`provider refused the request for '${modelId}'`, secrets);
   }
   if (status === 401 || status === 403) {
@@ -1641,6 +1650,8 @@ const STREAMED_FAILURE_SIGNALS: readonly (readonly [readonly RegExp[], number])[
   [CONTEXT_OVERFLOW_SIGNALS, 400],
   [[/invalid[_ -]?api[_ -]?key|authentication/], 401],
   [[/permission/], 403],
+  // A filter or safety refusal names its class; "connection refused" is no refusal.
+  [[/content[_ -]?filter|\bsafety\b|\brefusal\b/], 400],
   [[/rate[_ -]?limit|too many requests/], 429],
   [[/invalid[_ -]?request/], 400],
 ];

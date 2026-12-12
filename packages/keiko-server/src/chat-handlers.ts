@@ -19,6 +19,7 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
 import { raceAbort } from "./abort-race.js";
 import {
   mappedConversationReadinessError,
@@ -2438,7 +2439,7 @@ function bufferedModelAtProviderBoundary(
   const model = deps.modelPortFactory(modelId);
   return model === undefined
     ? { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") }
-    : withChatContentPolicy(deps, model);
+    : withChatOutageWindow(withChatContentPolicy(deps, model));
 }
 
 function desktopSkillCompactionReserve(

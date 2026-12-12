@@ -1513,6 +1513,30 @@ describe("desktop chat routes", () => {
     expect(persistedRoles).toEqual(expect.arrayContaining(["user", "assistant"]));
   });
 
+  // Owner decision 2026-12-12 (lab finding): a buffered Chat send waits out a gateway outage like
+  // a streamed turn and a Coding run, instead of giving up after a few attempts.
+  it("asks the gateway to ride out an outage for a buffered send", async () => {
+    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
+    });
+    const created = (await createRes.json()) as { chat: { id: string } };
+    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+      method: "POST",
+      headers: POST_JSON_HEADERS,
+      body: JSON.stringify({
+        chatId: created.chat.id,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "Say hello",
+      }),
+    });
+    expect(sendRes.status).toBe(200);
+    expect(seenRequests).toHaveLength(1);
+    expect(seenRequests[0]?.outagePolicy).toBe("outage-window");
+  });
+
   // ADR-0173 D5 (BFF -> gateway correlation threading): the client-supplied request correlation id
   // must reach the Gateway double's GatewayCallRequest.logContext, not just the response header, so
   // a gateway retry/circuit-breaker line for this call joins the same trail as the HTTP request.

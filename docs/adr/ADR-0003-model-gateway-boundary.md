@@ -127,9 +127,11 @@ A refused connection counts as transient on purpose: while a gateway restarts or
 listener can refuse connections for a while, which is exactly the outage the window rides out. A
 misconfigured route (a wrong host or port) is caught before any coding turn by Gateway Setup's
 probe, so a Workbench turn that faces an unreachable gateway waits up to the window
-(`codingOutageWindowMs`) before it fails. Every other surface, the commit draft and interactive
-chat included, keeps its configured attempt count and fail-fast breaker, and
-`codingOutageWindowMs: 0` restores that behaviour for coding calls as well. Gateway Setup keeps the
+(`codingOutageWindowMs`) before it fails. Since the owner decision of 2026-12-12 (slow gateways),
+streamed and buffered Chat turns and Chat regenerations ride out the same window. Every other
+surface, the commit draft and knowledge-grounded answers (whose synthesis ceiling counts every
+gateway attempt) included, keeps its configured attempt count and fail-fast breaker, and
+`codingOutageWindowMs: 0` restores that behaviour for Coding and Chat calls as well. Gateway Setup keeps the
 configured value, an explicit `0` included, through every rebuild of the configuration. The retry
 and breaker lines `gateway.retry.scheduled`, `gateway.retry.exhausted` and `gateway.circuit.wait`
 carry the applied policy as the closed field `retryPolicy` (`attempts` or `outage-window`), so the

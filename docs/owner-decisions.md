@@ -393,8 +393,11 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
 
 - **Chat and Coding use the outage window.** Retryable gateway answers (429, 500, 502, 503, 504, 529, a
   reset before any content) are retried with jittered backoff that honours `Retry-After`, for up to the
-  outage window, in streamed Chat turns as in Coding runs. Knowledge-grounded answers and the
-  buffered Chat fallback still fail fast on an outage; bringing them under the window is open work. A stream is never replayed after content reached the person,
+  outage window, in streamed and buffered Chat turns and regenerations as in Coding runs.
+  Knowledge-grounded answers still fail fast on an outage, because their two-call synthesis ceiling
+  counts every gateway attempt; bringing them under the window is open work. A provider error is a
+  model refusal only for a client-side rejection (4xx other than 408 and 429): a 5xx whose body says
+  "connection refused" stays a retryable server failure. A stream is never replayed after content reached the person,
   and non-retryable errors (for example 400) fail at once. The person can always cancel.
 - **Silence bounds protect, they do not ration.** A stream may stay silent for 15 minutes between
   tokens before Keiko calls it hung. MCP calls through Keiko's client wait 15 minutes of silence
