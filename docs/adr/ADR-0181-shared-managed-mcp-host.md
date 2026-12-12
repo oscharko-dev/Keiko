@@ -881,8 +881,9 @@ points; they refine D5 and the section above, they do not widen any authority.
   closed because its declarations drifted lets its running calls finish for up to 5 min, while
   every other close aborts them at once; a Chat turn admits the servers that connected within 30 s
   and a slower one joins a later turn; the declaration check before a call shares the 60 s listing
-  deadline, its queue wait ends with the call's abort, and the Chat catalog's own deadline adds that
-  check to the call cap. A failed connect records `connectCause`
+  deadline, its wait behind other calls' checks on the same connection ends with the call's abort
+  or after 5 min (`deadline-exceeded`, no effect), and the Chat catalog's own deadline adds both
+  phases to the call cap, so queueing never shortens a call's execution. A failed connect records `connectCause`
   (`timeout`, `spawn`, `aborted`, `closed`, `protocol`, `unknown`).
 - **Server composition.** Three consecutive timeouts without a success recycle a connected but hung
   server. Consecutive failures back off 5 s doubling to 60 s (the first reconnect is immediate); a

@@ -14,6 +14,8 @@ import {
   connectExternalMcp,
   MCP_EXTERNAL_CALL_IDLE_MS,
   MCP_EXTERNAL_CONNECT_TIMEOUT_MS,
+  MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS,
+  MCP_EXTERNAL_LIST_TIMEOUT_MS,
 } from "./external-client.js";
 import { ManagedMcpError } from "./definitions.js";
 
@@ -243,6 +245,37 @@ describe("failure before the tools/call frame is effect-free (finding 1)", () =>
       first.abort();
       expect((await blocked).effect).toBe("none");
     }
+  });
+});
+
+describe("declaration queue (Codex review 2026-12-12)", () => {
+  // A call that waits behind other calls' declaration checks has its own bounded admission phase:
+  // the wait ends as a typed deadline with no effect, before its own check or execution starts.
+  it("ends a call that waited too long behind other declaration checks, with no effect", async () => {
+    let lists = 0;
+    const f = fixture({
+      intercept: (rpc, request) => {
+        if (rpc.method !== "tools/list" || ++lists === 1) return undefined;
+        return stalled(request);
+      },
+    });
+    const connection = await f.connect();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ahead =
+      Math.ceil(MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS / MCP_EXTERNAL_LIST_TIMEOUT_MS) + 1;
+    const blocked = Array.from({ length: ahead }, () =>
+      rejection(connection.call("work", {}, context())),
+    );
+    const last = rejection(connection.call("work", {}, context()));
+    await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS + 1);
+    const queued = await last;
+    expect(queued).toMatchObject({ reason: "deadline-exceeded", effect: "none" });
+    // It never sent a listing of its own: every listing so far belongs to a call ahead of it.
+    expect(lists - 1).toBeLessThanOrEqual(ahead);
+    await vi.advanceTimersByTimeAsync(ahead * MCP_EXTERNAL_LIST_TIMEOUT_MS + 1);
+    for (const error of await Promise.all(blocked))
+      expect(error).toMatchObject({ reason: "deadline-exceeded", effect: "none" });
+    expect(f.frames).not.toContain("tools/call");
   });
 });
 

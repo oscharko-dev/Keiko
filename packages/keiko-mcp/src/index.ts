@@ -19,6 +19,7 @@ export {
   MCP_EXTERNAL_CALL_IDLE_MS,
   MCP_EXTERNAL_CALL_MAX_MS,
   MCP_EXTERNAL_CONNECT_TIMEOUT_MS,
+  MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS,
   MCP_EXTERNAL_LIST_TIMEOUT_MS,
 } from "./external-client.js";
 // The tool-list admission Keiko applies to an external server; standalone servers test against it.

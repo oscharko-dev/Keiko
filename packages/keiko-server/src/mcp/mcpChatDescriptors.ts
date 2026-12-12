@@ -8,19 +8,27 @@ import {
   createToolDescriptor,
   createToolRef,
 } from "@oscharko-dev/keiko-tool-catalog";
-import { MCP_EXTERNAL_CALL_MAX_MS, MCP_EXTERNAL_LIST_TIMEOUT_MS } from "@oscharko-dev/keiko-mcp";
+import {
+  MCP_EXTERNAL_CALL_MAX_MS,
+  MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS,
+  MCP_EXTERNAL_LIST_TIMEOUT_MS,
+} from "@oscharko-dev/keiko-mcp";
 import { GOVERNED_TOOL_SETTLEMENT_GRACE_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "../atlassian/actionApprovalLimits.js";
 import type { McpChatCatalogTool } from "./mcpChatCatalogConsumer.js";
 
-// Owner decision 2026-12-12: a call may work as long as the external client lets it (30 min). The
-// client re-checks the server's declarations before its call cap starts, under its own listing
-// deadline, so that check counts too. The settlement grace on top lets the client's own timeout
-// answer first, so a slow server ends as that typed client failure instead of the catalog's
-// generic deadline.
+// Owner decision 2026-12-12: a call may work as long as the external client lets it (30 min). Before
+// its call cap starts, the client waits its bounded turn behind other calls' declaration checks on
+// the same connection and then re-checks the declarations under its own listing deadline, so both
+// phases count too and never eat into the call's own thirty minutes. The settlement grace on top
+// lets the client's own timeout answer first, so a slow server ends as that typed client failure
+// instead of the catalog's generic deadline.
 const MCP_CHAT_CALL_MS =
-  MCP_EXTERNAL_LIST_TIMEOUT_MS + MCP_EXTERNAL_CALL_MAX_MS + GOVERNED_TOOL_SETTLEMENT_GRACE_MS;
+  MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS +
+  MCP_EXTERNAL_LIST_TIMEOUT_MS +
+  MCP_EXTERNAL_CALL_MAX_MS +
+  GOVERNED_TOOL_SETTLEMENT_GRACE_MS;
 
 export type McpChatDeclaration = ManagedMcpToolDeclaration & McpChatCatalogTool;
 

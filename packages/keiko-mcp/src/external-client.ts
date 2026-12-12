@@ -90,6 +90,13 @@ const CONNECT_TIMEOUT_MS = MCP_EXTERNAL_CONNECT_TIMEOUT_MS;
 export const MCP_EXTERNAL_LIST_TIMEOUT_MS = 60_000;
 const LIST_TIMEOUT_MS = MCP_EXTERNAL_LIST_TIMEOUT_MS;
 /**
+ * Calls on one connection re-check the declarations one at a time. A call waits at most this long
+ * for the checks ahead of it, then ends with no effect; its own check and its execution allowance
+ * start only after that wait, so queueing never eats into the call's thirty minutes.
+ */
+export const MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS = 300_000;
+const DECLARATION_QUEUE_MAX_MS = MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS;
+/**
  * A call fails after this long without an answer or a progress notification: the same fifteen
  * minutes the model gateway waits for a silent provider (`GATEWAY_SILENCE_FLOOR_MS`)...
  */
@@ -324,6 +331,19 @@ async function abortable<T>(wait: Promise<T>, signal: AbortSignal): Promise<T> {
     return await Promise.race([wait, aborted]);
   } finally {
     if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/** The bounded admission phase of a call: its wait for the declaration checks ahead of it. */
+async function awaitDeclarationTurn(previous: Promise<void>, signal: AbortSignal): Promise<void> {
+  const queue = new AbortController();
+  const timer = setTimeout(() => {
+    queue.abort(new ManagedMcpError("deadline-exceeded"));
+  }, DECLARATION_QUEUE_MAX_MS);
+  try {
+    await abortable(previous, AbortSignal.any([signal, queue.signal]));
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -668,7 +688,7 @@ class ExternalClient implements ExternalMcpConnection {
     // A cancelled waiter releases its slot, but its successor still waits for every predecessor.
     this.#metadataTail = previous.then(() => slot);
     try {
-      await abortable(previous, signal);
+      await awaitDeclarationTurn(previous, signal);
       await this.readDeclarations(signal);
     } finally {
       release();
