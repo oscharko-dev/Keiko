@@ -3320,10 +3320,12 @@ function ApprovalDecisionControls({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const { approve, deny } = usePermissionButtonLabels(github, t);
+  // Several Workbenches are open at once: the note id is this Workbench's own (#4681).
+  const noteId = useWorkbenchDomId()(APPROVAL_EVIDENCE_NOTE_ID);
   return (
     <>
       {evidenceBound ? null : (
-        <output className={styles.helpText} id={APPROVAL_EVIDENCE_NOTE_ID}>
+        <output className={styles.helpText} id={noteId}>
           {t(unboundNoteKey)}
         </output>
       )}
@@ -3333,7 +3335,7 @@ function ApprovalDecisionControls({
           type="button"
           disabled={busy || !evidenceBound}
           aria-busy={busy}
-          {...(evidenceBound ? {} : { "aria-describedby": APPROVAL_EVIDENCE_NOTE_ID })}
+          {...(evidenceBound ? {} : { "aria-describedby": noteId })}
           onClick={() => onDecision("approved")}
         >
           {approve}

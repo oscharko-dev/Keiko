@@ -10,6 +10,7 @@
 // stream resumes from its last cursor, an activity stream receives a fresh snapshot) and reconnects
 // on a bounded backoff when it drops.
 
+import { ApiError } from "./api-shared-primitives";
 import { admitDirectBrowserStream, type DirectStreamAdmission } from "./browser-stream-capacity";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { CORRELATION_HEADER, newClientCorrelationId } from "./http";
@@ -362,6 +363,8 @@ export class WorkbenchStreamMultiplexer {
   }
 
   private connectionEnded(connection: Connection, ended: "refused" | "dropped"): void {
+    // However it ended (an oversized frame, a refusal, a server close), its socket is given up.
+    connection.controller.abort();
     if (this.connection !== connection) return;
     this.connection = undefined;
     if (ended === "refused") return;
@@ -508,6 +511,14 @@ function refusalResponse(refusal: NonNullable<WorkbenchStreamEnd["refusal"]>): R
   });
 }
 
+function refusalError(refusal: NonNullable<WorkbenchStreamEnd["refusal"]>): ApiError {
+  return new ApiError(
+    refusal.code ?? "WORKBENCH_STREAM_REFUSED",
+    "The Workbench stream was refused.",
+    refusal.status,
+  );
+}
+
 function abortError(): DOMException {
   return new DOMException("The Workbench stream was aborted.", "AbortError");
 }
@@ -581,7 +592,10 @@ class MultiplexedActivityRead {
         ? new Response(this.stream, { status: 200, headers: STREAM_HEADERS })
         : refusalResponse(refusal),
     );
-    this.body?.close();
+    // A stream refused after it already answered (its handler failed after its first bytes) fails
+    // its body, so the reader shows the failure instead of a feed that silently stops.
+    if (refusal === undefined) this.body?.close();
+    else this.body?.error(refusalError(refusal));
   }
 }
 

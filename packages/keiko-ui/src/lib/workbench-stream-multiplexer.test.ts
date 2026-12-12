@@ -18,6 +18,7 @@ interface ServedConnection {
   readonly send: (key: string, text: string) => void;
   readonly end: (key: string, refusal?: { status: number; code?: string }) => void;
   readonly drop: () => void;
+  readonly raw: (text: string) => void;
 }
 
 // EventSource's ready states; jsdom has no EventSource to read them from.
@@ -63,6 +64,9 @@ const connectionFetch: typeof fetch = (input, init) => {
     },
     drop: () => {
       body?.close();
+    },
+    raw: (text) => {
+      body?.enqueue(encoder.encode(text));
     },
   });
   expect(url.pathname).toBe(WORKBENCH_STREAMS_PATH);
@@ -225,6 +229,21 @@ describe("the page's Workbench stream connection", () => {
     source.close();
   });
 
+  it("gives up the socket of a connection whose unfinished frame outgrows its bound", async () => {
+    const source = openMultiplexedRunEventSource("run-a");
+    await settle();
+    const connection = live();
+    // An unfinished frame past the bound ends the connection; its socket must not stay open.
+    connection.raw(`event: mux\ndata: ${"x".repeat(16 * 1024 * 1024 + 1)}`);
+    await settle();
+
+    expect(connection.signal?.aborted).toBe(true);
+    expect(source.readyState).toBe(CONNECTING);
+    await settle(1_000);
+    expect(served).toHaveLength(2);
+    source.close();
+  });
+
   it("answers a refused connection to every stream it carried", async () => {
     refuseWith = 401;
     const source = openMultiplexedRunEventSource("run-a");
@@ -250,6 +269,21 @@ describe("the page's Workbench stream connection", () => {
     live().drop();
     await settle();
     await expect(reader?.read()).rejects.toBeInstanceOf(WorkbenchStreamInterruptedError);
+  });
+
+  it("fails an answered activity stream that is refused afterwards instead of ending it quietly", async () => {
+    const activity = multiplexedActivityFetch(0)("/ignored", {});
+    await settle();
+    live().send("activity:0", "event: snapshot\ndata: {}\n\n");
+    const response = await activity;
+    const reader = response.body?.getReader();
+    await reader?.read();
+    live().end("activity:0", { status: 500, code: "WORKBENCH_STREAM_FAILED" });
+    await settle();
+    await expect(reader?.read()).rejects.toMatchObject({
+      code: "WORKBENCH_STREAM_FAILED",
+      status: 500,
+    });
   });
 
   it("pauses longer each time a stream keeps ending without an event, and never doubles a timer", async () => {

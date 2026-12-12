@@ -13,6 +13,7 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SELECTION_MISMATCH_ERROR_CODE } from "@/lib/coding-workbench-runtime-mutations";
 import userEvent from "@testing-library/user-event";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { axe } from "jest-axe";
 import * as reportApi from "@/lib/support-report-api";
 import { ApiError } from "@/lib/api-shared-primitives";
@@ -3343,6 +3344,23 @@ describe("CodingWorkbenchWindow", () => {
       },
     });
   }
+
+  it("#4681: ties a further Workbench's disabled Approve to its own evidence note", () => {
+    approvalReviewHookMock.mockReturnValue({ status: "loading", review: null, retry: vi.fn() });
+    runtimeHookMock.mockReturnValue({ state: nativeEditApprovalState(), actions: actions() });
+    render(
+      <WorkbenchSlotProvider slot={1}>
+        <CodingWorkbenchWindow selectedRoot="/repo" />
+      </WorkbenchSlotProvider>,
+    );
+
+    const approve = screen.getByRole("button", { name: "Approve once" });
+    expect(approve).toHaveAttribute(
+      "aria-describedby",
+      "coding-workbench-approval-evidence-note-workbench-1",
+    );
+    expect(approve).toHaveAccessibleDescription(/^Approval stays unavailable until/u);
+  });
 
   it("#3897: a native edit ask keeps Approve disabled until its review facts show the paths", () => {
     approvalReviewHookMock.mockReturnValue({ status: "loading", review: null, retry: vi.fn() });
