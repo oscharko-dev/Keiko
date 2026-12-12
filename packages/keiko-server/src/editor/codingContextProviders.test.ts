@@ -35,7 +35,10 @@ import type {
   ProjectId,
   UserId,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { buildRedactor } from "../index.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
 import type { UiHandlerDeps } from "../index.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import {
@@ -758,6 +761,46 @@ describe("runMemoryProvider", () => {
     expect(outcome.excerpts.length).toBeGreaterThan(0);
     expect(outcome.excerpts[0]?.sourceKind).toBe("memory");
     expect(outcome.excerpts[0]?.text).toContain("TypeScript strict mode");
+  });
+
+  it("logs supplied decision details under the editor request's correlation id (#4684)", async () => {
+    const vault = makeVault();
+    const body = "We chose pnpm for installs";
+    const decision = insertMemory(vault, "project-decision", body, {
+      kind: "project",
+      projectId: CONNECTED_PROJECT_ROOT as ProjectId,
+    });
+    vault.updateMemory(
+      decision.id,
+      {
+        type: "decision",
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: body },
+            { key: "reason", value: "it keeps the lockfile small" },
+          ],
+        },
+        provenance: { ...decision.provenance, sourceKind: "system-default", evidenceSpan: body },
+      },
+      decision.updatedAt + 1,
+    );
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const ctx = providerCtx({
+        deps: baseDeps({ memoryVault: vault }),
+        correlationId: "editor-request-0001",
+      });
+      const outcome = await runMemoryProvider(ctx, { queryText: "pnpm installs" });
+      expect(outcome.excerpts.map((excerpt) => excerpt.text).join("\n")).toContain(
+        "lockfile small",
+      );
+    } finally {
+      resetServerLogger();
+    }
+    const details = sink.events.filter((event) => event.op === "memory.retrieval.decision-details");
+    expect(details.map((event) => event.correlationId)).toEqual(["editor-request-0001"]);
   });
 
   it("retrieves only the active project memory and never private or foreign project memory", async () => {
