@@ -31,7 +31,10 @@ import {
 // (the SSE events route). Non-2xx bodies use the redacted error envelope `{ error: { code, message } }`.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { HealthResponse } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  modelSpeedThresholdsFrom,
+  type HealthResponse,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { currentWindowsVaultCustody } from "@oscharko-dev/keiko-security";
 import {
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -500,6 +503,10 @@ export interface RouteDefinition {
 // `diagnostics` is additive (#3532): the Activity Log readiness evaluated before this server
 // accepted work, with a live lost-event count. It is a closed, body-free projection — states,
 // reason codes and a count — so a health probe never discloses a path or an error message.
+// The model speed indicator's thresholds, in tokens per second (owner decision 2026-12-12).
+export const MODEL_SPEED_FAST_ENV = "KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND";
+export const MODEL_SPEED_SLOW_ENV = "KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND";
+
 function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const launchId = deps.env[KEIKO_UI_LAUNCH_ID_ENV];
   // #4358: how the credential vaults opened so far are kept on Windows. A closed value; absent on
@@ -513,6 +520,10 @@ function health(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
     ...(isKeikoUiLaunchId(launchId) ? { launchId } : {}),
     instanceId: SERVER_INSTANCE_ID,
     ...(credentialCustody === undefined ? {} : { credentialCustody }),
+    modelSpeed: modelSpeedThresholdsFrom(
+      deps.env[MODEL_SPEED_FAST_ENV],
+      deps.env[MODEL_SPEED_SLOW_ENV],
+    ).thresholds,
   };
   return { status: 200, body };
 }

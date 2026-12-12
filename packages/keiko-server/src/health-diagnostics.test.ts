@@ -116,3 +116,42 @@ describe("health preserves the Activity Log readiness projection", () => {
     expect(record).not.toHaveBeenCalled();
   });
 });
+
+// Owner decision 2026-12-12: the model speed indicator's thresholds come from the installation.
+describe("the model speed thresholds on /api/health", () => {
+  async function modelSpeed(env: Record<string, string>): Promise<unknown> {
+    const { ctx, deps } = fixture();
+    const health = API_ROUTES.find((route) => route.pattern === "/api/health");
+    const result = await health?.handler(ctx, { ...deps, env: { ...deps.env, ...env } });
+    if (result === undefined || result === STREAMING)
+      throw new TypeError("Expected health response");
+    return (result.body as { modelSpeed?: unknown }).modelSpeed;
+  }
+
+  it("names the default thresholds when the installation sets none", async () => {
+    expect(await modelSpeed({})).toEqual({ fastTokensPerSecond: 20, slowTokensPerSecond: 5 });
+  });
+
+  it("names the installation's own thresholds", async () => {
+    expect(
+      await modelSpeed({
+        KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND: "40",
+        KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND: "8.5",
+      }),
+    ).toEqual({ fastTokensPerSecond: 40, slowTokensPerSecond: 8.5 });
+  });
+
+  it.each([
+    ["a slow bound above the fast one", "5", "20"],
+    ["a word", "fast", "5"],
+    ["zero", "20", "0"],
+    ["an absurd speed", "1e9", "5"],
+  ])("keeps the defaults for %s", async (_label, fast, slow) => {
+    expect(
+      await modelSpeed({
+        KEIKO_MODEL_SPEED_FAST_TOKENS_PER_SECOND: fast,
+        KEIKO_MODEL_SPEED_SLOW_TOKENS_PER_SECOND: slow,
+      }),
+    ).toEqual({ fastTokensPerSecond: 20, slowTokensPerSecond: 5 });
+  });
+});
