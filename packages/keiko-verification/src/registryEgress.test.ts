@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -276,6 +276,64 @@ describe("startRegistryEgressProxy", () => {
       expect(statSync(dirname(userconfig)).mode & 0o777).toBe(0o700);
     }
     expect(JSON.stringify(registryEgressEnv(userconfig, REGISTRY))).not.toContain(proxy.credential);
+  });
+
+  // Windows ignores POSIX modes: the folder gets Keiko's owner-private DACL, inherited by the file,
+  // before the credential exists, and a folder that cannot be protected is removed with no file.
+  function userconfigParent(): string {
+    const parent = mkdtempSync(join(tmpdir(), "keiko-egress-userconfig-win-"));
+    cleanups.push(() => {
+      rmSync(parent, { recursive: true, force: true });
+      return Promise.resolve();
+    });
+    return parent;
+  }
+
+  it("protects the Windows user configuration folder before the credential is written", () => {
+    const parent = userconfigParent();
+    const proxy = { url: "http://127.0.0.1:4873", credential: "d".repeat(64) };
+    const protectedDirectories: { directory: string; fileExisted: boolean }[] = [];
+    const protectDirectory = vi.fn(
+      (directory: string, options: { inheritToChildren?: boolean }) => {
+        expect(options.inheritToChildren).toBe(true);
+        protectedDirectories.push({
+          directory,
+          fileExisted: existsSync(join(directory, ".npmrc")),
+        });
+      },
+    );
+    const userconfig = writeRegistryEgressUserconfig(parent, proxy, {
+      platform: "win32",
+      protectDirectory,
+    });
+    expect(protectedDirectories).toEqual([{ directory: dirname(userconfig), fileExisted: false }]);
+    expect(readFileSync(userconfig, "utf8")).toContain(proxy.credential);
+  });
+
+  it("removes a Windows user configuration folder whose protection fails", () => {
+    const parent = userconfigParent();
+    const proxy = { url: "http://127.0.0.1:4873", credential: "e".repeat(64) };
+    const refusal = new Error("icacls refused");
+    expect(() =>
+      writeRegistryEgressUserconfig(parent, proxy, {
+        platform: "win32",
+        protectDirectory: () => {
+          throw refusal;
+        },
+      }),
+    ).toThrow(refusal);
+    expect(readdirSync(parent)).toEqual([]);
+  });
+
+  it("leaves a POSIX user configuration to its owner-only modes", () => {
+    const parent = userconfigParent();
+    const protectDirectory = vi.fn();
+    writeRegistryEgressUserconfig(
+      parent,
+      { url: "http://127.0.0.1:4873", credential: "f".repeat(64) },
+      { platform: "linux", protectDirectory },
+    );
+    expect(protectDirectory).not.toHaveBeenCalled();
   });
 
   it("survives a client that resets while it is being refused", async () => {

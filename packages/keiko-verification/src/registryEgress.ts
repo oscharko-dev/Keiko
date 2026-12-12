@@ -12,10 +12,12 @@
 // (`writeRegistryEgressUserconfig`), never from its environment or arguments, which every process
 // of the same OS user can read; a native run is denied every `.npmrc` by name.
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
+import { unwiredSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
+import { protectWindowsOwnerPrivateFile } from "@oscharko-dev/keiko-security/windows-owner-private";
 
 // npm opens at most `maxsockets` (15) connections per origin; the ceiling leaves room for that and
 // refuses a flood rather than queueing it.
@@ -102,18 +104,42 @@ export function authenticatedProxyUrl(
   return url.href;
 }
 
+/** Where the user configuration's owner-only custody is established. */
+export interface RegistryEgressUserconfigOptions {
+  /** The host platform; Windows ignores POSIX modes, so its folder gets an owner-private DACL. */
+  readonly platform?: NodeJS.Platform | undefined;
+  /** Where Windows' DACL tool reports a refusal. */
+  readonly securityLogSink?: SecurityLogSink | undefined;
+  /** Test seam: Keiko's owner-private DACL primitive. */
+  readonly protectDirectory?: typeof protectWindowsOwnerPrivateFile | undefined;
+}
+
 /**
  * Writes the install's npm user configuration, owner-only, in a fresh owner-only folder under
  * `parent` (the install's execution root, the only place its step may read), and returns its path.
+ * On Windows the folder gets Keiko's owner-private DACL, inherited by the file, before the
+ * credential is written; a folder whose protection or write fails is removed and the failure kept.
  */
 export function writeRegistryEgressUserconfig(
   parent: string,
   proxy: Pick<RegistryEgressProxy, "url" | "credential">,
+  options: RegistryEgressUserconfigOptions = {},
 ): string {
   const directory = mkdtempSync(join(parent, ".keiko-npm-"));
   const userconfig = join(directory, ".npmrc");
-  const url = authenticatedProxyUrl(proxy);
-  writeFileSync(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, { mode: 0o600, flag: "wx" });
+  try {
+    if ((options.platform ?? process.platform) === "win32") {
+      (options.protectDirectory ?? protectWindowsOwnerPrivateFile)(directory, {
+        inheritToChildren: true,
+        securityLogSink: options.securityLogSink ?? unwiredSecurityLogSink(),
+      });
+    }
+    const url = authenticatedProxyUrl(proxy);
+    writeFileSync(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
   return userconfig;
 }
 
