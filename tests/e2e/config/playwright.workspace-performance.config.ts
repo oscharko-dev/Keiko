@@ -3,6 +3,11 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "../support/paired-browser-config.js";
 
 const root = process.cwd();
 const publicPort = Number(process.env.KEIKO_E2E_UI_PORT ?? "32183");
@@ -30,6 +35,7 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${String(publicPort)}`,
     trace: "retain-on-failure",
+    storageState: pairedBrowserStorageState(),
   },
   projects: [
     {
@@ -53,6 +59,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 240_000,
     env: {
+      ...PAIRED_BROWSER_SERVER_ENV,
       ...HERMETIC_OUTBOUND_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_STATE_DIR: stateDir,
@@ -61,4 +68,6 @@ export default defineConfig({
       KEIKO_CONFIG_FILE: runtimeConfigPath,
     },
   },
+  // Every measured gesture runs in a browser paired once before the suite (#4673).
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
 });
