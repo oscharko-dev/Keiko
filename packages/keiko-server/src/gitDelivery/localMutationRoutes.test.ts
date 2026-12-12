@@ -1025,7 +1025,7 @@ describe("a branch switch of a checkout a Workbench uses", () => {
 
   function workbenchIn(
     repositoryRoot: string,
-    cause: "run-starting" | "run-executing" | "runtime-slot-held",
+    cause: "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held",
   ): Partial<UiHandlerDeps> {
     const view = {
       codingRuntimeOrchestrator: { workspaceSelectionBlock: () => ({ cause, runId: "run-1" }) },
