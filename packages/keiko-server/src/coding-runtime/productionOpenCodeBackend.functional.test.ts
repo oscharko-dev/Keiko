@@ -178,7 +178,8 @@ describe("production OpenCode backend functional pipeline", () => {
       ),
     ).resolves.toMatchObject({ status: 403 });
     expect(pipeline.deps.codingSafeActivityProjection?.currentContent()).toBeNull();
-  });
+    // The file's first pipeline pays the cold start (workspace, BFF, pairing), like its siblings.
+  }, 60_000);
 
   it("rejects an oversized tool correlation identity without retaining raw content", async () => {
     const fixture = await setupWorkspace();

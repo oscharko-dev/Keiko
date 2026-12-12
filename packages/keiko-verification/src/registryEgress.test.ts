@@ -303,7 +303,7 @@ describe("startRegistryEgressProxy", () => {
     const proxy = { url: "http://127.0.0.1:4873", credential: "d".repeat(64) };
     const protectedDirectories: { directory: string; fileExisted: boolean }[] = [];
     const protectDirectory = vi.fn(
-      (directory: string, options: { inheritToChildren?: boolean }) => {
+      (directory: string, options: { inheritToChildren?: boolean | undefined }) => {
         expect(options.inheritToChildren).toBe(true);
         protectedDirectories.push({
           directory,

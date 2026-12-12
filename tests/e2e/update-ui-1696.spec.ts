@@ -1,7 +1,7 @@
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Browser, type Locator, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -18,6 +18,7 @@ import { createServer as createNetServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readActivityLogText } from "../../scripts/lib/activity-log-files.mjs";
+import { pairBrowserPage } from "./support/browser-pairing.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
 
 // Issue #3405 (Epic #3403) - current browser qualification for the governed update UI. The test
@@ -163,6 +164,8 @@ interface OutageHarness {
   readonly stateDir: string;
   readonly launcherCwd: string;
   readonly env: NodeJS.ProcessEnv;
+  // The launcher secret the started BFF resolves; the browser pairs against it (#4673).
+  readonly launcherSecret: string;
 }
 
 function freeLoopbackPort(): Promise<number> {
@@ -200,7 +203,9 @@ async function createOutageHarness(): Promise<OutageHarness> {
   const env = { ...process.env };
   // The fixture models a global install launched by Node, not its parent's npm exec command.
   delete env.npm_command;
+  const launcherSecret = randomBytes(32).toString("hex");
   return {
+    launcherSecret,
     port,
     origin: `http://127.0.0.1:${String(port)}`,
     root,
@@ -212,6 +217,7 @@ async function createOutageHarness(): Promise<OutageHarness> {
       KEIKO_UI_STATIC_ROOT: PACKAGED_STATIC_ROOT,
       KEIKO_CONFIG_FILE: configPath,
       KEIKO_E2E_UPDATE_OUTAGE: "1",
+      KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: launcherSecret,
     },
   };
 }
@@ -246,15 +252,16 @@ function runOutageLifecycle(harness: OutageHarness, command: "start" | "stop" | 
   );
 }
 
-async function updateStatus(origin: string): Promise<JsonObject> {
-  const response = await fetch(`${origin}/api/update/session`, { cache: "no-store" });
-  if (!response.ok) throw new Error(`Update status returned ${String(response.status)}`);
+// Update routes are human routes: they are read as the paired page reads them (#4673).
+async function updateStatus(page: Page, origin: string): Promise<JsonObject> {
+  const response = await page.request.get(`${origin}/api/update/session`);
+  if (!response.ok()) throw new Error(`Update status returned ${String(response.status())}`);
   return (await response.json()) as JsonObject;
 }
 
-async function fetchUpdatePreflight(origin: string): Promise<JsonObject> {
-  const response = await fetch(`${origin}/api/update/preflight`, { cache: "no-store" });
-  if (!response.ok) throw new Error(`Update preflight returned ${String(response.status)}`);
+async function fetchUpdatePreflight(page: Page, origin: string): Promise<JsonObject> {
+  const response = await page.request.get(`${origin}/api/update/preflight`);
+  if (!response.ok()) throw new Error(`Update preflight returned ${String(response.status())}`);
   return (await response.json()) as JsonObject;
 }
 
@@ -1900,7 +1907,8 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
     // server proves it is the outage fixture through the fixture-only release-impact entry it
     // injects, which no real catalog carries.
     expect(existsSync(join(harness.stateDir, "ui.log"))).toBe(false);
-    const offered = await fetchUpdatePreflight(harness.origin);
+    await pairBrowserPage(page, harness.launcherSecret, harness.origin);
+    const offered = await fetchUpdatePreflight(page, harness.origin);
     expect(offered, `real-BFF preflight:\n${JSON.stringify(offered, undefined, 2)}`).toHaveProperty(
       "candidate",
     );
@@ -1923,7 +1931,7 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
     await updateWindow.getByRole("button", { name: "Install update" }).click();
 
     await expect
-      .poll(() => updateStatus(harness.origin))
+      .poll(() => updateStatus(page, harness.origin))
       .toMatchObject({
         activeSession: {
           phase: "running",
@@ -1943,8 +1951,11 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
     await expect(updateWindow.getByLabel("Update progress")).toBeVisible();
 
     expect(runOutageLifecycle(harness, "restart")).toContain("Starting Keiko UI");
+    // A restart ends every browser session; `--no-open` withholds the launcher's handoff, so the
+    // open page is paired again as that handoff would pair it, without a reload (#4673).
+    await pairBrowserPage(page, harness.launcherSecret, harness.origin);
     await expect
-      .poll(() => updateStatus(harness.origin))
+      .poll(() => updateStatus(page, harness.origin))
       .toMatchObject({
         activeSession: {
           phase: "restart-required",

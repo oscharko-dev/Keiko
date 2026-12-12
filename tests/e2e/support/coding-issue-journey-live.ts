@@ -20,8 +20,7 @@ import type {
   CodingWorkbenchRuntimeStartRequest,
 } from "@oscharko-dev/keiko-contracts";
 import type { GatewayReadinessReport } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
-import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
+import { pairBrowserPage } from "./browser-pairing.js";
 import { selectCodingIssueMode } from "./coding-issue-browser.js";
 import { pollUntilObserved } from "./live-poll.js";
 import {
@@ -48,7 +47,7 @@ export function workbenchSurface(page: Page): Locator {
  * The desktop places each newly opened window slightly offset from the last with a higher z, so the
  * Git, Settings, Editor and governed Pull Request windows this lane opens all land ON TOP of the
  * workbench seeded at (40, 48) and stay there -- the layout, z included, even survives the reload
- * inside `pairLiveSession`. Playwright never clicks through an overlay: it retries the pointer hit
+ * of `openLiveDesktop`. Playwright never clicks through an overlay: it retries the pointer hit
  * test until the action timeout and then fails, naming the target rather than the window covering
  * it. Every workbench interaction that can follow one of those windows raises it first.
  */
@@ -331,15 +330,7 @@ export async function pairLiveSession(page: Page): Promise<void> {
       "to both this process and the launched server",
   ).toBeTruthy();
   if (launcherSecret === undefined) return;
-  const fragment = encodeCodingAppSessionPairingFragment(
-    mintLauncherPairingAttestation({
-      secret: launcherSecret,
-      requestId: `coding-issue-journey-${String(Date.now())}-${String(Math.random())}`,
-      issuedAtMs: Date.now(),
-    }),
-  );
-  await page.goto(`/${fragment}`);
-  await expect.poll(() => page.url()).not.toContain("keiko-app-session");
+  await pairBrowserPage(page, launcherSecret);
 }
 
 // #3390: no `keiko.workspace.v4` seed here any more -- a real operator neither places a window nor
@@ -351,6 +342,8 @@ export async function pairLiveSession(page: Page): Promise<void> {
  * pair) must not open it, since its gateway-profile read is one of the effect boundaries the
  * connected-chat observer forbids. */
 export async function openLiveDesktop(page: Page): Promise<void> {
+  // The storage keys come from a protected workspace read: pair first (#4673).
+  await pairLiveSession(page);
   await page.addInitScript(
     ({ storageKeys }) => {
       localStorage.setItem("keiko.theme", "dark");
@@ -365,7 +358,9 @@ export async function openLiveDesktop(page: Page): Promise<void> {
     },
     await workspaceStorageArgs(page, undefined),
   );
-  await pairLiveSession(page);
+  // Only the first call loads the desktop; a repeat call on the same page keeps its document, as a
+  // repeated launcher pairing does (see `selectWorkbenchRepository`).
+  if (page.url() === "about:blank") await page.goto("/");
 }
 
 export async function openLiveWorkbench(page: Page, repositoryRoot: string): Promise<void> {
@@ -391,7 +386,7 @@ export async function openLiveWorkbench(page: Page, repositoryRoot: string): Pro
  *
  * Idempotent on purpose. `openLiveWorkbench` runs more than once per flow on the SAME page -- the
  * base sync check, the workspace preparation, a resumed run's re-attach, and a cached scenario
- * reuse all call it -- and since #3390's pairing fix redeems a repeat `pairLiveSession` fragment
+ * reuse all call it -- and a repeat `pairLiveSession` pairs the context
  * without a page load, a later call finds the SAME document still showing whatever this function
  * left selected. Reopening and reselecting an already-correct option would needlessly repeat the
  * branch lookup the repository selection triggers (and, worse, could clobber a selection the

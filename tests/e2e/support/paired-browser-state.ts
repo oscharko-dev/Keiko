@@ -30,7 +30,12 @@ export default async function preparePairedBrowserState(
           cookie.path === "/api/workspace" && cookie.httpOnly && cookie.sameSite === "Strict",
       )
     ) {
-      throw new Error("The browser fixture did not receive a paired workspace session.");
+      const paths = state.cookies.map((cookie) => cookie.path).join(",");
+      throw new Error(
+        `The browser fixture did not receive a paired workspace session (status ${String(
+          response.status(),
+        )}, cookie paths ${paths || "none"}).`,
+      );
     }
     await writeFile(storagePath, JSON.stringify(state), { mode: 0o600 });
   } finally {

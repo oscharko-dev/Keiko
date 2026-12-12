@@ -772,10 +772,16 @@ function scriptedEnvironment(
     PATH: process.env.PATH ?? "",
     ...(config.delivery === true ? { HOME: join(dirname(bffStateRoot), "provider-home") } : {}),
     KEIKO_STATE_DIR: join(bffStateRoot, "state"),
-    ...(config.launcherSessionSecret === undefined
-      ? {}
-      : { [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: config.launcherSessionSecret }),
+    // A journey without its own secret pairs against the one its Playwright config hands the
+    // server process, as the suite's global setup does (#4673).
+    ...pairingSecretEnvironment(
+      config.launcherSessionSecret ?? process.env[SESSION_PAIRING_LAUNCHER_SECRET_ENV],
+    ),
   };
+}
+
+function pairingSecretEnvironment(secret: string | undefined): NodeJS.ProcessEnv {
+  return secret === undefined ? {} : { [SESSION_PAIRING_LAUNCHER_SECRET_ENV]: secret };
 }
 
 function journeyScript(config: CodingRuntimeJourneyServerConfig, stateDir: string): ScriptState {
