@@ -172,14 +172,8 @@ export type ConfirmingSourceOutcome = ReturnType<MemoryVaultStore["recordConfirm
 
 // What became of the message a decision was said again in: joined its sources, joined after the
 // oldest gave way, or stayed out, and why (#4684).
-// Takes the list only when it names every outcome the Vault reports, so a new one fails the build.
-function everyConfirmingSourceOutcome<const L extends readonly ConfirmingSourceOutcome[]>(
-  list: L & ([Exclude<ConfirmingSourceOutcome, L[number]>] extends [never] ? unknown : never),
-): L {
-  return list;
-}
-
-export const MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES = everyConfirmingSourceOutcome([
+// The typecheck holds this list equal to the Vault's outcomes (memory-learned-facts.test.ts).
+export const MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES = [
   "recorded",
   "recorded-evicting",
   "missing",
@@ -187,7 +181,7 @@ export const MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES = everyConfirmingSourceOutc
   "already-present",
   "changed",
   "refused",
-]);
+] as const satisfies readonly ConfirmingSourceOutcome[];
 
 const MEMORY_LEARN_RELATION_OPERATION = defineActivityLogOperation({
   ...MEMORY_LEARN_OPERATION_BASE,

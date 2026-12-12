@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ee3d189999d97957e2bd6b748facf9e93adf54d0ecb631fe433b3ee95ca4596d",
+    "catalogDigest": "5808c7cdd1be1e018df5ff62a6d93d9f072f14aa90661d39800d835d98109a32",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49383,6 +49383,87 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
+        "owner": "keiko-server",
+        "causal": "none",
+        "releaseImpact": "patch",
+        "category": "memory",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["memory-learned-facts"],
+        "op": "memory.learn.relation",
+        "emitter": "memory-learned-facts-log.logLearnedRelation",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "label": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["new", "same", "update", "contradiction"]
+          },
+          "decision": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "new",
+              "confirmed",
+              "merged",
+              "superseded",
+              "supersession-proposed",
+              "unconfirmed-dropped",
+              "refused"
+            ]
+          },
+          "basis": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "reversed",
+              "number-changed",
+              "polarity-changed",
+              "slot-changed",
+              "stated-change",
+              "validity-changed",
+              "details-added"
+            ]
+          },
+          "sourceMessageCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          },
+          "confirmingSource": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "recorded",
+              "recorded-evicting",
+              "missing",
+              "no-sources",
+              "already-present",
+              "changed",
+              "refused"
+            ]
+          }
+        },
+        "proofIds": ["memory.learn.relation.line"],
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:186",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:231"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
         "op": "memory.maintenance.candidates.selected",
         "category": "memory",
         "owner": "keiko-server",
@@ -75229,8 +75310,8 @@
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
       "supportedClassCount": 436,
-      "completeClassCount": 435,
-      "completeness": "incomplete",
+      "completeClassCount": 436,
+      "completeness": "complete",
       "classes": [
         {
           "failureClass": "activity-log-contract",
@@ -123379,6 +123460,7 @@
             "state": [
               "memory.learn.dropped",
               "memory.learn.extraction",
+              "memory.learn.relation",
               "memory.retrieval.decision-details"
             ],
             "end": [],
@@ -123395,6 +123477,10 @@
               "mode": "none"
             },
             {
+              "op": "memory.learn.relation",
+              "mode": "none"
+            },
+            {
               "op": "memory.retrieval.decision-details",
               "mode": "none"
             }
@@ -123403,6 +123489,7 @@
           "resourceSignals": [
             "memory.learn.dropped",
             "memory.learn.extraction",
+            "memory.learn.relation",
             "memory.retrieval.decision-details"
           ],
           "replayReferences": [],
@@ -123504,6 +123591,54 @@
               "missingObligations": []
             },
             {
+              "op": "memory.learn.relation",
+              "owner": "keiko-server",
+              "category": "memory",
+              "lifecycle": "state",
+              "causal": "none",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "basis",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "confirmingSource",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
+                  "name": "decision",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "label",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "sourceMessageCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["memory.learn.relation.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
               "op": "memory.retrieval.decision-details",
               "owner": "keiko-server",
               "category": "memory",
@@ -123528,8 +123663,8 @@
               "missingObligations": []
             }
           ],
-          "missingObligations": ["executable-proof", "lifecycle-state", "resource-signals"],
-          "completeness": "incomplete"
+          "missingObligations": [],
+          "completeness": "complete"
         },
         {
           "failureClass": "memory-learning-pass",
@@ -137574,42 +137709,7 @@
         }
       ]
     },
-    "violations": [
-      {
-        "code": "registration-not-literal",
-        "site": "packages/keiko-server/src/memory-learned-facts-log.ts:192",
-        "correctiveAction": "Pass one closed object literal with a literal op to defineActivityLogOperation."
-      },
-      {
-        "code": "emission-unregistered",
-        "site": "packages/keiko-server/src/memory-learned-facts-log.ts:237",
-        "correctiveAction": "Pass a local defineActivityLogOperation registration to activityLogEvent."
-      },
-      {
-        "code": "failure-class-contract-unsatisfied",
-        "site": "typedRegistry.failureClassContracts.memory-learned-facts",
-        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
-        "detail": "lifecycle-state"
-      },
-      {
-        "code": "failure-class-contract-unsatisfied",
-        "site": "typedRegistry.failureClassContracts.memory-learned-facts",
-        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
-        "detail": "executable-proof"
-      },
-      {
-        "code": "failure-class-contract-unsatisfied",
-        "site": "typedRegistry.failureClassContracts.memory-learned-facts",
-        "correctiveAction": "Make the typed operation memberships satisfy the explicit canonical failure-class obligation.",
-        "detail": "resource-signals"
-      },
-      {
-        "code": "failure-class-incomplete",
-        "site": "typedRegistry.failureClassCoverage.memory-learned-facts",
-        "correctiveAction": "Add the missing registered completeness, loss, and executable proof obligations.",
-        "detail": "executable-proof,lifecycle-state,resource-signals"
-      }
-    ]
+    "violations": []
   },
   "legacyDiscovery": {
     "dynamicCount": 110,
@@ -144521,7 +144621,7 @@
     {
       "op": "memory.learn.relation",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:194",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:188",
       "package": "keiko-server"
     },
     {

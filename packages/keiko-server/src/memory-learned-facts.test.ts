@@ -6,7 +6,7 @@ import { Socket } from "node:net";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type {
   ConversationId,
@@ -57,8 +57,10 @@ import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
 import {
   MEMORY_LEARN_CHANGE_BASES,
+  MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES,
   MEMORY_LEARN_DROP_REASONS,
   MEMORY_LEARN_RELATION_LABELS,
+  type ConfirmingSourceOutcome,
 } from "./memory-learned-facts-log.js";
 import { captureSalientFromTurn, learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -1925,6 +1927,15 @@ describe("learning leaves body-free evidence", () => {
     // A new end date is the change itself: the old one never comes back.
     const changed = withRetainedFactState(record, predecessor, "validity-changed");
     expect(changed.validity.validUntil).toBeUndefined();
+  });
+
+  it("logs every outcome the Vault reports for a confirming source", () => {
+    expectTypeOf<
+      (typeof MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES)[number]
+    >().toEqualTypeOf<ConfirmingSourceOutcome>();
+    expect(new Set(MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES).size).toBe(
+      MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES.length,
+    );
   });
 
   it.each([
