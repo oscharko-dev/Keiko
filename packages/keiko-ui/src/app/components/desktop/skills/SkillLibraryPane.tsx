@@ -261,5 +261,7 @@ function skillLibraryErrorKey(
   sessionRequired: boolean,
 ): "chat.skills.fileError" | "chat.skills.sessionRequired" | "chat.skills.requestError" {
   if (error === "file") return "chat.skills.fileError";
-  return sessionRequired ? "chat.skills.sessionRequired" : "chat.skills.requestError";
+  return sessionRequired || error === "session"
+    ? "chat.skills.sessionRequired"
+    : "chat.skills.requestError";
 }

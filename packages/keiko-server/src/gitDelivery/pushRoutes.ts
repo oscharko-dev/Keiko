@@ -29,7 +29,7 @@
 import type { GitDeliveryApprovalClaim } from "@oscharko-dev/keiko-contracts";
 import type { GitPushCommand, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -551,7 +551,7 @@ export const createHandlePushApprove = (
 
 export const createGitDeliveryPushRouteGroup = (
   options: GitDeliveryPushRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
     method: "POST",
     pattern: "/api/git-delivery/push/preview",
@@ -569,5 +569,5 @@ export const createGitDeliveryPushRouteGroup = (
   },
 ];
 
-export const GIT_DELIVERY_PUSH_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_PUSH_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryPushRouteGroup();

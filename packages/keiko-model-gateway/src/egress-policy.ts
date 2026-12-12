@@ -175,10 +175,33 @@ function nat64EmbeddedIpv4(
   return isNat64Prefix ? hextetPairToIpv4(hextets[6], hextets[7]) : undefined;
 }
 
+// RFC 3056 6to4 (2002::/16) carries an IPv4 address in hextets 1 and 2, and the deprecated RFC 4291
+// IPv4-compatible form (::a.b.c.d) in the low 32 bits; both classify as the address they embed
+// (#4673). `::` and `::1` are decided before this, as unspecified and loopback.
+function sixToFourOrCompatibleIpv4(
+  hextets: readonly number[],
+): readonly [number, number, number, number] | undefined {
+  if (hextets[0] === 0x2002) return hextetPairToIpv4(hextets[1], hextets[2]);
+  const isCompatible = hextets.slice(0, 6).every((value) => value === 0);
+  return isCompatible ? hextetPairToIpv4(hextets[6], hextets[7]) : undefined;
+}
+
 function embeddedIpv4FromHextets(
   hextets: readonly number[],
 ): readonly [number, number, number, number] | undefined {
-  return mappedIpv4FromHextets(hextets) ?? nat64EmbeddedIpv4(hextets);
+  return (
+    mappedIpv4FromHextets(hextets) ??
+    nat64EmbeddedIpv4(hextets) ??
+    sixToFourOrCompatibleIpv4(hextets)
+  );
+}
+
+// RFC 8215 local-use IPv4/IPv6 translation (64:ff9b:1::/48) is not globally reachable, and its
+// address layout belongs to a site's own translator, which Keiko neither configures nor trusts. Its
+// low bits therefore establish no destination: the whole range is "unspecified", which no egress
+// opt-in re-permits, generic private-network access included (#4673).
+function isLocalUseTranslation(hextets: readonly number[]): boolean {
+  return hextets[0] === 0x64 && hextets[1] === 0xff9b && hextets[2] === 1;
 }
 
 function isIpv6Multicast(hextets: readonly number[]): boolean {
@@ -190,6 +213,7 @@ function isIpv6Multicast(hextets: readonly number[]): boolean {
 function classifyIpv6ByHextets(hextets: readonly number[]): OutboundTargetClass | undefined {
   const embeddedIpv4 = embeddedIpv4FromHextets(hextets);
   if (embeddedIpv4 !== undefined) return classifyIpv4(embeddedIpv4);
+  if (isLocalUseTranslation(hextets)) return "unspecified";
   return isIpv6Multicast(hextets) ? "multicast" : undefined;
 }
 

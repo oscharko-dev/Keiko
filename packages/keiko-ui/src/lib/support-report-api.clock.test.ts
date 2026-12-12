@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DesktopSupportReportResponse } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { SUPPORT_REPORT_DELIVERY_TTL_MS } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { canonicalSupportReportFixture } from "../test-utils/support-report-fixture";
+import { canonicalServerSupportReportFixture } from "../test-utils/support-report-fixture";
 import {
   createSupportReport,
   createSupportReportDownload,
@@ -20,7 +20,7 @@ const DOWNLOAD_PATH = "/api/diagnostics/report/download/aaaaaaaa-aaaa-4aaa-8aaa-
 let fixture: DesktopSupportReportResponse;
 
 beforeAll(async () => {
-  fixture = await canonicalSupportReportFixture();
+  fixture = await canonicalServerSupportReportFixture();
 });
 
 afterEach(() => {

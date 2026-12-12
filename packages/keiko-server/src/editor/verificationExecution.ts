@@ -744,6 +744,7 @@ function verificationDeps(
     // Deps-level termination-evidence port (PR #3354 review, 3887021650): a verification step's
     // timeout/abort leaves its verified Windows tree-kill disposition in the log.
     onTerminated: verificationTerminationHandler(activityLog, args.correlationId),
+    securityLogSink: activityLog,
     onTargetedProjectFailure: targetedProjectFailureHandler(args),
     onDependencyBootstrapFailure: verificationDependencyFailureHandler(
       args.diagnostics,

@@ -94,6 +94,7 @@ import {
   workspaceRootAccessOrUndefined,
   type WorkspaceRootAccess,
 } from "./task-workspace/workspace-root-access.js";
+import { watchByteStreamAuthority } from "./sse-write.js";
 export { requiresManagedRootAuthority } from "./task-workspace/workspace-root-access.js";
 
 const MAX_DIRECTORY_ENTRIES = 1_000;
@@ -282,6 +283,25 @@ function requestedManagedRoot(deps: UiHandlerDeps, rootInput: string | null): st
 }
 
 /**
+ * Managed-root read authority for one request: a live launcher-paired browser session, or a
+ * server-built delegation context that names the one managed root its caller already admitted.
+ * The delegated root must then match the canonical root exactly ({@link delegationAdmitsRoot}).
+ */
+export function hasManagedRootReadAuthority(deps: UiHandlerDeps, ctx: RouteContext): boolean {
+  return (
+    ctx.delegatedManagedRoot !== undefined ||
+    // A read or a watch's re-proof is passive: it checks the session without renewing its
+    // inactivity deadline, like ingress. Only explicit activity, such as a save, renews it (#4673).
+    resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false }) !== undefined
+  );
+}
+
+/** True unless a delegation context names a different managed root than `canonicalRoot`. */
+export function delegationAdmitsRoot(ctx: RouteContext, canonicalRoot: string): boolean {
+  return ctx.delegatedManagedRoot === undefined || ctx.delegatedManagedRoot === canonicalRoot;
+}
+
+/**
  * Resolves a request-bound workspace root. Ordinary roots retain the Files surface's established
  * project/arbitrary-folder rules. A path inside Keiko's private managed-task-workspace root is
  * admitted only when a live launcher-paired app session is present and the persisted workspace
@@ -298,7 +318,7 @@ export async function resolveRequestRoot(
   if (managedRootInput === undefined || deferManagedAuthority) {
     return resolveRoot(deps.store, rootInput, deps.redactor, ctx.correlationId);
   }
-  if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) {
+  if (!hasManagedRootReadAuthority(deps, ctx)) {
     recordManagedRootRequestDenial("managed-root-session-authority-missing", {
       correlationId: ctx.correlationId,
     });
@@ -309,7 +329,7 @@ export async function resolveRequestRoot(
   const access = resolveManagedWorkspaceRootAccess(deps, managedRootInput, {
     correlationId: ctx.correlationId,
   });
-  if (access === undefined) {
+  if (access === undefined || !delegationAdmitsRoot(ctx, access.canonicalRoot)) {
     throw new FilesError(403, "DENIED", DENIED_MESSAGE);
   }
   assertMetadataSafe(managedRootInput, deps.redactor);
@@ -331,7 +351,8 @@ export function requestRootAccessResolver(
     try {
       if (
         expected.access.kind === "managed-task" &&
-        resolveAppSessionReadAuthority(deps, ctx.req) === undefined
+        (!hasManagedRootReadAuthority(deps, ctx) ||
+          !delegationAdmitsRoot(ctx, expected.access.canonicalRoot))
       ) {
         return undefined;
       }
@@ -3144,10 +3165,20 @@ export async function handleFilesPreviewImage(
       throw new FilesError(413, "PAYLOAD_TOO_LARGE", "The image exceeds the preview size limit.");
     }
     const bytes = await readAdmittedImageBytes(target);
+    // #4673: a session that ended while the image was read gets no bytes, and a delivered image is
+    // never reused from the browser cache after its session, as for the PDF preview.
+    const authority = watchByteStreamAuthority(
+      ctx.req,
+      ctx.res,
+      "image-preview",
+      ctx.correlationId,
+    );
+    authority.stop();
+    if (authority.check()) return STREAMING;
     ctx.res.writeHead(200, {
       "Content-Type": base.mime,
       "Content-Length": String(bytes.byteLength),
-      "Cache-Control": "private, max-age=60",
+      "Cache-Control": "no-store",
     });
     ctx.res.end(bytes);
     return STREAMING;
@@ -3319,6 +3350,9 @@ async function writeFilesContentRoute(
     correlationId: ctx.correlationId,
   });
   notifyHostLspWorkspaceFileChanged(target.realRoot, target.path);
+  // ADR-0141: a person's successful save is explicit activity and renews the browser session's
+  // inactivity deadline; passive reads and polling never do, and the absolute deadline is unchanged.
+  resolveAppSessionReadAuthority(deps, ctx.req);
   const localHistoryProtection = captureNormalFileSave(deps, target, fields, ctx.correlationId);
   return {
     status: 200,

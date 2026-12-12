@@ -21,6 +21,7 @@ import {
   useCodingAppSessionRedemptions,
 } from "./coding-app-session-client";
 import { ApiError } from "./api";
+import { isBrowserSessionRequired } from "./http";
 import {
   getCodingAppSessionChannelSnapshot,
   streamCodingAppSessionChannelSnapshots,
@@ -475,6 +476,12 @@ function markConnectionFailure(
     `[keiko] coding safe activity connection failed: ${clientErrorSummary(error)}${code}`,
     { correlationId: correlationIdOf(error) },
   );
+  // A refused browser session is not a connection hiccup: this tab may no longer show the run's
+  // activity, so the held feed goes with it. Other failures keep the feed for offline continuity.
+  if (isBrowserSessionRequired(error)) {
+    setState({ status: "unavailable", feed: null, errorCode: error.code });
+    return;
+  }
   setState((current) => ({
     ...current,
     status: offline ? "offline" : "error",

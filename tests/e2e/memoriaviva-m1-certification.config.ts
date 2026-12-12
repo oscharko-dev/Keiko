@@ -4,6 +4,11 @@ import { join } from "node:path";
 import { devServerEnv } from "./support/dev-server-env.js";
 import { modelMockWebServer } from "./support/model-mock-web-server.js";
 import { e2eStateDir } from "./support/e2e-state-dir.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "./support/paired-browser-config.js";
 
 const root = process.cwd();
 const publicPort = Number(process.env.KEIKO_E2E_UI_PORT ?? "32551");
@@ -31,6 +36,7 @@ const prepareRuntimeConfig = [
 ].join(" ");
 
 export default defineConfig({
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e"),
   testMatch: "memoriaviva-m1-certification.spec.ts",
   fullyParallel: false,
@@ -39,7 +45,10 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
-    baseURL: `http://127.0.0.1:${String(publicPort)}`,
+    storageState: pairedBrowserStorageState(),
+    // The dev runner answers a document request on 127.0.0.1 with a redirect to localhost, so the
+    // paired session is issued for the origin the browser actually stays on.
+    baseURL: `http://localhost:${String(publicPort)}`,
     trace: "retain-on-failure",
     viewport: { width: 1440, height: 1000 },
   },
@@ -56,6 +65,7 @@ export default defineConfig({
       timeout: 120_000,
       env: {
         ...devServerEnv({ publicPort, bffPort, nextPort, stateDir, runtimeConfigPath }),
+        ...PAIRED_BROWSER_SERVER_ENV,
         KEIKO_MEMORY_DIR: join(stateDir, `memory-${randomUUID()}`),
         KEIKO_MEMORY_KEY: randomBytes(32).toString("base64"),
         KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",

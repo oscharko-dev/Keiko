@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
 import { editorModifier, selectAllInEditor } from "./support/editor-chord.js";
 import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
+import { refuseLostSessionReads } from "./support/lost-browser-session.js";
 import { runAxe, formatViolations } from "./support/axe.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 
@@ -393,6 +394,14 @@ test("restores an open private skill dialog after same-document launcher pairing
   const composer = page.getByRole("textbox", { name: "Chat message" });
   const draft = "Review this synthetic reading after restoring the session.";
   await composer.fill(draft);
+  // The window lost its session (a restarted Keiko): private skill reads meet the ingress refusal
+  // and the browser inventory names no connected browser until the launcher pairs it again.
+  const restoreSession = await refuseLostSessionReads(page, [
+    /\/api\/chats\/[^/]+\/skill(?:\?.*)?$/u,
+    /\/api\/skills(?:\?.*)?$/u,
+  ]);
+  const inventory = "**/api/coding-workbench/app-session/browser";
+  await page.route(inventory, (route) => route.fulfill({ json: { state: "unavailable" } }));
   await page.getByRole("button", { name: "Skills", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   const unpaired = dialog.getByText(/Open Keiko from its launcher/u);
@@ -402,6 +411,8 @@ test("restores an open private skill dialog after same-document launcher pairing
   await dialog.evaluate((element) => {
     element.setAttribute("data-pairing-witness", "same-dialog");
   });
+  await restoreSession();
+  await page.unroute(inventory);
   await page.evaluate((fragment) => {
     window.location.hash = fragment;
   }, editorM11PairingFragment("chat-skills-recovery"));

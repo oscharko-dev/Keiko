@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  readdirSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeSupportReport } from "../../packages/keiko-activity-log/dist/reader/index.js";
@@ -11,6 +21,7 @@ import {
   writeFixtureSegment,
 } from "../../tests/support/activity-log-segments.ts";
 import {
+  activityLogLines,
   customerShapeSupportReportEvidence,
   customerShapeSupportReportCorrelations,
   customerShapeSupportTimelineEvidence,
@@ -330,5 +341,69 @@ describe("installed support-report timeline qualification", () => {
     expect(() => customerShapeSupportTimelineEvidence(timeline, report, RUN, FAILURE.op)).toThrow(
       "contradictory sufficiency",
     );
+  });
+});
+
+describe("customer-shape activity log reading", () => {
+  const SEGMENT = "activity-20261212T194412527Z-8259-1ecb712c-000002";
+  const OLDER = "activity-20261212T194412527Z-8259-1ecb712c-000001";
+
+  function withLogs(run) {
+    const stateDir = mkdtempSync(join(tmpdir(), "keiko-customer-shape-lines-"));
+    try {
+      const logs = join(stateDir, "logs");
+      mkdirSync(logs);
+      run(stateDir, logs);
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true });
+    }
+  }
+
+  it("reads a segment the writer sealed between the listing and the read", () => {
+    withLogs((stateDir, logs) => {
+      writeFileSync(join(logs, `${SEGMENT}.active.jsonl`), '{"op":"a"}\n{"op":"b"}');
+      const listNames = (directory) => {
+        const names = readdirSync(directory);
+        linkSync(join(directory, `${SEGMENT}.active.jsonl`), join(directory, `${SEGMENT}.jsonl`));
+        unlinkSync(join(directory, `${SEGMENT}.active.jsonl`));
+        return names;
+      };
+      expect(activityLogLines(stateDir, { listNames })).toEqual([{ op: "a" }, { op: "b" }]);
+    });
+  });
+
+  it("reads a segment listed under both names while it is sealed only once", () => {
+    withLogs((stateDir, logs) => {
+      writeFileSync(join(logs, `${SEGMENT}.active.jsonl`), '{"op":"a"}');
+      linkSync(join(logs, `${SEGMENT}.active.jsonl`), join(logs, `${SEGMENT}.jsonl`));
+      expect(activityLogLines(stateDir)).toEqual([{ op: "a" }]);
+    });
+  });
+
+  it("skips a sealed segment retention removed after the listing, in logical order", () => {
+    withLogs((stateDir, logs) => {
+      writeFileSync(join(logs, `${OLDER}.jsonl`), '{"op":"old"}\n');
+      writeFileSync(join(logs, `${SEGMENT}.jsonl`), '{"op":"b"}\n');
+      writeFileSync(join(logs, "unrelated.jsonl"), "not a segment\n");
+      expect(activityLogLines(stateDir).map(({ op }) => op)).toEqual(["old", "b"]);
+      const listNames = (directory) => {
+        const names = readdirSync(directory);
+        unlinkSync(join(directory, `${OLDER}.jsonl`));
+        return names;
+      };
+      expect(activityLogLines(stateDir, { listNames })).toEqual([{ op: "b" }]);
+    });
+  });
+
+  it("skips only an active segment's in-flight last line", () => {
+    withLogs((stateDir, logs) => {
+      writeFileSync(join(logs, `${SEGMENT}.active.jsonl`), '{"op":"a"}\n{"op":');
+      expect(activityLogLines(stateDir)).toEqual([{ op: "a" }]);
+      writeFileSync(join(logs, `${SEGMENT}.active.jsonl`), '{"op":\n{"op":"b"}');
+      expect(() => activityLogLines(stateDir)).toThrow(SyntaxError);
+      rmSync(join(logs, `${SEGMENT}.active.jsonl`));
+      writeFileSync(join(logs, `${SEGMENT}.jsonl`), '{"op":"a"}\n{"op":');
+      expect(() => activityLogLines(stateDir)).toThrow(SyntaxError);
+    });
   });
 });

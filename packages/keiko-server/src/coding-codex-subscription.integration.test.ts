@@ -15,6 +15,10 @@ import {
 import { createCodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import { buildCspHeader } from "./csp.js";
 import { createUiServer, UI_HOST } from "./server.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 interface RunningServer {
   readonly baseUrl: string;
@@ -53,10 +57,20 @@ async function startServer(deps: UiHandlerDeps): Promise<RunningServer> {
   const staticRoot = await mkdtemp(join(tmpdir(), "keiko-codex-profile-"));
   await writeFile(join(staticRoot, "index.html"), "<html></html>", "utf8");
   const csp = buildCspHeader([]);
-  const reservation = createUiServer({ staticRoot, csp, port: 0, handlerDeps: deps });
+  const reservation = createUiServer({
+    staticRoot,
+    csp,
+    port: 0,
+    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
+  });
   const port = await listen(reservation);
   await close(reservation);
-  const server = createUiServer({ staticRoot, csp, port, handlerDeps: deps });
+  const server = createUiServer({
+    staticRoot,
+    csp,
+    port,
+    handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
+  });
   await new Promise<void>((resolve) => server.listen(port, UI_HOST, resolve));
   return {
     baseUrl: `http://${UI_HOST}:${String(port)}`,
@@ -71,7 +85,7 @@ async function measuredGet(
   url: string,
 ): Promise<{ readonly latencyMs: number; readonly status: number }> {
   const started = performance.now();
-  const response = await fetch(url);
+  const response = await pairedBrowser.fetch(url);
   await response.arrayBuffer();
   return { latencyMs: performance.now() - started, status: response.status };
 }

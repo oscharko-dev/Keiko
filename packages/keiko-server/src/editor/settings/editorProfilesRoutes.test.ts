@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../../test-support/paired-browser.js";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -28,6 +29,7 @@ let staticRoot: string;
 let workspaceRoot: string;
 let stateDir: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 
 function profileRef(value: string): WorkspaceProfileRef {
   if (!isWorkspaceProfileRef(value)) throw new Error(`invalid profile fixture: ${value}`);
@@ -48,14 +50,20 @@ async function closeServer(srv: Server = server): Promise<void> {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server; port: number }> {
-  const probe = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0, handlerDeps });
+  const pairedDeps = { ...handlerDeps, codingAppSessionChannel: browser.channel };
+  const probe = createUiServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    port: 0,
+    handlerDeps: pairedDeps,
+  });
   const chosenPort = await listen(probe);
   await closeServer(probe);
   const next = createUiServer({
     staticRoot,
     csp: buildCspHeader([]),
     port: chosenPort,
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
   await new Promise<void>((resolve) => next.listen(chosenPort, UI_HOST, resolve));
   return { server: next, port: chosenPort };
@@ -89,6 +97,7 @@ function baseDeps(): UiHandlerDeps {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-editor-profiles-static-")));
   workspaceRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-editor-profiles-root-")));
   stateDir = await realpath(await mkdtemp(join(tmpdir(), "keiko-editor-profiles-state-")));
@@ -112,14 +121,14 @@ async function profiles(): Promise<{
   readonly response: Response;
   readonly body: EditorM11ProfilesSnapshot;
 }> {
-  const response = await fetch(`${baseUrl()}/api/editor/settings/profiles`);
+  const response = await browser.fetch(`${baseUrl()}/api/editor/settings/profiles`);
   const body = (await response.json()) as EditorM11ProfilesSnapshot;
   expect(response.status, JSON.stringify(body)).toBe(200);
   return { response, body };
 }
 
 async function mutate(body: Record<string, unknown>, etag: string, key: string): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/settings/profiles`, {
+  return browser.fetch(`${baseUrl()}/api/editor/settings/profiles`, {
     method: "PATCH",
     headers: {
       "Content-Type": "application/json",
@@ -132,7 +141,7 @@ async function mutate(body: Record<string, unknown>, etag: string, key: string):
 }
 
 async function exportProfile(ref: WorkspaceProfileRef): Promise<WorkspaceProfileExportResult> {
-  const response = await fetch(
+  const response = await browser.fetch(
     `${baseUrl()}/api/editor/settings/profiles/export?profileRef=${encodeURIComponent(ref)}`,
   );
   const body = (await response.json()) as WorkspaceProfileExportResult;
@@ -144,7 +153,7 @@ async function previewImport(
   manifest: unknown,
   etag: string,
 ): Promise<WorkspaceProfileImportPreview> {
-  const response = await fetch(`${baseUrl()}/api/editor/settings/profiles/import/preview`, {
+  const response = await browser.fetch(`${baseUrl()}/api/editor/settings/profiles/import/preview`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -163,7 +172,7 @@ async function applyImport(
   preview: WorkspaceProfileImportPreview,
   root: string,
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/settings/profiles/import/apply`, {
+  return browser.fetch(`${baseUrl()}/api/editor/settings/profiles/import/apply`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -269,7 +278,7 @@ describe("editor profile routes", () => {
   });
 
   it("rejects an invalid export profileRef and 400s a hand-rolled import apply", async () => {
-    const badExport = await fetch(
+    const badExport = await browser.fetch(
       `${baseUrl()}/api/editor/settings/profiles/export?profileRef=${encodeURIComponent("../escape")}`,
     );
     expect(badExport.status).toBe(400);
@@ -281,43 +290,49 @@ describe("editor profile routes", () => {
       response.headers.get("ETag") ?? '"edp-0"',
     );
 
-    const tamperedDigest = await fetch(`${baseUrl()}/api/editor/settings/profiles/import/apply`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Keiko-CSRF": "1",
-        "If-Match": `"edp-${String(preview.expectedRevision)}"`,
-        "Idempotency-Key": "apply-tampered",
+    const tamperedDigest = await browser.fetch(
+      `${baseUrl()}/api/editor/settings/profiles/import/apply`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Keiko-CSRF": "1",
+          "If-Match": `"edp-${String(preview.expectedRevision)}"`,
+          "Idempotency-Key": "apply-tampered",
+        },
+        body: JSON.stringify({
+          schemaVersion: "1",
+          expectedRevision: preview.expectedRevision,
+          manifest: exported.manifest,
+          previewDigest: "not-a-digest",
+          switchAfterImport: true,
+          root: workspaceRoot,
+        }),
       },
-      body: JSON.stringify({
-        schemaVersion: "1",
-        expectedRevision: preview.expectedRevision,
-        manifest: exported.manifest,
-        previewDigest: "not-a-digest",
-        switchAfterImport: true,
-        root: workspaceRoot,
-      }),
-    });
+    );
     expect(tamperedDigest.status).toBe(400);
 
-    const unknownKeys = await fetch(`${baseUrl()}/api/editor/settings/profiles/import/apply`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Keiko-CSRF": "1",
-        "If-Match": `"edp-${String(preview.expectedRevision)}"`,
-        "Idempotency-Key": "apply-unknown",
+    const unknownKeys = await browser.fetch(
+      `${baseUrl()}/api/editor/settings/profiles/import/apply`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Keiko-CSRF": "1",
+          "If-Match": `"edp-${String(preview.expectedRevision)}"`,
+          "Idempotency-Key": "apply-unknown",
+        },
+        body: JSON.stringify({
+          schemaVersion: "1",
+          expectedRevision: preview.expectedRevision,
+          manifest: exported.manifest,
+          previewDigest: preview.previewDigest,
+          switchAfterImport: true,
+          root: workspaceRoot,
+          extra: 1,
+        }),
       },
-      body: JSON.stringify({
-        schemaVersion: "1",
-        expectedRevision: preview.expectedRevision,
-        manifest: exported.manifest,
-        previewDigest: preview.previewDigest,
-        switchAfterImport: true,
-        root: workspaceRoot,
-        extra: 1,
-      }),
-    });
+    );
     expect(unknownKeys.status).toBe(400);
   });
 
@@ -463,7 +478,7 @@ describe("editor profile routes", () => {
 
   it("refuses future manifests and stale apply attempts without creating a profile", async () => {
     const initial = await profiles();
-    const future = await fetch(`${baseUrl()}/api/editor/settings/profiles/import/preview`, {
+    const future = await browser.fetch(`${baseUrl()}/api/editor/settings/profiles/import/preview`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

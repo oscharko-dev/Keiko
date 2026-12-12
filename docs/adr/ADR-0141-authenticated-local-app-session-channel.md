@@ -1,4 +1,4 @@
-# ADR-0141: Authenticated local app-session channel for content-bearing Code surfaces
+# ADR-0141: Authenticated local app-session channel for human UI routes
 
 ## Status
 
@@ -41,11 +41,10 @@ state or an HttpOnly cookie held by the authorized browser. The boundary must di
 authorized Keiko browser session, paired through the trusted launcher that started the server, from
 any other local process that merely reaches the loopback port.
 
-**Scope of the guarantee (deliberate).** The boundary protects **memory-only content** — prompts,
-model output, plan, tool activity. On-disk worktree content is readable by local processes by
-nature; routing managed-worktree diffs over this channel later (W1.9) is a uniform content-posture
-decision (defense-in-depth), not read-authority enforcement. Durable audit evidence stays
-content-free and is unaffected.
+**Scope of the guarantee.** The app session governs the human BFF surfaces, including Files,
+Chat, Coding Workbench, integrations, and both voice WebSocket upgrades. Direct filesystem
+access remains governed by the operating system and the run's own confinement. The server
+continues to emit body-free audit evidence.
 
 ## Scope
 
@@ -57,7 +56,7 @@ content-free and is unaffected.
 - A **server-side session registry** with issuance, verification, rotation, revocation, restart
   expiry, inactivity expiry, and absolute expiry.
 - The **authenticated channel primitive**: an authenticated fetch/snapshot read plus an
-  authenticated fetch-streamed read, distinct from the existing unauthenticated EventSource union,
+  authenticated fetch-streamed read, distinct from the content-free EventSource union,
   serving a bounded content payload only to a valid session.
 - A **deterministic fake pairing port for CI**, structurally unreachable from production
   composition.
@@ -100,20 +99,69 @@ for that selection. The existing Activity Log records the CLI decision with clos
 and launch-bound Boolean fields under the process-startup failure class, without the identity,
 PID, request URL, pairing secret or health body.
 
-### D2 — Content-bearing reads require an explicitly approved app session
+### D2 — Human BFF routes require a live app session
 
-Read authority for content is a server-issued **app session**, initially established when a pairing
-request is approved by a server-private `SessionPairingPort`. The port's production implementation
+A server-issued **app session** authorizes human BFF requests. Pairing is approved by a server-private `SessionPairingPort`. The port's production implementation
 is bound to a trusted launcher/OS authority: it approves only a fresh, single-use, process-bound
 attestation that an arbitrary local process cannot forge because it does not hold the launcher's
 process-scoped pairing secret. The port is injected into production composition through the same
 "injected production ports, never a fallback consumer" seam that ADR-0137/#2377 established for the
 runtime start-confirmation plane. **Absence of the port is an intentional fail-closed production
 posture:** without launcher attestation or an existing explicitly remembered browser approval,
-an unauthenticated caller cannot establish authority. Protected reads return their existing
-content-free projection. The exact launcher-to-browser delivery of the attestation is
-finalized with the UI plumbing in W1.5; the server-side authority, the session, and the channel are
-complete and independently testable through the port here.
+an unauthenticated caller cannot establish authority. The launcher-to-browser attestation is
+single use.
+
+Every API route carries its authority in the BFF route table. A route table is human by
+declaration (`humanRouteTable`): an entry needs a paired session unless it names `runtime` (a run
+capability) or `public` (the health probe and the app-session bootstrap) itself, and the
+dispatcher refuses any route without an authority. The dispatcher checks the matched
+human route before invoking its handler. Both voice upgrades use the same check before accepting
+a WebSocket. The check observes the session without renewing inactivity. An HTTP refusal returns
+a constant `401 BROWSER_SESSION_REQUIRED`, independent of the requested object, marked
+`preBodySessionDenied` because no handler ran and no body was read; only Coding Start replays on
+that marker, once, after repairing the session. The Activity Log records the request correlation,
+route template, and a closed refusal reason. A browser whose first pairing failed has no session
+for the protected diagnostic ingest; it reports one closed failure kind through the public,
+per-minute-capped `/api/coding-workbench/app-session/pairing-failure` route under the pairing's own
+correlation id, which grants nothing. The `keiko task-workspace` report and recovery commands run
+in the operator's shell, not a browser: a launched UI publishes a random operator capability in an
+owner-only file in its state directory (which native runs cannot read), the CLI presents it in the
+`x-keiko-operator-capability` header, and the ingress admits it on exactly those five routes,
+recording `bff.route-authority.operator-capability`; every other human route still needs a paired
+browser. Streams and voice sockets stay bound to the admitting session
+and end within a second of its sign-out, revocation or expiry; a successful Files save renews the
+inactivity deadline, passive reads never do.
+
+The runtime routes also have their own loopback listener. The composition root reserves a second
+loopback port before it composes the handler dependencies and names it in `KEIKO_RUNTIME_PORT`;
+the runtime activation builds the gateway, tool facade, repository relay and MCP relay origins
+from that port only. The listener serves the routes whose authority is `runtime` and answers 404
+for everything else, the shell, the health probe and the app-session bootstrap included. The
+macOS native profile names the ports that serve the human routes (the BFF's own and, in the dev
+lane, the runner's public proxy) with a plain deny in every mode. At Full access the network is
+inherited, no explicit allow competes with that deny, and the kernel refuses the connection.
+Below Full access the profile must allow loopback, and Seatbelt resolves a loopback allow against
+a port deny nondeterministically, whether the deny follows the allow or is carved into it
+(ADR-0137); there the boundary is the human routes' own refusal: without a paired browser session
+the ingress answers 401 before any handler runs. The macOS qualification runs a shell against the
+real BFF in all three modes and requires the kernel refusal at Full access and the kernel refusal
+or that 401 below it. Moving the human routes off the TCP port a restricted run can reach (a
+Unix-domain socket or a host the profile can deny) is follow-up hardening.
+On Windows the supervisor relays a run only to the port the run's open names, which is this one.
+A run therefore reaches no human or public route, whatever a route's classification says.
+
+The BFF's own server-side Editor agent client (the Editor producer turn and the OpenCode Editor
+bridge) reaches four human Editor routes over loopback without a browser: agent sessions,
+snapshot, actions and verification agent runs. It presents a per-process dispatch credential that
+the BFF draws at start and keeps only in memory, never in an environment, file, argument or log.
+The check compares it in constant time and accepts it on those four routes only; every other human
+route still requires a paired session, and an Authorization header is refused on all of them.
+
+The gateway, tool facade, repository relay, and MCP relay continue to verify their own run-bound
+credentials. The browser's session travels only on browser route scopes. Health, static assets,
+and the pairing and recovery exchanges remain available before pairing. The bootstrap exchanges
+use their own proof checks before issuing or changing a session. The development launcher reads
+closed runtime availability from health before it opens the browser.
 
 Expired single-use request IDs may be pruned only without restoring their authority after a
 clock correction. The existing pairing port retains its highest finite observed wall time and
@@ -140,10 +188,15 @@ endpoint. Valid-cookie reloads remain automatic and do not widen authority.
 The active inventory includes the `/api/atlassian-connectors/chat-write-approval` projection for
 ordinary Chat Jira review observation and decisions (#4288). A cookie Path matches by prefix, and
 the approval id is the last segment of the route, so the Chat review routes (`GET` and `POST`
-`/api/atlassian-connectors/chat-write-approval/:approvalId`) own their own prefix and the generic
-connector approval routes under `/api/atlassian-connectors/action-approvals` never receive the
-cookie. The route table, not a convention, proves this (`chatWriteApprovalCookieScope.test.ts`), and
-no generic approval handler consults the session. The projection carries the same existing HttpOnly,
+`/api/atlassian-connectors/chat-write-approval/:approvalId`) own their own prefix, and the Chat
+review projection never reaches the generic connector approval routes under
+`/api/atlassian-connectors/action-approvals`. Amended 2026-12-11 (#4673): those generic routes are
+human routes like every other browser route, so they receive only their own
+`/api/atlassian-connectors/action-approvals` projection and are admitted solely by the paired
+browser ingress; a runtime or unpaired caller can never approve a connector action. No generic
+approval handler consults the session beyond that ingress, and no generic route reads or decides a
+Chat review. The route table and the mounted routes, not a convention, prove this
+(`chatWriteApprovalCookieScope.test.ts`, `chatWriteApprovalRoutes.test.ts`). The projection carries the same existing HttpOnly,
 SameSite=Strict bearer, and sign-out clears it through the same inventory. A retained pending review
 checks the original live session, exact action and original expiry before a claim and before
 dispatch. An observed review may keep its bounded worker across page reload; the worker's timers are
@@ -307,21 +360,21 @@ including a local server that takes over that origin while Keiko is stopped. Cur
 transport guards remain in force. This design does not promise protection from same-origin code,
 privileged OS clock/state tampering, or restoration of a revoked database from an old backup.
 
-### D3 — The authenticated channel is a distinct transport, not a widening of the unauthenticated union
+### D3 — The app-session channel retains its own content contract
 
 Content is served over a new authenticated channel: an authenticated snapshot read and an
 authenticated fetch-streamed read that require a valid session cookie. The existing status and
 `EventSource` routes (`/status`, `/readiness`, `/runs/:runId`, `/runs/:runId/events`) and their
 `CodingWorkbenchRuntimeSseEvent` union stay **permanently content-free** and are not widened by one
-field. `EventSource` cannot attach an authorization header and is therefore never a content
-transport; authenticated reads use `fetch` with the credentialed cookie. The channel payload reuses
+field. Same-origin `EventSource` sends the paired cookie on the status stream. Content-bearing
+channel reads use credentialed `fetch`. The channel payload reuses
 the runtime-question bounding discipline — bounded, non-empty text with a strict aggregate UTF-8
 budget — validated by the server-owned channel contract before it crosses the wire.
 
 ### D4 — Session material lives only in an HttpOnly, host- and path-scoped cookie
 
 The session is presented to the browser as a single cookie: `HttpOnly`, `SameSite=Strict`,
-path-scoped to the channel, `Secure` whenever the scheme is HTTPS (loopback HTTP is a
+path-scoped to browser API families, `Secure` whenever the scheme is HTTPS (loopback HTTP is a
 browser-designated secure context). The cookie value is the only bearer, and it never appears in a
 URL, query string, cursor, command line, `localStorage`, `sessionStorage`, the Cache API, a log, an
 evidence record, an analytics event, or a crash report. `HttpOnly` keeps it unreadable by page
@@ -337,7 +390,7 @@ invalidates every prior session by construction (restart expiry). That is delibe
 browser the person explicitly remembered continues, through the existing public-key renewal. A session additionally expires on
 explicit revocation (launcher revocation or sign-out), or when its inactivity or absolute lifetime
 limit is reached; rotation issues a fresh secret and invalidates the prior one. In every one
-of these cases the prior cookie immediately yields the content-free projection. There is exactly one
+of these cases the prior cookie immediately loses authority. There is exactly one
 authority per BFF process; this composes with, and does not duplicate, the single-active-run model
 of ADR-0137.
 
@@ -423,10 +476,9 @@ beyond that bound a forgotten ended id also reads as `after-restart`. It verifie
 nothing. These diagnostics do not widen authority
 or refresh rejected proofs. Pairing acknowledgement semantics remain unchanged.
 
-Explicit normal Chat sends verify an optionally presented existing session so active conversation
-refreshes the inactivity window. Ordinary Chat does not require a launcher session, and verification
-cannot mint, revive or extend an expired or revoked session. Passive SSE, polling and unrelated
-reads do not count as conversation activity. The absolute lifetime remains unchanged; an in-flight
+An admitted Chat send uses the existing paired session to refresh the inactivity window during
+active conversation. The ingress check grants only entry to the route. Passive SSE, polling and
+unrelated reads do not count as conversation activity. The absolute lifetime remains unchanged; an in-flight
 turn has scoped activity protection only for inactivity, not absolute expiry. The existing session
 registry counts Chat operations only after parsing, validation and turn admission succeed. Unparsed
 bodies, rejected plaintext requests and replay responses do not acquire protection or renew idle
@@ -475,12 +527,10 @@ body-free state; telemetry cannot turn completion or cancellation into a new req
 
 ### D6 — Fail closed to the content-free projection, never to an error that reveals content
 
-The absence of a valid session yields the **same content-free projection the routes serve today** —
-never a `401`/`403` or any error that would let a probe distinguish "not paired" from "no content
-exists." An unpaired reader and a paired reader for whom no content is currently available receive
-byte-identical shapes. The channel therefore leaks neither the existence of a session nor the
-existence of protected content. This mirrors the existing `idle()` snapshot and the content-free SSE
-reset frame.
+The BFF answers a request without valid browser authority with the same refusal for every object on
+that route. After admission, each channel operation retains its constant content-free projection
+when it has no authorized content to return. This mirrors the existing `idle()` snapshot and the
+content-free SSE reset frame.
 
 A successful content-free terminal SSE snapshot is an accepted write followed by stream closure.
 It is not backpressure. The writer separately handles a false write result and an actual write
@@ -559,8 +609,8 @@ removed repository's chats; it never sends a delete request for them.
 
 ## W1.5 finalization (Issue #2478)
 
-W1.5 enforced this authority on the content-bearing routes and finalized the two decisions D2 and
-D4 deliberately left open. These are refinements inside this ADR's design space, not reversals.
+W1.5 enforced this authority inside the content-bearing handlers and finalized the D2 and D4
+session mechanism. Its handler projections still apply after the shared admission in D2.
 
 ### F1 — Route enforcement and the session-annotated content-free projection
 
@@ -592,8 +642,10 @@ bearer-protection properties, and the BFF is the only receiver on every covered 
 
 The trusted launcher (`keiko start`, `keiko restart`, and `npm run dev:start` by default;
 `--no-open` is the explicit headless opt-out, and `--open` remains compatible)
-generates the process-scoped secret, provisions it to the BFF exclusively through the child's
-inherited environment, and hands the browser exactly one single-use, freshness-bounded attestation
+generates the process-scoped secret, provisions it to the BFF on the child's standard input (or,
+where the launcher cannot write it — the managed native UI supervisor — in an owner-only,
+exclusively created file in Keiko's state directory that the BFF reads once and deletes), and hands
+the browser exactly one single-use, freshness-bounded attestation
 in the boot URL **fragment** (`#keiko-app-session=…`). The fragment never travels over HTTP; the
 desktop shell redeems it against the pair endpoint on boot and immediately strips it from the
 address bar and history entry, whether or not it was well-formed. Accepted residual risk, named
@@ -602,13 +654,23 @@ arguments (`open`/`xdg-open`), so a same-user process racing the browser could r
 attestation first. The exposure is bounded by single-use redemption, the ±30 s freshness window,
 and — decisively — the honest re-pair state: a stolen redemption leaves the legitimate window
 visibly unpaired instead of silently compromised. Relatedly, and made explicit here: the
-launcher secret itself lives in the BFF process environment for the process lifetime, and
-process environments are same-user-readable on common platforms (`/proc/<pid>/environ`,
-`ps -E`). This is inside the threat model's standing assumption — "cannot read another process's
-private OS-owned launcher state" — which this ADR treats as trusted OS same-user isolation, on
-par with the browser's cookie store; the asymmetry (a read secret mints unlimited silent
-sessions, whereas a stolen attestation is one visible, time-bounded redemption) is why the
-assumption is load-bearing and why the native shell's direct injection remains the target
+launcher secret never enters an exec environment. Process environments are same-user-readable on
+common platforms (`/proc/<pid>/environ`, `ps -E`), and on macOS `sysctl(KERN_PROCARGS2)` answers
+for any process of the account with no Seatbelt rule gating it (ADR-0137 D10), so a native Coding
+run's shell could otherwise read the secret the BFF was started with and mint its own attestation.
+The BFF keeps the secret in an in-memory environment view only and removes every launcher name from
+its `process.env`, so no child inherits it; `coding-app-session.launcher-secret.resolved` records
+which channel answered and whether the secret was provisioned, absent or rejected, never the secret.
+The file channel reads only the launch's own owner-only artifact under the state directory, never a
+link, FIFO or other non-regular file, and is not offered on Windows, where POSIX modes protect
+nothing; the launcher deletes that artifact on every outcome. A foreground `keiko ui` started with
+no launcher at all is its own launcher: it draws a fresh secret in memory (`self`), so its Connect
+browser flow pairs without any secret leaving the process.
+The development lane follows the same rule: `dev:start` writes the secret to the runner's standard
+input and the runner to each BFF it starts. A lab or test harness may still provision it in the
+environment, which the BFF honours and then strips. The asymmetry (a read secret mints unlimited
+silent sessions, whereas a stolen attestation is one visible, time-bounded redemption) is why the
+secret's confinement is load-bearing and why the native shell's direct injection remains the target
 posture. The Keiko Native shell replaces this hop with direct cookie injection and retires the
 residual risk. Another start against a running BFF writes an owner-private, single-use
 `ui.browser-open` request bound to its PID and launch identity. The running trusted launcher
@@ -646,63 +708,41 @@ managed-worktree posture this ADR deliberately deferred.
 
 ### F5 — Generic Git reads are session-gated for resolved managed roots
 
-Every generic `/api/git/*` reader keeps its existing behavior for ordinary registered or arbitrary
-repository roots. When the route's **resolved real root** is contained inside Keiko's managed
-task-worktree root, however, it requires the same launcher-attested app session as other
-content-bearing Code surfaces. The check lives once in the shared repository-resolution choke point,
+After the dispatcher admits the browser, each generic `/api/git/*` reader applies its existing
+repository policy. For a **resolved real root** inside the managed task-worktree root, the shared
+resolver independently requires the same paired app session. The check lives once in the shared repository-resolution choke point,
 before Git membership or content is read, so status, raw and structured diffs, history, blame,
 branches, summary, and remotes cannot drift into different postures. Classifying the resolved root
 rather than the query spelling closes trailing-separator, dot-segment, and symlink aliases.
 
-An absent, forged, revoked, expired, or otherwise invalid session receives each route's existing
+An internal call without valid authority receives each managed reader's existing
 schema-valid, content-free unavailable projection: empty changes, empty diff, empty entries, and no
 distinct authentication error. The response does not reveal managed-worktree content or root
 existence. A valid session enables the bounded existing readers; no new Git route, parser, or durable
 content store is introduced.
 
-### F6 — The cookie reaches only authenticated API route families
+### F6 — Browser API families share the same scoped bearer
 
-The same session bearer is issued as host-scoped cookies for the protected route families:
-`/api/coding-workbench`, `/api/git`, `/api/files`, `/api/editor`, `/api/runtime`, `/api/runs`,
-`/api/workspaces`, `/api/desktop/chat`, `/api/task-workspaces`, `/api/diagnostics/report`, and the
-exact `/api/repositories/clone` entry point. Clone validates paired authority before reading its
-body, checking destination paths or invoking the credential-capable Git runner. The broader
-`/api/repositories` family receives no bearer. The final path carries the
-paired session to issue-bound workspace provisioning (#3384/#3385); preview and provisioning
-independently validate that session before resolving issue content. Cookie issuance and revocation
-share one explicit path list so sign-out clears every browser projection.
-The exact diagnostics report path uses the same paired authority to export a local, body-free
-support artifact. Other diagnostics routes receive no bearer through this path.
-The exact `/api/chats/messages/grounded` entry point also receives a projection to verify optional
-existing-session activity on admitted normal grounded sends. Plaintext `/api/desktop/chat` sends use
-their existing projection. Neither path grants new authority or requires pairing for ordinary Chat;
-image attachment authority remains separately enforced. Central MCP configuration and discovery
-(#4081) add `/api/mcp` and validate the same paired session before accessing settings or starting a
-connection. Removing a repository together with its Coding History (#4667) adds `/api/projects`:
-`DELETE /api/projects?removeCodingHistory=true` destroys content that only the paired session may
-read, so it validates the same session and, without it, answers exactly what an unpaired Coding
-History read gets and deletes nothing. A removal without that flag keeps its existing contract. Private Markdown skills (#4022) add
-`/api/skills` for the private library and `/api/chats` for revision-pinned selections at
-`/api/chats/:id/skill`. The private document-to-skill variant of the existing Prompt Enhancer
-adds `/api/prompt-enhancement` for its authenticated model request (#4027). The ordinary enhancer
-retains its existing access contract; only `outputKind: markdown-skill` requires pairing, revalidated
-before dispatch and after completion. All three projections consume the existing paired session; they cannot mint or widen its
-authority. Issuance, confirmation, and revocation use the same projection inventory. Other Chat
-routes retain their existing authorization requirements even though the browser carries the bearer.
+Pairing, confirmation, rotation, and sign-out share one cookie path inventory. Its scopes cover
+ordinary browser APIs and both voice transports. The inventory excludes runtime capability paths,
+static assets, and health. Deployments refresh the path projections on the next confirmation of a
+live browser session. The proof and the existing registry expiry apply to each projection.
+
+Managed workspace resolution, cloning, diagnostics, private skills, and connector approvals still
+apply their own domain checks after browser admission. A session establishes caller identity for
+the route and leaves every downstream authorization decision in its existing owner.
 
 Using a private skill in Chat requires the same live paired authority independently of client
 selection preconditions. Productive selected-skill admission verifies it before persisting a user
 turn. Each buffered, streaming, regeneration and grounded physical model attempt revalidates the
 captured session identity and rotation, including retries. Missing or revoked authority refuses
-without dispatching the skill. Ordinary no-skill Chat remains available without pairing; rejected
-ordinary requests do not extend a session's idle lifetime merely through request parsing.
+without dispatching the skill. Chat requests without a skill still require the browser session.
 
 If a previously loaded Chat skill selection becomes unreadable, the composer preserves it and
 keeps sending blocked until a fresh selection read succeeds. A concealed not-found response alone
 does not prove session loss: the existing browser-approval inspection must report unavailable
 before the UI directs the person to **Connect browser** (#4407). This recovery hint never clears or
-changes the selected skill, and reconnection triggers the existing selection refresh. Initially
-unpaired no-skill Chat retains its server-checked no-selection precondition. The existing
+changes the selected skill, and reconnection triggers the existing selection refresh. No-skill Chat retains its server-checked no-selection precondition. The existing
 `client.composer.activity` operation records only the closed `skill-connection-unavailable` state.
 The inspection API and its response validators load only after the concealed read, keeping their
 Workbench dependencies outside the initial desktop bundle. The failed selection remains protected
@@ -798,8 +838,8 @@ resolution, independent of the run and of the inbox, and the general snapshot ca
   fresh session within its original bounded approval through proof of possession; session-only
   browsers require fresh human approval or launcher pairing. Durable public approval metadata lives
   in the existing protected UI store, and never makes a prior cookie survive restart.
-- The existing unauthenticated status/SSE surface is unchanged and stays content-free; no existing
-  route is migrated or claimed safe by this ADR (route enforcement is W1.5).
+- The content-free status/SSE surface keeps its event contract and requires the paired browser
+  session at HTTP admission.
 - The channel wire types are held in `keiko-server` for this wave and promoted to `keiko-contracts`
   alongside the browser client in W1.5, so the single contracts measured-surface change and its
   perf-evidence regeneration are batched there (the issue's D12 guidance) rather than incurred
@@ -825,15 +865,13 @@ is the only presentation that keeps the bearer out of every named sink.
 
 ### Widen the `EventSource` union to carry authenticated content
 
-Rejected. `EventSource` cannot attach an authorization header, so authenticating it would smuggle
-content onto a union that must stay content-free and would entangle the unauthenticated status
-stream with read authority. Authenticated content uses `fetch` streaming on a distinct channel; the
-EventSource union stays exactly as wide as it is today.
+Rejected. Status streams use their existing content-free EventSource union, with the paired
+session cookie at ingress. Content-bearing projections use the distinct fetch channel.
 
-### Return `401`/`403` to unpaired content reads
+### Use object-specific errors for unpaired requests
 
-Rejected. A distinct auth error is an oracle: it tells a probe that protected content exists behind
-the route. Failing closed to the byte-identical content-free projection removes the oracle.
+Rejected. The shared ingress refusal is independent of object existence. The channel and
+repository resolvers keep their existing content-free projections when their own checks fail.
 
 ### A durable or encrypted session store now
 

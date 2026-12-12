@@ -115,6 +115,10 @@
       "types": "./dist/windows-local-volume.d.ts",
       "import": "./dist/windows-local-volume.js"
     },
+    "./owner-private-file": {
+      "types": "./dist/owner-private-file.d.ts",
+      "import": "./dist/owner-private-file.js"
+    },
     "./windows-owner-private": {
       "types": "./dist/windows-owner-private.d.ts",
       "import": "./dist/windows-owner-private.js"
