@@ -105,6 +105,7 @@ import {
   handleSaveChatDraft,
   handleSaveCodingWorkbenchDraft,
 } from "./chat-draft-routes.js";
+import { handleReadDesktopChatModelStatus } from "./chat-buffered-model-status.js";
 import {
   handleGetMcpSettings,
   handleImportMcpSettings,
@@ -850,6 +851,11 @@ export const API_ROUTES: readonly RouteDefinition[] = [
   { method: "POST", pattern: "/api/desktop/chat/attachments/text", handler: handleAttachmentText },
   { method: "POST", pattern: "/api/desktop/chat", handler: handleSendDesktopChat },
   { method: "POST", pattern: "/api/desktop/chat/regenerate", handler: handleRegenerateDesktopChat },
+  {
+    method: "GET",
+    pattern: "/api/desktop/chat/model-status",
+    handler: handleReadDesktopChatModelStatus,
+  },
   { method: "POST", pattern: "/api/desktop/chat/stream", handler: handleSendDesktopChatStream },
   { method: "POST", pattern: "/api/desktop/chat/cancel", handler: handleCancelDesktopChat },
   // ADR-0018 — bounded permitted-command execution. PTY routes (shells/sessions/WS upgrade) and

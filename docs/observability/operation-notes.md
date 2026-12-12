@@ -1712,7 +1712,10 @@ under the outage window: `state` is `retrying` (once per outage, `trigger` `retr
 `admission-wait`, with the gateway's `attempt`) or `recovered` (the answer arrived after a retry).
 `written` says whether the frame reached the browser; a detached or cancelled turn records `false`
 instead of writing. The gateway settles a streamed call when it ends, so a `recovered` line can come
-after the answer's first tokens. The line carries no prompt, answer, endpoint or model name.
+after the answer's first tokens. A buffered send or regeneration records the same line with
+`written` `true` when it stores the state for its chat instead of writing a frame; the Chat window
+reads that state from `GET /api/desktop/chat/model-status` while the request is open, and a settled
+call clears it. The line carries no prompt, answer, endpoint or model name.
 
 ## Reasoning, tool arguments and answer repair
 

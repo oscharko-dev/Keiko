@@ -209,6 +209,7 @@ import {
   type DesktopChatStreamToolExchangeEvent,
   type DesktopChatStreamWriteApprovalEvent,
   type DesktopChatModelStatusState,
+  type DesktopChatModelStatusView,
   type GitChangeConnectResponse,
   type GitChangeRefreshResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -1699,6 +1700,23 @@ export async function regenerateDesktopChat(
     body: JSON.stringify(input),
     signal: signal ?? null,
   });
+}
+
+/**
+ * Whether a buffered Chat send or regeneration of this chat waits through an overloaded gateway
+ * (Codex review 2026-12-12). Read while that request is open; anything but `retrying` is waiting.
+ */
+export async function readDesktopChatModelStatus(
+  chatId: string,
+  signal?: AbortSignal,
+): Promise<DesktopChatModelStatusView> {
+  const value = await fetchJson<unknown>(
+    `/api/desktop/chat/model-status?chatId=${encodeURIComponent(chatId)}`,
+    { signal: signal ?? null },
+  );
+  const state =
+    typeof value === "object" && value !== null ? (value as { state?: unknown }).state : undefined;
+  return { state: state === "retrying" ? "retrying" : "waiting" };
 }
 
 // ---------------------------------------------------------------------------

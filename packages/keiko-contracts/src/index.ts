@@ -2734,6 +2734,7 @@ export type {
   DesktopChatStreamCancelledEvent,
   DesktopChatStreamModelStatusEvent,
   DesktopChatModelStatusState,
+  DesktopChatModelStatusView,
   DesktopChatStreamEvent,
   DesktopChatStreamTerminalEvent,
   DesktopChatSendAbortContract,

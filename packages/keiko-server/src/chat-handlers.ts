@@ -20,6 +20,7 @@ import {
   withChatContentPolicy,
 } from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
+import { withBufferedChatModelStatus } from "./chat-buffered-model-status.js";
 import { raceAbort } from "./abort-race.js";
 import {
   mappedConversationReadinessError,
@@ -2775,7 +2776,7 @@ async function assembleAndCallBuffered(
     return model;
   }
   const guarded = withMarkdownSkillAdmission(
-    model,
+    withBufferedChatModelStatus(model, deps.store, prepared.chat.id, correlationId),
     deps.store.markdownSkills,
     snapshot.currentUserMessageId,
     deps.markdownSkillAuthority,
@@ -4812,7 +4813,7 @@ async function assembleAndCallRegeneration(
   );
   if (isRouteResult(model)) return model;
   const response = await withMarkdownSkillAdmission(
-    model,
+    withBufferedChatModelStatus(model, deps.store, prepared.chat.id, correlationId),
     deps.store.markdownSkills,
     prepared.turn.user.id,
     deps.markdownSkillAuthority,

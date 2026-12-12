@@ -6,6 +6,7 @@ import {
   applyChatToolExchange,
   applyChatWriteApproval,
 } from "@/lib/chat-tool-events";
+import { watchBufferedModelStatus } from "@/lib/chat-buffered-model-status";
 import { watchChatToolConsent } from "@/lib/chat-tool-consent";
 import { notifyCodingHistoryRepositoryRemoved } from "@/lib/coding-history-events";
 import {
@@ -5135,7 +5136,15 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       request: Pick<SendAttemptRequest, "chat" | "clientTurnId" | "signal" | "optimisticId">,
     ): (() => void) => {
       const clientTurnId = request.clientTurnId;
-      return watchChatToolConsent(
+      const stopModelStatusWatch = watchBufferedModelStatus(
+        request.chat.id,
+        request.signal,
+        (retrying) => {
+          if (!isSupersededOrAborted(request.chat.id, request.signal))
+            setModelServiceRetrying(retrying);
+        },
+      );
+      const stopConsentWatch = watchChatToolConsent(
         request.chat,
         request.chat.projectPath,
         clientTurnId === undefined
@@ -5158,6 +5167,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           );
         },
       );
+      return (): void => {
+        stopModelStatusWatch();
+        stopConsentWatch();
+      };
     },
     [updateOwnedSendStatus],
   );
@@ -6319,6 +6332,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         projectPath: chat.projectPath,
       };
       latestSendSignalRef.current = controller.signal;
+      const stopModelStatusWatch = watchBufferedModelStatus(
+        chat.id,
+        controller.signal,
+        (retrying) => {
+          if (latestSendSignalRef.current === controller.signal) setModelServiceRetrying(retrying);
+        },
+      );
       try {
         updateOwnedSendStatus(controller.signal, "contacting");
         const result = await regenerateDesktopChat(
@@ -6363,6 +6383,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (latestSendSignalRef.current === controller.signal) setError(errorMessage(error_));
         updateOwnedSendStatus(controller.signal, "failed");
       } finally {
+        stopModelStatusWatch();
         if (sendControllerRef.current === controller) {
           sendControllerRef.current = null;
           sendControllerOwnerRef.current = null;

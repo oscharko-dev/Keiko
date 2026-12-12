@@ -1508,6 +1508,15 @@ export interface DesktopChatStreamErrorEvent {
 export const DESKTOP_CHAT_MODEL_STATUS_STATES = ["retrying", "recovered"] as const;
 export type DesktopChatModelStatusState = (typeof DESKTOP_CHAT_MODEL_STATUS_STATES)[number];
 
+/**
+ * What a buffered Chat send or regeneration is doing while its request is open (Codex review
+ * 2026-12-12): `retrying` while the gateway is overloaded or unavailable and Keiko keeps retrying,
+ * `waiting` otherwise. The streamed turn hears the same through its `model-status` frames.
+ */
+export interface DesktopChatModelStatusView {
+  readonly state: "retrying" | "waiting";
+}
+
 export interface DesktopChatStreamModelStatusEvent {
   readonly event: "model-status";
   readonly data: { readonly state: DesktopChatModelStatusState };
