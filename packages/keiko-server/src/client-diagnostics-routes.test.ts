@@ -4377,7 +4377,61 @@ it.each([
 );
 
 it.each([
+  ["started", { mode: "text", stepCount: 5 }, {}],
+  ["settled", { mode: "text", stepCount: 5, stepsReached: 3 }, { durationMs: 41_000 }],
+  ["settled", { mode: "voice", stepCount: 6, stepsReached: 0 }, { durationMs: 0 }],
+] as const)(
+  "persists a window help read session's %s line with its mode, steps and duration (#4653)",
+  async (phase, reading, timing) => {
+    const sink = captureServerLog();
+    const body = {
+      kind: "stage",
+      stage: "window help",
+      phase,
+      ordinal: 1,
+      correlationId: "window-help-read-123",
+      windowHelp: { action: "read", topic: "memoria", reading },
+      ...timing,
+    };
+    expect((await handleClientDiagnosticIngest(context(JSON.stringify(body)))).status).toBe(204);
+    const events = clientStageEvents(sink, `client.stage.${phase}`);
+    expect(events).toHaveLength(1);
+    const line = formatActivityLogProofLine(events[0] ?? {});
+    if (phase === "started") expectActivityLogProof("client.stage.started.line", line);
+    else expectActivityLogProof("client.stage.settled.line", line);
+    const parsed: Record<string, unknown> = JSON.parse(line) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      level: "info",
+      correlationId: body.correlationId,
+      stage: "window-help",
+      helpAction: "read",
+      helpTopic: "memoria",
+      helpReadMode: reading.mode,
+      helpStepCount: reading.stepCount,
+      completeness: "complete",
+      loss: "none",
+      ...timing,
+    });
+    expect(parsed.helpStepsReached).toBe(
+      "stepsReached" in reading ? reading.stepsReached : undefined,
+    );
+    expect(parsed).not.toHaveProperty("helpTrigger");
+  },
+);
+
+it.each([
   ["no evidence", { stage: "window help" }],
+  [
+    "a read session's question",
+    {
+      stage: "window help",
+      windowHelp: {
+        action: "read",
+        topic: "chat",
+        reading: { mode: "text", stepCount: 5, question: "PRIVATE" },
+      },
+    },
+  ],
   [
     "a topic outside the closed set",
     { stage: "window help", windowHelp: { action: "open", topic: "help", trigger: "click" } },

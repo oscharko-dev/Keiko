@@ -553,6 +553,8 @@ export const Icons = {
     />
   ),
   quote: (p: IcoProps): ReactNode => <Ico {...p} d="M5 6v12M9.5 8H19M9.5 12H19M9.5 16H15" />,
+  play: (p: IcoProps): ReactNode => <Ico {...p} d="M8.2 5.6 L17.8 12 L8.2 18.4 Z" />,
+  pause: (p: IcoProps): ReactNode => <Ico {...p} d="M9 6 V18 M15 6 V18" />,
   codeBlock: (p: IcoProps): ReactNode => (
     <Ico {...p}>
       <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />

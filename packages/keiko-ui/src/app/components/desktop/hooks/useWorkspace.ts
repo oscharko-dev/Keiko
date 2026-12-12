@@ -73,6 +73,7 @@ import {
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
+import { prefersReducedMotion } from "@/lib/reduced-motion";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { findWindowByIdentity, windowIdentity } from "./windowIdentity";
@@ -732,11 +733,6 @@ export function fitWorkspaceViewToWindows(
     x: Math.round(rect.width / 2 - contentCx * zoom),
     y: Math.round(rect.height / 2 - contentCy * zoom),
   };
-}
-
-function prefersReducedCameraMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function easeCamera(t: number): number {
@@ -3422,7 +3418,7 @@ export function useWorkspace(
 function supportsCameraAnimation(smoothness: number): boolean {
   return (
     smoothness > 0 &&
-    !prefersReducedCameraMotion() &&
+    !prefersReducedMotion() &&
     typeof window.requestAnimationFrame === "function" &&
     typeof window.cancelAnimationFrame === "function"
   );

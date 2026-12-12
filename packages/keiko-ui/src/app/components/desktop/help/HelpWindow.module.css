@@ -8,6 +8,61 @@
   color: var(--text-primary);
 }
 
+.cmpIntroduction {
+  scroll-margin-top: 12px;
+}
+
+.cmpGuideBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cmpOrbButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px 3px 4px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast);
+}
+
+.cmpOrbButton:hover,
+.cmpOrbButton[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.cmpOrbButton:focus-visible {
+  outline: var(--focus-width, 2px) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The part Keiko reads: a tint and a ring drawn outside its box, so nothing moves. */
+.cmpIntroduction,
+.cmpStep {
+  border-radius: 10px;
+  transition:
+    background var(--dur-fast),
+    box-shadow var(--dur-fast);
+}
+
+/* accent-dim, not accent-glow: secondary text on the glow misses 4.5:1 in the dark theme. */
+.cmpIntroduction[data-reading],
+.cmpStep[data-reading] {
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 8px var(--accent-dim);
+  outline: 1px solid var(--accent);
+  outline-offset: 8px;
+}
+
 .cmpEyebrow {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -134,6 +189,12 @@
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   background: var(--surface-secondary);
+  scroll-margin-top: 12px;
+}
+
+.cmpNote[data-reading] {
+  border-color: var(--accent);
+  background: var(--accent-dim);
 }
 
 .cmpNote > svg {
@@ -165,7 +226,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cmpChip {
+  .cmpChip,
+  .cmpOrbButton,
+  .cmpIntroduction,
+  .cmpStep {
     transition: none;
   }
 }

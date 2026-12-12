@@ -1,14 +1,19 @@
 "use client";
 
-import { useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
+import { prefersReducedMotion } from "@/lib/reduced-motion";
 import { Icons } from "../Icons";
 import { localizedWindowTitle } from "../windows/WindowsRegistry";
-import { helpContent, type HelpStep } from "./helpContent";
+import { GuideOrb } from "./GuideOrb";
+import { guideSegments } from "./guideReading";
+import { helpContent, type HelpStep, type HelpTopicContent } from "./helpContent";
 import { HELP_TOPICS, isHelpTopic, type HelpTopic } from "./helpTopics";
+import { MiniOrb } from "./KeikoOrb";
+import { useGuideOrb, type GuideOrbControl } from "./useGuideOrb";
 import styles from "./HelpWindow.module.css";
 
 const InfoIcon = Icons.info;
@@ -41,6 +46,8 @@ export function HelpWindow({ topic, onTopicChange, onAskChat }: HelpWindowProps)
   );
 }
 
+type SegmentRef = (node: HTMLElement | null) => void;
+
 interface HelpGuideProps {
   readonly t: OptionalWidgetTranslate;
   readonly topic: HelpTopic;
@@ -49,21 +56,25 @@ interface HelpGuideProps {
 }
 
 function HelpGuide({ t, topic, onTopicChange, onAskChat }: HelpGuideProps): ReactNode {
-  const content = helpContent(topic);
-  const stepRefs = useRef<(HTMLElement | null)[]>([]);
-  const windowTitle = localizedWindowTitle(t, topic);
+  const content = useMemo(() => helpContent(topic), [topic]);
+  const orb = useGuideOrb();
+  const reading = orb.readingSegment;
+  const { refSegment, showSegment } = useGuideSegments(reading);
+  const note = content.steps.length + 1;
   return (
     <article className={styles.cmpGuide} aria-label={t(content.titleKey)}>
-      <header>
-        <div className={styles.cmpEyebrow}>{t("help.guide.eyebrow", { label: windowTitle })}</div>
-        <h1 className={styles.cmpTitle}>{t(content.titleKey)}</h1>
-        <p className={styles.cmpLead}>{t(content.leadKey)}</p>
-      </header>
+      <GuideIntroduction
+        t={t}
+        topic={topic}
+        content={content}
+        orb={orb}
+        introductionRef={refSegment(0)}
+      />
       <GuideContents
         t={t}
         steps={content.steps}
         onJump={(index) => {
-          stepRefs.current[index]?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+          showSegment(index + 1);
         }}
       />
       <ol className={styles.cmpSteps}>
@@ -73,17 +84,14 @@ function HelpGuide({ t, topic, onTopicChange, onAskChat }: HelpGuideProps): Reac
             t={t}
             step={step}
             index={index}
-            stepRef={(node) => {
-              stepRefs.current[index] = node;
-            }}
+            reading={reading === index + 1}
+            stepRef={refSegment(index + 1)}
           />
         ))}
       </ol>
-      <aside className={styles.cmpNote}>
+      <aside ref={refSegment(note)} className={styles.cmpNote} data-reading={isRead(reading, note)}>
         <InfoIcon size={16} />
-        <p>
-          <strong>{t("help.guide.noteLabel")}</strong> {t(content.noteKey)}
-        </p>
+        <GuideNote t={t} content={content} />
       </aside>
       <footer className={styles.cmpFooter}>
         <TopicSwitcher t={t} current={topic} onTopicChange={onTopicChange} />
@@ -91,7 +99,124 @@ function HelpGuide({ t, topic, onTopicChange, onAskChat }: HelpGuideProps): Reac
           {t("help.guide.askChat")}
         </button>
       </footer>
+      <ReadingOrb t={t} topic={topic} content={content} orb={orb} />
     </article>
+  );
+}
+
+interface GuideIntroductionProps extends OrbGuideProps {
+  readonly introductionRef: SegmentRef;
+}
+
+function GuideIntroduction({
+  t,
+  topic,
+  content,
+  orb,
+  introductionRef,
+}: GuideIntroductionProps): ReactNode {
+  return (
+    <header
+      ref={introductionRef}
+      className={styles.cmpIntroduction}
+      data-reading={isRead(orb.readingSegment, 0)}
+    >
+      <div className={styles.cmpGuideBar}>
+        <div className={styles.cmpEyebrow}>
+          {t("help.guide.eyebrow", { label: localizedWindowTitle(t, topic) })}
+        </div>
+        <OrbButton t={t} orb={orb} />
+      </div>
+      <h1 className={styles.cmpTitle}>{t(content.titleKey)}</h1>
+      <p className={styles.cmpLead}>{t(content.leadKey)}</p>
+    </header>
+  );
+}
+
+function isRead(reading: number | null, segment: number): "true" | undefined {
+  return reading === segment ? "true" : undefined;
+}
+
+/**
+ * The parts of the guide in reading order: the introduction, the steps, the note (see
+ * guideSegments). Keeps the part Keiko reads in view, whichever way the reading moves.
+ */
+function useGuideSegments(reading: number | null): {
+  readonly refSegment: (segment: number) => SegmentRef;
+  readonly showSegment: (segment: number) => void;
+} {
+  const segments = useRef<(HTMLElement | null)[]>([]);
+  const showSegment = useCallback((segment: number): void => {
+    segments.current[segment]?.scrollIntoView({
+      block: "start",
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }, []);
+  useEffect(() => {
+    if (reading !== null) showSegment(reading);
+  }, [reading, showSegment]);
+  const refSegment =
+    (segment: number): SegmentRef =>
+    (node) => {
+      segments.current[segment] = node;
+    };
+  return { refSegment, showSegment };
+}
+
+function GuideNote({ t, content }: Pick<OrbGuideProps, "t" | "content">): ReactNode {
+  return (
+    <p>
+      <strong>{t("help.guide.noteLabel")}</strong> {t(content.noteKey)}
+    </p>
+  );
+}
+
+function OrbButton({
+  t,
+  orb,
+}: {
+  readonly t: OptionalWidgetTranslate;
+  readonly orb: GuideOrbControl;
+}): ReactNode {
+  const out = orb.stage !== null;
+  return (
+    <button
+      type="button"
+      ref={orb.buttonRef}
+      className={styles.cmpOrbButton}
+      aria-haspopup="dialog"
+      aria-expanded={out}
+      onClick={orb.toggle}
+    >
+      <MiniOrb away={out} orbRef={orb.miniOrbRef} />
+      {t("help.orb.open")}
+    </button>
+  );
+}
+
+interface OrbGuideProps {
+  readonly t: OptionalWidgetTranslate;
+  readonly topic: HelpTopic;
+  readonly content: HelpTopicContent;
+  readonly orb: GuideOrbControl;
+}
+
+function ReadingOrb({ t, topic, content, orb }: OrbGuideProps): ReactNode {
+  if (orb.stage === null) return null;
+  return (
+    <GuideOrb
+      t={t}
+      topic={topic}
+      guideTitle={t(content.titleKey)}
+      stepCount={content.steps.length}
+      segments={guideSegments(content, t)}
+      stage={orb.stage}
+      takenOver={orb.takenOver}
+      leaving={orb.leaving}
+      onClose={orb.close}
+      onClosed={orb.closed}
+      onSegmentChange={orb.setReadingSegment}
+    />
   );
 }
 
@@ -124,13 +249,19 @@ interface GuideStepProps {
   readonly t: OptionalWidgetTranslate;
   readonly step: HelpStep;
   readonly index: number;
-  readonly stepRef: (node: HTMLElement | null) => void;
+  readonly reading: boolean;
+  readonly stepRef: SegmentRef;
 }
 
-function GuideStep({ t, step, index, stepRef }: GuideStepProps): ReactNode {
+function GuideStep({ t, step, index, reading, stepRef }: GuideStepProps): ReactNode {
   const number = index + 1;
   return (
-    <li ref={stepRef} className={styles.cmpStep}>
+    <li
+      ref={stepRef}
+      className={styles.cmpStep}
+      data-reading={reading ? "true" : undefined}
+      aria-current={reading ? "step" : undefined}
+    >
       <span className={styles.cmpNumber} aria-hidden="true">
         {number}
       </span>
