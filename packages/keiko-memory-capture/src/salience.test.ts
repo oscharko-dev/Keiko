@@ -565,6 +565,14 @@ describe("extractSalientMemories", () => {
     "Dieses Mal habe ich die blaue Tasse gewählt.",
     "Ausnahmsweise, ich wähle die blaue Tasse.",
     "And this time, I chose the blue mug.",
+    "I chose the blue mug, just this once for the demonstration in the main hall.",
+    "I chose the blue mug, just-this-once for the demonstration.",
+    "For this trip, I chose the blue mug.",
+    "I chose the blue mug, for the demo, just this once.",
+    "Ich wähle die blaue Tasse, für die Vorführung, diesmal.",
+    "I chose the blue mug, just this once for you.",
+    "Ich wähle die blaue Tasse, nur dieses Mal für sie.",
+    "Für diese Reise, ich wähle die blaue Tasse.",
   ])("keeps a one-time choice out with its whole sentence as evidence (%s)", async (text) => {
     const sentence = text.slice(0, -1);
     expect(await learn(text, [fact(sentence, sentence, { type: "decision" })])).toEqual([]);
@@ -611,6 +619,19 @@ describe("extractSalientMemories", () => {
       "Ich wähle Kork für die Wände",
     ],
     ["Prices this month, I chose cork for the walls.", "I chose cork for the walls"],
+    ["For prices this month, I chose cork for the walls.", "I chose cork for the walls"],
+    [
+      "I chose cork for the walls, just this once for the demo we confirmed the budget.",
+      "I chose cork for the walls",
+    ],
+    [
+      "I chose cork for the walls, just this once for the demo it was confirmed.",
+      "I chose cork for the walls",
+    ],
+    [
+      "Ich wähle Kork für die Wände, nur dieses Mal für die Demo sie haben es bestätigt.",
+      "Ich wähle Kork für die Wände",
+    ],
     ["Rose this week, I chose cork for the walls.", "I chose cork for the walls"],
   ])(
     "keeps a lasting decision beside a time limit that is not its own (%s)",
@@ -662,7 +683,34 @@ describe("extractSalientMemories", () => {
   });
 
   it.each([
+    ["I chose cork for the walls, which works well this month.", "I chose cork for the walls"],
+    ["Ich wähle Kork für die Wände, der diesen Monat gut passt.", "Ich wähle Kork für die Wände"],
+  ])(
+    "keeps a lasting decision without the model beside an aside with a time phrase (%s)",
+    async (text, choice) => {
+      expect(bodies(await learn(text, [])).join(" ")).toContain(choice);
+    },
+  );
+
+  it.each([
+    [
+      "I chose cork. I chose felt for the ceiling. I compared cork for the walls and cork for the floors.",
+      "I chose cork",
+    ],
+    [
+      "I compared cork for the walls and cork for the floors. I chose felt for the ceiling. I chose cork.",
+      "I chose cork",
+    ],
+  ])(
+    "reads a choice as ambiguous only against the comparison it is made against (%s)",
+    async (text, choice) => {
+      expect(bodies(await learn(text, []))).toContain(choice);
+    },
+  );
+
+  it.each([
     "I compared the course in Bonn and the course in Ulm. Costs matter a lot to me. I chose the course.",
+    "I chose the course. I compared the course in Bonn and the course in Ulm.",
     "Ich habe den Kurs in Bonn und den Kurs in Ulm verglichen. Die Kosten sind mir wichtig. Ich wähle den Kurs.",
   ])("learns no choice that could mean either compared option in the turn (%s)", async (text) => {
     expect(await learn(text, [])).toEqual([]);
@@ -818,11 +866,15 @@ describe("extractSalientMemories", () => {
         expect(outcome.proposal.body).not.toMatch(/Bericht/u);
       }
     }
-    // The dative form itself is no nominative.
-    const dative = [
-      fact("Meine Berichten müssen immer datiert sein", text.slice(0, -1), { type: "procedural" }),
+    // An echoed dative is no nominative where the ending tells ("Feiertagen" of "Feiertage").
+    const echoed = [
+      fact("Meine Feiertagen müssen immer datiert sein", text.slice(0, -1), { type: "procedural" }),
     ];
-    expect(await learn(text, dative, { previousUserText })).toEqual([]);
+    expect(
+      await learn(text, echoed, {
+        previousUserText: "Ich habe eine Regel zu meinen Feiertagen.",
+      }),
+    ).toEqual([]);
     // "für meinen Drucker" stays one printer.
     expect(
       await learn("Sie müssen drucken.", [], {
@@ -857,6 +909,22 @@ describe("extractSalientMemories", () => {
   it.each([
     ["Ich habe eine Regel zu meinen Tabellen.", "Meine Tabellen müssen immer Kopfzeilen haben"],
     ["Ich habe eine Regel zu meinen Projekten.", "Meine Projekte müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Feiertagen.", "Meine Feiertage müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Etagen.", "Meine Etagen müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Zahlen.", "Meine Zahlen müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Aufgaben.", "Meine Aufgaben müssen immer Kopfzeilen haben"],
+    [
+      "Ich habe eine Regel zu meinen Datenmodellen.",
+      "Meine Datenmodelle müssen immer Kopfzeilen haben",
+    ],
+    ["Ich habe eine Regel zu meinen Dokumenten.", "Meine Dokumente müssen immer Kopfzeilen haben"],
+    // Where common nouns of both kinds share the ending, the model's noun stands.
+    [
+      "Ich habe eine Regel zu meinen Nachrichten.",
+      "Meine Nachrichten müssen immer Kopfzeilen haben",
+    ],
+    ["Ich habe eine Regel zu meinen Regeln.", "Meine Regeln müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Preisen.", "Meine Preise müssen immer Kopfzeilen haben"],
   ])(
     "resolves the nominative of a dative plural by its ending (%s)",
     async (previousUserText, body) => {
@@ -868,8 +936,15 @@ describe("extractSalientMemories", () => {
 
   it.each([
     ["Ich habe eine Regel zu meinen Tabellen.", "Meine Tabelle müssen immer Kopfzeilen haben"],
-    ["Ich habe eine Regel zu meinen Projekten.", "Meine Projekten müssen immer Kopfzeilen haben"],
-    ["Ich habe eine Regel zu meinen Regeln.", "Meine Regeln müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Projekten.", "Meine Projekt müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Regeln.", "Meine Regelns müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Feiertagen.", "Meine Feiertagen müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Etagen.", "Meine Etage müssen immer Kopfzeilen haben"],
+    ["Ich habe eine Regel zu meinen Zahlen.", "Meine Zahl müssen immer Kopfzeilen haben"],
+    [
+      "Ich habe eine Regel zu meinen Datenmodellen.",
+      "Meine Datenmodellen müssen immer Kopfzeilen haben",
+    ],
   ])(
     "refuses a nominative the dative plural does not confirm (%s)",
     async (previousUserText, body) => {

@@ -17,6 +17,7 @@ import {
   chosenOption,
   comparisonIncludesOption,
   choiceAmbiguousIn,
+  isLimitOccasion,
   isOneOffChoice,
   isOneOffOpening,
   opensWithOneOffPhrase,
@@ -485,12 +486,36 @@ function choiceWithModifiers(admission: {
 }): string {
   const at = admission.sentence.indexOf(admission.evidence);
   const rest = at < 0 ? admission.evidence : admission.sentence.slice(at);
-  const clause = claimClause(decisionClauses(rest)[0] ?? rest);
-  const [head = "", tail] = clause.split(QUALIFIER_BREAK_RE, 2);
-  const choice =
-    tail !== undefined && isTimeQualifier(tail) ? `${head.trimEnd()} ${tail.trim()}` : head;
+  const choice = choiceWithTimeLimit(claimClause(decisionClauses(rest)[0] ?? rest));
   const fronted = at > 0 ? frontedWords(admission.sentence.slice(0, at)) : "";
   return isOneOffOpening(fronted) ? `${fronted} ${choice}` : choice;
+}
+
+// A decision clause up to its first break, with the time limit the breaks after it set off, an
+// occasion before that limit included (", for the demo, just this once"): an aside or a relative
+// clause after the choice ("…, which works well this month") does not limit it.
+function choiceWithTimeLimit(clause: string): string {
+  const [head] = segmentEnds(clause);
+  return clause.slice(0, timeLimitEnd(clause) ?? head);
+}
+
+// Where each segment of a clause ends, a comma or dash closing every segment but the last.
+function segmentEnds(clause: string): readonly number[] {
+  const breaks = [...clause.matchAll(new RegExp(QUALIFIER_BREAK_RE.source, "gu"))];
+  return [...breaks.map((found) => found.index), clause.length];
+}
+
+// The end of the time limit set off after a choice: the segments after the first one, while each is
+// a time limit or an occasion, up to the last time limit among them.
+function timeLimitEnd(clause: string): number | undefined {
+  const ends = segmentEnds(clause);
+  let end: number | undefined;
+  for (let index = 1; index < ends.length; index += 1) {
+    const segment = clause.slice((ends[index - 1] ?? 0) + 1, ends[index]);
+    if (isTimeQualifier(segment)) end = ends[index];
+    else if (!isLimitOccasion(segment)) break;
+  }
+  return end;
 }
 
 // The words right before a choice in its sentence: "Dieses Mal" in "Dieses Mal habe ich …", or the
@@ -946,15 +971,40 @@ function admittedComparison(
   return admission.admitted && !admission.subjectless ? admission.claim : undefined;
 }
 
+// The choice a claim states: a comma or dash may set off an aside about the option (", which works
+// well this month") or a statement of its own (", this week we confirmed the budget"), which is not
+// part of it. The claim stays whole where the break sets off the choice's own time limit or where
+// the choice comes only after the break ("Ich habe mich entschieden, ausnahmsweise …").
+function statedClaim(claim: string): string {
+  const [headEnd] = segmentEnds(claim);
+  if (headEnd === undefined || headEnd === claim.length || timeLimitEnd(claim) !== undefined)
+    return claim;
+  const choice = claim.slice(0, headEnd).trimEnd();
+  return chosenOption(choice) === undefined ? claim : choice;
+}
+
+// The clauses a choice is made against: those beside it, up to the previous and the next choice. A
+// comparison beyond another choice is about that one.
+function comparisonContext(clauses: readonly string[], index: number): readonly string[] {
+  const claims = clauses.map((clause) => claimClause(clause));
+  const isChoice = (at: number): boolean => chosenOption(claims[at]?.trimEnd() ?? "") !== undefined;
+  let start = index;
+  while (start > 0 && !isChoice(start - 1)) start -= 1;
+  let end = index + 1;
+  while (end < claims.length && !isChoice(end)) end += 1;
+  return [...claims.slice(start, index), ...claims.slice(index + 1, end)];
+}
+
 function statedChoices(sentences: readonly string[], input: SalienceInput): StatedChoices {
   const clauses = sentences.flatMap(decisionClauses).map((clause) => clause.trim());
   const comparisons = new Map<string, string>();
   const choices = clauses.flatMap((clause, index) => {
     if (!balanced(clause)) return [];
-    const claim = claimClause(clause).trimEnd();
+    const whole = claimClause(clause).trimEnd();
+    const claim = statedClaim(whole);
     const option = chosenOption(claim);
     if (option === undefined) return [];
-    const evidence = CHOICE_CONDITION_RE.test(clause.slice(claim.length)) ? clause : claim;
+    const evidence = CHOICE_CONDITION_RE.test(clause.slice(whole.length)) ? clause : claim;
     const comparison = admittedComparison(clauses[index - 1], option.key, input);
     if (!option.clear && comparison === undefined) return [];
     if (comparison !== undefined) comparisons.set(evidence.normalize("NFC"), comparison);
@@ -963,7 +1013,8 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     // comparison. A choice for this one time ("this time", "diesmal") is no lasting decision, and a
     // choice that could mean either option of a comparison in the turn ("the course" of two courses)
     // says too little.
-    if (clauses.some((other) => choiceAmbiguousIn(claimClause(other), option.key))) return [];
+    if (comparisonContext(clauses, index).some((other) => choiceAmbiguousIn(other, option.key)))
+      return [];
     const standsAlone = option.clear && !isOneOffChoice(claim);
     return [{ claim, evidence, standsAlone }];
   });

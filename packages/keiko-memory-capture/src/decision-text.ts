@@ -297,9 +297,10 @@ function phraseWords(text: string): readonly string[] {
   );
 }
 
-// What may follow a time limit set off after a choice: the occasion it holds for (", just this once
-// for the demonstration"). Anything else after the phrase starts a statement of its own (", this
-// week we confirmed the budget", ", this time I chose felt").
+// What may follow a time limit: the occasion it holds for (", just this once for the demonstration
+// in the main hall"). Anything else after the phrase, or a subject of its own inside the occasion,
+// starts a statement of its own (", this week we confirmed the budget", ", this time I chose felt",
+// ", just this once for the demo we confirmed the budget").
 const LIMIT_OCCASION_OPENERS: ReadonlySet<string> = new Set([
   "for",
   "during",
@@ -312,9 +313,46 @@ const LIMIT_OCCASION_OPENERS: ReadonlySet<string> = new Set([
   "zur",
   "zum",
 ]);
-const LIMIT_OCCASION_WORDS_MAX = 5;
-// Only a connective may stand before a fronted limit ("And this time, …"); "Prices this month, …"
-// says something else.
+const CLAUSE_SUBJECTS: ReadonlySet<string> = new Set([
+  "i",
+  "we",
+  "you",
+  "he",
+  "she",
+  "it",
+  "they",
+  "ich",
+  "wir",
+  "du",
+  "ihr",
+  "er",
+  "es",
+  "sie",
+]);
+// A pronoun right after a preposition is its object ("for you", "für sie"), not a new subject.
+const PRONOUN_PREPOSITIONS: ReadonlySet<string> = new Set([
+  ...LIMIT_OCCASION_OPENERS,
+  "with",
+  "to",
+  "of",
+  "by",
+  "mit",
+  "von",
+  "zu",
+  "an",
+  "auf",
+  "in",
+  "um",
+]);
+
+function opensOwnClause(words: readonly string[]): boolean {
+  return words.some(
+    (word, index) => CLAUSE_SUBJECTS.has(word) && !PRONOUN_PREPOSITIONS.has(words[index - 1] ?? ""),
+  );
+}
+
+// What may stand before a fronted limit: a connective ("And this time, …") and the preposition of a
+// limit ("For this trip, …", "Für diese Woche …"). "Prices this month, …" says something else.
 const OPENING_CONNECTIVES: ReadonlySet<string> = new Set([
   "and",
   "but",
@@ -323,45 +361,76 @@ const OPENING_CONNECTIVES: ReadonlySet<string> = new Set([
   "aber",
   "also",
 ]);
+const LIMIT_PREPOSITIONS: ReadonlySet<string> = new Set(["for", "für"]);
 
 function limitsOccasion(rest: readonly string[]): boolean {
   if (rest.length === 0) return true;
-  return rest.length <= LIMIT_OCCASION_WORDS_MAX && LIMIT_OCCASION_OPENERS.has(rest[0] ?? "");
+  return LIMIT_OCCASION_OPENERS.has(rest[0] ?? "") && !opensOwnClause(rest);
+}
+
+/** Whether a segment set off from a choice names only an occasion (", for the demo"). */
+export function isLimitOccasion(segment: string): boolean {
+  const words = limitWords(segment);
+  return words.length > 0 && limitsOccasion(words);
+}
+
+const ONE_OFF_PHRASE_KEYS: ReadonlySet<string> = new Set(
+  ONE_OFF_PHRASES.map((phrase) => phrase.join(" ")),
+);
+
+// A hyphenated limit ("just-this-once") reads as its words where it limits the choice: at the end or
+// before its occasion. Before a noun ("one-time-only activation codes") it names the option.
+function limitWords(text: string): readonly string[] {
+  const words = phraseWords(text);
+  return words.flatMap((word, index) => {
+    const parts = word.split("-");
+    const next = words[index + 1];
+    const limits = next === undefined || LIMIT_OCCASION_OPENERS.has(next);
+    return parts.length > 1 && limits && ONE_OFF_PHRASE_KEYS.has(parts.join(" ")) ? parts : [word];
+  });
+}
+
+// Where a limit's own words start once a connective and a limit preposition before them are skipped.
+function limitStart(words: readonly string[]): number {
+  const start = OPENING_CONNECTIVES.has(words[0] ?? "") ? 1 : 0;
+  return LIMIT_PREPOSITIONS.has(words[start] ?? "") ? start + 1 : start;
+}
+
+function limitAt(words: readonly string[], start: number, fits: (end: number) => boolean): boolean {
+  return ONE_OFF_PHRASES.some(
+    (phrase) => phraseAt(words, phrase, start) && fits(start + phrase.length),
+  );
 }
 
 /**
  * Whether a segment set off from a choice is its time limit (", just this once for the
- * demonstration", "– ausnahmsweise"): a one-time phrase, then at most the occasion it holds for.
+ * demonstration", "– ausnahmsweise", ", for this trip"): a one-time phrase, then at most the occasion
+ * it holds for.
  */
 export function opensWithOneOffPhrase(segment: string): boolean {
-  const words = phraseWords(segment);
-  return ONE_OFF_PHRASES.some(
-    (phrase) => phraseAt(words, phrase, 0) && limitsOccasion(words.slice(phrase.length)),
+  const words = limitWords(segment);
+  return [...new Set([0, limitStart(words)])].some((start) =>
+    limitAt(words, start, (end) => limitsOccasion(words.slice(end))),
   );
 }
 
 /**
  * Whether words fronted before a choice are only its time limit ("This time,", "Nur dieses Mal",
- * "And this time"): a one-time phrase, at most a connective before it, and nothing after it.
+ * "And this time", "For this trip"): a one-time phrase, at most a connective and a limit preposition
+ * before it, and nothing after it.
  */
 export function isOneOffOpening(opening: string): boolean {
-  const words = phraseWords(opening);
-  const start = OPENING_CONNECTIVES.has(words[0] ?? "") ? 1 : 0;
-  return ONE_OFF_PHRASES.some(
-    (phrase) => words.length === start + phrase.length && phraseAt(words, phrase, start),
+  const words = limitWords(opening);
+  return [...new Set([0, limitStart(words)])].some((start) =>
+    limitAt(words, start, (end) => end === words.length),
   );
 }
 
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
 export function isOneOffChoice(claim: string): boolean {
-  const words = phraseWords(claim);
-  // A hyphenated phrase at the end ("… just-this-once") still limits the choice; before a noun
-  // ("one-time-only codes") it names the option.
-  const last = words.at(-1)?.split("-") ?? [];
+  const words = limitWords(claim);
   return (
-    ONE_OFF_PHRASES.some(
-      (phrase) => containsPhrase(words, phrase) || phrase.join(" ") === last.join(" "),
-    ) ||
+    ONE_OFF_PHRASES.some((phrase) => containsPhrase(words, phrase)) ||
     LOWERCASE_DAY_RE.test(claim) ||
     GERMAN_DAY_RE.test(claim)
   );
