@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import { resolveWindowsMsvcEnv, windowsToolFromPath } from "../../scripts/lib/windows-msvc.mjs";
+import { withRelayBudgetStage } from "../../scripts/testing/test-windows-relay-confinement.mjs";
 import {
   windowsGatewaySources,
   windowsGatewayLibraries,
@@ -94,14 +95,22 @@ function runProcess(command, env, args, { timeout, stdin = "ignore" } = {}) {
     // pre-fix stdio: ["ignore", "ignore", "pipe"] tuple threw them away and every compile failure
     // reported an empty `${result.stderr.toString("utf8")}` — a "native compile failed:" with no
     // clue what failed. Capture both streams and hand both back for the assertion message.
-    const child = spawn(command, args, { env, stdio: [stdin, "pipe", "pipe"], timeout });
+    const child = spawn(command, args, {
+      env,
+      stdio: [stdin, "pipe", "pipe"],
+      timeout,
+    });
     const stdout = [];
     const stderr = [];
     child.stdout.on("data", (chunk) => stdout.push(chunk));
     child.stderr.on("data", (chunk) => stderr.push(chunk));
     child.once("error", reject);
     child.once("close", (code) =>
-      resolveResult({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }),
+      resolveResult({
+        code,
+        stdout: Buffer.concat(stdout),
+        stderr: Buffer.concat(stderr),
+      }),
     );
   });
 }
@@ -123,22 +132,24 @@ function hermeticWindowsEnv() {
 }
 
 async function withWindowsFixture(helper, runtime, root, detached, probeName, verify, fixture) {
+  const relay = fixture?.relay;
   await withRuntimeSupervisorFixture(
     helper,
     {
+      args: relay === undefined ? [] : ["--relay-supervised"],
       env: { ...hermeticWindowsEnv(), ...fixture?.helperEnvironment },
-      deadlineMs: DEADLINE_MS,
+      deadlineMs: relay === undefined ? DEADLINE_MS : 30_000,
       label: probeName,
-      packet: launchPacket(runtime, root, detached, fixture),
+      packet: relay?.frames ?? launchPacket(runtime, root, detached, fixture),
     },
     async ({ child, responses, output, exited, stderr }) => {
       const acknowledgement = await explained(
         "launch acknowledgement",
-        response(responses),
+        response(responses, { confinedLaunch: relay !== undefined }),
         exited,
         stderr,
       );
-      assert.deepEqual(acknowledgement, { kind: 1, payload: Buffer.alloc(0) });
+      assert.equal(acknowledgement.kind, 1, "the native launch must be acknowledged");
       const pids = await observedLiveProcesses(output, exited, stderr);
       await verify({ child, responses, output, exited, stderr, pids });
     },
@@ -230,6 +241,58 @@ async function qualifyBudgetIsolation(helper, runtime, root, scenario) {
     },
     peer,
   );
+}
+
+async function readRelayedBudget(fixture) {
+  const budget = await explained(
+    "installed relayed Job limits",
+    readBytes(fixture.output, 14),
+    fixture.exited,
+    fixture.stderr,
+  );
+  const memory = budget.readUInt32LE(0);
+  const processes = budget.readUInt32LE(4);
+  const notification = budget.readUInt32LE(8);
+  assert.ok(notification > 0 && notification < memory, "read the actual Job commit thresholds");
+  assert.equal(processes, 1024, "relayed Job must keep its shipping process limit");
+  assert.equal(budget[12], 1, "the runtime must be running in an AppContainer");
+  assert.equal(budget[13], 0x0a, "relay must deliver the complete fixture observation");
+  return { memory, processes, notification };
+}
+
+async function qualifyRelayedMemoryBudget(helper, runtime, root) {
+  await withRelayBudgetStage(helper, runtime, async (peer, pressure) => {
+    await withWindowsFixture(
+      peer.supervisor,
+      runtime,
+      root,
+      false,
+      "relayed budget peer",
+      async (healthy) => {
+        const peerBudget = await readRelayedBudget(healthy);
+        await withWindowsFixture(
+          pressure.supervisor,
+          runtime,
+          root,
+          false,
+          "relayed memory pressure",
+          async (affected) => {
+            assert.deepEqual(await readRelayedBudget(affected), peerBudget);
+            for (const pid of healthy.pids) process.kill(pid, 0);
+            await reapBudgetFixture(affected, 1);
+          },
+          { relay: pressure },
+        );
+        for (const pid of healthy.pids) process.kill(pid, 0);
+        assert.equal(
+          await reapBudgetFixture(healthy),
+          0,
+          "relayed peer must complete successfully",
+        );
+      },
+      { relay: peer },
+    );
+  });
 }
 
 const NESTED_STAGES = new Map([
@@ -596,11 +659,17 @@ if (process.platform === "win32") {
     });
     await assert.rejects(
       () => qualifyNestedBudget(helper, runtime, root, "--nested-budget-diagnostic-probe"),
-      { message: "nested process budget: fixture exit=14; read inner probe exit (Win32 error=6)" },
+      {
+        message: "nested process budget: fixture exit=14; read inner probe exit (Win32 error=6)",
+      },
     );
     await qualifyNestedBudget(helper, runtime, root, "--nested-process-budget");
     console.log(
       "windows-runtime-supervisor: PASS (one Job reaches its bound while its peer completes; a child Job limit leaves the owning run healthy)",
+    );
+    await qualifyRelayedMemoryBudget(helper, runtime, root);
+    console.log(
+      "windows-runtime-supervisor: PASS (relayed AppContainer commit bound and peer isolation)",
     );
     await qualifyMcpStdioOwner(helper, runtime, root);
     await qualifyMcpFinalResponse(helper);

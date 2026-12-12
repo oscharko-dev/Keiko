@@ -131,40 +131,88 @@ async function exercise(child, gatewayPort) {
 }
 
 // Owner-held directories: the supervisor grants the tree access to them by its own token.
-function stageRun(helper, root, gatewayPort, humanPort) {
+function stageRelayRun(helper, root, gatewayPort, prepareRuntime) {
   const runtimeDirectory = join(root, "runtime");
   const supervisorDirectory = join(root, "supervisor");
-  for (const directory of [runtimeDirectory, supervisorDirectory]) mkdirSync(directory);
+  for (const directory of [runtimeDirectory, supervisorDirectory]) {
+    mkdirSync(directory, { recursive: true });
+  }
   const supervisor = join(supervisorDirectory, "keiko-runtime-supervisor.exe");
   copyFileSync(helper, supervisor);
-  copyFileSync(process.execPath, join(runtimeDirectory, "node.exe"));
-  writeFileSync(join(runtimeDirectory, "runtime.js"), RUNTIME_SOURCE);
+  const { executable, args, environment } = prepareRuntime(runtimeDirectory);
   const handle = randomBytes(16).toString("hex");
-  // Node.js resolves C:\ itself unless told to keep symlinked paths, which an AppContainer
-  // may not read; the OpenCode runtime does not need these flags.
-  const args = [
-    "--preserve-symlinks-main",
-    "--preserve-symlinks",
-    join(runtimeDirectory, "runtime.js"),
-  ];
-  const environment = [
-    [
-      "KEIKO_MODEL_GATEWAY_URL",
-      `http://127.0.0.1:${String(gatewayPort)}/api/coding-sidecar/gateway`,
-    ],
-    ["KEIKO_RELAY_TEST_HOST_PORT", String(gatewayPort)],
-    ["KEIKO_RELAY_TEST_HUMAN_PORT", String(humanPort)],
-    ["TEMP", runtimeDirectory],
-    ["TMP", runtimeDirectory],
-  ].sort(([left], [right]) => left.localeCompare(right));
   const frames = Buffer.concat([
-    launchFrame(handle, join(runtimeDirectory, "node.exe"), runtimeDirectory, args, environment),
+    launchFrame(handle, executable, runtimeDirectory, args, environment),
     grantsFrame(
-      [runtimeDirectory, supervisorDirectory].map((path) => ({ access: GRANT_READ, path })),
+      [runtimeDirectory, supervisorDirectory].map((path) => ({
+        access: GRANT_READ,
+        path,
+      })),
     ),
     openFrame(handle, gatewayPort),
   ]);
   return { supervisor, frames };
+}
+
+function stageRun(helper, root, gatewayPort, humanPort) {
+  return stageRelayRun(helper, root, gatewayPort, (runtimeDirectory) => {
+    const executable = join(runtimeDirectory, "node.exe");
+    const runtimeScript = join(runtimeDirectory, "runtime.js");
+    copyFileSync(process.execPath, executable);
+    writeFileSync(runtimeScript, RUNTIME_SOURCE);
+    // Node.js resolves C:\ itself unless told to keep symlinked paths, which an AppContainer
+    // may not read. The OpenCode runtime does not need these flags.
+    const args = ["--preserve-symlinks-main", "--preserve-symlinks", runtimeScript];
+    const environment = [
+      [
+        "KEIKO_MODEL_GATEWAY_URL",
+        `http://127.0.0.1:${String(gatewayPort)}/api/coding-sidecar/gateway`,
+      ],
+      ["KEIKO_RELAY_TEST_HOST_PORT", String(gatewayPort)],
+      ["KEIKO_RELAY_TEST_HUMAN_PORT", String(humanPort)],
+      ["TEMP", runtimeDirectory],
+      ["TMP", runtimeDirectory],
+    ].sort(([left], [right]) => left.localeCompare(right));
+    return { executable, args, environment };
+  });
+}
+
+function stageBudgetProbe(helper, runtime, root, gatewayPort, argument) {
+  return stageRelayRun(helper, root, gatewayPort, (directory) => {
+    const executable = join(directory, "qualification-fixture.exe");
+    copyFileSync(runtime, executable);
+    return {
+      executable,
+      args: [argument],
+      environment: [["SystemRoot", process.env.SystemRoot ?? String.raw`C:\Windows`]],
+    };
+  });
+}
+
+export async function withRelayBudgetStage(helper, runtime, verify) {
+  const root = mkdtempSync(join(tmpdir(), "keiko-relay-budget-"));
+  const gateway = await startGateway();
+  try {
+    const gatewayPort = gateway.address().port;
+    const healthy = stageBudgetProbe(
+      helper,
+      runtime,
+      join(root, "peer"),
+      gatewayPort,
+      "--relayed-budget-peer",
+    );
+    const affected = stageBudgetProbe(
+      helper,
+      runtime,
+      join(root, "pressure"),
+      gatewayPort,
+      "--relayed-memory-budget",
+    );
+    await verify(healthy, affected);
+  } finally {
+    gateway.close();
+    rmSync(root, { force: true, recursive: true, maxRetries: 5 });
+  }
 }
 
 async function superviseRun(child, frames, gatewayPort) {
@@ -208,4 +256,4 @@ async function main() {
   }
 }
 
-await main();
+if (import.meta.main) await main();

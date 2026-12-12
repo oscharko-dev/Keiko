@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#pragma comment(lib, "advapi32.lib")
+
 #define MIB (1024u * 1024u)
 #define IMAGE_CHARS 32768u
 #define COMMAND_CHARS (IMAGE_CHARS + 64u)
@@ -82,6 +84,50 @@ static void press_memory_budget(void) {
   for (attempt = 0; attempt < 144u; ++attempt) {
     if (VirtualAlloc(NULL, MIB, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) == NULL) break;
   }
+}
+
+static int relayed_budget_configuration(ULONGLONG *threshold) {
+  JOBOBJECT_NOTIFICATION_LIMIT_INFORMATION notification = {0};
+  HANDLE token = NULL;
+  DWORD app_container = 0, transferred = 0;
+  unsigned char result[6] = {0, 0, 0, 0, 0, '\n'};
+  BOOL token_read;
+  if (!QueryInformationJobObject(NULL, JobObjectNotificationLimitInformation, &notification,
+                                  sizeof(notification), NULL) ||
+      (notification.LimitFlags & JOB_OBJECT_LIMIT_JOB_MEMORY) == 0 ||
+      notification.JobMemoryLimit == 0) return 0;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
+  token_read = GetTokenInformation(token, TokenIsAppContainer, &app_container,
+                                   sizeof(app_container), &transferred);
+  CloseHandle(token);
+  if (!token_read) return 0;
+  *threshold = notification.JobMemoryLimit;
+  write_u32(result, (uint32_t)(notification.JobMemoryLimit / MIB));
+  result[4] = (unsigned char)(app_container != 0);
+  /* The relay scanner passes through each complete line before a runtime listener is announced. */
+  return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), result, sizeof(result), &transferred, NULL) &&
+         transferred == sizeof(result);
+}
+
+static int run_relayed_budget_probe(const wchar_t *image, wchar_t *command, int pressure) {
+  PROCESS_INFORMATION peer;
+  ULONGLONG threshold = 0;
+  int observed;
+  if (!spawn_descendant(image, command, L"--descendant", CREATE_SUSPENDED, FALSE, &peer)) return 3;
+  observed = write_observation(GetCurrentProcessId(), peer.dwProcessId) &&
+             write_budget_configuration() && relayed_budget_configuration(&threshold);
+  CloseHandle(peer.hThread);
+  CloseHandle(peer.hProcess);
+  if (!observed || !await_budget_trigger()) return 4;
+  if (pressure) {
+    ULONGLONG committed;
+    /* Trigger the installed commit limit without touching physical pages or changing Job policy. */
+    for (committed = 0; committed <= threshold; committed += MIB) {
+      if (VirtualAlloc(NULL, MIB, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) == NULL) break;
+    }
+    Sleep(INFINITE);
+  }
+  return 0;
 }
 
 static int reach_process_budget(const wchar_t *image, wchar_t *command) {
@@ -277,6 +323,8 @@ int wmain(int argc, wchar_t **argv) {
   int memory_budget = argc == 2 && wcscmp(argv[1], L"--memory-budget") == 0;
   int process_budget = argc == 2 && wcscmp(argv[1], L"--process-budget") == 0;
   int budget_peer = argc == 2 && wcscmp(argv[1], L"--budget-peer") == 0;
+  int relay_pressure = argc == 2 && wcscmp(argv[1], L"--relayed-memory-budget") == 0;
+  int relay_peer = argc == 2 && wcscmp(argv[1], L"--relayed-budget-peer") == 0;
   int nested_budget = argc == 2 && wcscmp(argv[1], L"--nested-process-budget") == 0;
   int diagnostic_probe = argc == 2 && wcscmp(argv[1], L"--nested-budget-diagnostic-probe") == 0;
   int result = 0;
@@ -308,6 +356,12 @@ int wmain(int argc, wchar_t **argv) {
   }
   if (argc == 2 && wcscmp(argv[1], L"--nested-budget-spawner") == 0) {
     result = run_nested_budget_spawner(executable, command);
+    free(executable);
+    free(command);
+    return result;
+  }
+  if (relay_pressure || relay_peer) {
+    result = run_relayed_budget_probe(executable, command, relay_pressure);
     free(executable);
     free(command);
     return result;
