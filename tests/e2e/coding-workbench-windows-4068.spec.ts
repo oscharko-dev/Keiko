@@ -68,15 +68,20 @@ for (const refusal of [
       executionLocations: ["worktree"],
       startRefusalCode: refusal.code,
     });
+    // The draft store is shared with the other journeys of this server: typing starts only after
+    // the window's own first draft read settled, so a stored draft cannot land over the typed text.
+    const firstRead = page.waitForResponse((response) => isDraftResponse(response, "GET"));
     await fixture.open();
-    await page.getByLabel("Task instructions").fill("Investigate a failing test");
+    expect((await firstRead).status()).toBe(200);
+    const instructions = page.getByLabel("Task instructions");
+    await instructions.fill("Investigate a failing test");
     await page.getByRole("button", { name: "Start coding run" }).click();
 
     await expect(fixture.workbench.getByText(refusal.sentence)).toBeVisible();
     await expect(fixture.workbench.getByText(refusal.sentence)).toContainText(refusal.code);
     // The refusal comes before any run exists, and the typed task is kept for the corrected start.
     await expect(fixture.workbench).toHaveAttribute("data-state", "idle");
-    await expect(page.getByLabel("Task instructions")).toHaveValue("Investigate a failing test");
+    await expect(instructions).toHaveValue("Investigate a failing test");
     fixture.assertValidRequests();
   });
 }
