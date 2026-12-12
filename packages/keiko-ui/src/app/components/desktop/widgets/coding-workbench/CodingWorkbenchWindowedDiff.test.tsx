@@ -672,6 +672,23 @@ describe("referring to a changed line in the next message", () => {
     expect(add.mock.calls).toEqual([["`src/a.ts:11`"], ["`src/a.ts` (removed line 11)"]]);
   });
 
+  it("keeps a backtick in a path from ending the reference's inline code", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn<(reference: string) => void>();
+    render(
+      <CodingWorkbenchLineCommentProvider value={add}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(PATCH.replaceAll("src/a.ts", "src/a`b.ts")).files}
+          idPrefix="t-tick"
+          labels={labels}
+        />
+      </CodingWorkbenchLineCommentProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Comment on line 11 of src/a`b.ts" }));
+    expect(add.mock.calls).toEqual([["`src/a'b.ts:11`"]]);
+  });
+
   it("offers no button for a context line or without a composer", () => {
     const view = renderWith(vi.fn());
     expect(screen.getAllByRole("button", { name: /^Comment on/u })).toHaveLength(2);

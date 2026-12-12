@@ -26,10 +26,13 @@ export function useCodingWorkbenchLineComment(
   const t = useCodingWorkbenchTranslate();
   return useMemo(() => {
     if (add === null) return undefined;
-    const reference = (path: string, side: DiffLineSide, line: number): string =>
-      side === "new"
+    // A path is shown inside inline code; a backtick in it would end that span early.
+    const reference = (rawPath: string, side: DiffLineSide, line: number): string => {
+      const path = rawPath.replaceAll("`", "'");
+      return side === "new"
         ? t("codingWorkbench.diff.lineReference.added", { path, line })
         : t("codingWorkbench.diff.lineReference.removed", { path, line });
+    };
     return {
       label: (path, side, line): string =>
         side === "new"

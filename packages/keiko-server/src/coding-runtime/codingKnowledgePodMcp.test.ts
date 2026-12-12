@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { deleteCapsule } from "@oscharko-dev/keiko-local-knowledge";
 import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -143,6 +144,31 @@ describe("Knowledge Pods in a native Coding run", () => {
       const items = inventory.structuredContent?.items as readonly Record<string, unknown>[];
       expect(items).toHaveLength(1);
       expect(inventory.structuredContent).toMatchObject({ outcome: "succeeded" });
+    } finally {
+      await pods.closeRun(RUN);
+    }
+  });
+
+  it("reads nothing of a Pod deleted after the run was bound, and nothing else instead", async () => {
+    const f = await unboundPods();
+    const pods = createCodingKnowledgePods(undefined);
+    pods.attach(f.deps);
+    const [specs] = f.capsuleIds;
+    if (specs === undefined) throw new Error("Expected a capsule.");
+    const binding = pods.resolve(RUN, [{ kind: "capsule", capsuleId: specs }]);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = pods.connections(undefined, binding, authority());
+    try {
+      f.withStore((store) => {
+        deleteCapsule(store, specs);
+      });
+      const inventory = await invoke(relay, "tools/call", {
+        name: "knowledge.documents",
+        arguments: { view: "inventory" },
+      });
+      // The other Pod still exists; the run never falls through to it or to the Chat's Pods.
+      expect(inventory.structuredContent?.items ?? []).toEqual([]);
+      expect(JSON.stringify(inventory.structuredContent)).not.toContain("cap-other");
     } finally {
       await pods.closeRun(RUN);
     }

@@ -26,7 +26,7 @@ export function CodingWorkbenchJiraIssueHint({
   const { key, pod, fromLink } = suggestion;
   return (
     <div className={styles["cmp-issue-actions"]} data-testid="coding-workbench-jira-issue-hint">
-      <p className={styles["cmp-issue-hint"]}>
+      <p className={styles["cmp-issue-hint"]} role="status">
         {t("codingWorkbench.jiraIssue.hint", { key, pod: pod.name })}
       </p>
       <button

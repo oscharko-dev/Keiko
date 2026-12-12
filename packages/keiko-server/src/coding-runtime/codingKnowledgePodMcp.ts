@@ -33,8 +33,13 @@ import { bindPodRelayLifetime, createPodRelayDisposer } from "./connector-pod-re
 import type { CodingJiraConnections, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 
 export const CODING_KNOWLEDGE_SERVER_NAME = "knowledge";
-/** The Chat id a Coding run's Knowledge reads carry: no Chat exists, the run's selection decides. */
-const CODING_KNOWLEDGE_READER = "coding-run";
+/**
+ * The Chat id a Coding run's Knowledge reads carry: no Chat exists and the run's selection decides
+ * the scope; one id per run, so no chat-keyed state can be shared between runs.
+ */
+function codingKnowledgeReader(runId: string): string {
+  return `coding-run:${runId}`;
+}
 const MAX_LIVE_RUNS = 32;
 const TOOLS: Readonly<Record<string, "read">> = Object.freeze({
   [KNOWLEDGE_DOCUMENTS_TOOL]: "read",
@@ -361,7 +366,7 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
     await entry.host.admit(context.correlationId);
     const invocation: KnowledgeContext = {
       ...context,
-      chatId: CODING_KNOWLEDGE_READER,
+      chatId: codingKnowledgeReader(authority.runId),
       knowledgeScopes: binding.scopes.map(scopeQuery),
       signal: AbortSignal.any([context.signal, entry.lifetime.signal]),
       beforeEffect,

@@ -25,6 +25,7 @@ const NOT_A_PROJECT = new Set([
   "UTF",
 ]);
 // A link to one issue on a Jira site: `/browse/KEY-1` or a board's `selectedIssue=KEY-1`.
+const ISSUE_SCAN_MAX_CHARS = 4096;
 const ISSUE_LINK =
   /\bhttps?:\/\/[^\s<>"')\]]+?(?:\/browse\/|[?&]selectedIssue=)([A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,8})\b/u;
 
@@ -58,13 +59,16 @@ export function jiraIssueSuggestion(
   if (boundPodId !== undefined) return undefined;
   const ready = pods.filter((pod) => pod.ready);
   if (ready.length === 0) return undefined;
-  const link = ISSUE_LINK.exec(draft);
+  // Only the start of a long draft is scanned: an issue a task names comes early, and the scan
+  // stays linear for any paste.
+  const head = draft.slice(0, ISSUE_SCAN_MAX_CHARS);
+  const link = ISSUE_LINK.exec(head);
   if (link?.[1] !== undefined) {
     const pod = podForLink(link[0], ready);
     return pod === undefined ? undefined : { key: link[1], pod, fromLink: true };
   }
   const only = ready.length === 1 ? ready[0] : undefined;
-  const key = bareIssueKey(draft);
+  const key = bareIssueKey(head);
   return key === undefined || only === undefined ? undefined : { key, pod: only, fromLink: false };
 }
 

@@ -77,4 +77,12 @@ describe("jiraIssueSuggestion", () => {
       jiraIssueSuggestion("https://ctx.test/browse/PAY-1", [broken], undefined),
     ).toBeUndefined();
   });
+
+  it("scans only the start of a long draft", () => {
+    const filler = "x ".repeat(3000);
+    expect(jiraIssueSuggestion(`Implement PAY-42 ${filler}`, [acme], undefined)?.key).toBe(
+      "PAY-42",
+    );
+    expect(jiraIssueSuggestion(`${filler}Implement PAY-42`, [acme], undefined)).toBeUndefined();
+  });
 });
