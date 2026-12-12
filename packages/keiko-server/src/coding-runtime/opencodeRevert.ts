@@ -429,11 +429,11 @@ type RevertOutcome = AppliedRevert | RefusedRevert;
 // What the files show about an uncertain record: its write happened, did not, or cannot be told.
 type UncertainSettlement = "applied" | "not-applied" | "unknown";
 
-async function undoLastTurn(
+async function stagedUndoRefusal(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
   correlationId: string,
-): Promise<RevertOutcome> {
+): Promise<RefusedRevert | undefined> {
   // An uncertain record is settled from the files first; only a record that is gone lets the undo go on.
   const held = run.revert?.uncertain;
   if (held !== undefined && (await settleUncertainRevert(ports, run, correlationId)) === "unknown")
@@ -442,7 +442,16 @@ async function undoLastTurn(
       reason: "outcome-uncertain",
       uncertainReason: held.reason,
     };
-  if (run.revert !== undefined) return { ok: false, reason: "already-staged" };
+  return run.revert === undefined ? undefined : { ok: false, reason: "already-staged" };
+}
+
+async function undoLastTurn(
+  ports: OpenCodeRevertPorts,
+  run: OpenCodeRevertRun,
+  correlationId: string,
+): Promise<RevertOutcome> {
+  const staged = await stagedUndoRefusal(ports, run, correlationId);
+  if (staged !== undefined) return staged;
   // Every check precedes the interrupt: a request that cannot succeed never ends a working turn.
   const range = newestTurnRange(await run.client.messages(run.sessionId));
   const boundary = range?.from;

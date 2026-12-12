@@ -4909,6 +4909,16 @@ function admitNativeWorkspaceWrite(
   return prepare() ? "admitted" : "authority-refused";
 }
 
+function nativeWriteRefusal(admission: NativeWriteAdmission): NativePolicySettlement | undefined {
+  if (admission === "admitted") return undefined;
+  if (admission === "workspace-busy")
+    return {
+      outcome: admission,
+      refusal: "RUN_ACTIVE: another Coding run holds a conflicting workspace write.",
+    };
+  return { outcome: admission };
+}
+
 async function settleNativePolicyOutcome(
   run: PreparedRun,
   decision: OpenCodeNativePolicyDecision,
@@ -4945,14 +4955,8 @@ async function settleNativePolicyOutcome(
   const write = admitNativeWorkspaceWrite(run, request, decision.classification, () =>
     prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof),
   );
-  if (write === "authority-refused") return { outcome: "authority-refused", ...carried };
-  if (write === "workspace-busy") {
-    return {
-      outcome: "workspace-busy",
-      refusal: "RUN_ACTIVE: another Coding run holds a conflicting workspace write.",
-      ...carried,
-    };
-  }
+  const refused = nativeWriteRefusal(write);
+  if (refused !== undefined) return { ...refused, ...carried };
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, {
     deps,
