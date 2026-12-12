@@ -1099,7 +1099,13 @@ const PROJECTS_CACHE_TTL_MS = 2000;
 let projectsRequest: Promise<ProjectsResponse> | undefined;
 let projectsCache: { readonly value: ProjectsResponse; readonly expiresAt: number } | undefined;
 
-function clearProjectCache(): void {
+// A change to the registered projects starts a new generation: a list read that was already on its
+// way answers its own caller but never refills the cache with the list from before the change.
+let projectsGeneration = 0;
+
+/** Ends what this tab holds of the project list; another tab's removal calls it too (#4667). */
+export function clearProjectCache(): void {
+  projectsGeneration += 1;
   projectsRequest = undefined;
   projectsCache = undefined;
 }
@@ -1113,19 +1119,23 @@ export async function fetchProjects(): Promise<ProjectsResponse> {
   if (projectsCache !== undefined && projectsCache.expiresAt > now) {
     return projectsCache.value;
   }
-  projectsRequest ??= fetchJson<ProjectsResponse>("/api/projects")
+  if (projectsRequest !== undefined) return projectsRequest;
+  const generation = projectsGeneration;
+  const current = (): boolean => generation === projectsGeneration;
+  const request = fetchJson<ProjectsResponse>("/api/projects")
     .then((value) => {
-      projectsCache = { value, expiresAt: Date.now() + PROJECTS_CACHE_TTL_MS };
+      if (current()) projectsCache = { value, expiresAt: Date.now() + PROJECTS_CACHE_TTL_MS };
       return value;
     })
     .catch((error: unknown) => {
-      projectsCache = undefined;
+      if (current()) projectsCache = undefined;
       throw error;
     })
     .finally(() => {
-      projectsRequest = undefined;
+      if (projectsRequest === request) projectsRequest = undefined;
     });
-  return projectsRequest;
+  projectsRequest = request;
+  return request;
 }
 
 export interface CreateProjectInput {
@@ -1358,11 +1368,15 @@ export async function deleteProject(
   options: { readonly removeCodingHistory?: boolean } = {},
 ): Promise<void> {
   const flag = options.removeCodingHistory === true ? "&removeCodingHistory=true" : "";
-  await fetchJson<void>(`/api/projects?path=${encodeURIComponent(path)}${flag}`, {
-    method: "DELETE",
-    body: "{}",
-  });
-  clearProjectCache();
+  try {
+    await fetchJson<void>(`/api/projects?path=${encodeURIComponent(path)}${flag}`, {
+      method: "DELETE",
+      body: "{}",
+    });
+  } finally {
+    // A refusal or a repository another window already removed changes what the list shows too.
+    clearProjectCache();
+  }
 }
 
 // `correlationId`, when given, is the id this list load carries to the server, so evidence that

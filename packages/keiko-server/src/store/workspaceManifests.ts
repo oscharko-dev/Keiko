@@ -18,7 +18,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "../observability/index.js";
 import { inspectWorkspaceRootIdentity } from "../workspace-root-identity.js";
-import { projectExists, projectLocationUnreadable } from "./errors.js";
+import { projectExists, projectInMultiRootWorkspace, projectLocationUnreadable } from "./errors.js";
 import type {
   WorkspaceManifestMutationInput,
   WorkspaceManifestRecordRow,
@@ -777,12 +777,13 @@ export function deleteSingletonWorkspaceManifestForProject(
   // the caller's rootCount check and BEGIN IMMEDIATE another connection can
   // add a root to the workspace; without this second check the cascade below
   // would then also delete siblings that never belonged to `projectPath`
-  // (CR #3640066698 — legitimate TOCTOU window).
+  // (CR #3640066698 — legitimate TOCTOU window). It refuses with the caller's own typed refusal, so
+  // the request ends in the same answer as the pre-check, never an opaque 500.
   const rootCount = db
     .prepare("SELECT COUNT(*) AS count FROM workspace_manifest_roots WHERE workspace_id = ?")
     .get(membership.workspace_id) as { readonly count?: number } | undefined;
   if ((rootCount?.count ?? 0) > 1) {
-    throw new Error("WORKSPACE_NOT_SINGLETON");
+    throw projectInMultiRootWorkspace();
   }
   db.prepare("DELETE FROM workspace_trust_records WHERE root_ref = ?").run(membership.root_ref);
   db.prepare("DELETE FROM workspace_manifests WHERE workspace_id = ?").run(membership.workspace_id);

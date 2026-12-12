@@ -462,6 +462,16 @@ const STOPPED_IN_FILTER_PROCESS = [
 ].join("\n");
 
 describe("a machine clone whose checkout stopped in a filter driver", () => {
+  // The checkout reads the person's own Git configuration. A machine with Git LFS installed names an
+  // `lfs` driver there, so these tests start from a home without one.
+  beforeEach(() => {
+    vi.stubEnv("HOME", tmp);
+    vi.stubEnv("XDG_CONFIG_HOME", join(tmp, "xdg"));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it.each([
     ["a smudge filter that failed", STOPPED_IN_FILTER],
     ["a filter process whose program is missing", STOPPED_IN_FILTER_PROCESS],
@@ -499,6 +509,27 @@ describe("a machine clone whose checkout stopped in a filter driver", () => {
       expect(store.listProjects()).toHaveLength(1);
     },
   );
+
+  // Also proves that the home set above is the one the checkout reads: the same clone without this
+  // file ends without a notice (next test).
+  it("says files were left as pointers when the person's own Git LFS driver was skipped", async () => {
+    writeFileSync(
+      join(tmp, ".gitconfig"),
+      '[filter "lfs"]\n\tsmudge = keiko-missing-lfs smudge %f\n\trequired = true\n',
+    );
+    const source = lfsRepository();
+    machineGit.run.mockImplementation((args: string[]) => {
+      fixtureGit(tmp, ["clone", "-q", "--no-checkout", source, args.at(-1) ?? ""]);
+      return Promise.resolve(gitResult({ exitCode: 128, stderr: OTHER_CHECKOUT_FAILURE }));
+    });
+    const destination = join(tmp, "app");
+    const answer = await clone(
+      ctx({ repositoryUrl: GITHUB_URL, destinationPath: destination }),
+      deps({ listNativeSyncWebUrls: () => [] }),
+    );
+    expect(answer).toMatchObject({ status: 201, body: { notice: "filters-skipped" } });
+    expect(readFileSync(join(destination, "big.bin"), "utf8")).toBe(LFS_POINTER);
+  });
 
   it("adds a clone whose second, filter-free checkout succeeds, without a filter notice", async () => {
     // The first checkout failed for a reason that is gone; no neutralized driver names a path, so

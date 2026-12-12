@@ -1293,6 +1293,15 @@ in the Linux gates image with Node 26.13.1. The records were renewed from a clea
 `afd18b372`; the B1, B2 and B3 budgets passed and the Editor bundle record did not
 change.
 
+## Repository list read after a removal — 2026-12-12
+
+`packages/keiko-ui/src/lib/api.ts` changed: a repository list read that was on its way during a
+removal no longer refills the list cache, and a removal in another tab ends the list this tab
+holds. The nine Chromium cases passed in the Linux gates image
+with Node 26.13.1, from a clean clone of this branch. `11-progress-state.png` and
+`13-reconnecting-state-mocked.png` changed bytes and were inspected; the Editor bundle record did
+not change.
+
 Parallel Coding Workbenches and the Chat cap (PR #4681) changed `api.ts` (every Workbench request
 names its slot) and the optional message catalogs (the type-limit notice and the rail launcher
 counts moved there). Because the main server now answers its workspace routes only to a
