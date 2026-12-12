@@ -1560,7 +1560,7 @@ interface PreparedRuntimeStart {
 
 type StartRefusal = Extract<CodingRuntimeStartResult, { ok: false }>;
 
-interface PendingRetryAdmission {
+interface PendingPredecessorAdmission {
   readonly controller: AbortController;
   readonly signal: AbortSignal;
   readonly settled: Promise<void>;
@@ -2715,7 +2715,7 @@ export class CodingRuntimeOrchestrator {
     const predecessorRunId = recovery.runId;
     if (predecessorRunId === undefined)
       return this.startFresh(input, NO_RELEASED_RECOVERY, correlationId, workspace);
-    const retry = this.beginRetryAdmission(recovery);
+    const admission = this.beginPredecessorAdmission();
     this.activeRunId = undefined;
     this.activeEffectiveMode = undefined;
     try {
@@ -2724,10 +2724,10 @@ export class CodingRuntimeOrchestrator {
       try {
         // A durable successor has taken ownership. Any earlier refusal must restore the
         // predecessor before shutdown can close the ledger.
-        if (retry === undefined || this.pendingRetryAdmission === retry)
+        if (this.pendingPredecessorAdmission === admission)
           this.restoreUnsettledRecoverySlot(predecessorRunId);
       } finally {
-        retry?.finish();
+        admission.finish();
       }
     }
   }
@@ -4988,7 +4988,7 @@ export class CodingRuntimeOrchestrator {
   async shutdown(correlationId?: string): Promise<CodingRuntimeOrchestratorResult> {
     this.shuttingDown = true;
     this.scheduledWakes?.stop();
-    await this.drainRetryAdmission();
+    await this.drainPredecessorAdmission();
     await this.undoWindow.close("shutdown");
     await this.retryPendingStartCleanup();
     const current = this.current();
@@ -5059,7 +5059,7 @@ export class CodingRuntimeOrchestrator {
 
   // The current interactive admission in the serial lane. A wake has no waiting caller.
   private startAbandoned: AbortSignal | undefined;
-  private pendingRetryAdmission: PendingRetryAdmission | undefined;
+  private pendingPredecessorAdmission: PendingPredecessorAdmission | undefined;
   // Set only while a scheduled wake starts in the serial lane (`startScheduledWake`).
   private startOrigin: CodingRuntimeTurnOrigin | undefined;
   private startingTaskId: string | undefined;
@@ -5305,10 +5305,10 @@ export class CodingRuntimeOrchestrator {
       active,
       scope.request,
     );
-    const retry = this.pendingRetryAdmission;
-    const signal = retry?.signal;
+    const admission = this.pendingPredecessorAdmission;
+    const signal = admission?.signal;
     const issue = await this.admitIssue(scope.request, active, runId, lineage);
-    const cancelled = this.retryCancellation(signal);
+    const cancelled = this.predecessorAdmissionCancellation(signal);
     if (cancelled !== undefined) return { ...cancelled, runId };
     if (!issue.ok) return { ...issue, runId };
     const request = this.requestWithContextPurpose(scope.request, issue.contextBinding);
@@ -5335,16 +5335,14 @@ export class CodingRuntimeOrchestrator {
       releases: recoveryReleases(taskRecovery, recovery.runId),
     };
     const refused =
-      retry === undefined
+      signal === undefined
         ? await this.persistResolvedStart(prepared)
-        : await this.admitPreparedRetry(prepared, retry.signal);
-    return (
-      refused ?? this.startWithCancellation(request, active, runId, launch, issue.attachment, retry)
-    );
+        : await this.admitPreparedSuccessor(prepared, signal, recovery.continuation === "retry");
+    if (refused !== undefined) return refused;
+    return this.startWithCancellation(request, active, runId, launch, issue.attachment, admission);
   }
 
-  private beginRetryAdmission(recovery: ReleasedRecovery): PendingRetryAdmission | undefined {
-    if (recovery.continuation !== "retry") return undefined;
+  private beginPredecessorAdmission(): PendingPredecessorAdmission {
     const controller = new AbortController();
     let settle: (() => void) | undefined;
     const settled = new Promise<void>((resolve) => {
@@ -5358,33 +5356,38 @@ export class CodingRuntimeOrchestrator {
           ? controller.signal
           : AbortSignal.any([controller.signal, this.startAbandoned]),
       finish: (): void => {
-        if (this.pendingRetryAdmission !== pending) return;
-        this.pendingRetryAdmission = undefined;
+        if (this.pendingPredecessorAdmission !== pending) return;
+        this.pendingPredecessorAdmission = undefined;
         settle?.();
       },
     };
-    this.pendingRetryAdmission = pending;
+    this.pendingPredecessorAdmission = pending;
     return pending;
   }
 
-  private async drainRetryAdmission(): Promise<void> {
-    const pending = this.pendingRetryAdmission;
+  private async drainPredecessorAdmission(): Promise<void> {
+    const pending = this.pendingPredecessorAdmission;
     if (pending === undefined) return;
     pending.controller.abort();
     await pending.settled;
   }
 
-  private async admitPreparedRetry(
+  private async admitPreparedSuccessor(
     prepared: PreparedRuntimeStart,
     signal: AbortSignal,
+    reserveCapacity: boolean,
   ): Promise<CodingRuntimeStartResult | undefined> {
     const { runId, finishWorkspaceReservation } = prepared;
-    let refused: StartRefusal | undefined;
+    let refused = this.predecessorAdmissionCancellation(signal);
     try {
-      const { manager } = this.deps;
-      const reserved =
-        manager.reserveStartup === undefined || (await manager.reserveStartup(runId, signal));
-      refused = this.retryCancellation(signal) ?? this.retryWorkspaceRefusal(prepared, reserved);
+      if (refused === undefined && reserveCapacity) {
+        const { manager } = this.deps;
+        const reserved =
+          manager.reserveStartup === undefined || (await manager.reserveStartup(runId, signal));
+        refused =
+          this.predecessorAdmissionCancellation(signal) ??
+          this.retryWorkspaceRefusal(prepared, reserved);
+      }
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "launch-resolution", error);
       refused = refusedLaunch(error);
@@ -5404,7 +5407,9 @@ export class CodingRuntimeOrchestrator {
       : this.refuseStartScope({ gap: "workspace-proof-changed" }, runId);
   }
 
-  private retryCancellation(signal: AbortSignal | undefined): StartRefusal | undefined {
+  private predecessorAdmissionCancellation(
+    signal: AbortSignal | undefined,
+  ): StartRefusal | undefined {
     if (signal?.aborted !== true) return undefined;
     return this.startAbandoned?.aborted === true
       ? ABANDONED_START
@@ -5571,14 +5576,14 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
     attachment: CodingRuntimeIssueAttachment | undefined,
-    retry: PendingRetryAdmission | undefined,
+    admission: PendingPredecessorAdmission | undefined,
   ): Promise<CodingRuntimeOrchestratorResult> {
     // Shutdown began while the launch resolved: `shutdown` saw no run then, so this one releases
     // what its launch minted instead of starting a runtime nobody would stop.
     if (this.shutdownBegan()) return this.failMintedStart(runId);
     const startup = { runId, controller: new AbortController() };
     this.startup = startup;
-    retry?.finish();
+    admission?.finish();
     try {
       const started = await this.startManagedRuntime(
         request,

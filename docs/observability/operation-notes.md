@@ -1217,7 +1217,10 @@ records the platform policies and qualification cases.
 record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
 The host records a queued reason when it changes. A queued recovery Retry has its successor
 correlation before it has a durable run row. Admission reuses the same reservation through native
-startup. Memory readings and process details stay private.
+startup. An ordinary Start already has a durable row while queued. A caller cancellation before
+native launch records the queue cancellation and a `coding-runtime.run.settled` event with the
+same run correlation and `cancelled` state after the host releases the prepared run. Memory
+readings and process details stay private.
 
 When retention removes a run with an active PR-description generation, `coding-runtime.description`
 records `pruned` with that run's correlation ID, the generation version and the closed

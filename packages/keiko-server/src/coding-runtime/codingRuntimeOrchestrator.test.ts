@@ -8785,6 +8785,73 @@ describe("issue-bound runs (#3385)", () => {
     },
   );
 
+  it.each(["with native startup capacity", "without native startup capacity"] as const)(
+    "drains an ordinary Start against acknowledged recovery before SQLite closes %s",
+    async (managerShape) => {
+      const db = new DatabaseSync(":memory:");
+      try {
+        runMigrations(db);
+        const snapshots = createCodingRuntimeSnapshotStore(db);
+        const entered = deferred<AbortSignal | undefined>();
+        const allowPreparation = deferred<undefined>();
+        const prepareLaunch = vi.fn<NonNullable<CodingRuntimeLaunchResolver["prepare"]>>();
+        prepareLaunch.mockResolvedValueOnce(undefined);
+        prepareLaunch.mockImplementationOnce(({ abandoned }) => {
+          entered.resolve(abandoned);
+          return allowPreparation.promise;
+        });
+        const f = fixtureFrom({ snapshotStore: snapshots, prepareLaunch });
+        await f.orchestrator.start(start);
+        await f.orchestrator.startupReconcile();
+        await f.orchestrator.acknowledgeRecovery("run-1", {
+          requestId: "run-1",
+          acknowledged: true,
+        });
+        const predecessor = snapshots.get("run-1");
+        expect(predecessor?.recoveryAcknowledgedAt).toBeDefined();
+        const reserveStartup = vi.fn(() => Promise.resolve(true));
+        if (managerShape === "with native startup capacity")
+          Object.assign(f.manager, { reserveStartup });
+        const response = new AbortController();
+        const starting = f.orchestrator.start(
+          { ...start, requestId: "shutdown-ordinary-start" },
+          undefined,
+          response.signal,
+        );
+        const prepared = await Promise.race([
+          entered.promise.then((signal) => ({ signal })),
+          starting.then(() => null),
+        ]);
+        if (prepared === null) throw new Error("Ordinary Start did not reach gateway preparation");
+        const closed = vi.fn();
+        const shutdown = f.orchestrator.shutdown().then(() => {
+          expect(snapshots.listAll()).toEqual([predecessor]);
+          db.close();
+          closed();
+        });
+        try {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect(closed).not.toHaveBeenCalled();
+          expect(prepared.signal?.aborted).toBe(true);
+        } finally {
+          allowPreparation.resolve(undefined);
+          await Promise.allSettled([shutdown, starting]);
+        }
+        await expect(shutdown).resolves.toBeUndefined();
+        await expect(starting).resolves.toMatchObject({
+          ok: false,
+          failureCode: "runtime-unavailable",
+        });
+        expect(closed).toHaveBeenCalledOnce();
+        expect(f.launchResolver.resolve).toHaveBeenCalledOnce();
+        expect(f.manager.start).toHaveBeenCalledOnce();
+        expect(reserveStartup).not.toHaveBeenCalled();
+      } finally {
+        if (db.isOpen) db.close();
+      }
+    },
+  );
+
   // Same reattachment, reached through a plain "Start coding run" against an acknowledged
   // recovery-required predecessor (`start` auto-detects it, #3381) rather than the explicit retry
   // route — the orchestrator's `start -> admitIssue -> runInitialTurn` path is what #3390 named.

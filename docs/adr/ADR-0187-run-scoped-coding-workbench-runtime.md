@@ -46,8 +46,11 @@ with an admitted run leaves the run available. While a recovery Retry is pending
 card announces that a fresh run is starting and offers Cancel retry. Cancelling leaves the
 acknowledged predecessor available for another attempt. A native recovery Retry reserves host
 capacity before replacing the predecessor in the ledger. It reuses that reservation through
-native startup. An ordinary Start publishes its starting state while waiting for capacity.
-An unproven process-tree exit during startup leaves the run in recovery.
+native startup. An ordinary Start publishes its starting state while waiting for capacity. If its
+caller cancels during that wait, the host releases the prepared run and records it as cancelled.
+An unproven process-tree exit during startup leaves the run in recovery. When Start or Retry
+replaces an acknowledged predecessor, shutdown waits for the successor or the restoration of the
+predecessor before closing the ledger.
 
 One local runtime host implements the transport-neutral run-host port. The host resolves
 capabilities, authorization, supervision, event delivery and evidence by run id. Gateway and tool
