@@ -295,13 +295,23 @@ const LOWERCASE_DAY_RE = /\b(?:today|tonight)\b(?!['’]s)/u;
 const GERMAN_DAY_RE = /(?:^[Hh]|(?<=\s)h)eute(?=$|[\s.,;:!?])/u;
 
 // A word keeps its hyphenated parts and its possessive ending, so "this week's format" names no week.
+// A non-breaking or typographic hyphen ("just‑this‑once") joins words as "-" does. An all-capital
+// word that reads like a pronoun ("the IT demonstration") is a name, so it keeps its capitals and
+// never counts as a subject.
 function phraseWords(text: string): readonly string[] {
-  return (
+  const words =
     text
       .normalize("NFC")
-      .toLowerCase()
-      .match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) ?? []
-  );
+      .replaceAll(/[\u2010\u2011]/gu, "-")
+      .match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) ?? [];
+  return words.map((word) => {
+    const lower = word.toLowerCase();
+    return isCapitalName(word, lower) && CLAUSE_SUBJECTS.has(lower) ? word : lower;
+  });
+}
+
+function isCapitalName(word: string, lower: string): boolean {
+  return word.length > 1 && word !== lower && word === word.toUpperCase();
 }
 
 // What may follow a time limit: the occasion it holds for (", just this once for the demonstration

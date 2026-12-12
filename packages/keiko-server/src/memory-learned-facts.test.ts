@@ -2804,6 +2804,16 @@ describe("what a forget covers (#4223)", () => {
       named: "Vergiss, dass ich Kork statt Filz wähle",
     },
     {
+      choice: "I chose cork over felt and IT support",
+      rejected: "Forget that I chose IT support",
+      named: "Forget that I chose cork over felt and IT support",
+    },
+    {
+      choice: "Ich wähle Kork statt Filz und ES Leisten",
+      rejected: "Vergiss, dass ich ES Leisten wähle",
+      named: "Vergiss, dass ich Kork statt Filz und ES Leisten wähle",
+    },
+    {
       choice: "I prefer spaces over tabs",
       rejected: "Forget that I prefer tabs",
       named: "Forget that I prefer spaces over tabs",

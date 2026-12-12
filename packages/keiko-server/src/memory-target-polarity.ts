@@ -92,7 +92,15 @@ function endsNegation(words: readonly string[], index: number): boolean {
 }
 
 function wordsOf(clause: string): readonly string[] {
-  return (clause.match(WORD_RE) ?? []).map((word) => word.toLowerCase());
+  return (clause.match(WORD_RE) ?? []).map(lowerWord);
+}
+
+// An all-capital word that reads like a pronoun ("IT support") is a name: it keeps its capitals, so
+// it never opens a clause.
+function lowerWord(word: string): string {
+  const lower = word.toLowerCase();
+  const name = word.length > 1 && word !== lower && word === word.toUpperCase();
+  return name && CLAUSE_STARTS.has(lower) ? word : lower;
 }
 
 function negatedClause(words: readonly string[]): boolean {
@@ -124,7 +132,7 @@ const OPTION_TOKEN_RE = /[\p{L}\p{N}'’-]+|,/gu;
 const LIST_COMMA = ",";
 
 function optionTokensOf(segment: string): readonly string[] {
-  return (segment.match(OPTION_TOKEN_RE) ?? []).map((word) => word.toLowerCase());
+  return (segment.match(OPTION_TOKEN_RE) ?? []).map(lowerWord);
 }
 
 // A purpose ("over felt for the walls") belongs to the option before it, and a list of rejected

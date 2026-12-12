@@ -575,6 +575,11 @@ describe("extractSalientMemories", () => {
     "Ich habe mich für die blaue Tasse entschieden, dieses Wochenende.",
     "Ich habe mich in diesem Sprint für die blaue Tasse entschieden.",
     "Für diese Reise, ich wähle die blaue Tasse.",
+    "I chose the blue mug, just this once for the IT demonstration.",
+    "Ich wähle die blaue Tasse, nur dieses Mal für die IT-Vorführung.",
+    "Ich wähle die blaue Tasse, nur dieses Mal für ES Leisten.",
+    "I chose the blue mug, just\u2011this\u2011once.",
+    "I chose the blue mug, just\u2010this\u2010once for the demonstration.",
   ])("keeps a one-time choice out with its whole sentence as evidence (%s)", async (text) => {
     const sentence = text.slice(0, -1);
     expect(await learn(text, [fact(sentence, sentence, { type: "decision" })])).toEqual([]);
