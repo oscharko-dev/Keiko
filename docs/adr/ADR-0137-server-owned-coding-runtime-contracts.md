@@ -417,7 +417,9 @@ generic "verification is not complete" request at the end of a run. Three facts 
   all (owner decision 2026-11-28): that run, the gap `no-check-run`, keeps the outcome its turn
   reported (`succeeded` stays `succeeded`), carries no failure code, and records the gap body-free as
   the `not-evidenced` continuation line; its task still hands the verification debt to the next
-  follow-up. The other gaps settle `failed` as above, and the settlement carries the concrete gap as
+  follow-up. The next actor inherits the outstanding check by the predecessor's run ID. A passing
+  check clears that obligation for its next follow-up. A different task on the same checkout keeps
+  its own verification state. The other gaps settle `failed` as above, and the settlement carries the concrete gap as
   the closed `verificationGap`: `check-failed`, `check-not-started` or `budget-exhausted` (a stored
   row of an older Keiko may still carry `no-check-run`, so the value and its column constraint
   stay), decided with the most concrete fact first: `check-failed`, then

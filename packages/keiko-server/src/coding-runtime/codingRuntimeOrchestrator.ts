@@ -2529,7 +2529,7 @@ export class CodingRuntimeOrchestrator {
   private readonly approvalExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // #3873: the verifications, human decisions and human waits of the runs this process started,
   // rolled up with the run host's counts on the settlement line.
-  private readonly effort = new CodingRuntimeRunEffortLedger();
+  private readonly effort: CodingRuntimeRunEffortLedger;
   private readonly operations: CodingRuntimeOperationCoordinator;
   // #3904 AC3: the succeeded run whose runtime is held so its newest turn can still be undone.
   private readonly undoWindow: CodingRuntimeUndoWindow;
@@ -2543,6 +2543,7 @@ export class CodingRuntimeOrchestrator {
     private description?: CodingRuntimeDescriptionSupport,
   ) {
     this.now = deps.now ?? ((): Date => new Date());
+    this.effort = new CodingRuntimeRunEffortLedger(deps.verificationDebt);
     // The run id becomes `authority.runId` inside the minted Authority Envelope, whose contract
     // admits only content-free evidence-safe labels; a raw UUID's hex segments are rejected there,
     // so the default identity is the approved `run-<decimal>` projection of the UUID's 128 bits.

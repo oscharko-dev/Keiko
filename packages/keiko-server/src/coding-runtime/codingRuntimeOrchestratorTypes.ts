@@ -40,7 +40,10 @@ import type { PendingResearchApprovals } from "./researchApprovalIssuance.js";
 import type { ResearchGrantRegistry } from "./researchGrantRegistry.js";
 import type { CodingRuntimeIssueIntake } from "./codingRuntimeIssueIntake.js";
 import type { CodingRuntimeRepositoryInstructionsPort } from "./codingRuntimeRepositoryInstructions.js";
-import type { CodingRuntimeHostRunEffort } from "./codingRuntimeRunEffort.js";
+import type {
+  CodingRuntimeHostRunEffort,
+  CodingRuntimeVerificationDebt,
+} from "./codingRuntimeRunEffort.js";
 import type { CodingRuntimeTerminalFacts } from "./codingRuntimeTerminalCause.js";
 
 export interface CodingRuntimeLaunchResolver {
@@ -119,6 +122,7 @@ export interface CodingRuntimeApprovalAuthority {
 
 export interface CodingRuntimeOrchestratorDeps {
   readonly history?: CodingRuntimeHistory | undefined;
+  readonly verificationDebt?: CodingRuntimeVerificationDebt | undefined;
   /**
    * Native session continuity (S02/S03, #3904): how the orchestrator asks a run to resume a task's
    * saved session or fork it, and learns whether the run's runtime holds the task's history itself.

@@ -213,6 +213,9 @@ export interface CodingRuntimeControlPlaneInput {
   /** The activated runtime's version facts, for the run's start line (#4359). */
   readonly runtimeVersion?: CodingWorkbenchRuntimeVersion | undefined;
   readonly historyStore?: UiStore | undefined;
+  readonly verificationDebt?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["verificationDebt"];
   /** The server's native session continuity service, shared with the runtime host. */
   readonly sessionContinuity?: CodingSessionContinuity | undefined;
   readonly issueIntake?: CodingRuntimeIssueIntake | undefined;
@@ -377,12 +380,20 @@ function sweepOrphanedRunState(input: CodingRuntimeControlPlaneInput): void {
   });
 }
 
-function controlPlaneHistory(
+function taskContinuityDependencies(
   input: CodingRuntimeControlPlaneInput,
-): CodingRuntimeHistory | undefined {
-  return input.historyStore === undefined
-    ? undefined
-    : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog);
+): Pick<
+  Parameters<typeof createCodingRuntimeOrchestrator>[0],
+  "history" | "sessionContinuity" | "verificationDebt"
+> {
+  return {
+    history:
+      input.historyStore === undefined
+        ? undefined
+        : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog),
+    sessionContinuity: input.sessionContinuity,
+    verificationDebt: input.verificationDebt,
+  };
 }
 
 // What the run host knows about the composed run: its effort roll-up and whether the tool profile
@@ -409,8 +420,7 @@ function createControlPlaneOrchestrator(
   launchResolver: CodingRuntimeLaunchResolver,
 ): CodingRuntimeOrchestrator {
   return createCodingRuntimeOrchestrator({
-    history: controlPlaneHistory(input),
-    sessionContinuity: input.sessionContinuity,
+    ...taskContinuityDependencies(input),
     issueIntake: input.issueIntake,
     deploymentCeiling: input.deploymentCeiling,
     manager,

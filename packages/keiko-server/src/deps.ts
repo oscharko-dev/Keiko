@@ -521,6 +521,10 @@ import {
   type CodingRuntimeEvidenceAggregator,
 } from "./coding-runtime/codingRuntimeEvidenceAggregator.js";
 import { CodingRuntimeEventHub } from "./coding-runtime/codingRuntimeEventHub.js";
+import {
+  createCodingRuntimeVerificationDebt,
+  type CodingRuntimeVerificationDebt,
+} from "./coding-runtime/codingRuntimeRunEffort.js";
 import type {
   CodingRunHost,
   CodingWorkbenchRuntimeControl,
@@ -5924,6 +5928,7 @@ function sharedCodingRuntimeServices(
     ...services,
     runtimeHost: localHost,
     admission: args.bundle.codingRunAdmission,
+    verificationDebt: createCodingRuntimeVerificationDebt(),
     runControls: createCodingRunControlDirectory<CodingWorkbenchRuntimeControl>(localHost?.forget),
     recoveryWindows: new Map(),
     wakeHosts: new Map(),
@@ -6007,6 +6012,7 @@ interface WorkbenchSlotSharedServices {
   readonly runtimeHost: ReturnType<typeof createLocalCodingRunHost> | undefined;
   readonly eventHub: CodingRuntimeEventHub;
   readonly admission: CodingRunAdmission;
+  readonly verificationDebt: CodingRuntimeVerificationDebt;
   readonly runControls: CodingRunControlDirectory<CodingWorkbenchRuntimeControl>;
   readonly recoveryWindows: Map<string, CodingRunWindowView>;
   readonly wakeHosts: Map<number, ScheduledWakeHost>;
@@ -6147,6 +6153,7 @@ function buildWorkbenchControlPlane(
     {
       workbenchSlot: slot,
       eventHub: shared.eventHub,
+      verificationDebt: shared.verificationDebt,
       claimContinuingTask: claimContinuingCodingTask(shared, slot),
       reserveStartingWorkspace: shared.admission.reserveStartingWorkspace,
       isDetachedRecovery: (runId): boolean => shared.runControls.forRun(runId) === undefined,
@@ -6347,6 +6354,7 @@ function resolveAssemblyCodingRuntimeHost(
 interface ControlPlaneSlot {
   readonly workbenchSlot: number;
   readonly eventHub: CodingRuntimeEventHub;
+  readonly verificationDebt: CodingRuntimeVerificationDebt;
   readonly claimContinuingTask: CodingRunAdmission["claim"];
   readonly reserveStartingWorkspace: CodingRunAdmission["reserveStartingWorkspace"];
   readonly actor?: boolean;
@@ -6397,6 +6405,7 @@ function buildUiCodingRuntimeControlPlane(
     diagnostics: args.options.diagnostics ?? defaultServerDiagnosticSink,
     activityLog: processServerLogSink(),
     eventHub: slot.eventHub,
+    verificationDebt: slot.verificationDebt,
     claimContinuingTask: slot.claimContinuingTask,
     reserveStartingWorkspace: slot.reserveStartingWorkspace,
     workbenchSlot: slot.workbenchSlot,

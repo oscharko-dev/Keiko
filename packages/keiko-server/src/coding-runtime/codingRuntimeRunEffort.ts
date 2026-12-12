@@ -283,6 +283,22 @@ export function elapsedMs(fromIso: string, toIso: string): number {
   return Number.isSafeInteger(elapsed) && elapsed > 0 ? elapsed : 0;
 }
 
+/** The same-process verification handoff of a settled run to its task's next run (#4492). */
+export interface CodingRuntimeVerificationDebt {
+  readonly has: (runId: string) => boolean;
+  readonly remember: (runId: string) => void;
+}
+
+export function createCodingRuntimeVerificationDebt(): CodingRuntimeVerificationDebt {
+  const debts = new Map<string, true>();
+  return {
+    has: (runId): boolean => debts.has(runId),
+    remember: (runId): void => {
+      retained(debts, runId, () => true as const, MAX_SETTLED_DEBTS);
+    },
+  };
+}
+
 /**
  * The orchestrator's share of a run's effort: verification summaries it ingested, operator
  * decisions it settled, and the time the run spent waiting on a human (awaiting an approval, or
@@ -291,9 +307,8 @@ export function elapsedMs(fromIso: string, toIso: string): number {
  */
 export class CodingRuntimeRunEffortLedger {
   private readonly runs = new Map<string, OrchestratorEffortRecord>();
-  // Settled runs that handed an inherited verification debt on (#4492), kept past `forget` so the
-  // task's next follow-up still owes the check; bounded like every record this process keeps.
-  private readonly settledDebts = new Map<string, true>();
+
+  constructor(private readonly settledDebts = createCodingRuntimeVerificationDebt()) {}
 
   begin(runId: string): void {
     this.runs.delete(runId);
@@ -322,7 +337,7 @@ export class CodingRuntimeRunEffortLedger {
    * so the task's next follow-up still owes the check although the run itself did not fail.
    */
   handVerificationDebtOn(runId: string): void {
-    retained(this.settledDebts, runId, () => true as const, MAX_SETTLED_DEBTS);
+    this.settledDebts.remember(runId);
   }
 
   /**
@@ -498,9 +513,7 @@ export class CodingRuntimeRunEffortLedger {
   }
 
   forget(runId: string): void {
-    if (this.carriesVerificationDebt(runId)) {
-      retained(this.settledDebts, runId, () => true as const, MAX_SETTLED_DEBTS);
-    }
+    if (this.carriesVerificationDebt(runId)) this.handVerificationDebtOn(runId);
     this.runs.delete(runId);
   }
 }
