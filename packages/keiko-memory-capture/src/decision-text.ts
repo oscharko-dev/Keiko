@@ -14,9 +14,15 @@ const ENGLISH_ACTION_OPENER = /^i\s+(?:select(?:ed)?|pick(?:ed)?)\s+/iu;
 const GERMAN_ACTION_OPENER = /^ich\s+(?:nehme|nahm)\s+/iu;
 const PICKUP_OPENER = /^i\s+pick(?:ed)?\s+up\b/iu;
 // Up to three words may stand before "für" ("Ich habe mich in diesem Sprint für Kork entschieden"),
-// but no negation: "Ich habe mich nicht für Kork entschieden" chooses nothing.
-const GERMAN_PERFECT_OPENER =
-  /^ich\s+habe\s+mich\s+(?:(?!(?:nicht|nie|kein\p{L}*|gegen)\b)[\p{L}\p{N}-]+\s+){0,3}?für\s+/iu;
+// but no negation or rejection: "Ich habe mich nicht für Kork entschieden" chooses nothing.
+const GERMAN_PERFECT_OPENER_RE = /^ich\s+habe\s+mich\s+((?:[\p{L}\p{N}-]+\s+){0,3}?)für\s+/iu;
+const GERMAN_PERFECT_REFUSAL_RE = /\b(?:nicht|nie|kein\p{L}*|gegen)\b/iu;
+
+function germanPerfectOpener(text: string): string | undefined {
+  const match = GERMAN_PERFECT_OPENER_RE.exec(text);
+  if (match === null || GERMAN_PERFECT_REFUSAL_RE.test(match[1] ?? "")) return undefined;
+  return match[0];
+}
 const GERMAN_PERFECT_CLOSER = /\bentschieden\b/iu;
 
 interface ChoiceOpening {
@@ -37,7 +43,7 @@ function finiteChoiceOpening(text: string): ChoiceOpening | undefined {
 function choiceOpening(text: string): ChoiceOpening | undefined {
   const finite = finiteChoiceOpening(text);
   if (finite !== undefined) return finite;
-  const perfect = GERMAN_PERFECT_OPENER.exec(text)?.[0];
+  const perfect = germanPerfectOpener(text);
   return perfect !== undefined && GERMAN_PERFECT_CLOSER.test(text.slice(perfect.length))
     ? { text: perfect, clear: true }
     : undefined;
@@ -65,7 +71,7 @@ function boundariesOf(sentence: string): readonly DecisionBoundary[] {
     if (
       unconditional ||
       finiteChoiceOpening(following) !== undefined ||
-      GERMAN_PERFECT_OPENER.test(following)
+      germanPerfectOpener(following) !== undefined
     ) {
       boundaries.push({ start: join.index, next, unconditional });
     }
