@@ -1266,14 +1266,15 @@ describe("pinned native OpenCode provider catalog", () => {
     "control: without the provider policy the catalog offers models that bypass the gateway",
     async () => {
       await withRun({ providerPolicy: "off" }, async (run) => {
-        await expect
-          .poll(async () => (await catalogModels(run)).length, { timeout: 15_000 })
-          .toBeGreaterThan(1);
-        const models = await catalogModels(run);
-        expect(models).toContain(GATEWAY_MODEL);
-        expect(models.some((model) => !model.startsWith(`${OPENCODE_RUNTIME_PROVIDER_ID}/`))).toBe(
-          true,
-        );
+        // The providers join the catalog one after the other, in no fixed order.
+        const offered = async (): Promise<{ gateway: boolean; bypass: boolean }> => {
+          const models = await catalogModels(run);
+          return {
+            gateway: models.includes(GATEWAY_MODEL),
+            bypass: models.some((model) => !model.startsWith(`${OPENCODE_RUNTIME_PROVIDER_ID}/`)),
+          };
+        };
+        await expect.poll(offered, { timeout: 15_000 }).toEqual({ gateway: true, bypass: true });
       });
     },
     120_000,
