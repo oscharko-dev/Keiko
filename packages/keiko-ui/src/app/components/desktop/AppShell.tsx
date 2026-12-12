@@ -25,11 +25,7 @@ import "@/lib/install-client-diagnostics";
 import { GlobalSupportReportAction } from "./SupportReportButton";
 import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
 import { useBackendHealth, type BackendHealth } from "./hooks/useBackendHealth";
-import {
-  useWindowTypeLimitNotice,
-  WindowTypeLimitNotice,
-  type WindowTypeLimitNoticeState,
-} from "./WindowTypeLimitNotice";
+import { useWindowTypeLimitNotice, type WindowTypeLimitNoticeState } from "./WindowTypeLimitNotice";
 import { AppShellBoundary } from "./AppShellBoundary";
 import { AppBootPlaceholder } from "./AppBootPlaceholder";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
@@ -49,6 +45,8 @@ import { type Cfg } from "./modals/PermControl";
 import { useChatSession } from "./hooks/useChatSession";
 import { useTheme } from "./hooks/useTheme";
 import { useWorkspace } from "./hooks/useWorkspace";
+import { NEW_WORKBENCH_CFG_KEY } from "./hooks/codingWorkbenchSlots";
+import type { RailOpenCount } from "./LeftRail";
 import {
   appendConnectorScope,
   appendConnectedScope,
@@ -326,6 +324,13 @@ export function LeftRailLoading({ error }: Readonly<DynamicOptionsLoadingProps>)
   return <div className="rail rail-left" aria-hidden="true" />;
 }
 
+// Owner decision 2026-12-12: the type-limit notice is reached only once a limit refused a window,
+// so it stays out of the first-load chunk like the dialogs above (Issue #1207 initial-page budget).
+const WindowTypeLimitNotice = dynamic(
+  () => import("./WindowTypeLimitNoticeView").then((mod) => mod.WindowTypeLimitNotice),
+  { ssr: false },
+);
+
 // Preserve the navigation's layout slot while the client shell loads its existing controls.
 // A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
 const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail), {
@@ -411,6 +416,20 @@ function deriveOpenTools(wins: readonly AppWindow[] | null): ReadonlySet<string>
     if (WIN_TYPES[w.type].tool === true) out.add(w.type);
   }
   return out;
+}
+
+/** How many Chat and Coding Workbench windows are open, for the Left Rail's launcher badges. */
+function railOpenCounts(
+  wins: readonly AppWindow[] | null,
+  limit: number,
+): { readonly chat: RailOpenCount; readonly coding: RailOpenCount } {
+  let chat = 0;
+  let coding = 0;
+  for (const win of wins ?? []) {
+    if (win.type === "chat") chat += 1;
+    else if (win.type === "coding") coding += 1;
+  }
+  return { chat: { open: chat, limit }, coding: { open: coding, limit } };
 }
 
 function dispatchWorkspaceSearchFocus(): void {
@@ -3232,6 +3251,17 @@ function AppShellInner(): ReactNode {
     [viewZoom, canFitView, ws.api],
   );
   const onOpenFiles = useCallback((): void => pick("files"), [pick]);
+  // The rail's Workbench launcher opens one more Workbench per click, like New chat: the first in
+  // slot 0, each further one in the lowest free slot, and past the limit the type-limit notice.
+  const onNewWorkbench = useCallback((): void => {
+    const createdId = ws.api.add("coding", { [NEW_WORKBENCH_CFG_KEY]: true });
+    if (createdId !== null) focusCreatedWindow(createdId);
+  }, [ws.api]);
+  const railCounts = useMemo(
+    () => railOpenCounts(ws.wins, parallelSessionLimit),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chromeWindowsSignature covers the window types the counts read; geometry-only frames must keep the counts' identity
+    [chromeWindowsSignature, parallelSessionLimit],
+  );
 
   // uiux-fix F008 C220 — some tool surfaces used to be full pages. Once the workspace is hydrated,
   // open their singleton window via the existing tool seam (idempotent: only when not already open)
@@ -3353,7 +3383,10 @@ function AppShellInner(): ReactNode {
                           openTools={openTools}
                           onTool={onTool}
                           onNewChat={onNewChat}
+                          onNewWorkbench={onNewWorkbench}
                           onOpenFiles={onOpenFiles}
+                          chatCount={railCounts.chat}
+                          workbenchCount={railCounts.coding}
                           theme={theme}
                           onToggleTheme={toggleTheme}
                         />
@@ -3368,7 +3401,9 @@ function AppShellInner(): ReactNode {
                         {/* Release 0.2.0 — rejected connect gesture (source limit reached). Mirrors the
                   AttachmentStrip rejection-alert pattern: local state + role="alert", inline. */}
                         <div className={styles.cmpSourceAlertStack}>
-                          <WindowTypeLimitNotice state={windowTypeLimit} wins={ws.wins} />
+                          {windowTypeLimit.refused === null ? null : (
+                            <WindowTypeLimitNotice state={windowTypeLimit} wins={ws.wins} />
+                          )}
                           <DiagnosticReadinessNotice health={backendHealth} />
                           <GlobalSupportReportAction />
                           {sourceConnectionNotice !== null && (

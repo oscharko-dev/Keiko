@@ -370,7 +370,11 @@ export async function openLiveDesktop(page: Page): Promise<void> {
 
 export async function openLiveWorkbench(page: Page, repositoryRoot: string): Promise<void> {
   await openLiveDesktop(page);
-  await ensureRailToolOpen(page, "Coding Workbench");
+  // The Workbench launcher opens one more Workbench per click, so it is clicked only while none is
+  // open (it carries no pressed state, unlike the tool buttons ensureRailToolOpen drives).
+  if ((await workbenchSurface(page).count()) === 0) {
+    await primaryRail(page).getByRole("button", { name: "Coding Workbench", exact: true }).click();
+  }
   await expect(workbenchSurface(page)).toBeVisible();
   await raiseWorkbench(page);
   await selectWorkbenchRepository(page, repositoryRoot);

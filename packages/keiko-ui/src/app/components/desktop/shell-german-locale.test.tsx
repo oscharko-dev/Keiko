@@ -27,6 +27,8 @@ import type { WorkspaceApi } from "./hooks/useWorkspace.types";
 import type { UseWorkspaceResult } from "./hooks/useWorkspace.types";
 import { cutResult } from "../../../test-utils/workspace-api-fixture";
 
+const NO_LAUNCHED = { open: 0, limit: 5 } as const;
+
 vi.mock("./WorkspaceShader", () => ({
   WorkspaceShader: (): null => null,
 }));
@@ -79,6 +81,9 @@ describe("left rail launch buttons under the German locale", () => {
         onTool={vi.fn()}
         onNewChat={vi.fn()}
         onOpenFiles={vi.fn()}
+        onNewWorkbench={vi.fn()}
+        chatCount={NO_LAUNCHED}
+        workbenchCount={NO_LAUNCHED}
         theme="dark"
         onToggleTheme={vi.fn()}
       />,

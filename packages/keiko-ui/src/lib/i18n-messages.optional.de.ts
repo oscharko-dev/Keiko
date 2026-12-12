@@ -2,6 +2,22 @@ import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 import type { OptionalWidgetMessageCatalog } from "./i18n-messages.optional.en";
 export const OPTIONAL_WIDGET_DE_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
+  "rail.openCount.chat": "{count} von {limit} Chats offen",
+  "rail.openCount.coding": "{count} von {limit} Coding Workbenches offen",
+  "rail.openCount.full": "Limit erreicht",
+  "workspace.typeLimit.chat.title": "{limit} Chats sind geöffnet",
+  "workspace.typeLimit.chat.body":
+    "Keiko hält bis zu {limit} Chats gleichzeitig offen. Schließe einen, dann öffnet sich dein neuer Chat an seiner Stelle. Ein geschlossener Chat bleibt im Chatverlauf.",
+  "workspace.typeLimit.coding.title": "{limit} Coding Workbenches sind geöffnet",
+  "workspace.typeLimit.coding.body":
+    "Keiko führt bis zu {limit} Coding Workbenches gleichzeitig aus. Schließe eine Workbench, deren Aufgabe erledigt ist, und öffne dann die neue.",
+  "workspace.typeLimit.list": "Geöffnete Fenster dieser Art",
+  "workspace.typeLimit.untitled": "{type} {index}",
+  "workspace.typeLimit.show": "Anzeigen",
+  "workspace.typeLimit.showNamed": "{title} anzeigen",
+  "workspace.typeLimit.replace": "Schließen und neu öffnen",
+  "workspace.typeLimit.replaceNamed": "{title} schließen und den neuen Chat öffnen",
+  "workspace.typeLimit.dismiss": "Jetzt nicht",
   "atlassianConnectors.action.unlock-user-anonymization":
     "Entsperren der Jira-Anonymisierung anfordern",
   "chat.jira.accountWrite.executingNode": "Beobachteter Eigentümerknoten des Auftrags",

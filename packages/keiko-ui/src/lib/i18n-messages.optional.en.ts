@@ -1,6 +1,22 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 export const OPTIONAL_WIDGET_EN_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
+  "rail.openCount.chat": "{count} of {limit} chats open",
+  "rail.openCount.coding": "{count} of {limit} Coding Workbenches open",
+  "rail.openCount.full": "Limit reached",
+  "workspace.typeLimit.chat.title": "{limit} chats are open",
+  "workspace.typeLimit.chat.body":
+    "Keiko keeps up to {limit} chats open at the same time. Close one and your new chat opens in its place. A closed chat stays in Chat History.",
+  "workspace.typeLimit.coding.title": "{limit} Coding Workbenches are open",
+  "workspace.typeLimit.coding.body":
+    "Keiko runs up to {limit} Coding Workbenches at the same time. Close a workbench whose task is done, then open the new one.",
+  "workspace.typeLimit.list": "Open windows of this kind",
+  "workspace.typeLimit.untitled": "{type} {index}",
+  "workspace.typeLimit.show": "Show",
+  "workspace.typeLimit.showNamed": "Show {title}",
+  "workspace.typeLimit.replace": "Close and open new",
+  "workspace.typeLimit.replaceNamed": "Close {title} and open the new chat",
+  "workspace.typeLimit.dismiss": "Not now",
   "atlassianConnectors.action.unlock-user-anonymization": "Request Jira anonymization unlock",
   "chat.jira.accountWrite.executingNode": "Observed task owner node",
   "chat.jira.accountWrite.unlockScope":

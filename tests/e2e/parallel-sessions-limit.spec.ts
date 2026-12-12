@@ -50,6 +50,70 @@ test("opens up to five Coding Workbenches and explains the sixth @smoke", async 
   fixture.assertValidRequests();
 });
 
+function primaryRail(page: Page): ReturnType<Page["getByRole"]> {
+  return page.getByRole("navigation", { name: "Primary workspace navigation" });
+}
+
+// Each rail state is captured in both themes: the badge must read in light and dark alike.
+async function captureRail(page: Page, name: string): Promise<void> {
+  if (SCREENSHOT_DIR === undefined) return;
+  const rail = primaryRail(page);
+  for (let pass = 0; pass < 2; pass += 1) {
+    const toggle = rail.getByRole("button", { name: /^(Light|Dark) mode$/u });
+    const next = (await toggle.getAttribute("aria-label")) ?? "";
+    const current = next === "Light mode" ? "dark" : "light";
+    await rail.screenshot({ path: `${SCREENSHOT_DIR}/${name}-${current}.png` });
+    await toggle.click();
+  }
+}
+
+test("counts open Workbenches on the rail launcher, next to New chat @smoke", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await page.goto("/");
+  const rail = primaryRail(page);
+  const launcher = rail.getByRole("button", { name: "Coding Workbench", exact: true });
+  const newChat = rail.getByRole("button", { name: "New chat", exact: true });
+  await expect(launcher).toBeVisible();
+  // Chat and Workbench sit together, each opening one more per click; Files keeps its own look.
+  await expect(newChat).toHaveAttribute("data-launcher", "chat");
+  await expect(launcher).toHaveAttribute("data-launcher", "coding");
+  await expect(launcher).not.toHaveAttribute("aria-describedby");
+  await captureRail(page, "rail-0-open");
+
+  // A click before hydration is ignored, so the first one is retried until the count shows.
+  await expect(async () => {
+    if ((await launcher.getAttribute("aria-describedby")) === null) await launcher.click();
+    await expect(launcher).toHaveAccessibleDescription("1 of 5 Coding Workbenches open", {
+      timeout: 2_000,
+    });
+  }).toPass({ timeout: 15_000 });
+  await captureRail(page, "rail-1-open");
+
+  for (let opened = 2; opened <= 3; opened += 1) {
+    await launcher.click();
+    await expect(launcher).toHaveAccessibleDescription(
+      `${String(opened)} of 5 Coding Workbenches open`,
+    );
+  }
+  await captureRail(page, "rail-3-open");
+  await capture(page, "rail-3-open-workspace");
+
+  for (let opened = 4; opened <= LIMIT; opened += 1) await launcher.click();
+  await expect(launcher).toHaveAccessibleDescription(
+    "5 of 5 Coding Workbenches open. Limit reached",
+  );
+  await expect(launcher).toHaveAttribute("data-full", "true");
+  await captureRail(page, "rail-5-open");
+
+  // Past the limit the launcher opens nothing and the notice explains why.
+  await launcher.click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "5 Coding Workbenches are open" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open another Workbench" })).toHaveCount(LIMIT);
+  fixture.assertValidRequests();
+});
+
 async function openChat(page: Page): Promise<void> {
   await page.getByRole("button", { name: "New chat", exact: true }).first().click();
   const dialog = page.getByRole("dialog", { name: "New Chat window" });
@@ -66,6 +130,9 @@ test("opens up to five chats and offers to close one for the sixth @smoke", asyn
     await openChat(page);
     await expect(chats).toHaveCount(opened);
   }
+  await expect(
+    primaryRail(page).getByRole("button", { name: "New chat", exact: true }),
+  ).toHaveAccessibleDescription("5 of 5 chats open. Limit reached");
   await openChat(page);
   const notice = page.getByRole("alert").filter({ hasText: "5 chats are open" });
   await expect(notice).toBeVisible();

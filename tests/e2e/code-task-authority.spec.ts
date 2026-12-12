@@ -482,7 +482,8 @@ async function repairAppSession(page: Page): Promise<void> {
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   const launcher = page.getByRole("button", { name: "Coding Workbench", exact: true });
   await expect(launcher).toBeVisible();
-  if ((await launcher.getAttribute("aria-pressed")) !== "true") await launcher.click();
+  // The launcher opens one more Workbench per click, so it is clicked only while none is open.
+  if ((await workbench(page).count()) === 0) await launcher.click();
   await expect(workbench(page)).toBeVisible();
 }
 

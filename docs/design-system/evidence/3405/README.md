@@ -1292,3 +1292,13 @@ catalog names the Workspace Trust window "Arbeitsbereichsvertrauen". The nine Ch
 in the Linux gates image with Node 26.13.1. The records were renewed from a clean export of
 `afd18b372`; the B1, B2 and B3 budgets passed and the Editor bundle record did not
 change.
+
+Parallel Coding Workbenches and the Chat cap (PR #4681) changed `api.ts` (every Workbench request
+names its slot) and the optional message catalogs (the type-limit notice and the rail launcher
+counts moved there). Because the main server now answers its workspace routes only to a
+launcher-paired browser (#4673), the suite's configuration pairs one browser in its global setup and
+the two capture contexts carry that session. On 2026-12-12 (UTC) the eight cases outside the
+`@real-bff-outage` journey passed in 2.2 minutes in a Linux container with Node 26.15.0, and
+`npm run check:update-ui-evidence` passes. Only the three records were kept, now binding the
+changed harness inputs too; the 14 committed screenshots and the updater assertions retain their
+existing values.

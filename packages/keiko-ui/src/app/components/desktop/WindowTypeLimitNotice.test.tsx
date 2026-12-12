@@ -12,10 +12,10 @@ import type { AppWindow } from "./windows/types";
 import type { WindowType } from "./windows/WindowsRegistry";
 import {
   useWindowTypeLimitNotice,
-  WindowTypeLimitNotice,
   type WindowTypeLimitNoticeApi,
   type WindowTypeLimitNoticeState,
 } from "./WindowTypeLimitNotice";
+import { WindowTypeLimitNotice } from "./WindowTypeLimitNoticeView";
 
 function win(type: WindowType, id: string, cfg: AppWindow["cfg"] = {}): AppWindow {
   return { id, type, x: 0, y: 0, w: 10, h: 10, z: 1, cfg, max: false };
@@ -35,17 +35,25 @@ interface Harness {
   readonly container: HTMLElement;
 }
 
-function renderNotice(initial: readonly AppWindow[] = FIVE_CHATS): Harness {
+function renderNotice(
+  initial: readonly AppWindow[] = FIVE_CHATS,
+  closeHeld = false,
+): Harness & { readonly finishClose: (id: string) => void } {
   let latest: WindowTypeLimitNoticeState | null = null;
+  let removeWindow: ((id: string) => void) | null = null;
   const api = { add: vi.fn(() => "chat-new"), close: vi.fn(), restore: vi.fn() };
   function Host(): ReactElement {
     const [wins, setWins] = useState<readonly AppWindow[]>(initial);
+    removeWindow = (id): void => {
+      setWins((current) => current.filter((candidate) => candidate.id !== id));
+    };
     const workspaceApi: WindowTypeLimitNoticeApi = {
       add: api.add,
       restore: api.restore,
       close: (id) => {
         api.close(id);
-        setWins((current) => current.filter((candidate) => candidate.id !== id));
+        // A held close (a draft or a connection teardown) lands later, through finishClose.
+        if (!closeHeld) removeWindow?.(id);
       },
     };
     const state = useWindowTypeLimitNotice(workspaceApi, wins);
@@ -69,6 +77,9 @@ function renderNotice(initial: readonly AppWindow[] = FIVE_CHATS): Harness {
     },
     api,
     container: view.container,
+    finishClose: (id): void => {
+      act(() => removeWindow?.(id));
+    },
   };
 }
 
@@ -145,6 +156,30 @@ describe("WindowTypeLimitNotice", () => {
     expect(h.api.add).toHaveBeenCalledExactlyOnceWith("chat", cfg);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(stageReports().at(-1)).toMatchObject({ phase: "settled", navigationOutcome: "applied" });
+  });
+
+  // Codex review of #4681: a close the window held back used to open the refused chat after the
+  // person had already dismissed the notice.
+  it("opens nothing when a held close lands after the notice was dismissed or replaced", () => {
+    const h = renderNotice(FIVE_CHATS, true);
+    act(() => h.state().report("chat", 5));
+    fireEvent.click(screen.getByRole("button", { name: "Close Budget and open the new chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    h.finishClose("chat-e");
+    expect(h.api.add).not.toHaveBeenCalled();
+
+    act(() => h.state().report("chat", 5));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close Release notes and open the new chat" }),
+    );
+    act(() => h.state().report("chat", 5));
+    h.finishClose("chat-b");
+    expect(h.api.add).not.toHaveBeenCalled();
+    expect(
+      stageReports().map((report) =>
+        report.phase === "settled" ? report.navigationOutcome : report.phase,
+      ),
+    ).toEqual(["started", "cancelled", "started", "dropped", "started"]);
   });
 
   it("records a failed reopen when the slot was taken again before the chat could open", () => {
