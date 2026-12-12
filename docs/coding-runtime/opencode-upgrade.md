@@ -148,6 +148,15 @@ the previous runtime packages republished), and nothing needs migrating:
 - A refused or missing entry is never an error for the task: the run starts a fresh native session
   with the task's Coding History as context, and `coding-runtime.session-continuity` records the
   closed reason.
+- Retention copies the runtime's database because OpenCode's public session export carries only a
+  session and its messages, while Keiko's scheduled wakes read and edit the runtime's `automation`
+  rows in the retained copy. Since 2.5.1 OpenCode also offers `GET
+/api/experimental/session/{id}/export` and `POST /api/experimental/session/import`, which accept
+  older releases' exports and would let a retained session survive an upgrade. Retention moves to
+  them, replacing the database copy rather than running beside it, once they leave `experimental`
+  and carry everything a retained task needs, its automations included. Until then a new table or a
+  new row class still fails the persistence contract (step 6) and the retention audit, so an
+  automated bump cannot pass with state nobody classified.
 - Tasks, Coding History, selected models, workspace bindings and credentials are Keiko's own,
   version-independent state. An upgrade or a rollback leaves them as they are.
 - A runtime that presents an unpinned version, or a digest that differs from its pin, is refused
