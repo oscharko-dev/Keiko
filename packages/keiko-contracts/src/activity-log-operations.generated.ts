@@ -11612,6 +11612,8 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "dispatched",
           "coalesced",
           "superseded",
+          "pruned",
+          "orphan-pruned",
           "blocked",
           "generated",
           "failed",
