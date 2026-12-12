@@ -23,8 +23,9 @@ import type { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
 import {
+  checkoutReservation,
   createProductionTaskBranchPort,
-  type ProductionTaskBranchCheckoutGuard,
+  type ProductionCheckoutMutationGuard,
 } from "./productionTaskBranchPort.js";
 import type { GitDeliveryDescriptionAuthorityMintRequest } from "../gitDelivery/runBoundAuthority.js";
 import { createProductionCiObservationService } from "./productionCiObservationRuntime.js";
@@ -257,7 +258,7 @@ export interface ProductionCodingRuntimeResolverInput {
    * `verifiedCommit.governedTaskBranch`; absent, a run cannot be given a task branch.
    */
   readonly governedTaskBranches?: GovernedTaskBranches | undefined;
-  readonly taskBranchCheckoutGuard?: ProductionTaskBranchCheckoutGuard | undefined;
+  readonly checkoutMutationGuard?: ProductionCheckoutMutationGuard | undefined;
   /** Moves a run's Coding History task onto the task branch the run adopted (#4491). */
   readonly followTaskBranchInHistory?: ((runId: string, branch: string) => void) | undefined;
   readonly backend: ProductionRuntimeBackendResolver;
@@ -1010,23 +1011,6 @@ function codeTaskDeliveryPolicyAllows(
   return mode !== undefined && codingWorkbenchCodeTaskDeliveryEffectFor(mode, action) === "allowed";
 }
 
-function commitServiceFor(
-  input: ProductionCodingRuntimeResolverInput,
-  context: CodingRuntimeTrustedContext,
-  minted: MintedRuntime,
-  authority: CodingRuntimeAuthorityService,
-  signal: AbortSignal,
-): VerifiedCommitService | undefined {
-  return createProductionVerifiedCommitService(input.verifiedCommit, {
-    runId: minted.authorityRef.runId,
-    envelopeDigest: minted.authorityRef.envelopeDigest,
-    context,
-    signal,
-    stillAuthorized: () => runtimeMutationLive(input, context, minted, authority),
-    policyAllowsWithoutApproval: (action) => codeTaskDeliveryPolicyAllows(authority, action),
-  });
-}
-
 function folderRuntimeServices(): RuntimeGitServices {
   return {
     ciRepairBudget: undefined,
@@ -1057,6 +1041,34 @@ function runtimeGitServices(
     : repositoryRuntimeServices(...args);
 }
 
+function repositoryRuntimeBinding(
+  input: ProductionCodingRuntimeResolverInput,
+  context: CodingRuntimeTrustedContext,
+  minted: MintedRuntime,
+  authority: CodingRuntimeAuthorityService,
+  signal: AbortSignal,
+): VerifiedCommitRuntimeBinding {
+  const { checkoutMutationGuard } = input;
+  const { runId } = minted.authorityRef;
+  const checkout =
+    checkoutMutationGuard === undefined
+      ? undefined
+      : checkoutReservation({
+          ...checkoutMutationGuard,
+          runId,
+          workspaceRoot: context.workspaceRoot,
+        });
+  return {
+    runId,
+    reserveCheckoutMutation: checkout?.reserve,
+    envelopeDigest: minted.authorityRef.envelopeDigest,
+    context,
+    signal,
+    stillAuthorized: (): boolean => runtimeMutationLive(input, context, minted, authority),
+    policyAllowsWithoutApproval: (action) => codeTaskDeliveryPolicyAllows(authority, action),
+  };
+}
+
 function repositoryRuntimeServices(
   input: ProductionCodingRuntimeResolverInput,
   context: CodingRuntimeTrustedContext,
@@ -1066,15 +1078,11 @@ function repositoryRuntimeServices(
   onRuntimeEvent: (event: CodingWorkbenchRuntimeEvent) => void,
   notifyVerifiedHeadAdvanced: (runId: string) => void,
 ): RuntimeGitServices {
-  const binding: VerifiedCommitRuntimeBinding = {
-    runId: minted.authorityRef.runId,
-    envelopeDigest: minted.authorityRef.envelopeDigest,
-    context,
-    signal,
-    stillAuthorized: (): boolean => runtimeMutationLive(input, context, minted, authority),
-    policyAllowsWithoutApproval: (action) => codeTaskDeliveryPolicyAllows(authority, action),
-  };
-  const verifiedCommitService = commitServiceFor(input, context, minted, authority, signal);
+  const binding = repositoryRuntimeBinding(input, context, minted, authority, signal);
+  const verifiedCommitService = createProductionVerifiedCommitService(
+    input.verifiedCommit,
+    binding,
+  );
   const { ciRepairBudget, ciObservationService } = runtimeCiServices(
     input,
     binding,
@@ -1140,7 +1148,7 @@ function taskBranchPortFor(
 ): RuntimeGitTaskBranchPort | undefined {
   if (input.governedTaskBranches === undefined) return undefined;
   const { runId, context } = binding;
-  const checkoutGuard = input.taskBranchCheckoutGuard;
+  const checkoutGuard = input.checkoutMutationGuard;
   return createProductionTaskBranchPort({
     workspaceId: context.workspaceId,
     lifecycle: input.workspaceAuthority.workspaceLifecycle,

@@ -60,7 +60,11 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import { CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { CODING_RUNTIME_GIT_MAX_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
-import { createCodingRuntimeSnapshotStore } from "../coding-runtime/codingRuntimeSnapshotStore.js";
+import {
+  createCodingRuntimeRunStore,
+  createCodingRuntimeSnapshotStore,
+} from "../coding-runtime/codingRuntimeSnapshotStore.js";
+import { createCodingRunAdmission } from "../coding-runtime/codingRunAdmission.js";
 import { runMigrations } from "../store/schema.js";
 import { createVerifiedCommitService } from "./verifiedCommitService.js";
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
@@ -403,6 +407,149 @@ async function claim(proposalId: string): Promise<GitDeliveryApprovalClaim> {
   if (approval === undefined) throw new Error("approval unavailable");
   return approval;
 }
+
+function sharedHeadReservation(): {
+  readonly addLivePeer: () => void;
+  readonly workspaceHeld: () => boolean;
+  readonly holdPeerEffect: () => () => void;
+  readonly reserveCheckoutMutation: () => (() => void) | undefined;
+} {
+  const ledger = createCodingRuntimeRunStore(db);
+  const admission = createCodingRunAdmission();
+  const owner = ledger.get("run-1");
+  if (owner === undefined) throw new Error("owner unavailable");
+  return {
+    addLivePeer: (): void => {
+      ledger.forWorkbench(1).create({ ...owner, runId: "run-2" });
+    },
+    workspaceHeld: (): boolean => admission.branchChangeInProgress(root),
+    holdPeerEffect: (): (() => void) => {
+      const release = admission.reserveBranchChange({
+        runId: "outside-effect",
+        workspaceRoot: root,
+      });
+      if (release === undefined) throw new Error("peer checkout reservation unavailable");
+      return release;
+    },
+    reserveCheckoutMutation: (): (() => void) | undefined =>
+      ledger.hasBlockingWorkspaceRun(owner.workspaceDigest, owner.runId)
+        ? undefined
+        : admission.reserveBranchChange({ runId: owner.runId, workspaceRoot: root }),
+  };
+}
+
+describe("verified commit ownership of a shared HEAD", () => {
+  it("keeps the approved signed commit from moving a live peer's shared HEAD", async () => {
+    const shared = sharedHeadReservation();
+    const before = git(["rev-parse", "HEAD"]);
+    const guarded = { ...options, reserveCheckoutMutation: shared.reserveCheckoutMutation };
+    service = createVerifiedCommitService(guarded);
+    const proposalId = await verifiedProposal();
+    const approval = await claim(proposalId);
+    shared.addLivePeer();
+
+    await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+      status: "blocked",
+      reason: "authority-denied",
+    });
+    expect(git(["rev-parse", "HEAD"])).toBe(before);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        op: "git.verified-commit",
+        correlationId: "verified-commit-test",
+        extra: expect.objectContaining({ state: "blocked", reason: "authority-denied" }),
+      }),
+    );
+    expect(events.some((event) => event.extra?.phase === "write-ahead")).toBe(false);
+  });
+
+  it("retries the same approval once after a peer releases the shared HEAD", async () => {
+    const shared = sharedHeadReservation();
+    const guarded = { ...options, reserveCheckoutMutation: shared.reserveCheckoutMutation };
+    service = createVerifiedCommitService(guarded);
+    const proposalId = await verifiedProposal();
+    const approval = await claim(proposalId);
+    const before = git(["rev-parse", "HEAD"]);
+    const release = shared.holdPeerEffect();
+    try {
+      await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+        status: "blocked",
+        reason: "authority-denied",
+      });
+      expect(git(["rev-parse", "HEAD"])).toBe(before);
+      expect(service.review(proposalId)).toBeDefined();
+      expect(service.matchesApproval(proposalId, approval)).toBe(true);
+    } finally {
+      release();
+    }
+
+    const retry = service.execute(proposalId, approval);
+    const replay = service.execute(proposalId, approval);
+    await expect(retry).resolves.toMatchObject({ status: "succeeded" });
+    await expect(replay).resolves.toBeUndefined();
+    expectLastCommitSigned();
+    expect(git(["rev-list", "--count", "dev..HEAD"])).toBe("1");
+  });
+
+  it("retries the same opaque execution lease once after a peer releases the shared HEAD", async () => {
+    const shared = sharedHeadReservation();
+    const guarded = { ...options, reserveCheckoutMutation: shared.reserveCheckoutMutation };
+    service = createVerifiedCommitService(guarded);
+    const proposalId = await verifiedProposal();
+    const approval = await claim(proposalId);
+    const lease = service.consumeApproval(proposalId, approval);
+    if (lease === undefined) throw new Error("execution lease unavailable");
+    const release = shared.holdPeerEffect();
+    try {
+      await expect(service.executeApproved(proposalId, lease)).resolves.toMatchObject({
+        status: "blocked",
+        reason: "authority-denied",
+      });
+    } finally {
+      release();
+    }
+
+    const retry = service.executeApproved(proposalId, lease);
+    const replay = service.executeApproved(proposalId, lease);
+    await expect(retry).resolves.toMatchObject({ status: "succeeded" });
+    await expect(replay).resolves.toBeUndefined();
+    expectLastCommitSigned();
+    expect(git(["rev-list", "--count", "dev..HEAD"])).toBe("1");
+  });
+
+  it("holds the shared HEAD reservation through the real signed effect and successful receipt", async () => {
+    const shared = sharedHeadReservation();
+    const actual = await vi.importActual<typeof import("./execution.js")>("./execution.js");
+    const held: boolean[] = [];
+    const guarded = {
+      ...options,
+      reserveCheckoutMutation: shared.reserveCheckoutMutation,
+      snapshots: {
+        ...options.snapshots,
+        recordVerifiedCommit: (
+          ...args: Parameters<typeof options.snapshots.recordVerifiedCommit>
+        ): void => {
+          if (args[0].status === "succeeded") held.push(shared.workspaceHeld());
+          options.snapshots.recordVerifiedCommit(...args);
+        },
+      },
+    };
+    service = createVerifiedCommitService(guarded);
+    const proposalId = await verifiedProposal();
+    const approval = await claim(proposalId);
+    vi.mocked(executeGovernedMutation).mockImplementationOnce((...args) => {
+      held.push(shared.workspaceHeld());
+      return actual.executeGovernedMutation(...args);
+    });
+
+    const result = await service.execute(proposalId, approval);
+    expect(result?.status, JSON.stringify(events)).toBe("succeeded");
+    expectLastCommitSigned();
+    expect(options.snapshots.get("run-1")?.verifiedCommitResult).toEqual(result);
+    expect(held).toEqual([true, true]);
+    expect(shared.workspaceHeld()).toBe(false);
+  });
+});
 
 describe("#3386 AC11 — readVerifiedCommitReview never consults gitChangeSnapshotService", () => {
   it("builds the interactive staged-diff review without ever constructing the PR-snapshot service", async () => {

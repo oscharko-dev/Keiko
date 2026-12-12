@@ -42,6 +42,10 @@ import {
   HumanWriteGateTimeoutError,
   runHumanWorkspaceWrite,
 } from "../coding-runtime/nativeWriteGate.js";
+import {
+  withReservedCodingCheckout,
+  type ReserveCodingCheckout,
+} from "../coding-runtime/codingRunAdmission.js";
 import { recordWriteGateTimeout } from "../coding-runtime/opencodeRevert.js";
 import { parsePorcelainV2Branch, type PorcelainV2Status } from "../gitPorcelainStatus.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
@@ -49,6 +53,7 @@ import { settleCapCutStatus, type BoundedStatusLog } from "../gitStatusBounded.j
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
+import { logGitDeliveryNoSpawnRefusal } from "./execution.js";
 import {
   configuredSyncRemote,
   connectedSyncDestination,
@@ -90,6 +95,8 @@ export interface GitDeliverySyncSeams {
   readonly maxBytes?: number | undefined;
   readonly timeoutMs?: number | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
+  readonly reserveCheckoutMutation?: ReserveCodingCheckout | undefined;
+  readonly adoptSuccessfulPull?: (() => Promise<void>) | undefined;
   readonly githubCredentialWebUrls?:
     ((correlationId?: string) => readonly string[] | undefined) | undefined;
   readonly githubNativeSync?: GitHubNativeSyncDeps | undefined;
@@ -839,6 +846,43 @@ export async function runSyncExecute(
 ): Promise<SyncExecuteResult> {
   const preview = preflight ?? (await buildSyncPreview(operation, repoRoot, remote, seams));
   if (!preview.executable) return blockedResultFor(preview);
+  return operation === "pull"
+    ? runReservedPull(preview, repoRoot, remote, seams)
+    : runAdmittedSync(operation, preview, repoRoot, remote, seams);
+}
+
+function runReservedPull(
+  preview: GitSyncPreview,
+  repoRoot: string,
+  remote: string | undefined,
+  seams: GitDeliverySyncSeams,
+): Promise<SyncExecuteResult> {
+  return withReservedCodingCheckout(
+    repoRoot,
+    seams.reserveCheckoutMutation,
+    async (admitted, effectRoot) => {
+      if (!admitted) {
+        logGitDeliveryNoSpawnRefusal(
+          seams.activityLog ?? processServerLogSink(),
+          "pull",
+          seams.correlationId,
+        );
+        return authorityStoppedResultFor(preview);
+      }
+      const result = await runAdmittedSync("pull", preview, effectRoot, remote, seams);
+      if (result.outcome === "succeeded") await seams.adoptSuccessfulPull?.();
+      return result;
+    },
+  );
+}
+
+async function runAdmittedSync(
+  operation: GitSyncOperation,
+  preview: GitSyncPreview,
+  repoRoot: string,
+  remote: string | undefined,
+  seams: GitDeliverySyncSeams,
+): Promise<SyncExecuteResult> {
   const authority = { denied: false };
   const checkAuthority = (): boolean => {
     authority.denied ||= seams.beforeRemoteDispatch?.() === false;

@@ -841,7 +841,12 @@ async function runSync(
     kind,
     root,
     remote,
-    { ...seams, beforeRemoteDispatch: approval.current, destinationPin },
+    {
+      ...seams,
+      reserveCheckoutMutation: context.deps.reserveCodingCheckoutMutation,
+      beforeRemoteDispatch: approval.current,
+      destinationPin,
+    },
     before,
   );
   if (changed.destination) return CHANGED_SINCE_REVIEW;
@@ -1362,8 +1367,7 @@ type CheckoutGit = (
 type ObserveGit = (base: GitProcessRunner) => GitProcessRunner;
 
 /** Git on the connected repository for a checkout; the caller hands it an observed runner. */
-function checkoutGit(context: ChatGitWriteContext): CheckoutGit {
-  const root = context.workspace.root;
+function checkoutGit(context: ChatGitWriteContext, root = context.workspace.root): CheckoutGit {
   return (run, args, expectedExitCodes, timeoutMs = PULL_REQUEST_CHECKOUT_TIMEOUT_MS) =>
     run([...GIT_BASE_ARGS, "-C", root, ...args], {
       cwd: root,
@@ -1439,16 +1443,22 @@ async function switchFetched(
   // The switch runs as the person's own pull does, their configuration applying and hooks off, and
   // is not held to the fetch's short time: a checkout of a large tree takes as long as it takes.
   return switchToPullRequestBranch({
+    reserveCheckoutMutation: context.deps.reserveCodingCheckoutMutation,
     root: context.workspace.root,
     branch,
     sha,
     activityLog: log,
     correlationId: context.correlationId,
-    run: (args) =>
-      runWith(observe(gitWorktreeWriteRunner), args, [], PULL_REQUEST_SWITCH_TIMEOUT_MS),
-    ignoredInTheWay: () =>
+    run: (args, root) =>
+      checkoutGit(context, root)(
+        observe(gitWorktreeWriteRunner),
+        args,
+        [],
+        PULL_REQUEST_SWITCH_TIMEOUT_MS,
+      ),
+    ignoredInTheWay: (root) =>
       ignoredFileWouldBeWritten(observe(defaultGitProcessRunner), sha, {
-        cwd: context.workspace.root,
+        cwd: root,
         maxBytes: 1_048_576,
         timeoutMs: SWITCH_CHECK_TIMEOUT_MS,
       }),

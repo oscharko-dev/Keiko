@@ -19,6 +19,26 @@ export interface CodingRunAdmission {
   readonly reserveBranchChange: (checkout: CodingRunBranchCheckout) => (() => void) | undefined;
 }
 
+export type CodingCheckoutRelease = (() => void) & { readonly canonicalRoot?: string | undefined };
+export type ReserveCodingCheckout = (workspaceRoot: string) => CodingCheckoutRelease | undefined;
+
+/** Keeps the checkout reservation until the effect and its adoption or rollback have settled. */
+export async function withReservedCodingCheckout<Result>(
+  workspaceRoot: string,
+  reserveCheckout: ReserveCodingCheckout | undefined,
+  execute: (admitted: boolean, workspaceRoot: string) => Result | Promise<Result>,
+): Promise<Result> {
+  const release = reserveCheckout?.(workspaceRoot);
+  try {
+    return await execute(
+      reserveCheckout === undefined || release !== undefined,
+      release?.canonicalRoot ?? workspaceRoot,
+    );
+  } finally {
+    release?.();
+  }
+}
+
 function reserve<Value>(
   reservations: Map<string, Value>,
   key: string,

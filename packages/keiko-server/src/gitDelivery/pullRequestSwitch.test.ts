@@ -74,6 +74,21 @@ describe("the pull request switch", () => {
     expect(PULL_REQUEST_SWITCH_TIMEOUT_MS).toBeGreaterThanOrEqual(10 * 60_000);
   });
 
+  it("does not switch a checkout held by a Workbench run", async () => {
+    const run = vi.fn(() => Promise.resolve(git({})));
+    const held = { ...request(run), reserveCheckoutMutation: (): undefined => undefined };
+    await expect(switchToPullRequestBranch(held)).resolves.toEqual({
+      outcome: "blocked",
+      reason: "authority-denied",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(sink.events.at(-1)).toMatchObject({
+      op: "git.delivery.dispatch.no-spawn",
+      correlationId: "corr-switch",
+      extra: { operation: "branch-switch" },
+    });
+  });
+
   it("records a completed switch with its duration and exit code", async () => {
     const result = await switchToPullRequestBranch(request(() => Promise.resolve(git({}))));
     expect(result).toEqual({ outcome: "completed" });

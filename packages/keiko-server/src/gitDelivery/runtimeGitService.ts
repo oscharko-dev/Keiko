@@ -894,11 +894,11 @@ export class RuntimeGitService {
       correlationId: context.correlationId,
       activityLog: this.options.execution?.activityLog,
       beforeRemoteDispatch: () => context.stillAuthorized(),
+      reserveCheckoutMutation: this.options.reserveCheckoutMutation,
+      adoptSuccessfulPull: () => this.recordWrittenHead(context),
     };
     const before = await buildSyncPreview(operation, root, undefined, seams);
     const result = await runSyncExecute(operation, root, undefined, seams, before);
-    if (operation === "pull" && result.outcome === "succeeded")
-      await this.recordWrittenHead(context);
 
     persistGitSyncResult(this.options.mutationDeps, {
       operation,

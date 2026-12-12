@@ -101,8 +101,12 @@ acknowledged predecessor and retains its task lineage in the transaction that cr
   execution and can proceed on disjoint files. A command with unknown write targets claims the
   whole checkout. The host releases these claims after it proves the run's tree has exited.
   Undo and Restore check peer claims and hold the checkout through their file and index changes.
-  The governed branch operation reserves the checkout through adoption or rollback. A conflicting
-  start or branch change returns the existing workspace conflict. Git also enforces its index lock.
+  Governed branch changes, verified commits and pulls reserve the checkout through adoption or
+  rollback. A preparing, live or unreaped peer blocks a HEAD change in that checkout. A new run
+  cannot enter while the reservation is held. Registered aliases resolve to the same physical
+  checkout, and Git acts on that proved directory. A checkout refusal leaves a verified commit's
+  proposal and approval eligible for retry while they remain valid. Git reads and operations on
+  other checkouts remain available. Git also enforces its index lock.
   Worktree creation remains an explicit action.
 
 ## Verification

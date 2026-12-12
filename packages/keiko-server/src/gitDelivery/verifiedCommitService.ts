@@ -52,6 +52,7 @@ import {
   gitDeliveryActivityFailureKind,
   readStagedConflictMarkerFileCountFor,
 } from "./execution.js";
+import { withReservedCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
 import {
   readVerifiedCommitFacts,
   sameVerifiedCommitFacts,
@@ -1113,14 +1114,19 @@ class VerifiedCommitController implements VerifiedCommitService {
     guard?: { readonly check: () => boolean; readonly signal?: AbortSignal | undefined },
   ): Promise<VerifiedCommitResult | undefined> {
     const consumed = this.executionLeases.get(lease);
-    this.executionLeases.delete(lease);
     const proposal = this.review(proposalId);
-    if (consumed?.proposalId !== proposalId || proposal === undefined || this.executing)
+    if (consumed?.proposalId !== proposalId || proposal === undefined) {
+      this.executionLeases.delete(lease);
       return undefined;
+    }
+    if (this.executing) return undefined;
     this.executing = true;
     const governed = guardedProposal(proposal, guard);
     try {
-      return await this.executeConsumed(governed, consumed.claim);
+      return await this.withCheckout(governed, () => {
+        this.executionLeases.delete(lease);
+        return this.executeConsumed(governed, consumed.claim);
+      });
     } catch (error) {
       return this.admissionFailure(governed, error);
     } finally {
@@ -1196,9 +1202,31 @@ class VerifiedCommitController implements VerifiedCommitService {
     proposal: VerifiedCommitProposal,
     approval: GitDeliveryApprovalClaim | undefined,
   ): Promise<VerifiedCommitResult> {
-    const { context, binding } = proposal;
     const blocked = await this.preflightBlock(proposal);
     if (blocked !== undefined) return blocked;
+    return this.withCheckout(proposal, () => this.consumeAndExecute(proposal, approval));
+  }
+
+  private withCheckout(
+    proposal: VerifiedCommitProposal,
+    execute: () => Promise<VerifiedCommitResult> | VerifiedCommitResult,
+  ): Promise<VerifiedCommitResult> {
+    const { context, binding } = proposal;
+    return withReservedCodingCheckout(
+      context.workspace.root,
+      this.options.reserveCheckoutMutation,
+      (admitted) =>
+        admitted ? execute() : this.record(context, binding, "blocked", "authority-denied"),
+    );
+  }
+
+  private consumeAndExecute(
+    proposal: VerifiedCommitProposal,
+    approval: GitDeliveryApprovalClaim | undefined,
+  ): Promise<VerifiedCommitResult> | VerifiedCommitResult {
+    const { context, binding } = proposal;
+    if (!this.contextIsCurrent(context))
+      return this.record(context, binding, "blocked", "authority-denied");
     if (this.options.policyAllowsWithoutApproval?.("commit") === true) {
       this.log(context, "approval", {
         proposalId: binding.proposalId,
@@ -1226,6 +1254,8 @@ class VerifiedCommitController implements VerifiedCommitService {
     // caller's own checks and this call still gets one last live look before the effect.
     const blocked = await this.preflightBlock(proposal);
     if (blocked !== undefined) return blocked;
+    if (!this.contextIsCurrent(context) || this.review(binding.proposalId) === undefined)
+      return this.record(context, binding, "blocked", "authority-denied");
     if (!claim.required && this.options.policyAllowsWithoutApproval?.("commit") !== true)
       return this.record(context, binding, "blocked", "approval-invalid");
     // Only Full access admits a failed verification, so a mode lowered after the proposal turns the

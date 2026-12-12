@@ -230,12 +230,16 @@ interface SyncDispatchResult {
 }
 
 async function dispatchSync(input: SyncDispatchInput): Promise<SyncDispatchResult> {
+  const seams = {
+    ...input.seams,
+    reserveCheckoutMutation: input.deps.reserveCodingCheckoutMutation,
+  };
   if (input.authority === undefined) {
     const result = await runSyncExecute(
       input.operation,
       input.workspace.root,
       input.remote,
-      input.seams,
+      seams,
       input.before,
     );
     return { result };
@@ -272,7 +276,7 @@ async function dispatchSync(input: SyncDispatchInput): Promise<SyncDispatchResul
     input.operation,
     input.workspace.root,
     input.remote,
-    { ...input.seams, beforeRemoteDispatch },
+    { ...seams, beforeRemoteDispatch },
     input.before,
   );
   if (denialCapture.result === undefined) return { result };

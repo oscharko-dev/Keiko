@@ -509,7 +509,12 @@ import {
 import {
   createCodingRunAdmission,
   type CodingRunAdmission,
+  type ReserveCodingCheckout,
 } from "./coding-runtime/codingRunAdmission.js";
+import {
+  checkoutReservation,
+  type ProductionCheckoutMutationGuard,
+} from "./coding-runtime/productionTaskBranchPort.js";
 import { bindDepsRoot } from "./request-deps-root.js";
 import { boundSnapshotWorkspace } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
 import {
@@ -1024,6 +1029,8 @@ export interface UiHandlerDeps
   // Activity-log port shared with domain adapters. Production always wires the process sink;
   // tests may inject a recorder or omit it when the exercised path emits no activity.
   readonly activityLog?: ServerLogSink | undefined;
+  /** Coordinates Git actions that move a registered checkout with its Workbench runs. */
+  readonly reserveCodingCheckoutMutation?: ReserveCodingCheckout | undefined;
   // The in-memory, bounded run registry. Injectable so tests never share global state.
   readonly registry: RunRegistry;
   // Builds the ModelPort a run uses. Default = GatewayModelPort from config; tests inject a fake.
@@ -6771,6 +6778,28 @@ function createWorkbenchArtifactRetention(
   };
 }
 
+function codingCheckoutGuard({
+  codingRuntimeRunStore,
+  codingRunAdmission,
+}: UiHandlerDepsAssemblyArgs["bundle"]): ProductionCheckoutMutationGuard | undefined {
+  return codingRuntimeRunStore === undefined
+    ? undefined
+    : {
+        admission: codingRunAdmission,
+        hasBlockingRun: codingRuntimeRunStore.hasBlockingWorkspaceRun,
+      };
+}
+
+function reserveOutsideCodingRun(
+  bundle: UiHandlerDepsAssemblyArgs["bundle"],
+): UiHandlerDeps["reserveCodingCheckoutMutation"] {
+  const guard = codingCheckoutGuard(bundle);
+  // An operation outside a run cannot adopt the new HEAD on its behalf, so every owner blocks it.
+  return guard === undefined
+    ? undefined
+    : (workspaceRoot) => checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve();
+}
+
 type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
   Pick<
     UiHandlerDeps,
@@ -6780,6 +6809,7 @@ type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
     | "egress"
     | "redactor"
     | "diagnostics"
+    | "reserveCodingCheckoutMutation"
     | "activityLog"
     | "store"
     | "uiDbPath"
@@ -6801,6 +6831,7 @@ function buildBaseUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): BaseUiHandlerD
     memoryOperatorSwitch: args.memoryOperatorSwitch,
     diagnostics: args.options.diagnostics,
     activityLog: args.options.activityLog ?? processServerLogSink(),
+    reserveCodingCheckoutMutation: reserveOutsideCodingRun(args.bundle),
     store: args.bundle.uiStore,
     uiDbPath: args.resolvedUiDbPath,
     preferredProjectPath: args.bundle.preferredProjectPath,
@@ -8040,18 +8071,11 @@ function taskBranchRecordInput(
   records: RuntimeGitRecords,
 ): Pick<
   Parameters<typeof createProductionCodingRuntimeResolver>[0],
-  "governedTaskBranches" | "followTaskBranchInHistory" | "taskBranchCheckoutGuard"
+  "governedTaskBranches" | "followTaskBranchInHistory" | "checkoutMutationGuard"
 > {
-  const { codingRuntimeRunStore, codingRunAdmission } = args.bundle;
   return {
     governedTaskBranches: records.governedTaskBranches,
-    taskBranchCheckoutGuard:
-      codingRuntimeRunStore === undefined
-        ? undefined
-        : {
-            admission: codingRunAdmission,
-            hasBlockingRun: codingRuntimeRunStore.hasBlockingWorkspaceRun,
-          },
+    checkoutMutationGuard: codingCheckoutGuard(args.bundle),
     followTaskBranchInHistory: createTaskBranchHistoryFollow(
       args.bundle.uiStore,
       processServerLogSink(),

@@ -45,6 +45,7 @@ import {
 import {
   createGitReadSession,
   createNodeGitMutationAdapter,
+  isGitZeroObjectId,
   readGitStagedDraft,
   type GitCommitSigningReadFailureReport,
   type GitReadSession,
@@ -53,6 +54,7 @@ import {
   readStagedConflictMarkerFileCount,
   readStagedPaths,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { withReservedCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
 import { correlationIdOrUnknown } from "../correlation.js";
@@ -471,7 +473,11 @@ export function resolveProjectWorkspace(
  */
 export type GitDeliveryMutationDeps = Pick<
   UiHandlerDeps,
-  "evidenceStore" | "redactor" | "managedTaskWorkspaceRoot" | "workspaceProvisioning"
+  | "evidenceStore"
+  | "redactor"
+  | "managedTaskWorkspaceRoot"
+  | "workspaceProvisioning"
+  | "reserveCodingCheckoutMutation"
 > &
   GitHubDeliveryTransportDeps;
 
@@ -728,6 +734,7 @@ function mutationDispatchRefusal(
   let denied = false;
   return {
     deny: (): void => {
+      if (denied) return;
       denied = true;
       logGitDeliveryNoSpawnRefusal(activityLog, actionKind, correlationId);
     },
@@ -1423,7 +1430,19 @@ export function executeGovernedMutation(
   // count in it and share one promisor verdict, which ends with this call (#4491).
   const scoped =
     seams.readSession === undefined ? { ...seams, readSession: createGitReadSession() } : seams;
-  return executeScopedMutation(command, approval, workspace, deps, scoped, correlationId);
+  const reserve = mutationCanMoveHead(command) ? deps.reserveCodingCheckoutMutation : undefined;
+  return withReservedCodingCheckout(workspace.root, reserve, (admitted, effectRoot) =>
+    executeCheckoutMutation({
+      command,
+      approval,
+      workspace: effectRoot === workspace.root ? workspace : { ...workspace, root: effectRoot },
+      deps,
+      seams: scoped,
+      correlationId,
+      repoId: workspace.root,
+      admitted,
+    }),
+  );
 }
 
 // What a mutation cost, once it started a Git process; one that spawned nothing reports nothing.
@@ -1466,6 +1485,7 @@ function admitMutationRoot(
   workspace: WorkspaceInfo,
   activityLog: ServerLogSink,
   correlationId: string | undefined,
+  checkoutAdmitted: boolean,
 ): {
   readonly logging: WorkspaceRootAccessDenialLogging;
   readonly stillAuthorized: () => boolean;
@@ -1478,21 +1498,55 @@ function admitMutationRoot(
     refusal.deny();
     throw new GitDeliveryRootAuthorityRevokedError();
   }
+  if (!checkoutAdmitted) {
+    refusal.deny();
+    return { logging, stillAuthorized: (): boolean => false, refusal };
+  }
   return { logging, stillAuthorized, refusal };
 }
 
-async function executeScopedMutation(
-  command: GitMutationCommand,
-  approval: GitDeliveryApprovalRequirement,
-  workspace: WorkspaceInfo,
-  deps: GitDeliveryMutationDeps,
-  seams: GitDeliveryExecutionSeams,
-  correlationId: string | undefined,
+function mutationCanMoveHead(command: GitMutationCommand): boolean {
+  switch (command.kind) {
+    case "stage":
+    case "unstage":
+      return false;
+    case "branch-create":
+      return isGitZeroObjectId(command.startPointRefHash);
+    case "recovery":
+      return command.recoveryStrategyHint !== "restore-index";
+    case "abort":
+    case "branch-switch":
+    case "commit":
+      return true;
+  }
+}
+
+interface CheckoutMutationInput {
+  readonly command: GitMutationCommand;
+  readonly approval: GitDeliveryApprovalRequirement;
+  readonly workspace: WorkspaceInfo;
+  readonly deps: GitDeliveryMutationDeps;
+  readonly seams: GitDeliveryExecutionSeams;
+  readonly correlationId: string | undefined;
+  readonly repoId: string;
+  readonly admitted: boolean;
+}
+
+async function executeCheckoutMutation(
+  input: CheckoutMutationInput,
 ): Promise<GitMutationLifecycleResult> {
+  const { command, approval, workspace, deps, seams, correlationId } = input;
   const now = seams.now ?? Date.now;
   const startedAtMs = now();
   const activityLog = seams.activityLog ?? processServerLogSink();
-  const root = admitMutationRoot(command, deps, workspace, activityLog, correlationId);
+  const root = admitMutationRoot(
+    command,
+    deps,
+    workspace,
+    activityLog,
+    correlationId,
+    input.admitted,
+  );
   const snapshot = await snapshotOrReportFailure(
     workspace,
     seams,
@@ -1517,7 +1571,7 @@ async function executeScopedMutation(
     deps,
     result,
     snapshot,
-    repoId: workspace.root,
+    repoId: input.repoId,
     now,
     activityLog,
     correlationId,

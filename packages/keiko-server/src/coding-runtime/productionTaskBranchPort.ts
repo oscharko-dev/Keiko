@@ -1,31 +1,48 @@
 import { createHash } from "node:crypto";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
+import { canonicalWorkspaceDirectory } from "../task-workspace/workspace-root-access.js";
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
-import type { CodingRunAdmission, CodingRunBranchCheckout } from "./codingRunAdmission.js";
+import type {
+  CodingCheckoutRelease,
+  CodingRunAdmission,
+  CodingRunBranchCheckout,
+} from "./codingRunAdmission.js";
 
-export interface ProductionTaskBranchCheckoutGuard {
+export interface ProductionCheckoutMutationGuard {
   readonly admission: Pick<CodingRunAdmission, "branchChangeBlocked" | "reserveBranchChange">;
   readonly hasBlockingRun: (workspaceDigest: string, exceptRunId: string) => boolean;
 }
 
 interface ProductionTaskBranchCheckout
-  extends CodingRunBranchCheckout, ProductionTaskBranchCheckoutGuard {}
+  extends CodingRunBranchCheckout, ProductionCheckoutMutationGuard {}
 
-function checkoutReservation(checkout: ProductionTaskBranchCheckout): {
+/** Physical checkout ownership shared by branch switching, commit and pull. */
+export function checkoutReservation(checkout: ProductionTaskBranchCheckout): {
   readonly blocked: () => boolean;
-  readonly reserve: NonNullable<RuntimeGitTaskBranchPort["reserve"]>;
+  readonly reserve: () => CodingCheckoutRelease | undefined;
 } {
   const { admission, hasBlockingRun, runId, workspaceRoot } = checkout;
-  const owner = { runId, workspaceRoot };
-  const workspaceDigest = createHash("sha256").update(workspaceRoot, "utf8").digest("hex");
-  const blocked = (): boolean =>
-    admission.branchChangeBlocked(owner) || hasBlockingRun(workspaceDigest, runId);
+  const availableOwner = (): CodingRunBranchCheckout | undefined => {
+    const canonicalRoot = canonicalWorkspaceDirectory(workspaceRoot);
+    if (canonicalRoot === undefined) return undefined;
+    const owner = { runId, workspaceRoot: canonicalRoot };
+    const workspaceDigest = createHash("sha256").update(canonicalRoot, "utf8").digest("hex");
+    return admission.branchChangeBlocked(owner) || hasBlockingRun(workspaceDigest, runId)
+      ? undefined
+      : owner;
+  };
   return {
-    blocked,
-    reserve: (): (() => void) | undefined =>
-      blocked() ? undefined : admission.reserveBranchChange(owner),
+    blocked: (): boolean => availableOwner() === undefined,
+    reserve: (): CodingCheckoutRelease | undefined => {
+      const owner = availableOwner();
+      if (owner === undefined) return undefined;
+      const release = admission.reserveBranchChange(owner);
+      return release === undefined
+        ? undefined
+        : Object.assign(release, { canonicalRoot: owner.workspaceRoot });
+    },
   };
 }
 

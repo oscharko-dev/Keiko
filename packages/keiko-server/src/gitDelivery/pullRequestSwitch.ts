@@ -32,6 +32,12 @@ type SwitchReason =
   | "git-refused"
   | "write-gate-timeout";
 
+import {
+  withReservedCodingCheckout,
+  type ReserveCodingCheckout,
+} from "../coding-runtime/codingRunAdmission.js";
+import { logGitDeliveryNoSpawnRefusal } from "./execution.js";
+
 const SWITCH_SETTLED = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -130,7 +136,9 @@ const UNTRACKED_IN_THE_WAY: Settled = {
  * ignores; only Keiko's own check of the ignored files names the stop as one.
  */
 async function overwriteStop(request: PullRequestSwitch): Promise<Settled> {
-  return (await request.ignoredInTheWay()) === true ? IGNORED_IN_THE_WAY : UNTRACKED_IN_THE_WAY;
+  return (await request.ignoredInTheWay(request.root)) === true
+    ? IGNORED_IN_THE_WAY
+    : UNTRACKED_IN_THE_WAY;
 }
 
 /** What the switch's Git run says about how it ended. */
@@ -154,24 +162,35 @@ async function settled(result: GitProcessResult, request: PullRequestSwitch): Pr
 }
 
 export interface PullRequestSwitch {
+  readonly reserveCheckoutMutation?: ReserveCodingCheckout | undefined;
   readonly root: string;
   readonly branch: string;
   readonly sha: string;
   readonly activityLog: ServerLogSink;
   readonly correlationId: string | undefined;
   /** Runs Git with the arguments, as the person's own Git would, hooks off. */
-  readonly run: (args: readonly string[]) => Promise<GitProcessResult>;
+  readonly run: (args: readonly string[], root: string) => Promise<GitProcessResult>;
   /** Whether the switch would write over an ignored file present now; undefined when unreadable. */
-  readonly ignoredInTheWay: () => Promise<boolean | undefined>;
+  readonly ignoredInTheWay: (root: string) => Promise<boolean | undefined>;
 }
 
 /**
  * Switches to a new local branch `branch` at `sha`. The switch refuses to overwrite a file Git
  * ignores, and a timeout is reported as one, not as a refusal by Git.
  */
-export async function switchToPullRequestBranch(
-  request: PullRequestSwitch,
-): Promise<ChatGitWriteResult> {
+export function switchToPullRequestBranch(request: PullRequestSwitch): Promise<ChatGitWriteResult> {
+  return withReservedCodingCheckout<ChatGitWriteResult>(
+    request.root,
+    request.reserveCheckoutMutation,
+    (admitted, root) => {
+      if (admitted) return runPullRequestSwitch({ ...request, root });
+      logGitDeliveryNoSpawnRefusal(request.activityLog, "branch-switch", request.correlationId);
+      return { outcome: "blocked", reason: "authority-denied" };
+    },
+  );
+}
+
+async function runPullRequestSwitch(request: PullRequestSwitch): Promise<ChatGitWriteResult> {
   const { root, branch, sha, activityLog, correlationId } = request;
   const startedAt = performance.now();
   try {
@@ -180,15 +199,18 @@ export async function switchToPullRequestBranch(
     const ran = await runHumanWorkspaceWrite(
       root,
       () =>
-        request.run([
-          "switch",
-          "--no-track",
-          "--no-overwrite-ignore",
-          "--create",
-          branch,
-          "--end-of-options",
-          sha,
-        ]),
+        request.run(
+          [
+            "switch",
+            "--no-track",
+            "--no-overwrite-ignore",
+            "--create",
+            branch,
+            "--end-of-options",
+            sha,
+          ],
+          root,
+        ),
       undefined,
       {
         onTimeout: (_side, waitedMs) => {
