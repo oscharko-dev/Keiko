@@ -17,11 +17,16 @@ export interface ServedWorkbenchConnection {
  * connections it opened, newest last. Call {@link resetWorkbenchStreamMultiplexerForTests} with no
  * argument afterwards.
  */
+function requestUrl(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
 export function serveWorkbenchStreamConnections(): ServedWorkbenchConnection[] {
   const served: ServedWorkbenchConnection[] = [];
   const encoder = new TextEncoder();
   const connectionFetch: typeof fetch = (input, init) => {
-    const url = new URL(String(input), "http://127.0.0.1");
+    const url = new URL(requestUrl(input), "http://127.0.0.1");
     const signal = init?.signal ?? undefined;
     let body: ReadableStreamDefaultController<Uint8Array> | undefined;
     const stream = new ReadableStream<Uint8Array>({

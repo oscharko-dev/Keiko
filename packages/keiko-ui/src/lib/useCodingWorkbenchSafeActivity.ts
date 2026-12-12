@@ -417,9 +417,10 @@ async function streamActivity(input: ActivityStreamInput): Promise<void> {
   try {
     // An interrupted page connection (dropped, or yielded to a visible tab) is not a failure: the
     // stream is opened again and resumes with the fresh snapshot the server sends first.
-    while (await streamActivityOnce(input)) {
-      // Opened again on the next turn of the loop.
-    }
+    const open = async (): Promise<void> => {
+      if (await streamActivityOnce(input)) await open();
+    };
+    await open();
   } finally {
     stopWaiting();
   }

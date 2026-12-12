@@ -101,6 +101,10 @@ function parsePayload(data: string): MuxPayload | undefined {
     const value = JSON.parse(data) as Partial<MuxPayload> | null;
     return typeof value?.key === "string" ? (value as MuxPayload) : undefined;
   } catch {
+    // The server writes every frame as JSON; an unreadable one is dropped and named, never guessed.
+    reportClientDiagnostic("[keiko] workbench stream frame was not readable; dropped", {
+      errorKind: "unavailable",
+    });
     return undefined;
   }
 }
@@ -122,6 +126,9 @@ async function refusalCode(response: Response): Promise<string | undefined> {
     return typeof body.error?.code === "string" ? body.error.code : undefined;
   } catch {
     // A refusal without a readable body is still a refusal; its status says enough.
+    reportClientDiagnostic("[keiko] workbench stream refusal carried no readable code", {
+      errorKind: "unavailable",
+    });
     return undefined;
   }
 }
@@ -348,7 +355,7 @@ export class WorkbenchStreamMultiplexer {
       errorKind: "unavailable",
     });
     for (const key of connection.keys) {
-      for (const reader of [...(this.subscribers.get(key) ?? [])]) {
+      for (const reader of new Set(this.subscribers.get(key))) {
         reader.end({ refusal: { status, ...(code === undefined ? {} : { code }) } });
       }
     }
