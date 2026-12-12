@@ -1445,6 +1445,32 @@ describe("memory handlers", () => {
     expect(vault.getMemory(original.id)?.status).toBe("superseded");
   });
 
+  it("answers a correction of another scope's memory like an unknown id", async () => {
+    const vault = makeVault();
+    const id = "correct-out-of-scope";
+    const original = vault.insertMemory(
+      makeMemory(id, "Use tables for reports", {
+        scope: { kind: "workspace", workspaceId: workspaceId("ws-restricted") },
+      }),
+    );
+    const deps = makeDeps({
+      memoryVault: vault,
+      memoryAuthorization: {
+        reviewerId: reviewerId("operator-a"),
+        authorizedScopes: () => [{ kind: "global" }],
+      },
+    });
+    const correct = (target: string): Promise<RouteResult> =>
+      handleCorrectMemory(
+        makeCtx(`/api/memory/${target}/correct`, { body: "Use short tables" }, { id: target }),
+        deps,
+      );
+    const foreign = await correct(id);
+    expect(foreign.status).toBe(404);
+    expect(foreign).toEqual(await correct("correct-unknown"));
+    expect(vault.getMemory(original.id)).toEqual(original);
+  });
+
   it("refuses to revive an elapsed memory through a wording correction", async () => {
     const vault = makeVault();
     const id = "elapsed-correction";
@@ -1773,7 +1799,8 @@ describe("memory handlers", () => {
           },
         }),
       );
-      expect(result.status).toBe(403);
+      // The answer hides the memory like an unknown id; the Activity Log still records a refusal.
+      expect(result.status).toBe(404);
       expectForgetLine(events, {
         outcome: "refused",
         ...WINDOW_BY_ID,
@@ -2239,10 +2266,17 @@ describe("memory handlers", () => {
       }),
     );
 
-    expect(result.status).toBe(403);
-    expect(asJson(result).error).toEqual(
-      expect.objectContaining({ code: "MEMORY_SCOPE_FORBIDDEN" }),
+    // Another scope's memory answers exactly like an unknown id, so its existence stays hidden.
+    expect(result.status).toBe(404);
+    const unknown = await handleForgetMemory(
+      makeCtx(
+        "/api/memory/memory-forget-unknown/forget",
+        { acknowledged: true, reason: "caller attempts cross-scope forget" },
+        { id: "memory-forget-unknown" },
+      ),
+      makeDeps({ memoryVault: vault }),
     );
+    expect(result).toEqual(unknown);
     expect(vault.getMemory(memoryId("memory-forget-out-of-scope"))).toBeDefined();
     expect(vault.listTombstonesByScope(restrictedScope)).toEqual([]);
   });
