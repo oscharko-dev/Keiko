@@ -37,7 +37,7 @@ import {
 } from "./useCodingWorkbenchAttachments";
 import { CodingWorkbenchAgentToggle } from "./CodingWorkbenchAgentToggle";
 import { FileReferenceChips, FileReferencePopover } from "./CodingWorkbenchFileReferences";
-import promptStyles from "./CodingWorkbenchPromptInputs.module.css";
+import composerParts from "../../composer/composerParts.module.css";
 import { SkillMentionPopover, SlashCommandPopover } from "./CodingWorkbenchComposerMenu";
 import { useComposerMentions, type ComposerMentions } from "./useComposerMentions";
 import { useCodingWorkbenchCommands } from "@/lib/useCodingWorkbenchCommands";
@@ -896,7 +896,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
         belowInput={
           <>
             {showFollowUpHelp ? (
-              <output className={promptStyles.cmpNotice} id={followUpHelpId}>
+              <output className={composerParts.cmpComposerNotice} id={followUpHelpId}>
                 {t("codingWorkbench.composer.help")}
               </output>
             ) : null}
@@ -938,7 +938,10 @@ function DeliveryNotice({ input, t }: ControlProps): ReactNode {
   if (notice === undefined || notice === null) return null;
   if (notice !== "failed" && input.runState !== "running") return null;
   return (
-    <output className={promptStyles.cmpNotice} data-state={notice === "failed" ? "failed" : "info"}>
+    <output
+      className={composerParts.cmpComposerNotice}
+      data-state={notice === "failed" ? "failed" : "info"}
+    >
       {t(`codingWorkbench.composer.delivery.${notice}`)}
     </output>
   );
@@ -1068,7 +1071,7 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
   const options = input.models.map((model) => ({ value: model.id, label: model.id }));
   const naming = modelChipNaming(input, t);
   return (
-    <div className={`cmp-model mono ${styles.modelControl}`}>
+    <div className={`cmp-model mono ${composerParts.cmpModelChip ?? ""}`}>
       <KeikoSelect
         triggerClassName="cmp-model-select"
         triggerTitle={naming.title}

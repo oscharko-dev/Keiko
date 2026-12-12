@@ -15,16 +15,18 @@
 }
 
 .cmpEditor {
-  min-height: 56px;
+  min-height: 64px;
   max-height: min(420px, 45dvh);
   overflow: auto;
   overscroll-behavior: contain;
   outline: none;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: 400 14px/1.62 var(--font-ui);
+  /* The same type and inset as the plain composer input (.cmp-input), so Chat and the Coding
+     Workbench start their text at the same place in the same size. */
+  font: 400 15px/1.5 var(--font-ui);
   color: var(--fg);
-  padding: 8px 10px;
+  padding: 3px 4px;
   cursor: text;
 }
 

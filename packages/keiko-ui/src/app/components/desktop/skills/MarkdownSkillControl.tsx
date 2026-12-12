@@ -6,6 +6,7 @@ import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widge
 import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
 import type { ChatMarkdownSkill } from "../hooks/useChatMarkdownSkill";
 import styles from "./MarkdownSkillControl.module.css";
+import parts from "../composer/composerParts.module.css";
 
 const MarkdownSkillDialog = dynamic(
   () => import("./MarkdownSkillDialog").then((module) => module.MarkdownSkillDialog),
@@ -30,15 +31,6 @@ export function MarkdownSkillControl({
         {t("chat.skills.title")}
       </button>
       <SelectedSkillChip skill={skill} disabled={disabled} onOpen={() => setOpen(true)} />
-      {skill.failed && (skill.requireNoSkill !== true || skill.connectionRequired === true) ? (
-        <span role="alert">
-          {t(
-            skill.connectionRequired
-              ? "chat.skills.connectionRequired"
-              : "chat.skills.requestError",
-          )}
-        </span>
-      ) : null}
       {open ? (
         <MarkdownSkillDialog
           modelId={modelId}
@@ -48,6 +40,22 @@ export function MarkdownSkillControl({
         />
       ) : null}
     </div>
+  );
+}
+
+/** What went wrong with the chat's skills, said in the composer's notice line, not in its bar. */
+export function MarkdownSkillNotice({
+  skill,
+}: {
+  readonly skill: ChatMarkdownSkill | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  if (skill?.chatId === undefined || !skill.failed) return null;
+  if (skill.requireNoSkill === true && skill.connectionRequired !== true) return null;
+  return (
+    <p role="alert" className={parts.cmpComposerNotice} data-state="failed">
+      {t(skill.connectionRequired ? "chat.skills.connectionRequired" : "chat.skills.requestError")}
+    </p>
   );
 }
 

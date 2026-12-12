@@ -19,7 +19,7 @@ import {
   fetchMarkdownSkillSelection,
   changeMarkdownSkillSelection,
 } from "@/lib/markdown-skills-api";
-import { MarkdownSkillControl } from "../skills/MarkdownSkillControl";
+import { MarkdownSkillControl, MarkdownSkillNotice } from "../skills/MarkdownSkillControl";
 import {
   chatSkillBlocksSend,
   expectedMarkdownSkillSelection,
@@ -51,7 +51,13 @@ const accessRefused = (): ApiError => new ApiError("NOT_FOUND", "Skill not found
 
 function Harness(): ReactNode {
   const skill = useChatMarkdownSkill("chat-a");
-  return <MarkdownSkillControl skill={skill} disabled={false} />;
+  // The chat renders the control in its bar and the notice under its input.
+  return (
+    <>
+      <MarkdownSkillControl skill={skill} disabled={false} />
+      <MarkdownSkillNotice skill={skill} />
+    </>
+  );
 }
 
 beforeEach(() => {
@@ -174,6 +180,17 @@ describe("Chat skill recovery after a browser connection ends (#4407)", () => {
     vi.mocked(fetchMarkdownSkillSelection).mockRejectedValue(accessRefused());
     render(<Harness />);
     expect(await screen.findByRole("alert")).toHaveTextContent(CONNECTION_HINT);
+  });
+
+  it("keeps the reconnect hint out of the control itself, so the composer bar never wraps", async () => {
+    vi.mocked(fetchMarkdownSkillSelection).mockRejectedValue(accessRefused());
+    function ControlOnly(): ReactNode {
+      return <MarkdownSkillControl skill={useChatMarkdownSkill("chat-a")} disabled={false} />;
+    }
+    render(<ControlOnly />);
+    await screen.findByRole("button", { name: "Skills" });
+    await waitFor(() => expect(fetchMarkdownSkillSelection).toHaveBeenCalled());
+    expect(screen.queryByText(CONNECTION_HINT)).toBeNull();
   });
 
   it("keeps the generic request error hidden when a concealed read has an active connection", async () => {

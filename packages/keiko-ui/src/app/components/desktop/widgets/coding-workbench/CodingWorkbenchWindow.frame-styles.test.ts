@@ -55,11 +55,18 @@ describe("Coding Workbench body notice flow", () => {
   });
 });
 
-describe("Coding Workbench composer model chip styles", () => {
+describe("Composer model chip styles", () => {
   // #3873 live review: a fixed 9rem chip ellipsized "gemma-4-31b-it" to "gemma-4-…". The chip grows
   // with its identifier up to a readable bound; only an identifier beyond that bound is ellipsized.
-  it("sizes the coding model chip to its identifier up to a bound", () => {
-    const block = cssBlock(".composerConfiguration > .modelControl");
+  // Chat and the Coding Workbench share this one chip rule (composerParts.module.css).
+  it("sizes the shared model chip to its identifier up to a bound", () => {
+    const shared = readFileSync(
+      join(import.meta.dirname, "../../composer/composerParts.module.css"),
+      "utf8",
+    );
+    const start = shared.indexOf(".cmpModelChip {");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const block = shared.slice(start, shared.indexOf("}", start) + 1);
 
     expect(block).toContain("flex: 0 1 auto;");
     expect(block).toMatch(/max-width: min\(\d+rem, 100%\);/u);
