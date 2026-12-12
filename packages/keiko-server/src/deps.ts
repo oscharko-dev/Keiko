@@ -3247,6 +3247,7 @@ interface ComposedPersistence {
   // Closes the underlying node:sqlite handle (WAL checkpoint) on graceful shutdown.
   // Undefined when a UiStore is injected (tests own their store's lifecycle).
   readonly dispose: (() => void) | undefined;
+  readonly readShutdownActiveRunCount?: (() => number) | undefined;
   readonly relationship: RelationshipHandlerDeps | undefined;
   // Issue #445: the durable task-workspace instance store, composed over the SAME DatabaseSync handle
   // (schema.ts §V7) so the V7 sibling table shares the single-writer transaction model. Undefined when
@@ -3331,6 +3332,24 @@ function idempotentDatabaseClose(db: DatabaseSync): () => void {
   };
 }
 
+/** Captures the ledger count when an owner closes the public store before graph disposal. */
+function ownedShutdownActiveRunCount(db: DatabaseSync, store: UiStore): () => number {
+  const count = db.prepare(
+    "SELECT COUNT(*) AS count FROM coding_runtime_snapshots WHERE terminal_at IS NULL",
+  );
+  const read = (): number => (count.get() as { count: number }).count;
+  const closeStore = store.close;
+  let countAtClose: number | undefined;
+  Object.assign(store, {
+    close: (): void => {
+      const lastCount = db.isOpen ? read() : undefined;
+      closeStore();
+      countAtClose = lastCount;
+    },
+  });
+  return (): number => countAtClose ?? read();
+}
+
 function composePersistence(
   injected: UiStore | undefined,
   injectedCodingRuntimeSnapshots: CodingRuntimeSnapshotStore | undefined,
@@ -3366,6 +3385,7 @@ function composePersistence(
   return {
     store,
     dispose: idempotentDatabaseClose(db),
+    readShutdownActiveRunCount: ownedShutdownActiveRunCount(db, store),
     relationship,
     workspaceInstanceStore: buildWorkspaceInstanceStoreOverDatabase(db),
     activeWorkspacePointerStore: buildActiveWorkspacePointerStoreOverDatabase(db),
@@ -4650,6 +4670,7 @@ interface PersistenceBundle {
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
   // Passthrough of ComposedPersistence.dispose (closes the shared sqlite handle).
   readonly dispose: (() => void) | undefined;
+  readonly readShutdownActiveRunCount?: (() => number) | undefined;
   readonly relationship: RelationshipHandlerDeps | undefined;
   readonly workspaceProvisioning: WorkspaceProvisioningService | undefined;
   readonly workspaceLifecycle: WorkspaceLifecycleService | undefined;
@@ -4916,6 +4937,7 @@ function buildPersistenceBundle(
       codingRunAdmission,
       workspaceScriptTrust,
       dispose: persistence.dispose,
+      readShutdownActiveRunCount: persistence.readShutdownActiveRunCount,
       relationship: persistence.relationship,
       codingRuntimeSnapshotStore: persistence.codingRuntimeSnapshotStore,
       codingRuntimeRunStore: persistence.codingRuntimeRunStore,
@@ -7303,7 +7325,10 @@ async function disposeUiHandler(
   const activityLog = args.options.activityLog ?? processServerLogSink();
   const correlationId = randomUUID();
   const startedAtMs = Date.now();
-  const { openSseStreamCount, activeRunCount } = runtimeShutdownStartState(services);
+  const { openSseStreamCount, activeRunCount } = runtimeShutdownStartState(
+    services,
+    args.bundle.readShutdownActiveRunCount,
+  );
   markServerShuttingDown();
   logRuntimeShutdown(activityLog, correlationId, {
     state: "started",
@@ -7347,18 +7372,23 @@ async function disposeUiHandler(
   }
 }
 
-function runtimeShutdownStartState(services: UiHandlerRuntimeServices): {
+function runtimeShutdownStartState(
+  services: UiHandlerRuntimeServices,
+  readOwnedActiveRunCount: PersistenceBundle["readShutdownActiveRunCount"],
+): {
   readonly openSseStreamCount: number;
   readonly activeRunCount: number;
 } {
   return {
     openSseStreamCount: currentOpenSseStreamCount(),
-    activeRunCount: codingRunWindows(services).filter(
-      (window) =>
-        (
-          window.runView?.control ?? window.codingRuntimeControlPlane?.orchestrator
-        )?.hasLiveRun() === true,
-    ).length,
+    activeRunCount:
+      readOwnedActiveRunCount?.() ??
+      codingRunWindows(services).filter(
+        (window) =>
+          (
+            window.runView?.control ?? window.codingRuntimeControlPlane?.orchestrator
+          )?.hasLiveRun() === true,
+      ).length,
   };
 }
 
