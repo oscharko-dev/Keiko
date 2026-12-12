@@ -13122,20 +13122,25 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     );
   });
 
-  it("passes the markup through after two retries and records the exhaustion", async () => {
+  it("fails a buffered turn as an invalid tool call after two retries, never handing the markup on as an answer", async () => {
     const { result, seq, sink } = await buffered([textual(GEMMA_MARKUP)]);
 
     expect(seq.requests).toHaveLength(3);
     expect(hasHint(seq.requests[2])).toBe(true);
-    expect(result).toMatchObject({ status: 200 });
-    // Nothing parsed from the text became a tool call: the runtime still gets plain text.
+    // The run must not settle as a success on a call the model only wrote as text.
+    expect(result).toMatchObject({ status: 400 });
     expect(bodyText(result)).not.toContain('"tool_calls"');
-    expect(bodyText(result)).toContain("<shell command");
+    expect(bodyText(result)).not.toContain("<shell");
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
-      outcome: "accepted",
+      outcome: "failed",
       textualToolCallRecovery: "retry-exhausted",
       textualToolCallRetries: 2,
     });
+    expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")?.extra).toMatchObject({
+      failureCode: "invalid-tool-call",
+      runtimeRetry: "refused",
+    });
+    expect(JSON.stringify(sink.events)).not.toContain("npm test");
   });
 
   it("recovers a live turn without the runtime ever receiving the markup", async () => {
@@ -13167,16 +13172,20 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     );
   });
 
-  it("passes a live turn through once the retries are spent and records the exhaustion", async () => {
+  it("fails a live turn as an invalid tool call once the retries are spent, never streaming the markup", async () => {
     const { body, seq, sink } = await live([textual(GEMMA_MARKUP)]);
 
     expect(seq.requests).toHaveLength(3);
     expect(body).not.toContain('"tool_calls"');
-    expect(liveText(body)).toContain("<shell command");
+    expect(body).not.toContain("<shell");
+    expect(body).toContain('"message":"The model provider rejected this turn."');
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
-      outcome: "accepted",
+      outcome: "failed",
       textualToolCallRecovery: "retry-exhausted",
       textualToolCallRetries: 2,
+    });
+    expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")?.extra).toMatchObject({
+      failureCode: "invalid-tool-call",
     });
   });
 
@@ -13200,6 +13209,25 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     const liveRun = await live([textual(content)]);
     expect(liveRun.seq.requests).toHaveLength(1);
     expect(liveText(liveRun.body)).toBe(content);
+  });
+
+  it("passes the final live attempt through when its prose already reached the runtime, so nothing is duplicated", async () => {
+    const preface = "I will run the tests now, then report what they say. ".repeat(4);
+    const last = `${preface}\n<shell command="${"npm test ".repeat(300)}" />`;
+    const { body, seq, sink } = await live([
+      textual(GEMMA_MARKUP),
+      textual(GEMMA_MARKUP),
+      textual(last),
+    ]);
+
+    expect(seq.requests).toHaveLength(3);
+    expect(liveText(body)).toBe(last);
+    expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
+      outcome: "accepted",
+      textualToolCallRecovery: "retry-exhausted",
+      textualToolCallRetries: 2,
+    });
+    expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")).toBeUndefined();
   });
 
   it("passes a live turn through when a long first line already reached the runtime, so nothing is duplicated", async () => {

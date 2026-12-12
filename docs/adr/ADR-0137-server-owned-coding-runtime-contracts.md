@@ -2946,7 +2946,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   reject or reorder). Only a last message that cannot carry text (an assistant prefill, a system
   message, content parts) gets a short user message. It is made at most twice per runtime request
   (a loop guard, not a work limit:
-  once spent, the response passes through unchanged, exactly as before). The text is never parsed
+  once spent, the call fails as an invalid tool call (`invalid-tool-call`, `runtimeRetry=refused`), so
+  the run settles failed with that cause instead of reporting success on a call that never ran, and
+  the markup never reaches the runtime; the last attempt is held like the first). The text is never parsed
   into a tool call and nothing is executed from it. A buffered answer is simply discarded. A live
   (streamed) turn holds back, from the first character that can start markup (a `<` followed by a
   letter or `/`, or a line-leading code fence, `{` or `[`; never `a < b`), the rest of the attempt

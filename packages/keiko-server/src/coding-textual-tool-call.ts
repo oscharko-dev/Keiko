@@ -157,11 +157,31 @@ function hasToolCallShape(
   const closeAt = lower.lastIndexOf(`</${tag}>`);
   if (closeAt < opened) return false;
   const body = lower.slice(opened, closeAt);
+  // A tool with one parameter takes its argument as the element's body: `<execute>code</execute>`
+  // (lab run 2026-12-12, Gemma writing a Code Mode call as text).
+  // Only a bare opening tag around code-shaped text counts: an element with attributes is
+  // ordinary XML, and a body without a call's parentheses is a sentence or a template.
+  if (params.size === 1 && bareOpening(opening) && callShaped(body)) return true;
   return (
     body.includes(`<${tag}`) ||
     [...params].some((param) => body.includes(`<${param}`) || body.includes(`"${param}"`))
   );
 }
+
+function bareOpening(opening: string): boolean {
+  return opening.replace(/\/?>$/u, "").trim().length === 0;
+}
+
+// Code that calls something: an identifier, index or call directly before the first `(`, and the
+// body ends on the call (`)` or `);`). A sentence with a parenthesis ("Run it (see docs)") is prose.
+function callShaped(body: string): boolean {
+  const code = body.trim();
+  const open = code.indexOf("(");
+  if (open <= 0 || !CALLEE_END.has(code.charAt(open - 1).toLowerCase())) return false;
+  return code.endsWith(")") || code.endsWith(");");
+}
+
+const CALLEE_END = new Set("abcdefghijklmnopqrstuvwxyz0123456789_$])");
 
 function namedElementSpans(text: string, lower: string, tools: ToolIndex): Span[] {
   const spans: Span[] = [];
@@ -358,7 +378,9 @@ export function detectTextualToolCall(
   if (first === undefined) return undefined;
   // Once a call to an advertised tool is there, the well-formed attribute elements around it (a
   // model's plan or todo list written beside the call) belong to the same markup.
-  const companions = attributeElementSpans(text, lower).filter(inScope);
+  const companions = [...attributeElementSpans(text, lower), ...turnTokenSpans(lower)].filter(
+    inScope,
+  );
   return markupShare(text, [...spans, ...companions]) >= MIN_MARKUP_SHARE ? first.form : undefined;
 }
 
@@ -371,6 +393,17 @@ function asciiLower(text: string): string {
 }
 
 const MAX_COMPANION_TAGS = 32;
+
+// A chat template's own turn tokens a model writes around a call it did not make, such as Gemma's
+// `<tool_call|>` and `<|tool_call>`: never prose, and only counted beside a detected call.
+function turnTokenSpans(lower: string): Span[] {
+  const token = /<\|[a-z_]{1,32}\|?>|<[a-z_]{1,32}\|>/gu;
+  return [...lower.matchAll(token)].map((found) => ({
+    start: found.index,
+    end: found.index + found[0].length,
+    form: "named-element" as const,
+  }));
+}
 
 // Every well-formed attribute-bearing element (`<name attr="…"/>`), with the wrapper that holds
 // elements of the same name (`<name> <name a="x"/> </name>`), whatever its name is.

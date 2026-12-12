@@ -157,6 +157,44 @@ describe("detectTextualToolCall", () => {
   });
 });
 
+// Lab run 2026-12-12 (Gemma, five parallel Workbenches): two runs ended "succeeded" on answers
+// that only wrote a Code Mode call as text, one with Gemma's own turn token after it and once with
+// an invented result element. The element named after a one-parameter tool carries the argument
+// as its body; the model's turn tokens beside a call are markup too.
+describe("a call written as the body of a one-parameter tool's element", () => {
+  const LAB_ANSWERS = [
+    '<execute> await tools["lab-4"].lab_marker() </execute><tool_call|>',
+    '<execute>\nawait tools["lab-2"].lab_marker();\n</execute>\n<|tool_call>',
+    '<execute>return await tools["lab-1"].lab_marker()</execute>',
+  ];
+
+  it.each(LAB_ANSWERS)("is a textual tool call: %s", (answer) => {
+    expect(detectTextualToolCall(answer, TOOLS)).toBe("named-element");
+  });
+
+  it("stays prose when the element is only mentioned, empty or a tool has several parameters", () => {
+    expect(
+      detectTextualToolCall(
+        "I will now run the marker tool with <execute>, then report what it returned to you in detail.",
+        TOOLS,
+      ),
+    ).toBeUndefined();
+    expect(detectTextualToolCall("<execute></execute>", TOOLS)).toBeUndefined();
+    expect(detectTextualToolCall("<shell>npm test</shell>", TOOLS)).toBeUndefined();
+    expect(detectTextualToolCall("<tool_call|>", TOOLS)).toBeUndefined();
+  });
+
+  it.each([
+    "<execute>Run it (see docs)</execute>",
+    "<execute>Call foo(bar) and then report</execute>",
+    "<execute>some prose here</execute>",
+    '<execute id="x">await tools["lab-4"].lab_marker()</execute>',
+    "Use <|im_end|> as a stop token and <tool_call|> as the call marker in the template.",
+  ])("stays prose for %s", (answer) => {
+    expect(detectTextualToolCall(answer, TOOLS)).toBeUndefined();
+  });
+});
+
 describe("textualToolCallForm", () => {
   const markup = `<shell command="ls" />`;
   const base = { content: markup, finishReason: "stop" as const, toolCalls: [] };

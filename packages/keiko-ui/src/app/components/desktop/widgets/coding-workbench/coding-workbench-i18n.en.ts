@@ -1532,7 +1532,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.turnFailure.empty-answer":
     "The model finished this turn without any text or tool call. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
   "codingWorkbench.event.turnFailure.invalid-tool-call":
-    "The model called a tool with arguments that do not match the tool, on every attempt. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
+    "The model made no valid tool call on any attempt: it either sent arguments that do not match the tool or wrote the call as plain text. The provider answered, so this is not a connection problem. Retry the turn; if it repeats, rephrase the task or choose another model.",
   "codingWorkbench.event.turnCause.provider-failed":
     "The model gateway did not complete this step.",
   "codingWorkbench.event.turnCause.stream-incomplete":
