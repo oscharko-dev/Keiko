@@ -72,6 +72,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const deps of disposals.splice(0)) await deps.dispose?.();
   resetServerLogger();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -794,10 +795,19 @@ describe("the shared two-call ceiling across actual configured gateway synthesis
         return provider(url, init);
       }),
     );
-    const result = await handleGroundedAsk(
+    // The gateway's retry backoff runs on virtual time (CodeRabbit review): only the timers are
+    // faked, and they advance until the answer settles.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const answer = { settled: false };
+    const pending = handleGroundedAsk(
       route(chatId, undefined, { "x-keiko-chat-status-key": statusKey }),
       deps,
-    );
+    ).finally(() => {
+      answer.settled = true;
+    });
+    while (!answer.settled) await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    const result = await pending;
     expect(statusAtRequest.at(0)).toBe("waiting");
     expect(statusAtRequest).toContain("retrying");
     expect(readBufferedChatModelStatus(deps.store, statusKey).state).toBe("waiting");
