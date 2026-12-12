@@ -6,6 +6,7 @@ export type UiStoreErrorCode =
   | "PATH_NOT_DIRECTORY"
   | "PATH_NOT_FOUND"
   | "PROJECT_EXISTS"
+  | "PROJECT_IN_MULTI_ROOT_WORKSPACE"
   | "PROJECT_LOCATION_UNREADABLE"
   | "PROJECT_IDENTITY_CHANGED"
   | "GROUNDING_SCOPE_CHANGED"
@@ -60,6 +61,15 @@ export function invalidRequest(message: string, refusal?: UiStoreRefusal): UiSto
 
 export function projectExists(): UiStoreError {
   return new UiStoreError("PROJECT_EXISTS", "Project already registered.", 409);
+}
+
+/** One folder of a workspace with several folders is never removed on its own. */
+export function projectInMultiRootWorkspace(): UiStoreError {
+  return new UiStoreError(
+    "PROJECT_IN_MULTI_ROOT_WORKSPACE",
+    "Project is bound to a multi-root workspace.",
+    409,
+  );
 }
 
 /** Why the earlier location of a registered folder could not be read; a closed log vocabulary. */
