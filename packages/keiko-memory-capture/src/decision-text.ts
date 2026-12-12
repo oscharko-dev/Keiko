@@ -101,8 +101,7 @@ function optionKey(text: string): string {
     .replace(OPTION_ARTICLE, "")
     .normalize("NFC")
     .toLowerCase()
-    .split(/\s+/u)
-    .join(" ");
+    .replaceAll(/\s+/gu, " ");
 }
 
 export function chosenOption(claim: string): string | undefined {
