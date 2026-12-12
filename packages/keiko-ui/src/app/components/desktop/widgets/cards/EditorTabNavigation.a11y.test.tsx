@@ -17,6 +17,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EditorRuntimeWidgetProps } from "./EditorRuntimeWidget";
 import { EditorWidget } from "./EditorWidget";
 
+// Lazily loaded editor chunks reach the `next/dynamic` stand-ins below in declaration order.
+vi.mock(
+  "@/lib/client-only-component",
+  () => import("@/test-utils/client-only-component-via-dynamic"),
+);
 vi.mock("next/dynamic", () => ({
   default: () => {
     function RuntimeProbe(props: EditorRuntimeWidgetProps): ReactNode {

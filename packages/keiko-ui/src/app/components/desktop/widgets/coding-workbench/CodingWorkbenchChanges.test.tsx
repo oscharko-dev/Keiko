@@ -9,6 +9,7 @@ import type {
   GitRepositoryStatusResponse,
 } from "@oscharko-dev/keiko-contracts";
 
+import { ApiError } from "@/lib/api-shared-primitives";
 import type { CodingWorkbenchPairingState } from "@/lib/coding-workbench-live-state";
 import {
   useCodingWorkbenchChanges,
@@ -261,6 +262,33 @@ describe("CodingWorkbenchChanges", () => {
     expect(await screen.findByText(/Browser window not paired/u)).toBeVisible();
     expect(screen.queryByText(/may need to be paired/u)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Refresh changes" })).not.toBeInTheDocument();
+  });
+
+  // #4673: the BFF now refuses an unpaired window's Git read with 401 BROWSER_SESSION_REQUIRED
+  // before any handler runs; that refusal is the same unpaired cause, not a retryable fault.
+  it("names the unpaired window when the BFF refuses the read for a missing session", async () => {
+    const changesClient = client({
+      getStatus: vi.fn(() =>
+        Promise.reject(new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401)),
+      ),
+    });
+    renderChanges(changesClient, { pairing: "unpaired" });
+    await expandChanges();
+
+    expect(await screen.findByText(/Browser window not paired/u)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Refresh changes" })).not.toBeInTheDocument();
+  });
+
+  // #4673: an unpaired window cannot read its workspace binding, so a binding that went missing
+  // while unpaired names the missing session rather than a lost binding.
+  it("names the unpaired window when the binding is missing while unpaired", async () => {
+    const changesClient = client();
+    renderChanges(changesClient, { root: null, pairing: "unpaired" });
+    await expandChanges();
+
+    expect(await screen.findByText(/Browser window not paired/u)).toBeVisible();
+    expect(screen.queryByText(/binding is no longer available/u)).not.toBeInTheDocument();
+    expect(changesClient.getStatus).not.toHaveBeenCalled();
   });
 
   // #2843 review corrected this expectation: the pairing hint belongs to an UNAVAILABLE read (the

@@ -69,6 +69,11 @@ export function CodingWorkbenchChangesView({
   );
 }
 
+const UNPAIRED_CAUSES: ReadonlySet<UseCodingWorkbenchChangesResult["status"]> = new Set([
+  "binding-lost",
+  "unavailable",
+]);
+
 function ChangesContent({
   changes,
   pairing,
@@ -82,16 +87,18 @@ function ChangesContent({
   if (changes.status === "loading") {
     return <ChangesMessage role="status" text={t("codingWorkbench.changes.loading")} />;
   }
-  if (changes.status === "binding-lost") {
-    return <ChangesMessage role="alert" text={t("codingWorkbench.changes.bindingLost")} />;
-  }
   // F-08: an UNAVAILABLE read while the window is confirmed unpaired has one real cause — the
   // missing paired session — so name it instead of the ambiguous denial; retry cannot help until
   // the window is re-opened through the launcher. The deny decision itself stays server-side and
-  // content-free (ADR-0141 D6). An ERROR result is a transport/validation failure that CAN recover
-  // on its own, so it keeps the retry control even while unpaired (#2843 review).
-  if (changes.status === "unavailable" && pairing === "unpaired") {
+  // content-free (ADR-0141 D6). An unpaired window cannot read its workspace binding either
+  // (#4673), so a binding that went missing while unpaired names the same cause. An ERROR result
+  // is a transport/validation failure that CAN recover on its own, so it keeps the retry control
+  // even while unpaired (#2843 review).
+  if (pairing === "unpaired" && UNPAIRED_CAUSES.has(changes.status)) {
     return <ChangesMessage role="status" text={t("codingWorkbench.changes.unpaired")} />;
+  }
+  if (changes.status === "binding-lost") {
+    return <ChangesMessage role="alert" text={t("codingWorkbench.changes.bindingLost")} />;
   }
   if (changes.status === "unavailable" || changes.status === "error") {
     const text = t(

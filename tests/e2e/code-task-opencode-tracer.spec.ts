@@ -23,6 +23,7 @@ import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 
 import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
+import { pairBrowserPage } from "./support/browser-pairing.js";
 
 import {
   TRACER_APP_SESSION_LAUNCHER_SECRET,
@@ -155,6 +156,8 @@ test("#2385 tracer: the workbench readiness surface is live, not static", async 
       }),
     }),
   );
+  // #4673: human routes need a paired browser session; pair before the first one.
+  await pairBrowserPage(page, TRACER_APP_SESSION_LAUNCHER_SECRET);
   await openWorkbench(page);
 
   // #2476 AC4 — the setup surface stays reachable and honestly explains why start is unavailable
@@ -172,6 +175,8 @@ test("#2385 tracer: bind, run, observe live SSE activity, and settle against the
 }) => {
   // Registered before the Workbench reads Git's catalog: the client serves that catalog from a
   // short-lived cache that only its own registration flow invalidates (#3625 registration).
+  // #4673: human routes need a paired browser session; pair before the first one.
+  await pairBrowserPage(page, TRACER_APP_SESSION_LAUNCHER_SECRET);
   await registerFixtureRepositoryProject(page);
   // The journey's model starts inactive, as every chat model of a fresh server does; a person
   // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).

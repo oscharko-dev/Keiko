@@ -1400,6 +1400,37 @@ describe("runDependencyBootstrap — registry egress", () => {
     expect(proxy.closed()).toBe(1);
   });
 
+  it("leaves a user configuration folder that was replaced while npm ran", async () => {
+    const root = tempRoot();
+    const plan = installPlan(root);
+    writeInstalledTree(root);
+    const rec = recordingSpawn();
+    scriptChildClose(rec.child, { exitCode: 0 });
+    let folder = "";
+    const spawnReplacingFolder: DependencyBootstrapDeps["spawn"] = (command, args, options) => {
+      folder = dirname(String(options.env.npm_config_userconfig));
+      const other = `${folder}-other`;
+      mkdirSync(other);
+      rmSync(folder, { recursive: true });
+      renameSync(other, folder);
+      return rec.fn(command, args, options);
+    };
+
+    const settled = await runDependencyBootstrap(plan, {
+      ...bootstrapDepsFor(root, spawnReplacingFolder),
+      startEgressProxy: () => Promise.resolve(fakeEgressProxy()),
+    }).then(
+      (outcome) => ({ outcome, error: undefined }),
+      (error: unknown) => ({ outcome: undefined, error }),
+    );
+
+    // The replacement is left where it is and the install fails closed instead of reporting a
+    // clean completion over a folder it could not account for.
+    expect(existsSync(folder)).toBe(true);
+    expect(settled.error).toBeUndefined();
+    expect(settled.outcome?.summary).toMatchObject({ state: "failed", completionRecorded: false });
+  });
+
   it("settles an install that failed after a refused destination as refused", async () => {
     const root = tempRoot();
     const plan = installPlan(root);

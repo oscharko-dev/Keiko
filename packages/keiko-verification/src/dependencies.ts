@@ -24,8 +24,7 @@
 // still held to the same rule.
 
 import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
@@ -61,7 +60,10 @@ import {
   type RegistryEgressCounts,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
-import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
+import {
+  writeRegistryEgressUserconfig,
+  type RegistryEgressUserconfig,
+} from "./registryEgressUserconfig.js";
 import { workspaceMemberRoots } from "./workspaceMembers.js";
 
 // Only `npm install` with lifecycle scripts disabled; the argument vector is fixed by this module
@@ -1241,10 +1243,26 @@ async function installWithProxyCredential(
     platform: deps.platform,
     securityLogSink: deps.securityLogSink,
   });
+  let outcome: DependencyBootstrapOutcome;
   try {
-    return await installBehindProxy(lockfile, deps, userconfig, startedAt);
-  } finally {
-    rmSync(dirname(userconfig), { recursive: true, force: true });
+    outcome = await installBehindProxy(lockfile, deps, userconfig.path, startedAt);
+  } catch (error) {
+    removeUserconfigAfterFailure(userconfig, error);
+    throw error;
+  }
+  userconfig.remove();
+  return outcome;
+}
+
+// The folder is removed only while it is still the one that was made; a removal that fails is
+// reported beside the install's failure, never in its place.
+function removeUserconfigAfterFailure(userconfig: RegistryEgressUserconfig, error: unknown): void {
+  try {
+    userconfig.remove();
+  } catch (cleanupError) {
+    throw new AggregateError([error, cleanupError], "registry-egress-userconfig-cleanup-failed", {
+      cause: cleanupError,
+    });
   }
 }
 

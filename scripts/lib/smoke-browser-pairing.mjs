@@ -4,16 +4,57 @@
 // does (RFC 6265 5.1.4); a request no issued cookie covers fails the smoke. Public
 // health and HTML probes stay unpaired, and each smoke proves that an unpaired request is refused.
 import { randomBytes } from "node:crypto";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL, URL } from "node:url";
 
 const APP_SESSION_COOKIE = /^keiko_coding_app_session=.+/u;
 
-/** Redeems one launcher attestation and returns a fetch that presents the paired session. */
-export async function pairSmokeBrowser(baseUrl, secret, repoRoot) {
+/**
+ * Loads the launcher attestation minter from the built server. Load it before the UI starts:
+ * evaluating the server bundle blocks this smoke process's event loop for seconds on a slow runner,
+ * and a keep-alive socket the launched server closed meanwhile is then reused for the next request,
+ * which fails with ECONNRESET before it reaches the server (#4673).
+ */
+export async function loadLauncherAttestation(repoRoot) {
   const { mintLauncherPairingAttestation } = await import(
     pathToFileURL(join(repoRoot, "packages", "keiko-server", "dist", "index.js")).href
   );
+  return mintLauncherPairingAttestation;
+}
+
+/** Reserves a free loopback TCP port for `keiko ui`; the listener is closed before it resolves. */
+export async function reserveLoopbackPort() {
+  return await new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        server.close();
+        reject(new Error("could not reserve a loopback TCP port for keiko ui"));
+        return;
+      }
+      server.close((error) => (error ? reject(error) : resolvePort(address.port)));
+    });
+  });
+}
+
+/**
+ * Prepares one installed UI launch: the minter loads first, so a failed load leaves no reserved
+ * listener behind, and only then is the port reserved and released (#4673).
+ */
+export async function prepareSmokeUiLaunch(
+  repoRoot,
+  { loadMinter = loadLauncherAttestation, reservePort = reserveLoopbackPort } = {},
+) {
+  const mintAttestation = await loadMinter(repoRoot);
+  const port = await reservePort();
+  return { mintAttestation, port };
+}
+
+/** Redeems one launcher attestation and returns a fetch that presents the paired session. */
+export async function pairSmokeBrowser(baseUrl, secret, mintLauncherPairingAttestation) {
   const paired = await globalThis
     .fetch(`${baseUrl}/api/coding-workbench/app-session/pair`, {
       method: "POST",
@@ -28,7 +69,10 @@ export async function pairSmokeBrowser(baseUrl, secret, repoRoot) {
       ),
     })
     .catch((cause) => {
-      throw new Error("keiko ui pairing request failed (phase: pair, transport)", { cause });
+      throw new Error(
+        `keiko ui pairing request failed (phase: pair, transport ${transportFailureCode(cause)})`,
+        { cause },
+      );
     });
   const scoped = liveSessionCookies(paired.headers.getSetCookie());
   if (!paired.ok || scoped.length === 0) {
@@ -37,6 +81,42 @@ export async function pairSmokeBrowser(baseUrl, secret, repoRoot) {
     );
   }
   return pairedSmokeFetch(scoped, baseUrl);
+}
+
+// The Node socket and undici transport codes a failed loopback request can carry: a closed
+// vocabulary, so a report never echoes free text.
+const TRANSPORT_CODES = new Set([
+  "EADDRNOTAVAIL",
+  "EAI_AGAIN",
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UND_ERR_ABORTED",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_CLOSED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_DESTROYED",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+/**
+ * The closed code of a failed request's transport cause (`ECONNRESET`, `UND_ERR_SOCKET`, ...), read
+ * through at most three causes past an unrecognised one, so a report names what broke without its
+ * message.
+ */
+export function transportFailureCode(error) {
+  let current = error;
+  for (let depth = 0; depth < 4 && current !== null && typeof current === "object"; depth += 1) {
+    if (TRANSPORT_CODES.has(current.code)) return current.code;
+    current = current.cause;
+  }
+  return "unknown";
 }
 
 /**

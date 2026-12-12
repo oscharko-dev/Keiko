@@ -36,7 +36,9 @@ export default defineConfig({
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
     storageState: pairedBrowserStorageState(),
-    baseURL: `http://127.0.0.1:${String(publicPort)}`,
+    // The dev runner answers a document request on 127.0.0.1 with a redirect to localhost, so the
+    // paired session is issued for the origin the browser actually stays on.
+    baseURL: `http://localhost:${String(publicPort)}`,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
@@ -53,8 +55,8 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
-      ...PAIRED_BROWSER_SERVER_ENV,
       ...HERMETIC_OUTBOUND_ENV,
+      ...PAIRED_BROWSER_SERVER_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_DEV_UI_PORT: String(publicPort),
       KEIKO_DEV_BFF_PORT: String(bffPort),

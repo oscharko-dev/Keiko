@@ -23,7 +23,6 @@ const prepareRuntimeConfig = [
 ].join(" ");
 
 export default defineConfig({
-  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e"),
   testMatch: "workspace-performance.spec.ts",
   fullyParallel: false,
@@ -34,9 +33,9 @@ export default defineConfig({
   },
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
-    storageState: pairedBrowserStorageState(),
     baseURL: `http://127.0.0.1:${String(publicPort)}`,
     trace: "retain-on-failure",
+    storageState: pairedBrowserStorageState(),
   },
   projects: [
     {
@@ -60,8 +59,8 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 240_000,
     env: {
-      ...PAIRED_BROWSER_SERVER_ENV,
       ...HERMETIC_OUTBOUND_ENV,
+      ...PAIRED_BROWSER_SERVER_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_STATE_DIR: stateDir,
       KEIKO_UI_DATA_DIR: join(stateDir, "ui"),
@@ -69,4 +68,6 @@ export default defineConfig({
       KEIKO_CONFIG_FILE: runtimeConfigPath,
     },
   },
+  // Every measured gesture runs in a browser paired once before the suite (#4673).
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
 });

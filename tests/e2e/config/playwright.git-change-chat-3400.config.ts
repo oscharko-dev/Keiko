@@ -75,8 +75,8 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 30_000,
       env: {
-        ...PAIRED_BROWSER_SERVER_ENV,
         ...HERMETIC_OUTBOUND_ENV,
+        ...PAIRED_BROWSER_SERVER_ENV,
         KEIKO_OS_KEYCHAIN: "off",
         KEIKO_E2E_MODEL_PORT: String(modelPort),
       },
@@ -92,8 +92,8 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 240_000,
       env: {
-        ...PAIRED_BROWSER_SERVER_ENV,
         ...HERMETIC_OUTBOUND_ENV,
+        ...PAIRED_BROWSER_SERVER_ENV,
         KEIKO_OS_KEYCHAIN: "off",
         KEIKO_GIT_CHANGE_CHAT_PROVIDER_STATE: providerStatePath,
         KEIKO_STATE_DIR: stateDir,

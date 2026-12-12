@@ -54,8 +54,8 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 240_000,
     env: {
-      ...PAIRED_BROWSER_SERVER_ENV,
       ...HERMETIC_OUTBOUND_ENV,
+      ...PAIRED_BROWSER_SERVER_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_DAP_OPERATOR_PROVISIONING_JSON: provisioning,
       KEIKO_MEMORY_DIR: join(stateDir, "memory"),
