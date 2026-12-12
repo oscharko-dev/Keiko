@@ -608,8 +608,10 @@ function reportMutationFailure(error: unknown, signal: AbortSignal): void {
 /** A started run that failed before its task history existed (#4491): there is no task to open. */
 const START_WITHOUT_TASK_CODE = "CODING_RUNTIME_TASK_HISTORY_FAILED";
 
-// A retry starts a fresh run through the same server path as a start, so it fails the same way.
-const STARTING_MUTATIONS: ReadonlySet<CodingWorkbenchMutationKind> = new Set(["start", "retry"]);
+/** Both mutations ask the server to admit a fresh run. */
+export function isCodingWorkbenchRunAdmission(kind: CodingWorkbenchMutationKind | null): boolean {
+  return kind === "start" || kind === "retry";
+}
 
 // The server answers such a start with the failed run, not a refusal, and the window only shows a
 // run of the task it opens, so the person would see nothing happen and lose the draft. It is a
@@ -620,7 +622,7 @@ function refuseStartWithoutTask(
   kind: CodingWorkbenchMutationKind,
   snapshot: CodingWorkbenchRuntimeSnapshot,
 ): void {
-  if (!STARTING_MUTATIONS.has(kind)) return;
+  if (!isCodingWorkbenchRunAdmission(kind)) return;
   if (snapshot.state !== "failed" || snapshot.conversationId !== undefined) return;
   const refusal = new ApiError(
     START_WITHOUT_TASK_CODE,
@@ -672,10 +674,9 @@ interface RuntimeMutationQueue {
 }
 
 /**
- * The later reads of a cancelled start, after the immediate one. That read travels on another
- * connection and can reach the server before the start's ended request does, while the server is
- * still past its last check and about to create the run (#4271 audit). Two bounded reads find it; a
- * run already shown ends them, and closing the Workbench clears them.
+ * The immediate read can reach the server before the cancelled admission's disconnect (#4271).
+ * Two bounded reads can find a successor that was already being admitted. The prior recovery may
+ * still be visible while the successor becomes available.
  */
 export const CANCELLED_START_REREAD_DELAYS_MS: readonly number[] = [1_000, 4_000];
 
@@ -688,14 +689,16 @@ function cancelPendingStart(
   pending: ReadonlySet<PendingMutation>,
   schedule: ScheduleReread,
 ): void {
-  const starts = [...pending].filter((entry) => entry.kind === "start");
-  if (starts.length === 0) return;
-  for (const entry of starts) entry.controller.abort(new CodingWorkbenchPreemptedError());
+  const admissions = [...pending].filter((entry) => isCodingWorkbenchRunAdmission(entry.kind));
+  if (admissions.length === 0) return;
+  const predecessorId = runBoundTarget(stateRef.current)?.runId;
+  for (const entry of admissions) entry.controller.abort(new CodingWorkbenchPreemptedError());
   dispatch({ kind: "mutation-cancelled" });
   reportCodingWorkbenchInteraction({ interaction: "start-cancelled" });
   void refreshRun();
   const reread = (): void => {
-    if (runBoundTarget(stateRef.current) === null) void refreshRun();
+    const current = runBoundTarget(stateRef.current);
+    if (current === null || current.runId === predecessorId) void refreshRun();
   };
   for (const delayMs of CANCELLED_START_REREAD_DELAYS_MS) schedule(reread, delayMs);
 }

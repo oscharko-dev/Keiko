@@ -928,6 +928,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     afterEach(() => {
       vi.mocked(decideCodingWorkbenchRuntimeApproval).mockReset();
       vi.mocked(startCodingWorkbenchRuntime).mockReset();
+      vi.mocked(retryCodingWorkbenchRuntime).mockReset();
       vi.mocked(stopCodingWorkbenchRuntime).mockReset();
       vi.mocked(takeOverCodingWorkbenchRuntime).mockReset();
     });
@@ -951,6 +952,7 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
         });
       vi.mocked(decideCodingWorkbenchRuntimeApproval).mockImplementation(hold);
       vi.mocked(startCodingWorkbenchRuntime).mockImplementation(hold);
+      vi.mocked(retryCodingWorkbenchRuntime).mockImplementation(hold);
       vi.mocked(stopCodingWorkbenchRuntime).mockImplementation(hold);
       vi.mocked(takeOverCodingWorkbenchRuntime).mockImplementation(hold);
       return held;
@@ -1143,20 +1145,31 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     // #4271 audit: the immediate read can reach the server before the start's ended request does,
     // while the server is about to create the run. Later reads are bounded and end once a run shows.
     describe("the reads after a cancelled start", () => {
-      async function cancelHeldStart(rendered: ReturnType<typeof renderMutations>): Promise<void> {
+      async function cancelHeldStart(
+        rendered: ReturnType<typeof renderMutations>,
+        kind: "start" | "retry" = "start",
+      ): Promise<void> {
         const held = holdCalls();
         // Only the timers the cancellation schedules are faked; the start's own wait stays real.
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         await act(async () => {
-          const start = rendered.mutations.start("write the failing test first", {
-            projectMemoryEnabled: true,
-            expectedWorkspaceRoot: EXPECTED_ROOT,
-          });
+          const pending =
+            kind === "retry"
+              ? rendered.mutations.retry("try again", EXPECTED_ROOT)
+              : rendered.mutations.start("write the failing test first", {
+                  projectMemoryEnabled: true,
+                  expectedWorkspaceRoot: EXPECTED_ROOT,
+                });
           await vi.waitFor(() => {
             expect(held).toHaveLength(1);
           });
           rendered.mutations.cancelStart();
-          await start;
+          try {
+            expect(held[0]?.signal?.aborted).toBe(true);
+          } finally {
+            held[0]?.resolve(snapshot({ state: "starting", runId: "run-2" }));
+            await pending;
+          }
         });
       }
 
@@ -1189,6 +1202,33 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
         });
         expect(rendered.refreshRun).toHaveBeenCalledOnce();
       });
+
+      it.each(["start", "retry"] as const)(
+        "keeps looking for a successor after cancelling %s from an acknowledged recovery",
+        async (kind) => {
+          const predecessor = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+          const rendered = renderMutations(
+            readyRunState(predecessor, { canStart: true, canRetry: true }),
+          );
+          await cancelHeldStart(rendered, kind);
+
+          expect(rendered.dispatch).toHaveBeenLastCalledWith({ kind: "mutation-cancelled" });
+          expect(stopCodingWorkbenchRuntime).not.toHaveBeenCalled();
+          expect(rendered.refreshRun).toHaveBeenCalledOnce();
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(CANCELLED_START_REREAD_DELAYS_MS[0] ?? 0);
+          });
+          expect(rendered.refreshRun).toHaveBeenCalledTimes(2);
+
+          rendered.stateRef.current = readyRunState(
+            snapshot({ state: "starting", runId: "run-2" }),
+          );
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(60_000);
+          });
+          expect(rendered.refreshRun).toHaveBeenCalledTimes(2);
+        },
+      );
 
       it("reads nothing more once the Workbench is closed", async () => {
         const rendered = renderMutations(readyRunState(null, { canStart: true }));

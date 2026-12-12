@@ -113,6 +113,7 @@ import {
   type CodingWorkbenchRuntimeActions,
   type UseCodingWorkbenchRuntimeInput,
 } from "@/lib/useCodingWorkbenchRuntime";
+import { isCodingWorkbenchRunAdmission } from "@/lib/coding-workbench-runtime-hooks";
 import { useAutonomyModePolicy } from "../../hooks/useAutonomyModePolicy";
 import {
   codingWorkbenchVisibleIdentity,
@@ -2319,6 +2320,8 @@ function WorkbenchColumns(
     fork: history.fork,
     resumeMode,
   });
+  const admissionPending =
+    state.mutation.status === "pending" && isCodingWorkbenchRunAdmission(state.mutation.kind);
   const taskComposer = (
     <TaskStartSection
       taskIntent={taskIntent}
@@ -2337,10 +2340,8 @@ function WorkbenchColumns(
       canResume={operatorResumeAvailable(resumeMode, pausedRun?.pauseReason)}
       mutationPending={issuePending || state.mutation.status === "pending"}
       stopPending={state.mutation.kind === "stop" && state.mutation.status === "pending"}
-      startBusy={
-        issuePending || (state.mutation.kind === "start" && state.mutation.status === "pending")
-      }
-      startCancellable={state.mutation.kind === "start" && state.mutation.status === "pending"}
+      startBusy={issuePending || admissionPending}
+      startCancellable={admissionPending}
       startBlockedReason={startBlocker}
       projectMemoryEnabled={projectMemoryEnabled}
       onProjectMemoryEnabledChange={setProjectMemoryEnabled}

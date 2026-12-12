@@ -71,6 +71,48 @@ describe("Coding Workbench runtime API", () => {
     resetClientDiagnosticWriter();
   });
 
+  it.each(["start", "retry"] as const)(
+    "admits exactly one %s when readiness completes beyond the old browser deadline",
+    async (call) => {
+      vi.useFakeTimers();
+      const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((delay): AbortSignal => {
+        const deadline = new AbortController();
+        setTimeout(
+          () => deadline.abort(new DOMException("Deadline expired", "TimeoutError")),
+          delay,
+        );
+        return deadline.signal;
+      });
+      try {
+        const admitted = vi.fn(() => jsonResponse(snapshot()));
+        const fetchMock = vi.fn(async (_path: string, init: RequestInit): Promise<Response> => {
+          await new Promise<void>((ready) => setTimeout(ready, 180_001));
+          init.signal?.throwIfAborted();
+          return admitted();
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const request = {
+          requestId: "slow-readiness",
+          requestedMode: "supervised-coding",
+          taskIntent: "verify readiness",
+          expectedWorkspace: { root: EXPECTED_ROOT },
+        } as const;
+        const response =
+          call === "start"
+            ? startCodingWorkbenchRuntime(request)
+            : retryCodingWorkbenchRuntime("previous-run", request);
+        const result = response.catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(180_001);
+        await expect(result).resolves.toMatchObject({ runId: "run-1" });
+        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(admitted).toHaveBeenCalledOnce();
+      } finally {
+        timeout.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("repairs a restarted app session and retries only a start rejected before its body was read", async () => {
     const reports: { message: string; meta: unknown }[] = [];
     setClientDiagnosticWriter((message, meta) => {

@@ -4834,6 +4834,21 @@ describe("CodingWorkbenchWindow", () => {
       expect(liveActions.retry).not.toHaveBeenCalled();
     });
 
+    it("shows the existing Stop action for a pending recovery retry", async () => {
+      const user = userEvent.setup();
+      const liveActions = renderWorkbench({
+        ...recoveryState(true),
+        mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
+      });
+
+      const stop = screen.getByRole("button", { name: "Stop run" });
+      expect(stop).toBeEnabled();
+      await user.click(stop);
+      expect(liveActions.cancelStart).toHaveBeenCalledOnce();
+      expect(liveActions.stop).not.toHaveBeenCalled();
+      expect(await axe(document.body)).toHaveNoViolations();
+    });
+
     it("retries only with the person's own description", async () => {
       const user = userEvent.setup();
       const liveActions = renderWorkbench(recoveryState(true));
