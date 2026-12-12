@@ -9,6 +9,7 @@ import {
   OPENCODE_NATIVE_CONTEXT_ADDENDUM,
   OPENCODE_NATIVE_CONTEXT_FACTS,
   OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM,
+  OPENCODE_RESPONSE_LANGUAGE_RULE,
   openCodeNativeContextFacts,
 } from "./opencodeNativeContext.js";
 import { createHash } from "node:crypto";
@@ -141,6 +142,23 @@ describe("native OpenCode context interface", () => {
     const native = createGeneratedOpenCodeV2Plugins("native").keiko_native_context ?? "";
     expect(native).toContain(JSON.stringify(OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM));
     expect(native).not.toContain(JSON.stringify(OPENCODE_NATIVE_CONTEXT_ADDENDUM));
+  });
+
+  // A customer's run started in German, went on in Dutch and reported in English: every model
+  // request of either profile carries the one-language rule, whatever the model.
+  it("pins every profile's run to German or English on every model request", async () => {
+    const event: ContextEvent = { system: [], messages: [], tools: {} };
+    (await contextHook())(event);
+    expect(event.system[0]?.text).toContain(OPENCODE_RESPONSE_LANGUAGE_RULE);
+    const native = createGeneratedOpenCodeV2Plugins("native").keiko_native_context ?? "";
+    expect(native).toContain(JSON.stringify(OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM));
+    expect(OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM).toContain(OPENCODE_RESPONSE_LANGUAGE_RULE);
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("German if the task is in German");
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("otherwise in English");
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain(
+      "never use another language or switch mid-run",
+    );
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("AGENTS.md");
   });
 
   it("keeps compiled guidance evidence body-free and the V1 bundle independent", () => {
