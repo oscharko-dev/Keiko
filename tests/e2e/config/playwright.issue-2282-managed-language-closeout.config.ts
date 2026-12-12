@@ -64,8 +64,8 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
-      ...PAIRED_BROWSER_SERVER_ENV,
       ...HERMETIC_OUTBOUND_ENV,
+      ...PAIRED_BROWSER_SERVER_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       NODE_ENV: "test",
       PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}`,

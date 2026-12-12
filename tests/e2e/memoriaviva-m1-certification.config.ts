@@ -64,8 +64,8 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 120_000,
       env: {
-        ...PAIRED_BROWSER_SERVER_ENV,
         ...devServerEnv({ publicPort, bffPort, nextPort, stateDir, runtimeConfigPath }),
+        ...PAIRED_BROWSER_SERVER_ENV,
         KEIKO_MEMORY_DIR: join(stateDir, `memory-${randomUUID()}`),
         KEIKO_MEMORY_KEY: randomBytes(32).toString("base64"),
         KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
