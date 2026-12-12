@@ -378,19 +378,27 @@ describe("process-wide scheduled wakes", () => {
 
       // A later poll runs after the first poll's idle peer look has released its reservation.
       await setImmediate();
-      h.clock.value += MIN_WAKE_INTERVAL_MS + 1;
-      await h.wakes.tick();
+      const pollWhileFirstWaits = async (): Promise<void> => {
+        h.clock.value += MIN_WAKE_INTERVAL_MS + 1;
+        await h.wakes.tick();
 
-      expect(firstFinished).toBe(false);
-      expect(h.starts.map(({ taskId }) => taskId)).toEqual([TASK, PEER_TASK]);
-      expect(lines(h, "coding-runtime.schedule.wake")).toContainEqual(
+        expect(firstFinished).toBe(false);
+        expect(h.starts.map(({ taskId }) => taskId)).toEqual([TASK, PEER_TASK]);
+      };
+      await pollWhileFirstWaits();
+      await pollWhileFirstWaits();
+
+      const starts = lines(h, "coding-runtime.schedule.wake").filter(
+        (line) => line.outcome === "started",
+      );
+      expect(starts).toEqual([
         expect.objectContaining({
-          outcome: "started",
           runId: "run-later-peer",
           correlationId: "run-later-peer",
           taskDigest: retainedSessionKey(PEER_TASK),
+          scheduleDigest: scheduleDigest("aut_later"),
         }),
-      );
+      ]);
     } finally {
       h.finishFirstStart(WAKE_CONFLICT);
       await firstPoll;

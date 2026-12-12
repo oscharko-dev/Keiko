@@ -402,6 +402,53 @@ describe("production OpenCode backend functional pipeline", () => {
   );
 
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] releases admission when Stop cancels a start waiting for gateway readiness",
+    async () => {
+      const root = parallelTestRoot();
+      const checkout = parallelCheckout(root, 0);
+      const { base, log, snapshots } = await setupParallelNativeRuns(root, [checkout]);
+      await selectParallelLocalCheckout(base, checkout);
+      const readiness = holdOneParallelReadinessResult();
+      const client = new AbortController();
+      const cancelled = startParallelRun(base, checkout, client.signal).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      try {
+        expect(
+          await Promise.race([
+            readiness.entered.then(() => "preparing"),
+            cancelled.then(() => "finished"),
+          ]),
+        ).toBe("preparing");
+        client.abort();
+        await expect(cancelled).resolves.toMatchObject({ name: "AbortError" });
+        await expectStartAbandonedOnServer(log);
+        expect(snapshots?.listAll()).toEqual([]);
+
+        // Admission must already be free while the cancelled request's readiness is still held.
+        const successor = await startParallelRun(base, checkout);
+        await readiness.release();
+        await vi.waitFor(() => parallelQuestion(base, successor), { timeout: 60_000 });
+        await answerParallelQuestion(base, successor);
+        await waitForParallelSuccess(base, [successor]);
+        expect(snapshots?.listAll().map(({ runId }) => runId)).toEqual([successor]);
+        expect(
+          log.events
+            .filter(({ op }) => op === "coding-runtime.run.started")
+            .map(({ correlationId }) => correlationId),
+        ).toEqual([successor]);
+      } finally {
+        client.abort();
+        await readiness.release();
+        readiness.restore();
+        await cancelled;
+      }
+    },
+    120_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] five native OpenCode runs overlap on one shared Local checkout",
     async () => {
       const root = parallelTestRoot();
@@ -441,6 +488,7 @@ interface ParallelCheckout {
 
 interface ParallelNativeRuns {
   readonly base: string;
+  readonly snapshots: UiHandlerDeps["codingRuntimeSnapshotStore"];
   readonly log: BufferedServerLogSink;
   readonly observedReads: ReadonlyMap<number, readonly string[]>;
 }
@@ -480,9 +528,51 @@ async function setupParallelNativeRuns(
 ): Promise<ParallelNativeRuns> {
   const log = recordActivityLog();
   const observedReads = new Map<number, readonly string[]>();
-  const base = await bootParallelDiscovery(root, checkouts, observedReads);
+  const { base, snapshots } = await bootParallelDiscovery(root, checkouts, observedReads);
   await assertLiveReadiness(base);
-  return { base, log, observedReads };
+  return { base, log, snapshots, observedReads };
+}
+
+function holdOneParallelReadinessResult(): {
+  readonly entered: Promise<undefined>;
+  readonly release: () => Promise<void>;
+  readonly restore: () => void;
+} {
+  const entered = deferred<undefined>();
+  const gate = deferred<undefined>();
+  const original = sidecarGateway.awaitCodingRunModelReadiness;
+  let readiness: Promise<void> | undefined;
+  const probe = vi
+    .spyOn(sidecarGateway, "awaitCodingRunModelReadiness")
+    .mockImplementationOnce((...args): Promise<void> => {
+      readiness = Promise.all([original(...args), gate.promise]).then(() => undefined);
+      entered.resolve(undefined);
+      return readiness;
+    });
+  return {
+    entered: entered.promise,
+    release: (): Promise<void> => {
+      gate.resolve(undefined);
+      return readiness ?? Promise.resolve();
+    },
+    restore: (): void => {
+      probe.mockRestore();
+    },
+  };
+}
+
+async function expectStartAbandonedOnServer(log: BufferedServerLogSink): Promise<void> {
+  await vi.waitFor(() => {
+    const refusal = log.events.find(
+      (event) =>
+        event.op === "coding-runtime.operation.refused" &&
+        event.extra?.reason === "start-abandoned",
+    );
+    expect(refusal).toMatchObject({
+      errorKind: "cancelled",
+      extra: { operation: "start", reason: "start-abandoned" },
+    });
+  });
 }
 
 async function proveParallelNativeRuns(
@@ -516,7 +606,7 @@ async function bootParallelDiscovery(
   root: string,
   checkouts: readonly ParallelCheckout[],
   observedReads: Map<number, readonly string[]>,
-): Promise<string> {
+): Promise<Pick<ParallelNativeRuns, "base" | "snapshots">> {
   mkdirSync(join(root, "ui-db"), { mode: 0o700 });
   writeFileSync(
     join(root, "ui-db", "keiko.config.json"),
@@ -556,7 +646,7 @@ async function bootParallelDiscovery(
   listener.once("close", () => routed.emit("close"));
   const base = `http://${UI_HOST}:${String(port)}`;
   await activateFunctionalModel(base, assertResponseMetadata);
-  return base;
+  return { base, snapshots: deps.codingRuntimeSnapshotStore };
 }
 
 function parallelDiscoveryDeps(root: string, port: number, runtimePort: number): UiHandlerDeps {
@@ -666,7 +756,11 @@ async function selectParallelLocalCheckout(
   return active.instance.workspaceId;
 }
 
-async function startParallelRun(base: string, checkout: ParallelCheckout): Promise<string> {
+async function startParallelRun(
+  base: string,
+  checkout: ParallelCheckout,
+  signal?: AbortSignal,
+): Promise<string> {
   const response = await post(
     base,
     parallelSlotPath("/api/coding-workbench/runtime/runs", checkout),
@@ -676,6 +770,7 @@ async function startParallelRun(base: string, checkout: ParallelCheckout): Promi
       requestedMode: "autonomous-delivery",
       expectedWorkspace: { root: checkout.root },
     },
+    signal,
   );
   expect(response.status, await response.clone().text()).toBe(200);
   const state = (await response.json()) as CodingWorkbenchRuntimeSnapshot;
@@ -1494,8 +1589,27 @@ function startBody(requestId: string): {
 }
 
 // The paired browser's transport, with this suite's redaction canaries checked on every response.
-function post(base: string, path: string, body: unknown): Promise<Response> {
-  return functionalPost(base, path, body, assertResponseMetadata);
+async function post(
+  base: string,
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  if (signal === undefined) return functionalPost(base, path, body, assertResponseMetadata);
+  const cookie = await pipelineSessionCookie(base);
+  const response = await fetch(`${base}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Keiko-CSRF": "1",
+      Origin: base,
+      Cookie: cookie,
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  assertResponseMetadata(response);
+  return response;
 }
 
 function pipelineSessionCookie(base: string): Promise<string> {
