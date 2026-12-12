@@ -4899,8 +4899,10 @@ export class CodingRuntimeOrchestrator {
     );
   }
 
+  // A run whose undo window is closing still retains its session, so its task stays live until
+  // the stop finished; a schedule change accepted meanwhile would be overwritten.
   private liveTaskId(): string | undefined {
-    const runId = this.activeRunId ?? this.undoWindow.heldRunId();
+    const runId = this.activeRunId ?? this.undoWindow.heldRunId() ?? this.undoWindow.endingRunId();
     return runId === undefined ? undefined : this.deps.history?.forRun(runId)?.id;
   }
 

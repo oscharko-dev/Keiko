@@ -60,10 +60,33 @@ interface SlotRuntime {
   readonly calls: string[];
 }
 
+/** The capability a run's sidecar presents; valid only while the run is live in its own runtime. */
+function runCapability(runId: string): string {
+  return `capability-${runId}`;
+}
+
 function slotRuntime(managedRoot: string): SlotRuntime {
   const calls: string[] = [];
   const completions = new Map<string, (outcome: CodingRuntimeTaskOutcome) => void>();
+  const live = new Set<string>();
+  const authenticate = (capability: string) => {
+    const runId = [...live].find((candidate) => runCapability(candidate) === capability);
+    return runId === undefined ? { ok: false } : { ok: true, binding: { runId } };
+  };
   const runtime: QualifiedProductionCodingRuntime = {
+    runtimeCapabilityAuthenticator: { authenticate },
+    toolFacadeBridge: {
+      resolve: () => ({
+        requestDeadlineMs: 5_000,
+        handle: ({ headers }) => {
+          const bearer = headers.get("authorization")?.slice("Bearer ".length) ?? "";
+          const outcome = authenticate(bearer);
+          if (!outcome.ok) return Promise.resolve({ status: 401, body: "{}" });
+          calls.push(`tool:${outcome.binding.runId}`);
+          return Promise.resolve({ status: 200, body: JSON.stringify({ workspace: managedRoot }) });
+        },
+      }),
+    },
     createManager: (onRuntimeEvent) => ({
       start: (request) => {
         calls.push(`ready:${request.runId}`);
@@ -74,6 +97,7 @@ function slotRuntime(managedRoot: string): SlotRuntime {
       resume: () => ({ ok: false, failureCode: "runtime-run-mismatch", retryable: false }),
       stop: (runId) => {
         calls.push(`reaped:${runId}`);
+        live.delete(runId);
         completions.get(runId)?.("cancelled");
         onRuntimeEvent({
           schemaVersion: "1",
@@ -108,6 +132,7 @@ function slotRuntime(managedRoot: string): SlotRuntime {
     taskDispatcher: {
       dispatch: (request) => {
         calls.push(`dispatch:${request.runId}`);
+        live.add(request.runId);
         const completion = new Promise<CodingRuntimeTaskOutcome>((resolve) => {
           completions.set(request.runId, resolve);
         });
@@ -159,6 +184,12 @@ function workbenchDeps(
     codingRuntimeEventHub: control.eventHub,
     codingRuntimeHostQualified: control.runtimeHostQualified,
     codingRuntimeSnapshotStore: createCodingRuntimeSnapshotStore(db, slot),
+    ...(control.runtimeCapabilityAuthenticator === undefined
+      ? {}
+      : { runtimeCapabilityAuthenticator: control.runtimeCapabilityAuthenticator }),
+    ...(control.toolFacadeBridge === undefined
+      ? {}
+      : { toolFacadeBridge: control.toolFacadeBridge }),
   };
 }
 
@@ -276,6 +307,52 @@ async function status(port: number, cookie: string, slot?: number): Promise<unkn
   return response.json();
 }
 
+/** A run's sidecar calling its tool facade with its own capability, as the sandboxed runtime does. */
+function toolCall(port: number, runId: string): Promise<Response> {
+  return fetch(`http://${UI_HOST}:${String(port)}/api/coding-sidecar/tool`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${runCapability(runId)}`,
+    },
+    body: JSON.stringify({ action: "workspace-discover" }),
+  });
+}
+
+/** One run's event stream, read as text until a frame the test waits for arrived. */
+interface EventStream {
+  readonly until: (needle: string) => Promise<string>;
+  readonly close: () => Promise<void>;
+}
+
+async function openEvents(port: number, cookie: string, runId: string): Promise<EventStream> {
+  const controller = new AbortController();
+  const response = await fetch(runtimeUrl(port, `/runs/${runId}/events`), {
+    headers: { cookie, Accept: "text/event-stream" },
+    signal: controller.signal,
+  });
+  expect(response.status).toBe(200);
+  const body = response.body;
+  if (body === null) throw new Error("expected an event stream body");
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  return {
+    until: async (needle) => {
+      while (!text.includes(needle)) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error(`event stream ended before ${needle}`);
+        text += decoder.decode(chunk.value, { stream: true });
+      }
+      return text;
+    },
+    close: async () => {
+      controller.abort();
+      await reader.cancel().catch(() => undefined);
+    },
+  };
+}
+
 describe("parallel Coding Workbenches through the assembled BFF", () => {
   it("runs two overlapping tasks apart and stops one without touching the other", async () => {
     const { port, cookie, first, second } = await startTwoWorkbenches();
@@ -316,6 +393,51 @@ describe("parallel Coding Workbenches through the assembled BFF", () => {
     });
     expect(second.calls.at(-1)).toBe(`reaped:${b.runId}`);
     expect(first.calls.filter((call) => call.startsWith("reaped:"))).toEqual([`reaped:${a.runId}`]);
+  });
+  // Codex review of #4681: each Workbench's live channels -- its run's event stream and its run's
+  // runtime capability -- stay its own; stopping one run leaves the other's stream and capability
+  // working.
+  it("keeps the other Workbench's event stream and runtime capability usable after a stop", async () => {
+    const { port, cookie, first, second } = await startTwoWorkbenches();
+    const a = await start(port, cookie, "request-a", "/repository-a");
+    const b = await start(port, cookie, "request-b", "/repository-b", 1);
+    const streamA = await openEvents(port, cookie, a.runId);
+    const streamB = await openEvents(port, cookie, b.runId);
+    try {
+      // Each capability reaches its own Workbench's tool facade only.
+      for (const runId of [a.runId, b.runId]) {
+        const response = await toolCall(port, runId);
+        expect(response.status).toBe(200);
+      }
+      expect(first.calls).toContain(`tool:${a.runId}`);
+      expect(second.calls).toContain(`tool:${b.runId}`);
+      expect(first.calls).not.toContain(`tool:${b.runId}`);
+      expect(second.calls).not.toContain(`tool:${a.runId}`);
+
+      const stopped = await mutate(port, `/runs/${a.runId}/stop`, { requestId: a.runId }, cookie);
+      expect(stopped.status).toBe(200);
+      await streamA.until("cancelled");
+
+      // The stopped run's capability is gone; the other run's still works, in its own Workbench.
+      expect((await toolCall(port, a.runId)).status).toBe(401);
+      expect((await toolCall(port, b.runId)).status).toBe(200);
+      expect(second.calls.filter((call) => call === `tool:${b.runId}`)).toHaveLength(2);
+
+      // The other run's stream is still open and still delivers its own run's events.
+      const secondStopped = await mutate(
+        port,
+        `/runs/${b.runId}/stop`,
+        { requestId: b.runId },
+        cookie,
+      );
+      expect(secondStopped.status).toBe(200);
+      const framesB = await streamB.until("cancelled");
+      expect(framesB).toContain(b.runId);
+      expect(framesB).not.toContain(a.runId);
+    } finally {
+      await streamA.close();
+      await streamB.close();
+    }
   });
 });
 

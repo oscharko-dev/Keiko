@@ -38,10 +38,11 @@ interface Harness {
 function renderNotice(
   initial: readonly AppWindow[] = FIVE_CHATS,
   closeHeld = false,
-): Harness & { readonly finishClose: (id: string) => void } {
+): Harness & { readonly finishClose: (id: string, closed?: boolean) => Promise<void> } {
   let latest: WindowTypeLimitNoticeState | null = null;
   let removeWindow: ((id: string) => void) | null = null;
-  const api = { add: vi.fn(() => "chat-new"), close: vi.fn(), restore: vi.fn() };
+  const heldCloses = new Map<string, (closed: boolean) => void>();
+  const api = { add: vi.fn(() => "chat-new"), closeSettled: vi.fn(), restore: vi.fn() };
   function Host(): ReactElement {
     const [wins, setWins] = useState<readonly AppWindow[]>(initial);
     removeWindow = (id): void => {
@@ -50,10 +51,12 @@ function renderNotice(
     const workspaceApi: WindowTypeLimitNoticeApi = {
       add: api.add,
       restore: api.restore,
-      close: (id) => {
-        api.close(id);
-        // A held close (a draft or a connection teardown) lands later, through finishClose.
-        if (!closeHeld) removeWindow?.(id);
+      closeSettled: (id) => {
+        api.closeSettled(id);
+        // A held close (a draft or a connection teardown) settles later, through finishClose.
+        if (closeHeld) return new Promise((resolve) => heldCloses.set(id, resolve));
+        removeWindow?.(id);
+        return Promise.resolve(true);
       },
     };
     const state = useWindowTypeLimitNotice(workspaceApi, wins);
@@ -77,8 +80,12 @@ function renderNotice(
     },
     api,
     container: view.container,
-    finishClose: (id): void => {
-      act(() => removeWindow?.(id));
+    finishClose: async (id, closed = true): Promise<void> => {
+      await act(async () => {
+        if (closed) removeWindow?.(id);
+        heldCloses.get(id)?.(closed);
+        await Promise.resolve();
+      });
     },
   };
 }
@@ -152,7 +159,7 @@ describe("WindowTypeLimitNotice", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Close Budget and open the new chat" }));
 
-    expect(h.api.close).toHaveBeenCalledExactlyOnceWith("chat-e");
+    expect(h.api.closeSettled).toHaveBeenCalledExactlyOnceWith("chat-e");
     expect(h.api.add).toHaveBeenCalledExactlyOnceWith("chat", cfg);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(stageReports().at(-1)).toMatchObject({ phase: "settled", navigationOutcome: "applied" });
@@ -160,12 +167,12 @@ describe("WindowTypeLimitNotice", () => {
 
   // Codex review of #4681: a close the window held back used to open the refused chat after the
   // person had already dismissed the notice.
-  it("opens nothing when a held close lands after the notice was dismissed or replaced", () => {
+  it("opens nothing when a held close lands after the notice was dismissed or replaced", async () => {
     const h = renderNotice(FIVE_CHATS, true);
     act(() => h.state().report("chat", 5));
     fireEvent.click(screen.getByRole("button", { name: "Close Budget and open the new chat" }));
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-    h.finishClose("chat-e");
+    await h.finishClose("chat-e");
     expect(h.api.add).not.toHaveBeenCalled();
 
     act(() => h.state().report("chat", 5));
@@ -173,13 +180,36 @@ describe("WindowTypeLimitNotice", () => {
       screen.getByRole("button", { name: "Close Release notes and open the new chat" }),
     );
     act(() => h.state().report("chat", 5));
-    h.finishClose("chat-b");
+    await h.finishClose("chat-b");
     expect(h.api.add).not.toHaveBeenCalled();
     expect(
       stageReports().map((report) =>
         report.phase === "settled" ? report.navigationOutcome : report.phase,
       ),
     ).toEqual(["started", "cancelled", "started", "dropped", "started"]);
+  });
+
+  // Codex review of #4681: a refused close (the person kept the chat's draft) used to leave the
+  // replacement armed, so a later ordinary close of that chat still opened the refused one.
+  it("keeps the notice open after a refused close, and a later close of that chat opens nothing", async () => {
+    const h = renderNotice(FIVE_CHATS, true);
+    act(() => h.state().report("chat", 5));
+    fireEvent.click(screen.getByRole("button", { name: "Close Budget and open the new chat" }));
+
+    await h.finishClose("chat-e", false);
+
+    expect(screen.getByRole("alert")).toBeVisible();
+    expect(h.api.add).not.toHaveBeenCalled();
+    await h.finishClose("chat-e");
+    expect(h.api.add).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toBeVisible();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Close Release notes and open the new chat" }),
+    );
+    await h.finishClose("chat-b");
+    expect(h.api.add).toHaveBeenCalledOnce();
+    expect(stageReports().at(-1)).toMatchObject({ phase: "settled", navigationOutcome: "applied" });
   });
 
   it("records a failed reopen when the slot was taken again before the chat could open", () => {

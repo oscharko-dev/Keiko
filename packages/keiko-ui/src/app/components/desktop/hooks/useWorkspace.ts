@@ -3140,6 +3140,15 @@ export function useWorkspace(
     [closeWindowsWithTeardown],
   );
 
+  const closeActions = useMemo<Pick<WorkspaceApi, "close" | "closeSettled">>(
+    () => ({
+      close: closeWithTeardown,
+      closeSettled: async (id): Promise<boolean> =>
+        (await closeWindowsWithTeardown([id])).includes(id),
+    }),
+    [closeWithTeardown, closeWindowsWithTeardown],
+  );
+
   const updateConnBoundScope = useCallback<WorkspaceApi["updateConnBoundScope"]>(
     (connId, scope, requestedScope) => {
       const connection = connsRef.current.find((conn) => conn.id === connId);
@@ -3413,7 +3422,7 @@ export function useWorkspace(
       copySelectedWindows,
       cutSelectedWindows,
       pasteCopiedWindows,
-      close: closeWithTeardown,
+      ...closeActions,
       minimize: mutations.minimize,
       restore: mutations.restore,
       maximize: mutations.maximize,
@@ -3457,7 +3466,7 @@ export function useWorkspace(
       splitFrontWithActivation,
       cascadeWithActivation,
       connectActions,
-      closeWithTeardown,
+      closeActions,
       activateWindow,
       focusWindow,
       currentWindowStack,

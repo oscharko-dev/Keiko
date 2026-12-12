@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e4d75202995783496768de6657e317c7974daf93720ec1d27382204750f70c2b",
+    "catalogDigest": "dbc1823186ac7bb32c2a0f1954f6abaf8f8d0cdca56e32176fc50016b1916e05",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -12185,7 +12185,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1145",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6415"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:6417"
         ]
       },
       {
@@ -17912,7 +17912,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:1113",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:5424"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.ts:5426"
         ]
       },
       {
@@ -20423,9 +20423,9 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:39",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:238",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:257",
-          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:275"
+          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:252",
+          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:271",
+          "packages/keiko-server/src/coding-runtime/codingRuntimeUndoWindow.ts:289"
         ]
       },
       {
@@ -141001,7 +141001,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:1922",
+      "site": "packages/keiko-server/src/store-handlers.ts:1938",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

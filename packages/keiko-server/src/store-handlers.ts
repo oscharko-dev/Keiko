@@ -977,7 +977,6 @@ function boundToMultiRootWorkspace(deps: UiHandlerDeps, projectPath: string): bo
 interface RemovedRepositoryScope {
   readonly projectPath: string;
   readonly workspaces: ReturnType<typeof workspacesOfRepository>;
-  readonly activeWorkspaceBound: boolean;
   readonly githubRepositoryIds: readonly string[];
   readonly githubAccessGranted: boolean;
 }
@@ -993,7 +992,6 @@ function removedRepositoryScope(
   return {
     projectPath: repository.projectPath,
     workspaces: workspacesOfRepository(deps, repository, reportFailure),
-    activeWorkspaceBound: activeWorkspaceBelongsTo(deps, repository, reportFailure),
     githubRepositoryIds,
     githubAccessGranted: githubRepositoryIds.some(
       (id) => deps.store.readGitHubIssueReaderAuthorization(id)?.authorized === true,
@@ -1062,12 +1060,30 @@ function writeProjectRemoval(
     },
   );
   const scope = removedRepositoryScope(deps, repository, reportFailure);
+  // Read while the repository is still registered, in every Workbench (owner decision 2026-12-12):
+  // an idle Workbench bound to it would otherwise register it again with its next start.
+  const boundWorkbenches = workbenchesBoundTo(deps, repository, reportFailure);
   commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure);
-  // Detached on the lane too: a run queued behind the removal must not start in the removed
-  // repository's workspace and register it again. Only the pointer is cleared.
-  if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
+  // Detached on the lane too, while every Workbench's lane is held: a run queued behind the
+  // removal must not start in the removed repository's workspace and register it again. Only the
+  // pointer is cleared.
+  for (const view of boundWorkbenches) detachActiveManagedBinding(reportFailure, view);
   const codingHistoryRemoved = taskChatIds.length > 0;
   return { scope, deletedChatIds, codingHistoryRemoved, attachmentsUnreadable };
+}
+
+/** Every Workbench whose active pointer names one of the repository's workspaces, each once. */
+function workbenchesBoundTo(
+  deps: UiHandlerDeps,
+  repository: RemovedRepository,
+  reportFailure: RemovalCleanupReporter,
+): readonly UiHandlerDeps[] {
+  const seen = new Set<unknown>();
+  return (deps.workbenchSlotRoster?.() ?? [deps]).filter((view) => {
+    if (seen.has(view.workspaceLifecycle)) return false;
+    seen.add(view.workspaceLifecycle);
+    return activeWorkspaceBelongsTo(view, repository, reportFailure);
+  });
 }
 
 function codingTaskChatIds(deps: UiHandlerDeps, projectPath: string): readonly string[] {

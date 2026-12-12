@@ -1940,6 +1940,46 @@ describe("DELETE /api/projects", () => {
     expect(clearActive).toHaveBeenCalledTimes(removed ? 1 : 0);
   });
 
+  // Codex review of #4681: an idle further Workbench bound to the removed repository kept its
+  // pointer after a successful removal, and its next start registered the repository again.
+  it("detaches every Workbench bound to the removed repository and leaves the others bound", async () => {
+    store.createProject(projDir);
+    const pointer = (
+      root: string,
+    ): {
+      readonly clearActive: ReturnType<typeof vi.fn>;
+      readonly lifecycle: UiHandlerDeps["workspaceLifecycle"];
+    } => {
+      const clearActive = vi.fn();
+      return {
+        clearActive,
+        lifecycle: {
+          activeRepositoryRoot: vi.fn(() => root),
+          clearActive,
+          listAll: vi.fn(() => []),
+        } as unknown as UiHandlerDeps["workspaceLifecycle"],
+      };
+    };
+    const first = pointer(join(tmp, "elsewhere"));
+    const second = pointer(projDir);
+    const third = pointer(join(tmp, "another-repository"));
+    const slot0 = deps({ workspaceLifecycle: first.lifecycle });
+    const views: UiHandlerDeps[] = [
+      slot0,
+      { ...slot0, workspaceLifecycle: second.lifecycle },
+      { ...slot0, workspaceLifecycle: third.lifecycle },
+    ];
+    Object.assign(slot0, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => views });
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      slot0,
+    );
+    expect(result).toMatchObject({ status: 204 });
+    expect(second.clearActive).toHaveBeenCalledOnce();
+    expect(first.clearActive).not.toHaveBeenCalled();
+    expect(third.clearActive).not.toHaveBeenCalled();
+  });
+
   // The runtime's serial lane as the orchestrator runs it: the write first, whatever it throws
   // propagates, and nothing else happens in between.
   type RuntimeLane = (

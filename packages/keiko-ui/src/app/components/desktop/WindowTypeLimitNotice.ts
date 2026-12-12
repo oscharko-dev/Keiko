@@ -43,7 +43,7 @@ export interface RefusedRequest {
 
 export interface WindowTypeLimitNoticeApi {
   readonly add: (type: WindowType, cfg?: AppWindow["cfg"]) => string | null;
-  readonly close: (id: string) => void;
+  readonly closeSettled: (id: string) => Promise<boolean>;
   readonly restore: (id: string) => void;
 }
 
@@ -150,8 +150,16 @@ export function useWindowTypeLimitNotice(
     (id: string): void => {
       const current = refusedRef.current;
       if (current === null || api === null || !replaceable(current.type)) return;
-      setPendingReplace({ request: current, closedId: id });
-      api.close(id);
+      const pending: PendingReplace = { request: current, closedId: id };
+      setPendingReplace(pending);
+      // A refused close (the person kept a draft, a teardown was refused) answers this choice: the
+      // notice stays open for another one, and a later ordinary close of that chat opens nothing.
+      const forget = (): void => {
+        setPendingReplace((latest) => (latest === pending ? null : latest));
+      };
+      api.closeSettled(id).then((closed) => {
+        if (!closed) forget();
+      }, forget);
     },
     [api, refusedRef],
   );

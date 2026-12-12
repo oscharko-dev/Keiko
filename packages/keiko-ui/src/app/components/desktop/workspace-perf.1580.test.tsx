@@ -40,6 +40,7 @@ function makeApi(view: View): WorkspaceApi {
     cutSelectedWindows: vi.fn(() => cutResult({ captured: 0, skipped: 0, overflow: 0 })),
     pasteCopiedWindows: vi.fn(() => ({ pasted: 0, limitReached: false })),
     close: vi.fn(),
+    closeSettled: vi.fn(() => Promise.resolve(true)),
     minimize: vi.fn(),
     restore: vi.fn(),
     maximize: vi.fn(),

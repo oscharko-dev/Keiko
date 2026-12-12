@@ -133,6 +133,8 @@ export interface UndoWindowHoldOutcome {
 
 export class CodingRuntimeUndoWindow {
   private window: OpenWindow | undefined;
+  /** Runs whose window is closing: their staged undo commits and their runtime stops and retains. */
+  private readonly ending = new Set<string>();
 
   public constructor(private readonly deps: CodingRuntimeUndoWindowDeps) {}
 
@@ -179,6 +181,15 @@ export class CodingRuntimeUndoWindow {
     return this.window?.runId;
   }
 
+  /**
+   * A run whose window is closing, if any: its runtime still retains its session until the stop
+   * finished, so its task is still held.
+   */
+  public endingRunId(): string | undefined {
+    const [runId] = this.ending;
+    return runId;
+  }
+
   /** Opens the window for a held run; it closes after its time bound unless something closes it first. */
   public open(runId: string): void {
     const windowMs = this.deps.windowMs ?? CODING_RUNTIME_UNDO_WINDOW_MS;
@@ -214,12 +225,15 @@ export class CodingRuntimeUndoWindow {
       stopped,
       openMs: Math.max(0, this.deps.now() - window.openedAtMs),
     });
+    this.ending.add(window.runId);
     try {
       stagedRevert = await this.deps.commitStagedRevert(window.runId);
       stopped = await this.deps.stop(window.runId);
     } catch (error) {
       recordUndoWindowClosed(this.deps.activityLog, { ...facts(), failure: error });
       return;
+    } finally {
+      this.ending.delete(window.runId);
     }
     recordUndoWindowClosed(this.deps.activityLog, { ...facts(), failure: undefined });
   }
