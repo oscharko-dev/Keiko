@@ -1325,7 +1325,9 @@ run executes in, or is starting in, is refused as `RUN_ACTIVE` on the task-works
 Git Client branch switch of such a checkout answers the closed local failure `conflict` and records
 `coding-runtime.workbench-checkout.refused` with the closed `reason` `workbench-run-active` (a
 Workbench runs or starts there) or `git-mutation-in-flight` (another switch still holds it); while a
-switch runs, a Workbench start in that checkout is refused as `active-run-conflict`, and a start that
+switch runs, a Workbench start in that checkout is refused as `active-run-conflict`, a Workbench's
+Local selection of that checkout is refused as `LOCK_CONTENTION` with the same
+`git-mutation-in-flight` line, and a start that
 continues a task another Workbench holds is refused the same way (`stage=start-scope` diagnostic
 reasons `checkout-switching` and `task-held-elsewhere`). A governed commit that
 meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).

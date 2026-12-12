@@ -49,11 +49,17 @@ An installation started another way (a desktop launcher, a service definition) n
 in that launcher's environment; a variable set in a different shell does not reach it.
 
 Confirm the value the server uses on `/api/health`: a value that is not a whole number from 1
-falls back to the default of five.
+falls back to the default of five, and a value above 16 counts as 16.
 
 With a limit of one, Keiko opens one Chat and one Coding Workbench at a time, and that Workbench
 uses the same runtime, requests and stored rows as before parallel Workbenches. This is the
 supported rollback on a database that V95 already migrated.
+
+A run that was still open in a second or later Workbench when the limit was lowered belongs to a
+Workbench this server no longer opens: its requests are answered `409 WORKBENCH_SLOT_UNAVAILABLE`
+(Activity Log `coding-runtime.workbench-slot.refused`, reason `run-owner-closed`) and the run stays
+unsettled. Stop or finish such runs before lowering the limit, or raise the limit again to settle
+them.
 
 Only if an older build is truly required:
 

@@ -26,7 +26,7 @@ import { getServerLogger } from "./observability/index.js";
 import { STREAMING } from "./route-outcome.js";
 import type { HandlerOutcome, RouteContext, RouteResult } from "./routes.js";
 import { openSseResponse, startSseHeartbeat } from "./sse.js";
-import { endSseStreamIfAuthorityEnded, recordSseStreamFrame } from "./sse-write.js";
+import { awaitSseDrain, endSseStreamIfAuthorityEnded, recordSseStreamFrame } from "./sse-write.js";
 import { logWorkbenchSlotRefused, selectWorkbenchSlotDeps } from "./workbench-slots.js";
 
 export const WORKBENCH_STREAM_MULTIPLEX_PATH = "/api/coding-workbench/streams";
@@ -93,10 +93,15 @@ function writeOuter(
   frame: string,
   correlationId: string | undefined,
 ): boolean {
+  if (outer.destroyed || outer.writableEnded) return false;
   // Every frame is checked against the page's browser session, as each stream's own route did.
   if (endSseStreamIfAuthorityEnded(outer)) return false;
   recordSseStreamFrame(outer, frame, correlationId);
-  return outer.write(frame);
+  const accepted = outer.write(frame);
+  // The shared flow control (AGENTS.md §8): a page that drains nothing within the stalled-reader
+  // bound loses its connection, whichever stream's frame waited. Each stream waits for the drain.
+  if (!accepted) awaitSseDrain(outer, Buffer.byteLength(frame, "utf8"), null);
+  return accepted;
 }
 
 /** The stream ended; `status` names a refusal the handler answered instead of streaming. */
@@ -110,7 +115,7 @@ function muxEndFrame(key: string, refusal?: { status: number; code?: string }): 
  * handler keeps its own drain wait and stalled-reader bound. It closes when its handler ends or
  * destroys it, or when the page's connection closes.
  */
-class MultiplexedStreamResponse extends EventEmitter {
+export class MultiplexedStreamResponse extends EventEmitter {
   public statusCode = 200;
   public headersSent = false;
   public writableEnded = false;
@@ -391,8 +396,10 @@ export function handleWorkbenchStreamMultiplex(
     for (const { res } of open) res.outerDrained();
   });
   ctx.res.once("close", () => {
-    // The response closes first, so each stream records a dropped connection, not a completion.
+    // The response closes first, so each stream still open records a dropped connection, not a
+    // completion; a stream that already ended (the connection then ends itself) is left as it ended.
     for (const { req, res } of open) {
+      if (res.destroyed || res.writableEnded) continue;
       res.closeWithConnection();
       req.emit("aborted");
     }

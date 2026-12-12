@@ -539,11 +539,24 @@ function refuseWhileAnotherWorkbenchRuns(
 }
 
 /**
- * A Local selection checks out its branch in the shared checkout, so it must not overlap a Git
- * Client branch switch there (owner decision 2026-12-12). The check runs after the selection's last
- * await, in the same synchronous turn as the checkout it guards.
+ * A Local selection checks out its branch in the shared checkout (owner decision 2026-12-12), so it
+ * is refused while another Workbench's run works there on another branch, or while a Git Client
+ * branch switch holds the checkout. The caller runs this in the same synchronous turn as the
+ * checkout it guards, after its last await, so neither side can slip in between.
  */
-function refuseWhileGitClientSwitches(realRoot: string, correlationId: string | undefined): void {
+function refuseSharedCheckoutSwitch(
+  deps: UiHandlerDeps,
+  selection: { readonly realRoot: string; readonly branch: string },
+  correlationId: string | undefined,
+): void {
+  const { realRoot, branch } = selection;
+  refuseWhileAnotherWorkbenchRuns(
+    deps,
+    (instance) =>
+      instance.executionLocation === "local" &&
+      sameCheckout(instance.repositoryRoot, realRoot) &&
+      instance.taskBranch !== branch,
+  );
   if (!workbenchCheckoutHeld(realRoot)) return;
   logWorkbenchCheckoutRefused("git-mutation-in-flight", correlationId);
   throw new TaskWorkspaceError(
@@ -676,17 +689,6 @@ async function readInPlaceSelection(
   if (deps.codingRuntimeOrchestrator?.workspaceSelectionRefused(ctx.correlationId) === true) {
     throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
-  // A Local selection of another branch switches the shared checkout itself.
-  if (branch !== undefined) {
-    refuseWhileAnotherWorkbenchRuns(
-      deps,
-      (instance) =>
-        instance.executionLocation === "local" &&
-        sameCheckout(instance.repositoryRoot, resolved.realRoot) &&
-        instance.taskBranch !== branch,
-    );
-    refuseWhileGitClientSwitches(resolved.realRoot, ctx.correlationId);
-  }
   return { body, realRoot: resolved.realRoot, requestedBy };
 }
 
@@ -713,6 +715,7 @@ export async function handleSelectLocalCheckout(
         return { status: 200, body: redacted(deps, { active: selection.current }) };
       const { body, realRoot, requestedBy } = selection;
       const branch = requireSafeField(body.branch, "branch");
+      refuseSharedCheckoutSwitch(deps, { realRoot, branch }, ctx.correlationId);
       let active: ActiveWorkspaceView;
       try {
         active = selectLocal({

@@ -252,6 +252,53 @@ describe("coding runtime control plane", () => {
     db.close();
   });
 
+  // Owner decision 2026-12-12: the one sweep at slot 0 keeps the state of every Workbench's
+  // unsettled run, and a further Workbench never sweeps the shared state root itself.
+  it("sweeps once for every Workbench and keeps another Workbench's unsettled run", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const digest = "a".repeat(64);
+    const at = "2026-12-12T00:00:00.000Z";
+    createCodingRuntimeSnapshotStore(db, 1).create({
+      schemaVersion: "1",
+      runId: "run-other-workbench",
+      state: "running",
+      revision: 0,
+      requestedMode: "governed-assist",
+      runtimeSource: "keiko-sidecar",
+      modelSource: "keiko-model-gateway",
+      createdAt: at,
+      updatedAt: at,
+      taskDigest: digest,
+      workspaceDigest: digest,
+      operatorDigest: digest,
+      authorityDigest: digest,
+      bindingDigest: digest,
+      provenanceDigest: digest,
+      patchByteCount: 0,
+      modelRequestCount: 0,
+    });
+    const plane = (slot: number, sweep: (isRetained: (runId: string) => boolean) => void): void => {
+      createCodingRuntimeControlPlane({
+        snapshots: createCodingRuntimeSnapshotStore(db, slot),
+        evidence: { observe: vi.fn(), settle: vi.fn(), deletePruned: vi.fn() },
+        workspaceLifecycle: { getActive: () => undefined } as never,
+        serverPrincipal: () => "local-operator",
+        runtimeHost: { ...minimalRuntimeHost(), sweepOrphanedRunState: sweep },
+        workbenchSlot: slot,
+      });
+    };
+    const further = vi.fn<(isRetained: (runId: string) => boolean) => void>();
+    plane(1, further);
+    expect(further).not.toHaveBeenCalled();
+
+    const primary = vi.fn<(isRetained: (runId: string) => boolean) => void>();
+    plane(0, primary);
+    expect(primary).toHaveBeenCalledOnce();
+    expect(primary.mock.calls[0]?.[0]("run-other-workbench")).toBe(true);
+    db.close();
+  });
+
   it("reconciles a durable active row to one content-free recovery manifest at bootstrap", () => {
     const db = new DatabaseSync(":memory:");
     runMigrations(db);

@@ -510,6 +510,21 @@ function livePublisher(
   return { publish, reportBackpressure };
 }
 
+// The admission is shared by every Workbench's channel: a source that throws while it subscribes
+// gives its slot back before the failure goes on, or the process-wide bound would shrink for good.
+function subscribeOrRelease(
+  contentSource: CodingAppSessionContentSource,
+  publish: (content: CodingAppSessionChannelContent | null) => void,
+  detach: () => void,
+): ReturnType<NonNullable<CodingAppSessionContentSource["subscribeContent"]>> | undefined {
+  try {
+    return contentSource.subscribeContent?.(publish);
+  } catch (error) {
+    detach();
+    throw error;
+  }
+}
+
 function liveSubscription(
   input: LiveSubscriptionInput,
 ): ReturnType<CodingAppSessionChannel["subscribe"]> {
@@ -526,7 +541,7 @@ function liveSubscription(
   };
   const validity = (): boolean => registry.inspect(cookieToken, input.observation) !== undefined;
   const { publish, reportBackpressure } = livePublisher(input, lifecycle, detach, validity);
-  const sourceSubscription = contentSource.subscribeContent?.(publish);
+  const sourceSubscription = subscribeOrRelease(contentSource, publish, detach);
   if (!sourceSubscription?.admitted)
     return rejectedSourceSubscription(sourceSubscription, detach, snapshot);
   if (!lifecycle.active) {
