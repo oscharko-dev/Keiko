@@ -149,9 +149,11 @@ function answersBusy(res, rawRequest) {
   return true;
 }
 
+// Short paragraphs: the BFF publishes streamed text at paragraph boundaries, so a slow stream
+// must cross one every second or so for the visible answer (and the speed meter) to move.
 function pacedText(chars) {
-  const sentence = "Keiko keeps waiting for a slow model and shows how fast it answers. ";
-  return sentence.repeat(Math.ceil(chars / sentence.length)).slice(0, chars);
+  const paragraph = "Keiko waits.\n\n";
+  return paragraph.repeat(Math.ceil(chars / paragraph.length)).slice(0, chars);
 }
 
 function streamPacedCompletion(res, paced) {

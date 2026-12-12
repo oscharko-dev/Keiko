@@ -438,3 +438,30 @@ it("retains the actual catalog read separately from the filtered conversation pi
   );
   expect(observe).toHaveBeenCalledWith(read);
 });
+
+// Owner decision 2026-12-12: the Chat says at once that Keiko keeps trying while the model service
+// is overloaded. The flag must reach the windows through the provider, not stop at the session.
+describe("the model service retry flag", () => {
+  function RetryProbe({ onRead }: { readonly onRead: (value: unknown) => void }): ReactNode {
+    onRead(useChatSessionContext().modelServiceRetrying);
+    return null;
+  }
+
+  it("reaches the windows while the session reports it", () => {
+    const seen: unknown[] = [];
+    const { rerender } = render(
+      <ChatSessionProvider value={session({ sending: true, sendStatus: "contacting" })}>
+        <RetryProbe onRead={(value) => seen.push(value)} />
+      </ChatSessionProvider>,
+    );
+    rerender(
+      <ChatSessionProvider
+        value={session({ sending: true, sendStatus: "contacting", modelServiceRetrying: true })}
+      >
+        <RetryProbe onRead={(value) => seen.push(value)} />
+      </ChatSessionProvider>,
+    );
+    expect(seen.at(0)).toBeUndefined();
+    expect(seen.at(-1)).toBe(true);
+  });
+});
