@@ -1473,12 +1473,21 @@ describe("list filters", () => {
         ...sourced("elsewhere", ["m-3"]),
         scope: { kind: "user", userId: "u-2" as UserId },
       });
+      // Nor does a decision recall no longer returns because it expired, or a memory of another type.
+      v.insertMemory({ ...sourced("expired", ["m-3"]), validity: { validFrom: 0, validUntil: 1 } });
+      v.insertMemory({ ...sourced("taste", ["m-3"]), type: "preference" });
+      expect(
+        v.listSharedSourceMessageIds(sourced("a", []).scope, ["m-3"], ["a" as MemoryId]),
+      ).toEqual([]);
       expect(v.recordConfirmingSource("a" as MemoryId, "m-new")).toBe("recorded-evicting");
       expect(sources("a")).toEqual(["m-0", "m-1", "m-2", ...full.slice(4), "m-new"]);
       // When every other source links a live companion, the list stays as it is.
       const linked = Array.from({ length: 16 }, (_, index) => `x-${String(index)}`);
       v.insertMemory(sourced("c", linked));
-      v.insertMemory(sourced("d", linked.slice(1)));
+      v.insertMemory({
+        ...sourced("d", linked.slice(1)),
+        validity: { validFrom: 0, validUntil: Date.now() + 86_400_000 },
+      });
       expect(v.recordConfirmingSource("c" as MemoryId, "x-new")).toBe("refused");
       expect(sources("c")).toEqual(linked);
     } finally {

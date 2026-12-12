@@ -407,8 +407,9 @@ export interface MemoryVaultStore {
     sourceMessageId: string,
   ) => MemoryConfirmingSourceOutcome;
   /**
-   * The given source messages that another live (proposed or accepted) memory in the scope also
-   * rests on, leaving out the excluded memories. Such a message links the memories stated together
+   * The given source messages that another live (proposed or accepted) decision in the scope also
+   * rests on, leaving out the excluded memories and decisions that recall no longer returns because
+   * they have expired. Such a message links the memories stated together
    * in it, so a write that trims a source list keeps it.
    */
   readonly listSharedSourceMessageIds: (
