@@ -11,6 +11,7 @@ import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   resolveWindowsUrlOpener,
+  BROWSER_HANDOFF_DIRECTORY_NAME,
   writeBrowserHandoffPage,
   securityErrorKind,
   bindSecurityLogCorrelation,
@@ -864,7 +865,7 @@ async function maybeOpenBrowser(
 
 /** Where the one-shot browser handoff pages live: Keiko's own state, which no run can read. */
 export function browserHandoffDirectory(stateDir: string): string {
-  return join(stateDir, "browser-handoff");
+  return join(stateDir, BROWSER_HANDOFF_DIRECTORY_NAME);
 }
 
 interface BrowserHandoffPairing {

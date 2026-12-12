@@ -164,6 +164,48 @@ describe("Coding Workbench runtime API", () => {
     );
   });
 
+  // #4673: Start owns the repair of its marked ingress refusal; the shared client never repairs it
+  // first, so a successful repair is followed by exactly one replay and a failed one by none.
+  it.each([
+    { outcome: "a successful", repairStatus: 200, replays: 1 },
+    { outcome: "a failed", repairStatus: 503, replays: 0 },
+  ])(
+    "repairs a marked ingress refusal once after $outcome repair",
+    async ({ repairStatus, replays }) => {
+      const runsPath = "/api/coding-workbench/runtime/runs";
+      const repairPath = "/api/coding-workbench/app-session/local-session";
+      const fetchMock = vi.fn((path: string) => {
+        if (path === repairPath) return Promise.resolve(jsonResponse({}, repairStatus));
+        const first = fetchMock.mock.calls.filter(([called]) => called === runsPath).length === 1;
+        return Promise.resolve(
+          first
+            ? jsonResponse(
+                {
+                  error: { code: "BROWSER_SESSION_REQUIRED", message: "Connect a browser." },
+                  preBodySessionDenied: true,
+                },
+                401,
+              )
+            : jsonResponse(snapshot()),
+        );
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const started = startCodingWorkbenchRuntime({
+        requestId: `start-one-repair-${String(repairStatus)}`,
+        taskIntent: "add a bounded test",
+        requestedMode: "supervised-coding",
+        expectedWorkspace: { root: EXPECTED_ROOT },
+      });
+      if (replays === 1) await expect(started).resolves.toMatchObject({ runId: "run-1" });
+      else await expect(started).rejects.toMatchObject({ status: 401 });
+
+      const paths = fetchMock.mock.calls.map(([path]) => path);
+      expect(paths.filter((path) => path === repairPath)).toHaveLength(1);
+      expect(paths.filter((path) => path === runsPath)).toHaveLength(1 + replays);
+    },
+  );
+
   it("never replays a start refused by the ingress without its pre-body marker", async () => {
     const fetchMock = vi.fn((path: string) =>
       Promise.resolve(

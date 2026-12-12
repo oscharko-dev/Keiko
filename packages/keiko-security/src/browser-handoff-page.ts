@@ -29,6 +29,17 @@ import { protectWindowsOwnerPrivateFile } from "./windows-owner-private.js";
 export const BROWSER_HANDOFF_PAGE_TTL_MS = 60_000;
 
 const PAGE_NAME = /^handoff-[0-9a-f]{32}\.html$/u;
+
+/** The handoff directory's name below each Keiko state root that writes pages (ADR-0141). */
+export const BROWSER_HANDOFF_DIRECTORY_NAME = "browser-handoff";
+
+/**
+ * The writer's exact page name rule. Repair, uninstall and the sweeper recognize Keiko's own pages
+ * by it and leave every other name in the directory alone.
+ */
+export function isBrowserHandoffPageName(name: string): boolean {
+  return PAGE_NAME.test(name);
+}
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
 
 function escapeAttribute(value: string): string {
@@ -105,7 +116,7 @@ function handoffPageNames(directory: string, sink: SecurityLogSink | undefined):
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new TypeError("browser-handoff-directory-invalid");
     }
-    return readdirSync(directory).filter((name) => PAGE_NAME.test(name));
+    return readdirSync(directory).filter(isBrowserHandoffPageName);
   } catch (error) {
     if (!isMissing(error)) reportCleanupFailure(sink, "directory", error);
     return [];

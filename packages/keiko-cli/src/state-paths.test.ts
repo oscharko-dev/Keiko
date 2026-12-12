@@ -1,7 +1,10 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
+import { writeLauncherSecretFile } from "./launcher-secret-file.js";
 import {
   ACTIVITY_LOG_STORE_POLICY_FILE_NAME,
   activityLogPinFileName,
@@ -474,6 +477,45 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     const scan = scanRuntimeState(stateDir);
     for (const name of owned) expect(categoryOf(scan, name)).toBe("lifecycle");
     expect(scan.retained.map((node) => node.relPath).sort()).toEqual([...foreign].sort());
+  });
+
+  // #4673: an interrupted launch leaves its pairing-secret file and one-shot browser handoff pages
+  // behind, the pages below the state directory (CLI) and below the UI data directory (BFF). The
+  // manifest owns exactly the names the writers produce and keeps every other entry and link.
+  it("owns an interrupted launch's secret file and handoff pages in both state locations", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(stateDir, { recursive: true });
+    const launchId = "ab".repeat(16);
+    writeLauncherSecretFile(stateDir, launchId, "s".repeat(32));
+    const cliPage = fileURLToPath(
+      writeBrowserHandoffPage(join(stateDir, "browser-handoff"), "http://127.0.0.1:1983/"),
+    );
+    const uiPage = fileURLToPath(
+      writeBrowserHandoffPage(join(stateDir, "ui", "browser-handoff"), "http://127.0.0.1:1983/"),
+    );
+    const owned = [
+      `launcher-secret-${launchId}`,
+      relative(stateDir, cliPage).split(sep).join("/"),
+      relative(stateDir, uiPage).split(sep).join("/"),
+    ];
+    const foreign = [
+      "launcher-secret-not-a-launch-id",
+      `launcher-secret-${launchId}.bak`,
+      `launcher-secret-${"AB".repeat(16)}`,
+      "browser-handoff/notes.html",
+      `browser-handoff/handoff-${"0".repeat(31)}.html`,
+      "ui/browser-handoff/notes.txt",
+    ];
+    for (const name of foreign) touch(join(stateDir, name));
+    writeFileSync(join(stateDir, "outside-target"), "keep\n");
+    const link = `browser-handoff/handoff-${"1".repeat(32)}.html`;
+    symlinkSync(join(stateDir, "outside-target"), join(stateDir, link));
+    const scan = scanRuntimeState(stateDir);
+    for (const name of owned) expect(categoryOf(scan, name)).toBe("lifecycle");
+    expect(scan.retained.find((node) => node.relPath === link)?.reason).toBe("symlink");
+    expect(scan.retained.map((node) => node.relPath).sort()).toEqual(
+      [...foreign, "outside-target", link].sort(),
+    );
   });
 
   it("classifies every Keiko-owned artifact with the correct category", () => {

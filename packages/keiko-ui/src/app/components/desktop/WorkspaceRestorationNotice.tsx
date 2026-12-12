@@ -22,8 +22,15 @@ const BrowserApprovalNotice = dynamic(
         });
         return ConnectionNoticeUnavailable;
       }),
-  { ssr: false, loading: () => null },
+  { ssr: false, loading: () => <RestorationStatus /> },
 );
+
+// The localized loading status, announced while the connection notice loads and while its first
+// connection check is pending, so an unpaired start is never an empty, silent panel (#4673).
+function RestorationStatus(): ReactNode {
+  const t = useTranslate();
+  return <p role="status">{t("common.loading")}</p>;
+}
 
 /**
  * What the workspace boundary shows while its workspace is not ready: the bounded read in progress,
@@ -41,7 +48,7 @@ export function WorkspaceRestorationNotice({
       {kind === "unpaired" ? (
         <div className={styles.surface}>
           <div className={styles.panel}>
-            <BrowserApprovalNotice onConnected={retry} />
+            <BrowserApprovalNotice onConnected={retry} pending={<RestorationStatus />} />
           </div>
         </div>
       ) : (

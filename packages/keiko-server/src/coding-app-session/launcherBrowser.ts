@@ -5,6 +5,7 @@ import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { join } from "node:path";
 import {
   resolveWindowsUrlOpener,
+  BROWSER_HANDOFF_DIRECTORY_NAME,
   startBrowserHandoffSweeper,
   writeBrowserHandoffPage,
   type WindowsBrowserApp,
@@ -203,13 +204,13 @@ export function resolveLauncherBrowser(
     port > 65535
   )
     return undefined;
-  const handoffDirectory = join(stateRoot, "browser-handoff");
+  const handoffDirectory = join(stateRoot, BROWSER_HANDOFF_DIRECTORY_NAME);
   // This process outlives the launcher that wrote a page into Keiko's state; it removes what is left.
   const launcherState = env.KEIKO_STATE_DIR;
   const stopSweeper = startBrowserHandoffSweeper(
     launcherState === undefined || launcherState === ""
       ? [handoffDirectory]
-      : [handoffDirectory, join(launcherState, "browser-handoff")],
+      : [handoffDirectory, join(launcherState, BROWSER_HANDOFF_DIRECTORY_NAME)],
     processServerLogSink(),
   );
   const browser = createLauncherBrowser({

@@ -378,7 +378,11 @@ function postSnapshot<T>(
   body: T,
   signal?: AbortSignal,
   repairedCorrelationId?: string,
+  ownsSessionRepair = false,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
+  // A replay after a repair, and a Start that repairs its own marked refusal, never let the shared
+  // client start a second repair of the same refusal (#4673).
+  const repairSession = repairedCorrelationId === undefined && !ownsSessionRepair;
   return sendBounded(
     call,
     signal,
@@ -390,7 +394,7 @@ function postSnapshot<T>(
           validator: snapshotValidator,
           enrichError: enrichRuntimeIssueFailure,
           correlationId,
-          ...(repairedCorrelationId === undefined ? {} : { repairSession: false }),
+          ...(repairSession ? {} : { repairSession: false }),
         },
       ),
     repairedCorrelationId,
@@ -528,7 +532,8 @@ export async function startCodingWorkbenchRuntime(
   signal?: AbortSignal,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   try {
-    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal);
+    // Start owns the repair of its marked pre-body refusal: one repair, then at most one replay.
+    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal, undefined, true);
   } catch (error) {
     if (!isPreBodyStartDenial(error)) throw error;
     return retryStartAfterSessionRepair(input, error, signal);
