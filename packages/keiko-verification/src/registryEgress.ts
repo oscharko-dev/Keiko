@@ -9,8 +9,9 @@
 //
 // #4673 M-5: the proxy listens on loopback, which a native run's shell reaches too, so a CONNECT
 // must carry this install's random credential. npm reads it from an owner-only user configuration
-// (`writeRegistryEgressUserconfig` in registryEgressUserconfig.ts), never from its environment or arguments, which every process
-// of the same OS user can read; a native run is denied every `.npmrc` by name.
+// (`writeRegistryEgressUserconfig` in registryEgressUserconfig.ts), never from its environment or
+// arguments, which every process of the same OS user can read; a native run is denied every
+// `.npmrc` by name.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";

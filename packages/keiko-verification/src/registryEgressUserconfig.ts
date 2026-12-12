@@ -1,8 +1,10 @@
 // #4673 M-5: the install's npm user configuration carries the registry proxy's credential, so it is
-// written owner-only into a fresh folder bound to the identity `mkdtemp` gave it. Every step that
-// follows (the Windows DACL, the write, the checks after it and the removal of a failed attempt)
-// acts only while that folder is still the same object, so a folder swapped for a link, a junction
-// or another directory fails closed instead of carrying the credential somewhere else.
+// written owner-only into a fresh folder bound to the identity `mkdtemp` gave it. Each step that
+// follows (the Windows DACL, the write, the checks after it and the removal of a failed attempt) is
+// preceded by a check that the folder is still that object, so a folder swapped for a link, a
+// junction or another directory fails closed instead of carrying the credential somewhere else.
+// The DACL tool and the removal act by path, so a process of the same OS user can still race a
+// check; the owner-private DACL keeps every other account out.
 import {
   closeSync,
   fstatSync,
@@ -10,7 +12,7 @@ import {
   mkdtempSync,
   openSync,
   rmSync,
-  writeSync,
+  writeFileSync,
   type BigIntStats,
 } from "node:fs";
 import { join } from "node:path";
@@ -51,11 +53,20 @@ export function writeRegistryEgressUserconfig(
   options: RegistryEgressUserconfigOptions = {},
 ): string {
   const directory = mkdtempSync(join(parent, ".keiko-npm-"));
-  const made = identityOf(lstatSync(directory, { bigint: true }));
+  let made: WindowsOpenedFileIdentity;
+  try {
+    made = identityOf(lstatSync(directory, { bigint: true }));
+  } catch (error) {
+    removeFolder(directory);
+    throw error;
+  }
   const userconfig = join(directory, ".npmrc");
   try {
     const windows = (options.platform ?? process.platform) === "win32";
-    if (windows) protectFolder(directory, options);
+    if (windows) {
+      assertSameFolder(directory, made);
+      protectFolder(directory, options);
+    }
     assertSameFolder(directory, made);
     const url = authenticatedProxyUrl(proxy);
     writeCredential(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, (opened) => {
@@ -101,10 +112,24 @@ function writeCredential(
 ): void {
   const fd = openSync(path, "wx", 0o600);
   try {
-    writeSync(fd, content);
+    // writeFileSync on a descriptor writes until the whole content is on it.
+    writeFileSync(fd, content);
     check(identityOf(fstatSync(fd, { bigint: true })));
-  } finally {
+  } catch (error) {
+    closeAfterFailure(fd, error);
+    throw error;
+  }
+  closeSync(fd);
+}
+
+// A descriptor that fails to close after a failed write is reported beside that failure.
+function closeAfterFailure(fd: number, error: unknown): void {
+  try {
     closeSync(fd);
+  } catch (closeError) {
+    throw new AggregateError([error, closeError], "registry-egress-userconfig-close-failed", {
+      cause: closeError,
+    });
   }
 }
 

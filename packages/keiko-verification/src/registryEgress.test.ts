@@ -429,7 +429,9 @@ describe("startRegistryEgressProxy", () => {
     expect(failure.message).toBe("registry-egress-userconfig-folder-replaced");
     expect(cleanup.message).toBe("registry-egress-userconfig-folder-replaced");
     expect(readdirSync(elsewhere)).toEqual([]);
-    expect(readdirSync(parent)).toHaveLength(2);
+    const [link] = readdirSync(parent).filter((name) => name !== "elsewhere");
+    expect(link).toMatch(/^\.keiko-npm-/u);
+    expect(lstatSync(join(parent, link ?? "")).isSymbolicLink()).toBe(true);
   });
 
   it("refuses a folder replaced by another directory before the credential is written", () => {
