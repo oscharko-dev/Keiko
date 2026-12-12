@@ -457,6 +457,13 @@ export interface AdapterDeps {
   readonly costClass: CostClass;
   /** Stable, credential-scoped provider identity before per-call timeout copies are made. */
   readonly compatibilityMemoScope?: object | undefined;
+  /**
+   * One gateway call's own scope, shared by every attempt of that call (its outage retries too):
+   * a request-shape correction the call proved (the output-token field the provider named as
+   * unsupported) holds for the rest of the call, never for another call. Absent, the scope is the
+   * request object of one attempt.
+   */
+  readonly compatibilityCallScope?: object | undefined;
   readonly now?: (() => number) | undefined;
   // Activity-log sink (ADR-0019: a local port, see `observability.ts`). Unset means no-op.
   readonly log?: ModelGatewayLogSink | undefined;
@@ -2663,7 +2670,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     return (
       config.outputTokenParameter ??
       remembered ??
-      callOutputTokenFields.get(request) ??
+      callOutputTokenFields.get(this.deps.compatibilityCallScope ?? request) ??
       sentOutputTokenField(request, config)
     );
   }
@@ -2691,22 +2698,25 @@ export class OpenAiAdapter implements ProviderAdapter {
     const retry = await send(other);
     if (retry.response.ok) {
       rememberOutputTokenField(this.deps.compatibilityMemoScope ?? config, url, other);
-    } else if (await this.rejectedForAnotherParameter(retry, other, config, secrets)) {
+    } else if (await this.failedForAnotherReason(retry, other, config, secrets)) {
       // Not remembered for the endpoint (no other rejection may poison later requests), but this
-      // logical call's next compatibility retry starts from the field that was not the cause.
-      callOutputTokenFields.set(request, other);
+      // logical call's next attempt starts from the field that was not the cause: its next
+      // compatibility retry, and its outage retries after a 503 on the supported field (Codex
+      // review #9), which would otherwise spend a synthesis attempt on the refused field again.
+      callOutputTokenFields.set(this.deps.compatibilityCallScope ?? request, other);
     }
     return retry;
   }
 
-  // A failed retry that does not reject the field it sent (a reasoning or stream-shape rejection).
-  private async rejectedForAnotherParameter(
+  // A failed retry that does not reject the field it sent: a reasoning or stream-shape rejection,
+  // or a failure of the provider itself (an overload, a gateway timeout).
+  private async failedForAnotherReason(
     retry: DispatchedResponse,
     field: OutputTokenField,
     config: ModelProviderConfig,
     secrets: readonly string[],
   ): Promise<boolean> {
-    if (!isStrictChatShapeRejection(retry.response.status)) return false;
+    if (!isStrictChatShapeRejection(retry.response.status)) return true;
     const payload = await this.readErrorBody(retry.response.clone(), config, secrets, retry.signal);
     return !rejectsOutputTokenField(payload, field);
   }

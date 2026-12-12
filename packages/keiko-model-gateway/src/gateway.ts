@@ -3089,6 +3089,7 @@ export class Gateway {
         requestId,
         costClass: route.capability.costClass,
         compatibilityMemoScope: route.compatibilityMemoScope,
+        compatibilityCallScope: {},
         now: this.clock.now,
         fetchImpl: this.fetchImpl,
         log: this.log,

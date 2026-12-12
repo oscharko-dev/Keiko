@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "8d712aff61d45b9db552bdd86ab6c3d111936673334bd60d6ca77f0a2e476343",
+    "catalogDigest": "2141d11b3add7538968d0e18e181dc242e5f3df3ec2e78e1b80aa643eda3decd",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -3722,7 +3722,7 @@
         "proofIds": ["chat.request.compatibility-retry.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:178",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2795"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2805"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -3813,7 +3813,7 @@
         "proofIds": ["chat.request.dispatch.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:125",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:509"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:516"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -4057,7 +4057,7 @@
         "proofIds": ["chat.response.streamed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:338",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2359"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2366"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -30515,7 +30515,7 @@
         "proofIds": ["gateway.tool-arguments.redacted.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/openai-adapter.ts:418",
-        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2337"]
+        "emitterSites": ["packages/keiko-model-gateway/src/openai-adapter.ts:2344"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -139268,7 +139268,7 @@
     {
       "op": "<dynamic>",
       "category": "gateway",
-      "site": "packages/keiko-model-gateway/src/openai-adapter.ts:2494",
+      "site": "packages/keiko-model-gateway/src/openai-adapter.ts:2501",
       "package": "keiko-model-gateway"
     },
     {

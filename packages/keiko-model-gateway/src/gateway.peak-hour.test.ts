@@ -276,6 +276,64 @@ describe("a chat stream at peak hours (simulated slow, stalling and overloaded g
     expect(notices.at(-1)).toEqual({ kind: "settled", outcome: "answered" });
   });
 
+  // Codex review #9: a cold provider refuses the output-token field by name, then answers 503 on
+  // the supported one. The outage retry keeps the field the call proved, so it never spends an
+  // attempt (a grounded synthesis slot) on the refused field again.
+  it("keeps the proven output-token field across the call's outage retries", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const fields: string[] = [];
+    let supportedRequests = 0;
+    const fetchImpl = ((_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<
+        string,
+        unknown
+      >;
+      const field = Object.keys(body).find((key) => key.startsWith("max_")) ?? "none";
+      fields.push(field);
+      if (field === "max_tokens")
+        return Promise.resolve(
+          Response.json(
+            {
+              error: {
+                message: "Unsupported parameter: 'max_tokens' is not supported with this model.",
+                param: "max_tokens",
+                code: "unsupported_parameter",
+              },
+            },
+            { status: 400 },
+          ),
+        );
+      supportedRequests += 1;
+      if (supportedRequests === 1)
+        return Promise.resolve(
+          Response.json({ error: { message: "overloaded" } }, { status: 503 }),
+        );
+      return Promise.resolve(scriptedStream(ANSWER_STEPS, init?.signal));
+    }) as typeof fetch;
+    const gateway = new Gateway(
+      parseGatewayConfig({
+        providers: [
+          {
+            modelId: MODEL,
+            baseUrl: "https://peak-hour.example.invalid/v1",
+            apiKey: "synthetic-test-token",
+            timeoutMs: 30_000,
+            maxRetries: 2,
+            retryBaseDelayMs: 500,
+          },
+        ],
+        capabilities: [{ ...createDefaultChatCapability(MODEL), maxOutputTokens: 1024 }],
+      }),
+      { fetchImpl },
+    );
+    const answer = await readWhileTimePasses(
+      gateway.chatStream(chatRequest({ outagePolicy: "outage-window" })),
+      5_000,
+    );
+    expect(answer.text).toBe("Keiko waited.");
+    expect(fields).toEqual(["max_tokens", "max_completion_tokens", "max_completion_tokens"]);
+  });
+
   it("fails fast on the same burst without the outage window (the reason Chat now sets it)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const provider = simulatedProvider([
