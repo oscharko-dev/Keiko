@@ -805,3 +805,24 @@ captured all 108 scenarios, the editor recorded zero gated differences over 160 
 all 14 reference pages, and the seven accessibility modes reported zero serious or critical
 violations and zero unresolved incomplete findings. The checked-in PNGs retain their original capture
 provenance. The generated JSON records the new run.
+
+## Root package scripts rerun — 2026-12-12 (PR #4673)
+
+PR #4673 changes the root `package.json` scripts: the smoke entry points build before Playwright. No
+producer reads those scripts, but `package.json` is a declared input and the version-only exception
+does not apply. All four producers were rerun in the Linux gates container (arm64, Node 26.13.1, npm
+11.20.0, the locked Playwright 1.64.1 Chromium) on a clean checkout of
+`89fe5ab6dda547c4e281d0298dbd92cd130c7b44`, and each passed. Component and editor fidelity recorded
+zero gated differences over 427 and 160 probes. The browser replay captured all 108 scenarios without
+page errors, unexpected API requests, missing selectors, crashes, visible error notices or
+unavailable workspace trust, the editor captured all 14 reference pages, and the seven accessibility
+modes reported zero serious or critical violations and zero unresolved incomplete findings.
+
+The generated JSON and the 69 PNGs that differ were committed as produced. The previous PNGs date from
+2026-12-06 or earlier. The size and layout of the product captures are unchanged. One difference is
+clearly visible: in forced colors, the branch and "New" buttons of the constrained Git window now
+have a white instead of a green border. The Git window sources changed in #4644, #4657, #4659 and
+#4667 since the previous captures and not in #4673; the exact cause was not traced. The editor
+reference pages `agent`, `panels` and `theme` moved by a few pixels of line height; their sources are
+unchanged. The chat and quality captures record 35 more text characters, the screen-reader text
+"Open run …" that #4675 added to the run list.
