@@ -3,7 +3,14 @@ import type { MutableRefObject, SetStateAction } from "react";
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { AppWindow } from "../windows/types";
 import { WIN_TYPES } from "../windows/WindowsRegistry";
+import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import { makeMutations, reachedWindowTypeLimit } from "./workspaceActions";
+import {
+  codingWindowSlot,
+  lowestFreeWorkbenchSlot,
+  NEW_WORKBENCH_CFG_KEY,
+  opensNewWorkbench,
+} from "./codingWorkbenchSlots";
 
 const viewport = { x: 0, y: 0, w: 1200, h: 800 };
 
@@ -51,11 +58,11 @@ function harness(
 }
 
 describe("parallel-session limit for Chat and Coding Workbench windows", () => {
-  it("marks exactly Chat as limited among the window types", () => {
+  it("marks exactly Chat and the Coding Workbench as limited among the window types", () => {
     const limited = Object.entries(WIN_TYPES)
       .filter(([, def]) => def.parallelLimited === true)
       .map(([type]) => type);
-    expect(limited).toEqual(["chat"]);
+    expect(limited.sort()).toEqual(["chat", "coding"]);
   });
 
   it("opens new chats up to the default limit of five", () => {
@@ -108,5 +115,71 @@ describe("parallel-session limit for Chat and Coding Workbench windows", () => {
     expect(reachedWindowTypeLimit(chats(5), "chat", 5)).toBe(5);
     expect(reachedWindowTypeLimit(chats(6), "chat", 5)).toBe(5);
     expect(reachedWindowTypeLimit([], "chat", 1)).toBeNull();
+  });
+});
+
+describe("parallel Coding Workbenches", () => {
+  const another = { [NEW_WORKBENCH_CFG_KEY]: true };
+
+  function workbenches(slots: readonly number[]): AppWindow[] {
+    return slots.map((slot, index) => ({
+      ...win("coding", codingWorkbenchWindowId(slot), slot === 0 ? {} : { workbenchSlot: slot }),
+      z: index + 1,
+    }));
+  }
+
+  it("opens the first Workbench as slot 0 with its historic window id", () => {
+    const h = harness([]);
+    expect(h.mutations.add("coding")).toBe("coding");
+    expect(h.wins()[0]?.cfg["workbenchSlot"]).toBe(0);
+  });
+
+  it("focuses the Workbench in front for a plain open instead of opening another", () => {
+    const h = harness(workbenches([0, 2]));
+    expect(h.mutations.add("coding", { historySelection: "t1" })).toBe("coding-slot-2");
+    expect(h.wins()).toHaveLength(2);
+    expect(h.wins().find((w) => w.id === "coding-slot-2")?.cfg["historySelection"]).toBe("t1");
+  });
+
+  it("opens a further Workbench in the lowest free slot and drops the request marker", () => {
+    const h = harness(workbenches([0, 2]));
+    expect(h.mutations.add("coding", another)).toBe("coding-slot-1");
+    const opened = h.wins().find((w) => w.id === "coding-slot-1");
+    expect(opened?.cfg).toEqual({ workbenchSlot: 1 });
+    expect(lowestFreeWorkbenchSlot(h.wins(), 5)).toBe(3);
+  });
+
+  it("treats a window from before slots as slot 0", () => {
+    expect(codingWindowSlot(win("coding", "coding"))).toBe(0);
+    expect(codingWindowSlot(win("coding", "x", { workbenchSlot: 99 }))).toBe(0);
+    expect(codingWindowSlot(win("coding", "x", { workbenchSlot: 1.5 }))).toBe(0);
+    expect(codingWindowSlot(win("coding", "x", { workbenchSlot: 4 }))).toBe(4);
+  });
+
+  it("refuses a sixth Workbench and reports the Coding Workbench limit once", () => {
+    const initial = workbenches([0, 1, 2, 3, 4]);
+    const h = harness(initial);
+    expect(h.mutations.add("coding", another)).toBeNull();
+    expect(h.wins()).toBe(initial);
+    expect(h.onWindowTypeLimitReached).toHaveBeenCalledExactlyOnceWith(
+      "coding",
+      DEFAULT_PARALLEL_SESSION_LIMIT,
+      another,
+    );
+    expect(lowestFreeWorkbenchSlot(initial, DEFAULT_PARALLEL_SESSION_LIMIT)).toBeNull();
+  });
+
+  it("follows a configured limit of one: the only Workbench is focused, never doubled", () => {
+    const h = harness(workbenches([0]), 1);
+    expect(h.mutations.add("coding")).toBe("coding");
+    expect(h.mutations.add("coding", another)).toBeNull();
+    expect(h.onWindowTypeLimitReached).toHaveBeenCalledExactlyOnceWith("coding", 1, another);
+  });
+
+  it("asks for a further Workbench only with the explicit marker on the coding type", () => {
+    expect(opensNewWorkbench("coding", another)).toBe(true);
+    expect(opensNewWorkbench("coding", { newWorkbench: "yes" })).toBe(false);
+    expect(opensNewWorkbench("coding", undefined)).toBe(false);
+    expect(opensNewWorkbench("chat", another)).toBe(false);
   });
 });

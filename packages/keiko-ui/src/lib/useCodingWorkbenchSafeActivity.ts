@@ -38,6 +38,7 @@ import {
   type CodingWorkbenchAnswers,
   type UseCodingWorkbenchModelTextsResult,
 } from "./useCodingWorkbenchAnswers";
+import { useWorkbenchSlot, type WorkbenchSlot } from "./workbench-slot";
 
 const RESYNC_DEBOUNCE_MS = 400;
 const STREAM_BATCH_MS = 32;
@@ -114,6 +115,7 @@ export function useCodingWorkbenchSafeActivity(
   input: UseCodingWorkbenchSafeActivityInput,
 ): UseCodingWorkbenchSafeActivityResult {
   const { runId, runState, runtimeEventSignal, conversationId } = input;
+  const workbenchSlot = useWorkbenchSlot();
   const [state, setState] = useState<CodingWorkbenchSafeActivityState>(IDLE_STATE);
   const [epoch, setEpoch] = useState(0);
   const [connectionWaiting, setConnectionWaiting] = useState(false);
@@ -126,7 +128,7 @@ export function useCodingWorkbenchSafeActivity(
     setState((current) => stateForLifecycle(current, runState));
   }, [runState]);
   useReopenWhenRunResumes(runId, terminalRunState(runState), retry);
-  useSettledActivityConfirmation({ runId, runState, state, setState });
+  useSettledActivityConfirmation({ runId, runState, state, setState, workbenchSlot });
   const earlierFeeds = useCodingWorkbenchEarlierRunFeeds({
     runId,
     runState,
@@ -144,6 +146,7 @@ export function useCodingWorkbenchSafeActivity(
     ingestDeltas,
     setConnectionWaiting,
     settled: terminalRunState(runState),
+    workbenchSlot,
   });
   useActivityResync({ runId, runtimeEventSignal, status: state.status, retry });
   useActivityAutoReconnect({ runId, status: state.status, retry });
@@ -212,6 +215,7 @@ interface ActivityConnectionInput {
   readonly setConnectionWaiting: (waiting: boolean) => void;
   /** The shown run has reached a terminal state. */
   readonly settled: boolean;
+  readonly workbenchSlot: WorkbenchSlot;
 }
 
 function snapshotPublisher(
@@ -268,7 +272,7 @@ function useSettleSignal(
 
 function useActivityConnection(input: ActivityConnectionInput): void {
   const { batch, epoch, runId, runStateRef, setState } = input;
-  const { ingestDeltas, setConnectionWaiting, settled } = input;
+  const { ingestDeltas, setConnectionWaiting, settled, workbenchSlot } = input;
   const { cancel, enqueue, flush } = batch;
   // A re-pair without a page load reopens the channel (F65).
   const redemptions = useCodingAppSessionRedemptions();
@@ -290,6 +294,7 @@ function useActivityConnection(input: ActivityConnectionInput): void {
         runStateRef,
         guardedWaiting(controller, setConnectionWaiting),
         settle.signal,
+        workbenchSlot,
       ),
       { controller, flush, runStateRef, setState },
     );
@@ -312,6 +317,7 @@ function useActivityConnection(input: ActivityConnectionInput): void {
     setConnectionWaiting,
     setState,
     settleRef,
+    workbenchSlot,
   ]);
 }
 
@@ -357,12 +363,16 @@ async function connectActivity(
   runStateRef: RefObject<CodingWorkbenchRuntimeStateName | undefined>,
   onWaiting: (waiting: boolean) => void,
   settle: AbortSignal,
+  workbenchSlot: WorkbenchSlot,
 ): Promise<void> {
   await codingAppSessionPairingSettled();
   if (controller.signal.aborted) return;
   const endedBeforeRead = terminalRunState(runStateRef.current);
   // A read made once the run had settled is the run's last word on its activity.
-  enqueue(await getCodingAppSessionChannelSnapshot(controller.signal), endedBeforeRead);
+  enqueue(
+    await getCodingAppSessionChannelSnapshot(controller.signal, workbenchSlot),
+    endedBeforeRead,
+  );
   // A completed run has a final snapshot, not a live connection to maintain. Keeping an SSE
   // subscription here turns a later server restart into an error on an already finished task.
   if (controller.signal.aborted || endedBeforeRead) return;
@@ -383,7 +393,13 @@ async function connectActivity(
   const keepOpen = (): boolean =>
     settledAtOpen || !(settle.aborted || terminalRunState(runStateRef.current));
   await streamWhileOpen(
-    { controller, enqueue: publish, onWaiting, closing: settledAtOpen ? firstOnly.signal : settle },
+    {
+      controller,
+      enqueue: publish,
+      onWaiting,
+      closing: settledAtOpen ? firstOnly.signal : settle,
+      workbenchSlot,
+    },
     keepOpen,
     false,
   );
@@ -394,6 +410,7 @@ interface ActivityStreamInput {
   readonly enqueue: (snapshot: CodingAppSessionChannelSnapshot) => void;
   readonly onWaiting: (waiting: boolean) => void;
   readonly closing: AbortSignal;
+  readonly workbenchSlot: WorkbenchSlot;
 }
 
 // Each reopen waits for the previous stream to give its slot up, so the loop is a chain, not a race.
@@ -403,20 +420,14 @@ async function streamWhileOpen(
   resumed: boolean,
 ): Promise<void> {
   if (!keepOpen()) return;
-  const { controller, enqueue, onWaiting, closing } = input;
-  if (await streamUntilYielded(controller, enqueue, resumed, onWaiting, closing)) {
+  if (await streamUntilYielded(input, resumed)) {
     await streamWhileOpen(input, keepOpen, true);
   }
 }
 
 // Resolves true when the stream gave its slot up and has to be opened again.
-async function streamUntilYielded(
-  controller: AbortController,
-  enqueue: (snapshot: CodingAppSessionChannelSnapshot) => void,
-  resumed: boolean,
-  onWaiting: (waiting: boolean) => void,
-  settle: AbortSignal,
-): Promise<boolean> {
+async function streamUntilYielded(input: ActivityStreamInput, resumed: boolean): Promise<boolean> {
+  const { controller, enqueue, onWaiting, closing: settle, workbenchSlot } = input;
   const yielded = new AbortController();
   const ending = AbortSignal.any([controller.signal, settle]);
   const release = await admitDirectBrowserStreamAsync(ending, {
@@ -430,10 +441,13 @@ async function streamUntilYielded(
   }
   try {
     // What happened while the stream was closed is read again, never assumed.
-    if (resumed) enqueue(await getCodingAppSessionChannelSnapshot(controller.signal));
+    if (resumed) {
+      enqueue(await getCodingAppSessionChannelSnapshot(controller.signal, workbenchSlot));
+    }
     await streamCodingAppSessionChannelSnapshots({
       signal: AbortSignal.any([ending, yielded.signal]),
       onSnapshot: enqueue,
+      workbenchSlot,
     });
   } catch (error) {
     // An abort the yield caused is the intended end of this connection, not a failure.
@@ -574,8 +588,9 @@ function useSettledActivityConfirmation(input: {
   readonly runState: CodingWorkbenchRuntimeStateName | undefined;
   readonly state: CodingWorkbenchSafeActivityState;
   readonly setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>;
+  readonly workbenchSlot: WorkbenchSlot;
 }): void {
-  const { runId, runState, setState, state } = input;
+  const { runId, runState, setState, state, workbenchSlot } = input;
   const unconfirmed =
     runId !== undefined &&
     terminalRunState(runState) &&
@@ -587,7 +602,8 @@ function useSettledActivityConfirmation(input: {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const attempt = (index: number): void => {
-      void confirmSettledActivity(controller.signal, runId, runState, setState).then((done) => {
+      const read = { signal: controller.signal, runId, runState, workbenchSlot };
+      void confirmSettledActivity(read, setState).then((done) => {
         if (done || controller.signal.aborted) return;
         const delay = CODING_SAFE_ACTIVITY_RECONNECT_DELAYS_MS[index];
         if (delay === undefined) {
@@ -602,18 +618,22 @@ function useSettledActivityConfirmation(input: {
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [unconfirmed, runId, runState, setState]);
+  }, [unconfirmed, runId, runState, setState, workbenchSlot]);
 }
 
 // True once the run's activity was read after it settled and is held as confirmed. A read that
 // fails or names no projection returns false and changes nothing on screen.
 async function confirmSettledActivity(
-  signal: AbortSignal,
-  runId: string,
-  runState: CodingWorkbenchRuntimeStateName | undefined,
+  read: {
+    readonly signal: AbortSignal;
+    readonly runId: string;
+    readonly runState: CodingWorkbenchRuntimeStateName | undefined;
+    readonly workbenchSlot: WorkbenchSlot;
+  },
   setState: Dispatch<SetStateAction<CodingWorkbenchSafeActivityState>>,
 ): Promise<boolean> {
-  const snapshot = await getCodingAppSessionChannelSnapshot(signal).then(
+  const { signal, runId, runState } = read;
+  const snapshot = await getCodingAppSessionChannelSnapshot(signal, read.workbenchSlot).then(
     (value) => value,
     () => undefined,
   );

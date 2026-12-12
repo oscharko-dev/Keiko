@@ -13,7 +13,11 @@ import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { UI_HOST } from "./server.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
 import { createInMemoryUiStore } from "./store/db.js";
-import { selectWorkbenchSlotDeps } from "./workbench-slots.js";
+import { selectWorkbenchSlotDeps, workbenchRequestRunId } from "./workbench-slots.js";
+import type {
+  CodingRuntimeSnapshot,
+  CodingRuntimeSnapshotStore,
+} from "./coding-runtime/codingRuntimeSnapshotStore.js";
 
 // Owner decision 2026-12-12: up to the parallel-session limit of Coding Workbenches, each today's
 // Workbench again. These tests compose the real BFF graph and check that every further Workbench
@@ -43,6 +47,30 @@ function request(
   url = "/api/coding-workbench/runtime/status",
 ): IncomingMessage {
   return { headers, url } as unknown as IncomingMessage;
+}
+
+const digest = "a".repeat(64);
+function liveRun(runId: string): CodingRuntimeSnapshot {
+  const at = "2026-12-12T00:00:00.000Z";
+  return {
+    schemaVersion: "1",
+    runId,
+    state: "starting",
+    revision: 0,
+    requestedMode: "governed-assist",
+    runtimeSource: "keiko-sidecar",
+    modelSource: "keiko-model-gateway",
+    createdAt: at,
+    updatedAt: at,
+    taskDigest: digest,
+    workspaceDigest: digest,
+    operatorDigest: digest,
+    authorityDigest: digest,
+    bindingDigest: digest,
+    provenanceDigest: digest,
+    patchByteCount: 0,
+    modelRequestCount: 0,
+  };
 }
 
 afterEach(async () => {
@@ -140,5 +168,65 @@ describe("parallel Coding Workbench slots", () => {
         });
       });
     }
+  });
+
+  it("serves a request about one run with the Workbench that run lives in", () => {
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+    const second = deps.workbenchSlotDeps?.get(2);
+    second?.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-2"));
+    deps.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-0"));
+    // The run decides, not a header naming another Workbench.
+    expect(
+      selectWorkbenchSlotDeps(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "run-in-slot-2"),
+    ).toEqual({ kind: "selected", deps: second, slot: 2 });
+    expect(selectWorkbenchSlotDeps(deps, request({}), "run-in-slot-0")).toEqual({
+      kind: "selected",
+      deps,
+      slot: 0,
+    });
+    // An unknown run falls back to the named Workbench.
+    expect(
+      selectWorkbenchSlotDeps(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "unknown"),
+    ).toEqual({ kind: "selected", deps: deps.workbenchSlotDeps?.get(1), slot: 1 });
+  });
+
+  it("keeps one live run per Workbench and never shows a run to another Workbench", () => {
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+    const storeOf = (view: UiHandlerDeps | undefined): CodingRuntimeSnapshotStore => {
+      const store = view?.codingRuntimeSnapshotStore;
+      if (store === undefined) throw new Error("Workbench without a live-run store");
+      return store;
+    };
+    const first = storeOf(deps.workbenchSlotDeps?.get(1));
+    const second = storeOf(deps.workbenchSlotDeps?.get(2));
+    const primary = storeOf(deps);
+    first.create(liveRun("run-a"));
+    // Another Workbench may run at the same time, on its own slot.
+    second.create(liveRun("run-b"));
+    primary.create(liveRun("run-c"));
+    const live = (store: CodingRuntimeSnapshotStore): readonly string[] =>
+      store.listRecentActive().map((run) => run.runId);
+    expect(live(first)).toEqual(["run-a"]);
+    expect(live(second)).toEqual(["run-b"]);
+    expect(live(primary)).toEqual(["run-c"]);
+    // A second live run in the same Workbench is still refused, as before.
+    expect(() => first.create(liveRun("run-a2"))).toThrow();
+  });
+
+  it("reads the run of a runtime run route and of a channel read, and nothing else", () => {
+    const url = (path: string): URL => new URL(path, "http://127.0.0.1");
+    expect(
+      workbenchRequestRunId(url("/api/coding-workbench/runtime/runs/r1/stop"), { runId: "r1" }),
+    ).toBe("r1");
+    expect(
+      workbenchRequestRunId(url("/api/coding-workbench/app-session/channel/answer?runId=r2"), {}),
+    ).toBe("r2");
+    expect(
+      workbenchRequestRunId(
+        url("/api/coding-workbench/app-session/channel/answer?runId=a&runId=b"),
+        {},
+      ),
+    ).toBeUndefined();
+    expect(workbenchRequestRunId(url("/api/runs/r3"), { runId: "r3" })).toBeUndefined();
   });
 });

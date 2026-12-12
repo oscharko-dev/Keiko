@@ -74,3 +74,49 @@ describe("Git commit signing recovery (#4444)", () => {
     expect(screen.queryByText(/signing key/u)).toBeNull();
   });
 });
+
+describe("Git operation running elsewhere (parallel Workbenches, 2026-12-12)", () => {
+  it.each([
+    [
+      "en",
+      "stage",
+      /Another Git operation has this repository locked.*another Workbench.*try again/u,
+    ],
+    ["de", "commit", /Ein anderer Git-Vorgang hat dieses Repository.*anderen Workbench.*erneut/u],
+  ] as const)("says in %s what to do after a %s conflict", async (locale, actionKind, copy) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    render(
+      <I18nProvider>
+        <MutationOutcome
+          outcome={{
+            schemaVersion: "1",
+            actionKind,
+            status: "failed",
+            executionErrorCode: "conflict",
+          }}
+          error={null}
+        />
+      </I18nProvider>,
+    );
+    const guidance = await screen.findByText(copy);
+    expect(guidance).toBe(screen.getByTestId("git-outcome-headline"));
+    expect(guidance).toHaveRole("alert");
+  });
+
+  it("adds no guidance to a conflict-free outcome", async () => {
+    await loadLocaleMessages("en");
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    render(
+      <I18nProvider>
+        <MutationOutcome
+          outcome={{ schemaVersion: "1", actionKind: "stage", status: "succeeded" }}
+          error={null}
+        />
+      </I18nProvider>,
+    );
+    expect(await screen.findByTestId("git-outcome-headline")).not.toHaveTextContent(
+      "Another Git operation",
+    );
+  });
+});

@@ -218,6 +218,11 @@ export interface CodingRuntimeSnapshotStore {
     transition: CodingRuntimeSnapshotTransition,
   ) => CodingRuntimeSnapshot;
   readonly get: (runId: string) => CodingRuntimeSnapshot | undefined;
+  /**
+   * The Coding Workbench slot that owns `runId` (schema V95), so a run-scoped request reaches the
+   * Workbench its run lives in. Optional only for injected legacy/test stores.
+   */
+  readonly workbenchSlotOf?: (runId: string) => number | undefined;
   /** Non-terminal rows, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
   readonly listRecentActive: (limit?: number) => readonly CodingRuntimeSnapshot[];
   /** Every row, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
@@ -338,6 +343,7 @@ export function createCodingRuntimeSnapshotStore(
     "UPDATE coding_runtime_snapshots SET terminal_at = ?, updated_at = ?, revision = revision + 1 WHERE run_id = ? AND state = 'recovery-required' AND recovery_acknowledged_at IS NOT NULL AND terminal_at IS NULL",
   );
   const remove = db.prepare("DELETE FROM coding_runtime_snapshots WHERE run_id = ?");
+  const slotOf = db.prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?");
 
   const one = (runId: string): CodingRuntimeSnapshot | undefined =>
     map(get.get(runId) as Row | undefined);
@@ -452,6 +458,8 @@ export function createCodingRuntimeSnapshotStore(
       return next;
     },
     get: one,
+    workbenchSlotOf: (runId): number | undefined =>
+      (slotOf.get(runId) as { workbench_slot: number } | undefined)?.workbench_slot,
     listRecentActive: (limit = 100): readonly CodingRuntimeSnapshot[] =>
       rows(listActive.all(workbenchSlot, assertLimit(limit)) as unknown as Row[]),
     listAll: (limit = 100): readonly CodingRuntimeSnapshot[] =>

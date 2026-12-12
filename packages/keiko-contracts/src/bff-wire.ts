@@ -1753,14 +1753,21 @@ export interface ChatDraftUpdate {
 }
 
 /**
- * The Coding Workbench window id that keys its private composer draft (ADR-0114 D1). The desktop
- * shell's `coding` window type is a singleton, so its window id is the type itself; the key is a
- * closed token, never a path or free text.
+ * The Coding Workbench window id that keys its private composer draft (ADR-0114 D1). The first
+ * Workbench's window id is the type itself; each further Workbench (owner decision 2026-12-12) is
+ * `coding-slot-<n>` for its slot. The key is a closed token, never a path or free text.
  */
 export const CODING_WORKBENCH_DRAFT_WINDOW_ID = "coding";
 
+/** The window id of the Coding Workbench that owns `slot`. */
+export function codingWorkbenchWindowId(slot: number): string {
+  return slot === 0 ? CODING_WORKBENCH_DRAFT_WINDOW_ID : `coding-slot-${String(slot)}`;
+}
+
+const FURTHER_WORKBENCH_WINDOW_ID = /^coding-slot-(?:[1-9]|1[0-5])$/u;
+
 export function isCodingWorkbenchDraftWindowId(value: string): boolean {
-  return value === CODING_WORKBENCH_DRAFT_WINDOW_ID;
+  return value === CODING_WORKBENCH_DRAFT_WINDOW_ID || FURTHER_WORKBENCH_WINDOW_ID.test(value);
 }
 export const MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS = 256;
 export const GROUNDING_SCOPE_IDENTITY_PATTERN = /^gsi-v1:[0-9a-f]{64}$/u;

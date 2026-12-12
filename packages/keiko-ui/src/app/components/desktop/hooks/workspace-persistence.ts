@@ -27,6 +27,7 @@ import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "../windows/connectionUtils";
 import type { AppWindow, Connection } from "../windows/types";
 import { isSafeFigmaImageSrc } from "../figma-image-drag";
 import { isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
+import { codingWindowSlot, isCodingWorkbenchSlot } from "./codingWorkbenchSlots";
 import {
   EDITOR_SIDEBAR_DEFAULT_WIDTH,
   EDITOR_SIDEBAR_MIN_WIDTH,
@@ -143,6 +144,9 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     "targetBranchRoot",
     "executionLocation",
     "leftRunId",
+    // Parallel Coding Workbenches (owner decision 2026-12-12): the server slot the window owns, so a
+    // reload reconnects each window to its own runs and active workspace.
+    "workbenchSlot",
   ],
   // Epic #3384 (#3401 "Review description"): the governed pull request window carries the exact
   // server-held retained description proposal it must review. Each key has a closed value shape
@@ -243,6 +247,11 @@ function sanitizeSha256Digest(value: unknown): AppWindow["cfg"][string] {
   return typeof value === "string" && SHA256_HEX_DIGEST.test(value) ? value : undefined;
 }
 
+// A Coding Workbench slot is a small closed integer; anything else falls back to the first Workbench.
+function sanitizeWorkbenchSlot(value: unknown): AppWindow["cfg"][string] {
+  return isCodingWorkbenchSlot(value) ? value : undefined;
+}
+
 // A marker that is either set or absent: only `true` persists.
 function sanitizeSetMarker(value: unknown): AppWindow["cfg"][string] {
   return value === true ? true : undefined;
@@ -260,6 +269,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:targetBranchRoot": sanitizeCodingRoot,
   "coding:executionLocation": sanitizeCodingExecutionLocation,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
+  "coding:workbenchSlot": sanitizeWorkbenchSlot,
   "files:rootBinding": sanitizeCodingRepositoryBinding,
   "editor:rootBinding": sanitizeCodingRepositoryBinding,
   "governedPullRequest:descriptionOwnerAndRepo": sanitizeGitHubOwnerAndRepo,
@@ -945,6 +955,8 @@ function migrateLegacyFigmaWindow(win: AppWindow): AppWindow {
 }
 
 function workspaceWindowIdentity(win: AppWindow): string | undefined {
+  // Each Coding Workbench window owns one server slot: two windows only collide on the same slot.
+  if (win.type === "coding") return `singleton:coding:${String(codingWindowSlot(win))}`;
   if (WIN_TYPES[win.type].singleton === true) return `singleton:${win.type}`;
   let identity: unknown;
   if (win.type === "chat") identity = win.cfg["chatId"];

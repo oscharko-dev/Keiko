@@ -15,7 +15,11 @@ import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import styles from "./WindowTypeLimitNotice.module.css";
-import { localizedWindowTitle, type WindowType } from "./windows/WindowsRegistry";
+import {
+  localizedWindowInstanceTitle,
+  localizedWindowTitle,
+  type WindowType,
+} from "./windows/WindowsRegistry";
 import { subText } from "./windows/connectionUtils";
 import type { AppWindow } from "./windows/types";
 
@@ -178,6 +182,22 @@ interface LimitedWindowRow {
   readonly title: string;
 }
 
+// A Workbench is named by its number (its repository, when it shows one, follows in the row's
+// own title); a chat by its title, or by its place in the list while it has none.
+function limitedWindowTitle(
+  t: I18nTranslate,
+  win: AppWindow,
+  typeTitle: string,
+  index: number,
+): string {
+  const sub = subText(win.type, win.cfg);
+  if (win.type === "coding") {
+    const title = localizedWindowInstanceTitle(t, win);
+    return sub === null ? title : `${title}: ${sub}`;
+  }
+  return sub ?? t("workspace.typeLimit.untitled", { type: typeTitle, index: index + 1 });
+}
+
 function limitedWindowRows(
   t: I18nTranslate,
   wins: readonly AppWindow[],
@@ -188,9 +208,7 @@ function limitedWindowRows(
     .filter((win) => win.type === type)
     .map((win, index) => ({
       id: win.id,
-      title:
-        subText(type, win.cfg) ??
-        t("workspace.typeLimit.untitled", { type: typeTitle, index: index + 1 }),
+      title: limitedWindowTitle(t, win, typeTitle, index),
     }));
 }
 

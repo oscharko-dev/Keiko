@@ -61,7 +61,10 @@ import {
   toggleWorkspaceSelection,
   type GitChangeBindSelection,
   type ConnectArgs,
+  topmostWindowOfType,
 } from "./workspaceActions";
+import { lowestFreeWorkbenchSlot, opensNewWorkbench } from "./codingWorkbenchSlots";
+import { codingWorkbenchWindowId } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 import type { ChatConnectedScope, ChatGitChangeScope, ChatConnectorSelection } from "@/lib/types";
 import type { WorkspaceUiSelectionState } from "@oscharko-dev/keiko-contracts";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
@@ -74,7 +77,10 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
-import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  DEFAULT_PARALLEL_SESSION_LIMIT,
+  MAX_PARALLEL_SESSION_LIMIT,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
 import {
@@ -683,9 +689,13 @@ function cfgString(cfg: AppWindow["cfg"] | undefined, key: "chatId" | "runId"): 
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function singletonWindowId(wins: readonly AppWindow[], type: AppWindow["type"]): string | null {
-  if (WIN_TYPES[type].singleton !== true) return null;
-  return wins.find((win) => win.type === type)?.id ?? null;
+function singletonWindowId(
+  wins: readonly AppWindow[],
+  type: AppWindow["type"],
+  cfg: AppWindow["cfg"] | undefined,
+): string | null {
+  if (WIN_TYPES[type].singleton !== true || opensNewWorkbench(type, cfg)) return null;
+  return topmostWindowOfType(wins, type)?.id ?? null;
 }
 
 function reusableWindowIdentity(
@@ -718,7 +728,7 @@ function existingAddWindowId(
   type: AppWindow["type"],
   cfg: AppWindow["cfg"] | undefined,
 ): string | null {
-  const singletonId = singletonWindowId(wins, type);
+  const singletonId = singletonWindowId(wins, type, cfg);
   if (singletonId !== null) return singletonId;
   const identity = reusableWindowIdentity(type, cfg);
   return identity === null ? null : reusableWindowId(wins, identity);
@@ -732,6 +742,11 @@ function predictableAddWindowId(
   const existingId = existingAddWindowId(wins, type, cfg);
   if (existingId !== null) return existingId;
   if (wins.length >= MAX_WORKSPACE_WINDOWS) return null;
+  // A further Workbench takes the lowest free slot; past the limit the allocation refuses it.
+  if (type === "coding") {
+    const slot = lowestFreeWorkbenchSlot(wins, MAX_PARALLEL_SESSION_LIMIT);
+    return slot === null ? null : codingWorkbenchWindowId(slot);
+  }
   return WIN_TYPES[type].singleton === true ? type : null;
 }
 
@@ -3337,9 +3352,12 @@ export function useWorkspace(
       zStart: zc.current,
       nowMs: Date.now(),
       pasteOffsetPx: WORKSPACE_CLIPBOARD_PASTE_OFFSET_PX * workspaceClipboardPasteCountRef.current,
+      parallelSessionLimit: readParallelSessionLimit(),
     });
     if (result === null) return none;
-    if (result.limitReached) stableWindowLimitReached(MAX_WORKSPACE_WINDOWS);
+    if (result.typeLimitReached !== undefined) {
+      onWindowTypeLimitReachedRef.current?.(result.typeLimitReached, readParallelSessionLimit());
+    } else if (result.limitReached) stableWindowLimitReached(MAX_WORKSPACE_WINDOWS);
     if (result.pastedWindowIds.length === 0)
       return { pasted: 0, limitReached: result.limitReached };
     zc.current = result.nextZ;
@@ -3347,7 +3365,16 @@ export function useWorkspace(
     setWins(result.wins as AppWindow[]);
     setSelection(replaceWorkspaceSelection(result.wins, result.pastedWindowIds));
     return { pasted: result.pastedWindowIds.length, limitReached: result.limitReached };
-  }, [restoreCutWindows, setWins, stableWindowLimitReached, winsReadyRef, winsRef, worldVP, zc]);
+  }, [
+    readParallelSessionLimit,
+    restoreCutWindows,
+    setWins,
+    stableWindowLimitReached,
+    winsReadyRef,
+    winsRef,
+    worldVP,
+    zc,
+  ]);
 
   // Component unmount must also drop the global listener.
   useEffect(

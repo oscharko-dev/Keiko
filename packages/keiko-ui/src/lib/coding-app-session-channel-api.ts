@@ -24,6 +24,8 @@ import {
   CORRELATION_HEADER,
 } from "./http";
 
+import { withWorkbenchSlot, workbenchSlotHeaders, type WorkbenchSlot } from "./workbench-slot";
+
 const CHANNEL_PATH = "/api/coding-workbench/app-session/channel";
 const CHANNEL_STREAM_PATH = `${CHANNEL_PATH}/stream`;
 const CHANNEL_ANSWER_PATH = `${CHANNEL_PATH}/answer`;
@@ -54,10 +56,14 @@ function channelValidator(path: string, value: unknown): CodingAppSessionChannel
 /** Read the latest authenticated activity projection without putting authority in a URL. */
 export function getCodingAppSessionChannelSnapshot(
   signal?: AbortSignal,
+  workbenchSlot?: WorkbenchSlot,
 ): Promise<CodingAppSessionChannelSnapshot> {
   return bffFetchJson(
     CHANNEL_PATH,
-    { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+    withWorkbenchSlot(
+      { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+      workbenchSlot,
+    ),
     { validator: channelValidator },
   );
 }
@@ -134,6 +140,8 @@ export interface CodingAppSessionStreamInput {
   readonly signal: AbortSignal;
   readonly onSnapshot: (snapshot: CodingAppSessionChannelSnapshot) => void;
   readonly fetchImpl?: typeof globalThis.fetch;
+  /** The Coding Workbench whose activity this stream follows; absent is the first one. */
+  readonly workbenchSlot?: WorkbenchSlot;
 }
 
 /**
@@ -148,7 +156,11 @@ export async function streamCodingAppSessionChannelSnapshots(
   // it a stream failure cannot be traced UI -> server the way every other request can.
   const response = await (input.fetchImpl ?? globalThis.fetch)(CHANNEL_STREAM_PATH, {
     cache: "no-store",
-    headers: { Accept: "text/event-stream", [CORRELATION_HEADER]: newClientCorrelationId() },
+    headers: {
+      Accept: "text/event-stream",
+      [CORRELATION_HEADER]: newClientCorrelationId(),
+      ...workbenchSlotHeaders(input.workbenchSlot),
+    },
     signal: input.signal,
   });
   if (!response.ok) throw await streamRefusal(response);

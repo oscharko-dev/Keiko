@@ -1970,3 +1970,20 @@ describe("workspace-persistence", () => {
     );
   });
 });
+
+describe("parallel Coding Workbench windows (owner decision 2026-12-12)", () => {
+  it("restores each Workbench with its own slot and keeps one window per slot", () => {
+    const first = win({ id: "coding", type: "coding", cfg: {}, z: 1 });
+    const second = win({ id: "coding-slot-1", type: "coding", cfg: { workbenchSlot: 1 }, z: 2 });
+    const duplicate = win({ id: "coding-x", type: "coding", cfg: { workbenchSlot: 1 }, z: 3 });
+    const saved = sanitizePersistedWindows([first, second, duplicate]);
+    expect(saved.map((w) => w.id).sort()).toEqual(["coding", "coding-x"]);
+    expect(saved.find((w) => w.id === "coding-x")?.cfg["workbenchSlot"]).toBe(1);
+  });
+
+  it("never restores a slot outside the closed range", () => {
+    const hostile = win({ id: "coding-slot-1", type: "coding", cfg: { workbenchSlot: 42 } });
+    const [restored] = sanitizePersistedWindows([hostile]);
+    expect(restored?.cfg["workbenchSlot"]).toBeUndefined();
+  });
+});

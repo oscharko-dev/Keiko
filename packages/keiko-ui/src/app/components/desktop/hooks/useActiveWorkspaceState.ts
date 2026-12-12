@@ -41,6 +41,7 @@ import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client"
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
+import { PRIMARY_WORKBENCH_SLOT, type WorkbenchSlot } from "@/lib/workbench-slot";
 import type { ActiveWorkspaceApi } from "../context/ActiveWorkspaceContext";
 
 // The opaque actor identity for this single-operator Studio session. Held constant so lock ownership
@@ -258,7 +259,14 @@ function messageFor(error: unknown, t: I18nTranslate): string {
   return "Task workspace action failed.";
 }
 
-export function useActiveWorkspaceState(): ActiveWorkspaceApi {
+/**
+ * The active workspace of one Coding Workbench slot. The shell holds slot 0, the workspace every
+ * other surface follows; each further Coding Workbench window holds its own (owner decision
+ * 2026-12-12), so binding a repository there never moves the shell's or another Workbench's.
+ */
+export function useActiveWorkspaceState(
+  workbenchSlot: WorkbenchSlot = PRIMARY_WORKBENCH_SLOT,
+): ActiveWorkspaceApi {
   const [state, dispatch] = useReducer(reducer, INITIAL);
   const t = useTranslate();
   const operationSeqRef = useRef(0);
@@ -284,35 +292,41 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
   // persisted nor a freshly activated pointer is runtime start authority by itself, so a binding that
   // fails re-verification surfaces as an error instead of a ready-looking workspace. Reloads of an
   // already-verified identity read state without re-running the pass.
-  const reload = useCallback(async (operationSeq: number, mode: ReloadMode): Promise<void> => {
-    // The held identity is consumed and cleared around every attempt, so only a view the pass has
-    // actually granted is cached: a rejected or failed verification leaves nothing held and the next
-    // load re-verifies whatever is active (fail closed). Switching away and back therefore verifies
-    // again — the earlier workspace may have drifted while another one was bound.
-    const readActive = async (): Promise<ActiveWorkspaceView | null> => {
-      const verifiedWorkspaceId = verifiedWorkspaceIdRef.current;
-      verifiedWorkspaceIdRef.current = null;
-      const verified = await restoreVerifiedActiveTaskWorkspace({ verifiedWorkspaceId });
-      verifiedWorkspaceIdRef.current = verified?.instance.workspaceId ?? null;
-      return verified;
-    };
-    const active = await readActive();
-    // A superseded operation stops here: its inventory would be discarded anyway.
-    if (operationSeqRef.current !== operationSeq) return;
-    // The inventory is EVERY managed workspace, not the selected folder's: the active pointer is
-    // global, so a switch may target any repository, and a workspace paused in one repository
-    // must stay resumable from this panel whatever folder is selected. Scoping the list to the
-    // folder left the panel saying "no managed task workspaces yet" right under a bound or
-    // just-paused workspace whenever the two differed (observed live, 2026-09-03).
-    const inventory = await readInventory();
-    if (operationSeqRef.current !== operationSeq) return;
-    dispatch({
-      kind: mode,
-      instances: inventory.instances,
-      inventoryUnavailable: inventory.unavailable,
-      active,
-    });
-  }, []);
+  const reload = useCallback(
+    async (operationSeq: number, mode: ReloadMode): Promise<void> => {
+      // The held identity is consumed and cleared around every attempt, so only a view the pass has
+      // actually granted is cached: a rejected or failed verification leaves nothing held and the next
+      // load re-verifies whatever is active (fail closed). Switching away and back therefore verifies
+      // again — the earlier workspace may have drifted while another one was bound.
+      const readActive = async (): Promise<ActiveWorkspaceView | null> => {
+        const verifiedWorkspaceId = verifiedWorkspaceIdRef.current;
+        verifiedWorkspaceIdRef.current = null;
+        const verified = await restoreVerifiedActiveTaskWorkspace({
+          verifiedWorkspaceId,
+          workbenchSlot,
+        });
+        verifiedWorkspaceIdRef.current = verified?.instance.workspaceId ?? null;
+        return verified;
+      };
+      const active = await readActive();
+      // A superseded operation stops here: its inventory would be discarded anyway.
+      if (operationSeqRef.current !== operationSeq) return;
+      // The inventory is EVERY managed workspace, not the selected folder's: the active pointer is
+      // global, so a switch may target any repository, and a workspace paused in one repository
+      // must stay resumable from this panel whatever folder is selected. Scoping the list to the
+      // folder left the panel saying "no managed task workspaces yet" right under a bound or
+      // just-paused workspace whenever the two differed (observed live, 2026-09-03).
+      const inventory = await readInventory();
+      if (operationSeqRef.current !== operationSeq) return;
+      dispatch({
+        kind: mode,
+        instances: inventory.instances,
+        inventoryUnavailable: inventory.unavailable,
+        active,
+      });
+    },
+    [workbenchSlot],
+  );
 
   const refresh = useCallback(async (): Promise<boolean> => {
     const operationSeq = (operationSeqRef.current += 1);
@@ -407,35 +421,43 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
       // Serialize server mutations, not merely UI responses: the latest selection must be
       // the final applied pointer. Other mutation outcomes still reconcile with server truth.
       const run = (): Promise<boolean> =>
-        mutate(() => setActiveTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR }));
+        mutate(() =>
+          setActiveTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR, workbenchSlot }),
+        );
       const pending = switchTail.current?.then(run, run) ?? run();
       switchTail.current = pending;
       return pending;
     },
-    [mutate],
+    [mutate, workbenchSlot],
   );
 
   const clearActive = useCallback(
-    (): Promise<boolean> => mutate(() => clearActiveTaskWorkspace()),
-    [mutate],
+    (): Promise<boolean> => mutate(() => clearActiveTaskWorkspace(workbenchSlot)),
+    [mutate, workbenchSlot],
   );
 
   const pause = useCallback(
     (workspaceId: string): Promise<boolean> =>
-      mutate(() => pauseTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR })),
-    [mutate],
+      mutate(() =>
+        pauseTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR, workbenchSlot }),
+      ),
+    [mutate, workbenchSlot],
   );
 
   const resume = useCallback(
     (workspaceId: string): Promise<boolean> =>
-      mutate(() => resumeTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR })),
-    [mutate],
+      mutate(() =>
+        resumeTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR, workbenchSlot }),
+      ),
+    [mutate, workbenchSlot],
   );
 
   const prepareHandoff = useCallback(
     (workspaceId: string): Promise<boolean> =>
-      mutate(() => prepareHandoffTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR })),
-    [mutate],
+      mutate(() =>
+        prepareHandoffTaskWorkspace({ workspaceId, requestedBy: STUDIO_OPERATOR, workbenchSlot }),
+      ),
+    [mutate, workbenchSlot],
   );
 
   // A repair that the server answers with `applied: false` is a successful, audited no-mutation
@@ -449,10 +471,11 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
           requestedBy: STUDIO_OPERATOR,
           strategy,
           operatorApproved: true,
+          workbenchSlot,
         });
         if (!result.applied) throw new TaskWorkspaceRepairOperatorRequiredError();
       }),
-    [mutate],
+    [mutate, workbenchSlot],
   );
 
   const provision = useCallback(
@@ -464,10 +487,11 @@ export function useActiveWorkspaceState(): ActiveWorkspaceApi {
         const result = await bindVerifiedTaskWorkspace({
           ...input,
           requestedBy: STUDIO_OPERATOR,
+          workbenchSlot,
         });
         if (!result.ok) throw new TaskWorkspaceProvisionError();
       }),
-    [mutate],
+    [mutate, workbenchSlot],
   );
 
   // The active pointer is server state a restart can move or drop. After a server restart the

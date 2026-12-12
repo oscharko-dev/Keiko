@@ -47,6 +47,36 @@ function capabilitySlot(
   return { kind: "selected", deps: base, slot: 0 };
 }
 
+function runOwner(
+  base: UiHandlerDeps,
+  slots: ReadonlyMap<number, UiHandlerDeps> | undefined,
+  runId: string | undefined,
+): WorkbenchSlotSelection | undefined {
+  if (runId === undefined || slots === undefined) return undefined;
+  const slot = base.codingRuntimeSnapshotStore?.workbenchSlotOf?.(runId);
+  if (slot === undefined) return undefined;
+  if (slot === 0) return { kind: "selected", deps: base, slot };
+  const deps = slots.get(slot);
+  return deps === undefined ? { kind: "unavailable" } : { kind: "selected", deps, slot };
+}
+
+const RUN_SCOPED_PREFIX = "/api/coding-workbench/runtime/runs/";
+const RUN_QUERY_ROUTES: ReadonlySet<string> = new Set([
+  "/api/coding-workbench/app-session/channel/answer",
+  "/api/coding-workbench/app-session/channel/tool-detail",
+]);
+
+/** The run a Workbench request is about: a runtime run route's id or a channel read's `runId`. */
+export function workbenchRequestRunId(
+  url: URL,
+  params: Readonly<Record<string, string>>,
+): string | undefined {
+  if (url.pathname.startsWith(RUN_SCOPED_PREFIX)) return params.runId;
+  if (!RUN_QUERY_ROUTES.has(url.pathname)) return undefined;
+  const runIds = url.searchParams.getAll("runId");
+  return runIds.length === 1 ? runIds[0] : undefined;
+}
+
 function namedSlot(req: IncomingMessage): string | null | undefined {
   const header = req.headers[WORKBENCH_SLOT_HEADER];
   if (typeof header === "string") return header;
@@ -57,19 +87,23 @@ function namedSlot(req: IncomingMessage): string | null | undefined {
 
 /**
  * A run's own call (a bearer runtime capability) belongs to the slot whose authority minted that
- * capability, whatever else the request names; capability authentication is a pure read. Any other
- * request belongs to the slot it names, or to slot 0 when it names none. A named slot that is not
+ * capability, whatever else the request names; capability authentication is a pure read. A request
+ * about one run (`runId`) belongs to the slot that run lives in. Any other request belongs to the
+ * slot it names, or to slot 0 when it names none. A named slot that is not
  * open in this server is refused rather than served by another Workbench.
  */
 export function selectWorkbenchSlotDeps(
   base: UiHandlerDeps,
   req: IncomingMessage,
+  runId?: string,
 ): WorkbenchSlotSelection {
   const slots = base.workbenchSlotDeps;
   const capability = bearerCapability(req);
   if (capability !== undefined && slots !== undefined) {
     return capabilitySlot(base, slots, capability);
   }
+  const owner = runOwner(base, slots, runId);
+  if (owner !== undefined) return owner;
   const named = namedSlot(req);
   if (named === undefined) return { kind: "selected", deps: base, slot: 0 };
   const slot = parseWorkbenchSlot(named);

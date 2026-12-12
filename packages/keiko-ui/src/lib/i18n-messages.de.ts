@@ -269,6 +269,7 @@ export const DE_MESSAGES = {
   "window.type.runtime.title": "Laufzeit",
   "window.type.runtime.desc": "Laufzeit, Git, Aufgaben und Audit",
   "window.type.coding.title": "Coding Workbench",
+  "window.type.coding.numbered": "Coding Workbench {number}",
   "window.type.coding.desc": "Coding-Agenten steuern",
   "window.type.containerStatus.title": "Container",
   "window.type.containerStatus.desc": "Status und Diagnose der Container-Engine",

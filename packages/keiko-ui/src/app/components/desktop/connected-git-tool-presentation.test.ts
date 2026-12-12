@@ -158,8 +158,8 @@ describe("which sentence a producer reason reaches, in the rendered catalogs", (
   it.each([
     [
       "conflict",
-      "The branch changed while Keiko was working. Ask again.",
-      "Der Branch hat sich geändert, während Keiko gearbeitet hat. Erneut fragen.",
+      "The branch changed, or another Git operation was running in this repository, while Keiko was working. Ask again.",
+      "Der Branch hat sich geändert oder ein anderer Git-Vorgang lief in diesem Repository, während Keiko gearbeitet hat. Erneut fragen.",
     ],
     [
       "precondition-failed",

@@ -230,6 +230,7 @@ import {
   isBoundedText,
   isRecordValue,
 } from "./api-shared-primitives";
+import { withWorkbenchSlot, type WorkbenchSlot } from "./workbench-slot";
 
 export { ApiError, GITHUB_ISSUE_BINDING_ID_MAX_CHARS, isBoundedText, isRecordValue };
 export { SHA256_HEX } from "./api-shared-primitives";
@@ -3105,16 +3106,23 @@ export async function requestEditorRenameApply(
 export async function postEditorAgentSessionSnapshot(
   snapshot: EditorAgentSessionSnapshot,
   bridgeDecisionCapability?: string,
+  workbenchSlot?: WorkbenchSlot,
 ): Promise<EditorAgentSnapshotResponse> {
-  return fetchJson("/api/editor/agent/snapshot", {
-    method: "POST",
-    body: JSON.stringify({
-      schemaVersion: snapshot.schemaVersion,
-      kind: "snapshot",
-      snapshot,
-      ...(bridgeDecisionCapability === undefined ? {} : { bridgeDecisionCapability }),
-    }),
-  });
+  return fetchJson(
+    "/api/editor/agent/snapshot",
+    withWorkbenchSlot(
+      {
+        method: "POST",
+        body: JSON.stringify({
+          schemaVersion: snapshot.schemaVersion,
+          kind: "snapshot",
+          snapshot,
+          ...(bridgeDecisionCapability === undefined ? {} : { bridgeDecisionCapability }),
+        }),
+      },
+      workbenchSlot,
+    ),
+  );
 }
 
 export async function queueEditorAgentAction(

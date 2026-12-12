@@ -44,6 +44,7 @@ import { clientErrorEvidence } from "./client-error-evidence";
 import { correlationIdOf } from "./client-error-summary";
 import { bffRequestErrorKind } from "./http";
 import { getActiveTaskWorkspace } from "./task-workspace-api";
+import { PRIMARY_WORKBENCH_SLOT, type WorkbenchSlot } from "./workbench-slot";
 import {
   offeredCodingWorkbenchAgents,
   type CodingWorkbenchRuntimeState,
@@ -63,10 +64,10 @@ function correlationFields(error: unknown): { readonly correlationId?: string } 
   return correlationId === undefined ? {} : { correlationId };
 }
 
-async function requireServerActiveWorkspace(): Promise<void> {
+async function requireServerActiveWorkspace(workbenchSlot: WorkbenchSlot): Promise<void> {
   let active: Awaited<ReturnType<typeof getActiveTaskWorkspace>>;
   try {
-    active = await getActiveTaskWorkspace();
+    active = await getActiveTaskWorkspace(workbenchSlot);
   } catch (error) {
     reportClientDiagnostic("[keiko] coding workbench start pre-check unreadable", {
       kind: "other",
@@ -205,6 +206,7 @@ export function createStartMutation(
   taskIntent: string,
   current: CodingWorkbenchRuntimeState,
   options: CodingWorkbenchStartOptions,
+  workbenchSlot: WorkbenchSlot = PRIMARY_WORKBENCH_SLOT,
 ): CodingWorkbenchMutationCommand {
   if (!current.canStart)
     throw codingWorkbenchRuntimeActionError("The runtime is not ready to start.");
@@ -219,8 +221,12 @@ export function createStartMutation(
     requestId: id,
     mayInstallNewRun: true,
     run: async (signal): Promise<CodingWorkbenchRuntimeSnapshot> => {
-      await requireServerActiveWorkspace();
-      return startCodingWorkbenchRuntime(startRequest(id, taskIntent, current, options), signal);
+      await requireServerActiveWorkspace(workbenchSlot);
+      const request = startRequest(id, taskIntent, current, options);
+      // The first Workbench's start stays exactly the request it always was.
+      return workbenchSlot === PRIMARY_WORKBENCH_SLOT
+        ? startCodingWorkbenchRuntime(request, signal)
+        : startCodingWorkbenchRuntime(request, signal, workbenchSlot);
     },
   };
 }

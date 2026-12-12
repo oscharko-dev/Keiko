@@ -54,6 +54,11 @@ import { MAX_WORKSPACE_WINDOWS } from "./workspace-persistence";
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { connectedScopeFingerprint, isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
+import {
+  allocatedCodingWindow,
+  lowestFreeWorkbenchSlot,
+  opensNewWorkbench,
+} from "./codingWorkbenchSlots";
 
 function addPosition(
   vp: ViewportWorld,
@@ -403,6 +408,22 @@ type WindowAllocation =
       readonly refusal: "workspace-limit" | "type-limit";
     };
 
+// A Coding Workbench takes the lowest free server slot; the type limit above already guarantees one.
+function allocatedIdentity(args: NewWindowAllocationArgs): {
+  readonly id: string;
+  readonly cfg: AppWindow["cfg"];
+} {
+  if (args.type === "coding") {
+    const slot = lowestFreeWorkbenchSlot(args.list, parallelSessionLimitOf(args)) ?? 0;
+    return allocatedCodingWindow(slot, args.cfg);
+  }
+  const id =
+    WIN_TYPES[args.type].singleton === true
+      ? args.type
+      : nextWindowId(args.type, args.list, args.zc.current + 1);
+  return { id, cfg: initialWindowCfg(args.type, args.cfg) };
+}
+
 function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
   // Keep live UI state inside the same trust boundary enforced by local persistence and the BFF.
   // Existing singleton/per-identity windows are focused before this allocation is attempted.
@@ -421,11 +442,7 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
     args.vp,
   );
   const { x, y } = addPosition(args.vp, w, h, args.list.length, 40);
-  const typeDefinition = WIN_TYPES[args.type];
-  const id =
-    typeDefinition.singleton === true
-      ? args.type
-      : nextWindowId(args.type, args.list, args.zc.current + 1);
+  const { id, cfg } = allocatedIdentity(args);
   const window: AppWindow = {
     id,
     type: args.type,
@@ -434,7 +451,7 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
     w,
     h,
     z: ++args.zc.current,
-    cfg: initialWindowCfg(args.type, args.cfg),
+    cfg,
     max: false,
     zoom: 1,
   };
@@ -445,11 +462,24 @@ function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
   };
 }
 
+/** The open window of `type` the person used last: with several Workbenches, the one in front. */
+export function topmostWindowOfType(
+  list: readonly AppWindow[],
+  type: WindowType,
+): AppWindow | undefined {
+  let topmost: AppWindow | undefined;
+  for (const window of list) {
+    if (window.type === type && (topmost === undefined || window.z > topmost.z)) topmost = window;
+  }
+  return topmost;
+}
+
 function reusesExistingWindow(
   list: readonly AppWindow[],
   type: WindowType,
   cfg: AppWindow["cfg"] | undefined,
 ): boolean {
+  if (opensNewWorkbench(type, cfg)) return false;
   if (WIN_TYPES[type].singleton === true) return list.some((window) => window.type === type);
   let identityKey: "chatId" | "runId" | undefined;
   if (type === "qiRun") identityKey = "runId";
@@ -540,8 +570,8 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
       const vp = worldVP();
       if (vp === null) return ws;
       const list = ws ?? [];
-      if (t.singleton === true) {
-        const existing = list.find((w) => w.type === type);
+      if (t.singleton === true && !opensNewWorkbench(type, cfg)) {
+        const existing = topmostWindowOfType(list, type);
         if (existing !== undefined) {
           createdId = existing.id;
           return list.map((w) =>

@@ -151,6 +151,10 @@ export type WindowCfgByType = {
     readonly runId?: string;
     readonly state?: string;
     readonly taskRef?: string;
+    /** The server slot this Workbench owns (owner decision 2026-12-12); absent is the first one. */
+    readonly workbenchSlot?: number;
+    /** One-shot request for a further Workbench instead of the open one; never persisted. */
+    readonly newWorkbench?: boolean;
   };
   readonly governedGit: ProjectRootWindowCfg & {
     readonly rootBinding?: "coding-repository";
@@ -505,7 +509,10 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     min: { w: 302, h: 420 },
     tiny: { w: 300, h: 260 },
     tool: true,
+    // Opening the Workbench focuses the one in front; a further one is asked for explicitly
+    // (`newWorkbench`) and counts against the parallel-session limit (owner decision 2026-12-12).
     singleton: true,
+    parallelLimited: true,
     config: [
       {
         key: "state",
@@ -993,6 +1000,21 @@ export const WIN_TYPES: Readonly<Record<WindowType, WindowTypeDef>> = buildAll()
  */
 export function localizedWindowTitle(t: I18nTranslate, type: WindowType): string {
   return t(WIN_TYPES[type].titleKey);
+}
+
+/**
+ * The title of one open window. Parallel Coding Workbenches (owner decision 2026-12-12) are told
+ * apart by number from the second one on; the first keeps the plain title it always had.
+ */
+export function localizedWindowInstanceTitle(
+  t: I18nTranslate,
+  win: { readonly type: WindowType; readonly cfg: WindowCfgRecord },
+): string {
+  const slot = win.cfg["workbenchSlot"];
+  if (win.type === "coding" && typeof slot === "number" && Number.isInteger(slot) && slot > 0) {
+    return t("window.type.coding.numbered", { number: slot + 1 });
+  }
+  return localizedWindowTitle(t, win.type);
 }
 
 export function localizedWindowDesc(t: I18nTranslate, type: WindowType): string {

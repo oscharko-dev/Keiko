@@ -54,6 +54,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.history.scheduled": "Geplante Fortsetzung",
   "codingWorkbench.history.title": "Coding History",
   "codingWorkbench.history.new": "Neue Aufgabe",
+  "codingWorkbench.newWorkbench": "Weitere Workbench öffnen",
   "codingWorkbench.history.retry": "Erneut versuchen",
   "codingWorkbench.history.noBranch": "Ordner",
   "codingWorkbench.history.search": "Coding-Aufgaben suchen",

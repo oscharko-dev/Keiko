@@ -224,6 +224,8 @@ import {
 } from "./codingWorkbenchLabels";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
+import historyStyles from "./CodingHistory.module.css";
+import { Icons } from "../../Icons";
 import {
   CodingWorkbenchRunAnnouncement,
   CodingWorkbenchRunStatus,
@@ -1298,6 +1300,7 @@ export function CodingWorkbenchWindow({
   historySelection,
   onHistorySelectionHandled,
   onOpenHistory = (): void => undefined,
+  onOpenWorkbench,
   onOpenSettings,
   leftRun,
   onLeftRun,
@@ -1310,6 +1313,8 @@ export function CodingWorkbenchWindow({
   readonly historySelection?: string | undefined;
   readonly onHistorySelectionHandled?: (() => void) | undefined;
   readonly onOpenHistory?: (() => void) | undefined;
+  /** Opens a further Coding Workbench beside this one, up to the parallel-session limit. */
+  readonly onOpenWorkbench?: (() => void) | undefined;
   /** Opens Settings > Models, where a model's readiness check is explained. */
   readonly onOpenSettings?: (() => void) | undefined;
   /** The run this window left with New task, persisted in its window configuration. */
@@ -1497,6 +1502,7 @@ export function CodingWorkbenchWindow({
       <WorkbenchContent
         history={history}
         onOpenHistory={onOpenHistory}
+        onOpenWorkbench={onOpenWorkbench}
         state={state}
         actions={actions}
         activeWorkspace={activeWorkspace}
@@ -1793,9 +1799,30 @@ function useWorkbenchCatalogEvidence(
   }, [catalog?.modelCatalogRead, human, state.runtimePreference, state.selectedModelId]);
 }
 
+// Owner decision 2026-12-12: a further Workbench opens beside this one and never waits on this one's
+// run, so the control is offered in every state; past the limit the workspace explains why not.
+function NewWorkbenchButton({ onOpen }: { readonly onOpen: (() => void) | undefined }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (onOpen === undefined) return null;
+  const label = t("codingWorkbench.newWorkbench");
+  const Icon = Icons.codingWorkbench;
+  return (
+    <button
+      type="button"
+      className={historyStyles.cmpSessionAction}
+      onClick={onOpen}
+      aria-label={label}
+      title={label}
+    >
+      <Icon />
+    </button>
+  );
+}
+
 interface WorkbenchContentProps {
   readonly history: CodingTaskSession;
   readonly onOpenHistory: () => void;
+  readonly onOpenWorkbench: (() => void) | undefined;
   readonly state: CodingWorkbenchRuntimeState;
   readonly actions: CodingWorkbenchRuntimeActions;
   readonly activeWorkspace: UseCodingWorkbenchRuntimeInput["workspace"];
@@ -2027,6 +2054,7 @@ function WorkbenchHeader({
           active={runIsActive}
           onHistory={columns.onOpenHistory}
         />
+        <NewWorkbenchButton onOpen={columns.onOpenWorkbench} />
       </div>
       <CodingWorkbenchTrustAffordance
         binding={sessionRepositoryTrustBinding(state, runWorkspace, activeWorkspace)}

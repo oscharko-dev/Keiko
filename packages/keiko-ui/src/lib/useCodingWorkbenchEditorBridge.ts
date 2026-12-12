@@ -31,6 +31,7 @@ import {
   type DiffParseResult,
 } from "@/app/components/desktop/widgets/cards/shared/diffParser";
 import { ApiError, postEditorAgentSessionSnapshot } from "./api";
+import { useWorkbenchSlot } from "./workbench-slot";
 import { reportClientDiagnostic, type ClientDiagnosticMeta } from "./client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "./coding-workbench-interaction";
 import { clientErrorEvidence } from "./client-error-evidence";
@@ -420,6 +421,7 @@ export function useCodingWorkbenchEditorBridge(
     setPending(null);
   }, [active]);
 
+  const workbenchSlot = useWorkbenchSlot();
   const registerSnapshot = useCallback(
     async (capability: string | undefined): Promise<EditorAgentSnapshotResponse | void> => {
       if (root === null || sessionId === "") return undefined;
@@ -427,6 +429,7 @@ export function useCodingWorkbenchEditorBridge(
         const response = await postEditorAgentSessionSnapshot(
           headlessSnapshot(sessionId, root),
           capability,
+          workbenchSlot,
         );
         setRegistrationFailed(false);
         consecutiveFailuresRef.current = 0;
@@ -444,7 +447,7 @@ export function useCodingWorkbenchEditorBridge(
         throw error;
       }
     },
-    [root, runId, sessionId],
+    [root, runId, sessionId, workbenchSlot],
   );
 
   useEditorAgentBridge({
