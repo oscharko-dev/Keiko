@@ -183,7 +183,14 @@ function failed(reason: RecallReason): ManagedMcpToolResult {
 
 const MEMORY_FENCE_OPEN = "<untrusted-memory>\n";
 const MEMORY_FENCE_CLOSE = "\n</untrusted-memory>";
-const MEMORY_FENCE_TAG = /<\/?\s*untrusted-memory\s*>/giu;
+const MEMORY_FENCE_TAG = /<\/?untrusted-memory>/giu;
+
+// A cut inside a multi-byte character decodes to replacement characters at the end; drop them.
+function withoutSplitCharacter(bytes: Buffer): string {
+  let decoded = bytes.toString("utf8");
+  while (decoded.endsWith("\uFFFD")) decoded = decoded.slice(0, -1);
+  return decoded;
+}
 
 /**
  * Fences recalled memory text so a model reads it as quoted data: the body cannot open or close
@@ -191,19 +198,18 @@ const MEMORY_FENCE_TAG = /<\/?\s*untrusted-memory\s*>/giu;
  * character.
  */
 export function fencedMemoryText(text: string): string {
-  const body = text.replaceAll(MEMORY_FENCE_TAG, "");
+  // Removing one tag can join its neighbours into a new one, so strip until none is left.
+  let body = text;
+  for (let next = body.replaceAll(MEMORY_FENCE_TAG, ""); next !== body;) {
+    body = next;
+    next = body.replaceAll(MEMORY_FENCE_TAG, "");
+  }
   const room =
     RESULT_TEXT_BYTES_MAX -
     Buffer.byteLength(MEMORY_FENCE_OPEN) -
     Buffer.byteLength(MEMORY_FENCE_CLOSE);
   const bytes = Buffer.from(body, "utf8");
-  const bounded =
-    bytes.length <= room
-      ? body
-      : bytes
-          .subarray(0, room)
-          .toString("utf8")
-          .replace(/\uFFFD+$/u, "");
+  const bounded = bytes.length <= room ? body : withoutSplitCharacter(bytes.subarray(0, room));
   return `${MEMORY_FENCE_OPEN}${bounded}${MEMORY_FENCE_CLOSE}`;
 }
 
