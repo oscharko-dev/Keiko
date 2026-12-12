@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AvailableCodingSafeActivityFeed,
   CodingSafeActivityTool,
+  CodingSafeActivityToolOutput,
 } from "@oscharko-dev/keiko-contracts";
+import type { CodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
@@ -596,13 +598,13 @@ describe("tool rows name what they worked on", () => {
   const native = (
     callId: string,
     tool: string,
-    presentation: CodingSafeActivityTool["presentation"],
+    presentation: CodingSafeActivityToolPresentation,
   ): CodingSafeActivityTool => ({ callId, tool, state: "succeeded", occurredAt: AT, presentation });
   const args = (input: Record<string, unknown>): { text: string; truncated: boolean } => ({
     text: JSON.stringify(input, null, 2),
     truncated: false,
   });
-  const whole = (head: string): NonNullable<CodingSafeActivityTool["presentation"]>["output"] => ({
+  const whole = (head: string): CodingSafeActivityToolOutput => ({
     head,
     tail: "",
     lineCount: head.split("\n").length,
