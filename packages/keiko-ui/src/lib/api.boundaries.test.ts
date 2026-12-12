@@ -31,6 +31,13 @@ import {
   updateProject,
 } from "./api";
 import { DEFAULT_GROUNDING_LIMITS } from "./types";
+import {
+  admitDirectBrowserStream,
+  PERSISTENT_STREAM_CONNECTION_CEILING,
+  resetBrowserStreamCapacityForTests,
+  STREAM_WAITING_THRESHOLD_MS,
+} from "./browser-stream-capacity";
+import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
 import type { ChatConnectedScope, ChatLocalKnowledgeScope } from "./types";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -509,4 +516,76 @@ describe("fetchHealth diagnostic readiness", () => {
       });
     },
   );
+});
+
+// #4681: Chat turns streamed outside the connection pool, so four Workbench streams and two Chats
+// held all six browser connections and a Workbench Stop waited until a Chat answer ended.
+describe("a streaming Chat turn and the browser connection pool", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetBrowserStreamCapacityForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it("takes a pool slot, says it waits while every slot is held, and gives it back when it ends", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+    const held = Array.from({ length: PERSISTENT_STREAM_CONNECTION_CEILING }, () =>
+      admitDirectBrowserStream(() => undefined),
+    );
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(streamResponse(["event: cancelled", "data: {}", ""].join("\n"))),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const handlers = {
+      onToken: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+      onCancelled: vi.fn(),
+      onConnectionWaiting: vi.fn(),
+    };
+
+    const turn = sendDesktopChatStream(
+      { chatId: "chat-1", projectPath: "/repo", content: "hi", modelId: "model-a" },
+      new AbortController().signal,
+      handlers,
+    );
+    await vi.advanceTimersByTimeAsync(STREAM_WAITING_THRESHOLD_MS + 1_000);
+    expect(handlers.onConnectionWaiting).toHaveBeenCalledWith(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    held[0]?.release();
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await turn;
+
+    expect(handlers.onConnectionWaiting).toHaveBeenLastCalledWith(false);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(handlers.onCancelled).toHaveBeenCalledOnce();
+    // The turn's slot is free again: a further stream is admitted at once.
+    const next = admitDirectBrowserStream(() => undefined);
+    expect(next.active).toBe(true);
+    for (const admission of [...held, next]) admission.release();
+  });
+
+  it("ends a turn cancelled while it waits without opening a connection", async () => {
+    vi.stubGlobal("navigator", { locks: createOriginLocksFixture() });
+    const held = Array.from({ length: PERSISTENT_STREAM_CONNECTION_CEILING }, () =>
+      admitDirectBrowserStream(() => undefined),
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+
+    const turn = sendDesktopChatStream(
+      { chatId: "chat-1", projectPath: "/repo", content: "hi", modelId: "model-a" },
+      controller.signal,
+      { onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn(), onCancelled: vi.fn() },
+    );
+    controller.abort();
+
+    await expect(turn).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    for (const admission of held) admission.release();
+  });
 });

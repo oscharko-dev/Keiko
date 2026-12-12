@@ -2904,6 +2904,8 @@ export function sendStatusLabel(status: SendStatus): string {
       return "Submitting your message…";
     case "contacting":
       return "Preparing response…";
+    case "waiting-for-connection":
+      return "Waiting for a free connection…";
     case "awaiting-decision":
       return "Waiting for your decision";
     case "streaming":
@@ -2925,6 +2927,8 @@ function sendLifecycleStatusLabel(status: SendStatus, t: I18nTranslate): string 
       return t("chat.send.statusQueued");
     case "contacting":
       return t("chat.send.statusContacting");
+    case "waiting-for-connection":
+      return t("chat.send.statusWaitingForConnection");
     case "awaiting-decision":
       return t("chat.send.statusAwaitingDecision");
     case "streaming":

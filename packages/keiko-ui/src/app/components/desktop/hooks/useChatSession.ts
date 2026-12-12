@@ -450,6 +450,8 @@ export type SendStatus =
   | "idle"
   | "queued"
   | "contacting"
+  // The turn waits for a free browser connection while other Chats and Workbenches stream (#4681).
+  | "waiting-for-connection"
   | "awaiting-decision"
   | "streaming"
   | "completed"
@@ -4931,6 +4933,9 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         onStarted: (correlationId): void => {
           context.kind = "sse-error";
           context.correlationId = correlationId;
+        },
+        onConnectionWaiting: (waiting): void => {
+          updateOwnedSendStatus(signal, waiting ? "waiting-for-connection" : "contacting");
         },
         onWriteApproval: (event): void => {
           if (isSupersededOrAborted(chatId, signal) || event.approval.chatId !== chatId) return;

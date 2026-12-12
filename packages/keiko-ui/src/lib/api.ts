@@ -4,6 +4,7 @@
  * Never logs response bodies.
  */
 
+import { admitDirectBrowserStreamAsync } from "./browser-stream-capacity";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
 
@@ -1740,6 +1741,8 @@ export interface StreamHandlers {
   readonly onReadConsent?: (payload: DesktopChatStreamReadConsentEvent["data"]) => void;
   readonly onToolExchange?: (payload: DesktopChatStreamToolExchangeEvent["data"]) => void;
   readonly onStarted?: (correlationId: string) => void;
+  /** The turn has waited long for a free connection (`true`), or got one after such a wait. */
+  readonly onConnectionWaiting?: (waiting: boolean) => void;
   readonly onToken: (text: string) => void;
   readonly onDone: (payload: SseDonePayload) => void;
   readonly onError: (payload: SseErrorPayload) => void;
@@ -2015,6 +2018,31 @@ export async function sendDesktopChatStream(
   correlationId = newClientCorrelationId(),
 ): Promise<void> {
   const isStreamEvent = await loadDesktopChatStreamEventGuard();
+  // A turn holds its connection while it streams, so it takes a slot of the origin's stream pool:
+  // however many Chats and Workbenches stream at once, a connection stays free for a Stop, an
+  // approval or a status read (#4681). A turn that waits for a slot starts once one frees up.
+  const release = await admitDirectBrowserStreamAsync(signal, {
+    correlationId,
+    onWaiting: (waiting) => {
+      handlers.onConnectionWaiting?.(waiting);
+    },
+  });
+  signal.throwIfAborted();
+  if (release === null) throw new DOMException("The chat turn was cancelled.", "AbortError");
+  try {
+    await streamDesktopChatTurn(input, signal, handlers, correlationId, isStreamEvent);
+  } finally {
+    release();
+  }
+}
+
+async function streamDesktopChatTurn(
+  input: SendDesktopChatInput,
+  signal: AbortSignal,
+  handlers: StreamHandlers,
+  correlationId: string,
+  isStreamEvent: Awaited<ReturnType<typeof loadDesktopChatStreamEventGuard>>,
+): Promise<void> {
   const requestInit: RequestInit = {
     method: "POST",
     body: JSON.stringify(input),

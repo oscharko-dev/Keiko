@@ -38,10 +38,10 @@ export function reserveInteractiveBrowserStreamCapacity(): () => void {
 // A browser allows six HTTP/1.1 connections per origin. Persistent streams may hold four of them;
 // the other two stay free so a finite read (a run status read, readiness, a snapshot) never queues
 // behind streams until its own deadline expires (U-37). The reservation covers the EventSource and
-// fetch-event streams admitted here. A chat turn streams over its own fetch (`sendDesktopChatStream`)
-// outside this pool, and every open chat window may run one, so the two reserved connections are
-// shared with concurrent chat turns: with more than two turns running at once a finite read can
-// still queue until a turn ends. The ceiling is enforced at admission by an
+// fetch-event streams admitted here, and every streaming Chat turn (`sendDesktopChatStream`): a turn
+// takes a slot like any other stream, so concurrent Chats and Workbenches never take the two
+// reserved connections and a Stop or an approval never waits for a turn to end (#4681). A turn
+// beyond the ceiling waits for a slot and says so. The ceiling is enforced at admission by an
 // origin-wide Web Locks pool shared by every document of the origin: the shared event-source pool
 // and every direct stream take a lease before they open a connection.
 export const PERSISTENT_STREAM_CONNECTION_CEILING = 4;
