@@ -4,6 +4,7 @@
 // does (RFC 6265 5.1.4); a request no issued cookie covers fails the smoke. Public
 // health and HTML probes stay unpaired, and each smoke proves that an unpaired request is refused.
 import { randomBytes } from "node:crypto";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL, URL } from "node:url";
 
@@ -20,6 +21,36 @@ export async function loadLauncherAttestation(repoRoot) {
     pathToFileURL(join(repoRoot, "packages", "keiko-server", "dist", "index.js")).href
   );
   return mintLauncherPairingAttestation;
+}
+
+/** Reserves a free loopback TCP port for `keiko ui`; the listener is closed before it resolves. */
+export async function reserveLoopbackPort() {
+  return await new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        server.close();
+        reject(new Error("could not reserve a loopback TCP port for keiko ui"));
+        return;
+      }
+      server.close((error) => (error ? reject(error) : resolvePort(address.port)));
+    });
+  });
+}
+
+/**
+ * Prepares one installed UI launch: the minter loads first, so a failed load leaves no reserved
+ * listener behind, and only then is the port reserved and released (#4673).
+ */
+export async function prepareSmokeUiLaunch(
+  repoRoot,
+  { loadMinter = loadLauncherAttestation, reservePort = reserveLoopbackPort } = {},
+) {
+  const mintAttestation = await loadMinter(repoRoot);
+  const port = await reservePort();
+  return { mintAttestation, port };
 }
 
 /** Redeems one launcher attestation and returns a fetch that presents the paired session. */

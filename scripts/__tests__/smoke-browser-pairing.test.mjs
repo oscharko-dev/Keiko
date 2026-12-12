@@ -13,6 +13,8 @@ import {
   liveSessionCookies,
   pairedSmokeFetch,
   pairSmokeBrowser,
+  prepareSmokeUiLaunch,
+  reserveLoopbackPort,
   transportFailureCode,
 } from "../lib/smoke-browser-pairing.mjs";
 
@@ -166,5 +168,54 @@ describe("smoke browser pairing transport failure", () => {
     const deep = { cause: { cause: { cause: { cause: { code: "ECONNRESET" } } } } };
     expect(transportFailureCode(deep)).toBe("unknown");
     expect(transportFailureCode(deep.cause)).toBe("ECONNRESET");
+  });
+});
+
+describe("smoke UI launch preparation", () => {
+  it("reserves no port when the minter fails to load", async () => {
+    const reserved = [];
+    const failure = new Error("server bundle missing");
+    await expect(
+      prepareSmokeUiLaunch("/repo", {
+        loadMinter: () => Promise.reject(failure),
+        reservePort: () => {
+          reserved.push("port");
+          return Promise.resolve(1);
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(reserved).toEqual([]);
+  });
+
+  it("loads the minter before it reserves the port", async () => {
+    const order = [];
+    const mint = () => undefined;
+    const launch = await prepareSmokeUiLaunch("/repo", {
+      loadMinter: (root) => {
+        order.push(`minter:${root}`);
+        return Promise.resolve(mint);
+      },
+      reservePort: () => {
+        order.push("port");
+        return Promise.resolve(4242);
+      },
+    });
+    expect(order).toEqual(["minter:/repo", "port"]);
+    expect(launch).toEqual({ mintAttestation: mint, port: 4242 });
+  });
+
+  it("releases the reserved loopback port before it resolves", async () => {
+    const port = await reserveLoopbackPort();
+    expect(port).toBeGreaterThan(0);
+    const rebound = createServer();
+    try {
+      await new Promise((resolveListen, reject) => {
+        rebound.once("error", reject);
+        rebound.listen(port, "127.0.0.1", () => resolveListen(undefined));
+      });
+      expect(rebound.address()).toMatchObject({ port });
+    } finally {
+      await new Promise((resolveClose) => rebound.close(() => resolveClose(undefined)));
+    }
   });
 });

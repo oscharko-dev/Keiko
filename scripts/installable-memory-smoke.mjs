@@ -18,8 +18,8 @@ import {
   writeLauncherSecret,
 } from "./lib/dev-launcher-secret.mjs";
 import {
-  loadLauncherAttestation,
   pairSmokeBrowser,
+  prepareSmokeUiLaunch,
   unpairedRefusalProblem,
 } from "./lib/smoke-browser-pairing.mjs";
 
@@ -258,109 +258,101 @@ async function abortStartedUi(child, exitPromise, cause) {
 }
 
 // eslint-disable-next-line max-lines-per-function
-function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
+async function startInstalledUi(tmp, configPath, uiDbPath, evidenceDir, memoryDir) {
   const bin = join(tmp, "node_modules", "@oscharko-dev", "keiko", "dist", "cli", "index.js");
-  const portServer = createServer((_, res) => res.end("reserved"));
-  // eslint-disable-next-line max-lines-per-function
-  return listen(portServer).then(async () => {
-    // Loaded before the UI starts: no module evaluation may stall this process between requests
-    // that share a keep-alive socket with the launched server (#4673).
-    const mintAttestation = await loadLauncherAttestation(repoRoot);
-    const port = getPort(portServer);
-    await new Promise((resolvePromise, reject) =>
-      portServer.close((error) => (error ? reject(error) : resolvePromise())),
-    );
-    const child = spawn(
-      process.execPath,
-      [
-        bin,
-        "ui",
-        "--port",
-        String(port),
-        "--config",
-        configPath,
-        "--ui-db",
-        uiDbPath,
-        "--evidence-dir",
-        evidenceDir,
-      ],
-      {
-        cwd: tmp,
-        env: {
-          ...process.env,
-          KEIKO_MEMORY_DIR: memoryDir,
-          KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
-          KEIKO_OS_KEYCHAIN: "off",
-          [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
-        },
-        stdio: ["pipe", "pipe", "pipe"],
+  // The minter loads before the UI starts: no module evaluation may stall this process between
+  // requests that share a keep-alive socket with the launched server (#4673).
+  const { mintAttestation, port } = await prepareSmokeUiLaunch(repoRoot);
+  const child = spawn(
+    process.execPath,
+    [
+      bin,
+      "ui",
+      "--port",
+      String(port),
+      "--config",
+      configPath,
+      "--ui-db",
+      uiDbPath,
+      "--evidence-dir",
+      evidenceDir,
+    ],
+    {
+      cwd: tmp,
+      env: {
+        ...process.env,
+        KEIKO_MEMORY_DIR: memoryDir,
+        KEIKO_CODING_DEPLOYMENT_CEILING: "autonomous-delivery",
+        KEIKO_OS_KEYCHAIN: "off",
+        [LAUNCHER_SECRET_CHANNEL_ENV]: LAUNCHER_SECRET_STDIN_CHANNEL,
       },
-    );
-    const pairingSecret = randomBytes(32).toString("hex");
-    writeLauncherSecret(child, pairingSecret);
-    const stdout = [];
-    const stderr = [];
-    child.stdout.on("data", (chunk) => stdout.push(chunk));
-    child.stderr.on("data", (chunk) => stderr.push(chunk));
-    const baseUrl = `http://127.0.0.1:${String(port)}`;
-    // "close" follows the exit and the end of the child's stdio; a spawn "error" ends it too.
-    const exitPromise = new Promise((resolvePromise) => {
-      const settle = (code, signal, spawnError) =>
-        resolvePromise({
-          code,
-          signal,
-          spawnError,
-          stdout: Buffer.concat(stdout).toString("utf8"),
-          stderr: Buffer.concat(stderr).toString("utf8"),
-        });
-      child.once("close", (code, signal) => settle(code, signal, undefined));
-      child.once("error", (error) => settle(null, null, error));
-    });
-    const healthPromise = waitForHealth(baseUrl);
-    let startTimer;
-    const timeoutPromise = new Promise((_, reject) => {
-      startTimer = globalThis.setTimeout(
-        () => reject(new Error("UI start timed out")),
-        UI_START_TIMEOUT_MS,
-      );
-    });
-    try {
-      await Promise.race([healthPromise, timeoutPromise]);
-    } catch (error) {
-      await abortStartedUi(
-        child,
-        exitPromise,
-        `installed UI did not become healthy: ${errorText(error)}`,
-      );
-    } finally {
-      globalThis.clearTimeout(startTimer);
-    }
-    try {
-      const unpaired = await unpairedRefusalProblem(baseUrl, "/api/memory?limit=10");
-      if (unpaired !== undefined) throw new Error(`installed UI ${unpaired}`);
-      pairedFetchByOrigin.set(
-        baseUrl,
-        await pairSmokeBrowser(baseUrl, pairingSecret, mintAttestation),
-      );
-    } catch (error) {
-      await abortStartedUi(child, exitPromise, errorText(error));
-    }
-    return {
-      baseUrl,
-      stop: async () => {
-        pairedFetchByOrigin.delete(baseUrl);
-        child.kill("SIGTERM");
-        const exited = await exitPromise;
-        if (exited.code !== 0 && exited.signal !== "SIGTERM") {
-          fail(
-            `installed UI exited unexpectedly with code=${String(exited.code)} signal=${String(exited.signal)}\n` +
-              `stdout:\n${exited.stdout}\n` +
-              `stderr:\n${exited.stderr}`,
-          );
-        }
-      },
-    };
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+  const pairingSecret = randomBytes(32).toString("hex");
+  writeLauncherSecret(child, pairingSecret);
+  const stdout = [];
+  const stderr = [];
+  child.stdout.on("data", (chunk) => stdout.push(chunk));
+  child.stderr.on("data", (chunk) => stderr.push(chunk));
+  const baseUrl = `http://127.0.0.1:${String(port)}`;
+  // "close" follows the exit and the end of the child's stdio; a spawn "error" ends it too.
+  const exitPromise = new Promise((resolvePromise) => {
+    const settle = (code, signal, spawnError) =>
+      resolvePromise({
+        code,
+        signal,
+        spawnError,
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
+      });
+    child.once("close", (code, signal) => settle(code, signal, undefined));
+    child.once("error", (error) => settle(null, null, error));
   });
+  const healthPromise = waitForHealth(baseUrl);
+  let startTimer;
+  const timeoutPromise = new Promise((_, reject) => {
+    startTimer = globalThis.setTimeout(
+      () => reject(new Error("UI start timed out")),
+      UI_START_TIMEOUT_MS,
+    );
+  });
+  try {
+    await Promise.race([healthPromise, timeoutPromise]);
+  } catch (error) {
+    await abortStartedUi(
+      child,
+      exitPromise,
+      `installed UI did not become healthy: ${errorText(error)}`,
+    );
+  } finally {
+    globalThis.clearTimeout(startTimer);
+  }
+  try {
+    const unpaired = await unpairedRefusalProblem(baseUrl, "/api/memory?limit=10");
+    if (unpaired !== undefined) throw new Error(`installed UI ${unpaired}`);
+    pairedFetchByOrigin.set(
+      baseUrl,
+      await pairSmokeBrowser(baseUrl, pairingSecret, mintAttestation),
+    );
+  } catch (error) {
+    await abortStartedUi(child, exitPromise, errorText(error));
+  }
+  return {
+    baseUrl,
+    stop: async () => {
+      pairedFetchByOrigin.delete(baseUrl);
+      child.kill("SIGTERM");
+      const exited = await exitPromise;
+      if (exited.code !== 0 && exited.signal !== "SIGTERM") {
+        fail(
+          `installed UI exited unexpectedly with code=${String(exited.code)} signal=${String(exited.signal)}\n` +
+            `stdout:\n${exited.stdout}\n` +
+            `stderr:\n${exited.stderr}`,
+        );
+      }
+    },
+  };
 }
 
 async function fetchText(url) {

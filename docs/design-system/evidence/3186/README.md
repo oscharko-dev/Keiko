@@ -6,6 +6,7 @@ degraded terminal outcome in the Quality Intelligence run list, run detail, and 
 Regenerate on Node 24 with:
 
 ```bash
+npm run build:packages && npm run build:ui
 KEIKO_WRITE_TRACKED_EVIDENCE=1 npx playwright test \
   tests/e2e/quality-intelligence-3186.spec.ts \
   --config tests/e2e/config/playwright.config.ts \

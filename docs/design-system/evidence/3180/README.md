@@ -24,6 +24,7 @@ that outcome.
 From the repository root with Node 24 and the Playwright Chromium dependency installed:
 
 ```bash
+npm run build:packages && npm run build:ui
 npx playwright test tests/e2e/prompt-enhancer-3180.spec.ts \
   --config tests/e2e/config/playwright.config.ts --project=chromium
 ```
