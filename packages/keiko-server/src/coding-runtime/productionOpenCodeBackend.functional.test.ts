@@ -399,6 +399,59 @@ describe("production OpenCode backend functional pipeline", () => {
   );
 
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] settles a disconnected native Start as cancelled while a running peer completes",
+    async () => {
+      const availableMemory = vi.spyOn(process, "availableMemory").mockReturnValue(totalmem());
+      const native = trackParallelNativeSpawns();
+      const client = new AbortController();
+      try {
+        const root = parallelTestRoot();
+        const peerCheckout = parallelCheckout(root, 0);
+        const heldCheckout = parallelCheckout(root, 1);
+        const { base, log, snapshots, observedReads } = await setupParallelNativeRuns(root, [
+          peerCheckout,
+          heldCheckout,
+        ]);
+        await selectParallelLocalCheckout(base, peerCheckout);
+        await selectParallelLocalCheckout(base, heldCheckout);
+        const peer = await startParallelRun(base, peerCheckout);
+        await vi.waitFor(() => parallelQuestion(base, peer), { timeout: 60_000 });
+        availableMemory.mockReturnValue(1);
+        const request = startParallelRun(base, heldCheckout, client.signal).catch(
+          (error: unknown) => error,
+        );
+        const queued = await queuedParallelMemoryAdmission(log);
+        expect(await parallelSnapshot(base, queued)).toMatchObject({ state: "starting" });
+        client.abort();
+        await expect(request).resolves.toMatchObject({ name: "AbortError" });
+        await vi.waitFor(() => {
+          const cancelled = snapshots?.get(queued);
+          expect(cancelled?.state).toBe("cancelled");
+          expect(cancelled?.terminalAt).toBeDefined();
+          expect(cancelled?.failureCode).toBeUndefined();
+        });
+        expect(await parallelSnapshot(base, queued)).toMatchObject({ state: "cancelled" });
+        expect(
+          log.events.find(
+            (event) => event.op === "coding-runtime.run.settled" && event.correlationId === queued,
+          ),
+        ).toMatchObject({ extra: { state: "cancelled" } });
+        expect(native.spawns).toEqual([peer]);
+        expect(readinessPhases(log, queued)).toEqual([]);
+        expect(observedReads.has(heldCheckout.slot)).toBe(false);
+        expect(await parallelSnapshot(base, peer)).toMatchObject({ state: "running" });
+        await answerParallelQuestion(base, peer);
+        await waitForParallelSuccess(base, [peer]);
+      } finally {
+        client.abort();
+        native.restore();
+        availableMemory.mockRestore();
+      }
+    },
+    180_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] preserves acknowledged recovery when a capacity-waiting Retry is cancelled",
     async () => {
       const roomy = totalmem();

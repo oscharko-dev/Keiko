@@ -207,6 +207,8 @@ export type CodingRuntimeStartResult =
       readonly ok: false;
       readonly failureCode: CodingRuntimeFailureCode;
       readonly retryable: boolean;
+      /** The host observed caller cancellation before native start and released the prepared run. */
+      readonly callerCancelledBeforeNativeStart?: true;
     };
 
 export type CodingRuntimeHealthReport =

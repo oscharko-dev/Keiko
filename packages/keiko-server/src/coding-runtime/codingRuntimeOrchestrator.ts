@@ -6344,13 +6344,19 @@ export class CodingRuntimeOrchestrator {
       await this.reconcileQuietly(result.runId);
       return this.transitionActive("recovery-required", "recovery-required");
     }
-    if (!result.ok) {
-      recordRuntimeStartFailure(this.deps.diagnostics, runId, result.failureCode);
-      return result.failureCode === "runtime-reap-unproven"
-        ? this.transitionActive("recovery-required", "recovery-required")
-        : this.transitionActive("failed", classifyManagerStartFailure(result.failureCode));
-    }
-    return undefined;
+    return result.ok ? undefined : this.settleManagerStartRefusal(runId, result);
+  }
+
+  private settleManagerStartRefusal(
+    runId: string,
+    result: Extract<Awaited<ReturnType<CodingRuntimeManager["start"]>>, { ok: false }>,
+  ): CodingRuntimeOrchestratorResult {
+    if (result.failureCode === "start-aborted" && result.callerCancelledBeforeNativeStart === true)
+      return this.transitionActive("cancelled");
+    recordRuntimeStartFailure(this.deps.diagnostics, runId, result.failureCode);
+    return result.failureCode === "runtime-reap-unproven"
+      ? this.transitionActive("recovery-required", "recovery-required")
+      : this.transitionActive("failed", classifyManagerStartFailure(result.failureCode));
   }
 
   private async interruptedStartResult(

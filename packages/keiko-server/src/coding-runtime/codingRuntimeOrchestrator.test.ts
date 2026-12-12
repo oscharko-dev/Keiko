@@ -13477,48 +13477,68 @@ describe("coding runtime lifecycle races", () => {
     expect(line?.correlationId).toBe(runId);
   });
 
-  it("keeps an unproven native startup reap active and reports recovery through status", async () => {
-    const db = new DatabaseSync(":memory:");
-    try {
-      runMigrations(db);
-      const snapshots = createCodingRuntimeSnapshotStore(db);
-      const f = fixtureFrom({ snapshotStore: snapshots });
-      f.manager.start.mockImplementationOnce(({ runId }) => {
-        f.manager.health.mockReturnValue({
-          activeRunId: runId,
-          status: "recovery-required",
-          failureCode: "runtime-reap-unproven",
-          restartDenied: true,
-        });
-        return Promise.resolve({
-          ok: false,
-          failureCode: "runtime-reap-unproven",
-          retryable: false,
-        });
+  it.each(["start-aborted", "protocol-schema-mismatch"] as const)(
+    "keeps an admitted %s startup failure when the caller also disconnects",
+    async (failureCode) => {
+      const f = fixture();
+      const response = new AbortController();
+      f.manager.start.mockImplementationOnce(() => {
+        response.abort();
+        return Promise.resolve({ ok: false, failureCode, retryable: false });
       });
-      const recovery = {
-        runId: "run-1",
-        state: "recovery-required",
-        failureCode: "recovery-required",
-      };
-      await expect(f.orchestrator.start(start)).resolves.toMatchObject({
-        ok: true,
-        snapshot: recovery,
-      });
-      expect(f.orchestrator.status()).toMatchObject(recovery);
-      expect(snapshots.get("run-1")).toMatchObject(recovery);
-      expect(snapshots.get("run-1")?.terminalAt).toBeUndefined();
-      expect(f.orchestrator.hasLiveRun()).toBe(true);
-      expect(f.orchestrator.workspaceSelectionBlock()).toEqual({
-        cause: "recovery-unacknowledged",
-        runId: "run-1",
-      });
+      const result = await f.orchestrator.start(start, undefined, response.signal);
+      expect(successfulSnapshot(result)).toMatchObject({ state: "failed" });
+      expect(f.rows.get("run-1")?.terminalAt).toBeDefined();
       expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
-      expect(f.manager.reconcile).not.toHaveBeenCalled();
-    } finally {
-      db.close();
-    }
-  });
+    },
+  );
+
+  it.each([{}, { callerCancelledBeforeNativeStart: true }] as const)(
+    "keeps an unproven native startup reap active and reports recovery through status with %j",
+    async (metadata) => {
+      const db = new DatabaseSync(":memory:");
+      try {
+        runMigrations(db);
+        const snapshots = createCodingRuntimeSnapshotStore(db);
+        const f = fixtureFrom({ snapshotStore: snapshots });
+        f.manager.start.mockImplementationOnce(({ runId }) => {
+          f.manager.health.mockReturnValue({
+            activeRunId: runId,
+            status: "recovery-required",
+            failureCode: "runtime-reap-unproven",
+            restartDenied: true,
+          });
+          return Promise.resolve({
+            ok: false,
+            failureCode: "runtime-reap-unproven",
+            retryable: false,
+            ...metadata,
+          });
+        });
+        const recovery = {
+          runId: "run-1",
+          state: "recovery-required",
+          failureCode: "recovery-required",
+        };
+        await expect(f.orchestrator.start(start)).resolves.toMatchObject({
+          ok: true,
+          snapshot: recovery,
+        });
+        expect(f.orchestrator.status()).toMatchObject(recovery);
+        expect(snapshots.get("run-1")).toMatchObject(recovery);
+        expect(snapshots.get("run-1")?.terminalAt).toBeUndefined();
+        expect(f.orchestrator.hasLiveRun()).toBe(true);
+        expect(f.orchestrator.workspaceSelectionBlock()).toEqual({
+          cause: "recovery-unacknowledged",
+          runId: "run-1",
+        });
+        expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+        expect(f.manager.reconcile).not.toHaveBeenCalled();
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   // Audit finding 6: a failed stop at an undo window's close left the manager in recovery-required
   // with its slot taken, and every later start was refused with runtime-already-running.

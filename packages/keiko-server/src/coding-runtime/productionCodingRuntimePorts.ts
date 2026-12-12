@@ -495,9 +495,12 @@ async function startProductionRuntime(
             record.manager,
             request,
           );
-    if (!result.ok && record.manager.health(runId).status === "stopped") {
-      await abandonUnlaunchedRuntime(context, runId, authority);
-    } else if (result.ok && !record.controller.signal.aborted) {
+    if (!result.ok) {
+      if (record.manager.health(runId).status === "stopped")
+        await abandonUnlaunchedRuntime(context, runId, authority);
+      else if (result.callerCancelledBeforeNativeStart === true)
+        return { ok: false, failureCode: "runtime-reap-unproven", retryable: false };
+    } else if (!record.controller.signal.aborted) {
       authority.transition(runId, "ready", context.now().toISOString());
       authority.transition(runId, "running", context.now().toISOString());
     }
@@ -518,11 +521,29 @@ async function startWithHostMemoryAdmission(
   const release = await (reserved ?? admission.acquire(request.runId, signal));
   try {
     if (release === undefined || signal.aborted)
-      return { ok: false, failureCode: "start-aborted", retryable: true };
+      return abortedHostStartup(record, request.signal, reserved === undefined);
     return await manager.start(request);
   } finally {
     release?.();
   }
+}
+
+function abortedHostStartup(
+  record: ProductionRuntimeRunRecord,
+  runSignal: AbortSignal | undefined,
+  includeClient: boolean,
+): CodingRuntimeStartResult {
+  const callerCancelled =
+    includeClient &&
+    record.startupAbandoned?.aborted === true &&
+    runSignal?.aborted !== true &&
+    !record.controller.signal.aborted;
+  return {
+    ok: false,
+    failureCode: "start-aborted",
+    retryable: true,
+    ...(callerCancelled ? { callerCancelledBeforeNativeStart: true } : {}),
+  };
 }
 
 function takeStartupReservation(
