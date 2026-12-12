@@ -40,6 +40,7 @@ import type { UiHandlerDeps } from "./deps.js";
 import { currentGatewayConfig, currentGatewayEgressConfig } from "./deps.js";
 import { isVoiceDisabledByPolicy } from "./read-handlers.js";
 import { createRequestCancellation } from "./request-cancellation.js";
+import { watchByteStreamAuthority } from "./sse-write.js";
 import { toSpeakableText } from "./voice-speech-text.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
@@ -930,6 +931,22 @@ function waitForResponseDrain(ctx: RouteContext, signal: AbortSignal): Promise<b
   });
 }
 
+// Copies provider chunks until the provider ends, the response closes or the session ends.
+async function copyAudio(
+  ctx: RouteContext,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  authorityEnded: () => boolean,
+): Promise<void> {
+  const stopped = (): boolean => signal.aborted || authorityEnded();
+  for (;;) {
+    if (stopped()) return;
+    const { done, value } = await reader.read();
+    if (done || stopped()) return;
+    if (!ctx.res.write(value) && !(await waitForResponseDrain(ctx, signal))) return;
+  }
+}
+
 // Pipes provider audio while honoring ordinary Node response backpressure. A false write means
 // "wait for drain", not "disconnect"; only the response close signal aborts synthesis.
 async function pipeAudioStream(
@@ -937,18 +954,18 @@ async function pipeAudioStream(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
   deps: UiHandlerDeps,
+  authorityEnded: () => boolean,
 ): Promise<void> {
   const reader = body.getReader();
+  // A pending provider read ends with the response, whether or not the provider honors the signal;
+  // a response that already closed releases it at once.
+  const releaseReader = (): void => {
+    reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener("abort", releaseReader, { once: true });
+  if (signal.aborted) releaseReader();
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done || signal.aborted) {
-        break;
-      }
-      if (!ctx.res.write(value) && !(await waitForResponseDrain(ctx, signal))) {
-        break;
-      }
-    }
+    await copyAudio(ctx, reader, signal, authorityEnded);
   } catch (error) {
     if (!signal.aborted) {
       emitServerDiagnostic(
@@ -963,12 +980,13 @@ async function pipeAudioStream(
       );
     }
   } finally {
+    signal.removeEventListener("abort", releaseReader);
     try {
       await reader.cancel();
     } catch {
       // already released
     }
-    ctx.res.end();
+    if (!ctx.res.destroyed) ctx.res.end();
   }
 }
 
@@ -981,6 +999,9 @@ export async function handleVoiceSpeakStream(
     return resolved;
   }
   const cancellation = createRequestCancellation(ctx, "voice speech stream request cancelled");
+  // ADR-0141: armed before synthesis, so a session that ends while the provider is still preparing
+  // closes the response, which cancels the provider request through the response close.
+  const authority = watchByteStreamAuthority(ctx.req, ctx.res, "speech-audio", ctx.correlationId);
   const synthesizeStream: (request: TextToSpeechRequest) => Promise<TextToSpeechStreamOutcome> =
     deps.voiceSpeechStreamRequest ?? requestTextToSpeechStream;
   try {
@@ -992,6 +1013,10 @@ export async function handleVoiceSpeakStream(
         ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
       ),
     );
+    if (authority.check() || ctx.res.destroyed) {
+      if (outcome.ok) await outcome.value.body.cancel().catch(() => undefined);
+      return STREAMING;
+    }
     if (!outcome.ok) {
       return speechProviderErrorResult(deps, outcome.kind);
     }
@@ -999,9 +1024,10 @@ export async function handleVoiceSpeakStream(
       ? outcome.value.mimeType
       : DEFAULT_SPEECH_MIME;
     ctx.res.writeHead(200, { "Content-Type": mimeType, "Cache-Control": "no-store" });
-    await pipeAudioStream(ctx, outcome.value.body, cancellation.signal, deps);
+    await pipeAudioStream(ctx, outcome.value.body, cancellation.signal, deps, authority.check);
     return STREAMING;
   } finally {
+    authority.stop();
     cancellation.dispose();
   }
 }

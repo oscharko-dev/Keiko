@@ -27,3 +27,9 @@ export async function canonicalSupportReportFixture(): Promise<DesktopSupportRep
     }
   }
 }
+
+/** The same canonical report as a session-bound server delivery answers it (no client-only scope). */
+export async function canonicalServerSupportReportFixture(): Promise<DesktopSupportReportResponse> {
+  const { evidenceScope: _clientOnly, ...report } = await canonicalSupportReportFixture();
+  return report;
+}

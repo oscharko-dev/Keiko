@@ -96,6 +96,11 @@ const surface: { props: EditorSurfaceProps | null } = { props: null };
 // Dispatch on the prop shape rather than on call order: the widget's three dynamic imports and the
 // history panel's own one are evaluated lazily, so an index-based probe would bind to whichever
 // module happened to load first.
+// Lazily loaded editor chunks reach the `next/dynamic` stand-ins below in declaration order.
+vi.mock(
+  "@/lib/client-only-component",
+  () => import("@/test-utils/client-only-component-via-dynamic"),
+);
 vi.mock("next/dynamic", () => ({
   default: () =>
     function DynamicProbe(props: Record<string, unknown>): ReactElement | null {

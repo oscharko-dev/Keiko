@@ -34,7 +34,7 @@ import { isGitDeliveryMergeStrategyHint } from "@oscharko-dev/keiko-contracts/ru
 import type { GitMergeCommand } from "@oscharko-dev/keiko-tools";
 import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import {
@@ -475,7 +475,7 @@ export const createHandleMergeExecute = (
 
 export const createGitDeliveryMergeRouteGroup = (
   options: GitDeliveryMergeRouteOptions = {},
-): readonly RouteDefinition[] => [
+): readonly HumanRouteTableEntry[] => [
   {
     method: "POST",
     pattern: "/api/git-delivery/merge/preview",
@@ -493,5 +493,5 @@ export const createGitDeliveryMergeRouteGroup = (
   },
 ];
 
-export const GIT_DELIVERY_MERGE_ROUTE_GROUP: readonly RouteDefinition[] =
+export const GIT_DELIVERY_MERGE_ROUTE_GROUP: readonly HumanRouteTableEntry[] =
   createGitDeliveryMergeRouteGroup();

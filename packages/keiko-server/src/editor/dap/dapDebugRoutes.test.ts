@@ -48,12 +48,30 @@ import { createServerLogger, setServerLogger } from "../../observability/index.j
 import { createDebugReferenceStore } from "./dapReferenceStore.js";
 import type { DebugSessionBinding, DebugSessionProjection } from "./debugSessionRegistry.js";
 import { inspectDebugWorkspaceIdentity } from "./debugLaunchContext.js";
+import { createPairedBrowserFixture } from "../../test-support/paired-browser.js";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json",
   "X-Keiko-CSRF": "1",
 } as const;
 const ACTIVATION_REVISION = 7;
+// The debug routes are human routes: every request also carries the paired browser's app session,
+// beside the debug capability cookie these tests vary (ADR-0141).
+const pairedBrowser = createPairedBrowserFixture();
+
+function withBrowserSession(headers?: HeadersInit): Headers {
+  const merged = new Headers(headers);
+  const debugCookie = merged.get("Cookie");
+  merged.set(
+    "Cookie",
+    debugCookie === null ? pairedBrowser.cookie : `${pairedBrowser.cookie}; ${debugCookie}`,
+  );
+  return merged;
+}
+
+function pairedFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+  return fetch(input, { ...init, headers: withBrowserSession(init?.headers) });
+}
 
 class FakeDebugManager implements DapProcessManager {
   public readonly starts: DapProcessStartInput[] = [];
@@ -383,6 +401,7 @@ function handlerDeps(): UiHandlerDeps {
     modelPortFactory: () => undefined,
     store,
     dapDebug: debugService(),
+    codingAppSessionChannel: pairedBrowser.channel,
   };
 }
 
@@ -462,7 +481,7 @@ function cookieFrom(response: Response): string {
 }
 
 async function bootstrap(id = workspaceId, cookie?: string): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
+  return pairedFetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
     method: "POST",
     headers: cookie === undefined ? JSON_HEADERS : { ...JSON_HEADERS, Cookie: cookie },
     body: JSON.stringify({ schemaVersion: "1", workspaceId: id }),
@@ -471,7 +490,7 @@ async function bootstrap(id = workspaceId, cookie?: string): Promise<Response> {
 
 async function instrumentation(cookie?: string, id = workspaceId): Promise<Response> {
   const headers = cookie === undefined ? {} : { Cookie: cookie };
-  return fetch(
+  return pairedFetch(
     `${baseUrl()}/api/editor/debug/instrumentation?workspaceId=${encodeURIComponent(id)}`,
     { headers },
   );
@@ -489,7 +508,11 @@ async function rawRequest(
         port,
         path,
         method: "POST",
-        headers: { ...headers, "Content-Length": String(Buffer.byteLength(body)) },
+        headers: {
+          ...headers,
+          Cookie: withBrowserSession(headers).get("Cookie") ?? "",
+          "Content-Length": String(Buffer.byteLength(body)),
+        },
       },
       (response) => {
         const chunks: Buffer[] = [];
@@ -610,7 +633,7 @@ async function putBreakpoints(
   body: Record<string, unknown>,
   etag: string,
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/debug/breakpoints`, {
+  return pairedFetch(`${baseUrl()}/api/editor/debug/breakpoints`, {
     method: "PUT",
     headers: { ...JSON_HEADERS, Cookie: cookie, "If-Match": etag },
     body: JSON.stringify(body),
@@ -624,7 +647,7 @@ async function debugJson(
   method = "POST",
   headers: Readonly<Record<string, string>> = {},
 ): Promise<Response> {
-  return fetch(`${baseUrl()}${path}`, {
+  return pairedFetch(`${baseUrl()}${path}`, {
     method,
     headers: { ...JSON_HEADERS, ...headers, Cookie: cookie },
     body: JSON.stringify(body),
@@ -743,6 +766,23 @@ describe("governed DAP debug routes", () => {
     expect((await instrumentation(cookie)).status).toBe(200);
   });
 
+  it("requires both proofs independently: the browser session and the debug capability", async () => {
+    enableDebug();
+    const cookie = cookieFrom(await bootstrap());
+    const url = `${baseUrl()}/api/editor/debug/instrumentation?workspaceId=${encodeURIComponent(workspaceId)}`;
+
+    // A valid debug capability without the paired browser session stops at ingress.
+    const capabilityOnly = await fetch(url, { headers: { Cookie: cookie } });
+    expect(capabilityOnly.status).toBe(401);
+    expect(await capabilityOnly.json()).toMatchObject({
+      error: { code: "BROWSER_SESSION_REQUIRED" },
+    });
+    // The paired browser session without the debug capability is refused by the debug route.
+    expect((await instrumentation()).status).toBe(403);
+    // Both together are admitted.
+    expect((await instrumentation(cookie)).status).toBe(200);
+  });
+
   it("rejects missing, malformed, duplicate, expired, restarted, and cross-workspace cookies", async () => {
     enableDebug();
     const issued = await bootstrap();
@@ -772,27 +812,27 @@ describe("governed DAP debug routes", () => {
       ...JSON_HEADERS,
       Host: "attacker.invalid",
     });
-    const foreignOrigin = await fetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
+    const foreignOrigin = await pairedFetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
       method: "POST",
       headers: { ...JSON_HEADERS, Origin: "https://attacker.invalid" },
       body,
     });
-    const noCsrf = await fetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
+    const noCsrf = await pairedFetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body,
     });
-    const wrongMedia = await fetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
+    const wrongMedia = await pairedFetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
       method: "POST",
       headers: { "Content-Type": "text/plain", "X-Keiko-CSRF": "1" },
       body,
     });
-    const malformed = await fetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
+    const malformed = await pairedFetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: "{",
     });
-    const openObject = await fetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
+    const openObject = await pairedFetch(`${baseUrl()}/api/editor/debug/bootstrap`, {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify({ schemaVersion: "1", workspaceId, unexpected: true }),
@@ -810,7 +850,7 @@ describe("governed DAP debug routes", () => {
   it("rejects a request above the 256 KiB JSON ceiling", async () => {
     enableDebug();
     const oversized = `{"padding":"${"x".repeat(DEFAULT_DEBUG_PAYLOAD_LIMITS.maxHttpResponseBytes)}"}`;
-    const response = await fetch(`${baseUrl()}/api/editor/debug/breakpoints`, {
+    const response = await pairedFetch(`${baseUrl()}/api/editor/debug/breakpoints`, {
       method: "PUT",
       headers: JSON_HEADERS,
       body: oversized,
@@ -1326,7 +1366,7 @@ describe("governed DAP debug routes", () => {
       readonly etag: string;
     };
     manager.rejectedCommand = "setExceptionBreakpoints";
-    const response = await fetch(
+    const response = await pairedFetch(
       `${baseUrl()}/api/editor/debug/instrumentation?workspaceId=${encodeURIComponent(workspaceId)}&expectedRevision=${String(populated.revision)}`,
       {
         method: "DELETE",
@@ -1701,11 +1741,11 @@ describe("governed DAP debug routes", () => {
       pauseGeneration: 1,
       frameRef,
     });
-    const status = await fetch(
+    const status = await pairedFetch(
       `${baseUrl()}/api/editor/debug/sessions/${encodeURIComponent(session.sessionId)}`,
       { headers: { Cookie: cookie } },
     );
-    const stopped = await fetch(
+    const stopped = await pairedFetch(
       `${baseUrl()}/api/editor/debug/sessions/${encodeURIComponent(session.sessionId)}`,
       { method: "DELETE", headers: { ...JSON_HEADERS, Cookie: cookie }, body: "{}" },
     );
@@ -2124,7 +2164,7 @@ describe("governed DAP debug routes", () => {
     enableDebug();
     const cookie = cookieFrom(await bootstrap());
     const targetId = "npm-script:sensitive-catalog-target";
-    const response = await fetch(`${baseUrl()}/api/editor/debug/sessions`, {
+    const response = await pairedFetch(`${baseUrl()}/api/editor/debug/sessions`, {
       method: "POST",
       headers: { ...JSON_HEADERS, Cookie: cookie },
       body: JSON.stringify({
@@ -2154,7 +2194,7 @@ describe("governed DAP debug routes", () => {
     enableDebug();
     const cookie = cookieFrom(await bootstrap());
     for (const sessionId of ["%00", "..", "${hostile}", "a".repeat(129)]) {
-      const response = await fetch(
+      const response = await pairedFetch(
         `${baseUrl()}/api/editor/debug/sessions/${encodeURIComponent(sessionId)}`,
         { headers: { Cookie: cookie } },
       );

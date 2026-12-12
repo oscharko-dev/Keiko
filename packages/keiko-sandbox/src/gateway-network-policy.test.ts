@@ -191,7 +191,7 @@ describe("buildWrappedCommand seatbelt case honours the network policy shape", (
 
   it('builds the general deny-egress profile unchanged for a plain "none" policy', () => {
     const wrapped = buildWrappedCommand("seatbelt", { ...basePlan, network: "none" });
-    expect(wrapped?.command).toBe("sandbox-exec");
+    expect(wrapped?.command).toBe("/usr/bin/sandbox-exec");
     expect(wrapped?.args).toEqual(["-p", expect.any(String), "/trusted/opencode", "serve"]);
     expect(wrapped?.args[1]).toContain("localhost:*");
   });

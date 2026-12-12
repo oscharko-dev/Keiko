@@ -82,8 +82,14 @@ read-only to the shell (F, #3902).
   none is left, it records that instead of reporting a clean end. No test shows that a detached
   process of a run ends when the Keiko server itself ends abruptly.
 - **The preferences service stays reachable.** Foundation tools need macOS's preferences service,
-  so the profile leaves it open. Through it (`defaults write`) the shell can change the account's
-  app settings outside the folder; no file rule sees that write, because the service writes it.
+  so the profile leaves it open. Through it (`defaults read`) the shell can read other apps'
+  settings of the account; no file rule sees that read, because the service answers it. A platform
+  test of `defaults write` to a new domain under the native profile found the write discarded, but
+  only that one case was measured, so a write to an existing app's settings is not ruled out.
+- **Other terminal sessions are closed.** A run has no pseudo-terminal of its own; the profile
+  admits `/dev/tty` and the run's own descriptors only, so another terminal window of the person
+  (`/dev/ttysN`) can be neither read nor written (Q: "refuses another terminal session's device to a
+  run's shell, in every mode").
 - **Credential files are refused by name.** The kernel denies the names of the shared list
   (`.ssh`, `.aws`, `.azure`, `.kube`, `.env*`, `.npmrc`, `.netrc` and others) wherever they sit.
   A credential file whose name is not on the list is readable when it lies inside the opened
@@ -110,6 +116,7 @@ read-only to the shell (F, #3902).
   Keiko's own included: a provider key given to Keiko as a variable when it starts can be read
   this way (Q: "pins the KERN_PROCARGS2 limit: a run's shell reads another same-user process's
   exec environment, in every mode"; ADR-0137 D10). Keiko keeps its own launch secrets out of the
-  runtime's exec environment.
+  runtime's exec environment, and the BFF's browser-pairing secret reaches it on standard input or
+  in a one-time owner-only file, never in its start environment (ADR-0141 F3).
 - **The boundary protects the computer and its secrets, not the project's own files.** A bad edit
   is still a bad edit; Git and undo are the remedy.

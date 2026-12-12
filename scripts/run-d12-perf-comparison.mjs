@@ -427,15 +427,54 @@ function playwrightWebServer(webServer) {
   };
 }
 
+// #4673: a product that requires a paired browser session is measured the way its checked-in
+// configs run it: one global setup pairs the run's storage state against the launcher secret the
+// server is started with. The pinned pre-pairing baseline keeps its original, unpaired startup.
+export function pairedRunSettings(context) {
+  if (context.revision === "baseline") return undefined;
+  const support = join(context.candidateRoot, "tests", "e2e", "support");
+  const globalSetup = join(support, "paired-browser-state.ts");
+  if (!existsSync(globalSetup)) return undefined;
+  return {
+    configModule: pathToFileURL(join(support, "paired-browser-config.ts")).href,
+    globalSetup,
+    storageState: join(context.artifactsRoot, "paired", `${context.suffix}-${context.kind}.json`),
+  };
+}
+
+function pairedConfigLines(webServer, pairing) {
+  const server = playwrightWebServer(webServer);
+  if (pairing === undefined) {
+    return {
+      imports: [],
+      globalSetup: [],
+      storageState: "",
+      webServer: `  webServer: ${JSON.stringify(server)},`,
+    };
+  }
+  const { env, ...rest } = server;
+  return {
+    imports: [`import { PAIRED_BROWSER_SERVER_ENV } from ${JSON.stringify(pairing.configModule)};`],
+    globalSetup: [`  globalSetup: ${JSON.stringify(pairing.globalSetup)},`],
+    storageState: `, storageState: ${JSON.stringify(pairing.storageState)}`,
+    webServer: `  webServer: { ...${JSON.stringify(rest)}, env: { ...${JSON.stringify(env)}, ...PAIRED_BROWSER_SERVER_ENV } },`,
+  };
+}
+
 function writeRunPlaywrightConfig(context, provisioning) {
   const settings = runConfigSettings(context.kind);
   const webServer = buildWebServer(context, provisioning, settings);
   const requireBase = pathToFileURL(join(context.candidateRoot, "package.json")).href;
+  const pairing = pairedRunSettings(context);
+  if (pairing !== undefined) mkdirSync(dirname(pairing.storageState), { recursive: true });
+  const paired = pairedConfigLines(webServer, pairing);
   const source = [
     'import { createRequire } from "node:module";',
+    ...paired.imports,
     `const require = createRequire(${JSON.stringify(requireBase)});`,
     'const { defineConfig, devices } = require("@playwright/test");',
     "export default defineConfig({",
+    ...paired.globalSetup,
     `  testDir: ${JSON.stringify(join(context.candidateRoot, "tests", "e2e"))},`,
     `  testMatch: ${JSON.stringify(settings.testMatch)},`,
     "  fullyParallel: false,",
@@ -443,9 +482,9 @@ function writeRunPlaywrightConfig(context, provisioning) {
     "  timeout: 120000,",
     `  expect: { timeout: ${String(settings.expectTimeout)} },`,
     '  reporter: process.env.CI ? [["github"], ["line"]] : "line",',
-    `  use: { baseURL: ${JSON.stringify(webServer.url)}, trace: "retain-on-failure" },`,
+    `  use: { baseURL: ${JSON.stringify(webServer.url)}, trace: "retain-on-failure"${paired.storageState} },`,
     '  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],',
-    `  webServer: ${JSON.stringify(playwrightWebServer(webServer))},`,
+    paired.webServer,
     "});",
     "",
   ].join("\n");

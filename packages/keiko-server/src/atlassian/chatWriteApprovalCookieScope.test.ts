@@ -21,6 +21,7 @@ function activeProjectionPaths(): readonly string[] {
     .filter((cookie) => !cookie.includes("Max-Age=0"))
     .map((cookie) => /Path=([^;]+);/u.exec(cookie)?.[1] ?? "");
 }
+const GENERIC_APPROVAL_COOKIE_PATH = "/api/atlassian-connectors/action-approvals";
 const GENERIC_APPROVAL_ROUTES = [
   ["GET", "/api/atlassian-connectors/action-approvals"],
   ["GET", "/api/atlassian-connectors/action-approvals/:approvalId"],
@@ -40,15 +41,18 @@ describe("Chat review app-session cookie projection scope", () => {
   });
 
   it.each(GENERIC_APPROVAL_ROUTES)(
-    "never sends any active projection to the generic %s %s route",
+    "sends the generic %s %s route only the generic approval projection, never the Chat review one",
     (method, pattern) => {
       expect(API_ROUTES.some((route) => route.method === method && route.pattern === pattern)).toBe(
         true,
       );
+      // The generic routes are human routes behind the paired ingress (ADR-0141); the Chat review
+      // projection stays scoped to the Chat review routes and never reaches them.
       const reaching = activeProjectionPaths().filter((path) =>
         cookiePathMatches(path, concretePath(pattern)),
       );
-      expect(reaching).toEqual([]);
+      expect(reaching).toEqual([GENERIC_APPROVAL_COOKIE_PATH]);
+      expect(reaching).not.toContain(APP_SESSION_CHAT_APPROVAL_COOKIE_PATH);
     },
   );
 });

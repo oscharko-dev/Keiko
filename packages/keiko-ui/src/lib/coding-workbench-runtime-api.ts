@@ -26,9 +26,18 @@ import type {
   CodingWorkbenchRuntimeTakeoverRequest,
   CodingWorkbenchValidationResult,
 } from "@oscharko-dev/keiko-contracts";
-import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
-import { validateCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
+  unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,
+  validateCodingWorkbenchRuntimeApprovalReviewChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
+import {
+  unpairedCodingWorkbenchRuntimeQuestionsChannelPayload,
+  validateCodingWorkbenchRuntimeQuestionsChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
+import {
+  unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
+  unpairedCodingWorkbenchRuntimeInboxChannelPayload,
+  unpairedCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeCommandsChannelPayload,
   validateCodingWorkbenchRuntimeInboxChannelPayload,
   validateCodingWorkbenchRuntimeReadiness,
@@ -41,8 +50,14 @@ import {
   type CodingWorkbenchRuntimeRevertChannelPayload,
   type CodingWorkbenchRuntimeRevertRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { validateCodingWorkbenchRuntimeSkillsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
-import { validateCodingWorkbenchRuntimeResearchChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-research";
+import {
+  unpairedCodingWorkbenchRuntimeSkillsChannelPayload,
+  validateCodingWorkbenchRuntimeSkillsChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
+import {
+  unpairedCodingWorkbenchRuntimeResearchChannelPayload,
+  validateCodingWorkbenchRuntimeResearchChannelPayload,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-research";
 import {
   isWorkbenchDescriptionDraftReview,
   type WorkbenchDescriptionDraftReview,
@@ -51,6 +66,7 @@ import {
   parseCodingWorkbenchMcpAuthorizationStart,
   parseCodingWorkbenchMcpAuthorizationStatus,
   parseCodingWorkbenchRuntimeMcpChannelPayload,
+  unpairedCodingWorkbenchRuntimeMcpChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import type { ClientCodingRuntimeCall } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { ApiError } from "./api";
@@ -362,7 +378,11 @@ function postSnapshot<T>(
   body: T,
   signal?: AbortSignal,
   repairedCorrelationId?: string,
+  ownsSessionRepair = false,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
+  // A replay after a repair, and a Start that repairs its own marked refusal, never let the shared
+  // client start a second repair of the same refusal (#4673).
+  const repairSession = repairedCorrelationId === undefined && !ownsSessionRepair;
   return sendBounded(
     call,
     signal,
@@ -374,24 +394,24 @@ function postSnapshot<T>(
           validator: snapshotValidator,
           enrichError: enrichRuntimeIssueFailure,
           correlationId,
-          ...(repairedCorrelationId === undefined ? {} : { repairSession: false }),
+          ...(repairSession ? {} : { repairSession: false }),
         },
       ),
     repairedCorrelationId,
   );
 }
 
-// The start route rejects a stale app session before reading the request body. Its distinct error
-// code makes this one POST safe to repeat after the launcher-backed session has been repaired.
+// The BFF ingress (401 BROWSER_SESSION_REQUIRED) and the start route (403) both reject a stale app
+// session before reading the request body and say so with an explicit marker. Only that marked
+// refusal makes this one POST safe to repeat after the launcher-backed session has been repaired.
 // Other mutation failures may have applied work and must never be replayed here.
 function isPreBodyStartDenial(error: unknown): error is ApiError {
-  return (
-    error instanceof ApiError &&
-    error.status === 403 &&
-    error.code === "CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED" &&
-    "preBodySessionDenied" in error &&
-    error.preBodySessionDenied === true
-  );
+  if (!(error instanceof ApiError)) return false;
+  const preBody = "preBodySessionDenied" in error && error.preBodySessionDenied === true;
+  const ingress = error.status === 401 && error.code === "BROWSER_SESSION_REQUIRED";
+  const startRoute =
+    error.status === 403 && error.code === "CODING_RUNTIME_AUTHORITY_RESOLUTION_FAILED";
+  return preBody && (ingress || startRoute);
 }
 
 async function retryStartAfterSessionRepair(
@@ -512,7 +532,8 @@ export async function startCodingWorkbenchRuntime(
   signal?: AbortSignal,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   try {
-    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal);
+    // Start owns the repair of its marked pre-body refusal: one repair, then at most one replay.
+    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal, undefined, true);
   } catch (error) {
     if (!isPreBodyStartDenial(error)) throw error;
     return retryStartAfterSessionRepair(input, error, signal);
@@ -577,7 +598,11 @@ export function getCodingWorkbenchRuntimeRevertState(
   return bffFetchJson(
     runPath(runId, "/revert"),
     { cache: "no-store", ...(signal ? { signal } : {}) },
-    { validator: revertChannelValidator },
+    {
+      validator: revertChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeRevertChannelPayload()),
+    },
   );
 }
 
@@ -594,7 +619,11 @@ export function fetchCodingWorkbenchRuntimeCommands(
   return bffFetchJson(
     runPath(runId, "/commands"),
     { cache: "no-store", ...(init?.signal ? { signal: init.signal } : {}) },
-    { validator: commandsChannelValidator },
+    {
+      validator: commandsChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeCommandsChannelPayload()),
+    },
   );
 }
 
@@ -613,6 +642,7 @@ export function fetchCodingWorkbenchRuntimeMcp(
     {
       validator: (path, value) =>
         parsedOrRefused(path, parseCodingWorkbenchRuntimeMcpChannelPayload(value)),
+      unpairedProjection: () => unpairedObserved(unpairedCodingWorkbenchRuntimeMcpChannelPayload()),
     },
   );
 }
@@ -673,7 +703,11 @@ export function fetchCodingWorkbenchRuntimeInbox(
   return bffFetchJson(
     runPath(runId, "/inbox"),
     { cache: "no-store", ...(init?.signal ? { signal: init.signal } : {}) },
-    { validator: inboxChannelValidator },
+    {
+      validator: inboxChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeInboxChannelPayload()),
+    },
   );
 }
 
@@ -699,7 +733,11 @@ export function getCodingWorkbenchRuntimeResearch(
   return bffFetchJson(
     runPath(runId, "/research"),
     { cache: "no-store", ...(signal ? { signal } : {}) },
-    { validator: researchChannelValidator },
+    {
+      validator: researchChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeResearchChannelPayload()),
+    },
   );
 }
 
@@ -715,7 +753,11 @@ export function getCodingWorkbenchRuntimeSkills(
   return bffFetchJson(
     runPath(runId, "/skills"),
     { cache: "no-store", ...(signal ? { signal } : {}) },
-    { validator: skillsChannelValidator },
+    {
+      validator: skillsChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeSkillsChannelPayload()),
+    },
   );
 }
 
@@ -733,7 +775,11 @@ export function getCodingWorkbenchRuntimeApprovalReview(
   return bffFetchJson(
     runPath(runId, "/approval-review"),
     { cache: "no-store", ...(signal ? { signal } : {}) },
-    { validator: approvalReviewChannelValidator },
+    {
+      validator: approvalReviewChannelValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload()),
+    },
   );
 }
 
@@ -773,7 +819,11 @@ export function listCodingWorkbenchRuntimeQuestions(
       body: JSON.stringify(input),
       ...(signal ? { signal } : {}),
     },
-    { validator: questionsValidator },
+    {
+      validator: questionsValidator,
+      unpairedProjection: () =>
+        unpairedObserved(unpairedCodingWorkbenchRuntimeQuestionsChannelPayload()),
+    },
   );
 }
 

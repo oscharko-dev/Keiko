@@ -164,6 +164,20 @@ describe("probeBackends", () => {
     }
   });
 
+  it("reports Seatbelt only for the OS's own launcher, never a sandbox-exec on PATH (#4673)", () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "keiko-probe-seatbelt-")));
+    try {
+      writeFileSync(join(directory, "sandbox-exec"), "#!/bin/sh\n", { mode: 0o755 });
+      chmodSync(directory, 0o755);
+      expect(probeBackends({ PATH: directory }, "linux").seatbelt).toBe(false);
+      expect(probeBackends({ PATH: directory }, "darwin").seatbelt).toBe(
+        isExecutableOnPath("sandbox-exec", { PATH: "/usr/bin" }, "darwin"),
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reflects the real host PATH without throwing", () => {
     const availability = probeBackends();
     for (const value of Object.values(availability)) {

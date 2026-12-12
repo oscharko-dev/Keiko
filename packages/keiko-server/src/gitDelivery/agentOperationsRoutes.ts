@@ -20,7 +20,7 @@ import {
   parseGitRepositoryAgentOperationRequest,
 } from "@oscharko-dev/keiko-contracts/runtime/git-repository-agent";
 import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import { STREAMING } from "../route-outcome.js";
 import { handleGitBranches, handleGitDiff, handleGitStatus } from "../gitRoutes.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -634,7 +634,7 @@ export async function handleGitAgentOperation(
   );
 }
 
-export const GIT_AGENT_OPERATION_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const GIT_AGENT_OPERATION_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "POST",
     pattern: "/api/git/agent/operations",

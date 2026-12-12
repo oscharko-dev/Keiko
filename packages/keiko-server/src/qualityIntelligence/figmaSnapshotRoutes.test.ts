@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 // Integration tests for the Figma Snapshot BFF routes (Epic #750, Issue #756).
 //
 // Drives the REAL HTTP boundary via createUiServer so CSRF guard, content-type
@@ -78,6 +79,7 @@ import {
 let server: Server;
 let staticRoot: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let evidenceDir: string;
 const REAL_TMPDIR = realpathSync(tmpdir());
 
@@ -89,7 +91,7 @@ async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server
   return startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
   });
 }
 
@@ -217,6 +219,7 @@ function makeCtx(bodyStr: string, options: { readonly correlationId?: string } =
 // ─── Test lifecycle ───────────────────────────────────────────────────────────
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(REAL_TMPDIR, "keiko-figma-routes-static-"));
   evidenceDir = await mkdtemp(join(REAL_TMPDIR, "keiko-figma-routes-ev-"));
   resetInFlightMap();
@@ -236,7 +239,7 @@ afterEach(async () => {
 
 describe("POST /api/figma/snapshots — CSRF guard", () => {
   it("rejects missing X-Keiko-CSRF header with 403", async () => {
-    const res = await fetch(`${baseUrl()}/api/figma/snapshots`, {
+    const res = await browser.fetch(`${baseUrl()}/api/figma/snapshots`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: triggerBody(),
@@ -251,7 +254,7 @@ describe("POST /api/figma/snapshots — CSRF guard", () => {
 
 describe("POST /api/figma/snapshots — Content-Type guard", () => {
   it("rejects non-JSON Content-Type with 415", async () => {
-    const res = await fetch(`${baseUrl()}/api/figma/snapshots`, {
+    const res = await browser.fetch(`${baseUrl()}/api/figma/snapshots`, {
       method: "POST",
       headers: { "Content-Type": "text/plain", "X-Keiko-CSRF": "1" },
       body: "hello",
@@ -270,7 +273,7 @@ describe("POST /api/figma/snapshots — FIGMA_BAD_LINK validation", () => {
     { version: 123 },
     { boardLink: `${BOARD_LINK}&version-id=v1&version=v2` },
   ])("rejects an invalid or ambiguous version without using latest", async (overrides) => {
-    const res = await fetch(`${baseUrl()}/api/figma/snapshots`, {
+    const res = await browser.fetch(`${baseUrl()}/api/figma/snapshots`, {
       method: "POST",
       headers: csrfHeaders(),
       body: triggerBody(overrides),
@@ -279,7 +282,7 @@ describe("POST /api/figma/snapshots — FIGMA_BAD_LINK validation", () => {
     await expect(res.json()).resolves.toMatchObject({ error: { code: "FIGMA_BAD_VERSION" } });
   });
   it("400 on malformed JSON body", async () => {
-    const res = await fetch(`${baseUrl()}/api/figma/snapshots`, {
+    const res = await browser.fetch(`${baseUrl()}/api/figma/snapshots`, {
       method: "POST",
       headers: csrfHeaders(),
       body: "not json at all",
@@ -290,7 +293,7 @@ describe("POST /api/figma/snapshots — FIGMA_BAD_LINK validation", () => {
   });
 
   it("400 on empty JSON object (missing boardLink)", async () => {
-    const res = await fetch(`${baseUrl()}/api/figma/snapshots`, {
+    const res = await browser.fetch(`${baseUrl()}/api/figma/snapshots`, {
       method: "POST",
       headers: csrfHeaders(),
       body: "{}",
@@ -314,7 +317,7 @@ describe("POST /api/figma/snapshots — FIGMA_BAD_LINK validation", () => {
       boardLink: "https://evilfigma.com/design/X/B?node-id=0-1",
     },
   ])("$title", async ({ boardLink }) => {
-    const res = await fetch(`${baseUrl()}/api/figma/snapshots`, {
+    const res = await browser.fetch(`${baseUrl()}/api/figma/snapshots`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({ boardLink }),
@@ -332,11 +335,14 @@ describe("POST /api/figma/snapshots — FIGMA_NO_EVIDENCE_DIR guard", () => {
     const noDirDeps: UiHandlerDeps = { ...makeDeps(""), evidenceDir: undefined };
     const { server: noDir, port: noDirPort } = await buildServer(noDirDeps);
     try {
-      const res = await fetch(`http://${UI_HOST}:${String(noDirPort)}/api/figma/snapshots`, {
-        method: "POST",
-        headers: csrfHeaders(),
-        body: triggerBody(),
-      });
+      const res = await browser.fetch(
+        `http://${UI_HOST}:${String(noDirPort)}/api/figma/snapshots`,
+        {
+          method: "POST",
+          headers: csrfHeaders(),
+          body: triggerBody(),
+        },
+      );
       expect(res.status).toBe(503);
       const body = (await res.json()) as { error: { code: string } };
       expect(body.error.code).toBe("FIGMA_NO_EVIDENCE_DIR");
@@ -1159,7 +1165,7 @@ describe("POST /api/figma/snapshots — capture stops and retained captures", ()
 
 describe("DELETE /api/figma/token", () => {
   it("returns 200 with FIGMA_TOKEN_REVOKED_OK when no vault token is stored", async () => {
-    const res = await fetch(`${baseUrl()}/api/figma/token`, {
+    const res = await browser.fetch(`${baseUrl()}/api/figma/token`, {
       method: "DELETE",
       headers: csrfHeaders(),
       body: "{}",
@@ -1895,12 +1901,14 @@ describe("GET /api/figma/snapshots/:runId/screens/:screenIndex/image", () => {
       skippedScreens: [],
     });
 
-    const summaryRes = await fetch(`${baseUrl()}/api/figma/snapshots/${runId}`);
+    const summaryRes = await browser.fetch(`${baseUrl()}/api/figma/snapshots/${runId}`);
     expect(summaryRes.status).toBe(200);
     const summary = (await summaryRes.json()) as FigmaSnapshotSummary;
     expect(JSON.stringify(summary)).not.toContain(Buffer.from(PNG_BYTES).toString("base64"));
 
-    const imageRes = await fetch(`${baseUrl()}/api/figma/snapshots/${runId}/screens/0/image`);
+    const imageRes = await browser.fetch(
+      `${baseUrl()}/api/figma/snapshots/${runId}/screens/0/image`,
+    );
     expect(imageRes.status).toBe(200);
     expect(imageRes.headers.get("content-type")).toBe("image/png");
     expect(imageRes.headers.get("cache-control")).toBe("no-store");
@@ -1930,11 +1938,13 @@ describe("GET /api/figma/snapshots/:runId/screens/:screenIndex/image", () => {
     if (sibling === undefined) throw new Error("expected the sibling side file");
     rmSync(sibling);
 
-    const first = await fetch(`${baseUrl()}/api/figma/snapshots/${runId}/screens/0/image`);
+    const first = await browser.fetch(`${baseUrl()}/api/figma/snapshots/${runId}/screens/0/image`);
     expect(first.status).toBe(200);
     expect(Array.from(new Uint8Array(await first.arrayBuffer()))).toEqual(Array.from(PNG_BYTES));
     // The damaged image itself still fails its own integrity check.
-    const damaged = await fetch(`${baseUrl()}/api/figma/snapshots/${runId}/screens/1/image`);
+    const damaged = await browser.fetch(
+      `${baseUrl()}/api/figma/snapshots/${runId}/screens/1/image`,
+    );
     expect(damaged.status).toBe(500);
   });
 
@@ -1975,7 +1985,7 @@ describe("GET /api/figma/snapshots/:runId/screens/:screenIndex/image", () => {
     }));
 
     try {
-      const res = await fetch(`${baseUrl()}/api/figma/snapshots/${runId}/screens/2/image`);
+      const res = await browser.fetch(`${baseUrl()}/api/figma/snapshots/${runId}/screens/2/image`);
       expect(res.status).toBe(200);
       expect(calls).toEqual({ load: 0, loadMetadata: 1, loadImage: 1 });
     } finally {
@@ -1984,7 +1994,7 @@ describe("GET /api/figma/snapshots/:runId/screens/:screenIndex/image", () => {
   });
 
   it("returns a coded 404 when the requested screen image is missing", async () => {
-    const res = await fetch(
+    const res = await browser.fetch(
       `${baseUrl()}/api/figma/snapshots/fs-00000000-0000-0000-0000-000000000099/screens/0/image`,
     );
 

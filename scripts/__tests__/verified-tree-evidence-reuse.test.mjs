@@ -392,7 +392,8 @@ describe.each(BROWSER_SMOKE_JOBS)("complete $browser smoke shards", (browser) =>
     });
     const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
     expect(manifest.scripts[browser.script]).toBe(
-      `playwright test --config tests/e2e/config/playwright.config.ts --project=${browser.project} --grep @smoke`,
+      "npm run build:packages && npm run build:ui && " +
+        `playwright test --config tests/e2e/config/playwright.config.ts --project=${browser.project} --grep @smoke`,
     );
     expect(readFileSync(join(repoRoot, "tests/e2e/config/playwright.config.ts"), "utf8")).toMatch(
       /workers: 1,/u,

@@ -1733,6 +1733,12 @@ jobs:
         # Git prints forward slashes on Windows. Exercise the production binding and restore
         # paths against real Git so a Linux-only test run cannot hide a broken Windows checkout.
         run: node node_modules/vitest/vitest.mjs run packages/keiko-server/src/task-workspace/local-checkout.test.ts
+      - name: Verify the npm proxy userconfig custody on Windows
+        if: runner.os == 'Windows'
+        # #4673: the install's proxy credential sits in an owner-private folder. Run Keiko's real DACL
+        # and descriptor inspection, and have the bundled npm read the protected file, on a genuine
+        # Windows host; the suite is skipped everywhere else.
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-verification/src/registryEgressUserconfig.windows.real.test.ts
       - name: Verify Windows path and watch pins
         if: runner.os == 'Windows'
         # Each of these pins proves a Windows-only form (letter case, host separators, a watched

@@ -192,19 +192,25 @@ async function clientDownload(
   report: CreatedReport,
   parent: string,
   scope: "server" | "client-only",
+  cookie: string,
 ): Promise<void> {
-  const response = await wire("/api/diagnostics/client", "POST", POST_HEADERS, {
-    message: "Keiko support report download started.",
-    clientTs: new Date().toISOString(),
-    correlationId: `${parent}-click`,
-    parentCorrelationId: parent,
-    supportReportDelivery: {
-      mode: "manual",
-      source: "server",
-      evidenceScope: scope,
-      reportDigest: report.parsed.integrity.reportDigest,
+  const response = await wire(
+    "/api/diagnostics/client",
+    "POST",
+    { ...POST_HEADERS, Cookie: cookie },
+    {
+      message: "Keiko support report download started.",
+      clientTs: new Date().toISOString(),
+      correlationId: `${parent}-click`,
+      parentCorrelationId: parent,
+      supportReportDelivery: {
+        mode: "manual",
+        source: "server",
+        evidenceScope: scope,
+        reportDigest: report.parsed.integrity.reportDigest,
+      },
     },
-  });
+  );
   expect(response.status).toBe(204);
 }
 
@@ -247,11 +253,17 @@ describe("mounted support report wire security", () => {
       "UNSUPPORTED_MEDIA_TYPE",
     );
     expect(events("support.report.ui.started")).toEqual([]);
+    const cookie = sessionCookie();
     const report = created(
-      await postReport("wire-limited-security", {
-        correlationId: FAILURE_ID,
-        failure: CLIENT_FAILURE,
-      }),
+      await postReport(
+        "wire-limited-security",
+        {
+          correlationId: FAILURE_ID,
+          failure: CLIENT_FAILURE,
+          evidenceScope: "client-only",
+        },
+        cookie,
+      ),
     );
     for (const headers of [{ Host: "foreign.invalid" }, { Origin: "https://foreign.invalid" }]) {
       expectError(
@@ -266,11 +278,11 @@ describe("mounted support report wire security", () => {
     expect(events("support.report.ui.delivered")).toEqual([]);
     expect(listSupportIncidents(stateDir, { readOnly: true })).toEqual([]);
     expect(report.parsed.incident.clientReport).toMatchObject({
-      availabilityReason: "session-unavailable",
+      availabilityReason: "client-only-selected",
       failure: CLIENT_FAILURE,
     });
     expect(report.parsed.evidence.recordCount).toBe(0);
-    verifySavedAttachment(await wire(report.downloadPath), report);
+    verifySavedAttachment(await wire(report.downloadPath, "GET", { Cookie: cookie }), report);
   });
 });
 
@@ -290,9 +302,9 @@ async function fullReportJourney(): Promise<CreatedReport> {
   expect(report.parsed.incident.op).toBe("support.report.ui.failed");
   const headers = { "X-Keiko-Correlation-Id": "wire-unauthorized-probe" };
   const denied = await wire(report.downloadPath, "GET", headers);
-  expectError(denied, 403, "DENIED");
+  expectError(denied, 401, "BROWSER_SESSION_REQUIRED");
   const unknown = await wire(`${REPORT_PATH}/download/${randomUUID()}`, "GET", headers);
-  expectError(unknown, 403, "DENIED");
+  expectError(unknown, 401, "BROWSER_SESSION_REQUIRED");
   expect(unknown.bytes).toEqual(denied.bytes);
   expect(unknown.headers["content-type"]).toBe(denied.headers["content-type"]);
   expectError(
@@ -308,26 +320,39 @@ async function fullReportJourney(): Promise<CreatedReport> {
     report,
   );
   verifySavedAttachment(await wire(report.downloadPath, "GET", { Cookie: cookie }), report);
-  await clientDownload(report, "wire-full-preparation", "server");
+  await clientDownload(report, "wire-full-preparation", "server", cookie);
   channel.signOut(cookie.slice(cookie.indexOf("=") + 1));
-  expectError(await wire(report.downloadPath, "GET", { Cookie: cookie }), 403, "DENIED");
+  expectError(
+    await wire(report.downloadPath, "GET", { Cookie: cookie }),
+    401,
+    "BROWSER_SESSION_REQUIRED",
+  );
   return report;
 }
 
 async function limitedReportJourney(): Promise<CreatedReport> {
-  const report = created(
-    await postReport("wire-limited-preparation", {
-      correlationId: FAILURE_ID,
-      failure: CLIENT_FAILURE,
-    }),
+  const request = {
+    correlationId: FAILURE_ID,
+    failure: CLIENT_FAILURE,
+    evidenceScope: "client-only",
+  };
+  expectError(
+    await postReport("wire-unpaired-preparation", request),
+    401,
+    "BROWSER_SESSION_REQUIRED",
   );
+  const cookie = sessionCookie();
+  const report = created(await postReport("wire-limited-preparation", request, cookie));
   expect(report.parsed.incident.clientReport?.failure).toEqual(CLIENT_FAILURE);
   expect(report.parsed.evidence.recordCount).toBe(0);
   verifySavedAttachment(
-    await wire(report.downloadPath, "GET", { "X-Keiko-Correlation-Id": "wire-limited-download" }),
+    await wire(report.downloadPath, "GET", {
+      Cookie: cookie,
+      "X-Keiko-Correlation-Id": "wire-limited-download",
+    }),
     report,
   );
-  await clientDownload(report, "wire-limited-preparation", "client-only");
+  await clientDownload(report, "wire-limited-preparation", "client-only", cookie);
   return report;
 }
 
@@ -365,7 +390,7 @@ function expectDeliveryJoins(full: CreatedReport, limited: CreatedReport): void 
 }
 
 describe("Activity Log scenario: support report HTTP delivery", () => {
-  it("reconstructs a real failed preparation, paired download and session-free download", async () => {
+  it("reconstructs a failed preparation, authority refusal and both paired delivery scopes", async () => {
     const startedAtMs = Date.now();
     const full = await fullReportJourney();
     const limited = await limitedReportJourney();
@@ -378,6 +403,7 @@ describe("Activity Log scenario: support report HTTP delivery", () => {
         "support.report.ui.failed",
         "support.report.ui.started",
         "support.report.ui.completed",
+        "bff.route-authority.refused",
         "support.report.ui.download-refused",
         "support.report.ui.delivered",
         "client.support-report.download-started",

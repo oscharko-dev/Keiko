@@ -17,6 +17,10 @@ import {
   formatEditorSettingsEtag,
 } from "../settings/editorSettingsStore.js";
 import { createDebugActivationControlService } from "./debugActivationControl.js";
+import { createPairedBrowserFixture } from "../../test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 let server: Server;
 let staticRoot: string;
@@ -42,14 +46,19 @@ function baseUrl(): string {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server; port: number }> {
-  const probe = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0, handlerDeps });
+  const probe = createUiServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    port: 0,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: pairedBrowser.channel },
+  });
   const chosenPort = await listen(probe);
   await closeServer(probe);
   const next = createUiServer({
     staticRoot,
     csp: buildCspHeader([]),
     port: chosenPort,
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: pairedBrowser.channel },
   });
   await new Promise<void>((resolve) => next.listen(chosenPort, UI_HOST, resolve));
   return { server: next, port: chosenPort };
@@ -102,7 +111,9 @@ afterEach(async () => {
 });
 
 async function settings(): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/settings?root=${encodeURIComponent(workspaceRoot)}`);
+  return pairedBrowser.fetch(
+    `${baseUrl()}/api/editor/settings?root=${encodeURIComponent(workspaceRoot)}`,
+  );
 }
 
 async function mutate(
@@ -111,7 +122,7 @@ async function mutate(
   body: Record<string, unknown> = { root: workspaceRoot, expectedRevision: 0 },
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/settings/debug/${action}`, {
+  return pairedBrowser.fetch(`${baseUrl()}/api/editor/settings/debug/${action}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

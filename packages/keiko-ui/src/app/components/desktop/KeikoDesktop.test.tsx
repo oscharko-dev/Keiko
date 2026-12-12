@@ -80,6 +80,66 @@ describe("KeikoDesktop", () => {
     expect(await screen.findByRole("region", { name: "Mock app shell" })).toBeInTheDocument();
   });
 
+  function holdBoot(): (paired: boolean) => void {
+    let resolvePairing: (paired: boolean) => void = () => undefined;
+    vi.mocked(redeemCodingAppSessionPairingOnBoot).mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolvePairing = resolve;
+      }),
+    );
+    return resolvePairing;
+  }
+
+  it("waits for a launcher pairing before requesting workspace ownership", async () => {
+    window.location.hash = PAIRING_FRAGMENT;
+    const resolvePairing = holdBoot();
+    try {
+      render(<KeikoDesktop />);
+      await Promise.resolve();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(screen.queryByRole("region", { name: "Mock app shell" })).not.toBeInTheDocument();
+
+      resolvePairing(true);
+      expect(await screen.findByRole("region", { name: "Mock app shell" })).toBeInTheDocument();
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        "/api/workspace/state",
+        expect.objectContaining({ credentials: "same-origin" }),
+      );
+    } finally {
+      vi.mocked(redeemCodingAppSessionPairingOnBoot).mockResolvedValue(false);
+    }
+  });
+
+  // A paired browser's shell never waits for the boot's browser inventory, however slow it is.
+  it("reads workspace ownership at once when no launcher pairing is pending", async () => {
+    holdBoot();
+    try {
+      render(<KeikoDesktop />);
+      expect(await screen.findByRole("region", { name: "Mock app shell" })).toBeInTheDocument();
+    } finally {
+      vi.mocked(redeemCodingAppSessionPairingOnBoot).mockResolvedValue(false);
+    }
+  });
+
+  it("reads workspace ownership again after the boot settles a refused first read", async () => {
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    const resolvePairing = holdBoot();
+    try {
+      render(<KeikoDesktop />);
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      });
+      expect(screen.queryByRole("region", { name: "Mock app shell" })).not.toBeInTheDocument();
+
+      resolvePairing(true);
+      expect(await screen.findByRole("region", { name: "Mock app shell" })).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.mocked(redeemCodingAppSessionPairingOnBoot).mockResolvedValue(false);
+    }
+  });
+
   it("redeems a launcher pairing fragment on boot (#2478)", () => {
     render(<KeikoDesktop />);
 

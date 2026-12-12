@@ -27,7 +27,7 @@ import {
 import { notifyWorkspaceFileMutated } from "@/app/components/desktop/widgets/cards/workspace-file-events";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { correlationIdOf } from "./client-error-summary";
-import { bffRequestErrorKind } from "./http";
+import { bffRequestErrorKind, isBrowserSessionRequired } from "./http";
 
 const CHANGE_SIGNAL_DEBOUNCE_MS = 400;
 
@@ -230,8 +230,11 @@ function useChangesSnapshot(input: {
         if (!status.available) setState(unavailable("unavailable"));
         else setState((current) => readyState(current, status, history));
       },
-      () => {
-        if (!cancelled) setState(unavailable("error"));
+      (error: unknown) => {
+        if (cancelled) return;
+        // #4673: the BFF refuses an unpaired window's read before Git runs. That is the same
+        // content-free "unavailable" a paired-session check used to answer, not a transport fault.
+        setState(unavailable(isBrowserSessionRequired(error) ? "unavailable" : "error"));
       },
     );
     return () => {
