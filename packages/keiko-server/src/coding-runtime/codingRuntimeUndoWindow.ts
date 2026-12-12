@@ -221,14 +221,20 @@ export class CodingRuntimeUndoWindow {
     await this.track(this.end({ runId, openedAtMs: this.deps.now(), timer: undefined }, reason));
   }
 
-  /** Resolves once every close and release begun so far has finished. `end` never rejects. */
+  /**
+   * Resolves once every close and release begun so far has finished. Each one records its own
+   * outcome, a failed one included, so waiting for them settles rather than rethrows.
+   */
   private async settled(): Promise<void> {
-    while (this.endingWork.size > 0) await Promise.all([...this.endingWork]);
+    while (this.endingWork.size > 0) await Promise.allSettled([...this.endingWork]);
   }
 
   private track(work: Promise<void>): Promise<void> {
     this.endingWork.add(work);
-    void work.finally(() => this.endingWork.delete(work));
+    const forget = (): void => {
+      this.endingWork.delete(work);
+    };
+    work.then(forget, forget);
     return work;
   }
 
