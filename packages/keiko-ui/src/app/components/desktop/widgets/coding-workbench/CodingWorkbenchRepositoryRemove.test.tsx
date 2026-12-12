@@ -14,7 +14,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "@/lib/api";
+import { ApiError, clearProjectRequestForTests, fetchProjects } from "@/lib/api";
 import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-events";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { CodingWorkbenchRepositorySelector } from "./CodingWorkbenchRepositorySelector";
@@ -320,6 +320,55 @@ describe("Coding Workbench removes a repository from Keiko", () => {
       expect(refresh).toHaveBeenCalledTimes(1);
     } finally {
       window.removeEventListener("keiko:project-removed", listener);
+    }
+  });
+
+  // The tab that hears of the removal may hold the list from before it, or have a read of it on its
+  // way; neither may put the repository back into a picker that is already open (#4667).
+  it("drops a repository another tab removed from an open picker, past an older list read", async () => {
+    const user = await openMenu({ others: [project("/work/other")] });
+    expect(screen.getByRole("option", { name: /other/u })).toBeInTheDocument();
+    const listed = (...paths: readonly string[]): Response =>
+      new Response(JSON.stringify({ projects: paths.map(project) }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    let answerOlderRead: (response: Response) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerOlderRead = resolve;
+          }),
+      )
+      .mockImplementation(() => Promise.resolve(listed("/work/app")));
+    vi.stubGlobal("fetch", fetchMock);
+    clearProjectRequestForTests();
+    try {
+      selectableRepositories.mockImplementation(async () => (await fetchProjects()).projects);
+      const olderRead = fetchProjects();
+      await act(async () => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: "keiko:project-removed",
+            newValue: "nonce\n/work/other",
+          }),
+        );
+        answerOlderRead(listed("/work/app", "/work/other"));
+        await olderRead;
+      });
+      if (screen.queryByRole("listbox") === null) {
+        await user.click(screen.getByRole("combobox", { name: "Choose coding repository" }));
+      }
+      await waitFor(() =>
+        expect(screen.queryByRole("option", { name: /other/u })).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole("option", { name: /app/u })).toBeInTheDocument();
+      await expect(fetchProjects()).resolves.toMatchObject({ projects: [{ path: "/work/app" }] });
+    } finally {
+      vi.unstubAllGlobals();
+      clearProjectRequestForTests();
     }
   });
 

@@ -3970,6 +3970,37 @@ describe("GEN-RES-FETCH-001 — default read deadline", () => {
     expect(init.signal?.aborted).toBe(false);
   });
 
+  it("reads the projects again after a removal, whatever its answer or a read on its way", async () => {
+    clearProjectRequestForTests();
+    let answerFirstRead: (response: Response) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerFirstRead = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ projects: [] }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "NOT_FOUND", message: "gone" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ projects: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const before = fetchProjects();
+    await deleteProject("/repo");
+    answerFirstRead(jsonResponse({ projects: [{ path: "/repo", name: "repo" }] }));
+    await before;
+    await expect(fetchProjects()).resolves.toEqual({ projects: [] });
+    await expect(deleteProject("/repo")).rejects.toMatchObject({ status: 404 });
+    await fetchProjects();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
   it("leaves state-changing requests without a default deadline", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
