@@ -1749,6 +1749,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.skills.retry": "Try again",
   "codingWorkbench.skills.reason.budgetExhausted": "Budget exhausted",
   "codingWorkbench.mcp.summary": "MCP servers ({count})",
+  "codingWorkbench.memories.summary": "Memories used ({count})",
+  "codingWorkbench.memories.help":
+    "This run used these MemoriaViva memories. Change or forget one in MemoriaViva.",
+  "codingWorkbench.memories.viaStart": "At the start",
+  "codingWorkbench.memories.viaRecall": "Asked during the run",
   "codingWorkbench.mcp.status.connected": "Connected",
   "codingWorkbench.mcp.status.needsAuthorization": "Needs authorization",
   "codingWorkbench.mcp.status.failed": "Not connected",

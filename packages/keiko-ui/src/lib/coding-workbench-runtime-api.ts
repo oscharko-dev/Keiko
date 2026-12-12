@@ -29,12 +29,14 @@ import type {
 import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { validateCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import {
+  parseCodingWorkbenchRunMemoriesChannelPayload,
   validateCodingWorkbenchRuntimeCommandsChannelPayload,
   validateCodingWorkbenchRuntimeInboxChannelPayload,
   validateCodingWorkbenchRuntimeReadiness,
   validateCodingWorkbenchRuntimeRevertChannelPayload,
   validateCodingWorkbenchRuntimeSnapshot,
   validateCodingWorkbenchRuntimeSseEvent,
+  type CodingWorkbenchRunMemoriesChannelPayload,
   type CodingWorkbenchRuntimeCommandsChannelPayload,
   type CodingWorkbenchRuntimeInboxChannelPayload,
   type CodingWorkbenchRuntimeInboxRequest,
@@ -613,6 +615,24 @@ export function fetchCodingWorkbenchRuntimeMcp(
     {
       validator: (path, value) =>
         parsedOrRefused(path, parseCodingWorkbenchRuntimeMcpChannelPayload(value)),
+    },
+  );
+}
+
+/**
+ * The memories a run used, start context and mid-run recalls, over the authenticated app-session
+ * channel (MemoriaViva in the Workbench). An unpaired window receives `{ session: "unpaired" }`.
+ */
+export function fetchCodingWorkbenchRunMemories(
+  runId: string,
+  init?: { readonly signal?: AbortSignal | undefined },
+): Promise<CodingWorkbenchRunMemoriesChannelPayload> {
+  return bffFetchJson(
+    runPath(runId, "/memories"),
+    { cache: "no-store", ...(init?.signal ? { signal: init.signal } : {}) },
+    {
+      validator: (path, value) =>
+        parsedOrRefused(path, parseCodingWorkbenchRunMemoriesChannelPayload(value)),
     },
   );
 }

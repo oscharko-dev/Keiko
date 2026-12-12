@@ -210,6 +210,7 @@ import {
 import { ApprovedSkillsDisclosure } from "./CodingWorkbenchApprovedSkills";
 import { CodingWorkbenchPairingHold, useHeldNotice } from "./codingWorkbenchPairingHold";
 import { CodingWorkbenchMcpServers } from "./CodingWorkbenchMcpServers";
+import { CodingWorkbenchRunMemories } from "./CodingWorkbenchRunMemories";
 import { ResearchGrantChip } from "./CodingWorkbenchResearchGrant";
 import { CodingWorkbenchTrustAffordance } from "./CodingWorkbenchTrustAffordance";
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
@@ -2567,6 +2568,10 @@ function WorkbenchColumns(
                 retry={skills.retry}
               />
               <CodingWorkbenchMcpServers
+                runId={state.run.value?.runId}
+                revision={state.run.value?.revision}
+              />
+              <CodingWorkbenchRunMemories
                 runId={state.run.value?.runId}
                 revision={state.run.value?.revision}
               />

@@ -1813,6 +1813,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.skills.retry": "Erneut versuchen",
   "codingWorkbench.skills.reason.budgetExhausted": "Budget erschöpft",
   "codingWorkbench.mcp.summary": "MCP-Server ({count})",
+  "codingWorkbench.memories.summary": "Genutzte Erinnerungen ({count})",
+  "codingWorkbench.memories.help":
+    "Dieser Lauf hat diese Erinnerungen aus MemoriaViva genutzt. Ändern oder vergessen kannst du sie in MemoriaViva.",
+  "codingWorkbench.memories.viaStart": "Zum Start",
+  "codingWorkbench.memories.viaRecall": "Während des Laufs abgefragt",
   "codingWorkbench.mcp.status.connected": "Verbunden",
   "codingWorkbench.mcp.status.needsAuthorization": "Autorisierung erforderlich",
   "codingWorkbench.mcp.status.failed": "Nicht verbunden",
