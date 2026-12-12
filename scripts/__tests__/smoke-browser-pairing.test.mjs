@@ -12,6 +12,7 @@ import {
   cookieForPath,
   liveSessionCookies,
   pairedSmokeFetch,
+  transportFailureCode,
 } from "../lib/smoke-browser-pairing.mjs";
 
 const issued = liveSessionCookies(
@@ -94,5 +95,34 @@ describe("smoke browser session origin binding", () => {
       paired.server.close();
       other.server.close();
     }
+  });
+});
+
+describe("smoke browser pairing transport failure", () => {
+  it("names the closed transport code of the failed pair request", () => {
+    const reset = new TypeError("fetch failed", {
+      cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+    });
+    expect(transportFailureCode(reset)).toBe("UND_ERR_SOCKET");
+    expect(transportFailureCode(Object.assign(new Error("x"), { code: "ECONNRESET" }))).toBe(
+      "ECONNRESET",
+    );
+  });
+
+  it("never echoes a free-form code and falls back to unknown", () => {
+    expect(transportFailureCode(new Error("no code"))).toBe("unknown");
+    expect(transportFailureCode({ code: "secret value with spaces" })).toBe("unknown");
+    expect(transportFailureCode(undefined)).toBe("unknown");
+    expect(transportFailureCode({ code: "SECRETTOKENABC" })).toBe("unknown");
+    expect(transportFailureCode({ cause: "ECONNRESET" })).toBe("unknown");
+  });
+
+  it("stops on a cyclic or deep cause chain", () => {
+    const cyclic = new Error("loop");
+    cyclic.cause = cyclic;
+    expect(transportFailureCode(cyclic)).toBe("unknown");
+    const deep = { cause: { cause: { cause: { cause: { code: "ECONNRESET" } } } } };
+    expect(transportFailureCode(deep)).toBe("unknown");
+    expect(transportFailureCode(deep.cause)).toBe("ECONNRESET");
   });
 });

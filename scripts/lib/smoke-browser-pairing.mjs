@@ -28,7 +28,10 @@ export async function pairSmokeBrowser(baseUrl, secret, repoRoot) {
       ),
     })
     .catch((cause) => {
-      throw new Error("keiko ui pairing request failed (phase: pair, transport)", { cause });
+      throw new Error(
+        `keiko ui pairing request failed (phase: pair, transport ${transportFailureCode(cause)})`,
+        { cause },
+      );
     });
   const scoped = liveSessionCookies(paired.headers.getSetCookie());
   if (!paired.ok || scoped.length === 0) {
@@ -37,6 +40,22 @@ export async function pairSmokeBrowser(baseUrl, secret, repoRoot) {
     );
   }
   return pairedSmokeFetch(scoped, baseUrl);
+}
+
+// Only the Node system-error and undici transport families: a closed vocabulary, never free text.
+const TRANSPORT_CODE = /^(?:E[A-Z]{2,15}|UND_ERR_[A-Z_]{1,40})$/u;
+
+/**
+ * The closed code of a failed request's transport cause (`ECONNRESET`, `UND_ERR_SOCKET`, ...), read
+ * through at most three causes, so a failure report names what broke without its message.
+ */
+export function transportFailureCode(error) {
+  let current = error;
+  for (let depth = 0; depth < 4 && current !== null && typeof current === "object"; depth += 1) {
+    if (typeof current.code === "string" && TRANSPORT_CODE.test(current.code)) return current.code;
+    current = current.cause;
+  }
+  return "unknown";
 }
 
 /**
