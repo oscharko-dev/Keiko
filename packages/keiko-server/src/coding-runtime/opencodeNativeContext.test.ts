@@ -153,15 +153,13 @@ describe("native OpenCode context interface", () => {
     const native = createGeneratedOpenCodeV2Plugins("native").keiko_native_context ?? "";
     expect(native).toContain(JSON.stringify(OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM));
     expect(OPENCODE_NATIVE_PROFILE_CONTEXT_ADDENDUM).toContain(OPENCODE_RESPONSE_LANGUAGE_RULE);
-    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain(
-      "Reply to the operator in German if they write German",
-    );
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("Reply in German if the task is in German");
     expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("else in English");
-    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain(
-      "never use another language or switch on your own",
-    );
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("keep that language all run");
     expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("AGENTS.md");
-    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("Files keep their language.");
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("later messages differ");
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("Never use another");
+    expect(OPENCODE_RESPONSE_LANGUAGE_RULE).toContain("files and quotes keep theirs");
   });
 
   it("keeps compiled guidance evidence body-free and the V1 bundle independent", () => {
