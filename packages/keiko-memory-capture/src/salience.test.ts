@@ -657,6 +657,62 @@ describe("extractSalientMemories", () => {
     expect(learned).toContain(row.choice);
   });
 
+  it.each([
+    {
+      text: "I chose ash over oak. I chose cork over slate. I chose linen over wool. I always write reports in English.",
+      partial: "I chose",
+      rule: ["Always writes reports in English", "I always write reports in English"],
+      choices: ["I chose ash over oak", "I chose cork over slate", "I chose linen over wool"],
+    },
+    {
+      text: "Ich wähle Esche statt Eiche. Ich wähle Kork statt Schiefer. Ich wähle Leinen statt Wolle. Ich schreibe Berichte immer auf Englisch.",
+      partial: "Ich wähle",
+      rule: ["Schreibt Berichte immer auf Englisch", "Ich schreibe Berichte immer auf Englisch"],
+      choices: [
+        "Ich wähle Esche statt Eiche",
+        "Ich wähle Kork statt Schiefer",
+        "Ich wähle Leinen statt Wolle",
+      ],
+    },
+  ])("lets each model item take at most one stated choice ($partial)", async (row) => {
+    const [ruleBody = "", ruleEvidence = ""] = row.rule;
+    const [first = "", second = "", third = ""] = row.choices;
+    const rule = fact(ruleBody, ruleEvidence, { type: "procedural" });
+    // A partial span that all three choices contain takes one of them, not all three.
+    const { deps, diagnostics } = harness(
+      reply(fact(row.partial, row.partial, { type: "decision" }), rule),
+    );
+    const shared = bodies(await extractSalientMemories(input(row.text), deps));
+    expect(shared).toEqual([first, ruleEvidence, second]);
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "extraction-summary", acceptedCount: 2, statedFactCount: 1 }),
+    );
+    // Three complete choices after the model's rule leave the rule its place.
+    const ruleFirst = bodies(
+      await learn(row.text, [
+        rule,
+        ...[first, second, third].map((choice) => fact(choice, choice, { type: "decision" })),
+      ]),
+    );
+    expect(ruleFirst).toEqual([ruleEvidence, first, second]);
+  });
+
+  it.each([
+    ["I chose ash over oak.", "Chose ash over oak", "I chose ash over oak"],
+    ["Ich wähle Esche statt Eiche.", "Wählt Esche statt Eiche", "Ich wähle Esche statt Eiche"],
+  ])(
+    "confirms a known decision once when the model and the text both state it (%s)",
+    async (text, body, evidence) => {
+      const outcomes = await learn(text, [fact(body, evidence, { type: "decision" })], {
+        knownFacts: [{ id: "known-choice", body: evidence }],
+      });
+      expect(outcomes.filter((outcome) => outcome.kind === "confirmation")).toHaveLength(
+        outcomes.length,
+      );
+      expect(outcomes).toHaveLength(1);
+    },
+  );
+
   it("carries an English decision's reason and leaves other types without a payload", async () => {
     const [decision] = candidates(
       await learn("I decided on a local queue because it works offline.", [

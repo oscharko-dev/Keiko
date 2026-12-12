@@ -1349,11 +1349,11 @@ describe("learning leaves body-free evidence", () => {
     expect(event).toMatchObject({ correlationId });
     expect(event.errorKind).toBeUndefined();
     const line = formatActivityLogProofLine(event);
-    expect(expectActivityLogProof("memory.learn.extraction.line", line)).toMatchObject({
-      admittedCount: 0,
-      statedFactCount: 2,
-      decisionReasonCount: 2,
-    });
+    // The model proposed both decisions; the stated text only completes their evidence, so both
+    // count as the model's and none as a fallback-only fact (#4684).
+    const proof = expectActivityLogProof("memory.learn.extraction.line", line);
+    expect(proof).toMatchObject({ admittedCount: 2, decisionReasonCount: 2 });
+    expect(proof).not.toHaveProperty("statedFactCount");
     expect(line).not.toContain("absorbs echoes");
     expect(line).not.toContain("handles spills");
   });

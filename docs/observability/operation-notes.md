@@ -927,7 +927,9 @@ real model, vault or vector-index failures retain the failure channel. Shutdown 
 with work in flight; faulted cleanup retains its warning and failure evidence.
 
 In `memory.learn.extraction`, `decisionReasonCount` counts decisions with a retained reason and
-`statedFactCount` counts directly evidenced related decisions and completed multi-turn rules.
+`statedFactCount` counts directly evidenced related decisions and completed multi-turn rules that no
+model item proposed; `admittedCount` includes the model's items whose evidence that reading
+completed.
 `memory.retrieval.decision-details` counts decisions whose comparison or reason fitted in the
 context block. `consolidation.decisions.preserved` counts pairs that were similar enough to cluster
 but differed in decision text or structured details. These events carry only counts.

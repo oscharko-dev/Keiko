@@ -965,10 +965,42 @@ function withFallbackOnly(
   const outcomes = [...accepted];
   for (const outcome of fallbackOnly) {
     if (outcomes.length >= MAX_CANDIDATES) break;
+    if (repeatsConfirmation(outcome, outcomes)) continue;
     const evidence = evidenceOf(outcome);
     if (evidence === null || !isRepeatInTurn(evidence, outcomes)) outcomes.push(outcome);
   }
   return outcomes;
+}
+
+// The model's valid items keep their order. An item that drafts a fact the person stated takes that
+// stated fact, with its full evidence, in its place; each item takes at most one, so a partial span
+// shared by several choices never pushes the model's later items out. Facts only the fallback found
+// take the places left (#4684).
+function selectOutcomes(
+  items: readonly RawSalienceItem[],
+  turn: LearningTurn,
+  stated: readonly SalienceOutcome[],
+): { readonly outcomes: readonly SalienceOutcome[]; readonly fromModel: number } {
+  const accepted: SalienceOutcome[] = [];
+  const taken = new Set<SalienceOutcome>();
+  for (const item of items) {
+    if (accepted.length >= MAX_CANDIDATES) break;
+    const drafted = stated.filter((outcome) => finishesStatedFact(item, outcome));
+    const match = drafted.find((outcome) => !taken.has(outcome));
+    if (match !== undefined) {
+      taken.add(match);
+      accepted.push(match);
+    } else if (drafted.length === 0) {
+      const outcome = outcomeForItem(item, turn, accepted);
+      if (outcome !== null && !repeatsConfirmation(outcome, accepted)) accepted.push(outcome);
+    }
+  }
+  const fromModel = accepted.length;
+  const outcomes = withFallbackOnly(
+    accepted,
+    stated.filter((outcome) => !taken.has(outcome)),
+  );
+  return { outcomes, fromModel };
 }
 
 function settleItems(
@@ -982,21 +1014,9 @@ function settleItems(
   readonly statedPreferenceCount: number;
 } {
   const stated = takeStatedItems(turn, sentences, choices, items);
-  // A stated fact the model also proposed keeps its place; facts only the fallback found take the
-  // places the model's own valid facts leave, so they never crowd one out (#4684).
-  const enriched = stated.filter((outcome) =>
-    items.some((item) => finishesStatedFact(item, outcome)),
-  );
-  const pending = items.filter(
-    (item) => !stated.some((outcome) => finishesStatedFact(item, outcome)),
-  );
-  const fromModel = collectOutcomes(pending, turn, enriched);
-  const outcomes = withFallbackOnly(
-    fromModel,
-    stated.filter((outcome) => !enriched.includes(outcome)),
-  );
+  const { outcomes, fromModel } = selectOutcomes(items, turn, stated);
   if (outcomes.length > 0)
-    return { outcomes, statedFactCount: stated.length, statedPreferenceCount: 0 };
+    return { outcomes, statedFactCount: outcomes.length - fromModel, statedPreferenceCount: 0 };
   const preferences = collectOutcomes(statedPreferenceItems(turn.input.userText, turn.known), {
     ...turn,
     drop: () => undefined,
