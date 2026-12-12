@@ -7,11 +7,11 @@
   },
   "pins": [
     {
-      "version": "2.4.2",
-      "tag": "v2.4.2",
-      "commit": "fc31a485317970bcf6be7b431a9830aaef875731",
-      "rawSchemaSha256": "ad2b140ce534035fb7f36ac516c443b69cc453512d9ab1c4fc388499af5ca376",
-      "protocolSurfaceSha256": "e034b4230e6c0d26c566d3d0a385d49b37959b2582f63944a54e3a4abb4dc510",
+      "version": "2.5.1",
+      "tag": "v2.5.1",
+      "commit": "d98c6c183c72d0f9aa66108721b2a27c04936df2",
+      "rawSchemaSha256": "c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24",
+      "protocolSurfaceSha256": "2ccf52477ffca1ff7de27eac93e3b7625d7716f8f7558b701c0eb1a84b3ed5dd",
       "decidesNestedEffects": true
     }
   ]

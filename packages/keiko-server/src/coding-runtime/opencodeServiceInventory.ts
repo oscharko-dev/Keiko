@@ -651,6 +651,70 @@ export const OPENCODE_SERVICE_DISPOSITIONS = flatten<
   // server lists. Keiko admits skills only as sanitized copies (`GET /api/skill`, S15) and withholds
   // the MCP skill plugin, so a raw bundle read has no owner and stays closed.
   refused("experimental-unadmitted", 4546, ["T17"], ["experimental.skill.file"]),
+  // #4679: 2.4.3 to 2.5.1 surfaces with no owner in Keiko yet. The blob catalog, feature flags, MCP
+  // apps, the raw session context and synchronized spaces stay closed until each has an owner and a
+  // proof; their experimental switches are stated off (`opencodeLaunchProfile.ts`).
+  refused(
+    "experimental-unadmitted",
+    4679,
+    ["S14"],
+    [
+      "experimental.blob.content",
+      "experimental.blob.create",
+      "experimental.blob.list",
+      "experimental.blob.remove",
+      "experimental.blob.update",
+    ],
+  ),
+  refused("experimental-unadmitted", 4679, ["C05"], ["experimental.flag.get"]),
+  refused(
+    "experimental-unadmitted",
+    4679,
+    ["C04"],
+    ["experimental.mcp.app.call", "experimental.mcp.app.resource"],
+  ),
+  refused(
+    "experimental-unadmitted",
+    4679,
+    ["S01"],
+    ["experimental.session.contextRaw", "experimental.session.contextUsage"],
+  ),
+  refused(
+    "experimental-unadmitted",
+    4679,
+    ["S18"],
+    [
+      "experimental.space.reset",
+      "experimental.space.subscribe",
+      "experimental.space.sync",
+      "experimental.space.unsubscribe",
+      "experimental.space.write",
+    ],
+  ),
+  // #4679: "Run now" of an automation starts a turn outside Keiko's scheduled wake, which alone
+  // releases the scheduler lease.
+  refused("not-yet-implemented", 4679, ["C09"], ["experimental.automation.run"]),
+  // #4679: files of and updates to linked machines, and the browser stream tunnel, reach beyond the
+  // run's machine or its host.
+  refused(
+    "leaves-machine",
+    4679,
+    ["S18"],
+    [
+      "experimental.machine.file.list",
+      "experimental.machine.file.read",
+      "experimental.machine.file.ticket",
+      "experimental.machine.update",
+    ],
+  ),
+  refused("host-surface", 4679, ["T21"], ["experimental.browser.tunnel"]),
+  // #4679: the producer's own secret store; Keiko alone owns credentials.
+  refused(
+    "keiko-owns-credentials",
+    4679,
+    ["S11"],
+    ["experimental.secret.list", "experimental.secret.remove", "experimental.secret.set"],
+  ),
   refused(
     "experimental-unadmitted",
     3900,
@@ -844,6 +908,7 @@ export const OPENCODE_CLI_DISPOSITIONS = flatten<OpenCodeServiceDispositionEntry
   refused("not-yet-implemented", 3904, ["S02"], ["session delete"]),
   refused("leaves-machine", 3904, ["S06"], ["upgrade"]),
   refused("leaves-machine", 4546, ["S18"], ["machine add", "machine list", "machine remove"]),
+  refused("leaves-machine", 4679, ["S18"], ["machine update"]),
 ]);
 
 /**
@@ -889,12 +954,7 @@ export const OPENCODE_CONFIGURATION_DISPOSITIONS = flatten<OpenCodeConfiguration
   keikoSet(["C04"], ["experimental.mcp_skills"]),
   keikoSet(
     ["T21"],
-    [
-      "experimental.codemode_vm",
-      "experimental.full_codemode",
-      "experimental.opencode_api",
-      "experimental.recommended_api",
-    ],
+    ["experimental.codemode_vm", "experimental.full_codemode", "experimental.opencode_api"],
   ),
   keikoSet(["C06"], ["experimental.console_watches", "experimental.project_overlay"]),
   keikoSet(["C03"], ["experimental.home_memory"]),
@@ -902,6 +962,18 @@ export const OPENCODE_CONFIGURATION_DISPOSITIONS = flatten<OpenCodeConfiguration
   keikoSet(["S11"], ["experimental.model_speeds"]),
   keikoSet(["S01"], ["experimental.sqlite_fts"]),
   keikoSet(["S14"], ["experimental.video_generate"]),
+  // #4679: the switches 2.4.3 to 2.5.1 added, stated closed so a changed producer default cannot
+  // open one.
+  keikoSet(["T21"], ["experimental.browser_stream_tunnel"]),
+  keikoSet(["T16", "T21"], ["experimental.codemode_agents", "experimental.codemode_repl"]),
+  keikoSet(
+    ["S11"],
+    ["experimental.env_secrets", "experimental.identities", "experimental.litellm"],
+  ),
+  keikoSet(["S11"], ["experimental.model_promotions"]),
+  keikoSet(["S18"], ["experimental.machine_relays"]),
+  keikoSet(["C04"], ["experimental.mcp_apps"]),
+  keikoSet(["S14"], ["experimental.rich_media"]),
   // #4271, #4546: on for the native profile, whose wake run alone releases the scheduler lease, and
   // off in every other profile.
   keikoSet(["C09"], ["automations"]),
@@ -989,6 +1061,41 @@ export const OPENCODE_CONFIGURATION_DISPOSITIONS = flatten<OpenCodeConfiguration
     ["mcp.servers.*.disabled", "mcp.servers.*.environment", "mcp.servers.*.environment.*"],
   ),
   refused("keiko-owns-configuration", 3903, ["C06"], ["$schema"]),
+  // #4679: identity providers sign a run into services with credentials of their own; Keiko alone
+  // owns credentials, so none is configured and no server or provider names one.
+  refused(
+    "keiko-owns-credentials",
+    4679,
+    ["S11", "C04"],
+    [
+      "identities",
+      "identities.*",
+      "identities.*.callback_port",
+      "identities.*.client_id",
+      "identities.*.client_secret",
+      "identities.*.command",
+      "identities.*.issuer",
+      "identities.*.name",
+      "identities.*.redirect_uri",
+      "identities.*.scope",
+      "identities.*.token",
+      "identities.*.type",
+      "mcp.servers.*.identity",
+      "providers.*.identity",
+    ],
+  ),
+  // #4679: the producer's compatibility defaults for a provider's signed reasoning and system
+  // updates; Keiko's one gateway provider keeps them.
+  refused(
+    "keiko-owns-configuration",
+    4679,
+    ["S11"],
+    [
+      "providers.*.compatibility.requireSignature",
+      "providers.*.models.*.compatibility.requireSignature",
+      "providers.*.models.*.compatibility.supportsSystemUpdates",
+    ],
+  ),
   refused("keiko-owns-configuration", 3901, ["T10", "T11"], ["shell"]),
   refused(
     "keiko-owns-configuration",
@@ -1314,7 +1421,6 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
       "opencode.prompt.anthropic",
       "opencode.prompt.arcee",
       "opencode.prompt.identity",
-      "opencode.prompt.kimi",
       "opencode.prompt.meta",
       "opencode.prompt.openai",
       "opencode.prompt.verbosity",
@@ -1385,6 +1491,15 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
   // off). Keiko admits skills only as sanitized copies, so remote skill text stays out of a run.
   refused("experimental-unadmitted", 4546, ["C04", "T17"], ["opencode.mcp.skill"]),
   refused("keiko-owns-configuration", 4271, ["S11"], ["opencode.provider.claude-agent"]),
+  // #4679: withheld at the source (`OPENCODE_WITHHELD_BUILT_IN_PLUGINS`). `cancel` ends background
+  // work, which Keiko stops through the job operations; `classify` makes model calls of its own;
+  // Code Mode agents start child agents from a program; `request_secret` writes the producer's own
+  // secret store, and Keiko alone owns credentials.
+  refused("not-yet-implemented", 4679, ["T13", "T16"], ["opencode.tool.cancel"]),
+  refused("experimental-unadmitted", 4679, ["S11"], ["opencode.tool.classify"]),
+  refused("experimental-unadmitted", 4679, ["T16", "T21"], ["opencode.tool.codemode-agents"]),
+  refused("keiko-owns-credentials", 4679, ["S11"], ["opencode.tool.env-secret"]),
+  configurationPlugin("identities", ["S11"], ["opencode.config.identity"]),
   refused(
     "leaves-machine",
     3905,
@@ -1417,9 +1532,11 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
       "opencode.provider.databricks",
       "opencode.provider.digitalocean",
       "opencode.provider.github.copilot",
+      "opencode.provider.google-ai-plan",
       "opencode.provider.gitlab",
       "opencode.provider.google.vertex",
       "opencode.provider.kilo",
+      "opencode.provider.litellm",
       "opencode.provider.llmgateway",
       "opencode.provider.lmstudio",
       "opencode.provider.modal",

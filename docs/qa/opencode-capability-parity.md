@@ -851,19 +851,19 @@ table with an owner. The diff unit test pins both fixtures.
 | `admitted`                              | 36              | 0            |
 | `covered`                               | 6               | 0            |
 | `keiko-operation`                       | 15              | 6            |
-| `refused`                               | 131             | 38           |
-| refused: `leaves-machine`               | 21              | 7            |
+| `refused`                               | 155             | 39           |
+| refused: `leaves-machine`               | 25              | 8            |
 | refused: `keiko-owns-workspace-binding` | 8               | 0            |
 | refused: `keiko-owns-authority`         | 8               | 0            |
 | refused: `keiko-owns-configuration`     | 5               | 1            |
-| refused: `keiko-owns-credentials`       | 12              | 6            |
-| refused: `experimental-unadmitted`      | 35              | 0            |
-| refused: `host-surface`                 | 19              | 17           |
-| refused: `not-yet-implemented`          | 23              | 7            |
+| refused: `keiko-owns-credentials`       | 15              | 6            |
+| refused: `experimental-unadmitted`      | 50              | 0            |
+| refused: `host-surface`                 | 20              | 17           |
+| refused: `not-yet-implemented`          | 24              | 7            |
 | refused: `producer-inert`               | 0               | 0            |
-| Total                                   | 188             | 44           |
+| Total                                   | 212             | 45           |
 
-#### HTTP operations (188)
+#### HTTP operations (212)
 
 | operationId                                      | Endpoint                                                                   | Disposition       | Detail                                                                              | Owner | Rows     |
 | ------------------------------------------------ | -------------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------- | ----- | -------- |
@@ -894,8 +894,16 @@ table with an owner. The diff unit test pins both fixtures.
 | `experimental.automation.list`                   | `GET /api/experimental/automation`                                         | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
 | `experimental.automation.pause`                  | `POST /api/experimental/automation/{automationID}/pause`                   | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
 | `experimental.automation.resume`                 | `POST /api/experimental/automation/{automationID}/resume`                  | `keiko-operation` | Coding Workbench scheduled wakes (`coding-runtime/codingScheduledWakes.ts`)         | -     | C09      |
-| `experimental.blob.get`                          | `GET /api/experimental/blob/{id}`                                          | `refused`         | `experimental-unadmitted`                                                           | #4546 | S14      |
+| `experimental.automation.run`                    | `POST /api/experimental/automation/{automationID}/run`                     | `refused`         | `not-yet-implemented`                                                               | #4679 | C09      |
+| `experimental.blob.content`                      | `GET /api/experimental/blob/{blobID}/content`                              | `refused`         | `experimental-unadmitted`                                                           | #4679 | S14      |
+| `experimental.blob.create`                       | `POST /api/experimental/blob`                                              | `refused`         | `experimental-unadmitted`                                                           | #4679 | S14      |
+| `experimental.blob.get`                          | `GET /api/experimental/blob/{blobID}`                                      | `refused`         | `experimental-unadmitted`                                                           | #4546 | S14      |
+| `experimental.blob.list`                         | `GET /api/experimental/blob`                                               | `refused`         | `experimental-unadmitted`                                                           | #4679 | S14      |
+| `experimental.blob.remove`                       | `DELETE /api/experimental/blob/{blobID}`                                   | `refused`         | `experimental-unadmitted`                                                           | #4679 | S14      |
+| `experimental.blob.update`                       | `PATCH /api/experimental/blob/{blobID}`                                    | `refused`         | `experimental-unadmitted`                                                           | #4679 | S14      |
+| `experimental.browser.tunnel`                    | `GET /api/experimental/browser/tunnel`                                     | `refused`         | `host-surface`                                                                      | #4679 | T21      |
 | `experimental.config.update`                     | `PATCH /api/experimental/config`                                           | `refused`         | `keiko-owns-configuration`                                                          | #3903 | C06      |
+| `experimental.flag.get`                          | `GET /api/experimental/flag`                                               | `refused`         | `experimental-unadmitted`                                                           | #4679 | C05      |
 | `experimental.fs.unwatch`                        | `DELETE /api/experimental/fs/watch`                                        | `refused`         | `keiko-owns-authority`                                                              | #3900 | T06      |
 | `experimental.fs.watch`                          | `POST /api/experimental/fs/watch`                                          | `refused`         | `keiko-owns-authority`                                                              | #3900 | T06      |
 | `experimental.fs.write`                          | `POST /api/experimental/fs/write`                                          | `refused`         | `keiko-owns-authority`                                                              | #3900 | T06      |
@@ -909,10 +917,16 @@ table with an owner. The diff unit test pins both fixtures.
 | `experimental.job.cancel`                        | `POST /api/experimental/job/{id}/cancel`                                   | `refused`         | `not-yet-implemented`                                                               | #4546 | T13, T16 |
 | `experimental.job.list`                          | `GET /api/experimental/job`                                                | `refused`         | `not-yet-implemented`                                                               | #4546 | T13, T16 |
 | `experimental.machine.add`                       | `POST /api/experimental/machine`                                           | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.machine.file.list`                 | `GET /api/experimental/machine/file/list`                                  | `refused`         | `leaves-machine`                                                                    | #4679 | S18      |
+| `experimental.machine.file.read`                 | `GET /api/experimental/machine/file/read`                                  | `refused`         | `leaves-machine`                                                                    | #4679 | S18      |
+| `experimental.machine.file.ticket`               | `POST /api/experimental/machine/file/ticket`                               | `refused`         | `leaves-machine`                                                                    | #4679 | S18      |
 | `experimental.machine.link`                      | `GET /api/experimental/machine/link`                                       | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
 | `experimental.machine.list`                      | `GET /api/experimental/machine`                                            | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
 | `experimental.machine.remove`                    | `DELETE /api/experimental/machine/{name}`                                  | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.machine.update`                    | `POST /api/experimental/machine/{name}/update`                             | `refused`         | `leaves-machine`                                                                    | #4679 | S18      |
 | `experimental.mcp.add`                           | `PUT /api/experimental/mcp/{server}`                                       | `refused`         | `not-yet-implemented`                                                               | #3903 | C04      |
+| `experimental.mcp.app.call`                      | `POST /api/experimental/mcp/{server}/app/call`                             | `refused`         | `experimental-unadmitted`                                                           | #4679 | C04      |
+| `experimental.mcp.app.resource`                  | `POST /api/experimental/mcp/{server}/app/resource`                         | `refused`         | `experimental-unadmitted`                                                           | #4679 | C04      |
 | `experimental.mcp.client`                        | `GET /api/experimental/client-mcp`                                         | `refused`         | `host-surface`                                                                      | #3899 | C04      |
 | `experimental.mcp.client.token`                  | `POST /api/experimental/client-mcp/token`                                  | `refused`         | `host-surface`                                                                      | #3899 | C04      |
 | `experimental.mcp.connect`                       | `POST /api/experimental/mcp/{server}/connect`                              | `refused`         | `not-yet-implemented`                                                               | #3903 | C04      |
@@ -940,6 +954,11 @@ table with an owner. The diff unit test pins both fixtures.
 | `experimental.push.session.remove`               | `DELETE /api/experimental/push/session/{sessionID}`                        | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
 | `experimental.push.session.set`                  | `PUT /api/experimental/push/session/{sessionID}`                           | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
 | `experimental.push.settings.set`                 | `PUT /api/experimental/push/settings`                                      | `refused`         | `leaves-machine`                                                                    | #4546 | S18      |
+| `experimental.secret.list`                       | `GET /api/experimental/secret`                                             | `refused`         | `keiko-owns-credentials`                                                            | #4679 | S11      |
+| `experimental.secret.remove`                     | `DELETE /api/experimental/secret`                                          | `refused`         | `keiko-owns-credentials`                                                            | #4679 | S11      |
+| `experimental.secret.set`                        | `PUT /api/experimental/secret`                                             | `refused`         | `keiko-owns-credentials`                                                            | #4679 | S11      |
+| `experimental.session.contextRaw`                | `GET /api/experimental/session/{sessionID}/context/raw`                    | `refused`         | `experimental-unadmitted`                                                           | #4679 | S01      |
+| `experimental.session.contextUsage`              | `GET /api/experimental/session/{sessionID}/context/usage`                  | `refused`         | `experimental-unadmitted`                                                           | #4679 | S01      |
 | `experimental.session.export`                    | `GET /api/experimental/session/{sessionID}/export`                         | `keiko-operation` | Coding History task export (local, redacted) (`coding-runtime/codingTaskExport.ts`) | -     | S05      |
 | `experimental.session.import`                    | `POST /api/experimental/session/import`                                    | `keiko-operation` | Coding History task import (local, redacted) (`coding-runtime/codingTaskImport.ts`) | -     | S05      |
 | `experimental.session.instructions.entry.list`   | `GET /api/experimental/session/{sessionID}/instructions/entries`           | `refused`         | `experimental-unadmitted`                                                           | #3900 | C03      |
@@ -950,6 +969,11 @@ table with an owner. The diff unit test pins both fixtures.
 | `experimental.session.stats`                     | `GET /api/experimental/session/stats`                                      | `refused`         | `experimental-unadmitted`                                                           | #3899 | S18      |
 | `experimental.session.wait`                      | `POST /api/experimental/session/{sessionID}/wait`                          | `refused`         | `experimental-unadmitted`                                                           | #3908 | S01      |
 | `experimental.skill.file`                        | `GET /api/experimental/skill/{skillID}/file/*`                             | `refused`         | `experimental-unadmitted`                                                           | #4546 | T17      |
+| `experimental.space.reset`                       | `POST /api/experimental/space/reset`                                       | `refused`         | `experimental-unadmitted`                                                           | #4679 | S18      |
+| `experimental.space.subscribe`                   | `POST /api/experimental/space/subscribe`                                   | `refused`         | `experimental-unadmitted`                                                           | #4679 | S18      |
+| `experimental.space.sync`                        | `POST /api/experimental/space/sync`                                        | `refused`         | `experimental-unadmitted`                                                           | #4679 | S18      |
+| `experimental.space.unsubscribe`                 | `POST /api/experimental/space/unsubscribe`                                 | `refused`         | `experimental-unadmitted`                                                           | #4679 | S18      |
+| `experimental.space.write`                       | `POST /api/experimental/space/write`                                       | `refused`         | `experimental-unadmitted`                                                           | #4679 | S18      |
 | `experimental.usage.limits`                      | `GET /api/experimental/usage/limits`                                       | `refused`         | `experimental-unadmitted`                                                           | #3908 | -        |
 | `experimental.voice.models`                      | `GET /api/experimental/voice/models`                                       | `refused`         | `leaves-machine`                                                                    | #3899 | -        |
 | `experimental.voice.session`                     | `POST /api/experimental/voice/session`                                     | `refused`         | `leaves-machine`                                                                    | #3899 | -        |
@@ -1056,7 +1080,7 @@ table with an owner. The diff unit test pins both fixtures.
 | `worktree.refresh`                               | `POST /api/worktree/refresh`                                               | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17, T22 |
 | `worktree.remove`                                | `DELETE /api/worktree`                                                     | `refused`         | `keiko-owns-workspace-binding`                                                      | #3902 | S17, T22 |
 
-#### CLI commands (44)
+#### CLI commands (45)
 
 | Command           | Disposition       | Detail                                                                              | Owner | Rows |
 | ----------------- | ----------------- | ----------------------------------------------------------------------------------- | ----- | ---- |
@@ -1104,6 +1128,7 @@ table with an owner. The diff unit test pins both fixtures.
 | `machine add`     | `refused`         | `leaves-machine`                                                                    | #4546 | S18  |
 | `machine list`    | `refused`         | `leaves-machine`                                                                    | #4546 | S18  |
 | `machine remove`  | `refused`         | `leaves-machine`                                                                    | #4546 | S18  |
+| `machine update`  | `refused`         | `leaves-machine`                                                                    | #4679 | S18  |
 
 <!-- service-inventory:end -->
 
@@ -1147,21 +1172,21 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 
 | Disposition                             | Settings |
 | --------------------------------------- | -------- |
-| `keiko-set`                             | 87       |
+| `keiko-set`                             | 96       |
 | `keiko-operation`                       | 15       |
-| `refused`                               | 177      |
+| `refused`                               | 194      |
 | refused: `leaves-machine`               | 6        |
 | refused: `keiko-owns-workspace-binding` | 3        |
 | refused: `keiko-owns-authority`         | 10       |
-| refused: `keiko-owns-configuration`     | 115      |
-| refused: `keiko-owns-credentials`       | 12       |
+| refused: `keiko-owns-configuration`     | 118      |
+| refused: `keiko-owns-credentials`       | 26       |
 | refused: `experimental-unadmitted`      | 3        |
 | refused: `host-surface`                 | 0        |
 | refused: `not-yet-implemented`          | 20       |
 | refused: `producer-inert`               | 8        |
-| Total                                   | 279      |
+| Total                                   | 305      |
 
-#### Settings (279)
+#### Settings (305)
 
 | Setting                                                           | Disposition       | Detail                                                                                            | Owner | Rows     |
 | ----------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------- | ----- | -------- |
@@ -1211,20 +1236,29 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 | `experimental`                                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T19      |
 | `experimental.all_flags`                                          | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
 | `experimental.artifacts`                                          | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
+| `experimental.browser_stream_tunnel`                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
+| `experimental.codemode_agents`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T16, T21 |
+| `experimental.codemode_repl`                                      | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T16, T21 |
 | `experimental.codemode_vm`                                        | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
 | `experimental.compaction_jobs`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S08      |
 | `experimental.console_watches`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C06      |
+| `experimental.env_secrets`                                        | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `experimental.full_codemode`                                      | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
 | `experimental.home_memory`                                        | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C03      |
+| `experimental.identities`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `experimental.image_generate`                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
 | `experimental.image_generate.model`                               | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `experimental.image_generate.model.model`                         | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `experimental.image_generate.model.providerID`                    | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `experimental.image_generate.model.variant`                       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `experimental.litellm`                                            | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `experimental.location_idle_timeout`                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S01      |
+| `experimental.machine_relays`                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S18      |
 | `experimental.machines`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S18      |
+| `experimental.mcp_apps`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
 | `experimental.mcp_skills`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
 | `experimental.media_blob`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C05      |
+| `experimental.model_promotions`                                   | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `experimental.model_speeds`                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `experimental.opencode_api`                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
 | `experimental.part_rows`                                          | `refused`         | `experimental-unadmitted`                                                                         | #4546 | S01      |
@@ -1234,7 +1268,7 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 | `experimental.policies.resource`                                  | `refused`         | `keiko-owns-authority`                                                                            | #3903 | S16, C06 |
 | `experimental.portable_shell_scanner`                             | `refused`         | `experimental-unadmitted`                                                                         | #3901 | S16      |
 | `experimental.project_overlay`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C06      |
-| `experimental.recommended_api`                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T21      |
+| `experimental.rich_media`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S14      |
 | `experimental.sqlite_fts`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S01      |
 | `experimental.subagent_depth`                                     | `refused`         | `experimental-unadmitted`                                                                         | #3903 | T16      |
 | `experimental.todo`                                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | T19      |
@@ -1250,6 +1284,18 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 | `formatter.*.environment`                                         | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
 | `formatter.*.environment.*`                                       | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
 | `formatter.*.extensions`                                          | `refused`         | `not-yet-implemented`                                                                             | #3900 | C07      |
+| `identities`                                                      | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*`                                                    | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.callback_port`                                      | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.client_id`                                          | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.client_secret`                                      | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.command`                                            | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.issuer`                                             | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.name`                                               | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.redirect_uri`                                       | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.scope`                                              | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.token`                                              | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
+| `identities.*.type`                                               | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
 | `instructions`                                                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C03      |
 | `lsp`                                                             | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
 | `lsp.*`                                                           | `refused`         | `producer-inert`                                                                                  | #3900 | T20      |
@@ -1270,6 +1316,7 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 | `mcp.servers.*.environment.*`                                     | `keiko-operation` | Operator MCP server registry (`coding-runtime/opencodeNativeMcp.ts`)                              | -     | C04      |
 | `mcp.servers.*.headers`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
 | `mcp.servers.*.headers.*`                                         | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.servers.*.identity`                                          | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
 | `mcp.servers.*.oauth`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
 | `mcp.servers.*.oauth.auth_server_metadata_url`                    | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
 | `mcp.servers.*.oauth.callback_port`                               | `refused`         | `keiko-owns-credentials`                                                                          | #3903 | C04      |
@@ -1322,11 +1369,13 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 | `providers.*.compatibility.requireAssistantAfterTool`             | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.compatibility.requireFinishReason`                   | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.compatibility.requireReasoning`                      | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.compatibility.requireSignature`                      | `refused`         | `keiko-owns-configuration`                                                                        | #4679 | S11      |
 | `providers.*.compatibility.streamUsage`                           | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.compatibility.supportsPromptCacheKey`                | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.env`                                                 | `refused`         | `keiko-owns-credentials`                                                                          | #3905 | S11      |
 | `providers.*.headers`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `providers.*.headers.*`                                           | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
+| `providers.*.identity`                                            | `refused`         | `keiko-owns-credentials`                                                                          | #4679 | S11, C04 |
 | `providers.*.models`                                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `providers.*.models.*`                                            | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `providers.*.models.*.body`                                       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
@@ -1351,9 +1400,11 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 | `providers.*.models.*.compatibility.requireAssistantAfterTool`    | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.models.*.compatibility.requireFinishReason`          | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.models.*.compatibility.requireReasoning`             | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.requireSignature`             | `refused`         | `keiko-owns-configuration`                                                                        | #4679 | S11      |
 | `providers.*.models.*.compatibility.streamUsage`                  | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.models.*.compatibility.supportsEffortUpdates`        | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.models.*.compatibility.supportsPromptCacheKey`       | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
+| `providers.*.models.*.compatibility.supportsSystemUpdates`        | `refused`         | `keiko-owns-configuration`                                                                        | #4679 | S11      |
 | `providers.*.models.*.compatibility.supportsThinkingBlockBinding` | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
 | `providers.*.models.*.cost`                                       | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | S11      |
 | `providers.*.models.*.cost.cache`                                 | `refused`         | `keiko-owns-configuration`                                                                        | #3905 | S11      |
@@ -1476,12 +1527,12 @@ skills itself as sanitized copies (T17).
 
 | Disposition     | Plugins |
 | --------------- | ------- |
-| `native`        | 31      |
-| `configuration` | 21      |
-| `refused`       | 50      |
-| Total           | 102     |
+| `native`        | 30      |
+| `configuration` | 22      |
+| `refused`       | 56      |
+| Total           | 108     |
 
-#### Built-in plugins (102)
+#### Built-in plugins (108)
 
 | Plugin                                    | Disposition     | Detail                                                     | Owner | Rows               |
 | ----------------------------------------- | --------------- | ---------------------------------------------------------- | ----- | ------------------ |
@@ -1493,6 +1544,7 @@ skills itself as sanitized copies (T17).
 | `opencode.config.compaction`              | `configuration` | applies `compaction`                                       | -     | S08                |
 | `opencode.config.compatibility`           | `refused`       | `keiko-owns-configuration`                                 | #3903 | T17, C06           |
 | `opencode.config.formatter`               | `configuration` | applies `formatter`                                        | -     | C07                |
+| `opencode.config.identity`                | `configuration` | applies `identities`                                       | -     | S11                |
 | `opencode.config.image`                   | `configuration` | applies `media`                                            | -     | S14                |
 | `opencode.config.instruction`             | `configuration` | applies `instructions`                                     | -     | C03                |
 | `opencode.config.location-watcher`        | `configuration` | applies `watcher`                                          | -     | C06                |
@@ -1517,7 +1569,6 @@ skills itself as sanitized copies (T17).
 | `opencode.prompt.anthropic`               | `native`        | runs as in standalone OpenCode                             | -     | S11                |
 | `opencode.prompt.arcee`                   | `native`        | runs as in standalone OpenCode                             | -     | S11                |
 | `opencode.prompt.identity`                | `native`        | runs as in standalone OpenCode                             | -     | S11                |
-| `opencode.prompt.kimi`                    | `native`        | runs as in standalone OpenCode                             | -     | S11                |
 | `opencode.prompt.meta`                    | `native`        | runs as in standalone OpenCode                             | -     | S11                |
 | `opencode.prompt.openai`                  | `native`        | runs as in standalone OpenCode                             | -     | S11                |
 | `opencode.prompt.verbosity`               | `native`        | runs as in standalone OpenCode                             | -     | S11                |
@@ -1533,8 +1584,10 @@ skills itself as sanitized copies (T17).
 | `opencode.provider.dynamic`               | `native`        | runs as in standalone OpenCode                             | -     | S11                |
 | `opencode.provider.github.copilot`        | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
 | `opencode.provider.gitlab`                | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.google-ai-plan`        | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
 | `opencode.provider.google.vertex`         | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
 | `opencode.provider.kilo`                  | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
+| `opencode.provider.litellm`               | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
 | `opencode.provider.llmgateway`            | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
 | `opencode.provider.lmstudio`              | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
 | `opencode.provider.modal`                 | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
@@ -1555,8 +1608,12 @@ skills itself as sanitized copies (T17).
 | `opencode.skill`                          | `native`        | runs as in standalone OpenCode                             | -     | T17                |
 | `opencode.tool.artifact`                  | `refused`       | `experimental-unadmitted`                                  | #4271 | C05                |
 | `opencode.tool.automation`                | `native`        | runs as in standalone OpenCode                             | -     | C09                |
+| `opencode.tool.cancel`                    | `refused`       | `not-yet-implemented`                                      | #4679 | T13, T16           |
 | `opencode.tool.cd`                        | `refused`       | `keiko-owns-workspace-binding`                             | #4546 | S18                |
+| `opencode.tool.classify`                  | `refused`       | `experimental-unadmitted`                                  | #4679 | S11                |
+| `opencode.tool.codemode-agents`           | `refused`       | `experimental-unadmitted`                                  | #4679 | T16, T21           |
 | `opencode.tool.edit`                      | `native`        | runs as in standalone OpenCode                             | -     | T05                |
+| `opencode.tool.env-secret`                | `refused`       | `keiko-owns-credentials`                                   | #4679 | S11                |
 | `opencode.tool.glob`                      | `native`        | runs as in standalone OpenCode                             | -     | T03                |
 | `opencode.tool.grep`                      | `native`        | runs as in standalone OpenCode                             | -     | T04                |
 | `opencode.tool.image-generate`            | `refused`       | `experimental-unadmitted`                                  | #4271 | C05                |

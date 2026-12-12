@@ -1,6 +1,6 @@
 /**
  * The private SQLite schema the pinned OpenCode runtime's own migrations create, derived from the
- * producer: a fresh admitted 2.4.2 server's `opencode.db`, every table (SQLite's internal `sqlite_*` tables
+ * producer: a fresh admitted server's `opencode.db`, every table (SQLite's internal `sqlite_*` tables
  * excepted) with its complete column set. `opencodeNativeSessionResume.real.test.ts` proves that the
  * database of a real settled run still has exactly this schema.
  *
@@ -243,6 +243,76 @@ const OPENCODE_2_4_2_PERSISTENCE_SCHEMA: OpenCodePersistenceSchema = Object.free
   ],
 });
 
+/**
+ * The 2.5.1 schema: 2.4.2 plus published artifacts, the second blob catalog, the Code Mode REPL
+ * state, project environment secrets and synchronized spaces (2.4.3 to 2.5.1), and the inbox's
+ * wake-on-restart flag.
+ */
+const OPENCODE_2_5_1_PERSISTENCE_SCHEMA: OpenCodePersistenceSchema = Object.freeze({
+  ...OPENCODE_2_4_2_PERSISTENCE_SCHEMA,
+  artifact: [
+    "destination",
+    "directory",
+    "entry",
+    "id",
+    "manifest",
+    "project_id",
+    "provider",
+    "receipt",
+    "session_id",
+    "time_created",
+    "time_updated",
+    "title",
+    "url",
+    "visibility",
+  ],
+  blob_v2: [
+    "bytes",
+    "duration_ms",
+    "hash",
+    "height",
+    "id",
+    "metadata",
+    "mime",
+    "name",
+    "session_id",
+    "time_created",
+    "time_updated",
+    "width",
+  ],
+  codemode_repl_blob: ["bytes", "data", "hash"],
+  codemode_repl_blob_ref: ["hash", "session_id"],
+  codemode_repl_session: [
+    "bytes",
+    "metadata",
+    "root_blob",
+    "session_id",
+    "time_updated",
+    "visible_seq",
+  ],
+  env_secret: [
+    "id",
+    "name",
+    "project_id",
+    "scope",
+    "scope_key",
+    "time_created",
+    "time_updated",
+    "value",
+  ],
+  session_inbox: [
+    "delivery",
+    "enqueued_seq",
+    "id",
+    "payload",
+    "session_id",
+    "time_created",
+    "type",
+    "wake_on_restart",
+  ],
+  space: ["key", "revision", "space", "value"],
+});
+
 const OPENCODE_BASE_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.freeze({
   permission: "grant",
   credential: "credential",
@@ -280,13 +350,29 @@ const OPENCODE_2_4_2_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.fre
   session_part: "session-state",
 });
 
+/**
+ * Which rows refuse a retained 2.5.1 copy. An environment secret is a credential; published
+ * artifacts, the second blob catalog, the Code Mode REPL state and spaces are state Keiko does not
+ * model, so any row refuses the copy.
+ */
+const OPENCODE_2_5_1_TABLE_CLASSES: OpenCodePersistenceTableClasses = Object.freeze({
+  ...OPENCODE_2_4_2_TABLE_CLASSES,
+  artifact: "unknown-state",
+  blob_v2: "unknown-state",
+  codemode_repl_blob: "unknown-state",
+  codemode_repl_blob_ref: "unknown-state",
+  codemode_repl_session: "unknown-state",
+  env_secret: "credential",
+  space: "unknown-state",
+});
+
 export const OPENCODE_PERSISTENCE_TABLE_CLASSES: Readonly<
   Record<string, OpenCodePersistenceTableClasses>
 > = Object.freeze({
-  "2.4.2": OPENCODE_2_4_2_TABLE_CLASSES,
+  "2.5.1": OPENCODE_2_5_1_TABLE_CLASSES,
 });
 
 export const OPENCODE_PERSISTENCE_SCHEMAS: Readonly<Record<string, OpenCodePersistenceSchema>> =
   Object.freeze({
-    "2.4.2": OPENCODE_2_4_2_PERSISTENCE_SCHEMA,
+    "2.5.1": OPENCODE_2_5_1_PERSISTENCE_SCHEMA,
   });

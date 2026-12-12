@@ -226,6 +226,13 @@ export const OPENCODE_WITHHELD_BUILT_IN_PLUGINS = Object.freeze([
   "opencode.tool.session-search",
   "opencode.tool.video-generate",
   "opencode.tools.mcp-events",
+  // 2.4.3 to 2.5.1 (#4679): a tool that cancels background work, a classifier that makes model calls
+  // of its own, child agents started from a Code Mode program and a tool that asks for a secret into
+  // the producer's own secret store.
+  "opencode.tool.cancel",
+  "opencode.tool.classify",
+  "opencode.tool.codemode-agents",
+  "opencode.tool.env-secret",
 ]);
 
 /**
@@ -257,28 +264,38 @@ const OPENCODE_NATIVE_PLUGIN_REMOVALS = Object.freeze(
  * Experimental switches stated explicitly, so a changed producer default cannot open one. The
  * switches 2.4.x added (#4546) are each a capability with no owner in Keiko: console watches,
  * machines, home memory, the project overlay, the in-process API for Code Mode, the full-text
- * index, video generation and the producer's wildcard. `part_rows` stays the producer's default,
+ * index, video generation and the producer's wildcard. The switches 2.4.3 to 2.5.1 added (#4679) are
+ * closed the same way. `part_rows` stays the producer's default,
  * which is its storage format and no capability.
  */
 const OPENCODE_CLOSED_EXPERIMENTS = Object.freeze({
   all_flags: false,
   artifacts: false,
+  browser_stream_tunnel: false,
+  codemode_agents: false,
+  codemode_repl: false,
   codemode_vm: false,
   compaction_jobs: false,
   console_watches: false,
+  env_secrets: false,
   full_codemode: false,
   home_memory: false,
+  identities: false,
   image_generate: false,
+  litellm: false,
   // A session idle for an hour would otherwise unload the directory's plugins and tools under a
   // run Keiko still holds; Keiko alone bounds the runtime's lifetime.
   location_idle_timeout: false,
+  machine_relays: false,
   machines: false,
+  mcp_apps: false,
   mcp_skills: false,
   media_blob: false,
+  model_promotions: false,
   model_speeds: false,
   opencode_api: false,
   project_overlay: false,
-  recommended_api: false,
+  rich_media: false,
   sqlite_fts: false,
   video_generate: false,
 });
