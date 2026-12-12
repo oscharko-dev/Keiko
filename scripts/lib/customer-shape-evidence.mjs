@@ -518,25 +518,34 @@ function readIfPresent(path) {
 }
 
 // The writer seals a full active segment by linking it under the name without `.active` and then
-// unlinking the active name, so a segment listed as active can be sealed before it is read: its
-// whole content is then under the sealed name. Retention may delete a listed sealed segment; it is
-// then absent from the live log as well (#4673).
+// unlinking the active name, so a segment listed as active can be sealed before it is read. Its
+// sealed twin is probed first: once it exists the segment is sealed, whichever names remain, and
+// its last line is no longer in flight. Retention may delete a listed sealed segment; it is then
+// absent from the live log as well (#4673).
 function readListedSegment(logs, file) {
-  const text = readIfPresent(join(logs, file.name));
-  if (text !== undefined || file.kind !== "active") return text;
-  return readIfPresent(join(logs, file.name.replace(ACTIVE_SEGMENT_SUFFIX, ".jsonl")));
+  if (file.kind !== "active") {
+    const text = readIfPresent(join(logs, file.name));
+    return text === undefined ? undefined : { kind: file.kind, text };
+  }
+  const sealedPath = join(logs, file.name.replace(ACTIVE_SEGMENT_SUFFIX, ".jsonl"));
+  const sealed = readIfPresent(sealedPath);
+  if (sealed !== undefined) return { kind: "sealed", text: sealed };
+  const active = readIfPresent(join(logs, file.name));
+  if (active !== undefined) return { kind: "active", text: active };
+  const sealedSince = readIfPresent(sealedPath);
+  return sealedSince === undefined ? undefined : { kind: "sealed", text: sealedSince };
 }
 
 // The writer appends a record's newline only before the next record, and an active segment's
 // last line may still be in flight. Only that one line may be skipped; any other malformed line
 // fails the read.
-function parseSegmentLines(file, text) {
+function parseSegmentLines({ kind, text }) {
   const raw = text.split("\n").filter(Boolean);
   return raw.flatMap((line, index) => {
     try {
       return [JSON.parse(line)];
     } catch (error) {
-      if (file.kind === "active" && index === raw.length - 1) return [];
+      if (kind === "active" && index === raw.length - 1) return [];
       throw error;
     }
   });
@@ -548,7 +557,7 @@ export function activityLogLines(stateDir, { listNames = readdirSync } = {}) {
   return readableActivityLogFileNames(orderActivityLogFileNames(listNames(logs)))
     .filter((file) => file.kind === "active" || file.kind === "sealed")
     .flatMap((file) => {
-      const text = readListedSegment(logs, file);
-      return text === undefined ? [] : parseSegmentLines(file, text);
+      const segment = readListedSegment(logs, file);
+      return segment === undefined ? [] : parseSegmentLines(segment);
     });
 }
