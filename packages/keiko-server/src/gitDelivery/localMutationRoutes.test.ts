@@ -9,7 +9,15 @@
 //     prove evidence is recorded and the mutation never bypasses the kernel.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -1123,6 +1131,39 @@ describe("a branch switch of a checkout a Workbench uses", () => {
 
     expect(res.body).toMatchObject({ status: "failed", executionErrorCode: "conflict" });
     expect(adapter.calls()).toEqual([]);
+  });
+
+  // Codex review of #4681: the Git Client may name the checkout by its registered alias while the
+  // Workbench binds the real directory; string comparison let the switch through.
+  it("refuses a switch through a registered alias of the checkout a Workbench runs in", async () => {
+    const real = realpathSync(mkdtempSync(join(tmpdir(), "keiko-gd-real-")));
+    const alias = join(mkdtempSync(join(tmpdir(), "keiko-gd-alias-")), "checkout");
+    symlinkSync(real, alias, "dir");
+    const aliasId = store.createProject(alias).path;
+    const adapter = recordingAdapter();
+    const handler = createHandleLocalMutation(switchSpec, {
+      execution: seams({ adapterFactory: () => adapter.adapter }),
+    });
+
+    const res = await handler(
+      ctxFor(SWITCH, { schemaVersion: "1", projectId: aliasId, branchName: "feature/x" }),
+      deps({
+        ...workbenchIn(real, "run-executing"),
+        gitDeliveryAuthority: permittedGitDeliveryAuthority(
+          () => aliasId,
+          () => aliasId,
+          "autonomous-delivery",
+          LOCAL_BRANCH_AUTHORITY,
+        ),
+      }),
+    );
+
+    expect(res.body).toMatchObject({ status: "failed", executionErrorCode: "conflict" });
+    expect(adapter.calls()).toEqual([]);
+    const release = holdWorkbenchCheckout(alias);
+    expect(release).toBeDefined();
+    expect(holdWorkbenchCheckout(real)).toBeUndefined();
+    release?.();
   });
 
   it("gives the checkout back when the switch itself fails", async () => {
