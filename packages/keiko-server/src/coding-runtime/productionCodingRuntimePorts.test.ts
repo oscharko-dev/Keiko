@@ -2422,11 +2422,12 @@ describe("createProductionWorkbenchDescriptionDispatcher (#3401)", () => {
           Promise.resolve({ reference: "ref-1", snapshot: snapshotFixture() }),
         ),
         descriptionAuthority: port,
-        mintDescriptionAuthority: (request) => {
+        mintDescriptionAuthority: ({ correlationId, ...request }) => {
           grants.push(
             authority.mintGitDeliveryDescriptionAuthority({
               ...request,
               deploymentCeiling: "autonomous-delivery",
+              ...(correlationId === undefined ? {} : { correlationId }),
             }),
           );
         },
