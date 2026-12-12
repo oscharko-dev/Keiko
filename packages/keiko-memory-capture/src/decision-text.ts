@@ -13,7 +13,16 @@ const CHOICE_OPENERS = [
 const ENGLISH_ACTION_OPENER = /^i\s+(?:select(?:ed)?|pick(?:ed)?)\s+/iu;
 const GERMAN_ACTION_OPENER = /^ich\s+(?:nehme|nahm)\s+/iu;
 const PICKUP_OPENER = /^i\s+pick(?:ed)?\s+up\b/iu;
-const GERMAN_PERFECT_OPENER = /^ich\s+habe\s+mich\s+für\s+/iu;
+// Up to three words may stand before "für" ("Ich habe mich in diesem Sprint für Kork entschieden"),
+// but no negation or rejection: "Ich habe mich nicht für Kork entschieden" chooses nothing.
+const GERMAN_PERFECT_OPENER_RE = /^ich\s+habe\s+mich\s+((?:[\p{L}\p{N}-]+\s+){0,3}?)für\s+/iu;
+const GERMAN_PERFECT_REFUSAL_RE = /\b(?:nicht|nie|kein\p{L}*|gegen)\b/iu;
+
+function germanPerfectOpener(text: string): string | undefined {
+  const match = GERMAN_PERFECT_OPENER_RE.exec(text);
+  if (match === null || GERMAN_PERFECT_REFUSAL_RE.test(match[1] ?? "")) return undefined;
+  return match[0];
+}
 const GERMAN_PERFECT_CLOSER = /\bentschieden\b/iu;
 
 interface ChoiceOpening {
@@ -34,7 +43,7 @@ function finiteChoiceOpening(text: string): ChoiceOpening | undefined {
 function choiceOpening(text: string): ChoiceOpening | undefined {
   const finite = finiteChoiceOpening(text);
   if (finite !== undefined) return finite;
-  const perfect = GERMAN_PERFECT_OPENER.exec(text)?.[0];
+  const perfect = germanPerfectOpener(text);
   return perfect !== undefined && GERMAN_PERFECT_CLOSER.test(text.slice(perfect.length))
     ? { text: perfect, clear: true }
     : undefined;
@@ -62,7 +71,7 @@ function boundariesOf(sentence: string): readonly DecisionBoundary[] {
     if (
       unconditional ||
       finiteChoiceOpening(following) !== undefined ||
-      GERMAN_PERFECT_OPENER.test(following)
+      germanPerfectOpener(following) !== undefined
     ) {
       boundaries.push({ start: join.index, next, unconditional });
     }
@@ -254,13 +263,11 @@ const ONE_OFF_PHRASES: readonly (readonly string[])[] = [
   ["für", "jetzt"],
   ["für", "den", "moment"],
   ["gerade", "eben"],
-  ...["diese", "dieser", "diesen"].flatMap((article) =>
+  ...["diese", "dieser", "diesen", "dieses", "diesem"].flatMap((article) =>
     ["woche", "monat", "reise", "sprint", "wochenende"].map((noun) => [article, noun]),
   ),
 ];
 
-// A hyphenated compound ("one-time-only codes", "Nur-einmal-Feld") is one word, so a phrase inside an
-// option's name is no time limit of the choice.
 // "This time last year" dates the choice; it does not limit it.
 const DATING_FOLLOWERS: ReadonlySet<string> = new Set([
   "last",
@@ -368,6 +375,11 @@ function limitsOccasion(rest: readonly string[]): boolean {
   return LIMIT_OCCASION_OPENERS.has(rest[0] ?? "") && !opensOwnClause(rest);
 }
 
+/** Whether a segment set off from a choice starts a statement of its own (", this week we agreed"). */
+export function opensOwnStatement(segment: string): boolean {
+  return opensOwnClause(limitWords(segment));
+}
+
 /** Whether a segment set off from a choice names only an occasion (", for the demo"). */
 export function isLimitOccasion(segment: string): boolean {
   const words = limitWords(segment);
@@ -378,6 +390,8 @@ const ONE_OFF_PHRASE_KEYS: ReadonlySet<string> = new Set(
   ONE_OFF_PHRASES.map((phrase) => phrase.join(" ")),
 );
 
+// A hyphenated compound ("one-time-only codes", "Nur-einmal-Feld") is one word, so a phrase inside an
+// option's name is no time limit of the choice.
 // A hyphenated limit ("just-this-once") reads as its words where it limits the choice: at the end or
 // before its occasion. Before a noun ("one-time-only activation codes") it names the option.
 function limitWords(text: string): readonly string[] {

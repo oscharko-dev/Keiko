@@ -176,7 +176,7 @@ const MEMORY_EDIT_SETTLED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["updated", "not-found", "conflict"],
+      values: ["updated", "not-found", "refused", "conflict"],
     },
   },
   causal: "correlation",
@@ -190,7 +190,7 @@ const MEMORY_EDIT_SETTLED = defineActivityLogOperation({
 function logMemoryEditSettlement(
   ctx: RouteContext,
   attemptCount: number,
-  outcome: "updated" | "not-found" | "conflict",
+  outcome: "updated" | "not-found" | "refused" | "conflict",
 ): void {
   getServerLogger().info(() =>
     activityLogEvent(
@@ -1344,7 +1344,12 @@ export async function handleCorrectMemory(
   // the scoped read never decodes a memory outside the caller's scopes.
   const existing = vault.getMemory(id, authorizedMemoryScopes(deps, vault));
   if (existing === undefined) {
-    logMemoryEditSettlement(ctx, 1, "not-found");
+    // The log, unlike the answer, tells a refused correction from an unknown id.
+    logMemoryEditSettlement(
+      ctx,
+      1,
+      vault.getMemoryScope(id) === undefined ? "not-found" : "refused",
+    );
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   }
   if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {

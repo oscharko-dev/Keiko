@@ -207,6 +207,26 @@ function withCombinedSources(
   return base;
 }
 
+/**
+ * A changed decision is a new statement and rests on its own messages, but a detail it keeps
+ * unchanged ("I switched to wool because it is light" after "I chose cork because it is light")
+ * still names the message it was first stated in, and that message joins its sources (#4684).
+ */
+export function withKeptDetailSources(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): MemoryRecord {
+  const own = record.provenance.sourceMessageIds ?? [];
+  if (record.type !== "decision" || own.length === 0) return record;
+  const details = successorDetailSources(record, predecessor);
+  const kept = [...new Set(details.map((entry) => entry.sourceMessageId))];
+  const { detailSources: _own, ...base } = record.provenance;
+  const sourceMessageIds = [...own, ...kept.filter((id) => !own.includes(id))];
+  const named = details.length === 0 ? {} : { detailSources: details };
+  const provenance = { ...base, sourceMessageIds, ...named };
+  return validateMemoryProvenance(provenance).ok ? { ...record, provenance } : record;
+}
+
 // The messages the predecessor rests on that another live memory in the scope also rests on.
 function linkedSources(
   vault: MemoryVaultStore,
@@ -240,6 +260,6 @@ export function applyLearnedSupersession(
   const successor =
     basis === "details-added" || basis === "validity-changed"
       ? withRetainedFactState(record, predecessor, basis, linkedSources(vault, record, predecessor))
-      : record;
+      : withKeptDetailSources(record, predecessor);
   return supersedeMemoryFact(vault, successor, predecessor, seen);
 }

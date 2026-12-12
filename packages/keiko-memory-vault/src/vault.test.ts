@@ -1488,6 +1488,16 @@ describe("list filters", () => {
 
   it("stores the source of each decision detail and refuses one the record does not rest on", () => {
     const v = openVault(freshDir());
+    // The fields the Vault names when it refuses a record.
+    const refusal = (write: () => unknown): string => {
+      try {
+        write();
+      } catch (error) {
+        if (error instanceof MemoryStorageValidationError) return JSON.stringify(error.failures);
+        throw error;
+      }
+      return "";
+    };
     try {
       const decision = makeMemory({ id: "d" as MemoryId, type: "decision", body: "chose cork" });
       const base: MemoryRecord = {
@@ -1517,7 +1527,9 @@ describe("list filters", () => {
         ...provenance,
         detailSources: [{ detail: "reason", sourceMessageId: "m-9" }],
       };
-      expect(() => v.insertMemory({ ...base, id: "e" as MemoryId, provenance: stray })).toThrow();
+      expect(
+        refusal(() => v.insertMemory({ ...base, id: "e" as MemoryId, provenance: stray })),
+      ).toMatch(/detailSources/u);
       const twice = {
         ...provenance,
         detailSources: [
@@ -1525,16 +1537,52 @@ describe("list filters", () => {
           { detail: "reason", sourceMessageId: "m-2" },
         ],
       };
-      expect(() => v.insertMemory({ ...base, id: "f" as MemoryId, provenance: twice })).toThrow();
+      expect(
+        refusal(() => v.insertMemory({ ...base, id: "f" as MemoryId, provenance: twice })),
+      ).toMatch(/detailSources/u);
       // Only a decision names the messages of its details, and only of details it holds.
       const { payload: _payload, ...bare } = base;
-      expect(() => v.insertMemory({ ...bare, id: "g" as MemoryId, provenance })).toThrow();
+      expect(refusal(() => v.insertMemory({ ...bare, id: "g" as MemoryId, provenance }))).toMatch(
+        /detailSources/u,
+      );
       const fact = { ...base, id: "h" as MemoryId, type: "semantic-fact" as const, provenance };
-      expect(() => v.insertMemory(fact)).toThrow();
+      expect(refusal(() => v.insertMemory(fact))).toMatch(/detailSources/u);
+      const empty = {
+        ...fact,
+        id: "i" as MemoryId,
+        provenance: { ...provenance, detailSources: [] },
+      };
+      expect(refusal(() => v.insertMemory(empty))).toMatch(/detailSources/u);
     } finally {
       v.close();
     }
   });
+
+  it.each([["not json"], ['[{"detail":1}]']])(
+    "refuses to read stored detail sources it cannot parse (%s)",
+    (stored) => {
+      const dir = freshDir();
+      const v = openVault(dir);
+      v.insertMemory(makeMemory({ id: "kept" as MemoryId, body: "kept body" }));
+      v.close();
+      const db = new DatabaseSync(join(dir, MEMORY_DB_FILENAME));
+      try {
+        // A row written before schema v19 reads with no detail sources.
+        expect(
+          db.prepare("SELECT detail_sources_json FROM memories WHERE id = ?").get("kept"),
+        ).toEqual({ detail_sources_json: null });
+        db.prepare("UPDATE memories SET detail_sources_json = ? WHERE id = ?").run(stored, "kept");
+      } finally {
+        db.close();
+      }
+      const reopened = openVault(dir);
+      try {
+        expect(() => reopened.getMemory("kept" as MemoryId)).toThrow(/kept is unreadable/u);
+      } finally {
+        reopened.close();
+      }
+    },
+  );
 
   it("names the unreadable row id when a corrupt memory row breaks scoped listing", () => {
     const dir = freshDir();

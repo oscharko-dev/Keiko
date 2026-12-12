@@ -20,6 +20,7 @@ import {
   isLimitOccasion,
   isOneOffChoice,
   isOneOffOpening,
+  opensOwnStatement,
   opensWithOneOffPhrase,
   decisionClauseForEvidence,
   decisionClauses,
@@ -473,9 +474,6 @@ interface AdmittedFact {
   readonly confidence: number;
 }
 
-// When an admitted fact stops holding: null for no stated end, "ended" for one already over. A
-// choice for this one occasion ("this time", "nur heute") ends as it is made, whichever path proposed
-// it: a model item, a choice beside another, or one stated against an alternative.
 // The person's whole choice from the model's span on, with what follows it in the same decision
 // clause ("I chose the blue mug, just this once for the demonstration") and a time limit fronted
 // before it ("This time, I chose …"), so a clipped span keeps its time limit; a reason after it
@@ -536,13 +534,16 @@ const QUALIFIER_WORDS_MAX = 4;
 
 function isTimeQualifier(segment: string): boolean {
   const words = segment.trim().split(/\s+/u);
-  if (RELATIVE_OPENING_RE.test(segment.trim())) return false;
+  if (RELATIVE_OPENING_RE.test(segment.trim()) || opensOwnStatement(segment)) return false;
   return (
     opensWithOneOffPhrase(segment) ||
     (words.length <= QUALIFIER_WORDS_MAX && isOneOffChoice(segment))
   );
 }
 
+// When an admitted fact stops holding: null for no stated end, "ended" for one already over. A
+// choice for this one occasion ("this time", "nur heute") ends as it is made, whichever path proposed
+// it: a model item, a choice beside another, or one stated against an alternative.
 function admittedEnd(
   type: MemoryType,
   admission: {
@@ -983,20 +984,24 @@ function statedClaim(claim: string): string {
   return chosenOption(choice) === undefined ? claim : choice;
 }
 
-// The clauses a choice is made against: those beside it, up to the previous and the next choice. A
-// comparison beyond another choice is about that one.
-function comparisonContext(clauses: readonly string[], index: number): readonly string[] {
-  const claims = clauses.map((clause) => claimClause(clause));
-  const isChoice = (at: number): boolean => chosenOption(claims[at]?.trimEnd() ?? "") !== undefined;
+// The claims a choice is made against: those beside it, up to the previous and the next choice. A
+// comparison beyond another choice is about that one. Each claim is read once per turn.
+function comparisonContext(
+  claims: readonly string[],
+  choices: readonly boolean[],
+  index: number,
+): readonly string[] {
   let start = index;
-  while (start > 0 && !isChoice(start - 1)) start -= 1;
+  while (start > 0 && choices[start - 1] !== true) start -= 1;
   let end = index + 1;
-  while (end < claims.length && !isChoice(end)) end += 1;
+  while (end < claims.length && choices[end] !== true) end += 1;
   return [...claims.slice(start, index), ...claims.slice(index + 1, end)];
 }
 
 function statedChoices(sentences: readonly string[], input: SalienceInput): StatedChoices {
   const clauses = sentences.flatMap(decisionClauses).map((clause) => clause.trim());
+  const claims = clauses.map((clause) => claimClause(clause));
+  const isChoice = claims.map((claim) => chosenOption(claim.trimEnd()) !== undefined);
   const comparisons = new Map<string, string>();
   const choices = clauses.flatMap((clause, index) => {
     if (!balanced(clause)) return [];
@@ -1013,16 +1018,24 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     // comparison. A choice for this one time ("this time", "diesmal") is no lasting decision, and a
     // choice that could mean either option of a comparison in the turn ("the course" of two courses)
     // says too little.
-    if (comparisonContext(clauses, index).some((other) => choiceAmbiguousIn(other, option.key)))
-      return [];
+    const context = comparisonContext(claims, isChoice, index);
+    if (context.some((other) => choiceAmbiguousIn(other, option.key))) return [];
     const standsAlone = option.clear && !isOneOffChoice(claim);
     return [{ claim, evidence, standsAlone }];
   });
-  const items = choices
+  // A choice said twice in one turn is one choice, read once.
+  const said = new Set<string>();
+  const distinct = choices.filter(({ evidence }) => {
+    const key = evidence.normalize("NFC");
+    if (said.has(key)) return false;
+    said.add(key);
+    return true;
+  });
+  const items = distinct
     .filter(
       ({ claim, evidence, standsAlone }) =>
         standsAlone ||
-        choices.length > 1 ||
+        distinct.length > 1 ||
         CHOICE_ALTERNATIVE_RE.test(claim) ||
         comparisons.has(evidence.normalize("NFC")),
     )

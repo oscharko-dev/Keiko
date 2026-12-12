@@ -134,7 +134,8 @@ interface KnownFactSnapshot {
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
 }
 
-// The reason and comparison stored with a learned decision, read as recall reads them.
+// The reason and comparison stored with a learned decision, read as recall reads them. They stay in
+// the learner to compare a repeated decision's details; the model is shown none of them.
 function knownDecisionDetails(record: MemoryRecord): {
   readonly decisionDetails?: readonly KnownDecisionDetail[];
 } {
@@ -428,7 +429,7 @@ function personRefused(
 function duplicateReplacer(
   vault: MemoryVaultStore,
   trace: LearningTrace,
-  onDecision: (decision: LearnedRelationDecision) => void,
+  onDecision: SettledDecision,
 ): (record: MemoryRecord, duplicateOf: MemoryId) => MemoryRecord | undefined {
   return (record, duplicateOf) => {
     const seenFact = trace.seen.get(duplicateOf);
@@ -440,21 +441,30 @@ function duplicateReplacer(
   };
 }
 
+type SettledDecision = (
+  decision: LearnedRelationDecision,
+  confirmingSource?: ConfirmingSourceOutcome,
+) => void;
+
 function noveltyOptions(
   vault: MemoryVaultStore,
   relation: LearnedFactRelation,
   trace: LearningTrace,
-  onDecision: (decision: LearnedRelationDecision) => void,
+  onDecision: SettledDecision,
 ): NoveltyInsertOptions {
   const { seen } = trace;
   // The person may forget the turn while its embedding is computed.
   const refusedSinceStart = (record: MemoryRecord): MemoryCaptureSuppressionReason | null =>
     personRefused(vault, record, trace.statement);
+  // The duplicate is read from the Vault as it stands now, not from the learner's snapshot, so no
+  // stale state is confirmed. A decision said again also rests on this message.
   const confirmDuplicate = (id: MemoryId): void => {
-    const counted =
-      !restsOn(vault.getMemory(id), trace.sourceMessageId) &&
-      recordLearningConfirmation(vault, id, trace);
-    onDecision(counted ? "confirmed" : "merged");
+    if (restsOn(vault.getMemory(id), trace.sourceMessageId)) {
+      onDecision("merged");
+      return;
+    }
+    const counted = recordLearningConfirmation(vault, id, trace);
+    onDecision(counted ? "confirmed" : "merged", recordConfirmingSource(vault, id, trace));
   };
   const common = { signal: trace.signal, refusedSinceStart, confirmDuplicate };
   const replaceDuplicate = duplicateReplacer(vault, trace, onDecision);
@@ -647,12 +657,14 @@ async function persistCandidate(
   const admission = admitFreshMemoryCapture(deps, mode, outcome, record);
   if (admission.kind === "rejected") return refuse(admission.reason);
   let decision: LearnedRelationDecision = "new";
+  let confirmingSource: ConfirmingSourceOutcome | undefined;
   const outcomeOfInsert = await insertSalienceMemoryWithNoveltyGate(
     deps,
     vault,
     admission.record,
-    noveltyOptions(vault, outcome.relation, trace, (settled) => {
+    noveltyOptions(vault, outcome.relation, trace, (settled, source) => {
       decision = settled;
+      confirmingSource = source;
     }),
   );
   if (outcomeOfInsert.kind === "suppressed" || outcomeOfInsert.kind === "disabled") {
@@ -662,7 +674,7 @@ async function persistCandidate(
     recordRelation(outcome, "unconfirmed-dropped", trace);
     return { action: null, disposition: "none" };
   }
-  recordRelation(outcome, decision, trace);
+  recordRelation(outcome, decision, trace, confirmingSource);
   if (outcomeOfInsert.kind === "merged") {
     return { action: null, disposition: "merged" };
   }

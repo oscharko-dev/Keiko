@@ -169,20 +169,19 @@ function rejectedWords(words: readonly string[]): string {
 
 // A comma before a clause with its own subject ends a fronted alternative ("Instead of felt, I chose
 // wool", "Statt Filz, ich wähle Wolle"; with the German verb first, "Statt Filz, habe ich Wolle
-// gewählt"). A comma before anything else may go on with the list ("over felt, slate and tile").
-// A relative clause ("…, den ich nicht mag") describes the rejected option and starts no clause.
+// gewählt"). After the choice the same comma may set off an aside, so the list goes on there ("cork
+// over felt, I should add, and wool"), as it does before anything else ("over felt, slate and
+// tile"). A relative clause ("…, den ich nicht mag") describes the rejected option and starts no
+// clause.
 const INVERTED_SUBJECTS = new Set(["ich", "wir"]);
 const RELATIVE_WORDS = new Set(["der", "die", "das", "den", "dem", "denen", "dessen", "deren"]);
 RELATIVE_WORDS.add("welche").add("welcher").add("welches").add("welchen").add("welchem");
 
 function opensClause(words: readonly string[], index: number): boolean {
   const next = words[index + 1] ?? "";
-  if (CLAUSE_STARTS.has(next)) return true;
-  return (
-    words[index] === LIST_COMMA &&
-    !RELATIVE_WORDS.has(next) &&
-    INVERTED_SUBJECTS.has(words[index + 2] ?? "")
-  );
+  if (words[index] !== LIST_COMMA) return CLAUSE_STARTS.has(next);
+  if (!ALTERNATIVE_MARKERS.has(words[0] ?? "") || RELATIVE_WORDS.has(next)) return false;
+  return CLAUSE_STARTS.has(next) || INVERTED_SUBJECTS.has(words[index + 2] ?? "");
 }
 
 function endsOption(words: readonly string[], index: number): boolean {
