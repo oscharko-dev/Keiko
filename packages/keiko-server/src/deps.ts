@@ -340,6 +340,10 @@ import {
 import { createBrowserSessionManager, type BrowserSessionManager } from "@oscharko-dev/keiko-tools";
 import { MemoryStorageError, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  PARALLEL_SESSION_LIMIT_ENV,
+  parseParallelSessionLimit,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { CapturePolicyOptions } from "@oscharko-dev/keiko-memory-capture";
 import type {
   MemoryRecord,
@@ -1408,6 +1412,11 @@ export interface UiHandlerDeps
   // legacy tests that do not exercise the active-binding routes keep their fixtures unchanged;
   // production wiring composes it over the same DatabaseSync handle as the #445 instance store.
   readonly workspaceLifecycle?: WorkspaceLifecycleService | undefined;
+  // Owner decision 2026-12-12 (parallel Coding Workbenches): the dependency view of each further
+  // Workbench slot (1..limit-1), keyed by slot. Each view is this graph with that slot's own
+  // workspace lifecycle, runtime host, orchestrator and run authority in place; `workbench-slots.ts`
+  // picks one per request. Absent where the composition holds only the one Workbench.
+  readonly workbenchSlotDeps?: ReadonlyMap<number, UiHandlerDeps> | undefined;
   // Issue #447 (Epic #443, ADR-0091) — startup reconciliation + controlled repair services. Optional
   // so legacy tests that do not exercise the reconciliation/repair routes keep their fixtures
   // unchanged; production composes them over the same store/pointer/adapter as #445/#446.
@@ -3211,6 +3220,22 @@ interface ComposedPersistence {
   // over the SAME DatabaseSync handle. Undefined only when a UiStore is injected without also
   // supplying one (mirrors `codingRuntimeSnapshotStore`'s own injection contract above).
   readonly codingRuntimeDescriptionJobStore: CodingRuntimeDescriptionJobStore | undefined;
+  // Owner decision 2026-12-12 (parallel Coding Workbenches): the stores one more Workbench slot
+  // owns over the SAME handle -- its own active-workspace pointer and its own live-run slot.
+  // Undefined when a UiStore is injected, which keeps such a composition to the one Workbench.
+  readonly workbenchSlotStores?: ((slot: number) => WorkbenchSlotStores) | undefined;
+}
+
+interface WorkbenchSlotStores {
+  readonly activeWorkspacePointerStore: ActiveWorkspacePointerStore;
+  readonly codingRuntimeSnapshotStore: CodingRuntimeSnapshotStore;
+}
+
+function workbenchSlotStoresOver(db: DatabaseSync): (slot: number) => WorkbenchSlotStores {
+  return (slot) => ({
+    activeWorkspacePointerStore: buildActiveWorkspacePointerStoreOverDatabase(db, slot),
+    codingRuntimeSnapshotStore: createCodingRuntimeSnapshotStore(db, slot),
+  });
 }
 
 // A `UiStoreSchemaVersionError` or unrecoverable corruption here crashes startup — correctly: this
@@ -3252,6 +3277,20 @@ function privateUiStore(
   return buildUiStoreOverDatabase(db, { redactString, redactContentString });
 }
 
+// Idempotent: SIGTERM/SIGINT and the runUiCli finally block may both reach it.
+function idempotentDatabaseClose(db: DatabaseSync): () => void {
+  let closed = false;
+  return (): void => {
+    if (closed) return;
+    closed = true;
+    try {
+      db.close();
+    } catch {
+      // Already closed by the runtime — nothing to release.
+    }
+  };
+}
+
 function composePersistence(
   injected: UiStore | undefined,
   injectedCodingRuntimeSnapshots: CodingRuntimeSnapshotStore | undefined,
@@ -3283,24 +3322,14 @@ function composePersistence(
     }),
     store: createRelationshipStorePort({ db, redactString }),
   };
-  // Idempotent: SIGTERM/SIGINT and the runUiCli finally block may both reach it.
-  let closed = false;
-  const dispose = (): void => {
-    if (closed) return;
-    closed = true;
-    try {
-      db.close();
-    } catch {
-      // Already closed by the runtime — nothing to release.
-    }
-  };
   return {
     store,
-    dispose,
+    dispose: idempotentDatabaseClose(db),
     relationship,
     workspaceInstanceStore: buildWorkspaceInstanceStoreOverDatabase(db),
     activeWorkspacePointerStore: buildActiveWorkspacePointerStoreOverDatabase(db),
     codingRuntimeSnapshotStore: createCodingRuntimeSnapshotStore(db),
+    workbenchSlotStores: workbenchSlotStoresOver(db),
     codingRuntimeDescriptionJobStore: createCodingRuntimeDescriptionJobStore(db),
   };
 }
@@ -4663,6 +4692,14 @@ interface PersistenceBundle {
   readonly preferredProjectPath: string | undefined;
   readonly codingRuntimeSnapshotStore: CodingRuntimeSnapshotStore | undefined;
   readonly codingRuntimeDescriptionJobStore: CodingRuntimeDescriptionJobStore | undefined;
+  // The task-workspace lifecycle and live-run store of one more Coding Workbench slot (1..15);
+  // absent where the composition can hold only the one Workbench.
+  readonly workbenchSlot?: ((slot: number) => WorkbenchSlotPersistence | undefined) | undefined;
+}
+
+interface WorkbenchSlotPersistence {
+  readonly workspaceLifecycle: WorkspaceLifecycleService;
+  readonly codingRuntimeSnapshotStore: CodingRuntimeSnapshotStore;
 }
 
 // The optional correlationId is threaded by the callers that have one in scope — the verification
@@ -4807,17 +4844,13 @@ function composeCoreTaskWorkspaceServices(
   };
 }
 
-type ComposeTaskWorkspaceServicesArgs = Omit<ComposeCoreTaskWorkspaceServicesArgs, "mutex">;
-
+// One shared in-process mutex registry across ALL mutating task-workspace services (#449, ADR-0093 D1):
+// provisioning, lifecycle, repair, and cleanup must serialize against each other on the same `ws:`
+// keyspace, so they receive the SAME registry instance -- and so does every Workbench slot's
+// lifecycle. Read-only services (reconciliation, health) do not take it.
 function composeTaskWorkspaceServices(
-  args: ComposeTaskWorkspaceServicesArgs,
+  composedArgs: ComposeCoreTaskWorkspaceServicesArgs,
 ): TaskWorkspaceServices {
-  // One shared in-process mutex registry across ALL mutating task-workspace services (#449, ADR-0093 D1):
-  // provisioning, lifecycle, repair, and cleanup must serialize against each other on the same `ws:`
-  // keyspace, so they receive the SAME registry instance. Read-only services (reconciliation, health) do
-  // not take it.
-  const mutex = createWorkspaceMutexRegistry();
-  const composedArgs = { ...args, mutex };
   return {
     ...composeCoreTaskWorkspaceServices(composedArgs),
     ...composeHealthAndCleanup(composedArgs),
@@ -4832,20 +4865,10 @@ function composePersistenceTaskWorkspaceServices(
   redactString: (value: string) => string,
 ): {
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
-  readonly services: TaskWorkspaceServices;
+  readonly services: TaskWorkspaceServices & Pick<PersistenceBundle, "workbenchSlot">;
 } {
-  // The managed root is handed to script trust so a managed task worktree — a registered project
-  // below `<stateDir>/ui/task-workspaces`, i.e. below the `.keiko` segment the user-workspace root
-  // rules deny — resolves as its own workspace root. Without it every grant, status read and
-  // repository-derived trust for a worktree failed closed, and binding a trusted repository ended
-  // in PROVISIONING_FAILED on a default installation.
-  const workspaceScriptTrust =
-    options.workspaceScriptTrust ??
-    createWorkspaceScriptTrustService({
-      store: persistence.store,
-      managedRoot: resolveManagedWorktreeRoot(resolvedUiDbPath),
-      activityLog: options.activityLog ?? processServerLogSink(),
-    });
+  const workspaceScriptTrust = composedWorkspaceScriptTrust(options, persistence, resolvedUiDbPath);
+  const mutex = createWorkspaceMutexRegistry();
   const services = composeTaskWorkspaceServices({
     options,
     workspaceInstanceStore: persistence.workspaceInstanceStore,
@@ -4855,18 +4878,100 @@ function composePersistenceTaskWorkspaceServices(
     resolvedUiDbPath,
     evidenceStore,
     redactString,
+    mutex,
   });
+  const evidence = localCheckoutEvidence(options, evidenceStore, redactString);
   return {
     workspaceScriptTrust,
     services: {
       ...services,
-      workspaceLifecycle: withOptionalLocalCheckout(persistence, services, {
-        evidenceStore,
-        redactString,
-        now: () => Date.now(),
-        activityLog: options.activityLog,
+      workspaceLifecycle: withOptionalLocalCheckout(
+        persistence,
+        persistence.activeWorkspacePointerStore,
+        services.workspaceLifecycle,
+        evidence,
+      ),
+      workbenchSlot: workbenchSlotPersistence({
+        options,
+        persistence,
+        provisioning: services.workspaceProvisioning,
+        resolvedUiDbPath,
+        evidence,
+        mutex,
       }),
     },
+  };
+}
+
+// The managed root is handed to script trust so a managed task worktree — a registered project
+// below `<stateDir>/ui/task-workspaces`, i.e. below the `.keiko` segment the user-workspace root
+// rules deny — resolves as its own workspace root. Without it every grant, status read and
+// repository-derived trust for a worktree failed closed, and binding a trusted repository ended
+// in PROVISIONING_FAILED on a default installation.
+function composedWorkspaceScriptTrust(
+  options: BuildHandlerDepsOptions,
+  persistence: ComposedPersistence,
+  resolvedUiDbPath: string,
+): WorkspaceScriptTrustService {
+  return (
+    options.workspaceScriptTrust ??
+    createWorkspaceScriptTrustService({
+      store: persistence.store,
+      managedRoot: resolveManagedWorktreeRoot(resolvedUiDbPath),
+      activityLog: options.activityLog ?? processServerLogSink(),
+    })
+  );
+}
+
+function localCheckoutEvidence(
+  options: BuildHandlerDepsOptions,
+  evidenceStore: EvidenceStore,
+  redactString: (value: string) => string,
+): LocalCheckoutEvidenceDeps {
+  return { evidenceStore, redactString, now: () => Date.now(), activityLog: options.activityLog };
+}
+
+interface WorkbenchSlotPersistenceArgs {
+  readonly options: BuildHandlerDepsOptions;
+  readonly persistence: ComposedPersistence;
+  readonly provisioning: WorkspaceProvisioningService | undefined;
+  readonly resolvedUiDbPath: string;
+  readonly evidence: LocalCheckoutEvidenceDeps;
+  readonly mutex: WorkspaceMutexRegistry;
+}
+
+// Owner decision 2026-12-12: each further Coding Workbench is today's Workbench again -- the same
+// lifecycle over the same instance store, provisioning and mutex, with its own active pointer and
+// its own live-run slot. An injected lifecycle or store keeps the composition to one Workbench.
+function workbenchSlotPersistence(
+  args: WorkbenchSlotPersistenceArgs,
+): PersistenceBundle["workbenchSlot"] {
+  const { persistence, options } = args;
+  const slotStores = persistence.workbenchSlotStores;
+  if (slotStores === undefined || options.workspaceLifecycle !== undefined) return undefined;
+  return (slot): WorkbenchSlotPersistence | undefined => {
+    const stores = slotStores(slot);
+    const lifecycle = withOptionalLocalCheckout(
+      persistence,
+      stores.activeWorkspacePointerStore,
+      buildWorkspaceLifecycle({
+        options,
+        instanceStore: persistence.workspaceInstanceStore,
+        activePointerStore: stores.activeWorkspacePointerStore,
+        provisioning: args.provisioning,
+        resolvedUiDbPath: args.resolvedUiDbPath,
+        evidenceStore: args.evidence.evidenceStore,
+        redactString: args.evidence.redactString,
+        mutex: args.mutex,
+      }),
+      args.evidence,
+    );
+    return lifecycle === undefined
+      ? undefined
+      : {
+          workspaceLifecycle: lifecycle,
+          codingRuntimeSnapshotStore: stores.codingRuntimeSnapshotStore,
+        };
   };
 }
 
@@ -4922,18 +5027,19 @@ function buildPersistenceBundle(
 
 function withOptionalLocalCheckout(
   persistence: ComposedPersistence,
-  services: TaskWorkspaceServices,
+  pointerStore: ActiveWorkspacePointerStore | undefined,
+  lifecycle: WorkspaceLifecycleService | undefined,
   evidence: LocalCheckoutEvidenceDeps,
-): TaskWorkspaceServices["workspaceLifecycle"] {
+): WorkspaceLifecycleService | undefined {
   if (
-    services.workspaceLifecycle === undefined ||
-    persistence.activeWorkspacePointerStore === undefined ||
+    lifecycle === undefined ||
+    pointerStore === undefined ||
     persistence.workspaceInstanceStore === undefined
   )
-    return services.workspaceLifecycle;
+    return lifecycle;
   return withLocalCheckout(
-    services.workspaceLifecycle,
-    persistence.activeWorkspacePointerStore,
+    lifecycle,
+    pointerStore,
     persistence.store,
     persistence.workspaceInstanceStore,
     evidence,
@@ -5450,6 +5556,8 @@ interface UiHandlerRuntimeServices {
     ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
   readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
   readonly workspaceLifecycle: WorkspaceLifecycleService | undefined;
+  // Owner decision 2026-12-12: the further Coding Workbench slots, each today's Workbench again.
+  readonly workbenchSlots: readonly WorkbenchSlotServices[];
 }
 
 // Relayed MCP requests leave through Keiko's own egress configuration (proxy and CA).
@@ -5618,9 +5726,56 @@ function finishAssembledUiHandlerDeps(
   installCodingJiraPods(deps, runtimeArgs.codingJiraPods);
   installCodingGitHubPods(deps, runtimeArgs.codingGitHubPods);
   installLauncherBrowserClose(deps);
-  return installConversationReadinessInitialization(
-    installChatToolCatalogs(deps, runtimeArgs.options),
+  return installWorkbenchSlotDeps(
+    services,
+    installConversationReadinessInitialization(installChatToolCatalogs(deps, runtimeArgs.options)),
+    prDescriptionGeneration,
   );
+}
+
+// Owner decision 2026-12-12: one dependency view per further Coding Workbench, made once the graph
+// is complete so each view carries every service the graph installed. A view differs from the graph
+// only in the Workbench's own services; routes read it exactly as they read the graph.
+function installWorkbenchSlotDeps(
+  services: UiHandlerRuntimeServices,
+  deps: UiHandlerDeps,
+  prDescriptionGeneration: ReturnType<typeof createProductionPrDescriptionGeneration>,
+): UiHandlerDeps {
+  if (services.workbenchSlots.length === 0) return deps;
+  const views = new Map<number, UiHandlerDeps>();
+  for (const slot of services.workbenchSlots) {
+    views.set(slot.slot, workbenchSlotView(services, slot, deps, prDescriptionGeneration));
+  }
+  return Object.assign(deps, { workbenchSlotDeps: views });
+}
+
+function workbenchSlotView(
+  services: UiHandlerRuntimeServices,
+  slot: WorkbenchSlotServices,
+  base: UiHandlerDeps,
+  prDescriptionGeneration: ReturnType<typeof createProductionPrDescriptionGeneration>,
+): UiHandlerDeps {
+  const snapshots = slot.args.bundle.codingRuntimeSnapshotStore;
+  const view: UiHandlerDeps = {
+    ...base,
+    ...buildCodingRuntimeControlPlaneDeps(slot.codingRuntimeControlPlane, slot.runtimeComposition),
+    codingAppSessionChannel: slot.codingAppSessionChannel,
+    codingSidecarGatewayEvidenceAggregator: codingSidecarGatewayEvidenceRecorder(
+      services.codingRuntimeEvidenceAggregator,
+      slot.codingRuntimeControlPlane?.eventHub,
+    ),
+    ...buildWorkspaceLifecycleDependency(slot.workspaceLifecycle),
+    ...(snapshots === undefined ? {} : { codingRuntimeSnapshotStore: snapshots }),
+  };
+  attachWorkbenchDescriptionSupport(
+    slot.args,
+    slot.codingRuntimeControlPlane,
+    services.gitChangeSnapshotService,
+    prDescriptionGeneration,
+    view,
+  );
+  attachRepositorySemanticSearch(slot.codingRuntimeControlPlane, view);
+  return view;
 }
 
 // Owner decision 2026-10-30: a Coding run started with a Jira Pod reaches the Pod's tools through
@@ -5780,63 +5935,163 @@ function assembleUiHandlerRuntimeServices(
   );
   const peripherals = buildAssemblyPeripherals(args, dapRuntime);
   const dapProduction = composeDapRuntime(args, peripherals, dapRuntime);
-  const codingRuntimeCeiling = resolveCodingRuntimeDeploymentCeiling(args.options);
+  const shared: WorkbenchSlotSharedServices = {
+    peripherals,
+    codingRuntimeEvidenceAggregator,
+    codingRuntimeCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
+    mutationPorts: createRuntimeMutationPorts(),
+    channel: codingAppSessionChannelBase(args),
+  };
+  const primary = buildWorkbenchSlotServices(args, shared, 0);
+  return {
+    dapRuntime,
+    gitChangeSnapshotService: createGitChangeSnapshotService({ logSink: processServerLogSink() }),
+    codingRuntimeEvidenceAggregator,
+    peripherals,
+    dapProduction,
+    codingRuntimeCeiling: shared.codingRuntimeCeiling,
+    runtimeComposition: primary.runtimeComposition,
+    codingRuntimeControlPlane: primary.codingRuntimeControlPlane,
+    codingAppSessionChannel: primary.codingAppSessionChannel,
+    workspaceLifecycle: primary.workspaceLifecycle,
+    workbenchSlots: buildFurtherWorkbenchSlots(args, shared),
+  };
+}
+
+// What every Coding Workbench slot shares: the command and verification runners, the run evidence
+// aggregator, the deployment ceiling, the Editor mutation lease broker and the app-session registry
+// that pairs the person's browser. Everything a run is bound to is the slot's own.
+interface WorkbenchSlotSharedServices {
+  readonly peripherals: PeripheralManagers;
+  readonly codingRuntimeEvidenceAggregator: ReturnType<
+    typeof createCodingRuntimeEvidenceAggregator
+  >;
+  readonly codingRuntimeCeiling: ReturnType<typeof resolveCodingRuntimeDeploymentCeiling>;
+  readonly mutationPorts: RuntimeMutationPorts;
+  readonly channel: CodingAppSessionChannelBase;
+}
+
+/** One Coding Workbench: today's Workbench services over the slot's own workspace and run stores. */
+interface WorkbenchSlotServices {
+  readonly slot: number;
+  readonly args: UiHandlerRuntimeAssemblyArgs;
+  readonly runtimeComposition: ReturnType<typeof productionRuntimeResolver>;
+  readonly codingRuntimeControlPlane:
+    ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
+  readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
+  readonly workspaceLifecycle: WorkspaceLifecycleService | undefined;
+}
+
+function buildWorkbenchSlotServices(
+  args: UiHandlerRuntimeAssemblyArgs,
+  shared: WorkbenchSlotSharedServices,
+  slot: number,
+): WorkbenchSlotServices {
+  const { peripherals } = shared;
   const runtimeComposition = productionRuntimeResolver(
     args,
     peripherals.commandRunner,
     peripherals.verificationRunner,
     peripherals.editorSettingsControl,
-    codingRuntimeEvidenceAggregator,
-    codingRuntimeCeiling,
+    shared.codingRuntimeEvidenceAggregator,
+    shared.codingRuntimeCeiling,
+    { workbenchSlot: slot, mutationPorts: shared.mutationPorts },
   );
   const codingRuntimeHost = resolveAssemblyCodingRuntimeHost(args, runtimeComposition);
   const codingRuntimeControlPlane = buildUiCodingRuntimeControlPlane(
     args,
-    codingRuntimeEvidenceAggregator,
+    shared.codingRuntimeEvidenceAggregator,
     codingRuntimeHost,
     peripherals.memoryVault,
     runtimeComposition.runtimeVersion,
-  );
-  const gitChangeSnapshotService = createGitChangeSnapshotService({
-    logSink: processServerLogSink(),
-  });
-  const codingAppSessionChannel = buildAssemblyCodingAppSessionChannel(
-    args,
-    codingRuntimeControlPlane,
-  );
-  const workspaceLifecycle = activityAwareWorkspaceLifecycle(
-    args.bundle.workspaceLifecycle,
-    codingRuntimeControlPlane?.safeActivityProjection,
+    slot,
   );
   return {
-    dapRuntime,
-    gitChangeSnapshotService,
-    codingRuntimeEvidenceAggregator,
-    peripherals,
-    dapProduction,
-    codingRuntimeCeiling,
+    slot,
+    args,
     runtimeComposition,
     codingRuntimeControlPlane,
-    codingAppSessionChannel,
-    workspaceLifecycle,
+    codingAppSessionChannel: codingAppSessionChannelFor(
+      args,
+      shared.channel,
+      codingRuntimeControlPlane,
+    ),
+    workspaceLifecycle: activityAwareWorkspaceLifecycle(
+      args.bundle.workspaceLifecycle,
+      codingRuntimeControlPlane?.safeActivityProjection,
+    ),
   };
 }
 
-function buildAssemblyCodingAppSessionChannel(
-  args: UiHandlerDepsAssemblyArgs,
-  codingRuntimeControlPlane: ReturnType<typeof createCodingRuntimeControlPlane> | undefined,
-): ReturnType<typeof createCodingAppSessionChannel> {
+// Owner decision 2026-12-12: up to the parallel-session limit of Coding Workbenches, slot 0 being
+// the one above. A composition with an injected runtime host, resolver or ports, or without the
+// node store, holds only that one Workbench: N copies of an injected singleton are not independent.
+function buildFurtherWorkbenchSlots(
+  args: UiHandlerRuntimeAssemblyArgs,
+  shared: WorkbenchSlotSharedServices,
+): readonly WorkbenchSlotServices[] {
+  const { options } = args;
+  const slotPersistence = args.bundle.workbenchSlot;
+  if (
+    slotPersistence === undefined ||
+    options.codingRuntimeHost !== undefined ||
+    options.codingRuntimeResolver !== undefined ||
+    options.codingRuntimeProductionPorts !== undefined
+  ) {
+    return [];
+  }
+  const limit = parseParallelSessionLimit(options.env[PARALLEL_SESSION_LIMIT_ENV]);
+  const slots: WorkbenchSlotServices[] = [];
+  for (let slot = 1; slot < limit; slot += 1) {
+    const persistence = slotPersistence(slot);
+    if (persistence === undefined) continue;
+    const slotArgs: UiHandlerRuntimeAssemblyArgs = {
+      ...args,
+      bundle: {
+        ...args.bundle,
+        workspaceLifecycle: persistence.workspaceLifecycle,
+        codingRuntimeSnapshotStore: persistence.codingRuntimeSnapshotStore,
+      },
+    };
+    slots.push(buildWorkbenchSlotServices(slotArgs, shared, slot));
+  }
+  return slots;
+}
+
+type CodingAppSessionChannelBase = Omit<
+  Parameters<typeof createCodingAppSessionChannel>[0],
+  "contentSource"
+>;
+
+// The one session registry that pairs the person's browser, shared by every Workbench slot's channel:
+// pairing once opens every Workbench, and each channel streams its own slot's run.
+function codingAppSessionChannelBase(args: UiHandlerDepsAssemblyArgs): CodingAppSessionChannelBase {
   const store = args.bundle.uiStore.browserApprovals;
   const registry = createSessionRegistry({
     activityLog: args.options.activityLog ?? processServerLogSink(),
     observeApprovalExpiry: store?.observeTime,
   });
-  return createCodingAppSessionChannel({
+  return {
     registry,
     browserApproval:
       store === undefined ? undefined : createBrowserApprovalService({ registry, store }),
     pairingPort:
       args.options.sessionPairingPort ?? resolveLauncherSessionPairingPort(args.options.env),
+    // KEIKO-0225: forward the operator diagnostic sink so mid-stream SSE listener failures
+    // (bare catch, backpressure `false`) surface as one redacted record per subscriber instead
+    // of being silently swallowed. #3099 P2: default to the stderr sink when no custom sink is
+    // wired, so the normal composition records SSE fan-out failures.
+    diagnostics: args.options.diagnostics ?? defaultServerDiagnosticSink,
+  };
+}
+
+function codingAppSessionChannelFor(
+  args: UiHandlerDepsAssemblyArgs,
+  base: CodingAppSessionChannelBase,
+  codingRuntimeControlPlane: ReturnType<typeof createCodingRuntimeControlPlane> | undefined,
+): ReturnType<typeof createCodingAppSessionChannel> {
+  return createCodingAppSessionChannel({
+    ...base,
     contentSource:
       args.options.codingAppSessionContentSource ??
       codingSafeActivityContentSource(
@@ -5844,13 +6099,6 @@ function buildAssemblyCodingAppSessionChannel(
         () => args.runtimeConfig.current()?.codingReasoningDisplay !== "off",
         () => runtimeRedactionSecrets(args.options.env, args.runtimeConfig, args.egress),
       ),
-    // KEIKO-0225: forward the operator diagnostic sink so mid-stream SSE listener failures
-    // (bare catch, backpressure `false`) surface as one redacted record per subscriber instead
-    // of being silently swallowed.
-    // #3099 P2 (KEIKO-0225 follow-up): default to the stderr sink when no custom sink is
-    // wired, so the normal `keiko ui` / `dev-bff` composition actually records SSE fan-out
-    // failures instead of silently no-op'ing recordSseFailure().
-    diagnostics: args.options.diagnostics ?? defaultServerDiagnosticSink,
   });
 }
 
@@ -5872,6 +6120,7 @@ function buildUiCodingRuntimeControlPlane(
   codingRuntimeHost: NonNullable<BuildHandlerDepsOptions["codingRuntimeHost"]> | undefined,
   memoryVault: MemoryVaultStore | undefined,
   runtimeVersion?: CodingWorkbenchRuntimeVersion,
+  workbenchSlot = 0,
 ): ReturnType<typeof createCodingRuntimeControlPlane> | undefined {
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
   const projectMemory =
@@ -5906,6 +6155,7 @@ function buildUiCodingRuntimeControlPlane(
     // failures instead of silently no-op'ing recordSseFailure().
     diagnostics: args.options.diagnostics ?? defaultServerDiagnosticSink,
     activityLog: processServerLogSink(),
+    workbenchSlot,
   });
 }
 
@@ -6565,17 +6815,24 @@ function codingRunTeardownSteps(
   services: UiHandlerRuntimeServices,
   correlationId: string,
 ): readonly (() => void)[] {
-  return [
+  return workbenchSlotsOf(services).flatMap((slot) => [
     (): void => {
-      services.codingRuntimeControlPlane?.safeActivityProjection?.purgeAll(
-        "shutdown",
-        correlationId,
-      );
+      slot.codingRuntimeControlPlane?.safeActivityProjection?.purgeAll("shutdown", correlationId);
     },
     (): void => {
-      abortCodingRunSessionLeases(services.codingAppSessionChannel);
+      abortCodingRunSessionLeases(slot.codingAppSessionChannel);
     },
-  ];
+  ]);
+}
+
+// Every Coding Workbench of the graph, slot 0 first.
+function workbenchSlotsOf(
+  services: UiHandlerRuntimeServices,
+): readonly Pick<
+  WorkbenchSlotServices,
+  "codingRuntimeControlPlane" | "codingAppSessionChannel" | "runtimeComposition"
+>[] {
+  return [services, ...services.workbenchSlots];
 }
 
 async function disposeRuntimeServices(
@@ -6589,9 +6846,9 @@ async function disposeRuntimeServices(
     (): void => {
       services.gitChangeSnapshotService.close();
     },
-    (): void => {
-      services.runtimeComposition.dispose?.();
-    },
+    ...workbenchSlotsOf(services).map((slot) => (): void => {
+      slot.runtimeComposition.dispose?.();
+    }),
     ...codingRunTeardownSteps(services, correlationId),
     async (): Promise<void> => {
       await shutdownHostLspPool();
@@ -6705,13 +6962,20 @@ function asTeardownError(reason: unknown): Error {
   return reason instanceof Error ? reason : new Error("Teardown failed.", { cause: reason });
 }
 
+// Every Workbench's run stops, concurrently; one refusal among them makes the whole stop refused.
 async function shutdownCodingRuntime(
   services: UiHandlerRuntimeServices,
   correlationId: string,
 ): Promise<Exclude<RuntimeShutdownOutcome, "faulted">> {
-  const orchestrator = services.codingRuntimeControlPlane?.orchestrator;
-  if (orchestrator === undefined) return "not-applicable";
-  return (await orchestrator.shutdown(correlationId)).ok ? "ended" : "refused";
+  const orchestrators = workbenchSlotsOf(services).flatMap((slot) => {
+    const orchestrator = slot.codingRuntimeControlPlane?.orchestrator;
+    return orchestrator === undefined ? [] : [orchestrator];
+  });
+  if (orchestrators.length === 0) return "not-applicable";
+  const outcomes = await Promise.all(
+    orchestrators.map((orchestrator) => orchestrator.shutdown(correlationId)),
+  );
+  return outcomes.every((outcome) => outcome.ok) ? "ended" : "refused";
 }
 
 function createUiHandlerDispose(
@@ -6790,7 +7054,9 @@ function runtimeShutdownStartState(services: UiHandlerRuntimeServices): {
 } {
   return {
     openSseStreamCount: currentOpenSseStreamCount(),
-    activeRunCount: services.codingRuntimeControlPlane?.orchestrator.hasLiveRun() === true ? 1 : 0,
+    activeRunCount: workbenchSlotsOf(services).filter(
+      (slot) => slot.codingRuntimeControlPlane?.orchestrator.hasLiveRun() === true,
+    ).length,
   };
 }
 
@@ -7002,8 +7268,12 @@ interface RuntimeEnvelopeBounds {
   readonly maxDurationMinutes: number;
 }
 
-function configuredRuntimeEnvelopeBounds(env: EnvSource): RuntimeEnvelopeBounds {
-  recordRetiredPromptTokenSetting(env);
+// Recorded by slot 0 alone, so the composition records it once however many Workbenches it holds.
+function configuredRuntimeEnvelopeBounds(
+  env: EnvSource,
+  workbenchSlot: number,
+): RuntimeEnvelopeBounds {
+  if (workbenchSlot === 0) recordRetiredPromptTokenSetting(env);
   return {
     maxDurationMinutes: configuredRuntimeMaxDurationMinutes(
       env.KEIKO_CODING_RUNTIME_MAX_DURATION_MINUTES,
@@ -7116,20 +7386,18 @@ function resolveProductionRuntimePorts(
   args: UiHandlerDepsAssemblyArgs,
   runtimeEvidence: Pick<CodingRuntimeEvidenceAggregator, "observe">,
   readiness: OpenCodeGatewayReadinessRegistry,
-  workspaceLifecycle: WorkspaceLifecycleService,
-  envelopeBounds: RuntimeEnvelopeBounds,
+  {
+    workspaceLifecycle,
+    envelopeBounds,
+    workbenchSlot,
+  }: {
+    readonly workspaceLifecycle: WorkspaceLifecycleService;
+    readonly envelopeBounds: RuntimeEnvelopeBounds;
+    readonly workbenchSlot: number;
+  },
 ): ProductionRuntimePortResolution {
-  const injectedPorts = args.options.codingRuntimeProductionPorts;
-  if (injectedPorts !== undefined) {
-    // A composition/test injection has no discovered artifact, so it may never claim platform
-    // qualification; it degrades to the weak class exactly as every other default here does.
-    return {
-      ports: injectedPorts,
-      unavailableReason: undefined,
-      evidenceClass: "functional-not-platform-qualified",
-      activated: false,
-    };
-  }
+  const injected = injectedRuntimePorts(args);
+  if (injected !== undefined) return injected;
   const activation = resolveProductionOpenCodeActivation({
     historyCapture: createNativeHistoryCapture(args.bundle.uiStore, processServerLogSink()),
     sessionContinuity: args.codingSessionContinuity,
@@ -7143,12 +7411,7 @@ function resolveProductionRuntimePorts(
     runtimeEvidence,
     gatewayReadiness: readiness,
     runtimeMaxDurationMs: runtimeMaxDurationMs(envelopeBounds.maxDurationMinutes),
-    resolveGatewayRunMetadata: (modelId) => {
-      const result = resolveCodingSafeSidecarGatewayProfile(args.runtimeConfig.current(), {
-        modelId,
-      });
-      return result.status === "available" ? result.runMetadata : undefined;
-    },
+    resolveGatewayRunMetadata: gatewayRunMetadataResolver(args.runtimeConfig),
     requiresCompleteReasoningHistory: completeReasoningHistoryPolicy(args.runtimeConfig),
     // #3903 AC1: the chat models a native run's agents may use; each one still has to resolve.
     gatewayCodingModelIds: (): readonly string[] => configuredChatModelIds(args),
@@ -7156,6 +7419,7 @@ function resolveProductionRuntimePorts(
     nativeWorktrees: nativeWorktreeProvisioning(workspaceLifecycle, args.bundle),
     nativeWebSearch: nativeWebSearchFor(args),
     resolveWorkspaceRoot: () => activeWorkspaceRoot(workspaceLifecycle),
+    workbenchSlot,
   });
   return {
     ports: activation.ports,
@@ -7163,6 +7427,33 @@ function resolveProductionRuntimePorts(
     evidenceClass: activation.evidenceClass,
     runtimeVersion: activation.runtimeVersion,
     activated: activation.ports !== undefined,
+  };
+}
+
+// A composition/test injection has no discovered artifact, so it may never claim platform
+// qualification; it degrades to the weak class exactly as every other default here does.
+function injectedRuntimePorts(
+  args: UiHandlerDepsAssemblyArgs,
+): ProductionRuntimePortResolution | undefined {
+  const ports = args.options.codingRuntimeProductionPorts;
+  return ports === undefined
+    ? undefined
+    : {
+        ports,
+        unavailableReason: undefined,
+        evidenceClass: "functional-not-platform-qualified",
+        activated: false,
+      };
+}
+
+function gatewayRunMetadataResolver(
+  runtimeConfig: RuntimeGatewayConfig,
+): NonNullable<
+  Parameters<typeof resolveProductionOpenCodeActivation>[0]["resolveGatewayRunMetadata"]
+> {
+  return (modelId) => {
+    const result = resolveCodingSafeSidecarGatewayProfile(runtimeConfig.current(), { modelId });
+    return result.status === "available" ? result.runMetadata : undefined;
   };
 }
 
@@ -7255,23 +7546,22 @@ function productionRuntimeResolver(
   editorSettingsControl: PeripheralManagers["editorSettingsControl"],
   runtimeEvidence: Pick<CodingRuntimeEvidenceAggregator, "observe">,
   deploymentCeiling: CodingWorkbenchMode,
+  slot: RuntimeSlotInput = { workbenchSlot: 0 },
 ): ProductionRuntimeComposition {
   const workspaceLifecycle = args.bundle.workspaceLifecycle;
   const managedTaskWorkspaceRoot = args.bundle.managedTaskWorkspaceRoot;
   if (workspaceLifecycle === undefined || managedTaskWorkspaceRoot === undefined) {
     return unqualifiedComposition("runtime-unqualified");
   }
-  const envelopeBounds = configuredRuntimeEnvelopeBounds(args.options.env);
+  const envelopeBounds = configuredRuntimeEnvelopeBounds(args.options.env, slot.workbenchSlot);
   // The Coding Workbench runs the original OpenCode service with its native tools (#3897); the
   // mapped `direct`/`code-mode` profiles remain selectable only through this server-owned value.
   const readiness = createOpenCodeGatewayReadinessRegistry(productionOpenCodeToolProfile());
-  const resolution = resolveProductionRuntimePorts(
-    args,
-    runtimeEvidence,
-    readiness,
+  const resolution = resolveProductionRuntimePorts(args, runtimeEvidence, readiness, {
     workspaceLifecycle,
     envelopeBounds,
-  );
+    workbenchSlot: slot.workbenchSlot,
+  });
   const ports = resolution.ports;
   if (ports === undefined) {
     return unqualifiedComposition(resolution.unavailableReason ?? "runtime-unqualified");
@@ -7279,7 +7569,7 @@ function productionRuntimeResolver(
   if (!materializedManagedRoot(managedTaskWorkspaceRoot, args.options.diagnostics)) {
     return unqualifiedComposition("runtime-unqualified");
   }
-  const mutationPorts = createRuntimeMutationPorts();
+  const mutationPorts = slot.mutationPorts ?? createRuntimeMutationPorts();
   return qualifiedProductionRuntimeComposition(
     qualifiedRuntimeResolver({
       args,
@@ -7316,6 +7606,14 @@ interface RuntimeMutationPorts {
     typeof createCodingRuntimeEditorMutationLeaseBroker
   >;
   readonly materializedPatches: MaterializedPatchRegistry;
+}
+
+// Which Workbench slot a runtime composition serves. Every slot shares one Editor mutation lease
+// broker and one materialized patch registry, so an Editor save coordinates with the run of
+// whichever Workbench holds that file -- the broker already keys its leases by run.
+interface RuntimeSlotInput {
+  readonly workbenchSlot: number;
+  readonly mutationPorts?: RuntimeMutationPorts | undefined;
 }
 
 function createRuntimeMutationPorts(): RuntimeMutationPorts {

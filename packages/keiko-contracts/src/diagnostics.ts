@@ -3152,6 +3152,22 @@ export function parseParallelSessionLimit(raw: string | undefined): number {
   return Math.min(parsed, MAX_PARALLEL_SESSION_LIMIT);
 }
 
+/**
+ * Which Coding Workbench a request belongs to: slot 0 is the first Workbench, each further one owns
+ * the next slot below the parallel-session limit. The Workbench names its slot in this header, or in
+ * the query parameter where a request cannot carry a header (an event stream). A request without
+ * either belongs to slot 0, as every request did before parallel Workbenches.
+ */
+export const WORKBENCH_SLOT_HEADER = "x-keiko-workbench-slot";
+export const WORKBENCH_SLOT_QUERY_PARAM = "workbenchSlot";
+
+/** A slot named on a request: a decimal integer from 0 below the maximum limit, else `undefined`. */
+export function parseWorkbenchSlot(raw: string | null | undefined): number | undefined {
+  if (raw === undefined || raw === null || !/^\d{1,2}$/u.test(raw)) return undefined;
+  const slot = Number.parseInt(raw, 10);
+  return slot < MAX_PARALLEL_SESSION_LIMIT ? slot : undefined;
+}
+
 /** The `GET /api/health` body. Readiness projections are additive; `status` stays server liveness. */
 export interface HealthResponse {
   readonly status: "ok";

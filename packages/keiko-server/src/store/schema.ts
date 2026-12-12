@@ -3789,7 +3789,15 @@ export const MIGRATIONS: readonly Migration[] = [
       set_at        TEXT NOT NULL,
       updated_at    TEXT NOT NULL,
       FOREIGN KEY (workspace_id) REFERENCES task_workspace_instances(workspace_id) ON DELETE CASCADE
-    ) STRICT;`,
+    ) STRICT;
+    -- One live run per Workbench slot instead of one per process. Rows written before V95 belong to
+    -- slot 0, the Workbench that existed then.
+    DROP INDEX uniq_coding_runtime_active_slot;
+    ALTER TABLE coding_runtime_snapshots ADD COLUMN workbench_slot INTEGER NOT NULL DEFAULT 0
+      CHECK (workbench_slot BETWEEN 0 AND 15);
+    CREATE UNIQUE INDEX uniq_coding_runtime_active_slot
+      ON coding_runtime_snapshots(workbench_slot)
+      WHERE terminal_at IS NULL;`,
   },
 ];
 

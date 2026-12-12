@@ -232,6 +232,12 @@ export interface CodingRuntimeControlPlaneInput {
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
   readonly repositoryInstructions?:
     Pick<CodingRuntimeRepositoryInstructionsPort, "loadForRun"> | undefined;
+  /**
+   * The Coding Workbench slot this control plane serves (owner decision 2026-12-12); 0 when absent.
+   * Process-wide duties -- the orphaned run-state sweep and the scheduled wakes of retained
+   * sessions -- belong to slot 0 alone, so they run once however many Workbenches are open.
+   */
+  readonly workbenchSlot?: number | undefined;
 }
 
 export interface CodingRuntimeControlPlane {
@@ -286,10 +292,7 @@ export function createCodingRuntimeControlPlane(
   attachVerifiedHeadNotifier(input.runtimeHost, orchestrator);
   attachEditOutcomeObserver(input.runtimeHost, orchestrator);
   orchestrator.startupReconcileNow();
-  // A run keeps its state while its snapshot is unsettled: live, or recovery-required and not yet
-  // acknowledged. Everything else belongs to no run that could still use it.
-  sweepOrphanedRunState(input);
-  const scheduledWakes = scheduledWakesField(input, orchestrator);
+  const scheduledWakes = processWideDuties(input, orchestrator);
   return {
     orchestrator,
     eventHub,
@@ -300,6 +303,18 @@ export function createCodingRuntimeControlPlane(
       : {}),
     ...runtimeHostCapabilities(input.runtimeHost),
   };
+}
+
+// Slot 0 alone sweeps orphaned run state and wakes retained sessions. A run keeps its state while its
+// snapshot is unsettled: live, or recovery-required and not yet acknowledged. Everything else
+// belongs to no run that could still use it.
+function processWideDuties(
+  input: CodingRuntimeControlPlaneInput,
+  orchestrator: CodingRuntimeOrchestrator,
+): Pick<CodingRuntimeControlPlane, "codingScheduledWakes"> {
+  if ((input.workbenchSlot ?? 0) !== 0) return {};
+  sweepOrphanedRunState(input);
+  return scheduledWakesField(input, orchestrator);
 }
 
 /**

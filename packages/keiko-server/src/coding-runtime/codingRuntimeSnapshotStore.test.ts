@@ -1075,3 +1075,63 @@ describe("verificationGapDetail persistence (schema v86)", () => {
     );
   });
 });
+
+// Owner decision 2026-12-12: parallel Coding Workbenches. Each Workbench slot holds one live run.
+describe("workbench slots", () => {
+  function slotStores(): {
+    readonly first: ReturnType<typeof createCodingRuntimeSnapshotStore>;
+    readonly second: ReturnType<typeof createCodingRuntimeSnapshotStore>;
+  } {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    return {
+      first: createCodingRuntimeSnapshotStore(db),
+      second: createCodingRuntimeSnapshotStore(db, 1),
+    };
+  }
+
+  it("admits one live run per slot, not one per process", () => {
+    const { first, second } = slotStores();
+    first.create(snapshot("run-a"));
+    second.create(snapshot("run-b"));
+    expect(() => second.create(snapshot("run-c"))).toThrow(/UNIQUE/u);
+    expect(() => first.create(snapshot("run-d"))).toThrow(/UNIQUE/u);
+  });
+
+  it("lists only the slot's own runs but reads any run by id", () => {
+    const { first, second } = slotStores();
+    first.create(snapshot("run-a"));
+    second.create(snapshot("run-b"));
+    expect(first.listRecentActive().map(({ runId }) => runId)).toEqual(["run-a"]);
+    expect(second.listRecentActive().map(({ runId }) => runId)).toEqual(["run-b"]);
+    expect(second.listAll().map(({ runId }) => runId)).toEqual(["run-b"]);
+    expect(first.get("run-b")?.runId).toBe("run-b");
+  });
+
+  it("contains only the slot's own live runs at startup", () => {
+    const { first, second } = slotStores();
+    first.create(snapshot("run-a"));
+    second.create(snapshot("run-b"));
+    expect(second.markNonterminalRecoveryRequired(at)).toEqual(["run-b"]);
+    expect(first.get("run-a")?.state).toBe("starting");
+    expect(first.markNonterminalRecoveryRequired(at)).toEqual(["run-a"]);
+  });
+
+  it("refuses a slot outside the schema's range", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    for (const slot of [-1, 16, 1.5, Number.NaN]) {
+      expect(() => createCodingRuntimeSnapshotStore(db, slot)).toThrow(RangeError);
+    }
+  });
+
+  it("keeps rows written before V95 in slot 0", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    createCodingRuntimeSnapshotStore(db).create(snapshot("run-a"));
+    const row = db
+      .prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = 'run-a'")
+      .get() as { workbench_slot: number };
+    expect(row.workbench_slot).toBe(0);
+  });
+});

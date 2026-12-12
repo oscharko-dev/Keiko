@@ -10,6 +10,7 @@ import type {
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts";
 import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
+import { withWorkbenchSlot } from "../workbench-slots.js";
 import { KEIKO_RUNTIME_PORT_ENV } from "../runtime-loopback.js";
 import {
   createFetchEditorAgentHttpTransport,
@@ -257,6 +258,8 @@ export interface ProductionOpenCodeActivationInput {
   readonly editorAgentClient?:
     ProductionCodingRuntimeResolverInput["editorAgentClient"] | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
+  /** The Coding Workbench slot this runtime serves; its Editor bridge calls name it (default 0). */
+  readonly workbenchSlot?: number | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** Body-free lifecycle evidence for the chosen dev-lane outcome. */
   readonly activityLog?: ServerLogSink | undefined;
@@ -458,11 +461,20 @@ function activatedPorts(
       new EditorAgentHttpClient({
         baseUrl: endpoints.bffOrigin,
         // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
-        transport: createFetchEditorAgentHttpTransport(
-          bffInternalDispatchFetch(endpoints.bffOrigin, input.fetch ?? fetch),
-        ),
+        transport: createFetchEditorAgentHttpTransport(editorDispatchFetch(input, endpoints)),
       }),
   };
+}
+
+// The Editor bridge's own BFF calls, naming the Workbench slot this runtime serves.
+function editorDispatchFetch(
+  input: Pick<ProductionOpenCodeActivationInput, "fetch" | "workbenchSlot">,
+  endpoints: { readonly bffOrigin: string },
+): typeof fetch {
+  return bffInternalDispatchFetch(
+    endpoints.bffOrigin,
+    withWorkbenchSlot(input.fetch ?? fetch, input.workbenchSlot ?? 0),
+  );
 }
 
 /**

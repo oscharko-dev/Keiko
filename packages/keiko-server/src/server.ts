@@ -28,6 +28,7 @@ import {
   type RouteContext,
 } from "./routes.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
+import { selectWorkbenchSlotDeps } from "./workbench-slots.js";
 import {
   configureActivityLogRouteRedactor,
   MAX_LOG_STRING_LENGTH,
@@ -327,8 +328,29 @@ async function dispatchApi(
     );
     return;
   }
-  const ctx: RouteContext = { req, res, params: match.params, url, correlationId };
-  const outcome = await match.definition.handler(ctx, handlerDeps);
+  await runRoute(handlerDeps, { req, res, params: match.params, url, correlationId }, match);
+}
+
+// Parallel Coding Workbenches (owner decision 2026-12-12): the route runs against the services of
+// the Workbench the request belongs to; a request naming a Workbench this server has not opened is
+// refused, never served by another one.
+async function runRoute(
+  handlerDeps: UiHandlerDeps,
+  ctx: RouteContext,
+  match: Exclude<ReturnType<typeof matchListenerRoute>, undefined | "method-not-allowed">,
+): Promise<void> {
+  const { req, res } = ctx;
+  const selection = selectWorkbenchSlotDeps(handlerDeps, req);
+  if (selection.kind === "unavailable") {
+    writeJson(
+      req,
+      res,
+      409,
+      errorBody("WORKBENCH_SLOT_UNAVAILABLE", "This Coding Workbench is not available."),
+    );
+    return;
+  }
+  const outcome = await match.definition.handler(ctx, selection.deps);
   if (outcome === STREAMING) {
     return;
   }
