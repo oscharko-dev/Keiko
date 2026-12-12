@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a8f62a16895c337481254b073a642b58f1ac55f6d57c1727d27847f0b915d8a1",
+    "catalogDigest": "a92e14a923456c2e51aaa250125e317112b50cea192c7916b1c0b76fc3477ecc",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49442,7 +49442,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["updated", "not-found", "conflict"]
+            "values": ["updated", "not-found", "refused", "conflict"]
           }
         },
         "causal": "correlation",
@@ -141833,7 +141833,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:350",
+      "site": "packages/keiko-server/src/memory-salience.ts:351",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146210,7 +146210,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1078",
+      "site": "packages/keiko-server/src/memory-salience.ts:1090",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146288,7 +146288,7 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:281",
+      "site": "packages/keiko-server/src/memory-salience.ts:282",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

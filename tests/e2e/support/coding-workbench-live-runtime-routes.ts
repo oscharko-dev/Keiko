@@ -354,30 +354,36 @@ async function handleRuntimeGet(
     await fulfillJson(route, approvalReview(fixture));
     return true;
   }
-  const runStream =
-    pathname === "/api/coding-workbench/streams"
-      ? requestedRunStream(route.request().url(), FIXTURE_RUN_ID)
-      : undefined;
-  if (runStream !== undefined) {
-    fixture.streamConnections += 1;
-    const disconnecting = options.disconnectStreamOnce && fixture.streamConnections === 1;
-    // A resumed stream carries only what follows its cursor: here, nothing new.
-    const count = disconnecting || runStream.cursor !== undefined ? 0 : options.eventCount;
-    await route.fulfill({
-      status: 200,
-      contentType: "text/event-stream",
-      body: multiplexedRunStream(
-        FIXTURE_RUN_ID,
-        eventStream(count, undefined, disconnecting ? undefined : options.startingMcpServerCount),
-      ),
-    });
-    return true;
+  if (pathname === "/api/coding-workbench/streams") {
+    const served = await fulfillRunStream(route, options, fixture);
+    if (served) return true;
   }
   if (pathname.endsWith(`/runs/${FIXTURE_RUN_ID}`)) {
     await fulfillJson(route, snapshot(fixture));
     return true;
   }
   return false;
+}
+
+// The page's multiplexed connection asking for the fixture run's stream: the first connection may
+// drop at once (disconnectStreamOnce); a resumed stream carries only what follows its cursor.
+async function fulfillRunStream(
+  route: Route,
+  options: RuntimeOptions,
+  fixture: RuntimeFixtureState,
+): Promise<boolean> {
+  const runStream = requestedRunStream(route.request().url(), FIXTURE_RUN_ID);
+  if (runStream === undefined) return false;
+  fixture.streamConnections += 1;
+  const disconnecting = options.disconnectStreamOnce && fixture.streamConnections === 1;
+  const count = disconnecting || runStream.cursor !== undefined ? 0 : options.eventCount;
+  const starting = disconnecting ? undefined : options.startingMcpServerCount;
+  await route.fulfill({
+    status: 200,
+    contentType: "text/event-stream",
+    body: multiplexedRunStream(FIXTURE_RUN_ID, eventStream(count, undefined, starting)),
+  });
+  return true;
 }
 
 async function handleRunCommand(
