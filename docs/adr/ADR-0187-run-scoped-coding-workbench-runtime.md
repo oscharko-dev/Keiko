@@ -7,69 +7,63 @@
 ## Context
 
 The owner decided on 2026-12-12 that up to `KEIKO_PARALLEL_SESSION_LIMIT` Chats and Coding
-Workbenches may be open at once. The default is 5 and the maximum is 16. The long-term target has
-no fixed number of Workbenches: only model-gateway capacity and machine resources should limit
-how many runs execute in parallel. Later, a run should also be able to execute away from the
-person's machine.
+Workbenches may be open at once. The default is 5 and the maximum is 16. The long-term goal is to
+admit parallel runs according to model-gateway capacity and machine resources and support a run
+host away from the person's machine.
 
-The run stack was built for one Workbench. Several parts of it are process-wide: the
-active-workspace pointer that live runs consult, capability resolution, delivery authority,
-startup reconciliation, scheduled wakes and the orphaned run-state sweep.
+The original Workbench used one environment, one selected workspace and one runtime. Parallel
+windows first reused this stack before these responsibilities moved to the run.
 
 ## Decisions
 
-### D1 — First step: independent per-slot copies behind a pool seam
+### D1 — First step: independent copies behind a pool
 
-#4681 builds today's run stack once per Workbench slot. Each copy has its own active-workspace
-pointer, runtime host, orchestrator, live run and run authority. Slot 0 is the first Workbench and
-is the previous single Workbench, unchanged. The seam `workbench-slots.ts` picks a copy for each
-request:
+#4681 gave each Workbench its own workspace selection and runtime stack. A pool routed run
+capabilities to the Workbench that minted them, run routes to the owning Workbench, and other
+requests to the named Workbench or the first Workbench. Scheduled wakes and startup reconciliation
+were limited to the first Workbench. Raising the configured limit initialized more runtime copies.
 
-- A run's capability goes to the slot that minted it.
-- A request about one run goes to the slot that run lives in.
-- Any other request goes to the slot it names, or to slot 0.
+### D2 — A coding run owns its workspace, runtime and authority
 
-A slot that is not open is refused. It is never served by another slot.
+The server admits a start against the Workbench's verified selection and persists the workspace
+identity on the run with the digests of the binding and canonical root. Runtime operations
+re-prove that identity at their existing authority boundaries. The selection store serves
+interactive Workbench requests and governs the scope offered when starting a task.
 
-Process-wide duties stay single: the orphaned run-state sweep, scheduled wakes and startup
-reconciliation run in slot 0 only. A scheduled wake never starts a task that another slot holds
-live.
+One local runtime host implements the transport-neutral run-host port. The host resolves
+capabilities, authorization, supervision, event delivery and evidence by run id. Gateway and tool
+facade requests retain their audience and run-binding checks. Per-run Activity Log correlations
+join events from the lifecycle, tools and runtime with the corresponding support timeline.
+Workbench windows keep selection and admission state and use the same public routes. The local
+host can be replaced at the port in a separate change.
 
-Several Workbenches may work in the same repository, and Keiko creates no worktree for them
-automatically. A change that would pull a workspace from under another slot's executing run is
-refused: pausing it, handing it off, or switching the branch of a shared Local checkout.
+Each run owns its process tree and the existing run duration, tool-call, context and evidence
+bounds. The default duration is 480 minutes and the tool-call allowance is 10,000. Shared command
+and verification runners admit work fairly across run ids. The host bounds Keiko's own retained
+run data and runner output. Native process-tree RSS enforcement remains a qualification item.
 
-This step changes nothing for one Workbench, and the seam is the only place that knows that more
-than one Workbench exists.
-
-### D2 — Target: the run, not the slot, is the unit of binding
-
-The per-slot copies are a bridge to a run-scoped runtime, tracked in #4682:
-
-- A run binds its workspace when it starts, and no live run reads an "active workspace" pointer.
-- Each run has its own supervisor and resource bounds.
-- A run's capabilities and delivery authority resolve by run id.
-- Activity Log lines, evidence and the UI stream are keyed by run.
-- Wakes and reconciliation cover every run.
-- The run host is reached through a transport-neutral port, so a remote runtime can replace the
-  local one.
-
-Once the run-scoped path carries all traffic, the pool seam is removed.
+A process-wide scheduler resolves each retained task through its latest run and its re-proven
+workspace. A due continuation waits for available admission and for the task's current run or
+undo window to end. Startup reconciliation and orphan-state retention consult the whole run ledger.
+An interrupted run from a Workbench above a lowered limit reports `recovery-required` until
+the required proof of process-tree exit is available. The run remains addressable by id.
 
 ## Consequences
 
-- The limit is a configuration value, not an architectural bound. Raising it costs one stack copy
-  per slot until D2 lands.
-- Known gaps until D2 lands:
-  - Wakes and reconciliation serve only slot 0's workspace.
-  - A run left in a slot above a lowered limit stays unsettled until the limit is raised again.
-  - The operation notes state both gaps.
-- ADR-0137 records the per-slot single active run, and AGENTS.md records the owner decision.
+- The configurable window limit remains 5 by default and 16 at maximum. Raising it makes more
+  selections available while the runtime host allocates supervision and execution state on demand.
+- The V95 upgrade keeps run and selection rows. The migration recovers a legacy workspace id only
+  when it matches the run's persisted binding digest. An unresolved historical binding cannot
+  authorize a start. An older binary refuses the upgraded schema with `UI_STORE_SCHEMA_NEWER`.
+- Several Workbenches can use a shared checkout. The existing `RUN_ACTIVE` and Git lock checks
+  protect edits, workspace lifecycle transitions and branch changes. Worktree creation remains
+  an explicit action.
 
 ## Verification
 
-Tests pin the slot selection, the refusal and its Activity Log line
-(`coding-runtime.workbench-slot.refused`), per-slot workspace binding from the UI, the shared
-workspace guards and the wake admission. The Playwright smoke test
-`tests/e2e/parallel-sessions-limit.spec.ts` opens five Workbenches and five Chats and checks the
-limit notice.
+The focused tests exercise selection-independent binding, run-scoped capability and evidence
+routing, migration and downgraded schema refusal, bounds isolation, scheduled work and recovery.
+The support scenario drives five run lifecycles through the persisted writer, selects one run's
+correlation and runs `keiko support analyze`.
+`tests/e2e/parallel-sessions-limit.spec.ts` exercises the five-window default for Workbenches and
+Chats. Delivery evidence records the gate results and browser verification for the final PR head.

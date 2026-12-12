@@ -240,6 +240,7 @@
   "coding-runtime.run.shutdown": "tools-workflows",
   "coding-runtime.run.started": "tools-workflows",
   "coding-runtime.run.verification-continuation": "tools-workflows",
+  "coding-runtime.runner.admission": "tools-workflows",
   "coding-runtime.safe-activity": "tools-workflows",
   "coding-runtime.schedule.control": "tools-workflows",
   "coding-runtime.schedule.lease": "tools-workflows",

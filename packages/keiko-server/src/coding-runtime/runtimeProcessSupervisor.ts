@@ -153,6 +153,8 @@ export interface RuntimeProcessSupervisor {
 
 export interface RuntimeProcessSupervisorDeps {
   readonly backend: RuntimeProcessBackend;
+  /** Production supplies the authority's run id before authorizing a native tree. */
+  readonly runId?: string | undefined;
   readonly qualifications?: readonly RuntimeQualificationIdentity[] | undefined;
   readonly planSandbox?:
     ((request: LongLivedRuntimeSandboxRequest) => LongLivedRuntimeSandboxDecision) | undefined;
@@ -168,6 +170,7 @@ export function createRuntimeProcessSupervisor(
     deps.qualifications ?? [],
     deps.planSandbox ?? defaultSandboxPlanner,
     deps.activityLog,
+    deps.runId,
   );
 }
 
@@ -176,6 +179,7 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
   private readonly ownedRunIds = new WeakMap<RuntimeProcessTree, string>();
   private readonly ownedTreeBindingIds = new WeakMap<RuntimeProcessTree, string>();
   private readonly reapedReceipts = new WeakMap<RuntimeProcessTree, RuntimeReapReceipt>();
+  private spawning = false;
 
   public constructor(
     private readonly backend: RuntimeProcessBackend,
@@ -184,6 +188,7 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       request: LongLivedRuntimeSandboxRequest,
     ) => LongLivedRuntimeSandboxDecision,
     private readonly activityLog: ServerLogSink | undefined,
+    private readonly boundRunId: string | undefined,
   ) {}
 
   public get supportsStdinLifetime(): true | undefined {
@@ -191,6 +196,10 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
   }
 
   public preflight(request: RuntimeSupervisorLaunchRequest): RuntimeSupervisorPreflightResult {
+    if (!this.matchesRun(request.runId)) {
+      this.recordTreeRefusal("validation-failed");
+      return { ok: false, failureCode: "runtime-unqualified" };
+    }
     if (!profileIsClosed(request.launchProfile)) {
       return { ok: false, failureCode: "runtime-profile-open" };
     }
@@ -217,9 +226,18 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       : { ok: false, failureCode: "runtime-egress-unenforceable" };
   }
 
+  private matchesRun(runId: string): boolean {
+    return this.boundRunId === undefined || runId === this.boundRunId;
+  }
+
   public spawnOwnedTree(request: RuntimeSupervisorLaunchRequest): RuntimeSupervisorSpawnResult {
     const preflight = this.preflight(request);
     if (!preflight.ok) return preflight;
+    if (this.boundRunId !== undefined && (this.spawning || this.ownedTrees.size !== 0)) {
+      this.recordTreeRefusal("conflict");
+      return { ok: false, failureCode: "spawn-failed" };
+    }
+    this.spawning = true;
     try {
       const tree = this.backend.spawnOwnedTree(request, preflight.sandbox);
       this.ownedTrees.add(tree);
@@ -231,7 +249,19 @@ class RuntimeProcessSupervisorImpl implements RuntimeProcessSupervisor {
       // class and Keiko frames, never its message (audit 2026-10, finding 12).
       recordSpawnFailure(this.activityLog ?? processServerLogSink(), request.runId, error);
       return { ok: false, failureCode: "spawn-failed" };
+    } finally {
+      this.spawning = false;
     }
+  }
+
+  private recordTreeRefusal(errorKind: "validation-failed" | "conflict"): void {
+    (this.activityLog ?? processServerLogSink()).write(
+      activityLogEvent(
+        RUNTIME_CONFINEMENT_FAILED_OPERATION,
+        { level: "error", correlationId: correlationIdOrUnknown(this.boundRunId), errorKind },
+        { launchPhase: "tree-ownership" },
+      ),
+    );
   }
 
   public terminate(tree: RuntimeProcessTree, signal: RuntimeTreeSignal): void {

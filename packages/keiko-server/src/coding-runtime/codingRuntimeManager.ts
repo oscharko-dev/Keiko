@@ -614,7 +614,7 @@ export interface CodingRuntimeManager {
   hold?(runId: string, resultStatus?: "succeeded" | "failed"): Promise<CodingRuntimeHoldResult>;
   takeover(runId: string): Promise<CodingRuntimeStopResult>;
   reconcile(runId: string): Promise<CodingRuntimeStopResult>;
-  health(): CodingRuntimeHealthReport;
+  health(runId?: string): CodingRuntimeHealthReport;
   /**
    * The reviewable changeset facts of the ask the operator is deciding about (#2802). Bound to both
    * the active run and the exact pending request id, so a stale panel or a foreign run can never

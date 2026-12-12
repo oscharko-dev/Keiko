@@ -1158,15 +1158,18 @@ describe("lifecycle actions under a live run", () => {
     block: { readonly cause: string; readonly runId?: string } | undefined,
     instance?: Partial<WorkspaceInstance>,
   ): void {
-    const other = {
-      codingRuntimeOrchestrator: { workspaceSelectionBlock: (): typeof block => block },
-      workspaceLifecycle: { activeWorkspaceId: (): string => activeWorkspaceId },
-      workspaceProvisioning:
-        instance === undefined
-          ? service
-          : { getInstance: (): WorkspaceInstance => instance as WorkspaceInstance },
-    } as unknown as UiHandlerDeps;
-    Object.assign(deps, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => [deps, other] });
+    Object.assign(deps, {
+      workbenchWorkspaceInUse: (holds: (value: WorkspaceInstance) => boolean): boolean => {
+        const bound =
+          (instance as WorkspaceInstance | undefined) ?? service.getInstance(activeWorkspaceId);
+        return (
+          bound !== undefined &&
+          block !== undefined &&
+          block.cause !== "runtime-slot-held" &&
+          holds(bound)
+        );
+      },
+    });
   }
 
   it.each(["pause", "handoff"])(

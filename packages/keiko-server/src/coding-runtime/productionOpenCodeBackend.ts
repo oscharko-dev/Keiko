@@ -65,10 +65,10 @@ import {
 } from "./devLanePortableCodingRuntime.js";
 import {
   codingSafeActivityTtlMs,
-  createCodingSafeActivityProjection,
   type CodingSafeActivityProjection,
   type CodingSafeActivitySignal,
 } from "./codingSafeActivityProjection.js";
+import { createCodingSafeActivityRunDirectory } from "./codingSafeActivityRunDirectory.js";
 import { createCodingRuntimeRepositoryItemsPort } from "./codingRuntimeRepositoryItems.js";
 import {
   createOperatorPluginsPort,
@@ -298,19 +298,23 @@ export function createProductionOpenCodeBackend(
 ): ProductionRuntimeBackendResolver {
   const toolProfile = input.gatewayReadiness.toolProfile ?? "direct";
   openCodeVisibleToolNames(toolProfile);
-  const safeActivityProjection =
-    input.safeActivityProjection ??
-    createCodingSafeActivityProjection({
-      diagnostics: input.diagnostics,
-      activityLog: input.activityLog ?? processServerLogSink(),
-      ttlMs:
-        input.runtimeMaxDurationMs === undefined
-          ? undefined
-          : codingSafeActivityTtlMs(input.runtimeMaxDurationMs),
-    });
+  const directory =
+    input.safeActivityProjection === undefined
+      ? createCodingSafeActivityRunDirectory({
+          diagnostics: input.diagnostics,
+          activityLog: input.activityLog ?? processServerLogSink(),
+          ttlMs:
+            input.runtimeMaxDurationMs === undefined
+              ? undefined
+              : codingSafeActivityTtlMs(input.runtimeMaxDurationMs),
+        })
+      : undefined;
+  const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
+  if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
   return Object.freeze({
     toolProfile,
     safeActivityProjection,
+    scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
       createOpenCodeRun(input, run, safeActivityProjection, toolProfile),
     sweepOrphanedRunState: (isRetained: (runId: string) => boolean): void => {
@@ -1002,7 +1006,12 @@ function configDocumentsFor(
     const global = readGlobalConfigDocuments(directory).documents;
     if (source === undefined) return global;
     const project = await readProjectConfigDocuments(
-      exactWorkspaceRead(source, run.workspaceIsCurrent, "workspace-unavailable"),
+      exactWorkspaceRead(
+        source,
+        run.workspaceIsCurrent,
+        "workspace-unavailable",
+        run.minted.authorityRef.runId,
+      ),
       signal,
     );
     return [...global, ...project.documents];
@@ -1038,7 +1047,12 @@ function operatorPluginsFor(
     readWorkspaceText: (relativePath, signal) =>
       source === undefined
         ? Promise.resolve({ ok: false, reason: "workspace-unavailable" })
-        : exactWorkspaceRead(source, run.workspaceIsCurrent, "workspace-unavailable").readText({
+        : exactWorkspaceRead(
+            source,
+            run.workspaceIsCurrent,
+            "workspace-unavailable",
+            run.minted.authorityRef.runId,
+          ).readText({
             relativePath,
             ...(signal === undefined ? {} : { signal }),
           }),
@@ -1600,6 +1614,7 @@ function runtimeSupervisor(
     return appSandboxSupervisor(input.portable, input, run, toolProfile);
   }
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
       helperPath: input.portable.nativeHelperPath,
@@ -1640,6 +1655,7 @@ function linuxNamespaceGatewaySupervisor(
   toolProfile: OpenCodeToolProfile,
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     backend: createDevLaneRuntimeProcessBackend({
       identity: {
         platform: "linux",
@@ -1667,6 +1683,7 @@ function devLaneSupervisor(
   // (ADR-0043 D21).
   const supervisorPin = localLaneWindowsGatewayHelperPin(portable);
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     ...(supervisorPin ? { planSandbox: planWindowsGatewayRuntimeSandbox } : {}),
     backend: createNativeRuntimeProcessBackend({
       helperPath: portable.nativeHelperPath,
@@ -1708,6 +1725,7 @@ function appSandboxSupervisor(
   toolProfile: OpenCodeToolProfile,
 ): RuntimeProcessSupervisor {
   return createRuntimeProcessSupervisor({
+    runId: run.minted.authorityRef.runId,
     backend: createDevLaneRuntimeProcessBackend({
       identity: {
         platform: "darwin",

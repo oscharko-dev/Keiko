@@ -131,6 +131,10 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly approvalAuthority: CodingRuntimeApprovalAuthority;
   readonly eventHub: CodingRuntimeEventHub;
   readonly snapshots: CodingRuntimeSnapshotStore;
+  readonly claimContinuingTask?:
+    ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
+  /** A known run whose former Workbench falls outside the current UI admission limit. */
+  readonly isDetachedRecovery?: ((runId: string) => boolean) | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;
   readonly workspaceLifecycle: WorkspaceLifecycleService;
   readonly launchResolver: CodingRuntimeLaunchResolver;

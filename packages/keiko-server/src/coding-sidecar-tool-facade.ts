@@ -23,6 +23,7 @@ import {
   type OpenCodeToolBridgeResponse,
 } from "./coding-runtime/opencodeRuntimeComposition.js";
 import { CODING_TOOL_MAX_REQUEST_BODY_BYTES } from "./coding-runtime/codingToolIpc.js";
+import type { CodingRuntimeToolFacadeBridge } from "./coding-runtime/codingRuntimeControlPlane.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { readJsonObject } from "./files.js";
 import { getServerLogger } from "./observability/index.js";
@@ -190,19 +191,24 @@ function logToolFacadeRejection(
   status: number,
   reason: CodingSidecarToolFacadeRejectionReason,
   approval?: OpenCodeToolBridgeResponse["approval"],
+  runId?: string,
 ): void {
+  const owningRun = runId ?? approval?.runId;
   getServerLogger().warn(
     activityLogEvent(
       CODING_SIDECAR_TOOL_FACADE_REJECTED_OPERATION,
       {
-        correlationId: correlationIdOrUnknown(ctx.correlationId),
-        ...(approval === undefined ? {} : { parentCorrelationId: approval.runId }),
+        correlationId: correlationIdOrUnknown(runId ?? ctx.correlationId),
+        ...(runId === undefined && approval !== undefined
+          ? { parentCorrelationId: approval.runId }
+          : {}),
         status,
         errorKind: TOOL_FACADE_REJECTION_ERROR_KIND[reason],
       },
       {
         reason,
-        ...(approval === undefined ? {} : { runId: approval.runId, requestId: approval.requestId }),
+        ...(owningRun === undefined ? {} : { runId: owningRun }),
+        ...(approval === undefined ? {} : { requestId: approval.requestId }),
         completeness: "complete",
         loss: "none",
       },
@@ -316,14 +322,19 @@ function readToolFacadeBody(
   });
 }
 
-function toolFacadeRouteResult(ctx: RouteContext, result: OpenCodeToolBridgeResponse): RouteResult {
+function toolFacadeRouteResult(
+  ctx: RouteContext,
+  result: OpenCodeToolBridgeResponse,
+  runId: string | undefined,
+): RouteResult {
   if (result.status === 200) {
     return { status: 200, body: JSON.parse(result.body) as unknown };
   }
   const mapping = TOOL_FACADE_STATUS_MAPPINGS.get(result.status) ?? TOOL_FACADE_DEFAULT_MAPPING;
   // Only a bare 403 is an origin refusal; a refused governed ask names its decision (#3610).
   const reason = result.rejection ?? mapping.reason;
-  if (reason !== undefined) logToolFacadeRejection(ctx, result.status, reason, result.approval);
+  if (reason !== undefined)
+    logToolFacadeRejection(ctx, result.status, reason, result.approval, runId);
   // The model reads a refused step's own result in place of the call (ADR-0124 D6). Only the
   // denied or expired ask's own result passes; any other 409 gets the mapped refusal (PR #3625
   // review).
@@ -334,6 +345,26 @@ function toolFacadeRouteResult(ctx: RouteContext, result: OpenCodeToolBridgeResp
     status: result.status,
     body: errorBody(mapping.code, mapping.message, ctx.correlationId),
   };
+}
+
+function authenticatedToolRunId(ctx: RouteContext, deps: UiHandlerDeps): string | undefined {
+  const header = ctx.req.headers.authorization;
+  if (typeof header !== "string" || !header.startsWith("Bearer ")) return undefined;
+  return toolRunId(
+    deps.runtimeCapabilityAuthenticator?.authenticate(header.slice(7), "tool-facade"),
+  );
+}
+
+function toolRunId(result: unknown): string | undefined {
+  if (typeof result !== "object" || result === null || !("ok" in result) || result.ok !== true)
+    return undefined;
+  const binding = "binding" in result ? result.binding : undefined;
+  return typeof binding === "object" &&
+    binding !== null &&
+    "runId" in binding &&
+    typeof binding.runId === "string"
+    ? binding.runId
+    : undefined;
 }
 
 /**
@@ -353,15 +384,31 @@ export async function handleCodingSidecarToolFacade(
       body: errorBody("FORBIDDEN", "Coding tool facade request is denied.", ctx.correlationId),
     };
   }
-  const bridge = deps.toolFacadeBridge?.resolve();
+  const runId = authenticatedToolRunId(ctx, deps);
+  const bridge = deps.toolFacadeBridge?.resolve(runId);
   if (bridge === undefined) {
     return unavailableToolFacadeRequest(ctx);
   }
   const parsed = await readToolFacadeBody(ctx, bridge.requestDeadlineMs);
   if (isRouteResult(parsed)) {
-    logToolFacadeRejection(ctx, parsed.status, bodyReadRejectionReason(parsed.status));
+    logToolFacadeRejection(
+      ctx,
+      parsed.status,
+      bodyReadRejectionReason(parsed.status),
+      undefined,
+      runId,
+    );
     return parsed;
   }
+  return dispatchRunToolCall(ctx, bridge, parsed, runId);
+}
+
+async function dispatchRunToolCall(
+  ctx: RouteContext,
+  bridge: CodingRuntimeToolFacadeBridge,
+  parsed: Record<string, unknown>,
+  runId: string | undefined,
+): Promise<HandlerOutcome> {
   const disconnect = bindRouteDisconnect(ctx);
   const deadlineAtMs = Date.now() + bridge.requestDeadlineMs;
   try {
@@ -381,10 +428,12 @@ export async function handleCodingSidecarToolFacade(
           parsed.action === "native-read-invocation"
             ? "native-read-refused"
             : "native-initialization-refused",
+          undefined,
+          runId,
         );
       return { status: result.status, body: JSON.parse(result.body) as unknown };
     }
-    return toolFacadeRouteResult(ctx, result);
+    return toolFacadeRouteResult(ctx, result, runId);
   } finally {
     disconnect.detach();
   }

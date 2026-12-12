@@ -9,6 +9,7 @@ import type { AdmittedPromptInputs, PromptInputsRequest } from "./opencodePrompt
 import type { CodingRuntimeManager } from "./codingRuntimeManager.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
+import { deferred } from "../_support.js";
 import type { GitChangeSnapshotService } from "../gitChangeSnapshotService.js";
 import {
   GIT_CHANGE_SNAPSHOT_SCHEMA_VERSION,
@@ -1259,7 +1260,7 @@ describe("production coding runtime turn ports", () => {
   });
 });
 
-describe("production runtime singleton manager", () => {
+describe("production runtime manager", () => {
   function fakeManager(
     overrides: Partial<CodingRuntimeManager> = {},
   ): CodingRuntimeManager & { readonly start: ReturnType<typeof vi.fn> } {
@@ -1330,6 +1331,97 @@ describe("production runtime singleton manager", () => {
       ["run-1", "running", expect.any(String)],
     ]);
     expect(manager.health()).toEqual({ status: "running" });
+  });
+
+  it("starts another run while a different run's supervisor is still starting", async () => {
+    const firstStarted = deferred<undefined>();
+    const releaseFirst = deferred<undefined>();
+    const first = fakeManager({
+      start: async () => {
+        firstStarted.resolve(undefined);
+        await releaseFirst.promise;
+        return { ok: true, runId: "run-1", status: "ready" };
+      },
+      health: () => ({ status: "stopped" }),
+    });
+    const second = fakeManager({
+      start: () => ({ ok: true, runId: "run-2", status: "ready" }),
+      health: () => ({ status: "ready", activeRunId: "run-2" }),
+    });
+    const authority1 = fakeAuthority();
+    const authority2 = fakeAuthority();
+    const authorities = new Map([
+      ["run-1", authority1],
+      ["run-2", authority2],
+    ]);
+    const runs = new Map([
+      ["run-1", managedRecord("run-1", first)],
+      ["run-2", managedRecord("run-2", second)],
+    ]);
+    const manager = createProductionRuntimeManager(runs, (runId) => authorities.get(runId));
+    const starting = manager.start(launch("run-1"));
+    try {
+      await firstStarted.promise;
+      await expect(manager.start(launch("run-2"))).resolves.toMatchObject({
+        ok: true,
+        runId: "run-2",
+      });
+      expect(manager.health("run-2")).toMatchObject({ status: "ready", activeRunId: "run-2" });
+      expect(authority2.transition.mock.calls).toEqual([
+        ["run-2", "ready", expect.any(String)],
+        ["run-2", "running", expect.any(String)],
+      ]);
+    } finally {
+      releaseFirst.resolve(undefined);
+      await starting;
+    }
+    expect(runs.has("run-1")).toBe(true);
+    expect(authority1.transition.mock.calls).toEqual([
+      ["run-1", "ready", expect.any(String)],
+      ["run-1", "running", expect.any(String)],
+    ]);
+  });
+
+  it("awaits disposal once per unlaunched run while an independent run starts", async () => {
+    const disposalStarted = deferred<undefined>();
+    const finishDisposal = deferred<undefined>();
+    const dispose = vi.fn(async () => {
+      disposalStarted.resolve(undefined);
+      await finishDisposal.promise;
+    });
+    const authority = fakeAuthority();
+    const release = vi.fn((runId: string) => {
+      expect(authority.abandonUnlaunched.mock.calls).toEqual([[runId, expect.any(String)]]);
+    });
+    const authorities = new Map([
+      ["run-1", authority],
+      ["run-2", fakeAuthority()],
+    ]);
+    const runs = new Map([
+      ["run-1", { ...managedRecord("run-1", fakeManager()), dispose }],
+      ["run-2", managedRecord("run-2", fakeManager())],
+    ]);
+    const manager = createProductionRuntimeManager(
+      runs,
+      (runId) => authorities.get(runId),
+      undefined,
+      release,
+    );
+    const first = manager.stop("run-1");
+    await disposalStarted.promise;
+    const second = manager.stop("run-1");
+    try {
+      expect(authority.abandonUnlaunched.mock.calls).toEqual([]);
+      expect(release).not.toHaveBeenCalled();
+      await expect(manager.start(launch("run-2"))).resolves.toMatchObject({ ok: true });
+    } finally {
+      finishDisposal.resolve(undefined);
+      await Promise.all([first, second]);
+    }
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(authority.abandonUnlaunched.mock.calls).toEqual([["run-1", expect.any(String)]]);
+    expect(release).toHaveBeenCalledExactlyOnceWith("run-1");
+    expect(runs.has("run-2")).toBe(true);
   });
 
   // #3904 AC3: a succeeded run held for the undo window keeps the slot until it is stopped.
@@ -1566,11 +1658,12 @@ describe("production runtime singleton manager", () => {
     const runs = new Map([["run-1", managedRecord("run-1", inner)]]);
     const manager = createProductionRuntimeManager(runs, fakeAuthority());
 
-    expect(manager.issueApproval({} as never)).toMatchObject({
+    const request = { runId: "run-1" } as Parameters<CodingRuntimeManager["issueApproval"]>[0];
+    expect(manager.issueApproval(request)).toMatchObject({
       failureCode: "runtime-stopped",
     });
     await manager.start(launch("run-1"));
-    expect(manager.issueApproval({} as never)).toBe(approval);
+    expect(manager.issueApproval(request)).toBe(approval);
   });
 
   function launch(runId: string): Parameters<CodingRuntimeManager["start"]>[0] {

@@ -508,17 +508,7 @@ function anotherWorkbenchRunsIn(
   deps: UiHandlerDeps,
   holds: (instance: WorkspaceInstance) => boolean,
 ): boolean {
-  const roster = deps.workbenchSlotRoster?.() ?? [];
-  return roster.some((other) => {
-    const orchestrator = other.codingRuntimeOrchestrator;
-    if (orchestrator === undefined || orchestrator === deps.codingRuntimeOrchestrator) return false;
-    const workspaceId = other.workspaceLifecycle?.activeWorkspaceId();
-    if (workspaceId === undefined) return false;
-    const instance = other.workspaceProvisioning?.getInstance(workspaceId);
-    if (instance === undefined || !holds(instance)) return false;
-    const block = orchestrator.workspaceSelectionBlock();
-    return block !== undefined && block.cause !== "runtime-slot-held";
-  });
+  return deps.workbenchWorkspaceInUse?.(holds) === true;
 }
 
 function refuseWhileAnotherWorkbenchRuns(
@@ -934,11 +924,10 @@ export async function handleRepairTaskWorkspace(
       const requestedBy = requireSafeField(body.requestedBy, "requestedBy");
       const strategy = parseRepairStrategy(body.strategy);
       // Abandoning the active workspace clears the active binding: a live run refuses it (#4667).
-      if (
-        strategy === "abandon-and-cleanup" &&
-        deps.workspaceLifecycle?.activeWorkspaceId() === workspaceId
-      ) {
-        await admitWorkspaceSelection(deps, ctx.correlationId);
+      if (strategy === "abandon-and-cleanup") {
+        if (deps.workspaceLifecycle?.activeWorkspaceId() === workspaceId)
+          await admitWorkspaceSelection(deps, ctx.correlationId);
+        refuseWhileAnotherWorkbenchRuns(deps, (instance) => instance.workspaceId === workspaceId);
       }
       const result = await guard.repair({
         workspaceId,

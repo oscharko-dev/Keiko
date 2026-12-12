@@ -177,10 +177,12 @@ import {
   serverResolvedDocumentText,
 } from "./agentRootBoundary.js";
 import { strictRedactor } from "../content-redactor.js";
+import type { BoundWorkspaceView } from "../task-workspace/types.js";
 
 type EditorAgentRouteDeps = Pick<
   UiHandlerDeps,
   | "autonomousDeliveryDeploymentCeiling"
+  | "codingRuntimeSnapshotStore"
   | "materializedPatches"
   | "runtimeMutationLease"
   | "workspaceLifecycle"
@@ -2091,13 +2093,14 @@ function changesetWorkspaceFs(
   deps?: EditorAgentRouteDeps,
 ): WorkspaceFs | undefined {
   if (runtimeMutation.kind !== "runtime") return nodeWorkspaceFs;
+  if (deps === undefined) return undefined;
   try {
     const access = workspaceRootAccessOrUndefined(
-      deps?.workspaceRootAccessResolver?.(workspaceRoot),
+      deps.workspaceRootAccessResolver?.(workspaceRoot),
     );
     if (access?.canonicalRoot !== workspaceRoot) return undefined;
     if (access.kind === "managed-task") return access.fs;
-    return localChangesetWorkspaceFs(workspaceRoot, access.fs, deps);
+    return localChangesetWorkspaceFs(workspaceRoot, access.fs, runtimeMutation.request, deps);
   } catch {
     return undefined;
   }
@@ -2106,14 +2109,28 @@ function changesetWorkspaceFs(
 function localChangesetWorkspaceFs(
   workspaceRoot: string,
   fs: WorkspaceFs,
-  deps: EditorAgentRouteDeps | undefined,
+  request: CodingRuntimeEditorMutationLeaseRequest,
+  deps: EditorAgentRouteDeps,
 ): WorkspaceFs | undefined {
-  const active = deps?.workspaceLifecycle?.getActive();
-  return active?.instance.executionLocation === "local" &&
-    active.instance.repositoryRoot === workspaceRoot &&
-    active.binding.activeRoot === workspaceRoot
+  const { runId } = request.authorityRef;
+  const workspaceId =
+    request.workspaceId ?? deps.codingRuntimeSnapshotStore?.get(runId)?.workspaceId;
+  if (workspaceId === undefined) return undefined;
+  const workspace = boundRuntimeChangesetWorkspace(deps.workspaceLifecycle, workspaceId, runId);
+  return workspace?.instance.executionLocation === "local" &&
+    workspace.binding.workspaceId === workspaceId &&
+    workspace.instance.repositoryRoot === workspaceRoot &&
+    workspace.binding.activeRoot === workspaceRoot
     ? fs
     : undefined;
+}
+
+function boundRuntimeChangesetWorkspace(
+  lifecycle: EditorAgentRouteDeps["workspaceLifecycle"],
+  workspaceId: string,
+  runId: string,
+): BoundWorkspaceView | undefined {
+  return lifecycle?.getBoundWorkspace?.(workspaceId, runId);
 }
 
 function runtimeMutationLeaseDeniedResult(action: EditorAgentAction): EditorAgentActionResult {

@@ -10,7 +10,6 @@ import type {
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts";
 import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
-import { withWorkbenchSlot } from "../workbench-slots.js";
 import { KEIKO_RUNTIME_PORT_ENV } from "../runtime-loopback.js";
 import {
   createFetchEditorAgentHttpTransport,
@@ -77,7 +76,10 @@ import type {
 import { createPackagedSecureWorkspaceTextReadPort } from "./packagedSecureWorkspaceTextRead.js";
 import type { ProductionCodingRuntimeResolverInput } from "./productionCodingRuntimeResolver.js";
 import { portableInstallLayoutPresent } from "./productionPortableCodingRuntime.js";
-import type { SecureWorkspaceTextReadPort } from "./secureWorkspaceTextRead.js";
+import type {
+  SecureWorkspaceTextReadDeps,
+  SecureWorkspaceTextReadPort,
+} from "./secureWorkspaceTextRead.js";
 
 type ProductionOpenCodePorts = Pick<
   ProductionCodingRuntimeResolverInput,
@@ -252,14 +254,11 @@ export interface ProductionOpenCodeActivationInput {
   readonly gatewayCodingModelIds?: (() => readonly string[]) | undefined;
   /** Explicit test/composition override; packaged production constructs its own verified port. */
   readonly secureWorkspaceTextRead?: SecureWorkspaceTextReadPort | undefined;
-  /** Live active-task-workspace root resolution for the dev-lane secure-read port. */
-  readonly resolveWorkspaceRoot?:
-    (() => string | undefined | Promise<string | undefined>) | undefined;
+  /** Live run-workspace proof for the secure-read port. */
+  readonly resolveWorkspaceRoot?: SecureWorkspaceTextReadDeps["resolveWorkspaceRoot"] | undefined;
   readonly editorAgentClient?:
     ProductionCodingRuntimeResolverInput["editorAgentClient"] | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
-  /** The Coding Workbench slot this runtime serves; its Editor bridge calls name it (default 0). */
-  readonly workbenchSlot?: number | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** Body-free lifecycle evidence for the chosen dev-lane outcome. */
   readonly activityLog?: ServerLogSink | undefined;
@@ -461,20 +460,11 @@ function activatedPorts(
       new EditorAgentHttpClient({
         baseUrl: endpoints.bffOrigin,
         // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
-        transport: createFetchEditorAgentHttpTransport(editorDispatchFetch(input, endpoints)),
+        transport: createFetchEditorAgentHttpTransport(
+          bffInternalDispatchFetch(endpoints.bffOrigin, input.fetch ?? fetch),
+        ),
       }),
   };
-}
-
-// The Editor bridge's own BFF calls, naming the Workbench slot this runtime serves.
-function editorDispatchFetch(
-  input: Pick<ProductionOpenCodeActivationInput, "fetch" | "workbenchSlot">,
-  endpoints: { readonly bffOrigin: string },
-): typeof fetch {
-  return bffInternalDispatchFetch(
-    endpoints.bffOrigin,
-    withWorkbenchSlot(input.fetch ?? fetch, input.workbenchSlot ?? 0),
-  );
 }
 
 /**

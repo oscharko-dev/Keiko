@@ -68,7 +68,7 @@ describe("SSE stream open (U-23)", () => {
     const hub = new CodingRuntimeEventHub();
     await withServer(
       (req, res) => {
-        openCodingRuntimeSse(res, req, hub, "run-without-events", undefined);
+        void openCodingRuntimeSse(res, req, hub, "run-without-events", undefined);
       },
       async (port) => {
         const first = await firstChunkOf(port);

@@ -8594,7 +8594,7 @@ function nativeBridgeWorkspace(
   };
   return {
     workspaceLifecycle: {
-      getActive: () => ({ instance, binding: { activeRoot: authority.root } }),
+      getBoundWorkspace: () => ({ instance, binding: { activeRoot: authority.root } }),
     } as unknown as ProductionWorkspaceAuthorityInput["workspaceLifecycle"],
     managedTaskWorkspaceRoot: dirname(dirname(authority.root)),
     deploymentCeiling: "autonomous-delivery",
@@ -11336,9 +11336,11 @@ it.each(["head", "root", "revoked", "expired"] as const)(
       const { facet, begun } = await beginOriginalBridgeRead(fixture);
       if (cause === "head") f.readHead.mockReturnValue("2".repeat(40));
       else if (cause === "root") {
-        const active = f.workspace.workspaceLifecycle.getActive();
+        const active = f.workspace.workspaceLifecycle.getBoundWorkspace?.(
+          f.authority.trusted.workspaceId,
+        );
         if (active === undefined) throw new TypeError("Expected active workspace");
-        vi.spyOn(f.workspace.workspaceLifecycle, "getActive").mockReturnValue({
+        vi.spyOn(f.workspace.workspaceLifecycle, "getBoundWorkspace").mockReturnValue({
           ...active,
           binding: { ...active.binding, activeRoot: join(dirname(f.authority.root), "other") },
         });

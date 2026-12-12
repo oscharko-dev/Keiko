@@ -1114,6 +1114,30 @@ describe("CommandRunnerManager — execution", () => {
       manager.execute({ projectId: workspaceRoot, taskId: "npm-script:test" }),
     ).rejects.toMatchObject({ code: "RUN_LIMIT_EXCEEDED" });
   });
+
+  it("admits another Coding run while the first has enough commands to fill the runner", async () => {
+    const manager = makeManager((_command, args) => fakeChild({ hangs: args.includes("start") }));
+    const blockedRun = new AbortController();
+    const slow = {
+      projectId: workspaceRoot,
+      taskId: "npm-script:start",
+      codingRunId: "run-101",
+      signal: blockedRun.signal,
+    };
+    const independent = {
+      projectId: workspaceRoot,
+      taskId: "npm-script:test",
+      codingRunId: "run-102",
+    };
+    const pending = Promise.allSettled(Array.from({ length: 8 }, () => manager.execute(slow)));
+    try {
+      await expect(manager.execute(independent)).resolves.toMatchObject({ failureReason: "none" });
+    } finally {
+      blockedRun.abort();
+      await pending;
+    }
+    expect(manager.inFlightCount()).toBe(0);
+  });
 });
 
 // ── runCommand termination evidence (AGENTS.md §8 Rule 1) ──────────────────────────

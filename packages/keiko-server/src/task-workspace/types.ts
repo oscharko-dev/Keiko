@@ -190,11 +190,14 @@ export interface WorkspaceProvisioningServiceDeps extends WorkspaceActivityLogSe
 // walk into `active` (setActive/resume delegate to provisioning.activate) and the same store/evidence
 // for pause/handoff — no second worktree, lock, or transition engine (SC1).
 
-// The active view returned to the BFF: the durable instance, the DERIVED binding (binding.ts), and
-// the pointer metadata (who set it / when) the switcher renders.
-export interface ActiveWorkspaceView {
+/** A workspace instance and its binding, re-proven by identity without reading a selection. */
+export interface BoundWorkspaceView {
   readonly instance: WorkspaceInstance;
   readonly binding: WorkspaceBinding;
+}
+
+/** The current Workbench selection, including the metadata the switcher renders. */
+export interface ActiveWorkspaceView extends BoundWorkspaceView {
   readonly pointer: ActiveWorkspacePointer;
 }
 
@@ -229,6 +232,7 @@ export interface TaskBranchAdoption {
   readonly branch: string;
   /** The base branch the checkout stood on; it stays the task's base branch. */
   readonly baseBranch: string;
+  readonly correlationId?: string | undefined;
 }
 
 export interface WorkspaceLifecycleService {
@@ -239,7 +243,7 @@ export interface WorkspaceLifecycleService {
   // branch: the instance takes it as its task branch and keeps the old one as its base branch, so
   // the checkout and its record agree again. Fails closed unless the checkout really stands on that
   // branch, in the same repository (#3907).
-  readonly adoptTaskBranch?: ((request: TaskBranchAdoption) => ActiveWorkspaceView) | undefined;
+  readonly adoptTaskBranch?: ((request: TaskBranchAdoption) => BoundWorkspaceView) | undefined;
   // Ordinary checkout selection is available only when the production lifecycle composes the
   // registered-project Git validator. Test lifecycles and managed-only deployments omit it.
   readonly selectLocal?:
@@ -273,6 +277,9 @@ export interface WorkspaceLifecycleService {
   // The request's correlation id, so a refused or unprovable binding on the read path joins the
   // request timeline; a proof that cannot run throws the classified IDENTITY_PROOF_FAILED (#3376).
   readonly getActive: (correlationId?: string) => ActiveWorkspaceView | undefined;
+  // Only for server-owned workspace IDs. Missing from legacy or injected lifecycle implementations.
+  readonly getBoundWorkspace?:
+    ((workspaceId: string, correlationId?: string) => BoundWorkspaceView | undefined) | undefined;
   // ATOMIC SWITCH: activate/resume the target via the #445 service, then persist it as the pointer.
   readonly setActive: (request: SetActiveWorkspaceRequest) => Promise<ActiveWorkspaceView>;
   // The workspace id the stored pointer names, proven or not: a pointer whose binding cannot be

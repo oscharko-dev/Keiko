@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
 import { CODING_WORKBENCH_MODES } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { ACTIVITY_LOG_OPERATION_REGISTRY } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
@@ -14,7 +15,14 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { buildCspHeader } from "../csp.js";
+import type { UiHandlerDeps } from "../deps.js";
+import { UI_HOST } from "../server.js";
+import { createInMemoryUiStore } from "../store/db.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
 import {
+  codingWakeWorkbench,
   CodingScheduledWakes,
   MAX_MISSES,
   MIN_WAKE_INTERVAL_MS,
@@ -22,8 +30,10 @@ import {
   scheduleDigest,
   type ScheduledWakeBlock,
   type ScheduledWakeHost,
+  type ScheduledWakeHosts,
   type ScheduledWakePlan,
   type ScheduledWakeStart,
+  type ScheduledWakeWorkbench,
 } from "./codingScheduledWakes.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
@@ -108,7 +118,7 @@ interface Harness {
     next: ScheduledWakeStart;
   };
   readonly wakes: CodingScheduledWakes;
-  retain(rows: readonly Row[], mode?: CodingWorkbenchMode): void;
+  retain(rows: readonly Row[], mode?: CodingWorkbenchMode, taskId?: string): void;
 }
 
 /** The orchestrator side of the service, scripted by the harness state. */
@@ -165,13 +175,13 @@ function harness(): Harness {
     starts,
     state,
     wakes,
-    retain(rows, mode = "supervised-coding"): void {
+    retain(rows, mode = "supervised-coding", taskId = TASK): void {
       sources += 1;
       const path = join(root, "run", `opencode-${String(sources)}.db`);
       sourceDatabase(path, rows);
       const result = store.retain({
         binding: {
-          taskId: TASK,
+          taskId,
           workspaceKey: WORKSPACE_KEY,
           runtimeVersion: VERSION,
           maxInputTokens: 24_000,
@@ -204,6 +214,287 @@ function lines(
 
 function wakeOutcomes(h: Harness): readonly unknown[] {
   return lines(h, "coding-runtime.schedule.wake").map((line) => line.outcome);
+}
+
+describe("process-wide scheduled wakes", () => {
+  it("uses a free Workbench when the task's historical Workbench is absent or busy", () => {
+    const h = harness();
+    const other = { ...h.state };
+    const windows = [
+      { host: scriptedHost(h.state, h.starts), workbenchSlot: 0 },
+      { host: scriptedHost(other, h.starts), workbenchSlot: 1 },
+    ];
+    const select = (slot: number): number | undefined =>
+      codingWakeWorkbench(TASK, windows, "run-previous", () => slot)?.workbenchSlot;
+
+    expect(select(0)).toBe(0);
+    h.state.block = "run-active";
+    h.state.live = "unrelated-task";
+    expect(select(0)).toBe(1);
+    expect(select(15)).toBe(1);
+    other.block = "undo-window";
+    expect(select(0)).toBe(0);
+    expect(select(15)).toBeUndefined();
+  });
+
+  it("starts each available Workbench without waiting for another's live run or retained session", async () => {
+    const h = harness();
+    h.state.block = "run-active";
+    const workbenches = new Map(
+      Array.from({ length: 5 }, (_, workbenchSlot) => {
+        const taskId = `task-${String(workbenchSlot + 1)}`;
+        h.retain([{ id: "aut_due", dueAt: NOW - 1 }], "supervised-coding", taskId);
+        const state: Harness["state"] =
+          workbenchSlot === 0
+            ? h.state
+            : {
+                ...h.state,
+                block: undefined,
+                next: {
+                  ok: true,
+                  runId: `run-wake-${String(workbenchSlot + 1)}`,
+                  mode: "supervised-coding",
+                },
+              };
+        return [taskId, { workbenchSlot, host: scriptedHost(state, h.starts) }] as const;
+      }),
+    );
+    const host: ScheduledWakeHosts = {
+      forTask: (taskId: string): ScheduledWakeWorkbench | undefined => workbenches.get(taskId),
+    };
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host,
+    });
+
+    await wakes.tick();
+    expect(h.starts).toHaveLength(4);
+    expect(h.starts.map((plan) => plan.taskId)).not.toContain(TASK);
+    h.state.block = undefined;
+    await wakes.tick();
+
+    expect(h.starts).toHaveLength(5);
+    expect(h.starts.at(-1)?.taskId).toBe(TASK);
+    const starts = lines(h, "coding-runtime.schedule.wake").filter(
+      (line) => line.outcome === "started",
+    );
+    expect(starts).toHaveLength(workbenches.size);
+    for (const taskId of workbenches.keys()) {
+      const taskDigest = retainedSessionKey(taskId);
+      const runId = taskId.replace("task-", "run-wake-");
+      expect(starts.find((line) => line.taskDigest === taskDigest)).toMatchObject({
+        runId,
+        correlationId: runId,
+      });
+    }
+  });
+
+  it("records a holding Workbench's read failure against its run and still wakes another task", async () => {
+    const h = harness();
+    const otherTask = "task-2";
+    let unreadable = false;
+    const first = scriptedHost(h.state, h.starts, {
+      blocked: (): undefined => {
+        if (unreadable) throw new Error("Workbench state is unavailable");
+        return undefined;
+      },
+    });
+    const other = scriptedHost(
+      { ...h.state, next: { ok: true, runId: "run-wake-2", mode: "supervised-coding" } },
+      h.starts,
+    );
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host: {
+        forTask: (taskId): ScheduledWakeWorkbench =>
+          taskId === TASK ? { host: first, workbenchSlot: 0 } : { host: other, workbenchSlot: 1 },
+      },
+    });
+    h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
+    await wakes.tick();
+    unreadable = true;
+    h.retain([{ id: "aut_due", dueAt: NOW - 1 }], "supervised-coding", otherTask);
+
+    await wakes.tick();
+
+    expect(h.starts.map((plan) => plan.taskId)).toEqual([TASK, otherTask]);
+    const failure = h.sink.events.find((event) => event.extra?.outcome === "failed");
+    expect(failure).toMatchObject({
+      op: "coding-runtime.schedule.wake",
+      correlationId: "run-wake-1",
+      errorKind: "internal",
+      extra: { runId: "run-wake-1", taskDigest: retainedSessionKey(TASK) },
+    });
+  });
+
+  it("serves the second Workbench's live schedule to the first and protects its retained copy", async () => {
+    const h = harness();
+    const otherTask = "task-2";
+    h.retain([{ id: "aut_due", dueAt: NOW + 60_000 }], "supervised-coding", otherTask);
+    const { other, host, serialSlots } = scheduleWorkbenches(h, otherTask);
+    const routes = await openScheduleRoutes(h, host, otherTask);
+    try {
+      const read = await routes.list("0");
+      const pause = await routes.pause("0");
+      expect({ read, pause }).toMatchObject({
+        read: {
+          status: 200,
+          body: { taskId: otherTask, schedules: [{ id: "aut_due", status: "done", runCount: 1 }] },
+        },
+        pause: { status: 409, body: { error: { code: "CODING_SCHEDULE_RUN_ACTIVE" } } },
+      });
+      other.block = "undo-window";
+      await expect(routes.pause("0")).resolves.toMatchObject({
+        status: 409,
+        body: { error: { code: "CODING_SCHEDULE_UNDO_WINDOW" } },
+      });
+      Object.assign(other, { block: undefined, live: undefined, liveRows: undefined });
+      await expect(routes.list("1")).resolves.toMatchObject({
+        status: 200,
+        body: { taskId: otherTask, schedules: [{ id: "aut_due", status: "active", runCount: 0 }] },
+      });
+      await expect(routes.pause("0")).resolves.toMatchObject({
+        status: 200,
+        body: { status: "paused" },
+      });
+      expect(serialSlots).toEqual([1, 1, 0]);
+    } finally {
+      await routes.close();
+    }
+  });
+});
+
+function scheduleWorkbenches(
+  h: Harness,
+  otherTask: string,
+): {
+  readonly other: Harness["state"];
+  readonly host: ScheduledWakeHosts;
+  readonly serialSlots: number[];
+} {
+  const other: Harness["state"] = {
+    ...h.state,
+    block: "run-active",
+    live: otherTask,
+    liveRows: [
+      {
+        id: "aut_due",
+        status: "done",
+        cadence: "at",
+        runCount: 1,
+        failures: 0,
+        consentMode: "governed-assist",
+      },
+    ],
+  };
+  const serialSlots: number[] = [];
+  const windows = [h.state, other].map((state, workbenchSlot): ScheduledWakeWorkbench => ({
+    workbenchSlot,
+    host: scriptedHost(state, h.starts, {
+      serial: <T>(work: () => T): Promise<T> => {
+        serialSlots.push(workbenchSlot);
+        return Promise.resolve(work());
+      },
+    }),
+  }));
+  return {
+    other,
+    host: {
+      forTask: (taskId): ScheduledWakeWorkbench | undefined =>
+        codingWakeWorkbench(taskId, windows, "run-latest", () => 0),
+    },
+    serialSlots,
+  };
+}
+
+interface ScheduleHttpOutcome {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+async function openScheduleRoutes(
+  h: Harness,
+  host: ScheduledWakeHosts,
+  taskId: string,
+): Promise<{
+  readonly list: (slot: string) => Promise<ScheduleHttpOutcome>;
+  readonly pause: (slot: string) => Promise<ScheduleHttpOutcome>;
+  readonly close: () => Promise<void>;
+}> {
+  const root = mkdtempSync(join(tmpdir(), "keiko-schedule-routes-"));
+  roots.push(root);
+  const browser = createPairedBrowserFixture();
+  const store = createInMemoryUiStore();
+  const selection = {
+    env: {},
+    store,
+    codingAppSessionChannel: browser.channel,
+    codingScheduledWakes: new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      host,
+      now: (): number => h.clock.value,
+    }),
+  } as UiHandlerDeps;
+  const { port, server } = await startUiTestServer({
+    staticRoot: root,
+    csp: buildCspHeader([]),
+    handlerDeps: {
+      ...selection,
+      workbenchSelection: (slot): UiHandlerDeps | undefined => (slot === 1 ? selection : undefined),
+    },
+  });
+  const origin = `http://${UI_HOST}:${String(port)}`;
+  return {
+    ...scheduleRequests(browser, origin, taskId),
+    close: async (): Promise<void> => {
+      try {
+        await closeUiTestServer(server);
+      } finally {
+        store.close();
+      }
+    },
+  };
+}
+
+function scheduleRequests(
+  browser: ReturnType<typeof createPairedBrowserFixture>,
+  origin: string,
+  taskId: string,
+): {
+  readonly list: (slot: string) => Promise<ScheduleHttpOutcome>;
+  readonly pause: (slot: string) => Promise<ScheduleHttpOutcome>;
+} {
+  const url = `${origin}/api/coding-workbench/runtime/schedules`;
+  const outcome = async (response: Response): Promise<ScheduleHttpOutcome> => ({
+    status: response.status,
+    body: (await response.json()) as unknown,
+  });
+  return {
+    list: (slot): Promise<ScheduleHttpOutcome> =>
+      browser
+        .fetch(`${url}?taskId=${encodeURIComponent(taskId)}`, {
+          headers: { [WORKBENCH_SLOT_HEADER]: slot },
+        })
+        .then(outcome),
+    pause: (slot): Promise<ScheduleHttpOutcome> =>
+      browser
+        .fetch(`${url}/aut_due/pause`, {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            "Content-Type": "application/json",
+            "X-Keiko-CSRF": "1",
+            [WORKBENCH_SLOT_HEADER]: slot,
+          },
+          body: JSON.stringify({ taskId }),
+        })
+        .then(outcome),
+  };
 }
 
 describe("waking a task when its schedule is due", () => {

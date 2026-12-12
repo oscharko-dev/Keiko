@@ -1143,8 +1143,9 @@ more (#4667).
 manifests without root rows that an upgrade from a schema below 15 left behind. It carries only
 `removedCount`; an open with nothing to repair writes nothing (#4667).
 
-`coding-runtime.run.recovery-pending` is written at every start while a run that an earlier process
-left unfinished holds the runtime slot as `recovery-required`, under that run's diagnostic correlation:
+`coding-runtime.run.recovery-pending` is written for each unfinished run found in the global run
+ledger at server startup, under that run's diagnostic correlation. The run reports `recovery-required`
+including when its previous Workbench falls above the current configured limit. Fields are
 `runId`, `revision`, the closed `origin` (`interrupted` when this start moved it there, `carried-over`
 when an earlier start did) and `acknowledged`. `coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
@@ -1153,7 +1154,10 @@ the slot. A repository removal that the repository's own run refuses writes the 
 removal request's correlation id, beside its `project.removal` line with `refused-run-active` (#4667). Together they name what refuses every repository after a restart: the `activate` line alone
 carries only the `RUN_ACTIVE` code, not which run or why (#4666).
 
-A start or retry that releases an acknowledged recovery names it in `coding-runtime.run.started` as
+`coding-runtime.run.started` records `bindingDigest` and `workspaceDigest` under the run's correlation.
+These are the SHA-256 digests of the selected workspace id and its canonical bound root. The full
+lifecycle can be selected by the run's correlation in `keiko support analyze`.
+A start or retry that releases an acknowledged recovery names it in this operation as
 `releasedRecoveryRunId`. The recovery is also the run's `predecessorRunId` (reason
 `acknowledged-recovery`) only when both are one task: same task, workspace and issue binding, and the
 recovery's whole predecessor chain is that task. A start of another task or in another repository
@@ -1214,8 +1218,8 @@ never interpolated, a resolver never reads a `KEIKO_*` or provider variable, and
 user-level files are read.
 
 `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and `coding-runtime.schedule.lease`
-record scheduled continuations (#4271, ADR-0137): a schedule a native run's model created wakes its
-task at the due time while Keiko runs. The wake line records `started`, `waiting` (closed `wait`:
+record scheduled continuations (#4271, ADR-0137). The scheduler inspects retained tasks across all
+Workbenches and re-proves the task's workspace from its prior run. The wake line records `started`, `waiting` (closed `wait`:
 `run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
 slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,
@@ -1317,17 +1321,13 @@ A refused further Chat or Coding Workbench window is recorded as the client stag
 limit` or `workbench window limit`: `started` when the notice opens, `settled` with how the person
 resolved it, under one correlation id, with no title, id or content. A request that finds no
 Coding Workbench to serve it is answered `409 WORKBENCH_SLOT_UNAVAILABLE` and records
-`coding-runtime.workbench-slot.refused` with the closed `reason`: `malformed` (the named slot cannot
-be read), `not-open` (it names a Workbench this server has not opened) or `run-owner-closed` (the
-run it is about lives in such a Workbench, for example after the limit was lowered); the slot number
-itself is never logged. A pause, handoff or Local branch switch of a workspace another Workbench's
+`coding-runtime.workbench-slot.refused` with a closed `reason`. `malformed` means the selection
+number could not be read, and `not-open` means the Workbench is outside the configured limit.
+Reports from the per-slot release can contain the historical `run-owner-closed` reason. The
+runtime now resolves known run ids through the ledger independently of the current selection limit.
+A pause, handoff or Local branch switch of a workspace another Workbench's
 run executes in is refused as `RUN_ACTIVE` on the task-workspace route lines. A governed commit that
 meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
-
-Known limits of the per-slot copies, tracked for the run-scoped follow-up (ADR-0187, #4682): scheduled wakes and
-startup reconciliation run in the first Workbench only (a wake never starts a task another Workbench
-holds live), and a run left in a Workbench above a lowered limit stays unsettled until the limit is
-raised again.
 
 ## Coding Workbench request deadlines, Editor and window binding
 

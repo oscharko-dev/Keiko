@@ -837,11 +837,11 @@ describe("coding runtime routes", () => {
   // #3417: the operator's view of the approved skills of the run they are watching. The listing is
   // the closed, body-free record discovery reports the model; an unpaired browser sees the constant
   // re-pair projection instead, before any run is resolved (ADR-0141 D6).
-  it("#3417: the paired skills route carries the run's approved skills with their readiness", () => {
+  it("#3417: the paired skills route carries the run's approved skills with their readiness", async () => {
     const session = pairedAppSession();
     const listing = approvedSkillsFixture();
 
-    const answered = handleCodingRuntimeSkills(
+    const answered = await handleCodingRuntimeSkills(
       context("", { runId: "run-1" }, "/api/coding-workbench/runtime/runs", session.cookie),
       runtime({ codingAppSessionChannel: session.channel }, snapshot, undefined, listing),
     );
@@ -849,30 +849,30 @@ describe("coding runtime routes", () => {
     expect(answered).toEqual({ status: 200, body: { session: "active", skills: listing } });
   });
 
-  it("#3417: a paired run without a composed projection carries none, and an unknown run is not found", () => {
+  it("#3417: a paired run without a composed projection carries none, and an unknown run is not found", async () => {
     const session = pairedAppSession();
     const deps = runtime({ codingAppSessionChannel: session.channel });
 
     expect(
-      handleCodingRuntimeSkills(
+      await handleCodingRuntimeSkills(
         context("", { runId: "run-1" }, "/api/coding-workbench/runtime/runs", session.cookie),
         deps,
       ),
     ).toEqual({ status: 200, body: { session: "active" } });
     expect(
-      handleCodingRuntimeSkills(
+      await handleCodingRuntimeSkills(
         context("", { runId: "run-404" }, "/api/coding-workbench/runtime/runs", session.cookie),
         deps,
       ),
     ).toMatchObject({ status: 404 });
   });
 
-  it("#3417: an unpaired skills read yields the constant content-free projection", () => {
+  it("#3417: an unpaired skills read yields the constant content-free projection", async () => {
     const unpairedProjection = { status: 200, body: { session: "unpaired" } };
 
     for (const params of [{ runId: "run-1" }, { runId: "run-404" }, {}]) {
       expect(
-        handleCodingRuntimeSkills(
+        await handleCodingRuntimeSkills(
           context("", params, "/api/coding-workbench/runtime/runs"),
           runtime({}, snapshot, undefined, approvedSkillsFixture()),
         ),
@@ -880,9 +880,9 @@ describe("coding runtime routes", () => {
     }
   });
 
-  it("#2387: the paired research route shows the operator the exact host and request line", () => {
+  it("#2387: the paired research route shows the operator the exact host and request line", async () => {
     const session = pairedAppSession();
-    const reviewed = handleCodingRuntimeResearch(
+    const reviewed = await handleCodingRuntimeResearch(
       context("", { runId: "run-1" }, "/api/coding-workbench/runtime/runs", session.cookie),
       runtime({ codingAppSessionChannel: session.channel }),
     );
@@ -901,7 +901,7 @@ describe("coding runtime routes", () => {
     });
   });
 
-  it("#2387: an unpaired research read yields the constant content-free projection, never the host", () => {
+  it("#2387: an unpaired research read yields the constant content-free projection, never the host", async () => {
     const session = pairedAppSession();
     const unpairedProjection = { status: 200, body: { session: "unpaired" } };
     // Same constant shape for a live run, an unknown run, a missing runId, and a server composed
@@ -917,16 +917,16 @@ describe("coding runtime routes", () => {
       [{ runId: "run-1" }, runtime()],
     ];
     for (const [params, deps] of cases) {
-      const result = handleCodingRuntimeResearch(context("", params), deps);
+      const result = await handleCodingRuntimeResearch(context("", params), deps);
       expect(result).toEqual(unpairedProjection);
       expect(JSON.stringify(result.body)).not.toContain("nodejs.org");
     }
   });
 
-  it("#2387: a paired read of an unknown run conceals existence instead of reporting no ask", () => {
+  it("#2387: a paired read of an unknown run conceals existence instead of reporting no ask", async () => {
     const session = pairedAppSession();
 
-    const result = handleCodingRuntimeResearch(
+    const result = await handleCodingRuntimeResearch(
       context("", { runId: "run-9" }, "/api/coding-workbench/runtime/runs", session.cookie),
       runtime({ codingAppSessionChannel: session.channel }),
     );
@@ -1364,10 +1364,10 @@ describe("coding runtime routes", () => {
     });
   });
 
-  it("#2802: the paired approval-review route shows the operator the files the change would write", () => {
+  it("#2802: the paired approval-review route shows the operator the files the change would write", async () => {
     const session = pairedAppSession();
 
-    const reviewed = handleCodingRuntimeApprovalReview(
+    const reviewed = await handleCodingRuntimeApprovalReview(
       context(
         "",
         { runId: "run-1" },
@@ -1393,7 +1393,7 @@ describe("coding runtime routes", () => {
     });
   });
 
-  it("#2802: an unpaired approval-review read yields the constant projection, never a path", () => {
+  it("#2802: an unpaired approval-review read yields the constant projection, never a path", async () => {
     const session = pairedAppSession();
     const unpairedProjection = { status: 200, body: { session: "unpaired" } };
     // Same constant shape for a live run, an unknown run, a missing runId, and a server composed
@@ -1409,16 +1409,16 @@ describe("coding runtime routes", () => {
       [{ runId: "run-1" }, runtime()],
     ];
     for (const [params, deps] of cases) {
-      const result = handleCodingRuntimeApprovalReview(context("", params), deps);
+      const result = await handleCodingRuntimeApprovalReview(context("", params), deps);
       expect(result).toEqual(unpairedProjection);
       expect(JSON.stringify(result.body)).not.toContain("src/alpha.ts");
     }
   });
 
-  it("#2802: a paired review of an unknown run conceals existence instead of reporting no review", () => {
+  it("#2802: a paired review of an unknown run conceals existence instead of reporting no review", async () => {
     const session = pairedAppSession();
 
-    const result = handleCodingRuntimeApprovalReview(
+    const result = await handleCodingRuntimeApprovalReview(
       context(
         "",
         { runId: "run-9" },
@@ -1432,10 +1432,10 @@ describe("coding runtime routes", () => {
     expect(JSON.stringify(result.body)).not.toContain("src/alpha.ts");
   });
 
-  it("serves an exact generic description proposal only over the paired run channel", () => {
+  it("serves an exact generic description proposal only over the paired run channel", async () => {
     const session = pairedAppSession();
     const path = `/api/coding-workbench/runtime/runs/run-1/description-draft?proposalId=proposal-1&snapshotDigest=${"b".repeat(64)}`;
-    const reviewed = handleCodingRuntimeDescriptionDraft(
+    const reviewed = await handleCodingRuntimeDescriptionDraft(
       context("", { runId: "run-1" }, path, session.cookie),
       runtime({ codingAppSessionChannel: session.channel }),
     );
@@ -1446,20 +1446,20 @@ describe("coding runtime routes", () => {
         draft: { proposalId: "proposal-1", artifact: { markdown: "## Exact generic draft" } },
       },
     });
-    const denied = handleCodingRuntimeDescriptionDraft(
+    const denied = await handleCodingRuntimeDescriptionDraft(
       context("", { runId: "run-1" }, path),
       runtime(),
     );
     expect(denied.status).toBe(404);
   });
 
-  it("#2802: the content-free status and run projections never carry a reviewable path", () => {
+  it("#2802: the content-free status and run projections never carry a reviewable path", async () => {
     const session = pairedAppSession();
-    const status = handleCodingRuntimeStatus(
+    const status = await handleCodingRuntimeStatus(
       context("", {}, "/api/coding-workbench/runtime/status", session.cookie),
       runtime({ codingAppSessionChannel: session.channel }),
     );
-    const run = handleGetCodingRuntimeRun(
+    const run = await handleGetCodingRuntimeRun(
       context("", { runId: "run-1" }, "/api/coding-workbench/runtime/runs/run-1", session.cookie),
       runtime({ codingAppSessionChannel: session.channel }),
     );
@@ -1470,15 +1470,15 @@ describe("coding runtime routes", () => {
     }
   });
 
-  it("#2387: the content-free status projection never carries the pending research destination", () => {
-    const status = handleCodingRuntimeStatus(context(""), runtime());
+  it("#2387: the content-free status projection never carries the pending research destination", async () => {
+    const status = await handleCodingRuntimeStatus(context(""), runtime());
 
     expect(JSON.stringify(status.body)).not.toContain("nodejs.org");
     expect(JSON.stringify(status.body)).not.toContain("backpressure");
   });
 
-  it("#2644: rejects caller-controlled status selectors instead of ignoring the request", () => {
-    const status = handleCodingRuntimeStatus(
+  it("#2644: rejects caller-controlled status selectors instead of ignoring the request", async () => {
+    const status = await handleCodingRuntimeStatus(
       context("", {}, "/api/coding-workbench/runtime/status?include=research"),
       runtime(),
     );
@@ -1490,7 +1490,7 @@ describe("coding runtime routes", () => {
     expect(JSON.stringify(status.body)).not.toContain("research");
   });
 
-  it("#2644: serves an approved research host only over the paired research channel", () => {
+  it("#2644: serves an approved research host only over the paired research channel", async () => {
     const session = pairedAppSession();
     const approvedHost = "approved.example.org";
     const runningSnapshot: CodingWorkbenchRuntimeSnapshot = {
@@ -1502,23 +1502,23 @@ describe("coding runtime routes", () => {
       domains: [approvedHost],
       expiresAt: "2026-07-13T00:03:00.000Z",
     };
-    const withoutGrant = handleCodingRuntimeStatus(
+    const withoutGrant = await handleCodingRuntimeStatus(
       context(""),
       runtime({ codingAppSessionChannel: session.channel }, runningSnapshot),
     );
-    const unpairedWithGrant = handleCodingRuntimeStatus(
+    const unpairedWithGrant = await handleCodingRuntimeStatus(
       context(""),
       runtime({ codingAppSessionChannel: session.channel }, runningSnapshot, grant),
     );
-    const pairedStatus = handleCodingRuntimeStatus(
+    const pairedStatus = await handleCodingRuntimeStatus(
       context("", {}, "/api/coding-workbench/runtime/status", session.cookie),
       runtime({ codingAppSessionChannel: session.channel }, runningSnapshot, grant),
     );
-    const unpairedResearch = handleCodingRuntimeResearch(
+    const unpairedResearch = await handleCodingRuntimeResearch(
       context("", { runId: "run-1" }),
       runtime({ codingAppSessionChannel: session.channel }, runningSnapshot, grant),
     );
-    const pairedResearch = handleCodingRuntimeResearch(
+    const pairedResearch = await handleCodingRuntimeResearch(
       context(
         "",
         { runId: "run-1" },
@@ -1573,8 +1573,8 @@ describe("coding runtime routes", () => {
     ).resolves.toEqual({ status: 200, body: { session: "unpaired", questions: [] } });
   });
 
-  it("projects only server-owned readiness facts and computes the effective mode fail-closed", () => {
-    const result = handleCodingRuntimeReadiness(
+  it("projects only server-owned readiness facts and computes the effective mode fail-closed", async () => {
+    const result = await handleCodingRuntimeReadiness(
       context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=autonomous-delivery"),
       runtime({
         // #2475: readiness reports the coding-runtime ceiling — the same knob the mint clamp
@@ -1612,9 +1612,9 @@ describe("coding runtime routes", () => {
     }
   });
 
-  it("computes the selectable agents from the composed OpenCode tool profile (#3897)", () => {
-    const selectable = (overrides: Partial<Record<string, unknown>>): unknown => {
-      const result = handleCodingRuntimeReadiness(
+  it("computes the selectable agents from the composed OpenCode tool profile (#3897)", async () => {
+    const selectable = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
         context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
         runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
       );
@@ -1625,27 +1625,27 @@ describe("coding runtime routes", () => {
     });
 
     // Only the native service can honour OpenCode's read-only plan agent.
-    expect(selectable({ codingRuntimeHostQualified: true, ...registry("native") })).toEqual([
+    expect(await selectable({ codingRuntimeHostQualified: true, ...registry("native") })).toEqual([
       "build",
       "plan",
     ]);
     for (const profile of ["direct", "code-mode"]) {
-      expect(selectable({ codingRuntimeHostQualified: true, ...registry(profile) })).toEqual([
+      expect(await selectable({ codingRuntimeHostQualified: true, ...registry(profile) })).toEqual([
         "build",
       ]);
     }
     // No composed registry (unqualified host, or an unthreaded dependency) fails closed to build.
-    expect(selectable({ codingRuntimeHostQualified: true })).toEqual(["build"]);
-    expect(selectable({ codingRuntimeHostQualified: false })).toEqual(["build"]);
+    expect(await selectable({ codingRuntimeHostQualified: true })).toEqual(["build"]);
+    expect(await selectable({ codingRuntimeHostQualified: false })).toEqual(["build"]);
     // A registry that does not state a profile is not a native one.
     expect(
-      selectable({ codingRuntimeHostQualified: true, openCodeGatewayReadinessRegistry: {} }),
+      await selectable({ codingRuntimeHostQualified: true, openCodeGatewayReadinessRegistry: {} }),
     ).toEqual(["build"]);
   });
 
-  it("reports the composed tool profile and never labels a mapped one native (#4068 W12)", () => {
-    const toolProfile = (overrides: Partial<Record<string, unknown>>): unknown => {
-      const result = handleCodingRuntimeReadiness(
+  it("reports the composed tool profile and never labels a mapped one native (#4068 W12)", async () => {
+    const toolProfile = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
         context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
         runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
       );
@@ -1654,18 +1654,20 @@ describe("coding runtime routes", () => {
     const registry = (profile: string): Record<string, unknown> => ({
       openCodeGatewayReadinessRegistry: { toolProfile: profile },
     });
-    expect(toolProfile({ codingRuntimeHostQualified: true, ...registry("native") })).toBe("native");
+    expect(await toolProfile({ codingRuntimeHostQualified: true, ...registry("native") })).toBe(
+      "native",
+    );
     for (const profile of ["direct", "code-mode"]) {
-      expect(toolProfile({ codingRuntimeHostQualified: true, ...registry(profile) })).toBe(
+      expect(await toolProfile({ codingRuntimeHostQualified: true, ...registry(profile) })).toBe(
         "mapped",
       );
     }
-    expect(toolProfile({ codingRuntimeHostQualified: true })).toBe("mapped");
+    expect(await toolProfile({ codingRuntimeHostQualified: true })).toBe("mapped");
   });
 
-  it("computes the prompt inputs from the composed OpenCode tool profile (ADR-0137 D10)", () => {
-    const promptInputs = (overrides: Partial<Record<string, unknown>>): unknown => {
-      const result = handleCodingRuntimeReadiness(
+  it("computes the prompt inputs from the composed OpenCode tool profile (ADR-0137 D10)", async () => {
+    const promptInputs = async (overrides: Partial<Record<string, unknown>>): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
         context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
         runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
       );
@@ -1677,14 +1679,18 @@ describe("coding runtime routes", () => {
 
     // Only the native service can steer, queue and read a referenced file under its own policy.
     // The same holds for the runtime's slash commands.
-    expect(promptInputs({ codingRuntimeHostQualified: true, ...registry("native") })).toEqual({
-      delivery: true,
-      references: true,
-      commands: true,
-      mentions: true,
-    });
+    expect(await promptInputs({ codingRuntimeHostQualified: true, ...registry("native") })).toEqual(
+      {
+        delivery: true,
+        references: true,
+        commands: true,
+        mentions: true,
+      },
+    );
     for (const profile of ["direct", "code-mode"]) {
-      expect(promptInputs({ codingRuntimeHostQualified: true, ...registry(profile) })).toEqual({
+      expect(
+        await promptInputs({ codingRuntimeHostQualified: true, ...registry(profile) }),
+      ).toEqual({
         delivery: false,
         references: false,
         commands: false,
@@ -1692,21 +1698,24 @@ describe("coding runtime routes", () => {
       });
     }
     // No composed registry fails closed to nothing, and so does one that states no profile.
-    expect(promptInputs({ codingRuntimeHostQualified: true })).toEqual({
+    expect(await promptInputs({ codingRuntimeHostQualified: true })).toEqual({
       delivery: false,
       references: false,
       commands: false,
       mentions: false,
     });
     expect(
-      promptInputs({ codingRuntimeHostQualified: true, openCodeGatewayReadinessRegistry: {} }),
+      await promptInputs({
+        codingRuntimeHostQualified: true,
+        openCodeGatewayReadinessRegistry: {},
+      }),
     ).toEqual({ delivery: false, references: false, commands: false, mentions: false });
   });
 
-  it("serves a readiness payload the shared contract validator accepts", () => {
+  it("serves a readiness payload the shared contract validator accepts", async () => {
     for (const toolProfile of ["native", "direct"]) {
       for (const codingRuntimeHostQualified of [true, false]) {
-        const result = handleCodingRuntimeReadiness(
+        const result = await handleCodingRuntimeReadiness(
           context(
             "",
             {},
@@ -1725,22 +1734,30 @@ describe("coding runtime routes", () => {
 
   // #3904 AC4: the Workbench shows what runs, so readiness carries only the version the
   // activation verified, and never one for a runtime that is not available.
-  it("reports the activated runtime's version facts only while the runtime is available", () => {
+  it("reports the activated runtime's version facts only while the runtime is available", async () => {
     const runtimeVersion = { opencode: "2.0.10", pinned: "2.1.4", origin: "npm-runtime-package" };
-    const read = (overrides: Partial<Record<string, unknown>>): Record<string, unknown> =>
-      handleCodingRuntimeReadiness(
-        context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
-        runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+    const read = async (
+      overrides: Partial<Record<string, unknown>>,
+    ): Promise<Record<string, unknown>> =>
+      (
+        await handleCodingRuntimeReadiness(
+          context(
+            "",
+            {},
+            "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding",
+          ),
+          runtime({ codingRuntimeOrchestrator: undefined, ...overrides }),
+        )
       ).body as Record<string, unknown>;
 
-    const available = read({
+    const available = await read({
       codingRuntimeHostQualified: true,
       codingRuntimeVersion: runtimeVersion,
     });
     expect(available.runtimeVersion).toEqual(runtimeVersion);
     expect(validateCodingWorkbenchRuntimeReadiness(available)).toMatchObject({ ok: true });
-    expect(read({ codingRuntimeHostQualified: true })).not.toHaveProperty("runtimeVersion");
-    const unavailable = read({
+    expect(await read({ codingRuntimeHostQualified: true })).not.toHaveProperty("runtimeVersion");
+    const unavailable = await read({
       codingRuntimeHostQualified: false,
       codingRuntimeVersion: runtimeVersion,
     });
@@ -1748,8 +1765,8 @@ describe("coding runtime routes", () => {
     expect(validateCodingWorkbenchRuntimeReadiness(unavailable)).toMatchObject({ ok: true });
   });
 
-  it("names the precise unavailable reason exactly while the runtime host is unqualified", () => {
-    const unavailable = handleCodingRuntimeReadiness(
+  it("names the precise unavailable reason exactly while the runtime host is unqualified", async () => {
+    const unavailable = await handleCodingRuntimeReadiness(
       context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
       runtime({
         codingRuntimeHostQualified: false,
@@ -1762,7 +1779,7 @@ describe("coding runtime routes", () => {
       body: { runtimeAvailable: false, runtimeUnavailableReason: "payload-tampered" },
     });
 
-    const fallback = handleCodingRuntimeReadiness(
+    const fallback = await handleCodingRuntimeReadiness(
       context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
       runtime({ codingRuntimeHostQualified: false, codingRuntimeOrchestrator: undefined }),
     );
@@ -1771,7 +1788,7 @@ describe("coding runtime routes", () => {
       body: { runtimeAvailable: false, runtimeUnavailableReason: "runtime-unqualified" },
     });
 
-    const available = handleCodingRuntimeReadiness(
+    const available = await handleCodingRuntimeReadiness(
       context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=supervised-coding"),
       runtime({ codingRuntimeHostQualified: true, codingRuntimeOrchestrator: undefined }),
     );
@@ -1790,14 +1807,14 @@ describe("coding runtime routes", () => {
   // for a paused run minted as `supervised-coding` told the operator the run holds LESS authority
   // than the tool facade actually enforces. Both directions are now pinned for every state in
   // which a run still holds a minted envelope.
-  it("anchors the confirmed effective mode to the live run's minted envelope", () => {
+  it("anchors the confirmed effective mode to the live run's minted envelope", async () => {
     const liveStatus = (state: string): unknown => ({
       ...snapshot,
       state,
       requestedMode: "supervised-coding",
     });
-    const readiness = (state: string, requestedMode: string): unknown => {
-      const result = handleCodingRuntimeReadiness(
+    const readiness = async (state: string, requestedMode: string): Promise<unknown> => {
+      const result = await handleCodingRuntimeReadiness(
         context("", {}, `/api/coding-workbench/runtime/readiness?requestedMode=${requestedMode}`),
         runtime({
           codingRuntimeDeploymentCeiling: "autonomous-delivery",
@@ -1821,17 +1838,17 @@ describe("coding runtime routes", () => {
       "stopping",
     ]) {
       // Widening past the live run is never confirmed — not even while paused.
-      expect(readiness(state, "autonomous-delivery")).toBe("supervised-coding");
+      expect(await readiness(state, "autonomous-delivery")).toBe("supervised-coding");
       // Neither is narrowing: the live envelope still grants supervised-coding.
-      expect(readiness(state, "governed-assist")).toBe("supervised-coding");
+      expect(await readiness(state, "governed-assist")).toBe("supervised-coding");
     }
     // A run holding no envelope confirms what the next mint will actually clamp the request to.
-    expect(readiness("recovery-required", "governed-assist")).toBe("governed-assist");
-    expect(readiness("recovery-required", "autonomous-delivery")).toBe("autonomous-delivery");
+    expect(await readiness("recovery-required", "governed-assist")).toBe("governed-assist");
+    expect(await readiness("recovery-required", "autonomous-delivery")).toBe("autonomous-delivery");
   });
 
-  it("keeps readiness independently available when the runtime is absent and rejects malformed modes", () => {
-    const unavailable = handleCodingRuntimeReadiness(
+  it("keeps readiness independently available when the runtime is absent and rejects malformed modes", async () => {
+    const unavailable = await handleCodingRuntimeReadiness(
       context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist"),
       runtime({ codingRuntimeOrchestrator: undefined, codingRuntimeEventHub: undefined }),
     );
@@ -1851,15 +1868,15 @@ describe("coding runtime routes", () => {
       "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist&extra=forged",
       "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist&requestedMode=supervised-coding",
     ]) {
-      expect(handleCodingRuntimeReadiness(context("", {}, path), runtime())).toMatchObject({
+      expect(await handleCodingRuntimeReadiness(context("", {}, path), runtime())).toMatchObject({
         status: 400,
         body: { error: { code: "CODING_RUNTIME_INVALID_INTENT" } },
       });
     }
   });
 
-  it("reports the runtime unavailable when lifecycle collaborators exist without a qualified host", () => {
-    const result = handleCodingRuntimeReadiness(
+  it("reports the runtime unavailable when lifecycle collaborators exist without a qualified host", async () => {
+    const result = await handleCodingRuntimeReadiness(
       context("", {}, "/api/coding-workbench/runtime/readiness?requestedMode=governed-assist"),
       runtime(),
     );
@@ -2035,10 +2052,10 @@ describe("coding runtime routes", () => {
               }
             : { ok: true as const, detach: () => undefined },
       };
-      openCodingRuntimeSse(
+      void openCodingRuntimeSse(
         response as unknown as RouteContext["res"],
         req,
-        hub as never,
+        hub,
         "run-1",
         "bad",
       );
@@ -2078,7 +2095,7 @@ describe("coding runtime routes", () => {
         return { ok: true as const, detach: () => undefined };
       },
     };
-    openCodingRuntimeSse(
+    void openCodingRuntimeSse(
       response as unknown as RouteContext["res"],
       req,
       hub as never,
@@ -2123,14 +2140,14 @@ describe("coding runtime routes", () => {
     }
   });
 
-  it("opens the event handler as streaming and includes replay data", () => {
+  it("opens the event handler as streaming and includes replay data", async () => {
     const ctx = context("", { runId: "run-1" });
     ctx.req.headers["last-event-id"] = "run-1:0";
-    expect(handleCodingRuntimeEvents(ctx, runtime())).toBe(STREAMING);
+    expect(await handleCodingRuntimeEvents(ctx, runtime())).toBe(STREAMING);
     expect((ctx.res as unknown as FakeResponse).chunks.join("")).toContain('"cursor":"run-1:0"');
   });
 
-  it("resumes a watchdog-recreated stream from its query cursor", () => {
+  it("resumes a watchdog-recreated stream from its query cursor", async () => {
     const subscribe = vi.fn(() => ({ ok: true as const, detach: () => undefined }));
     const ctx = context(
       "",
@@ -2138,24 +2155,24 @@ describe("coding runtime routes", () => {
       "/api/coding-workbench/runtime/runs/run-1/events?cursor=run-1%3A42",
     );
 
-    expect(handleCodingRuntimeEvents(ctx, runtime({ codingRuntimeEventHub: { subscribe } }))).toBe(
-      STREAMING,
-    );
+    expect(
+      await handleCodingRuntimeEvents(ctx, runtime({ codingRuntimeEventHub: { subscribe } })),
+    ).toBe(STREAMING);
     expect(subscribe).toHaveBeenCalledWith("run-1", "run-1:42", expect.any(Object));
   });
 
-  it("treats an empty Last-Event-ID header as an absent cursor", () => {
+  it("treats an empty Last-Event-ID header as an absent cursor", async () => {
     const subscribe = vi.fn(() => ({ ok: true as const, detach: () => undefined }));
     const ctx = context("", { runId: "run-1" });
     ctx.req.headers["last-event-id"] = "";
 
-    expect(handleCodingRuntimeEvents(ctx, runtime({ codingRuntimeEventHub: { subscribe } }))).toBe(
-      STREAMING,
-    );
+    expect(
+      await handleCodingRuntimeEvents(ctx, runtime({ codingRuntimeEventHub: { subscribe } })),
+    ).toBe(STREAMING);
     expect(subscribe).toHaveBeenCalledWith("run-1", undefined, expect.any(Object));
   });
 
-  it("does not fall back to a query cursor for repeated Last-Event-ID headers", () => {
+  it("does not fall back to a query cursor for repeated Last-Event-ID headers", async () => {
     const subscribe = vi.fn(() => ({ ok: true as const, detach: () => undefined }));
     const ctx = context(
       "",
@@ -2164,9 +2181,9 @@ describe("coding runtime routes", () => {
     );
     ctx.req.headers["last-event-id"] = ["run-1:1", "run-1:2"];
 
-    expect(handleCodingRuntimeEvents(ctx, runtime({ codingRuntimeEventHub: { subscribe } }))).toBe(
-      STREAMING,
-    );
+    expect(
+      await handleCodingRuntimeEvents(ctx, runtime({ codingRuntimeEventHub: { subscribe } })),
+    ).toBe(STREAMING);
     expect(subscribe).toHaveBeenCalledWith("run-1", undefined, expect.any(Object));
   });
 
@@ -2178,10 +2195,10 @@ describe("coding runtime routes", () => {
       const hub = {
         subscribe: () => ({ ok: true as const, detach: () => undefined }),
       };
-      openCodingRuntimeSse(
+      void openCodingRuntimeSse(
         response as unknown as RouteContext["res"],
         req,
-        hub as never,
+        hub,
         "run-1",
         undefined,
       );
@@ -2325,24 +2342,26 @@ describe("coding runtime routes", () => {
     ).rejects.toBe(failure);
   });
 
-  it("serves the singleton status and fails closed without the runtime", () => {
-    expect(handleCodingRuntimeStatus(context(""), runtime())).toEqual({
+  it("serves the singleton status and fails closed without the runtime", async () => {
+    expect(await handleCodingRuntimeStatus(context(""), runtime())).toEqual({
       status: 200,
       body: snapshot,
     });
     expect(
-      handleCodingRuntimeStatus(context(""), {
+      await handleCodingRuntimeStatus(context(""), {
         codingRuntimeOrchestrator: undefined,
       } as unknown as UiHandlerDeps),
     ).toMatchObject({ status: 503 });
   });
 
-  it("serves a run snapshot by id and 404s an unknown run", () => {
-    expect(handleGetCodingRuntimeRun(context("", { runId: "run-1" }), runtime())).toEqual({
+  it("serves a run snapshot by id and 404s an unknown run", async () => {
+    expect(await handleGetCodingRuntimeRun(context("", { runId: "run-1" }), runtime())).toEqual({
       status: 200,
       body: snapshot,
     });
-    expect(handleGetCodingRuntimeRun(context("", { runId: "run-9" }), runtime())).toMatchObject({
+    expect(
+      await handleGetCodingRuntimeRun(context("", { runId: "run-9" }), runtime()),
+    ).toMatchObject({
       status: 404,
     });
   });
@@ -2379,7 +2398,7 @@ describe("coding runtime routes", () => {
         },
       }),
     };
-    openCodingRuntimeSse(ctx.res, ctx.req, hub as never, "run-1", undefined);
+    void openCodingRuntimeSse(ctx.res, ctx.req, hub, "run-1", undefined);
     const response = ctx.res as unknown as FakeResponse;
     response.destroy();
     response.destroy();
@@ -2791,7 +2810,7 @@ describe("coding runtime mutation authority boundary (ADR-0141 D1/D2)", () => {
       },
     } as unknown as UiHandlerDeps;
 
-    const harvested = handleCodingRuntimeStatus(context(""), deps);
+    const harvested = await handleCodingRuntimeStatus(context(""), deps);
     const published = harvested.body as CodingWorkbenchRuntimeSnapshot;
     expect(published.pendingPermission?.requestId).toBe("permission-1");
 

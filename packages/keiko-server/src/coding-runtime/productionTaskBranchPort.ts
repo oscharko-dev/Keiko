@@ -53,6 +53,7 @@ export function createProductionTaskBranchPort(
           workspaceId: binding.workspaceId,
           branch: adoption.branch,
           baseBranch: adoption.baseBranch,
+          correlationId: adoption.runId,
         });
       } catch (error) {
         binding.branches.clear(adoption.runId);

@@ -17,10 +17,11 @@ import {
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { buildCspHeader } from "./csp.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
+import { depsRoot } from "./request-deps-root.js";
 import { UI_HOST } from "./server.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
 import { createInMemoryUiStore } from "./store/db.js";
-import { selectWorkbenchSlotDeps, workbenchRequestRunId } from "./workbench-slots.js";
+import { selectWorkbenchRequest, workbenchRequestRunId } from "./workbench-selection.js";
 import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
@@ -36,14 +37,16 @@ function tmp(prefix: string): string {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
 }
 
-function compose(env: Record<string, string>, injectedStore = false): UiHandlerDeps {
+function compose(
+  env: Record<string, string>,
+  injectedStore = false,
+  uiDbPath = join(tmp("ui-workbench-slots-"), "keiko-ui.db"),
+): UiHandlerDeps {
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir: tmp("ev-workbench-slots-"),
     env,
-    ...(injectedStore
-      ? { store: createInMemoryUiStore() }
-      : { uiDbPath: join(tmp("ui-workbench-slots-"), "keiko-ui.db") }),
+    ...(injectedStore ? { store: createInMemoryUiStore() } : { uiDbPath }),
   });
   open.push(deps);
   return deps;
@@ -87,20 +90,26 @@ afterEach(async () => {
 describe("parallel Coding Workbench slots", () => {
   it("composes one further Workbench per slot below the configured limit", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
-    expect([...(deps.workbenchSlotDeps?.keys() ?? [])]).toEqual([1, 2]);
+    expect([1, 2, 3].filter((slot) => deps.workbenchSelection?.(slot) !== undefined)).toEqual([
+      1, 2,
+    ]);
   });
 
-  it("gives every Workbench its own orchestrator, event hub, lifecycle and live-run store", () => {
+  it("shares the run event hub while keeping distinct Workbench selection and admission", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
-    const graphs = [deps, ...(deps.workbenchSlotDeps?.values() ?? [])];
+    const graphs = [deps, deps.workbenchSelection?.(1), deps.workbenchSelection?.(2)];
+    expect(graphs.map((graph) => graph?.codingRuntimeEventHub)).toEqual([
+      deps.codingRuntimeEventHub,
+      deps.codingRuntimeEventHub,
+      deps.codingRuntimeEventHub,
+    ]);
     for (const key of [
       "codingRuntimeOrchestrator",
-      "codingRuntimeEventHub",
       "workspaceLifecycle",
       "codingRuntimeSnapshotStore",
       "codingAppSessionChannel",
     ] as const) {
-      const values = graphs.map((graph) => graph[key]);
+      const values = graphs.map((graph) => graph?.[key]);
       expect(values.every((value) => value !== undefined)).toBe(true);
       expect(new Set(values).size).toBe(graphs.length);
     }
@@ -108,49 +117,51 @@ describe("parallel Coding Workbench slots", () => {
 
   it("shares the process-wide services instead of copying them", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "2" });
-    const slot = deps.workbenchSlotDeps?.get(1);
+    const slot = deps.workbenchSelection?.(1);
     expect(slot).toBeDefined();
     expect(slot?.runtimeMutationLease).toBe(deps.runtimeMutationLease);
     expect(slot?.gatewayConfig).toBe(deps.gatewayConfig);
     expect(slot?.codingWorkbenchEvidenceStore).toBe(deps.codingWorkbenchEvidenceStore);
     expect(slot?.workspaceProvisioning).toBe(deps.workspaceProvisioning);
+    expect(slot === undefined ? undefined : depsRoot(slot)).toBe(deps);
   });
 
   it("starts every further Workbench idle, with no workspace and no run", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "2" });
-    const slot = deps.workbenchSlotDeps?.get(1);
+    const slot = deps.workbenchSelection?.(1);
     expect(slot?.workspaceLifecycle?.activeWorkspaceId()).toBeUndefined();
     expect(slot?.codingRuntimeOrchestrator?.hasLiveRun()).toBe(false);
   });
 
   it("holds only the one Workbench at a limit of 1 or with an injected store", () => {
-    expect(compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }).workbenchSlotDeps).toBeUndefined();
-    expect(compose({}, true).workbenchSlotDeps).toBeUndefined();
+    expect(compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }).workbenchSelection).toBeUndefined();
+    expect(compose({}, true).workbenchSelection).toBeUndefined();
   });
 
   it("defaults to five Workbenches", () => {
-    expect(compose({}).workbenchSlotDeps?.size).toBe(4);
+    const deps = compose({});
+    expect(deps.workbenchSelection?.(4)).toBeDefined();
+    expect(deps.workbenchSelection?.(5)).toBeUndefined();
   });
 
   it("serves each request with the Workbench it names and refuses one that is not open", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
-    const named = (slot: string): ReturnType<typeof selectWorkbenchSlotDeps> =>
-      selectWorkbenchSlotDeps(deps, request({ [WORKBENCH_SLOT_HEADER]: slot }));
-    expect(named("2")).toEqual({ kind: "selected", deps: deps.workbenchSlotDeps?.get(2), slot: 2 });
+    const named = (slot: string): ReturnType<typeof selectWorkbenchRequest> =>
+      selectWorkbenchRequest(deps, request({ [WORKBENCH_SLOT_HEADER]: slot }));
+    expect(named("2")).toEqual({ kind: "selected", deps: deps.workbenchSelection?.(2), slot: 2 });
     expect(named("0")).toEqual({ kind: "selected", deps, slot: 0 });
     expect(named("3")).toEqual({ kind: "unavailable", reason: "not-open" });
     expect(named("two")).toEqual({ kind: "unavailable", reason: "malformed" });
-    expect(selectWorkbenchSlotDeps(deps, request({}))).toEqual({ kind: "selected", deps, slot: 0 });
+    expect(selectWorkbenchRequest(deps, request({}))).toEqual({ kind: "selected", deps, slot: 0 });
   });
 
-  it("never lets a run's capability pick a Workbench by naming one", () => {
+  it("does not treat an unrelated bearer as Workbench selection authority", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
-    const selection = selectWorkbenchSlotDeps(
+    const selection = selectWorkbenchRequest(
       deps,
       request({ authorization: "Bearer not-a-capability", [WORKBENCH_SLOT_HEADER]: "2" }),
     );
-    // No Workbench minted this capability, so it reaches slot 0, whose authority refuses it.
-    expect(selection).toEqual({ kind: "selected", deps, slot: 0 });
+    expect(selection).toEqual({ kind: "selected", deps: deps.workbenchSelection?.(2), slot: 2 });
   });
 
   it("answers a request for a Workbench that is not open with a closed refusal", async () => {
@@ -191,22 +202,47 @@ describe("parallel Coding Workbench slots", () => {
 
   it("serves a request about one run with the Workbench that run lives in", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
-    const second = deps.workbenchSlotDeps?.get(2);
+    const second = deps.workbenchSelection?.(2);
     second?.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-2"));
     deps.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-0"));
     // The run decides, not a header naming another Workbench.
     expect(
-      selectWorkbenchSlotDeps(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "run-in-slot-2"),
+      selectWorkbenchRequest(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "run-in-slot-2"),
     ).toEqual({ kind: "selected", deps: second, slot: 2 });
-    expect(selectWorkbenchSlotDeps(deps, request({}), "run-in-slot-0")).toEqual({
+    expect(selectWorkbenchRequest(deps, request({}), "run-in-slot-0")).toEqual({
       kind: "selected",
       deps,
       slot: 0,
     });
     // An unknown run falls back to the named Workbench.
     expect(
-      selectWorkbenchSlotDeps(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "unknown"),
-    ).toEqual({ kind: "selected", deps: deps.workbenchSlotDeps?.get(1), slot: 1 });
+      selectWorkbenchRequest(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "unknown"),
+    ).toEqual({ kind: "selected", deps: deps.workbenchSelection?.(1), slot: 1 });
+  });
+
+  it("reconciles an interrupted run above a lowered limit and exposes its durable status", async () => {
+    const uiDbPath = join(tmp("ui-workbench-lowered-"), "keiko-ui.db");
+    const before = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
+    before.workbenchSelection?.(4)?.codingRuntimeSnapshotStore?.create(liveRun("run-above-limit"));
+    await before.dispose?.();
+    const after = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }, false, uiDbPath);
+    const retired = selectWorkbenchRequest(after, request({}), "run-above-limit");
+    expect(retired.kind).toBe("selected");
+    expect(after.codingRuntimeOrchestrator?.getSnapshot("run-above-limit")).toMatchObject({
+      runId: "run-above-limit",
+      state: "recovery-required",
+    });
+    if (retired.kind !== "selected") throw new Error("Expected a recoverable run");
+    expect(
+      await retired.deps.codingRuntimeOrchestrator?.acknowledgeRecovery("run-above-limit", {
+        requestId: "run-above-limit",
+        acknowledged: true,
+      }),
+    ).toMatchObject({
+      ok: true,
+      snapshot: { runId: "run-above-limit", state: "recovery-required" },
+    });
+    expect(after.codingRuntimeOrchestrator?.status().state).toBe("idle");
   });
 
   it("keeps one live run per Workbench and never shows a run to another Workbench", () => {
@@ -216,8 +252,8 @@ describe("parallel Coding Workbench slots", () => {
       if (store === undefined) throw new Error("Workbench without a live-run store");
       return store;
     };
-    const first = storeOf(deps.workbenchSlotDeps?.get(1));
-    const second = storeOf(deps.workbenchSlotDeps?.get(2));
+    const first = storeOf(deps.workbenchSelection?.(1));
+    const second = storeOf(deps.workbenchSelection?.(2));
     const primary = storeOf(deps);
     first.create(liveRun("run-a"));
     // Another Workbench may run at the same time, on its own slot.

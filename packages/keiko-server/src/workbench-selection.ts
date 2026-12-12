@@ -1,8 +1,4 @@
-// Parallel Coding Workbenches (owner decision 2026-12-12): every further Workbench is today's
-// Workbench again -- its own active workspace, runtime host, orchestrator and live run -- behind one
-// BFF. This module is the thin seam that picks which Workbench a request belongs to. Each slot's
-// dependency view is the server's one graph with that slot's Workbench services in place, so no
-// route needs to know that more than one Workbench exists.
+// Workbench window selection is a BFF concern. Runtime listeners use authenticated run IDs.
 import type { IncomingMessage } from "node:http";
 import {
   parseWorkbenchSlot,
@@ -20,59 +16,28 @@ import { getServerLogger } from "./observability/index.js";
 /** The outcome of matching a request to a Workbench slot. */
 export type WorkbenchSlotSelection =
   | { readonly kind: "selected"; readonly deps: UiHandlerDeps; readonly slot: number }
-  | { readonly kind: "unavailable"; readonly reason: WorkbenchSlotRefusal };
+  | {
+      readonly kind: "unavailable";
+      readonly reason: WorkbenchSlotRefusal;
+    };
 
 /**
  * Why a request found no Workbench: the slot it names cannot be read (`malformed`), names a
- * Workbench this server has not opened (`not-open`), or the run it is about lives in such a
- * Workbench (`run-owner-closed`), e.g. after the configured limit was lowered.
+ * Workbench this server has not opened (`not-open`). `run-owner-closed` remains readable in
+ * reports captured before a durable run could be reached after lowering the limit.
  */
 export type WorkbenchSlotRefusal = "malformed" | "not-open" | "run-owner-closed";
 
-const RUNTIME_AUDIENCES = ["model-gateway", "tool-facade"] as const;
-
-function bearerCapability(req: IncomingMessage): string | undefined {
-  const value = req.headers.authorization;
-  if (typeof value !== "string" || !value.startsWith("Bearer ")) return undefined;
-  const capability = value.slice("Bearer ".length);
-  return capability.length === 0 ? undefined : capability;
-}
-
-function authenticatedHere(deps: UiHandlerDeps, capability: string): boolean {
-  const authenticator = deps.runtimeCapabilityAuthenticator;
-  if (authenticator === undefined) return false;
-  return RUNTIME_AUDIENCES.some((audience) => {
-    const outcome = authenticator.authenticate(capability, audience);
-    return (
-      typeof outcome === "object" && outcome !== null && (outcome as { ok?: unknown }).ok === true
-    );
-  });
-}
-
-function capabilitySlot(
-  base: UiHandlerDeps,
-  slots: ReadonlyMap<number, UiHandlerDeps>,
-  capability: string,
-): WorkbenchSlotSelection {
-  for (const [slot, deps] of slots) {
-    if (authenticatedHere(deps, capability)) return { kind: "selected", deps, slot };
-  }
-  return { kind: "selected", deps: base, slot: 0 };
-}
-
 function runOwner(
   base: UiHandlerDeps,
-  slots: ReadonlyMap<number, UiHandlerDeps> | undefined,
+  selection: UiHandlerDeps["workbenchSelection"],
   runId: string | undefined,
 ): WorkbenchSlotSelection | undefined {
-  if (runId === undefined || slots === undefined) return undefined;
+  if (runId === undefined) return undefined;
   const slot = base.codingRuntimeSnapshotStore?.workbenchSlotOf?.(runId);
   if (slot === undefined) return undefined;
   if (slot === 0) return { kind: "selected", deps: base, slot };
-  const deps = slots.get(slot);
-  return deps === undefined
-    ? { kind: "unavailable", reason: "run-owner-closed" }
-    : { kind: "selected", deps, slot };
+  return { kind: "selected", deps: selection?.(slot) ?? base, slot };
 }
 
 const RUN_SCOPED_PREFIX = "/api/coding-workbench/runtime/runs/";
@@ -100,47 +65,23 @@ function namedSlot(req: IncomingMessage): string | null | undefined {
   return query.has(WORKBENCH_SLOT_QUERY_PARAM) ? query.get(WORKBENCH_SLOT_QUERY_PARAM) : undefined;
 }
 
-/**
- * A run's own call (a bearer runtime capability) belongs to the slot whose authority minted that
- * capability, whatever else the request names; capability authentication is a pure read. A request
- * about one run (`runId`) belongs to the slot that run lives in. Any other request belongs to the
- * slot it names, or to slot 0 when it names none. A named slot that is not
- * open in this server is refused rather than served by another Workbench.
- */
-export function selectWorkbenchSlotDeps(
+export function selectWorkbenchRequest(
   base: UiHandlerDeps,
   req: IncomingMessage,
   runId?: string,
 ): WorkbenchSlotSelection {
-  const slots = base.workbenchSlotDeps;
-  const capability = bearerCapability(req);
-  if (capability !== undefined && slots !== undefined) {
-    return capabilitySlot(base, slots, capability);
-  }
-  const owner = runOwner(base, slots, runId);
+  const selection = base.workbenchSelection;
+  const owner = runOwner(base, selection, runId);
   if (owner !== undefined) return owner;
   const named = namedSlot(req);
   if (named === undefined) return { kind: "selected", deps: base, slot: 0 };
   const slot = parseWorkbenchSlot(named);
   if (slot === undefined) return { kind: "unavailable", reason: "malformed" };
   if (slot === 0) return { kind: "selected", deps: base, slot };
-  const deps = slots?.get(slot);
+  const deps = selection?.(slot);
   return deps === undefined
     ? { kind: "unavailable", reason: "not-open" }
     : { kind: "selected", deps, slot };
-}
-
-/**
- * The BFF's own calls on behalf of one Workbench's run name that run's slot, so they reach the same
- * Workbench services the run was started in. Slot 0 sends nothing, as before.
- */
-export function withWorkbenchSlot(fetchFn: typeof fetch, slot: number): typeof fetch {
-  if (slot === 0) return fetchFn;
-  return (input, init) => {
-    const headers = new Headers(init?.headers);
-    headers.set(WORKBENCH_SLOT_HEADER, String(slot));
-    return fetchFn(input, { ...init, headers });
-  };
 }
 
 const WORKBENCH_SLOT_REFUSED = defineActivityLogOperation({
@@ -149,7 +90,7 @@ const WORKBENCH_SLOT_REFUSED = defineActivityLogOperation({
   op: "coding-runtime.workbench-slot.refused",
   owner: "keiko-server",
   category: "process",
-  emitter: "workbench-slots.logWorkbenchSlotRefused",
+  emitter: "workbench-selection.logWorkbenchSlotRefused",
   fields: {
     reason: {
       type: "string",

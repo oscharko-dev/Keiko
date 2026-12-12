@@ -970,8 +970,10 @@ export class CodingRuntimeAuthorityService {
    */
   public gitDeliveryAuthorityPort(): GitDeliveryRunAuthorityPort {
     return {
-      current: (nowIso): ActiveGitDeliveryRunAuthority | undefined =>
-        this.currentGitDeliveryAuthority(nowIso),
+      current: (nowIso, runId): ActiveGitDeliveryRunAuthority | undefined => {
+        const authority = this.currentGitDeliveryAuthority(nowIso);
+        return runId === undefined || authority?.runId === runId ? authority : undefined;
+      },
     };
   }
 
@@ -1160,7 +1162,7 @@ export class CodingRuntimeAuthorityService {
     | { readonly ok: true; readonly runId: string }
     | { readonly ok: false; readonly reason: CodingWorkbenchRuntimeFailureCode } {
     const authenticated = this.capabilities.authenticate(capability, nowMs);
-    if (!authenticated.ok) return capabilityFailure(authenticated.reason);
+    if (!authenticated.ok) return runtimeCapabilityAdmissionFailure(authenticated.reason);
     const reference = this.modelCallReference(authenticated.binding);
     if (reference === undefined) {
       this.recordModelCallAdmission(authenticated.binding.runId, "none");
@@ -1315,8 +1317,8 @@ export class CodingRuntimeAuthorityService {
     );
     if (!authenticated.ok || authenticated.binding.audience !== "tool-facade") {
       return authenticated.ok
-        ? capabilityFailure("invalid")
-        : capabilityFailure(authenticated.reason);
+        ? runtimeCapabilityAdmissionFailure("invalid")
+        : runtimeCapabilityAdmissionFailure(authenticated.reason);
     }
     const reference = this.activeAuthorityRef;
     if (
@@ -1445,8 +1447,8 @@ export class CodingRuntimeAuthorityService {
         authenticated.ok ? "audience-mismatch" : "capability-invalid",
       );
       return authenticated.ok
-        ? capabilityFailure("invalid")
-        : capabilityFailure(authenticated.reason);
+        ? runtimeCapabilityAdmissionFailure("invalid")
+        : runtimeCapabilityAdmissionFailure(authenticated.reason);
     }
     const reference = this.activeAuthorityRef;
     const condition = this.revalidationRefusalCondition(admissibleStates, reference, (ref) =>
@@ -1977,7 +1979,7 @@ function runtimeAdapterKind(
   return undefined;
 }
 
-function capabilityFailure(reason: "invalid" | "expired" | "revoked"): {
+export function runtimeCapabilityAdmissionFailure(reason: "invalid" | "expired" | "revoked"): {
   readonly ok: false;
   readonly reason: CodingWorkbenchRuntimeFailureCode;
 } {

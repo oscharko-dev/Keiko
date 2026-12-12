@@ -18022,6 +18022,18 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         maxLength: 64,
       },
+      bindingDigest: {
+        type: "string",
+        dataClass: "digest",
+        required: true,
+        maxLength: 64,
+      },
+      workspaceDigest: {
+        type: "string",
+        dataClass: "digest",
+        required: true,
+        maxLength: 64,
+      },
       effectiveMode: {
         type: "string",
         dataClass: "closed-enum",
@@ -18214,6 +18226,54 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     analyzerProjection: "timeline",
     failureClasses: ["coding-runtime-verification"],
     proofIds: ["coding-runtime.run.verification-continuation.emitted-line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
+    op: "coding-runtime.runner.admission",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "coding-runtime.codingRunnerAdmission.CodingRunnerAdmission",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      runner: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["command", "verification"],
+      },
+      state: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["queued", "admitted", "cancelled", "queue-full"],
+      },
+      runningCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      waitingCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["coding-runtime-runner-admission"],
+    proofIds: ["coding-runtime.runner.admission.line"],
     releaseImpact: "patch",
   },
   {
@@ -19970,7 +20030,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
     op: "coding-runtime.workbench-slot.refused",
     category: "process",
     owner: "keiko-server",
-    emitter: "workbench-slots.logWorkbenchSlotRefused",
+    emitter: "workbench-selection.logWorkbenchSlotRefused",
     fields: {
       completeness: {
         type: "string",

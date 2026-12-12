@@ -36,15 +36,13 @@ import { TaskWorkspaceError } from "./errors.js";
 import { deriveRepositoryId } from "./naming.js";
 import type { WorkspaceInstanceStore } from "./store.js";
 import type { WorkspaceDriftCause } from "./evidence.js";
-import type { ActiveWorkspaceView } from "./types.js";
+import type { ActiveWorkspaceView, BoundWorkspaceView } from "./types.js";
 
-/** The active-pointer read's answer: the proven view, or which re-proof refused it. */
+/** The in-place workspace re-proof, or the cause that refused it. */
 export type InPlaceViewResult =
-  { readonly view: ActiveWorkspaceView } | { readonly cause: WorkspaceDriftCause };
+  { readonly view: BoundWorkspaceView } | { readonly cause: WorkspaceDriftCause };
 
 export const FOLDER_PREFIX = FOLDER_WORKSPACE_ID_PREFIX;
-
-type ActivePointer = NonNullable<ReturnType<ActiveWorkspacePointerStore["get"]>>;
 
 export interface FolderSelectionRequest {
   readonly root: string;
@@ -128,21 +126,21 @@ function folderInstance(
   };
 }
 
-/** The persisted folder workspace a pointer names, re-proven against the live directory. */
+/** The persisted folder workspace, re-proven against the live directory. */
 export function folderView(
   store: UiStore,
   instances: WorkspaceInstanceStore,
-  pointer: ActivePointer,
+  workspaceId: string,
 ): InPlaceViewResult {
-  const persisted = instances.getById(pointer.workspaceId);
+  const persisted = instances.getById(workspaceId);
   if (persisted?.workspaceKind !== "folder") return { cause: "instance-record-missing" };
   const root = persisted.repositoryRoot;
   if (!isRegisteredLocalRoot(store, root)) return { cause: "root-unregistered" };
   if (!isCanonicalLocalRoot(root)) return { cause: "root-not-canonical" };
-  if (folderWorkspaceId(folderIdentity(root)) !== pointer.workspaceId)
+  if (folderWorkspaceId(folderIdentity(root)) !== workspaceId)
     return { cause: "folder-identity-changed" };
   const instance: WorkspaceInstance = { ...persisted, lastVerifiedAt: new Date().toISOString() };
-  return { view: { instance, binding: buildBinding(instance), pointer } };
+  return { view: { instance, binding: buildBinding(instance) } };
 }
 
 function isCanonicalFolder(root: string): boolean {

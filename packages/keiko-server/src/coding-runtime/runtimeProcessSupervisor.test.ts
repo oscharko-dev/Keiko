@@ -11,6 +11,10 @@ import {
   type RuntimeSupervisorLaunchRequest,
 } from "./runtimeProcessSupervisor.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 import type {
   LongLivedRuntimeSandboxDecision,
   LongLivedRuntimeSandboxRequest,
@@ -95,6 +99,47 @@ function backend(
 }
 
 describe("runtime process supervisor", () => {
+  it("binds a supervisor to one run and refuses a second tree while its own is unreaped", async () => {
+    const request = { ...launchRequest("darwin"), runId: "coding-run-1" };
+    const fake = backend(false, request.qualification);
+    const log = createBufferedServerLogSink();
+    const config = {
+      runId: request.runId,
+      backend: fake.value,
+      qualifications: [request.qualification],
+      planSandbox: enforcingSandbox,
+      activityLog: log,
+    };
+    const supervisor = createRuntimeProcessSupervisor(config);
+    const other = { ...request, runId: "coding-run-2" };
+    expect(supervisor.spawnOwnedTree(other)).toMatchObject({ ok: false });
+    const first = supervisor.spawnOwnedTree(request);
+    if (!first.ok) throw new Error("expected qualified launch");
+    expect(await supervisor.reconcile(first.tree)).toEqual({ status: "recovery-required" });
+    expect(supervisor.spawnOwnedTree(request)).toMatchObject({ ok: false });
+    expect(fake.spawn).toHaveBeenCalledOnce();
+    const otherBackend = backend(true, other.qualification);
+    const otherSupervisor = createRuntimeProcessSupervisor({
+      ...config,
+      runId: other.runId,
+      backend: otherBackend.value,
+    });
+    expect(otherSupervisor.spawnOwnedTree(other)).toMatchObject({ ok: true });
+    expect(otherBackend.spawn).toHaveBeenCalledOnce();
+    expect(log.events.map((event) => event.errorKind)).toEqual(["validation-failed", "conflict"]);
+    for (const event of log.events) {
+      expectActivityLogProof(
+        "runtime.confinement.failed.emitted-line",
+        formatActivityLogProofLine(event),
+      );
+      expect(event).toMatchObject({
+        op: "runtime.confinement.failed",
+        correlationId: request.runId,
+        extra: { launchPhase: "tree-ownership" },
+      });
+    }
+  });
+
   it("refuses a stdin lifetime request when the selected backend does not own that pipe", () => {
     const request = { ...launchRequest("darwin"), parentLifetime: "stdin-eof" as const };
     const fake = backend(true, request.qualification);

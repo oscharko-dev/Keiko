@@ -12,7 +12,7 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { canonicalise } from "@oscharko-dev/keiko-security";
-import type { ActiveWorkspaceView } from "../task-workspace/types.js";
+import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 import { githubIssueReaderRepositoryId } from "../coding-context/githubIssueReaderAuthorization.js";
@@ -68,7 +68,7 @@ export type CodingRuntimeIssueAdmission =
 
 interface AdmissionInput {
   readonly request: CodingWorkbenchRuntimeStartRequest;
-  readonly active: ActiveWorkspaceView;
+  readonly active: BoundWorkspaceView;
   readonly runId: string;
   readonly priorBinding?: CodingWorkbenchIssueBinding | undefined;
   readonly priorContextBinding?: CodingWorkbenchIssueBinding | undefined;

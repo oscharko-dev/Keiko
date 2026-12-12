@@ -5,7 +5,7 @@ import {
   createCodingSessionContinuity,
   type CodingSessionContinuity,
 } from "./codingSessionContinuity.js";
-import { chmodSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,7 +114,19 @@ import {
   type ActivityLogOperationRegistration,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { TaskWorkspaceError } from "../task-workspace/errors.js";
+import type { BoundWorkspaceView } from "../task-workspace/types.js";
+import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
 import { CODING_WORKBENCH_RUNTIME_ORIGINS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { createFileServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  createDesktopSupportReport,
+  parseSupportReport,
+} from "@oscharko-dev/keiko-activity-log/reader";
+import { runSupportCli } from "../../../keiko-cli/src/support.js";
+import {
+  persistedActivityLogLines,
+  readPersistedActivityLog,
+} from "../../../../tests/support/activity-log-proof.js";
 
 type OptionalOrchestratorDeps = Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
@@ -333,12 +345,13 @@ interface FixtureOptions {
   // cloned again at the same path), while the Workbench still shows the repository.
   // `proof-failed`: the identity proof could not run, which is not a missing pointer.
   readonly noActiveWorkspace?: boolean | "proof-failed" | undefined;
+  readonly boundRoot?: (() => string) | undefined;
 }
 
 function fixtureActiveWorkspace(
   noActiveWorkspace: boolean | "proof-failed" | undefined,
   root: string,
-): unknown {
+): BoundWorkspaceView | undefined {
   if (noActiveWorkspace === "proof-failed") {
     throw new TaskWorkspaceError("IDENTITY_PROOF_FAILED", "The identity proof could not run.");
   }
@@ -351,8 +364,8 @@ function fixtureActiveWorkspace(
       repositoryRoot: ACTIVE_REPOSITORY_ROOT,
       baseBranch: "dev",
     },
-    binding: { activeRoot: root },
-  };
+    binding: { activeRoot: root, workspaceId: "workspace-1" },
+  } as BoundWorkspaceView;
 }
 
 /** The positional form every older suite uses; new inputs are named through `fixtureFrom`. */
@@ -415,6 +428,7 @@ function fixtureFrom({
   terminalFacts,
   runEffort,
   activeRoot = (): string => "/workspace",
+  boundRoot,
   sessionContinuity,
   workspaceInventory,
   runtimeVersion,
@@ -646,6 +660,10 @@ function fixtureFrom({
           activeLookups.push(correlationId);
           return fixtureActiveWorkspace(noActiveWorkspace, activeRoot());
         },
+        getBoundWorkspace: (workspaceId: string) =>
+          workspaceId === "workspace-1"
+            ? fixtureActiveWorkspace(undefined, (boundRoot ?? activeRoot)())
+            : undefined,
         listAll: () => workspaceInventory ?? [],
       } as never,
       launchResolver,
@@ -1192,10 +1210,86 @@ function expectedRefusalCode(failure: CodingWorkbenchIssueBindingFailure): strin
     : "invalid-intent";
 }
 
+async function startTimelineRuns(log: ServerLogSink): Promise<readonly CodingRuntimeSnapshot[]> {
+  const active = await Promise.all(
+    Array.from({ length: 5 }, async (_value, index) => {
+      const runId = `run-${String(4682000 + index)}`;
+      const f = fixtureFrom({
+        activityLog: log,
+        newRunId: () => runId,
+        activeRoot: () => `/PRIVATE_FIXTURE_WORKSPACE/${String(index)}`,
+      });
+      expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+      return { runId, ...f };
+    }),
+  );
+  return Promise.all(
+    active.map(async ({ orchestrator, rows, runId }) => {
+      expect(await orchestrator.stop(runId, { requestId: runId })).toMatchObject({ ok: true });
+      return rowFor(rows, runId);
+    }),
+  );
+}
+
+async function analyzeRunTimeline(root: string, stateDir: string, runId: string): Promise<string> {
+  const { reportJson } = createDesktopSupportReport(stateDir, runId);
+  const selected = parseSupportReport(reportJson).incident.correlation.rootCorrelationId;
+  if (selected === undefined) throw new Error("expected an exported run correlation");
+  const path = join(root, "report.json");
+  writeFileSync(path, reportJson, { mode: 0o600 });
+  const output: string[] = [];
+  const errors: string[] = [];
+  const code = await runSupportCli(
+    ["analyze", path, "--correlation-id", selected, "--json"],
+    {
+      out: (value) => void output.push(value),
+      err: (value) => void errors.push(value),
+    },
+    {},
+    { cwd: root, controlActivityStateDir: join(root, "control") },
+  );
+  expect(code, errors.join("\n")).toBe(0);
+  return output.join("");
+}
+
 describe("CodingRuntimeOrchestrator", () => {
+  it("exports and analyzes one run's binding and lifecycle among five concurrent runs", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-coding-run-timeline-"));
+    const stateDir = join(root, "state");
+    mkdirSync(stateDir, { mode: 0o700 });
+    const log = createFileServerLogSink(stateDir, { env: { KEIKO_LOG_LEVEL: "debug" } });
+    try {
+      const runs = await startTimelineRuns(log);
+      log.flush?.();
+      expect(
+        persistedActivityLogLines(readPersistedActivityLog(stateDir), "coding-runtime.run.started"),
+      ).toHaveLength(runs.length);
+      const selected = runs[2];
+      if (selected === undefined) throw new Error("expected a selected fixture run");
+      const timelineJson = await analyzeRunTimeline(root, stateDir, selected.runId);
+      const timeline = JSON.parse(timelineJson) as {
+        readonly kind: string;
+        readonly lines: readonly { readonly op: string }[];
+      };
+      expect(timeline.kind).toBe("keiko.support.report-timeline");
+      const operations = timeline.lines.map((line) => line.op);
+      expect(operations).toContain("coding-runtime.run.started");
+      expect(operations).toContain("coding-runtime.run.settled");
+      expect(timelineJson).toContain(selected.workspaceDigest);
+      expect(timelineJson).not.toContain("PRIVATE_FIXTURE_WORKSPACE");
+      for (const other of runs.filter((run) => run.runId !== selected.runId)) {
+        expect(timelineJson).not.toContain(other.workspaceDigest);
+      }
+    } finally {
+      log.close?.();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("records the exact accepted operator task digest independently of hidden launch context (#3877)", async () => {
     const captured = captureActivityLog();
-    const f = fixture(undefined, undefined, [], undefined, captured.activityLog);
+    const runId = "run-318682019";
+    const f = fixtureFrom({ activityLog: captured.activityLog, newRunId: () => runId });
     const taskIntent = "  PRIVATE_ACCEPTED_TASK_CANARY\n";
     await f.orchestrator.start({ ...start, taskIntent });
     const event = requireLoggedEvent(
@@ -1204,7 +1298,14 @@ describe("CodingRuntimeOrchestrator", () => {
     );
     expect(event.extra?.taskIntentDigest).toBe(sha256Hex(taskIntent));
     expect(event.extra?.taskIntentDigest).not.toBe(sha256Hex(taskIntent.trim()));
-    expect(event.extra?.taskIntentDigest).not.toBe(rowFor(f.rows, "run-1").taskDigest);
+    expect(event.extra?.taskIntentDigest).not.toBe(rowFor(f.rows, runId).taskDigest);
+    expect(event).toMatchObject({
+      correlationId: runId,
+      extra: {
+        bindingDigest: rowFor(f.rows, runId).bindingDigest,
+        workspaceDigest: rowFor(f.rows, runId).workspaceDigest,
+      },
+    });
     expectActivityLogProof(
       "coding-runtime.run.started.emitted-line",
       formatActivityLogProofLine(event),
@@ -1737,10 +1838,9 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(JSON.stringify(capturedDiag.records)).not.toContain("Unavailable memory audit");
   });
 
-  // #3873 review: the secure read follows the global active pointer, and the loader runs after the
-  // awaited project-memory retrieval. An operator who switches the active workspace in that window
-  // must not hand this run the other repository's AGENTS.md: the real loader refuses the read.
-  it("attaches no repository instructions when the active workspace switched while the run started", async () => {
+  // The loader runs after the awaited project-memory retrieval. A workspace re-proof that returns
+  // another root in that window must still refuse to attach instructions.
+  it("attaches no repository instructions when the bound workspace changes during startup", async () => {
     const captured = captureActivityLog();
     let activeRoot = "/workspace";
     const getContextForRun = vi.fn<CodingRuntimeProjectMemoryPort["getContextForRun"]>(() => {
@@ -1783,6 +1883,34 @@ describe("CodingRuntimeOrchestrator", () => {
         (record) => record.op === "coding-runtime.repository-instructions.context",
       )?.extra,
     ).toMatchObject({ state: "refused", reason: "workspace-unavailable" });
+  });
+
+  it("keeps reading the admitted workspace when the Workbench selection changes", async () => {
+    let activeRoot = "/workspace";
+    const readText = vi.fn<SecureWorkspaceTextReadPort["readText"]>(() =>
+      Promise.resolve({ ok: true, text: "# The admitted repository instructions\n" }),
+    );
+    const f = fixtureFrom({
+      activeRoot: () => activeRoot,
+      boundRoot: () => "/workspace",
+      projectMemory: {
+        getContextForRun: () => {
+          activeRoot = "/another-workspace";
+          return Promise.resolve({ text: "", includedMemoryIds: [] });
+        },
+      },
+      repositoryInstructions: createCodingRuntimeRepositoryInstructionsPort({
+        enabled: true,
+        source: { readText },
+        activityLog: undefined,
+      }),
+    });
+
+    expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
+    expect(readText).toHaveBeenCalledOnce();
+    expect(firstTaskDispatchRequest(f.taskDispatcher.dispatch.mock.calls).initialContext).toContain(
+      "The admitted repository instructions",
+    );
   });
 
   // #3873 review: no other part of the first message can forge the frame of Keiko's
@@ -11218,6 +11346,7 @@ describe("native session continuity requested by a start", () => {
       admitted?: boolean;
       plan?: typeof PLAN | undefined;
       inventory?: readonly WorkspaceInstance[];
+      withoutSelection?: boolean;
     } = {},
   ): World {
     const store = createInMemoryUiStore();
@@ -11228,32 +11357,30 @@ describe("native session continuity requested by a start", () => {
       .mockReturnValue(options.admitted ?? true);
     vi.spyOn(history, "planFork").mockReturnValue("plan" in options ? options.plan : PLAN);
     vi.spyOn(history, "previousRunId").mockReturnValue("run-prior");
+    const taskIsActive = history.isActive.bind(history);
+    vi.spyOn(history, "isActive").mockImplementation(
+      (id) => id === "task-prior" || taskIsActive(id),
+    );
     const begin = vi.spyOn(history, "begin").mockImplementation(() => undefined);
     const beginFork = vi
       .spyOn(history, "beginFork")
       .mockReturnValue({ task: FORKED_TASK, ...PLAN });
     const initialContext = vi.spyOn(history, "initialContext").mockReturnValue("HISTORY-CONTEXT");
     const continuity = createCodingSessionContinuity({ taskOfRun: () => undefined });
-    const f = fixture(
-      undefined,
-      undefined,
-      [settledRow("run-prior", "2025-12-31T00:00:00.000Z", 3)],
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
+    const workspace = fixtureActiveWorkspace(undefined, "/workspace");
+    if (workspace === undefined) throw new Error("expected a workspace fixture");
+    const f = fixtureFrom({
+      seededRows: [
+        {
+          ...settledRow("run-prior", "2025-12-31T00:00:00.000Z", 3),
+          ...runtimeWorkspaceBindingFacts(workspace),
+        },
+      ],
       history,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      continuity,
-      options.inventory,
-    );
+      sessionContinuity: continuity,
+      workspaceInventory: options.inventory,
+      noActiveWorkspace: options.withoutSelection,
+    });
     return {
       store,
       history,
@@ -11382,6 +11509,17 @@ describe("native session continuity requested by a start", () => {
         w.f.orchestrator.scheduledWakeHost().start(plan("governed-assist")),
       ).resolves.toMatchObject({ ok: true, mode: "governed-assist" });
       expect(w.f.orchestrator.getSnapshot("run-2")?.requestedMode).toBe("governed-assist");
+    });
+
+    it("continues the task's workspace even when the Workbench has no selection", async () => {
+      const w = world({ withoutSelection: true });
+      const host = w.f.orchestrator.scheduledWakeHost();
+
+      expect(host.taskAdmitted("task-prior")).toBe(true);
+      await expect(host.start(plan("supervised-coding"))).resolves.toMatchObject({ ok: true });
+      expect(w.f.launchResolver.resolve).toHaveBeenCalledWith(
+        expect.objectContaining({ workspaceId: "workspace-1", workspaceRoot: "/workspace" }),
+      );
     });
 
     it("waits while a run holds the slot, and blocks nothing once the run is gone", async () => {

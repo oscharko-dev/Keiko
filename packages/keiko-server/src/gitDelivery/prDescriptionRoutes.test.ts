@@ -136,6 +136,15 @@ function body(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   };
 }
 
+function bindDescriptionWorkbench(deps: UiHandlerDeps, root: string): void {
+  const instance = deps.workspaceLifecycle?.selectLocal?.({
+    root,
+    branch: "feature",
+    requestedBy: "test-operator",
+  });
+  expect(instance?.binding.activeRoot).toBe(root);
+}
+
 // Minimal server-owned lifecycle surface for a `CodingRuntimeControlPlane` composition test that
 // never exercises the manager/launch resolver itself — only `gitDeliveryDescriptionAuthority`'s
 // threading through `createCodingRuntimeControlPlane` matters here (the manager/lifecycle wiring
@@ -203,6 +212,52 @@ describe("pr-description routes — mount (#3399)", () => {
     );
 
     expect(review).toEqual({ status: 200, body: { outcome: "preview", preview: held } });
+  });
+
+  it("reuses a secondary Workbench's held description when the review opens on the root graph", async () => {
+    const state = mkdtempSync(join(tmpdir(), "keiko-description-workbench-"));
+    const primaryRepository = new DescriptionFixture();
+    const graph = buildUiHandlerDeps({
+      configPath: undefined,
+      uiDbPath: join(state, "keiko-ui.db"),
+      evidenceDir: join(state, "evidence"),
+      env: { KEIKO_PARALLEL_SESSION_LIMIT: "2" },
+    });
+    try {
+      graph.store.createProject(primaryRepository.root);
+      graph.store.createProject(fixture.root);
+      Object.assign(graph, { gitDeliveryAuthority: deps().gitDeliveryAuthority });
+      const second = graph.workbenchSelection?.(1);
+      if (second === undefined) throw new Error("Expected a second Workbench");
+      bindDescriptionWorkbench(graph, primaryRepository.root);
+      bindDescriptionWorkbench(second, fixture.root);
+      const serviceFactory = vi.fn(() => fixture.service);
+      const preview = await createHandlePrDescriptionPreview({ serviceFactory })(
+        ctxFor(PREVIEW, body({ language: "en" })),
+        second,
+      );
+      const held = (preview.body as { preview: { proposalId: string } }).preview;
+      const review = await createHandlePrDescriptionReview({ serviceFactory })(
+        ctxFor(REVIEW, body({ proposalId: held.proposalId })),
+        graph,
+      );
+      expect(review).toEqual({ status: 200, body: { outcome: "preview", preview: held } });
+      const approve = await createHandlePrDescriptionApprove({ serviceFactory })(
+        ctxFor(APPROVE, body({ proposalId: held.proposalId })),
+        graph,
+      );
+      expect(approve.status).toBe(200);
+      const apply = await createHandlePrDescriptionApply({ serviceFactory })(
+        ctxFor(APPLY, body({ proposalId: held.proposalId })),
+        graph,
+      );
+      expect(apply).toMatchObject({ status: 200, body: { outcome: "observed" } });
+      expect(serviceFactory).toHaveBeenCalledOnce();
+    } finally {
+      await graph.dispose?.();
+      primaryRepository.close();
+      rmSync(state, { recursive: true, force: true });
+    }
   });
 
   it("returns the closed unknown-proposal result when no matching preview is held", async () => {

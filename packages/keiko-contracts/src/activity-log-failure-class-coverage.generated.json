@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 437,
-  "completeClassCount": 437,
+  "supportedClassCount": 438,
+  "completeClassCount": 438,
   "completeness": "complete",
   "classes": [
     {
@@ -18533,6 +18533,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "bindingDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
               "name": "effectiveMode",
               "type": "string",
               "dataClass": "closed-enum",
@@ -18627,6 +18633,12 @@
               "type": "string",
               "dataClass": "digest",
               "required": false
+            },
+            {
+              "name": "workspaceDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
             }
           ],
           "evidenceClasses": [
@@ -18643,6 +18655,74 @@
             "causeChain": false
           },
           "proofIds": ["coding-runtime.run.started.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "coding-runtime-runner-admission",
+      "requirementContract": "coding-runtime-runner-admission",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["coding-runtime.runner.admission"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "coding-runtime.runner.admission",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["coding-runtime.runner.admission"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "coding-runtime.runner.admission",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "runner",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "runningCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "waitingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.runner.admission.line"],
           "replayReferences": [],
           "missingObligations": []
         }

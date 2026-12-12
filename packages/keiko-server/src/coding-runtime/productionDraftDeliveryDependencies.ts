@@ -57,7 +57,7 @@ import {
 } from "../gitDelivery/githubPullProvider.js";
 import { createGitHubObservationProvider } from "../gitDelivery/githubObservationProvider.js";
 import { createGitHubPushPreparation } from "../gitDelivery/githubPushPreparation.js";
-import type { ActiveWorkspaceView } from "../task-workspace/types.js";
+import type { BoundWorkspaceView } from "../task-workspace/types.js";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import {
   createProductionVerifiedCommitDependencies,
@@ -459,14 +459,13 @@ export function createProductionJourneyCiReader(
   return options === undefined ? undefined : createGitHubCiReader(options);
 }
 
-function activeMatches(active: ActiveWorkspaceView, context: DraftDeliveryRunContext): boolean {
-  const { instance, binding, pointer } = active;
+function activeMatches(active: BoundWorkspaceView, context: DraftDeliveryRunContext): boolean {
+  const { instance, binding } = active;
   return (
     instance.taskId === context.taskId &&
     binding.taskId === context.taskId &&
     instance.workspaceId === context.workspaceId &&
     binding.workspaceId === context.workspaceId &&
-    pointer.workspaceId === context.workspaceId &&
     instance.repositoryId === expectedRepositoryId(active, context) &&
     instance.baseBranch === context.baseRef &&
     instance.taskBranch === context.headRef &&
@@ -478,7 +477,7 @@ function activeMatches(active: ActiveWorkspaceView, context: DraftDeliveryRunCon
 // An issue-bound run is keyed to the repository its issue was accepted in. An issue-free run has no
 // such record: its checkout must be the registered repository its own managed worktree was cut from.
 function expectedRepositoryId(
-  active: ActiveWorkspaceView,
+  active: BoundWorkspaceView,
   context: DraftDeliveryRunContext,
 ): string | undefined {
   return context.issueBinding === undefined
@@ -486,7 +485,7 @@ function expectedRepositoryId(
     : context.issueBinding.repositoryId;
 }
 
-function rootsMatch(active: ActiveWorkspaceView, root: string): boolean {
+function rootsMatch(active: BoundWorkspaceView, root: string): boolean {
   return [
     active.instance.managedWorktreePath,
     active.binding.activeRoot,
@@ -590,13 +589,20 @@ class DraftDeliveryFactory {
 
   private originalRoot(context: DraftDeliveryRunContext): string | undefined {
     if (context.signal?.aborted === true || !context.stillAuthorized()) return undefined;
-    const active = this.deps.workspaceLifecycle?.getActive(context.correlationId);
+    const active = this.boundWorkspace(context);
     if (active === undefined || !activeMatches(active, context) || !this.snapshotMatches(context))
       return undefined;
     const managed = resolveProjectWorkspace(this.deps, context.workspace.root);
     if (managed === undefined || canonicalise(managed) !== canonicalise(context.workspace))
       return undefined;
     return this.registeredRoot(active.instance.repositoryRoot, context);
+  }
+
+  private boundWorkspace(context: DraftDeliveryRunContext): BoundWorkspaceView | undefined {
+    return this.deps.workspaceLifecycle?.getBoundWorkspace?.(
+      context.workspaceId,
+      context.correlationId,
+    );
   }
 
   private registeredRoot(root: string, context: DraftDeliveryRunContext): string | undefined {

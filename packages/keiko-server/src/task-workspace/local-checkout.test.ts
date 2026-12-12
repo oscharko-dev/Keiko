@@ -71,10 +71,10 @@ function fixture(
   registeredRoot = root,
   now: () => number = Date.now,
   evidenceStore: EvidenceStore = capturingEvidenceStore(),
+  instances = buildWorkspaceInstanceStoreOverDatabase(db),
 ): ReturnType<typeof withLocalCheckout> {
   const uiStore = createInMemoryUiStore();
   uiStore.createProject(registeredRoot, "local-checkout-fixture");
-  const instances = buildWorkspaceInstanceStoreOverDatabase(db);
   const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
   const managed = {
     list: (): readonly [] => [],
@@ -832,6 +832,24 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     expect(service.admitTaskBranch(instance.workspaceId)).toBe("not-on-base");
   });
 
+  it("re-proves and adopts the run's checkout after the Workbench selection is cleared", () => {
+    const service = fixture();
+    const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    service.clearActive();
+    expect(service.getActive()).toBeUndefined();
+    expect(service.getBoundWorkspace?.(instance.workspaceId)?.binding.activeRoot).toBe(root);
+    git("switch", "-c", "task/x");
+    expect(service.getBoundWorkspace?.(instance.workspaceId)).toBeUndefined();
+    expect(
+      service.adoptTaskBranch({
+        workspaceId: instance.workspaceId,
+        branch: "task/x",
+        baseBranch: "main",
+      }).instance.taskBranch,
+    ).toBe("task/x");
+    expect(service.getActive()).toBeUndefined();
+  });
+
   it("keeps the base branch when the task's branch is selected again", async () => {
     const service = fixture();
     const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
@@ -870,13 +888,15 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     expect(service.getActive()?.instance.taskBranch).toBe(switched ? undefined : "main");
   });
 
-  // #4170 review: an adoption whose active view cannot be verified afterwards leaves the record on
+  // #4170 review: an adoption whose binding cannot be verified afterwards leaves the record on
   // its base branch, so the rolled-back run can ask for its task branch again.
-  it("restores the instance when the adopted checkout cannot be verified as active", () => {
-    const service = fixture();
+  it("restores the instance when the adopted checkout cannot be re-proven", () => {
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    const service = fixture(undefined, root, Date.now, capturingEvidenceStore(), instances);
     const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
     git("switch", "-c", "task/x");
-    service.clearActive();
+    const getById = instances.getById.bind(instances);
+    vi.spyOn(instances, "getById").mockImplementationOnce(getById).mockReturnValueOnce(undefined);
     expect(() =>
       service.adoptTaskBranch({
         workspaceId: instance.workspaceId,
@@ -893,13 +913,11 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     uiStore.createProject(root, "local-checkout-fixture");
     const instances = buildWorkspaceInstanceStoreOverDatabase(db);
     const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
-    const failure = new Error("active-read-failed");
+    const failure = new Error("bound-read-failed");
     const managed = {
       list: (): readonly [] => [],
       listAll: (): readonly [] => [],
-      getActive: (): never => {
-        throw failure;
-      },
+      getActive: (): undefined => undefined,
       clearActive: (): void => {
         pointer.clear();
       },
@@ -911,7 +929,12 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     });
     const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
     git("switch", "-c", "task/x");
-    service.clearActive();
+    const getById = instances.getById.bind(instances);
+    vi.spyOn(instances, "getById")
+      .mockImplementationOnce(getById)
+      .mockImplementationOnce(() => {
+        throw failure;
+      });
     expect(() =>
       service.adoptTaskBranch({
         workspaceId: instance.workspaceId,

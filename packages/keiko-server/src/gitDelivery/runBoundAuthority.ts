@@ -38,7 +38,7 @@ export interface ActiveGitDeliveryRunAuthority {
 }
 
 export interface GitDeliveryRunAuthorityPort {
-  current(nowIso: string): ActiveGitDeliveryRunAuthority | undefined;
+  current(nowIso: string, runId?: string): ActiveGitDeliveryRunAuthority | undefined;
 }
 
 // #3399 (epic #3384 correction 4): the server-minted, bounded description authority that admits

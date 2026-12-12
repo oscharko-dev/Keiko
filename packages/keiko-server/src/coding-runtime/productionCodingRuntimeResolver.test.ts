@@ -16,13 +16,14 @@ import {
   type OpenCodeToolProfile,
 } from "./opencodeToolSchemas.js";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { validateSkillDiscoveryResultV1 } from "@oscharko-dev/keiko-contracts/runtime/coding-skill-discovery";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
-import type { CodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts";
+import type { CodingWorkbenchRuntimeEvent, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import {
   bindExplicitSkillTurns,
@@ -44,10 +45,17 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
   FOLDER_WORKSPACE_BRANCH,
   folderWorkspaceHead,
+  TASK_WORKSPACE_SCHEMA_VERSION,
 } from "@oscharko-dev/keiko-contracts/runtime/task-workspace";
 
+import { deferred } from "../_support.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
+import { authorizeGitDelivery } from "../gitDelivery/runBoundAuthority.js";
+import { buildBinding } from "../task-workspace/binding.js";
+import type { BoundWorkspaceView } from "../task-workspace/types.js";
+import { createLocalCodingRunHost } from "./localCodingRunHost.js";
 import { createMaterializedPatchRegistry } from "./materializedPatchRegistry.js";
+import type { CodingRuntimeLaunchRequest } from "./codingRuntimeManager.js";
 import {
   createProductionCodingRuntimeHost,
   type ProductionCodingRuntimeHost,
@@ -66,6 +74,8 @@ import {
   type ProductionRuntimeBackendInput,
   type ProductionRuntimeBackendResolver,
 } from "./productionCodingRuntimeResolver.js";
+import type { ProductionWorkspaceAuthorityInput } from "./productionRuntimeWorkspaceAuthority.js";
+import { readProductionWorkspaceHead } from "./productionWorkspaceHeadReader.js";
 
 const ciRepairNotifierCapture = vi.hoisted(() => ({
   current: undefined as ((runId: string) => void) | undefined,
@@ -2169,7 +2179,7 @@ function workspaceFixture(maxDurationMinutes?: number) {
     workspace,
     authority: {
       workspaceLifecycle: {
-        getActive: () => ({ instance, binding: { activeRoot: workspace } }),
+        getBoundWorkspace: () => ({ instance, binding: { activeRoot: workspace } }),
       } as never,
       managedTaskWorkspaceRoot: managed,
       deploymentCeiling: "supervised-coding" as const,
@@ -2190,6 +2200,265 @@ function workspaceFixture(maxDurationMinutes?: number) {
     },
   };
 }
+
+function makeParallelCheckout(root: string, index: number): BoundWorkspaceView {
+  const workspace = join(root, `checkout-${String(index)}`);
+  mkdirSync(workspace);
+  const git = (...args: readonly string[]): string =>
+    execFileSync("git", args, { cwd: workspace, encoding: "utf8" }).trim();
+  const branch = "issue/parallel-runtime";
+  git("init", "--quiet", "-b", branch);
+  git(
+    "-c",
+    "user.name=Keiko Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=.git/disabled-hooks",
+    "commit",
+    "--allow-empty",
+    "--quiet",
+    "-m",
+    "Fixture",
+  );
+  const head = git("rev-parse", "HEAD");
+  const nowIso = new Date(WORKSPACE_NOW).toISOString();
+  const instance: WorkspaceInstance = {
+    schemaVersion: TASK_WORKSPACE_SCHEMA_VERSION,
+    workspaceId: `workspace-parallel-${String(index)}`,
+    taskId: `task-parallel-${String(index)}`,
+    repositoryId: `repository-parallel-${String(index)}`,
+    repositoryRoot: workspace,
+    managedWorktreePath: workspace,
+    gitdirIdentity: head.padEnd(64, "0"),
+    executionLocation: "local",
+    baseBranch: "dev",
+    taskBranch: branch,
+    lastVerifiedHead: head,
+    lifecycleState: "active",
+    health: "healthy",
+    lock: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    driftMarkers: [],
+    recoveryHints: [],
+    auditCorrelationId: "parallel-fixture-checkout",
+  };
+  return { instance, binding: buildBinding(instance) };
+}
+
+function parallelWorkspaces(sharedCheckout: boolean) {
+  const fixture = workspaceFixture();
+  const checkouts = Array.from({ length: sharedCheckout ? 1 : 5 }, (_, index) =>
+    makeParallelCheckout(fixture.authority.managedTaskWorkspaceRoot, index),
+  );
+  const authority: ProductionWorkspaceAuthorityInput = {
+    ...fixture.authority,
+    workspaceLifecycle: {
+      getBoundWorkspace: (workspaceId) =>
+        checkouts.find(({ instance }) => instance.workspaceId === workspaceId),
+      admitTaskBranch: () => {
+        throw new Error("Unexpected task branch acquisition.");
+      },
+      adoptTaskBranch: () => {
+        throw new Error("Unexpected task branch acquisition.");
+      },
+    },
+    readWorkspaceHead: readProductionWorkspaceHead,
+    deploymentCeiling: "autonomous-delivery",
+  };
+  const requests = Array.from({ length: 5 }, (_, index) => {
+    const checkout = checkouts[sharedCheckout ? 0 : index];
+    if (checkout === undefined) throw new Error("Expected an initialized checkout.");
+    return {
+      ...launchRequest(checkout.binding.activeRoot),
+      runId: `run-${String(900_000 + index)}`,
+      requestId: `request-parallel-${String(index)}`,
+      taskIntent: `Review checkout ${String(index)}.`,
+      workspaceId: checkout.instance.workspaceId,
+      requestedMode: "autonomous-delivery" as const,
+    };
+  });
+  return { fixture, authority, requests };
+}
+
+function parallelRuntimeBackend(runCount: number) {
+  const arrived = deferred<undefined>();
+  const release = deferred<undefined>();
+  const launched: string[] = [];
+  const stopped: string[] = [];
+  const submitted: {
+    readonly boundRun: string;
+    readonly requestedRun: string;
+    readonly intent: string;
+  }[] = [];
+  const createRun = vi.fn((input: ProductionRuntimeBackendInput) => {
+    const { runId } = input.request;
+    const backend = backendRun(runId);
+    let active = false;
+    return {
+      ...backend,
+      manager: {
+        ...backend.manager,
+        start: async (request: CodingRuntimeLaunchRequest) => {
+          expect(input.canSpawnRuntime?.(request)).toBe(true);
+          launched.push(request.runId);
+          if (launched.length === runCount) arrived.resolve(undefined);
+          await release.promise;
+          active = true;
+          return { ok: true as const, runId, status: "ready" as const };
+        },
+        health: () =>
+          active
+            ? { status: "ready" as const, activeRunId: runId }
+            : { status: "stopped" as const },
+        stop: (stoppingRunId: string) => {
+          stopped.push(stoppingRunId);
+          active = false;
+          return Promise.resolve({ ok: true as const, status: "stopped" as const });
+        },
+      },
+      turnPort: {
+        ...backend.turnPort,
+        submitTurn: (requestedRun: string, intent: string) => {
+          submitted.push({ boundRun: runId, requestedRun, intent });
+          return Promise.resolve(true);
+        },
+      },
+    };
+  });
+  return { createRun, arrived, release, launched, stopped, submitted };
+}
+
+async function proveParallelCapabilityAndDelivery(
+  host: ProductionCodingRuntimeHost,
+  first: ProductionRuntimeBackendInput,
+  second: ProductionRuntimeBackendInput,
+): Promise<void> {
+  const { minted } = second;
+  expect(
+    host.runtimeCapabilityAuthenticator?.authenticate(minted.toolFacadeCapability, "tool-facade"),
+  ).toMatchObject({ ok: true, binding: { runId: second.request.runId } });
+  const request = {
+    action: "discover",
+    actionId: "parallel-discover",
+    idempotencyKey: "parallel-discover",
+    query: "files",
+    maxResults: 1,
+  };
+  await expect(
+    first.toolFacade.execute({
+      capability: minted.toolFacadeCapability,
+      body: JSON.stringify(request),
+    }),
+  ).resolves.toMatchObject({ status: "denied" });
+  await expect(
+    second.toolFacade.execute({
+      capability: minted.toolFacadeCapability,
+      body: JSON.stringify(request),
+    }),
+  ).resolves.toMatchObject({ status: "completed" });
+
+  const now = new Date(WORKSPACE_NOW).toISOString();
+  const scoped = (runId: string) => ({
+    current: (nowIso: string) => host.gitDeliveryAuthority?.current(nowIso, runId),
+  });
+  const delivery = {
+    projectId: second.context.workspaceRoot,
+    workspaceRoot: second.context.workspaceRoot,
+    operation: "push" as const,
+    headBranchName: second.context.branch.headRef,
+    remoteBranchName: second.context.branch.headRef,
+  };
+  expect(authorizeGitDelivery(scoped(second.request.runId), delivery, now)).toMatchObject({
+    allowed: true,
+    runId: second.request.runId,
+    envelopeDigest: minted.authorityRef.envelopeDigest,
+  });
+  expect(authorizeGitDelivery(scoped(first.request.runId), delivery, now)).toEqual({
+    allowed: false,
+    reason: "workspace-out-of-envelope",
+  });
+}
+
+describe("parallel runs through the production resolver and local host", () => {
+  it.each([
+    ["separate checkouts", false],
+    ["one shared checkout", true],
+  ] as const)("starts and completes five independent runs on %s", async (_description, shared) => {
+    const { fixture, authority, requests } = parallelWorkspaces(shared);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(fixture.nowMs());
+    const confirmed = confirmationFixture();
+    const backend = parallelRuntimeBackend(requests.length);
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(fixture, backend.createRun, confirmed.consumer, undefined, {
+        workspaceAuthority: authority,
+      }),
+    );
+    if (host === undefined) throw new Error("Expected a qualified run host.");
+    const local = createLocalCodingRunHost(host);
+    const starts = requests.map((request) => {
+      const scope = local.forWorkbench();
+      const manager = scope.createManager(vi.fn());
+      confirmed.issue(resolveProductionRuntimeStartConfirmationClaim(authority, request));
+      const launch = scope.launchResolver.resolve(request);
+      return { manager, request, launch };
+    });
+    const results = starts.map(({ manager, request, launch }) =>
+      Promise.resolve(manager.start({ ...launch, ...request })),
+    );
+    try {
+      const overlapped = await Promise.race([
+        backend.arrived.promise.then(() => true),
+        Promise.race(results).then(() => false),
+      ]);
+      expect(overlapped).toBe(true);
+      expect(backend.launched).toEqual(requests.map(({ runId }) => runId));
+      expect(
+        new Set(backend.createRun.mock.calls.map(([input]) => input.context.workspaceRoot)).size,
+      ).toBe(shared ? 1 : 5);
+    } finally {
+      backend.release.resolve(undefined);
+    }
+    expect(await Promise.all(results)).toEqual(
+      requests.map(({ runId }) => ({ ok: true, runId, status: "ready" })),
+    );
+    if (!shared) {
+      const first = backend.createRun.mock.calls[0]?.[0];
+      const second = backend.createRun.mock.calls[1]?.[0];
+      if (first === undefined || second === undefined) throw new Error("Missing backend input.");
+      await proveParallelCapabilityAndDelivery(host, first, second);
+    }
+    const turns = await Promise.all(
+      starts.map(async ({ manager, request }) => {
+        const { runId, taskIntent } = request;
+        const turn = await host.taskDispatcher.dispatch({
+          runId,
+          taskIntent,
+          expectedRevision: 1,
+          requestId: `turn-${runId}`,
+        });
+        if (!turn.ok) throw new Error("Expected the accepted run to dispatch its turn.");
+        return { manager, runId, completion: turn.completion };
+      }),
+    );
+    for (const { manager, runId, completion } of turns) {
+      expect(await completion).toBe("succeeded");
+      await expect(manager.stop(runId, "succeeded")).resolves.toMatchObject({ ok: true });
+    }
+    expect(backend.submitted).toEqual(
+      requests.map(({ runId, taskIntent }) => ({
+        boundRun: runId,
+        requestedRun: runId,
+        intent: taskIntent,
+      })),
+    );
+    expect(backend.stopped).toEqual(requests.map(({ runId }) => runId));
+  });
+});
 
 // Run 11 (2026-09-10): the requester built `event-operator-decision-1`, the contract rejected the id
 // as evidence text, and the first version validated and discarded in one expression — the tool waited
@@ -2442,7 +2711,7 @@ function acceptedInitializationProjectionFixture() {
     binding: { activeRoot: base.root },
   };
   const workspace = {
-    workspaceLifecycle: { getActive: () => active } as never,
+    workspaceLifecycle: { getBoundWorkspace: () => active } as never,
     managedTaskWorkspaceRoot: dirname(dirname(base.root)),
     deploymentCeiling: "autonomous-delivery" as const,
     readWorkspaceHead: () => "1".repeat(40),
@@ -2586,7 +2855,7 @@ describe("a run in a plain folder through the real composition (owner decision 2
       deploymentCeiling: "autonomous-delivery" as const,
       readWorkspaceHead,
       workspaceLifecycle: {
-        getActive: () => ({ instance, binding: { activeRoot: fixture.workspace } }),
+        getBoundWorkspace: () => ({ instance, binding: { activeRoot: fixture.workspace } }),
       } as never,
     };
     const verifiedCommit = {

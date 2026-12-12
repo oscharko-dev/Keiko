@@ -906,24 +906,34 @@ type RemovalOutcome = RepositoryRemovalOutcome<CommittedRemoval>;
 // held runtime slot of another repository is none of its business. The write runs on the runtime's
 // serial lane, where no run starts meanwhile, and ends the repository's undo window only once it
 // committed. A write that returns `undefined` withdrew: it found Coding tasks it may not remove.
-function removeThroughRuntime(
+async function removeThroughRuntime(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   repository: RemovedRepository,
   write: () => CommittedRemoval | undefined,
 ): Promise<RemovalOutcome> {
   const orchestrator = deps.codingRuntimeOrchestrator;
+  const guard = { busy: false };
+  const guardedWrite = (): CommittedRemoval | undefined => {
+    guard.busy =
+      deps.workbenchWorkspaceInUse?.((instance) => repository.owns(instance.repositoryRoot)) ===
+      true;
+    return guard.busy ? undefined : write();
+  };
   if (orchestrator !== undefined) {
-    return orchestrator.removeRepository(repository.owns, write, ctx.correlationId);
+    const outcome = await orchestrator.removeRepository(
+      repository.owns,
+      guardedWrite,
+      ctx.correlationId,
+    );
+    return guard.busy ? { admitted: false, withdrawn: false } : outcome;
   }
   // Without a runtime there is no lane to wait for; the write runs now, and a throw still reaches
   // the caller's await.
-  const committed = write();
-  return Promise.resolve(
-    committed === undefined
-      ? { admitted: false, withdrawn: true }
-      : { admitted: true, committed, runtimeKept: false },
-  );
+  const committed = guardedWrite();
+  return committed === undefined
+    ? { admitted: false, withdrawn: !guard.busy }
+    : { admitted: true, committed, runtimeKept: false };
 }
 
 // The registration a removal ends is a single-root one; a multi-root workspace is dissolved in the

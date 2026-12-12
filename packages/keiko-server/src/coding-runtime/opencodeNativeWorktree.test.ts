@@ -37,6 +37,7 @@ function port(
 ): ReturnType<typeof createNativeWorktreeProvisionPort> {
   return createNativeWorktreeProvisionPort({
     lifecycle: input.lifecycle,
+    readRunWorkspace: input.readRunWorkspace,
     provisioning: input.provisioning,
   });
 }
@@ -44,10 +45,10 @@ function port(
 // #3903 AC4: an approved Code Mode `worktree_create` becomes a managed task workspace, branched from
 // the run's current task branch, through the existing owners.
 describe("native worktree provisioning through the managed task-workspace owner", () => {
-  it("provisions from the active workspace's repository and task branch", async () => {
+  it("provisions from the run's workspace repository and task branch", async () => {
     const provision = vi.fn(() => Promise.resolve(provisioned(true)));
     const result = await port({
-      lifecycle: { getActive: () => active() },
+      readRunWorkspace: () => active(),
       provisioning: { provision },
     }).provision(REQUEST);
 
@@ -78,7 +79,7 @@ describe("native worktree provisioning through the managed task-workspace owner"
       binding: { activeRoot: WORKSPACE },
     } as unknown as ActiveWorkspaceView;
     const result = await port({
-      lifecycle: { getActive: () => folder },
+      readRunWorkspace: () => folder,
       provisioning: { provision },
     }).provision(REQUEST);
     expect(result).toEqual({ ok: false, reason: "unavailable" });
@@ -87,7 +88,7 @@ describe("native worktree provisioning through the managed task-workspace owner"
 
   it("names an existing workspace of that name as found, not created", async () => {
     const result = await port({
-      lifecycle: { getActive: () => active() },
+      readRunWorkspace: () => active(),
       provisioning: { provision: () => Promise.resolve(provisioned(false)) },
     }).provision(REQUEST);
     expect(nativeWorktreeAnswer(result)).toMatchObject({
@@ -96,14 +97,14 @@ describe("native worktree provisioning through the managed task-workspace owner"
     });
   });
 
-  it("refuses when the run's workspace is no longer the active one, or none is", async () => {
+  it("refuses when the run's workspace root changes or cannot be proved", async () => {
     const provision = vi.fn(() => Promise.resolve(provisioned(true)));
-    for (const getActive of [
+    for (const readRunWorkspace of [
       (): ActiveWorkspaceView => active("/elsewhere"),
       (): undefined => undefined,
     ])
       await expect(
-        port({ lifecycle: { getActive }, provisioning: { provision } }).provision(REQUEST),
+        port({ readRunWorkspace, provisioning: { provision } }).provision(REQUEST),
       ).resolves.toEqual({ ok: false, reason: "workspace-changed" });
     expect(provision).not.toHaveBeenCalled();
   });
@@ -114,7 +115,7 @@ describe("native worktree provisioning through the managed task-workspace owner"
       reason: "unavailable",
     });
     const failing = port({
-      lifecycle: { getActive: () => active() },
+      readRunWorkspace: () => active(),
       provisioning: {
         provision: () => Promise.reject(new TaskWorkspaceError("BRANCH_CONFLICT", "branch exists")),
       },
@@ -130,7 +131,7 @@ describe("native worktree provisioning through the managed task-workspace owner"
 
   it("lets an unclassified failure reach the caller", async () => {
     const broken = port({
-      lifecycle: { getActive: () => active() },
+      readRunWorkspace: () => active(),
       provisioning: { provision: () => Promise.reject(new Error("disk")) },
     });
     await expect(broken.provision(REQUEST)).rejects.toThrow("disk");
@@ -163,7 +164,7 @@ describe("the workspace a managed workspace was provisioned from", () => {
     });
     expect(
       port({
-        lifecycle: { getActive: () => undefined, listAll: () => [SOURCE, TARGET] },
+        lifecycle: { listAll: () => [SOURCE, TARGET] },
         provisioning: undefined,
       }).source?.("feature-x"),
     ).toEqual({ workspaceId: "current", root: "/managed/worktrees/repo/current" });
@@ -197,6 +198,6 @@ describe("the workspace a managed workspace was provisioned from", () => {
   });
 
   it("offers no source without the lifecycle's inventory", () => {
-    expect(port({ lifecycle: { getActive: () => undefined } }).source).toBeUndefined();
+    expect(port({}).source).toBeUndefined();
   });
 });

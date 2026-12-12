@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "6e6d65746d946234eae82062690a5ae1ea6b0ed1fdca104537bb66ddb86d2e5c"
+    "catalogDigest": "ce5a681b50d05c104001a896daba4904cdd45e2337d19043fcbbc6a8d51576b2"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 819,
-    "proofCount": 845,
-    "resolvedProofCount": 845,
-    "failureClassCount": 437,
+    "operationCount": 820,
+    "proofCount": 846,
+    "resolvedProofCount": 846,
+    "failureClassCount": 438,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -550,6 +550,7 @@
         "coding-runtime.run.shutdown",
         "coding-runtime.run.started",
         "coding-runtime.run.verification-continuation",
+        "coding-runtime.runner.admission",
         "coding-runtime.safe-activity",
         "coding-runtime.schedule.control",
         "coding-runtime.schedule.lease",
@@ -1110,6 +1111,7 @@
     "coding-runtime-initial-turn-stop": ["tools-workflows.crash"],
     "coding-runtime-issue-binding": ["tools-workflows.rejection"],
     "coding-runtime-issue-context": ["tools-workflows.dependency-failure"],
+    "coding-runtime-runner-admission": ["tools-workflows.dependency-failure"],
     "coding-runtime-operation-refusal": ["tools-workflows.rejection"],
     "coding-runtime-operator-decision": ["tools-workflows.dependency-failure"],
     "coding-runtime-project-memory": ["tools-workflows.dependency-failure"],
@@ -2220,6 +2222,9 @@
     "coding-runtime.run.verification-continuation.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
       "packages/keiko-server/src/coding-runtime/codingRuntimeVerificationContinuation.test.ts"
+    ],
+    "coding-runtime.runner.admission.line": [
+      "packages/keiko-server/src/coding-runtime/codingRunnerAdmission.test.ts"
     ],
     "coding-runtime.safe-activity.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingSafeActivityProjection.test.ts"
@@ -3458,7 +3463,8 @@
     "runs.apply.settled.line": ["packages/keiko-server/src/run-handlers.test.ts"],
     "runs.patch.refused.line": ["packages/keiko-server/src/sink.test.ts"],
     "runtime.confinement.failed.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts"
+      "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts",
+      "packages/keiko-server/src/coding-runtime/runtimeProcessSupervisor.test.ts"
     ],
     "runtime.confinement.spawned.emitted-line": [
       "packages/keiko-server/src/coding-runtime/devLaneRuntimeProcessBackend.test.ts",
