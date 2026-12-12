@@ -61,6 +61,7 @@ import {
   ApiError,
   StreamingUnavailableError,
   askGrounded,
+  clearProjectCache,
   createDesktopChat,
   cancelDesktopChatTurn,
   createProject,
@@ -789,6 +790,8 @@ export function notifyProjectRemoved(projectPath: string): void {
 
 function forgetRemovedProject(projectPath: string): void {
   invalidateSharedBootstrap();
+  // The listeners below read the list again: not the one this tab read before the removal.
+  clearProjectCache();
   sharedChatListInflight.delete(projectPath);
   purgeCanonicalVoicePageOutboxProject(projectPath);
   if (typeof window === "undefined") return;
