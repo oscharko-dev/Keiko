@@ -268,7 +268,8 @@ export interface ProductionRuntimeTurnPort {
       ) => Promise<CodingRuntimeRevertResult>)
     | undefined;
   readonly revertState?:
-    ((runId: string) => Promise<CodingRuntimeRevertState | undefined>) | undefined;
+    | ((runId: string, offered?: () => boolean) => Promise<CodingRuntimeRevertState | undefined>)
+    | undefined;
   /** Commits an undo left staged when the post-completion undo window closes (#3904 AC3). */
   readonly commitStagedRevert?:
     ((runId: string) => Promise<CodingRuntimeStagedRevertOutcome>) | undefined;
@@ -828,8 +829,8 @@ export function createProductionRuntimeTaskDispatcher(
       runs.get(runId)?.turnPort.listMentions?.(runId, correlationId) ?? Promise.resolve(undefined),
     mcpAuthorization: runMcpAuthorization(runs),
     revert: (request) => revertRuntimeTask(runs, request, diagnostics),
-    revertState: (runId) =>
-      runs.get(runId)?.turnPort.revertState?.(runId) ?? Promise.resolve(undefined),
+    revertState: (runId, offered) =>
+      runs.get(runId)?.turnPort.revertState?.(runId, offered) ?? Promise.resolve(undefined),
     commitRevert: (runId) =>
       runs.get(runId)?.turnPort.commitStagedRevert?.(runId) ?? Promise.resolve("none"),
     schedules: (runId) => runs.get(runId)?.turnPort.listSchedules?.(runId),

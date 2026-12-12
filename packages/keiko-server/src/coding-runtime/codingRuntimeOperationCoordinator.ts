@@ -767,8 +767,9 @@ export class CodingRuntimeOperationCoordinator {
 
   /** The counts the Workbench shows beside the undo control; absent when no undo is available. */
   public revertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
-    if (this.revertTarget(runId) === undefined) return Promise.resolve(undefined);
-    return this.deps.taskDispatcher.revertState?.(runId) ?? Promise.resolve(undefined);
+    const offered = (): boolean => this.revertTarget(runId) !== undefined;
+    if (!offered()) return Promise.resolve(undefined);
+    return this.deps.taskDispatcher.revertState?.(runId, offered) ?? Promise.resolve(undefined);
   }
 
   /** The live run, or the settled run held for undo, an undo or restore acts on. */

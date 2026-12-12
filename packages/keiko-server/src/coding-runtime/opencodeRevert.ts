@@ -302,7 +302,10 @@ export interface OpenCodeRevertRunPort {
     action: CodingWorkbenchRuntimeRevertAction,
     correlationId?: string,
   ) => Promise<CodingRuntimeRevertResult>;
-  readonly revertState: (runId: string) => Promise<CodingRuntimeRevertState | undefined>;
+  readonly revertState: (
+    runId: string,
+    offered?: () => boolean,
+  ) => Promise<CodingRuntimeRevertState | undefined>;
   /**
    * Makes an undo the human left staged final (`session.revert.commit`) when the post-completion
    * undo window closes (#3904 AC3), so the session that is retained matches the workspace. The run
@@ -315,7 +318,7 @@ export interface OpenCodeRevertRunPort {
 export function createOpenCodeRevertRunPort(ports: OpenCodeRevertPorts): OpenCodeRevertRunPort {
   return {
     revertTurn: (runId, action, correlationId) => revertTurn(ports, runId, action, correlationId),
-    revertState: (runId) => revertState(ports, runId),
+    revertState: (runId, offered) => revertState(ports, runId, offered),
     commitStagedRevert: (runId) => commitStagedRevert(ports, runId),
   };
 }
@@ -1105,6 +1108,7 @@ function heldRevertState(
 async function revertState(
   ports: OpenCodeRevertPorts,
   runId: string,
+  offered: () => boolean = (): boolean => true,
 ): Promise<CodingRuntimeRevertState | undefined> {
   const run = ports.readyRun(runId);
   if (run === undefined) return undefined;
@@ -1127,8 +1131,11 @@ async function revertState(
     // A read the run's teardown overtook (a server stop disposes the runtime under it) ends like a
     // read of a run that is gone: no counts and no failure, since nothing was reverted (#4119). So
     // does a read the stop's interrupt of the still streaming session overtook, before the disposal
-    // (#3907).
-    if (ports.readyRun(runId) !== run || interruptOvertook(run, interrupts)) return undefined;
+    // (#3907). A person's Stop ends the process some 50 ms before the run counts as gone here, and
+    // each Stop left a false warning (Activity Log, 2026-12-12): `offered` already knows then.
+    if (!offered() || ports.readyRun(runId) !== run || interruptOvertook(run, interrupts)) {
+      return undefined;
+    }
     recordRevertRefusal(ports, runId, "state", "revert-failed", undefined, error);
     return undefined;
   }

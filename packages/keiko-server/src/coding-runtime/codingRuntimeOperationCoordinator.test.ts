@@ -1843,6 +1843,25 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
       expect(revertState).toHaveBeenCalledTimes(2);
     });
 
+    it("tells the read when the run stops taking an undo while it runs", async () => {
+      let live: "running" | "stopping" = "running";
+      const seen: (boolean | undefined)[] = [];
+      const revertState = vi.fn((_runId: string, offered?: () => boolean) => {
+        seen.push(offered?.());
+        live = "stopping";
+        seen.push(offered?.());
+        return Promise.resolve(undefined);
+      });
+      const subject = coordinator({
+        taskDispatcher: dispatcher({ revertState }),
+        current: () => ({ ...runningSnapshot(), state: live }),
+      });
+
+      await expect(subject.revertState("run-1")).resolves.toBeUndefined();
+
+      expect(seen).toEqual([true, false]);
+    });
+
     it("is absent for another run's id and for a runtime that offers none", async () => {
       const revertState = vi.fn(() => Promise.resolve(state));
       await expect(
