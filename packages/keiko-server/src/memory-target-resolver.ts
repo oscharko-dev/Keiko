@@ -11,6 +11,7 @@ import {
   type MemoryScope,
   type MemoryStatus,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { decisionDetailOf } from "@oscharko-dev/keiko-memory-retrieval";
 import type { MemoryConversationTouch, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { earlierValues } from "./memory-lineage.js";
 
@@ -164,8 +165,10 @@ function leftByLastTurn(
   return record.provenance.evidenceSpan === undefined && record.createdAt >= startedAt;
 }
 
+// A decision's stored comparison names it for recall, so it names it for Forget too (#4684).
 function namesRecord(target: string, record: MemoryRecord): boolean {
-  const body = tokenize(`${record.body} ${personMemoryTags(record.tags).join(" ")}`);
+  const comparison = decisionDetailOf(record, "comparison");
+  const body = tokenize(`${record.body} ${comparison} ${personMemoryTags(record.tags).join(" ")}`);
   const words = tokenize(target);
   return (
     words.length > 0 &&

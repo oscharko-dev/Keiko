@@ -1845,6 +1845,62 @@ describe("what a forget covers (#4223)", () => {
     },
   );
 
+  it.each([
+    {
+      comparison: "I compared oak and ash for the handles",
+      choice: "I chose ash",
+      forget: "Forget that I compared oak",
+      question: "What about oak?",
+      other: ["I compared oak and pine for the lid", "I chose pine"],
+    },
+    {
+      comparison: "Ich habe Eiche und Esche für die Griffe verglichen",
+      choice: "Ich wähle Esche",
+      forget: "Vergiss, dass ich Eiche verglichen habe",
+      question: "Was war mit Eiche?",
+      other: ["Ich habe Eiche und Kiefer für den Deckel verglichen", "Ich wähle Kiefer"],
+    },
+  ])("forgets a decision named by its stored comparison ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${row.comparison}. ${row.choice}.`, []);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const ask = async (): Promise<string> =>
+      suppliedMemoryText(
+        await buildMemoryResult(
+          {
+            content: row.question,
+            memory: { enabled: true, budgetTokens: 200, context: {} },
+          } as unknown as SendDesktopChatRequest,
+          makeDeps(vault, []),
+          ctx,
+        ),
+      );
+    expect(await ask()).toContain(row.comparison);
+
+    expect(await forgetByWords(vault, ctx, row.forget)).toEqual([
+      {
+        kind: "forget",
+        memoryId: expect.any(String) as string,
+        requiresConfirmation: false,
+        forgotten: true,
+      },
+    ]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+    expect(await ask()).not.toContain(row.comparison);
+
+    // Two decisions whose comparisons both name it still make the person choose.
+    const [otherComparison = "", otherChoice = ""] = row.other;
+    const both = makeVault();
+    await say(both, ctx, `${row.comparison}. ${row.choice}.`, []);
+    await say(both, ctx, `${otherComparison}. ${otherChoice}.`, []);
+    expect(liveBodies(both, ctx)).toHaveLength(2);
+    expect(await forgetByWords(both, ctx, row.forget)).toEqual([
+      { kind: "rejected", reason: "ambiguous-forget", explicitStatement: true },
+    ]);
+    expect(liveBodies(both, ctx)).toHaveLength(2);
+  });
+
   it("forgets only the old value when the person's words name only the old value", async () => {
     const vault = makeVault();
     const ctx = context();
