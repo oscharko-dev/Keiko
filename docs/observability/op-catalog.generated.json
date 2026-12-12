@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "617a6d10e2ac9717131201c2092f621b6235945e99db49a216c7e3f223e5fa37",
+    "catalogDigest": "d56f37a23be282b12516f6aa6b79f0826c30f1abbce5191fb9c36f9fb7267b0d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -5646,8 +5646,8 @@
         "failureClasses": ["process-startup"],
         "proofIds": ["cli.launcher-secret.cleanup-failed.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/launcher-secret-file.ts:20",
-        "emitterSites": ["packages/keiko-cli/src/launcher-secret-file.ts:56"]
+        "registrationSite": "packages/keiko-cli/src/launcher-secret-file.ts:21",
+        "emitterSites": ["packages/keiko-cli/src/launcher-secret-file.ts:70"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -55179,8 +55179,8 @@
         "failureClasses": ["windows-owner-private"],
         "proofIds": ["security.browser-handoff.cleanup-failed.phase"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:58",
-        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:93"]
+        "registrationSite": "packages/keiko-security/src/browser-handoff-page.ts:69",
+        "emitterSites": ["packages/keiko-security/src/browser-handoff-page.ts:104"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -138677,7 +138677,7 @@
     {
       "op": "cli.launcher-secret.cleanup-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/launcher-secret-file.ts:23",
+      "site": "packages/keiko-cli/src/launcher-secret-file.ts:24",
       "package": "keiko-cli"
     },
     {
@@ -140321,7 +140321,7 @@
     {
       "op": "security.browser-handoff.cleanup-failed",
       "category": "security",
-      "site": "packages/keiko-security/src/browser-handoff-page.ts:61",
+      "site": "packages/keiko-security/src/browser-handoff-page.ts:72",
       "package": "keiko-security"
     },
     {
