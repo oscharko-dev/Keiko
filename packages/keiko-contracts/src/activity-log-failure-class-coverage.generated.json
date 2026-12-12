@@ -5119,7 +5119,7 @@
       "lifecycleTransitions": ["state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["chat.stream.model-status"],
+        "state": ["chat.stream.model-status", "chat.stream.queued"],
         "end": [],
         "failure": [],
         "loss": []
@@ -5128,10 +5128,14 @@
         {
           "op": "chat.stream.model-status",
           "mode": "correlation"
+        },
+        {
+          "op": "chat.stream.queued",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["chat.stream.model-status"],
+      "resourceSignals": ["chat.stream.model-status", "chat.stream.queued"],
       "replayReferences": [],
       "operations": [
         {
@@ -5179,6 +5183,36 @@
             "causeChain": false
           },
           "proofIds": ["chat.stream.model-status.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "chat.stream.queued",
+          "owner": "keiko-server",
+          "category": "gateway",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "waitedMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "duration", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.stream.queued.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }

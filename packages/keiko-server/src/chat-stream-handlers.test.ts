@@ -51,7 +51,8 @@ import {
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
 import { CONVERSATION_MEMORY_OFF_NOTICE } from "./memory-turn-enablement.js";
 import { composeDiscussionDirectiveBlock } from "./discussion-prompt.js";
-import { STREAMING, type RouteContext } from "./routes.js";
+import { STREAMING, type HandlerOutcome, type RouteContext } from "./routes.js";
+import { QUEUED_STREAM_OPEN_MS } from "./chat-stream-queue.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { SSE_STALLED_READER_TIMEOUT_MS } from "./sse-write.js";
@@ -2041,6 +2042,155 @@ describe("desktop chat SSE streaming handler", () => {
       "second question",
       "second answer",
     ]);
+  });
+
+  describe("a streamed turn queued behind the same chat (Codex review #5)", () => {
+    // Holds the chat with a gated buffered turn, then sends a streamed turn for the same chat and
+    // lets the hold open its stream before the first turn settles.
+    async function queuedStream(
+      model: ModelPort,
+      sharedDeps: UiHandlerDeps = deps(model),
+    ): Promise<{
+      readonly captured: CapturedResWithEvents;
+      readonly second: Promise<HandlerOutcome>;
+      readonly finishFirst: () => Promise<void>;
+    }> {
+      const chatId = seedChat();
+      const firstResponse = deferred<NormalizedResponse>();
+      const firstStarted = deferred<undefined>();
+      const gated: ModelPort = {
+        ...model,
+        call(request, options): Promise<NormalizedResponse> {
+          if (request.messages.some((entry) => entry.content === "first question")) {
+            firstStarted.resolve(undefined);
+            return firstResponse.promise;
+          }
+          return model.call(request, options);
+        },
+      };
+      const factory = sharedDeps.modelPortFactory;
+      const gatedDeps: UiHandlerDeps = {
+        ...sharedDeps,
+        modelPortFactory: (modelId) => (factory(modelId) === model ? gated : factory(modelId)),
+      };
+      const first = handleSendDesktopChat(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "first question",
+          }),
+          captureRes().res,
+        ),
+        gatedDeps,
+      );
+      await firstStarted.promise;
+      const captured = captureResWithEvents();
+      Object.defineProperty(captured.res, "headersSent", {
+        get: (): boolean => captured.status !== undefined,
+      });
+      const second = handleSendDesktopChatStream(
+        routeContext(
+          makeReq({
+            chatId,
+            projectPath: projectDir,
+            modelId: CHAT_MODEL,
+            content: "second question",
+            clientTurnId: "queued-turn",
+          }),
+          captured.res,
+        ),
+        gatedDeps,
+      );
+      await vi.advanceTimersByTimeAsync(QUEUED_STREAM_OPEN_MS);
+      return {
+        captured,
+        second,
+        finishFirst: async (): Promise<void> => {
+          firstResponse.resolve(normalizedResponse("first answer"));
+          await expect(first).resolves.toMatchObject({ status: 200 });
+        },
+      };
+    }
+
+    it("opens its stream while it waits and then streams the answer on it", async () => {
+      vi.useFakeTimers();
+      try {
+        const model: ModelPort = {
+          call: () => Promise.resolve(normalizedResponse("unused")),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            await Promise.resolve();
+            yield { type: "done", response: normalizedResponse("second answer") };
+          },
+        };
+        const queued = await queuedStream(model);
+        expect(queued.captured.status).toBe(200);
+        expect(eventFrames(parseSse(queued.captured.writes))).toEqual([]);
+        await queued.finishFirst();
+        await expect(queued.second).resolves.toBe(STREAMING);
+        expect(eventFrames(parseSse(queued.captured.writes))).toEqual([
+          expect.objectContaining({ event: "done" }),
+        ]);
+        expect(queued.captured.ended).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends an opened stream with the refusal a status would have carried", async () => {
+      vi.useFakeTimers();
+      try {
+        const callOnly: ModelPort = { call: () => Promise.resolve(normalizedResponse("unused")) };
+        const queued = await queuedStream(callOnly);
+        await queued.finishFirst();
+        await expect(queued.second).resolves.toBe(STREAMING);
+        expect(eventFrames(parseSse(queued.captured.writes))).toEqual([
+          expect.objectContaining({
+            event: "error",
+            data: expect.objectContaining({ code: "STREAMING_UNSUPPORTED" }) as unknown,
+          }),
+        ]);
+        expect(queued.captured.ended).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ends an opened stream with a redacted error when the turn fails before it starts", async () => {
+      vi.useFakeTimers();
+      try {
+        const model: ModelPort = {
+          call: () => Promise.resolve(normalizedResponse("unused")),
+          async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+            await Promise.resolve();
+            yield { type: "done", response: normalizedResponse("never") };
+          },
+        };
+        let failNext = false;
+        const sharedDeps = deps(model, {
+          modelPortFactory: (): ModelPort => {
+            if (failNext) throw new Error("raw factory detail");
+            return model;
+          },
+        });
+        const queued = await queuedStream(model, sharedDeps);
+        failNext = true;
+        await queued.finishFirst().catch(() => undefined);
+        await expect(queued.second).resolves.toBe(STREAMING);
+        const frames = eventFrames(parseSse(queued.captured.writes));
+        expect(frames).toEqual([
+          expect.objectContaining({
+            event: "error",
+            data: expect.objectContaining({ code: "INTERNAL" }) as unknown,
+          }),
+        ]);
+        expect(queued.captured.writes.join("")).not.toContain("raw factory detail");
+        expect(queued.captured.ended).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it("revalidates the chat title and selected model after waiting for the chat turn lock", async () => {

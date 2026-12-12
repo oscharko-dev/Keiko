@@ -2111,7 +2111,60 @@ export async function sendDesktopChatStream(
   }
 
   handlers.onStarted?.(responseCorrelationId);
-  await consumeSseStream(res.body, signal, handlers, responseCorrelationId, isStreamEvent);
+  const watched = unsupportedBeforeOutput(handlers);
+  await consumeSseStream(res.body, signal, watched.handlers, responseCorrelationId, isStreamEvent);
+  throwIfUnsupportedBeforeOutput(watched.unsupported(), responseCorrelationId);
+}
+
+function throwIfUnsupportedBeforeOutput(
+  unsupported: SseErrorPayload | undefined,
+  responseCorrelationId: string,
+): void {
+  if (unsupported === undefined) return;
+  const unavailable = new StreamingUnavailableError(unsupported.code, unsupported.message);
+  unavailable.correlationId = unsupported.correlationId ?? responseCorrelationId;
+  throw unavailable;
+}
+
+// A turn that waited behind the same chat's running turn opens its stream early to keep the
+// connection alive (Codex review #5). Its STREAMING_UNSUPPORTED refusal then arrives as an SSE
+// error frame instead of a JSON status, so the same buffered fallback stays available when no
+// output was delivered yet.
+function unsupportedBeforeOutput(handlers: StreamHandlers): {
+  readonly handlers: StreamHandlers;
+  readonly unsupported: () => SseErrorPayload | undefined;
+} {
+  let delivered = false;
+  let unsupported: SseErrorPayload | undefined;
+  const mark =
+    <A extends unknown[]>(handler: ((...args: A) => void) | undefined) =>
+    (...args: A): void => {
+      delivered = true;
+      handler?.(...args);
+    };
+  return {
+    handlers: {
+      ...handlers,
+      onToken: mark(handlers.onToken),
+      ...(handlers.onToolExchange === undefined
+        ? {}
+        : { onToolExchange: mark(handlers.onToolExchange) }),
+      ...(handlers.onReadConsent === undefined
+        ? {}
+        : { onReadConsent: mark(handlers.onReadConsent) }),
+      ...(handlers.onWriteApproval === undefined
+        ? {}
+        : { onWriteApproval: mark(handlers.onWriteApproval) }),
+      onError: (payload): void => {
+        if (!delivered && payload.code === "STREAMING_UNSUPPORTED") {
+          unsupported = payload;
+          return;
+        }
+        handlers.onError(payload);
+      },
+    },
+    unsupported: () => unsupported,
+  };
 }
 
 // ---------------------------------------------------------------------------

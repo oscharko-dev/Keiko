@@ -70,6 +70,44 @@ export const CHAT_STREAM_MODEL_STATUS_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+export const CHAT_STREAM_QUEUED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "chat.stream.queued",
+  category: "gateway",
+  owner: "keiko-server",
+  emitter: "chat-model-wait.recordQueuedChatStream",
+  fields: {
+    // `opened`: the turn still waited (behind the same chat's running turn, or for the model's
+    // readiness) after `waitedMs`, so its stream opened and kept the connection alive.
+    state: { type: "string", dataClass: "closed-enum", required: true, values: ["opened"] },
+    waitedMs: { type: "integer", dataClass: "duration", required: true },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["chat-model-wait"],
+  proofIds: ["chat.stream.queued.emitted-line"],
+  releaseImpact: "patch",
+});
+
+/** Records that a queued streamed turn opened its stream while it still waited. */
+export function recordQueuedChatStream(
+  correlationId: string | undefined,
+  waitedMs: number,
+  log: Pick<ProcessServerLogSink, "write"> = processServerLogSink(),
+): void {
+  log.write(
+    activityLogEvent(
+      CHAT_STREAM_QUEUED_OPERATION,
+      { level: "info", correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
+      { state: "opened", waitedMs, completeness: "complete", loss: "none" },
+    ),
+  );
+}
+
 /**
  * A Chat model call rides out a gateway outage (owner decision 2026-12-12): buffered sends and
  * regenerations wait like a streamed turn, retrying only retryable failures before content and

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cc557263d877a0cf6fff0f8e9534ca745e27767865677f28e927d56fc36cc644"
+    "catalogDigest": "db8329923ec24229b062b8ae868df314fa431c57952a154a26b748ccd7cd2d9f"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 810,
-    "proofCount": 836,
-    "resolvedProofCount": 836,
+    "operationCount": 811,
+    "proofCount": 837,
+    "resolvedProofCount": 837,
     "failureClassCount": 437,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -143,6 +143,7 @@
         "chat.scope.update",
         "chat.send.rejected",
         "chat.stream.model-status",
+        "chat.stream.queued",
         "chat.tool-mutation",
         "chat.tool-mutation.projected",
         "chat.tool-transcript.marker-omitted",
@@ -1613,6 +1614,7 @@
     ],
     "chat.send.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
     "chat.stream.model-status.emitted-line": ["packages/keiko-server/src/chat-model-wait.test.ts"],
+    "chat.stream.queued.emitted-line": ["packages/keiko-server/src/chat-stream-queue.test.ts"],
     "chat.tool-authority.operation.action-policy": [
       "packages/keiko-server/src/atlassian/jiraChatAuthority.test.ts"
     ],

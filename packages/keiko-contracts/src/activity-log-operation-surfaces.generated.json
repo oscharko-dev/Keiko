@@ -51,6 +51,7 @@
   "chat.scope.update": "bff",
   "chat.send.rejected": "bff",
   "chat.stream.model-status": "bff",
+  "chat.stream.queued": "bff",
   "chat.tool-authority.operation": "editor-delivery",
   "chat.tool-mutation": "bff",
   "chat.tool-mutation.projected": "bff",
