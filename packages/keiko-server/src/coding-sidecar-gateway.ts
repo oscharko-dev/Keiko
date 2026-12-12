@@ -81,7 +81,6 @@ import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparator
 import { CODING_WORKBENCH_MINIMUM_CODING_CONTEXT_PROMPT_TOKENS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type {
   CodingWorkbenchGatewayEventKind,
-  CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchTurnFailureCode,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
@@ -2652,14 +2651,13 @@ function reportGatewayTurnFailure(
   },
 ): boolean {
   const { failureCode, runtimeRetry, error } = failure;
-  const snapshot = deps.codingRuntimeOrchestrator?.getSnapshot(runId);
-  if (snapshot?.state !== "running" && snapshot?.state !== "paused") return false;
+  const run = liveRunSnapshot(deps, runId);
+  if (run === undefined) return false;
   const providerUnavailable = failureCode === "provider-failed" && providerUnavailableFault(error);
-  const publicationReason = gatewayTurnFailurePublication(deps, runId, snapshot, failureCode, {
+  const publicationReason = gatewayTurnFailurePublication(deps, runId, run, failureCode, {
     providerUnavailable,
     gatewayCut: failure.gatewayCut === true,
   });
-  const run = { revision: snapshot.revision, state: snapshot.state };
   logGatewayTurnFailure(
     ctx,
     runId,
@@ -2702,7 +2700,7 @@ type GatewayFailurePublicationReason =
 function gatewayTurnFailurePublication(
   deps: UiHandlerDeps,
   runId: string,
-  snapshot: CodingWorkbenchRuntimeSnapshot,
+  snapshot: LiveRunSnapshot,
   failureCode: CodingWorkbenchTurnFailureCode,
   evidence: { readonly providerUnavailable: boolean; readonly gatewayCut: boolean },
 ): GatewayFailurePublicationReason {
@@ -2820,7 +2818,11 @@ interface LiveRunSnapshot {
 // The run's state while it can still show a status: running or paused. Any other run (stopping,
 // settled, unknown) has none, and the gateway's own retry line is its record.
 function liveRunSnapshot(deps: UiHandlerDeps, runId: string): LiveRunSnapshot | undefined {
-  const snapshot = deps.codingRuntimeOrchestrator?.getSnapshot(runId);
+  const owner =
+    deps.codingRunControlFor === undefined
+      ? deps.codingRuntimeOrchestrator
+      : deps.codingRunControlFor(runId);
+  const snapshot = owner?.getSnapshot(runId);
   if (snapshot?.state !== "running" && snapshot?.state !== "paused") return undefined;
   return { state: snapshot.state, revision: snapshot.revision };
 }

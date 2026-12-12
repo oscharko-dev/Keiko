@@ -3106,7 +3106,9 @@ function withholdForLiveRun(
   modelId: string,
   correlationId: string,
 ): boolean {
-  if (entry.prioritized || deps.codingRuntimeOrchestrator?.hasLiveRun() !== true) return false;
+  if (entry.prioritized) return false;
+  const live = deps.hasLiveCodingRun?.() ?? deps.codingRuntimeOrchestrator?.hasLiveRun();
+  if (live !== true) return false;
   workbenchProbes.delete(key);
   entry.cancelQueued();
   logAutomaticReadinessWithheld(deps, modelId, correlationId);

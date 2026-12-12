@@ -229,6 +229,31 @@ describe("production OpenCode backend composition", () => {
     },
   );
 
+  it("keeps the preceding view until a materialized run reaches manager start", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-prepared-activity-"));
+    try {
+      const backend = createProductionOpenCodeBackend(
+        backendInput(root, windowsDevLaneRuntime(root)),
+      );
+      const projection = backend.safeActivityProjection;
+      if (projection === undefined) throw new Error("Missing activity port");
+      projection.open({
+        runId: "run-preceding",
+        workspaceId: "workspace-windows",
+        authorityExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        workspaceIsCurrent: () => true,
+      });
+      const run = backend.createRun(runInput(root));
+      try {
+        expect(projection.currentContent()?.feed.runId).toBe("run-preceding");
+      } finally {
+        await run.dispose?.();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("owns presented facts when bridge completion arrives before the native call identity", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-tool-presentation-race-"));
     const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");

@@ -1,8 +1,11 @@
-import { mkdtempSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as runtimeControl from "./coding-runtime/codingRuntimeControlPlane.js";
 import {
   PARALLEL_SESSION_LIMIT_ENV,
   WORKBENCH_SLOT_HEADER,
@@ -19,14 +22,25 @@ import { buildCspHeader } from "./csp.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { depsRoot } from "./request-deps-root.js";
 import { UI_HOST } from "./server.js";
-import { startUiTestServer } from "./ui-test-server/_support.js";
+import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { createInMemoryUiStore } from "./store/db.js";
-import { selectWorkbenchRequest, workbenchRequestRunId } from "./workbench-selection.js";
+import { handleDeleteProject } from "./store-handlers.js";
+import { routesByCodingRun, selectWorkbenchRequest } from "./workbench-selection.js";
 import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
 } from "./coding-runtime/codingRuntimeSnapshotStore.js";
 import { runtimeWorkspaceBindingFacts } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
+import { updateCodingHistory } from "./coding-runtime/codingHistoryRoutes.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "./coding-app-session/_support.js";
+import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
+import { deferred, mockRequest, mockResponse } from "./_support.js";
+import { handleSetActiveTaskWorkspace } from "./task-workspace/routes.js";
+import type { RouteResult } from "./routes.js";
 
 // Owner decision 2026-12-12: up to the parallel-session limit of Coding Workbenches, each today's
 // Workbench again. These tests compose the real BFF graph and check that every further Workbench
@@ -84,6 +98,37 @@ function liveRun(runId: string): CodingRuntimeSnapshot {
   };
 }
 
+function historyCompletionGraph(): UiHandlerDeps {
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("history-run-ownership-evidence-"),
+    env: { [PARALLEL_SESSION_LIMIT_ENV]: "2" },
+    uiDbPath: join(tmp("history-run-ownership-db-"), "keiko-ui.db"),
+    codingRuntimeServerPrincipal: () => "history-test-operator",
+    sessionPairingPort: createFakeSessionPairingPort(),
+  });
+  open.push(deps);
+  return deps;
+}
+
+function completeHistoryTask(
+  deps: UiHandlerDeps,
+  id: string,
+  cookie: string,
+): Promise<RouteResult> {
+  const url = new URL(`http://localhost/api/coding-workbench/history/${id}`);
+  const req = mockRequest({
+    method: "PATCH",
+    url: url.pathname,
+    body: '{"status":"completed"}',
+    headers: { cookie },
+  });
+  return updateCodingHistory(
+    { req, res: mockResponse().res, params: { id }, url, correlationId: "history-completion-test" },
+    deps,
+  );
+}
+
 async function seedInterruptedWorkbench(uiDbPath: string, runId: string): Promise<string> {
   const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
   const root = tmp("recovery-workspace-");
@@ -97,11 +142,107 @@ async function seedInterruptedWorkbench(uiDbPath: string, runId: string): Promis
   return bound.instance.workspaceId;
 }
 
-afterEach(async () => {
-  await Promise.all(open.splice(0).map((deps) => deps.dispose?.() ?? Promise.resolve()));
-});
+function workbenchLifecycle(
+  deps: UiHandlerDeps,
+  slot: number,
+): NonNullable<UiHandlerDeps["workspaceLifecycle"]> {
+  const lifecycle = deps.workbenchSelection?.(slot)?.workspaceLifecycle;
+  if (lifecycle === undefined) throw new Error("Expected a Workbench lifecycle");
+  return lifecycle;
+}
+
+function seedUnrelatedRemovalSelection(deps: UiHandlerDeps, root: string): string {
+  mkdirSync(root);
+  deps.store.createProject(root);
+  const selection = workbenchLifecycle(deps, 2).selectFolder?.({
+    root,
+    requestedBy: "test-operator",
+  });
+  if (selection === undefined) throw new Error("Expected a selected folder");
+  return selection.instance.workspaceId;
+}
+
+async function seedManagedRemovalSelection(deps: UiHandlerDeps, root: string): Promise<string> {
+  mkdirSync(root);
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Keiko Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "seed",
+    ],
+    { cwd: root },
+  );
+  deps.store.createProject(root);
+  const provisioned = await deps.workspaceProvisioning?.provision({
+    repositoryRequestPath: root,
+    taskId: "retained-task",
+    baseBranch: "main",
+    requestedBy: "test-operator",
+  });
+  if (provisioned === undefined) throw new Error("Expected a managed workspace");
+  const { workspaceId } = provisioned.instance;
+  for (const slot of [1, 4]) {
+    await workbenchLifecycle(deps, slot).setActive({
+      workspaceId,
+      requestedBy: "test-operator",
+      acquireLock: false,
+    });
+  }
+  return workspaceId;
+}
+
+function removeFixtureProject(deps: UiHandlerDeps, root: string): Promise<RouteResult> {
+  const url = new URL("http://localhost/api/projects");
+  url.searchParams.set("path", root);
+  const req = mockRequest({ method: "DELETE", url: `${url.pathname}${url.search}` });
+  return handleDeleteProject(
+    { req, res: mockResponse().res, params: {}, url, correlationId: "workbench-removal" },
+    deps,
+  );
+}
+
+function manageWorkspaceActivation(deps: UiHandlerDeps, workspaceId: string): Promise<RouteResult> {
+  const url = new URL("http://localhost/api/task-workspaces/active");
+  const req = mockRequest({
+    method: "POST",
+    url: url.pathname,
+    body: JSON.stringify({ workspaceId, requestedBy: "test-operator" }),
+  });
+  return handleSetActiveTaskWorkspace(
+    { req, res: mockResponse().res, params: {}, url, correlationId: "workbench-activation" },
+    deps,
+  );
+}
+
+async function disposeComposedWorkbenches(): Promise<void> {
+  await Promise.all(open.splice(0).map((deps) => Promise.resolve(deps.dispose?.())));
+}
+
+afterEach(disposeComposedWorkbenches);
 
 describe("parallel Coding Workbench slots", () => {
+  it.each([1, 16])("has a single bootstrap runtime while %i Workbenches remain idle", (limit) => {
+    const construct = vi.spyOn(runtimeControl, "createCodingRuntimeControlPlane");
+    try {
+      const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: String(limit) });
+      for (let index = 0; index < limit; index++) {
+        const view = index === 0 ? deps : deps.workbenchSelection?.(index);
+        expect(view?.codingRuntimeOrchestrator?.status().state).toBe("idle");
+      }
+      expect(construct).toHaveBeenCalledTimes(1);
+    } finally {
+      construct.mockRestore();
+    }
+  });
+
   it("composes one further Workbench per slot below the configured limit", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
     expect([1, 2, 3].filter((slot) => deps.workbenchSelection?.(slot) !== undefined)).toEqual([
@@ -129,6 +270,40 @@ describe("parallel Coding Workbench slots", () => {
     }
   });
 
+  it.each(["starting", "running"] as const)(
+    "keeps a task with a secondary %s run active when its browser completes it from History",
+    async (state) => {
+      const deps = historyCompletionGraph();
+      const secondary = deps.workbenchSelection?.(1)?.codingRuntimeSnapshotStore;
+      const taskStore = deps.store.codingHistory;
+      const pairing = deps.codingAppSessionChannel?.pair(fakePairingRequestBody());
+      if (secondary === undefined || taskStore === undefined || pairing?.paired !== true) {
+        throw new Error("Missing secondary runtime or paired History");
+      }
+      const runId = "secondary-history-run";
+      const operatorDigest = createHash("sha256").update("history-test-operator").digest("hex");
+      const task = taskStore.begin({
+        projectPath: tmp("secondary-history-workspace-"),
+        title: "Secondary Workbench task",
+        modelId: "coding",
+        workspaceId: "history-completion-workspace",
+        taskId: "history-completion-task",
+        branch: "feature/history",
+        operatorDigest,
+        runId,
+        intent: "Continue the selected task",
+      });
+      secondary.create({ ...liveRun(runId), state });
+      const cookie = `${APP_SESSION_COOKIE_NAME}=${pairing.cookieToken}`;
+
+      expect(await completeHistoryTask(deps, task.id, cookie)).toMatchObject({
+        status: 409,
+        body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+      });
+      expect(taskStore.get(task.id, operatorDigest)?.status).toBe("active");
+    },
+  );
+
   it("shares the process-wide services instead of copying them", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "2" });
     const slot = deps.workbenchSelection?.(1);
@@ -145,6 +320,88 @@ describe("parallel Coding Workbench slots", () => {
     const slot = deps.workbenchSelection?.(1);
     expect(slot?.workspaceLifecycle?.activeWorkspaceId()).toBeUndefined();
     expect(slot?.codingRuntimeOrchestrator?.hasLiveRun()).toBe(false);
+  });
+
+  it("detaches only the removed repository's selections in open and retired Workbenches", async () => {
+    const directory = tmp("workbench-removal-");
+    mkdirSync(join(directory, "state"));
+    const env = { PATH: process.env.PATH ?? "" };
+    const uiDbPath = join(directory, "state", "keiko-ui.db");
+    const removed = join(directory, "removed");
+    const retained = join(directory, "retained");
+    const initial = compose({ ...env, [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
+    try {
+      const workspaceId = await seedManagedRemovalSelection(initial, removed);
+      const unrelatedId = seedUnrelatedRemovalSelection(initial, retained);
+      expect(workbenchLifecycle(initial, 4).activeWorkspaceId()).toBe(workspaceId);
+      await initial.dispose?.();
+
+      const active = compose({ ...env, [PARALLEL_SESSION_LIMIT_ENV]: "3" }, false, uiDbPath);
+      expect(active.workbenchSelection?.(4)).toBeUndefined();
+      const secondary = workbenchLifecycle(active, 1);
+      expect(secondary.getActive()?.instance.workspaceId).toBe(workspaceId);
+      const result = await removeFixtureProject(active, removed);
+      expect(result.status).toBe(204);
+      expect(secondary.activeWorkspaceId()).toBeUndefined();
+      expect(workbenchLifecycle(active, 2).activeWorkspaceId()).toBe(unrelatedId);
+      expect(active.workspaceProvisioning?.getInstance(workspaceId)).toBeDefined();
+      await active.dispose?.();
+
+      const reopened = compose({ ...env, [PARALLEL_SESSION_LIMIT_ENV]: "5" }, false, uiDbPath);
+      expect(workbenchLifecycle(reopened, 4).activeWorkspaceId()).toBeUndefined();
+      await reopened.dispose?.();
+    } finally {
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to publish a managed selection after a concurrent repository removal", async () => {
+    const directory = tmp("workbench-removal-activation-");
+    mkdirSync(join(directory, "state"));
+    const deps = compose(
+      { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" },
+      false,
+      join(directory, "state", "keiko-ui.db"),
+    );
+    const activated = deferred<undefined>();
+    const finish = deferred<undefined>();
+    try {
+      const root = join(directory, "removed");
+      const id = await seedManagedRemovalSelection(deps, root);
+      const secondary = deps.workbenchSelection?.(1);
+      const provisioning = deps.workspaceProvisioning;
+      if (secondary === undefined || provisioning === undefined) throw new Error("Missing fixture");
+      const activate = provisioning.activate;
+      const gate = vi.spyOn(provisioning, "activate").mockImplementation(async (request) => {
+        const result = await activate(request);
+        activated.resolve(undefined);
+        await finish.promise;
+        return result;
+      });
+      const selection = manageWorkspaceActivation(secondary, id);
+      try {
+        await Promise.race([
+          activated.promise,
+          selection.then(() => {
+            throw new Error("Expected pending native activation");
+          }),
+        ]);
+        const removed = await removeFixtureProject(deps, root);
+        expect(removed.status).toBe(204);
+      } finally {
+        finish.resolve(undefined);
+        gate.mockRestore();
+      }
+      expect(await selection).toMatchObject({
+        status: 400,
+        body: { error: { code: "MISSING_REPOSITORY" } },
+      });
+      expect(secondary.workspaceLifecycle?.activeWorkspaceId()).toBeUndefined();
+    } finally {
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("holds only the one Workbench at a limit of 1 or with an injected store", () => {
@@ -214,52 +471,44 @@ describe("parallel Coding Workbench slots", () => {
     }
   });
 
-  it("serves a request about one run with the Workbench that run lives in", () => {
-    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
-    const second = deps.workbenchSelection?.(2);
-    second?.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-2"));
-    deps.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-0"));
-    // The run decides, not a header naming another Workbench.
-    expect(
-      selectWorkbenchRequest(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "run-in-slot-2"),
-    ).toEqual({ kind: "selected", deps: second, slot: 2 });
-    expect(selectWorkbenchRequest(deps, request({}), "run-in-slot-0")).toEqual({
-      kind: "selected",
-      deps,
-      slot: 0,
-    });
-    // An unknown run falls back to the named Workbench.
-    expect(
-      selectWorkbenchRequest(deps, request({ [WORKBENCH_SLOT_HEADER]: "1" }), "unknown"),
-    ).toEqual({ kind: "selected", deps: deps.workbenchSelection?.(1), slot: 1 });
-  });
-
   it.each([1, 5])(
     "holds a recovering workspace until acknowledgement with limit %i",
     async (limit) => {
       const uiDbPath = join(tmp("ui-workbench-lowered-"), "keiko-ui.db");
       const workspaceId = await seedInterruptedWorkbench(uiDbPath, "run-recovering");
       const after = compose({ [PARALLEL_SESSION_LIMIT_ENV]: String(limit) }, false, uiDbPath);
-      const recovered = selectWorkbenchRequest(after, request({}), "run-recovering");
-      if (recovered.kind !== "selected") throw new Error("Expected a recoverable run");
-      const runtime = recovered.deps.codingRuntimeOrchestrator;
-      expect(runtime?.getSnapshot("run-recovering")).toMatchObject({
-        runId: "run-recovering",
-        state: "recovery-required",
+      const browser = createPairedBrowserFixture();
+      const { server, port } = await startUiTestServer({
+        staticRoot: tmp("static-recovery-workbench-"),
+        csp: buildCspHeader([]),
+        handlerDeps: { ...after, codingAppSessionChannel: browser.channel },
       });
+      const url = `http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime/runs/run-recovering`;
+      const headers = { [WORKBENCH_SLOT_HEADER]: "invalid" };
       const boundWorkspaceInUse = (): boolean | undefined =>
         after.workbenchWorkspaceInUse?.((instance) => instance.workspaceId === workspaceId);
-      expect(boundWorkspaceInUse()).toBe(true);
-      expect(
-        await runtime?.acknowledgeRecovery("run-recovering", {
-          requestId: "run-recovering",
-          acknowledged: true,
-        }),
-      ).toMatchObject({
-        ok: true,
-        snapshot: { runId: "run-recovering", state: "recovery-required" },
-      });
-      expect(boundWorkspaceInUse()).toBe(false);
+      try {
+        const recovered = await browser.fetch(url, { headers });
+        expect(recovered.status).toBe(200);
+        expect(await recovered.json()).toMatchObject({
+          runId: "run-recovering",
+          state: "recovery-required",
+        });
+        expect(boundWorkspaceInUse()).toBe(true);
+        const acknowledged = await browser.fetch(`${url}/recovery-ack`, {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+          body: JSON.stringify({ requestId: "run-recovering", acknowledged: true }),
+        });
+        expect(acknowledged.status).toBe(200);
+        expect(await acknowledged.json()).toMatchObject({
+          runId: "run-recovering",
+          state: "recovery-required",
+        });
+        expect(boundWorkspaceInUse()).toBe(false);
+      } finally {
+        await closeUiTestServer(server);
+      }
     },
   );
 
@@ -286,20 +535,17 @@ describe("parallel Coding Workbench slots", () => {
     expect(() => first.create(liveRun("run-a2"))).toThrow();
   });
 
-  it("reads the run of a runtime run route and of a channel read, and nothing else", () => {
-    const url = (path: string): URL => new URL(path, "http://127.0.0.1");
-    expect(
-      workbenchRequestRunId(url("/api/coding-workbench/runtime/runs/r1/stop"), { runId: "r1" }),
-    ).toBe("r1");
-    expect(
-      workbenchRequestRunId(url("/api/coding-workbench/app-session/channel/answer?runId=r2"), {}),
-    ).toBe("r2");
-    expect(
-      workbenchRequestRunId(
-        url("/api/coding-workbench/app-session/channel/answer?runId=a&runId=b"),
-        {},
-      ),
-    ).toBeUndefined();
-    expect(workbenchRequestRunId(url("/api/runs/r3"), { runId: "r3" })).toBeUndefined();
+  it("routes explicit run and content templates independently of Workbench selection", () => {
+    const runtime = "/api/coding-workbench/runtime";
+    const channel = "/api/coding-workbench/app-session/channel";
+    expect(routesByCodingRun(`${runtime}/runs/:runId`)).toBe(true);
+    expect(routesByCodingRun(`${runtime}/runs/:runId/stop`)).toBe(true);
+    expect(routesByCodingRun(`${channel}/answer`)).toBe(true);
+    expect(routesByCodingRun(`${channel}/tool-detail`)).toBe(true);
+    expect(routesByCodingRun(`${runtime}/runs`)).toBe(false);
+    expect(routesByCodingRun(`${runtime}/status`)).toBe(false);
+    expect(routesByCodingRun(channel)).toBe(false);
+    expect(routesByCodingRun(`${channel}/stream`)).toBe(false);
+    expect(routesByCodingRun("/api/runs/:runId")).toBe(false);
   });
 });

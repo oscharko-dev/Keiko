@@ -8,9 +8,14 @@ export interface CodingSafeActivityRunScope {
   readonly projection: CodingSafeActivityProjection;
   readonly bind: (runId: string) => void;
   readonly unbind: (runId: string) => void;
+  /** Retire a routing alias while the stable view is ready for its next run. */
+  readonly forget: (runId: string) => void;
 }
 
-/** The backend uses run IDs. A Workbench subscription follows only the run it displays. */
+/**
+ * The backend looks up content by run ID. A Workbench keeps an initially empty subscription feed
+ * and binds it to the run it displays as that run is admitted.
+ */
 export function createCodingSafeActivityRunDirectory(
   options: CodingSafeActivityProjectionOptions,
 ): {
@@ -39,6 +44,9 @@ export function createCodingSafeActivityRunDirectory(
           if (runs.get(runId) !== windowProjection) return;
           windowProjection.purge(runId, "workspace-switch");
           runs.delete(runId);
+        },
+        forget: (runId): void => {
+          if (runs.get(runId) === windowProjection) runs.delete(runId);
         },
       };
     },

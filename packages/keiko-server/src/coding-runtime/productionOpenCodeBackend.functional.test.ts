@@ -39,6 +39,9 @@ import {
 } from "../../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { createUiServer, UI_HOST } from "../server.js";
+import * as sidecarGateway from "../coding-sidecar-gateway.js";
+import { deferred } from "../_support.js";
+import { CodingRuntimeLaunchResolutionError } from "./launchFailure.js";
 import { buildUiHandlerDeps, productionOpenCodeToolProfile, type UiHandlerDeps } from "../deps.js";
 import { createFakeSessionPairingPort } from "../coding-app-session/_support.js";
 import { KEIKO_RUNTIME_PORT_ENV, listenRuntimeLoopback } from "../runtime-loopback.js";
@@ -338,6 +341,64 @@ describe("production OpenCode backend functional pipeline", () => {
       await proveParallelNativeRuns(scenario, checkouts);
     },
     180_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] guards the shared Local branch during gateway readiness and releases it after refusal",
+    async () => {
+      const root = parallelTestRoot();
+      const checkout = parallelCheckout(root, 0);
+      git(checkout.root, ["branch", "feature"]);
+      const peer = { ...checkout, slot: 1 };
+      const { base } = await setupParallelNativeRuns(root, [checkout, peer]);
+      await selectParallelLocalCheckout(base, checkout);
+      await selectParallelLocalCheckout(base, peer);
+      const preparing = deferred<undefined>();
+      const resume = deferred<undefined>();
+      const probe = vi
+        .spyOn(sidecarGateway, "awaitCodingRunModelReadiness")
+        .mockImplementationOnce(async () => {
+          preparing.resolve(undefined);
+          await resume.promise;
+          throw new CodingRuntimeLaunchResolutionError("managed-model-unqualified");
+        });
+      const starting = post(
+        base,
+        parallelSlotPath("/api/coding-workbench/runtime/runs", checkout),
+        {
+          requestId: randomUUID(),
+          taskIntent: checkout.task,
+          requestedMode: "governed-assist",
+          expectedWorkspace: { root: checkout.root },
+        },
+      );
+      const selectPeerBranch = (): Promise<Response> =>
+        post(base, parallelSlotPath("/api/task-workspaces/local", peer), {
+          root: checkout.root,
+          branch: "feature",
+          requestedBy: "native-concurrency-operator",
+        });
+      try {
+        await Promise.race([
+          preparing.promise,
+          starting.then(() => {
+            throw new Error("Run finished before checking the gateway");
+          }),
+        ]);
+        const refused = await selectPeerBranch();
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+        expect(git(checkout.root, ["branch", "--show-current"])).toBe("main");
+      } finally {
+        resume.resolve(undefined);
+        await starting;
+        probe.mockRestore();
+      }
+      expect((await starting).ok).toBe(false);
+      expect((await selectPeerBranch()).status).toBe(200);
+      expect(git(checkout.root, ["branch", "--show-current"])).toBe("feature");
+    },
+    120_000,
   );
 
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(

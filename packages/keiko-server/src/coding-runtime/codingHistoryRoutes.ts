@@ -298,7 +298,7 @@ export async function updateCodingHistory(
   const outcome = await readJsonRequestBodyOutcome(ctx.req, 4096, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
   const raw = outcome.value;
-  const refusal = updateRefusal(raw, ctx, deps);
+  const refusal = updateRefusal(raw, id, ctx, deps);
   if (refusal !== undefined) {
     history.refuse(correlationId, refusal.kind, id);
     return refusal.result;
@@ -309,10 +309,11 @@ export async function updateCodingHistory(
 
 function updateRefusal(
   raw: Record<string, unknown>,
+  taskId: string,
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): { readonly kind: "conflict" | "invalid-request"; readonly result: RouteResult } | undefined {
-  const blocked = updateBlocked(raw, ctx, deps);
+  const blocked = updateBlocked(raw, taskId, ctx, deps);
   if (blocked !== undefined) return { kind: "conflict", result: blocked };
   if (validPatch(raw)) return undefined;
   return {
@@ -326,10 +327,15 @@ function updateRefusal(
 
 function updateBlocked(
   raw: Record<string, unknown>,
+  taskId: string,
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): RouteResult | undefined {
-  if (deps.codingRuntimeOrchestrator?.hasExecutingRun() && raw.status === "completed")
+  if (raw.status !== "completed") return undefined;
+  const blocked =
+    deps.codingHistoryCompletionBlocked?.(taskId) ??
+    deps.codingRuntimeOrchestrator?.hasExecutingRun();
+  if (blocked === true)
     return {
       status: 409,
       body: errorBody(

@@ -912,7 +912,6 @@ async function removeThroughRuntime(
   repository: RemovedRepository,
   write: () => CommittedRemoval | undefined,
 ): Promise<RemovalOutcome> {
-  const orchestrator = deps.codingRuntimeOrchestrator;
   const guard = { busy: false };
   const guardedWrite = (): CommittedRemoval | undefined => {
     guard.busy =
@@ -920,12 +919,15 @@ async function removeThroughRuntime(
       true;
     return guard.busy ? undefined : write();
   };
-  if (orchestrator !== undefined) {
-    const outcome = await orchestrator.removeRepository(
+  const pending =
+    deps.removeCodingRepository?.(repository.owns, guardedWrite, ctx.correlationId) ??
+    deps.codingRuntimeOrchestrator?.removeRepository(
       repository.owns,
       guardedWrite,
       ctx.correlationId,
     );
+  if (pending !== undefined) {
+    const outcome = await pending;
     return guard.busy ? { admitted: false, withdrawn: false } : outcome;
   }
   // Without a runtime there is no lane to wait for; the write runs now, and a throw still reaches
@@ -947,6 +949,7 @@ interface RemovedRepositoryScope {
   readonly projectPath: string;
   readonly workspaces: ReturnType<typeof workspacesOfRepository>;
   readonly activeWorkspaceBound: boolean;
+  readonly ownsWorkspaceRepository: RemovedRepository["owns"];
   readonly githubRepositoryIds: readonly string[];
   readonly githubAccessGranted: boolean;
 }
@@ -963,6 +966,7 @@ function removedRepositoryScope(
     projectPath: repository.projectPath,
     workspaces: workspacesOfRepository(deps, repository, reportFailure),
     activeWorkspaceBound: activeWorkspaceBelongsTo(deps, repository, reportFailure),
+    ownsWorkspaceRepository: repository.owns,
     githubRepositoryIds,
     githubAccessGranted: githubRepositoryIds.some(
       (id) => deps.store.readGitHubIssueReaderAuthorization(id)?.authorized === true,
@@ -970,7 +974,7 @@ function removedRepositoryScope(
   };
 }
 
-// The one write that ends the registration, its rows and the repository's GitHub reading together.
+// One write ends the registration, selections and GitHub reading together.
 // The removed chats' answers still being generated end only once the rows are committed away, so a
 // write that fails leaves both the chats and their answers; their images go right after.
 function commitProjectRemoval(
@@ -990,7 +994,10 @@ function commitProjectRemoval(
         reportFailure(error, "attachment-purge");
       }
     },
-    { githubIssueReaderRepositoryIds: scope.githubRepositoryIds },
+    {
+      githubIssueReaderRepositoryIds: scope.githubRepositoryIds,
+      ownsTaskWorkspaceRepositoryRoot: scope.ownsWorkspaceRepository,
+    },
   );
 }
 
@@ -1032,8 +1039,8 @@ function writeProjectRemoval(
   );
   const scope = removedRepositoryScope(deps, repository, reportFailure);
   commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure);
-  // Detached on the lane too: a run queued behind the removal must not start in the removed
-  // repository's workspace and register it again. Only the pointer is cleared.
+  // Injected lifecycles may keep their selection outside the UI database. Clear that pointer
+  // under the same runtime lane after the deletion commits too.
   if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
   const codingHistoryRemoved = taskChatIds.length > 0;
   return { scope, deletedChatIds, codingHistoryRemoved, attachmentsUnreadable };

@@ -50,6 +50,7 @@ export interface CodingRunOperations {
     runId: string,
     input: unknown,
     correlationId?: string,
+    abandoned?: AbortSignal,
   ) => Promise<CodingRuntimeStartResult>;
   readonly acknowledgeRecovery: RunMutation;
   readonly pause: RunMutation;

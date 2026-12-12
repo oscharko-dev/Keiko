@@ -239,7 +239,13 @@ function unavailable(correlationId?: string): RouteResult {
   };
 }
 
-function requireRuntime(deps: UiHandlerDeps, correlationId?: string): CodingRunHost | RouteResult {
+function requireRuntime(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  runId?: string,
+): CodingRunHost | RouteResult {
+  if (runId !== undefined && deps.codingRunHostFor !== undefined)
+    return deps.codingRunHostFor(runId) ?? notFound(correlationId);
   if (deps.codingRunHost !== undefined) return deps.codingRunHost;
   const { codingRuntimeOrchestrator, codingRuntimeEventHub } = deps;
   if (!codingRuntimeOrchestrator || !codingRuntimeEventHub) return unavailable(correlationId);
@@ -276,7 +282,7 @@ async function runChannelRead(
   }
   const runId = ctx.params.runId;
   if (runId === undefined) return notFound(ctx.correlationId);
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required = requireRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
   if ((await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
@@ -526,9 +532,10 @@ async function mutation(
     logMutationRefusal(deps, ctx, operationName, undefined, "authority-resolution-failed");
     return denied;
   }
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required = requireRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) {
-    logMutationRefusal(deps, ctx, operationName, runId, "runtime-unavailable");
+    if (required.status === 503)
+      logMutationRefusal(deps, ctx, operationName, runId, "runtime-unavailable");
     return required;
   }
   if (runId !== undefined && (await required.operations.getSnapshot(runId)) === undefined)
@@ -562,7 +569,7 @@ async function mutation(
   );
 }
 
-// The start route's client hung up (its deadline, Stop or a closed page) before an answer. A body
+// The client gave up on run admission (its deadline, Stop or a closed page) before an answer. A body
 // fully read also closes the request side, so only the response's own close says this.
 function clientAbandonSignal(ctx: RouteContext): AbortSignal {
   const abandoned = new AbortController();
@@ -720,9 +727,10 @@ export async function handleGetCodingRuntimeRun(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const required = requireRuntime(deps, ctx.correlationId);
+  const runId = ctx.params.runId ?? "";
+  const required = requireRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
-  const snapshot = await required.operations.getSnapshot(ctx.params.runId ?? "");
+  const snapshot = await required.operations.getSnapshot(runId);
   return snapshot ? { status: 200, body: snapshot } : notFound(ctx.correlationId);
 }
 
@@ -760,11 +768,11 @@ export function handleCodingRuntimeRetry(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "retry", (runtime, body, correlationId) =>
-        runtime.retry(runId, body, correlationId),
-      );
+  if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
+  const abandoned = clientAbandonSignal(ctx);
+  return mutation(ctx, deps, runId, "retry", (runtime, body, correlationId) =>
+    runtime.retry(runId, body, correlationId, abandoned),
+  );
 }
 export function handleCodingRuntimeRecoveryAcknowledgement(
   ctx: RouteContext,
@@ -975,7 +983,7 @@ async function mcpAuthorizationRoute(
     logMutationRefusal(deps, ctx, "mcp-authorization", undefined, "authority-resolution-failed");
     return denied;
   }
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required = requireRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
   if (runId === undefined || (await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
@@ -1123,7 +1131,7 @@ export async function handleCodingRuntimeDescriptionDraft(
   if (runId === undefined || proposalId === null || snapshotDigest === null) {
     return notFound(ctx.correlationId);
   }
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required = requireRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
   const review = await required.operations.reviewDescriptionDraft(
     runId,
@@ -1156,9 +1164,9 @@ export async function handleCodingRuntimeEvents(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<HandlerOutcome> {
-  const required = requireRuntime(deps, ctx.correlationId);
-  if (isRouteResult(required)) return required;
   const runId = ctx.params.runId ?? "";
+  const required = requireRuntime(deps, ctx.correlationId, runId);
+  if (isRouteResult(required)) return required;
   const snapshot = await readEventRun(ctx.res, required.operations, runId);
   if (ctx.res.destroyed || ctx.res.writableEnded) return STREAMING;
   if (snapshot === undefined) return notFound(ctx.correlationId);

@@ -400,6 +400,33 @@ describe("CodingRuntimeSnapshotStore", () => {
       expect(s.listRecentActive()).toEqual([acknowledged]);
     });
 
+    it("rolls back the successor and predecessor release when the durable history binding fails", () => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const ledger = createCodingRuntimeRunStore(db, {
+        bindRun: (_taskId: string, runId: string): void => {
+          expect(
+            db
+              .prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = ?")
+              .get(runId),
+          ).toEqual({ workbench_slot: 0 });
+          throw new Error("test Coding History binding refusal");
+        },
+      });
+      ledger.create(snapshot(), undefined, 15);
+      ledger.markNonterminalRecoveryRequired("2026-07-13T10:01:00.000Z");
+      const acknowledged = ledger.acknowledgeRecovery("run-1", "2026-07-13T10:02:00.000Z");
+      const attach = ledger.forWorkbench(0).createWithHistory;
+      if (attach === undefined) throw new Error("expected a shared-database history binding");
+
+      expect(() => attach(replacement, "task-one", "run-1")).toThrow(
+        "test Coding History binding refusal",
+      );
+      expect(ledger.get("run-1")).toEqual(acknowledged);
+      expect(ledger.get("run-2")).toBeUndefined();
+      expect(ledger.listRecentActive()).toEqual([acknowledged]);
+    });
+
     it.each(["missing", "unacknowledged"])(
       "rolls back both Workbench releases when one selected recovery is %s",
       (proof) => {

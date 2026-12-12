@@ -9,10 +9,31 @@ interface RunOwner {
   receive?: ((event: CodingWorkbenchRuntimeEvent) => void) | undefined;
   verified?: ((runId: string) => void) | undefined;
   edits?: CodingRuntimeEditOutcomeObserver | undefined;
+  readonly feedScope: CodingSafeActivityRunScope | undefined;
+}
+
+interface ActivityView {
+  readonly feedScope: CodingSafeActivityRunScope | undefined;
+  readonly publishOnLaunch: boolean;
+  runId?: string | undefined;
+}
+
+export interface LocalCodingRunView {
+  readonly projection: CodingRuntimeHost["safeActivityProjection"];
+  readonly restore: (runId: string) => void;
+  readonly forRun: () => {
+    readonly host: CodingRuntimeHost;
+    readonly showAdmittedRun: () => void;
+    readonly releaseUnadmitted: () => void;
+  };
 }
 
 export interface LocalCodingRunHost {
-  readonly forWorkbench: () => CodingRuntimeHost;
+  /** The existing control plane for callers that supply a singleton runtime. */
+  readonly forInjectedSingleton: () => CodingRuntimeHost;
+  readonly forBootstrap: () => CodingRuntimeHost;
+  readonly forView: () => LocalCodingRunView;
+  readonly forget: (runId: string) => void;
 }
 
 /** Shares local runtime resources while keeping each run's callbacks attached to its owner. */
@@ -25,19 +46,73 @@ export function createLocalCodingRunHost(host: CodingRuntimeHost): LocalCodingRu
     owners.get(runId)?.verified?.(runId);
   });
   host.attachEditOutcomeObserver?.(routeEditOutcomes(owners));
-  return {
-    forWorkbench: () => scopedHost(host, manager, owners),
+  const forget = (runId: string): void => {
+    owners.get(runId)?.feedScope?.unbind(runId);
+    owners.delete(runId);
   };
+  return {
+    forInjectedSingleton: (): CodingRuntimeHost => {
+      const feedScope = host.scopeSafeActivityProjection?.();
+      return scopedHost(host, manager, owners, { feedScope, publishOnLaunch: true }, { feedScope });
+    },
+    forBootstrap: () => ({
+      ...scopedHost(
+        host,
+        manager,
+        owners,
+        { feedScope: undefined, publishOnLaunch: false },
+        { feedScope: undefined },
+      ),
+      safeActivityProjection: undefined,
+    }),
+    forView: () => createLocalCodingRunView(host, manager, owners, forget),
+    forget,
+  };
+}
+
+function createLocalCodingRunView(
+  host: CodingRuntimeHost,
+  manager: CodingRuntimeManager,
+  owners: Map<string, RunOwner>,
+  forget: (runId: string) => void,
+): LocalCodingRunView {
+  const feedScope = host.scopeSafeActivityProjection?.();
+  const view: ActivityView = { feedScope, publishOnLaunch: false };
+  return {
+    projection: feedScope?.projection ?? host.safeActivityProjection,
+    restore: (runId): void => {
+      feedScope?.bind(runId);
+      feedScope?.projection.markUnavailable(runId);
+      view.runId = runId;
+    },
+    forRun: (): ReturnType<LocalCodingRunView["forRun"]> => {
+      const owner: RunOwner = { feedScope };
+      return {
+        host: scopedHost(host, manager, owners, view, owner),
+        showAdmittedRun: (): void => {
+          if (owner.runId !== undefined) presentRun(view, owner.runId);
+        },
+        releaseUnadmitted: (): void => {
+          if (owner.runId !== undefined) forget(owner.runId);
+        },
+      };
+    },
+  };
+}
+
+function presentRun(view: ActivityView, runId: string): void {
+  if (view.runId !== undefined && view.runId !== runId) view.feedScope?.forget(view.runId);
+  view.runId = runId;
 }
 
 function scopedHost(
   host: CodingRuntimeHost,
   manager: CodingRuntimeManager,
   owners: Map<string, RunOwner>,
+  view: ActivityView,
+  owner: RunOwner,
 ): CodingRuntimeHost {
-  const owner: RunOwner = {};
   const authority = host.gitDeliveryAuthority;
-  const feeds = host.scopeSafeActivityProjection?.();
   return {
     ...host,
     createManager: (receive): CodingRuntimeManager => {
@@ -48,8 +123,8 @@ function scopedHost(
           owner.runId === undefined ? { status: "stopped" } : manager.health(owner.runId),
       };
     },
-    launchResolver: attachRunOwner(host.launchResolver, owners, owner, feeds),
-    safeActivityProjection: feeds?.projection ?? host.safeActivityProjection,
+    launchResolver: attachRunOwner(host.launchResolver, owners, owner, view),
+    safeActivityProjection: view.feedScope?.projection ?? host.safeActivityProjection,
     gitDeliveryAuthority: authority && {
       current: (nowIso, runId = owner.runId) =>
         runId === undefined ? undefined : authority.current(nowIso, runId),
@@ -67,8 +142,9 @@ function attachRunOwner(
   launch: CodingRuntimeHost["launchResolver"],
   owners: Map<string, RunOwner>,
   owner: RunOwner,
-  feeds: CodingSafeActivityRunScope | undefined,
+  view: ActivityView,
 ): CodingRuntimeHost["launchResolver"] {
+  const feeds = view.feedScope;
   return {
     ...launch,
     resolve: (request): ReturnType<CodingRuntimeHost["launchResolver"]["resolve"]> => {
@@ -77,11 +153,9 @@ function attachRunOwner(
       try {
         feeds?.bind(request.runId);
         const material = launch.resolve(request);
-        if (owner.runId !== undefined) {
-          owners.delete(owner.runId);
-          feeds?.unbind(owner.runId);
-        }
+        if (owner.runId !== undefined) owners.delete(owner.runId);
         owner.runId = request.runId;
+        if (view.publishOnLaunch) presentRun(view, request.runId);
         return material;
       } catch (error) {
         owners.delete(request.runId);

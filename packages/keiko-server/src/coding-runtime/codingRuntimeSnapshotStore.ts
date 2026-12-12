@@ -44,6 +44,8 @@ import {
   type GitJourneyOutcomeStore,
 } from "../gitDelivery/journeyOutcome.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import type { CodingHistoryStore } from "../store/codingHistory.js";
+import { withImmediateTransaction } from "../store/transaction.js";
 import {
   adoptDraftDeliveryFromPredecessor,
   assertDraftDeliveryForSnapshot,
@@ -218,6 +220,12 @@ export interface CodingRuntimeSnapshotStore {
     snapshot: CodingRuntimeSnapshot,
     releases?: CodingRuntimeRecoveryReleases,
   ) => CodingRuntimeSnapshot;
+  /** Atomically binds a continued task on the same connection as its successor and releases. */
+  readonly createWithHistory?: (
+    snapshot: CodingRuntimeSnapshot,
+    taskId: string,
+    releases?: CodingRuntimeRecoveryReleases,
+  ) => CodingRuntimeSnapshot;
   readonly transition: (
     runId: string,
     transition: CodingRuntimeSnapshotTransition,
@@ -248,6 +256,12 @@ export interface CodingRuntimeSnapshotStore {
 export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
   readonly create: (
     snapshot: CodingRuntimeSnapshot,
+    releases?: CodingRuntimeRecoveryReleases,
+    workbenchSlot?: number,
+  ) => CodingRuntimeSnapshot;
+  readonly createWithHistory?: (
+    snapshot: CodingRuntimeSnapshot,
+    taskId: string,
     releases?: CodingRuntimeRecoveryReleases,
     workbenchSlot?: number,
   ) => CodingRuntimeSnapshot;
@@ -333,7 +347,10 @@ export function createCodingRuntimeSnapshotStore(
 
 // Prepared statements must remain co-located with the closed store operations they support.
 // eslint-disable-next-line max-lines-per-function
-export function createCodingRuntimeRunStore(db: DatabaseSync): CodingRuntimeRunStore {
+export function createCodingRuntimeRunStore(
+  db: DatabaseSync,
+  codingHistory?: Pick<CodingHistoryStore, "bindRun">,
+): CodingRuntimeRunStore {
   const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
   const listActive = db.prepare(
@@ -390,6 +407,31 @@ export function createCodingRuntimeRunStore(db: DatabaseSync): CodingRuntimeRunS
       if (recovery.terminalAt === undefined) releaseAcknowledged(runId, releasedAt);
     }
   };
+  const createSnapshot = (
+    snapshot: CodingRuntimeSnapshot,
+    releases: CodingRuntimeRecoveryReleases | undefined,
+    workbenchSlot: number,
+    taskId?: string,
+  ): CodingRuntimeSnapshot => {
+    assertWorkbenchSlot(workbenchSlot);
+    assertSnapshot(snapshot);
+    if (snapshot.ciReadiness !== undefined)
+      throw new TypeError("CI readiness requires its owning observation operation");
+    const { predecessorRunId, updatedAt } = snapshot;
+    const argumentsForInsert = [...values(snapshot), workbenchSlot, snapshot.workspaceId ?? null];
+    if (predecessorRunId === undefined && releases === undefined && taskId === undefined) {
+      insert.run(...argumentsForInsert);
+      return snapshot;
+    }
+    return withImmediateTransaction(db, () => {
+      settleAcknowledgedRecoveries(releases, updatedAt);
+      if (predecessorRunId !== undefined) settlePredecessor(predecessorRunId, updatedAt);
+      insert.run(...argumentsForInsert);
+      // The task must own the admitted run even if writing its first intent fails later.
+      if (taskId !== undefined) codingHistory?.bindRun(taskId, snapshot.runId);
+      return snapshot;
+    });
+  };
   const store: CodingRuntimeRunStore = {
     ciReadiness: createCodingRuntimeCiReadinessStore(db, { get: one }),
     ciRepairBudget: createCodingRuntimeCiRepairBudgetStore({
@@ -407,29 +449,18 @@ export function createCodingRuntimeRunStore(db: DatabaseSync): CodingRuntimeRunS
       recordVerifiedCommit(db, one, result, recordedAt),
     getLastSuccessfulVerifiedCommit: (runId): VerifiedCommitResult | undefined =>
       readLastSuccessfulVerifiedCommit(db, one(runId)),
-    create(snapshot, releases, workbenchSlot = 0): CodingRuntimeSnapshot {
-      assertWorkbenchSlot(workbenchSlot);
-      assertSnapshot(snapshot);
-      if (snapshot.ciReadiness !== undefined)
-        throw new TypeError("CI readiness requires its owning observation operation");
-      const { predecessorRunId, updatedAt } = snapshot;
-      const argumentsForInsert = [...values(snapshot), workbenchSlot, snapshot.workspaceId ?? null];
-      if (predecessorRunId === undefined && releases === undefined) {
-        insert.run(...argumentsForInsert);
-        return snapshot;
-      }
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        settleAcknowledgedRecoveries(releases, updatedAt);
-        if (predecessorRunId !== undefined) settlePredecessor(predecessorRunId, updatedAt);
-        insert.run(...argumentsForInsert);
-        db.exec("COMMIT");
-        return snapshot;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
+    create: (snapshot, releases, workbenchSlot = 0): CodingRuntimeSnapshot =>
+      createSnapshot(snapshot, releases, workbenchSlot),
+    ...(codingHistory === undefined
+      ? {}
+      : {
+          createWithHistory: (
+            snapshot: CodingRuntimeSnapshot,
+            taskId: string,
+            releases?: CodingRuntimeRecoveryReleases,
+            workbenchSlot = 0,
+          ): CodingRuntimeSnapshot => createSnapshot(snapshot, releases, workbenchSlot, taskId),
+        }),
     // The closed store operation keeps SQL binding adjacent to its validated state transition.
     // eslint-disable-next-line complexity
     transition(runId, transition): CodingRuntimeSnapshot {
@@ -496,8 +527,17 @@ export function createCodingRuntimeRunStore(db: DatabaseSync): CodingRuntimeRunS
       assertWorkbenchSlot(workbenchSlot);
       return {
         ...store,
-        create: (snapshot, releasedRunId): CodingRuntimeSnapshot =>
-          store.create(snapshot, releasedRunId, workbenchSlot),
+        create: (snapshot, releases): CodingRuntimeSnapshot =>
+          createSnapshot(snapshot, releases, workbenchSlot),
+        ...(codingHistory === undefined
+          ? {}
+          : {
+              createWithHistory: (
+                snapshot: CodingRuntimeSnapshot,
+                taskId: string,
+                releases?: CodingRuntimeRecoveryReleases,
+              ): CodingRuntimeSnapshot => createSnapshot(snapshot, releases, workbenchSlot, taskId),
+            }),
         listRecentActive: (limit = 100): readonly CodingRuntimeSnapshot[] =>
           rows(
             listActive.all(workbenchSlot, workbenchSlot, assertLimit(limit)) as unknown as Row[],

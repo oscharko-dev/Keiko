@@ -2401,10 +2401,11 @@ describe("parallel runs through the production resolver and local host", () => {
     if (host === undefined) throw new Error("Expected a qualified run host.");
     const local = createLocalCodingRunHost(host);
     const starts = requests.map((request) => {
-      const scope = local.forWorkbench();
+      const { host: scope, showAdmittedRun } = local.forView().forRun();
       const manager = scope.createManager(vi.fn());
       confirmed.issue(resolveProductionRuntimeStartConfirmationClaim(authority, request));
       const launch = scope.launchResolver.resolve(request);
+      showAdmittedRun();
       return { manager, request, launch };
     });
     const results = starts.map(({ manager, request, launch }) =>

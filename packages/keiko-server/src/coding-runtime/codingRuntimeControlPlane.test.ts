@@ -9,6 +9,7 @@ import {
   type CodingRuntimeHost,
 } from "./codingRuntimeControlPlane.js";
 import type { ScheduledWakeHost } from "./codingScheduledWakes.js";
+import { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
@@ -204,6 +205,27 @@ describe("coding runtime control plane", () => {
       extra: { eventKind: "runtime-stopped", reason: "ingest-rejected" },
     });
     expect(JSON.stringify(line)).not.toContain("snapshot store unavailable");
+  });
+
+  it("allocates a run actor without repeating bootstrap reconciliation or changing a peer feed", () => {
+    const { snapshots, evidence } = minimalControlPlaneSnapshots();
+    const sweep = vi.fn();
+    const restore = vi.spyOn(CodingRuntimeOrchestrator.prototype, "restoreRecoveryProjection");
+    try {
+      createCodingRuntimeControlPlane({
+        snapshots,
+        evidence,
+        workspaceLifecycle: { getActive: () => undefined } as never,
+        serverPrincipal: () => "local-operator",
+        runtimeHost: { ...minimalRuntimeHost(), sweepOrphanedRunState: sweep },
+        startupReconciled: true,
+      });
+      expect(restore).not.toHaveBeenCalled();
+      expect(sweep).not.toHaveBeenCalled();
+      expect(snapshots.markNonterminalRecoveryRequired).not.toHaveBeenCalled();
+    } finally {
+      restore.mockRestore();
+    }
   });
 
   it("asks the runtime host to sweep orphaned run state, keeping only unsettled runs", () => {

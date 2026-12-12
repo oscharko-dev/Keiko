@@ -581,6 +581,10 @@ async function setActiveImpl(
         );
       }
       assertBindableManagedPath(ctx, current);
+      // Repository removal can commit while provisioning or the active-pointer lock yields.
+      if (ctx.deps.repositoryRegistered?.(current.repositoryRoot) === false) {
+        throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
+      }
       return ctx.deps.activePointerStore.set({
         workspaceId: current.workspaceId,
         setBy: request.requestedBy,

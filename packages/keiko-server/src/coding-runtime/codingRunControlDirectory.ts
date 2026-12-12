@@ -1,0 +1,60 @@
+import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
+
+export interface CodingRunControlDirectory<Control> {
+  readonly forRun: (runId: string) => Control | undefined;
+  readonly restore: (snapshots: CodingRuntimeSnapshotStore, control: Control) => void;
+  readonly track: (
+    snapshots: CodingRuntimeSnapshotStore,
+    owner: () => Control,
+    admitted?: () => void,
+  ) => CodingRuntimeSnapshotStore;
+}
+
+/** Attaches control state at durable admission and retires it with the same retained ledger row. */
+export function createCodingRunControlDirectory<Control>(
+  pruned?: (runId: string) => void,
+): CodingRunControlDirectory<Control> {
+  const runs = new Map<string, Control>();
+  const forget = (runId: string): void => {
+    runs.delete(runId);
+    pruned?.(runId);
+  };
+  return {
+    forRun: (runId) => runs.get(runId),
+    restore: (snapshots, control): void => {
+      for (const { runId } of snapshots.listRecentActive()) runs.set(runId, control);
+    },
+    track: (snapshots, owner, admitted): CodingRuntimeSnapshotStore => {
+      const assign = (
+        write: () => ReturnType<CodingRuntimeSnapshotStore["create"]>,
+      ): ReturnType<CodingRuntimeSnapshotStore["create"]> => {
+        const control = owner();
+        const snapshot = write();
+        runs.set(snapshot.runId, control);
+        admitted?.();
+        return snapshot;
+      };
+      const createWithHistory = snapshots.createWithHistory;
+      return {
+        ...snapshots,
+        create: (initial, releases) => assign(() => snapshots.create(initial, releases)),
+        ...(createWithHistory === undefined
+          ? {}
+          : {
+              createWithHistory: (initial, taskId, releases) =>
+                assign(() => createWithHistory(initial, taskId, releases)),
+            }),
+        delete: (runId): void => {
+          snapshots.delete(runId);
+          forget(runId);
+        },
+        deletePruned: (runIds): void => {
+          snapshots.deletePruned(runIds);
+          for (const runId of runIds) {
+            if (snapshots.get(runId) === undefined) forget(runId);
+          }
+        },
+      };
+    },
+  };
+}

@@ -450,9 +450,8 @@ function createOpenCodeRun(
     const turnPort = createOpenCodeRuntimeTurnPort(composition.runPort);
     const questionPort = createOpenCodeRuntimeQuestionPort(composition.runPort);
     const permissionPort = createOpenCodeRuntimePermissionPort(composition.runPort);
-    openSafeActivity(run, safeActivityProjection);
     return {
-      manager: composition.manager,
+      manager: openActivityOnStart(composition.manager, run, safeActivityProjection),
       launch,
       turnPort,
       questionPort,
@@ -1109,6 +1108,20 @@ const MAX_SAFE_ACTIVITY_TOOL_CORRELATION_BYTES = 128 * 1_024;
 interface BoundedCorrelations<T> {
   readonly values: Map<string, T>;
   bytes: number;
+}
+
+function openActivityOnStart(
+  manager: QualifiedProductionRuntimeRun["manager"],
+  run: ProductionRuntimeBackendInput,
+  projection: CodingSafeActivityProjection,
+): QualifiedProductionRuntimeRun["manager"] {
+  const start = manager.start.bind(manager);
+  manager.start = (request): ReturnType<typeof start> => {
+    // The control plane starts the manager only after the run has a durable snapshot.
+    if (request.runId === run.minted.authorityRef.runId) openSafeActivity(run, projection);
+    return start(request);
+  };
+  return manager;
 }
 
 function openSafeActivity(

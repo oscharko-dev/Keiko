@@ -20,6 +20,7 @@ import { isolateCodingHistory } from "./codingHistoryIsolation.js";
 
 import { DatabaseSync } from "node:sqlite";
 import { createCodingHistoryStore } from "./codingHistory.js";
+import { detachWorkspaceSelectionsForRepository } from "../task-workspace/active-store.js";
 import { existsSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -500,6 +501,22 @@ function replaceWorkspaceManifestRecord(
   }
 }
 
+function deleteProjectAssociations(
+  db: DatabaseSync,
+  options: ResolvedFactoryOptions,
+  cleanup: ProjectRemovalCleanup | undefined,
+): void {
+  if (cleanup?.ownsTaskWorkspaceRepositoryRoot !== undefined) {
+    detachWorkspaceSelectionsForRepository(db, cleanup.ownsTaskWorkspaceRepositoryRoot);
+  }
+  // The grant belongs to the registration: it ends in the same write, so a later folder at this
+  // path never inherits GitHub reading from the one that was removed.
+  const revokedAt = new Date(options.now()).toISOString();
+  for (const repositoryId of cleanup?.githubIssueReaderRepositoryIds ?? []) {
+    revokeGitHubIssueReaderAuthorizationInTransaction(db, repositoryId, revokedAt);
+  }
+}
+
 function deleteProjectRecord(
   db: DatabaseSync,
   options: ResolvedFactoryOptions,
@@ -517,12 +534,7 @@ function deleteProjectRecord(
   try {
     deleteSingletonWorkspaceManifestForProject(db, normalized);
     sqlDeleteProject(db, normalized);
-    // The grant belongs to the registration: it ends in the same write, so a later folder at this
-    // path never inherits GitHub reading from the one that was removed.
-    const revokedAt = new Date(options.now()).toISOString();
-    for (const repositoryId of cleanup?.githubIssueReaderRepositoryIds ?? []) {
-      revokeGitHubIssueReaderAuthorizationInTransaction(db, repositoryId, revokedAt);
-    }
+    deleteProjectAssociations(db, options, cleanup);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");

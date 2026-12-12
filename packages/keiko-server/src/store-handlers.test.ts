@@ -8,6 +8,7 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 // real createUiServer. Every test injects an in-memory UiStore so the FS is never touched.
 
 import { EventEmitter } from "node:events";
+import { finishRepositoryRemoval } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -1866,6 +1867,34 @@ describe("DELETE /api/projects", () => {
     expect(owns(projDir)).toBe(true);
     expect(owns(join(tmp, "another-repository"))).toBe(false);
     expect(result).toMatchObject({ status: 204 });
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("uses the process-wide runtime lane when removing a repository from an unscoped route", async () => {
+    store.createProject(projDir);
+    const bootstrapRemoval = runtimeLane();
+    const ran = vi.fn<() => void>();
+    const removeCodingRepository: NonNullable<UiHandlerDeps["removeCodingRepository"]> = (
+      _owns,
+      write,
+    ) => {
+      ran();
+      return Promise.resolve(finishRepositoryRemoval(write));
+    };
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      deps({
+        removeCodingRepository,
+        codingRuntimeOrchestrator: {
+          removeRepository: bootstrapRemoval,
+          pruneRetainedSessions: vi.fn(() => 0),
+        } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      }),
+    );
+
+    expect(result).toMatchObject({ status: 204 });
+    expect(ran).toHaveBeenCalledOnce();
+    expect(bootstrapRemoval).not.toHaveBeenCalled();
     expect(store.listProjects()).toHaveLength(0);
   });
 

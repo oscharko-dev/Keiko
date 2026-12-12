@@ -620,6 +620,11 @@ function activeForRepeatCheck(
   }
 }
 
+function assertSelectionCanCommit(deps: UiHandlerDeps, correlationId: string | undefined): void {
+  if (deps.codingRuntimeOrchestrator?.workspaceSelectionRefused(correlationId) === true)
+    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
+}
+
 // Reads an in-place selection (Local checkout, folder) and admits it against the coding runtime.
 // Body parsing and root resolution yield to other requests, so the run check repeats immediately
 // before the caller's synchronous mutation: a run started meanwhile cannot lose its bound workspace.
@@ -644,19 +649,6 @@ async function readInPlaceSelection(
     return { body, realRoot: resolved.realRoot, requestedBy, current };
   }
   await admitWorkspaceSelection(deps, ctx.correlationId);
-  if (deps.codingRuntimeOrchestrator?.workspaceSelectionRefused(ctx.correlationId) === true) {
-    throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
-  }
-  // A Local selection of another branch switches the shared checkout itself.
-  if (branch !== undefined) {
-    refuseWhileAnotherWorkbenchRuns(
-      deps,
-      (instance) =>
-        instance.executionLocation === "local" &&
-        instance.repositoryRoot === resolved.realRoot &&
-        instance.taskBranch !== branch,
-    );
-  }
   return { body, realRoot: resolved.realRoot, requestedBy };
 }
 
@@ -683,6 +675,14 @@ export async function handleSelectLocalCheckout(
         return { status: 200, body: redacted(deps, { active: selection.current }) };
       const { body, realRoot, requestedBy } = selection;
       const branch = requireSafeField(body.branch, "branch");
+      assertSelectionCanCommit(deps, ctx.correlationId);
+      refuseWhileAnotherWorkbenchRuns(
+        deps,
+        (instance) =>
+          instance.executionLocation === "local" &&
+          instance.repositoryRoot === realRoot &&
+          instance.taskBranch !== branch,
+      );
       let active: ActiveWorkspaceView;
       try {
         active = selectLocal({
@@ -728,6 +728,7 @@ export async function handleSelectFolderWorkspace(
       if (selection.current !== undefined)
         return { status: 200, body: redacted(deps, { active: selection.current }) };
       const { realRoot, requestedBy } = selection;
+      assertSelectionCanCommit(deps, ctx.correlationId);
       const active = selectFolder({
         root: realRoot,
         requestedBy,

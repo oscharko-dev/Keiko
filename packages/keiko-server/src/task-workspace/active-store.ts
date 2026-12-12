@@ -147,3 +147,33 @@ export function buildActiveWorkspacePointerStoreOverDatabase(
     },
   };
 }
+
+/** Clears matching selections over the project deletion transaction, including retired Workbenches. */
+export function detachWorkspaceSelectionsForRepository(
+  db: DatabaseSync,
+  ownsRepositoryRoot: (repositoryRoot: string) => boolean,
+): void {
+  const selected = db
+    .prepare(
+      `
+    SELECT workspace_id, repository_root FROM task_workspace_instances
+    WHERE workspace_id IN (
+      SELECT workspace_id FROM task_workspace_active_pointer WHERE id = 'active'
+      UNION SELECT workspace_id FROM task_workspace_slot_pointer
+    )
+  `,
+    )
+    .all() as unknown as readonly {
+    readonly workspace_id: string;
+    readonly repository_root: string;
+  }[];
+  const clearPrimary = db.prepare(`${SQL_CLEAR} AND workspace_id = ?`);
+  const clearSecondary = db.prepare(
+    "DELETE FROM task_workspace_slot_pointer WHERE workspace_id = ?",
+  );
+  for (const { workspace_id, repository_root } of selected) {
+    if (!ownsRepositoryRoot(repository_root)) continue;
+    clearPrimary.run(workspace_id);
+    clearSecondary.run(workspace_id);
+  }
+}

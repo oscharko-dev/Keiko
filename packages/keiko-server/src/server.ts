@@ -30,8 +30,8 @@ import {
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
   logWorkbenchSlotRefused,
+  routesByCodingRun,
   selectWorkbenchRequest,
-  workbenchRequestRunId,
 } from "./workbench-selection.js";
 import {
   configureActivityLogRouteRedactor,
@@ -341,11 +341,10 @@ async function runRoute(
   match: Exclude<ReturnType<typeof matchListenerRoute>, undefined | "method-not-allowed">,
 ): Promise<void> {
   const { req, res } = ctx;
-  const runId = workbenchRequestRunId(ctx.url, ctx.params);
   const selection =
-    match.definition.authority === "runtime"
+    match.definition.authority === "runtime" || routesByCodingRun(match.definition.pattern)
       ? { kind: "selected" as const, deps: handlerDeps }
-      : selectWorkbenchRequest(handlerDeps, req, runId);
+      : selectWorkbenchRequest(handlerDeps, req);
   if (selection.kind === "unavailable") {
     logWorkbenchSlotRefused(selection.reason, ctx.correlationId);
     writeJson(

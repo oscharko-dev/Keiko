@@ -221,6 +221,9 @@ export interface CodingRuntimeControlPlaneInput {
   readonly claimContinuingTask?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["claimContinuingTask"];
+  readonly reserveStartingWorkspace?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["reserveStartingWorkspace"];
   /** Process-wide ledger used once at bootstrap before further Workbench views are created. */
   readonly startupSnapshots?: CodingRuntimeSnapshotStore | undefined;
   readonly startupReconciled?: boolean | undefined;
@@ -320,18 +323,17 @@ function initializeRuntimeRecovery(
   input: CodingRuntimeControlPlaneInput,
   orchestrator: CodingRuntimeOrchestrator,
 ): void {
-  if (input.startupReconciled === true) orchestrator.restoreRecoveryProjection();
-  else orchestrator.startupReconcileNow(input.startupSnapshots);
+  if (input.startupReconciled !== true) orchestrator.startupReconcileNow(input.startupSnapshots);
 }
 
-// Slot 0 alone sweeps orphaned run state and wakes retained sessions. A run keeps its state while its
+// The process bootstrap sweeps orphaned run state and wakes retained sessions. A run keeps its state while its
 // snapshot is unsettled: live, or recovery-required and not yet acknowledged. Everything else
 // belongs to no run that could still use it.
 function processWideDuties(
   input: CodingRuntimeControlPlaneInput,
   orchestrator: CodingRuntimeOrchestrator,
 ): Pick<CodingRuntimeControlPlane, "codingScheduledWakes"> {
-  if ((input.workbenchSlot ?? 0) !== 0) return {};
+  if (input.startupReconciled === true || (input.workbenchSlot ?? 0) !== 0) return {};
   sweepOrphanedRunState(input);
   return input.externalWakes === true ? {} : scheduledWakesField(input, orchestrator);
 }
@@ -416,6 +418,7 @@ function createControlPlaneOrchestrator(
     eventHub,
     snapshots: input.snapshots,
     claimContinuingTask: input.claimContinuingTask,
+    reserveStartingWorkspace: input.reserveStartingWorkspace,
     isDetachedRecovery: input.isDetachedRecovery,
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,
@@ -562,11 +565,10 @@ function runtimeHostCapabilities(
 }
 
 function unavailableLaunchResolver(): CodingRuntimeLaunchResolver {
-  return {
-    resolve: (): never => {
-      throw new CodingRuntimeLaunchRejectedError("host-unavailable");
-    },
+  const unavailable = (): never => {
+    throw new CodingRuntimeLaunchRejectedError("host-unavailable");
   };
+  return { prepare: unavailable, resolve: unavailable };
 }
 
 function unavailableApprovalAuthority(): CodingRuntimeApprovalAuthority {

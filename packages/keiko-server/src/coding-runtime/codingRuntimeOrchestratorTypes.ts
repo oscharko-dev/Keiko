@@ -17,6 +17,7 @@ import type {
   MemoryScope,
   MemoryWorkflowContext,
   SkillDiscoveryResultV1,
+  WorkspaceInstance,
 } from "@oscharko-dev/keiko-contracts";
 
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
@@ -133,6 +134,9 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly claimContinuingTask?:
     ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
+  /** Keeps checkout-changing operations out until the start has written its row or stopped. */
+  readonly reserveStartingWorkspace?:
+    ((runId: string, workspace: WorkspaceInstance) => (() => void) | undefined) | undefined;
   /** A known run whose former Workbench falls outside the current UI admission limit. */
   readonly isDetachedRecovery?: ((runId: string) => boolean) | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;

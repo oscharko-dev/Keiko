@@ -1,20 +1,29 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   CodingWorkbenchRuntimeSnapshot,
   CodingWorkbenchRuntimeSseEvent,
 } from "@oscharko-dev/keiko-contracts";
+import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { deferred } from "../_support.js";
+import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
+import {
+  createCodingAppSessionChannel,
+  type CodingAppSessionContentSource,
+} from "../coding-app-session/sessionChannel.js";
+import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
 import { buildCspHeader } from "../csp.js";
-import { buildRedactor } from "../deps.js";
+import { buildRedactor, type UiHandlerDeps } from "../deps.js";
 import { createRunRegistry } from "../runs.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { UI_HOST } from "../server.js";
 import { createInMemoryUiStore } from "../store/index.js";
-import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
-import { startUiTestServer } from "../ui-test-server/_support.js";
+import { runMigrations } from "../store/schema.js";
+import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
+import { createCodingRuntimeRunStore } from "./codingRuntimeSnapshotStore.js";
 import type { CodingRunEvents, CodingRunHost, CodingRunOperations } from "./codingRunHost.js";
 import type {
   CodingRuntimeEventHubSubscriber,
@@ -39,15 +48,30 @@ afterEach(() => {
   resetServerLogger();
 });
 
+interface RunBffOptions {
+  readonly deps?: Pick<
+    UiHandlerDeps,
+    "codingRunHostFor" | "workbenchSelection" | "codingRuntimeSnapshotStore"
+  >;
+  readonly contentSource?: CodingAppSessionContentSource;
+}
+
 async function runThroughBff(
   host: CodingRunHost,
   probe: (base: string, cookie: string) => Promise<void>,
+  options: RunBffOptions = {},
 ): Promise<void> {
   const staticRoot = await mkdtemp(join(tmpdir(), "keiko-async-run-host-"));
   const store = createInMemoryUiStore();
   try {
     await writeFile(join(staticRoot, "index.html"), "<html></html>");
-    const paired = createPairedBrowserFixture();
+    const registry = createSessionRegistry();
+    const cookie = `${APP_SESSION_COOKIE_NAME}=${registry.mint("test-operator").cookieToken}`;
+    const codingAppSessionChannel = createCodingAppSessionChannel({ registry });
+    const codingRunReadChannel = createCodingAppSessionChannel({
+      registry,
+      contentSource: options.contentSource,
+    });
     const { server, port } = await startUiTestServer({
       staticRoot,
       csp: buildCspHeader([]),
@@ -65,19 +89,16 @@ async function runThroughBff(
         redactor: buildRedactor({}),
         registry: createRunRegistry(),
         modelPortFactory: () => undefined,
-        codingAppSessionChannel: paired.channel,
+        codingAppSessionChannel,
+        codingRunReadChannel,
         codingRunHost: host,
+        ...options.deps,
       },
     });
     try {
-      await probe(`http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime`, paired.cookie);
+      await probe(`http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime`, cookie);
     } finally {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => {
-        server.close(() => {
-          resolve();
-        });
-      });
+      await closeUiTestServer(server);
     }
   } finally {
     store.close();
@@ -110,6 +131,163 @@ it("serves asynchronous status and snapshot reads on the existing Workbench rout
     expect(await missing.json()).toMatchObject({ error: { code: "CODING_RUNTIME_RUN_NOT_FOUND" } });
     expect((await fetch(`${base}/runs/${String(SNAPSHOT.runId)}`)).status).toBe(401);
     expect(getSnapshot.mock.calls).toEqual([[SNAPSHOT.runId], ["run-missing"]]);
+  });
+});
+
+function observedWorkbenchLookups(db: DatabaseSync): NonNullable<RunBffOptions["deps"]> {
+  runMigrations(db);
+  return {
+    codingRuntimeSnapshotStore: {
+      ...createCodingRuntimeRunStore(db),
+      workbenchSlotOf: vi.fn(() => 1),
+    },
+    workbenchSelection: vi.fn(() => undefined),
+  };
+}
+
+const capacityEvents: CodingRunEvents = {
+  subscribe: () => ({ ok: false, reason: "subscriber-capacity", snapshotNeeded: true }),
+};
+
+it("addresses live runtime reads, replay and mutations directly by run id", async () => {
+  using db = new DatabaseSync(":memory:");
+  const deps = observedWorkbenchLookups(db);
+  const stop = vi.fn(() => Promise.resolve({ ok: true as const, snapshot: SNAPSHOT }));
+  const rootGetSnapshot = vi.fn(() => SNAPSHOT);
+  const rootHost: CodingRunHost = {
+    events: capacityEvents,
+    operations: { getSnapshot: rootGetSnapshot } as unknown as CodingRunOperations,
+  };
+  const host: CodingRunHost = {
+    ...rootHost,
+    operations: { getSnapshot: () => SNAPSHOT, stop } as unknown as CodingRunOperations,
+  };
+  const codingRunHostFor = vi.fn((id: string) => (id === RUN_ID ? host : undefined));
+  await runThroughBff(
+    rootHost,
+    async (base, cookie) => {
+      const headers = { cookie, [WORKBENCH_SLOT_HEADER]: "2" };
+      const run = `${base}/runs/${RUN_ID}`;
+      expect((await fetch(run, { headers: { [WORKBENCH_SLOT_HEADER]: "2" } })).status).toBe(401);
+      expect(codingRunHostFor).not.toHaveBeenCalled();
+      const snapshot = await fetch(run, { headers });
+      expect(snapshot.status).toBe(200);
+      expect(await snapshot.json()).toEqual(SNAPSHOT);
+      expect(codingRunHostFor).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+      const replay = await fetch(`${run}/events`, { headers });
+      expect(replay.status).toBe(200);
+      expect(await replay.text()).toContain('"reason":"subscriber-capacity"');
+      const stopped = await fetch(`${run}/stop`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+        body: JSON.stringify({ requestId: RUN_ID }),
+      });
+      expect(stopped.status).toBe(200);
+      expect(stop).toHaveBeenCalledExactlyOnceWith(RUN_ID, { requestId: RUN_ID });
+      const missing = await fetch(`${base}/runs/run-missing`, { headers });
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({
+        error: { code: "CODING_RUNTIME_RUN_NOT_FOUND" },
+      });
+      expect(codingRunHostFor.mock.calls).toEqual([[RUN_ID], [RUN_ID], [RUN_ID], ["run-missing"]]);
+    },
+    { deps: { ...deps, codingRunHostFor } },
+  );
+  expect(rootGetSnapshot).not.toHaveBeenCalled();
+  expect(deps.codingRuntimeSnapshotStore?.workbenchSlotOf).not.toHaveBeenCalled();
+  expect(deps.workbenchSelection).not.toHaveBeenCalled();
+});
+
+it("reads retained answers and tools from the shared run content source", async () => {
+  using db = new DatabaseSync(":memory:");
+  const deps = observedWorkbenchLookups(db);
+  const contentSource: CodingAppSessionContentSource = {
+    contentFor: () => null,
+    answerPageFor: (request) =>
+      request.runId === RUN_ID
+        ? { schemaVersion: "1", ...request, text: "answer", length: 6, truncated: false }
+        : null,
+    toolDetailFor: (request) =>
+      request.runId === RUN_ID
+        ? { schemaVersion: "1", ...request, command: { text: "npm test", truncated: false } }
+        : null,
+  };
+  await runThroughBff(
+    streamingHost(capacityEvents.subscribe),
+    async (runtimeBase, cookie) => {
+      const base = new URL("/api/coding-workbench/app-session/channel", runtimeBase).href;
+      const headers = { cookie, [WORKBENCH_SLOT_HEADER]: "invalid" };
+      const answer = `${base}/answer?runId=${RUN_ID}&messageId=msg-1&offset=0`;
+      const tool = `${base}/tool-detail?runId=${RUN_ID}&callId=call-1`;
+      for (const [url, expected] of [
+        [answer, { page: { runId: RUN_ID, messageId: "msg-1", text: "answer" } }],
+        [tool, { detail: { runId: RUN_ID, callId: "call-1", command: { text: "npm test" } } }],
+        [`${answer}&runId=other-run`, { page: null }],
+        [`${tool}&runId=other-run`, { detail: null }],
+        [answer.replace(RUN_ID, "run-missing"), { page: null }],
+        [tool.replace(RUN_ID, "run-missing"), { detail: null }],
+      ] as const) {
+        const response = await fetch(url, { headers });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject(expected);
+      }
+      expect((await fetch(answer)).status).toBe(401);
+      expect((await fetch(tool)).status).toBe(401);
+    },
+    { deps, contentSource },
+  );
+  expect(deps.codingRuntimeSnapshotStore?.workbenchSlotOf).not.toHaveBeenCalled();
+  expect(deps.workbenchSelection).not.toHaveBeenCalled();
+});
+
+it("signals the exact run host when the browser cancels a pending retry", async () => {
+  const entered = deferred<readonly [runId: string, signal: AbortSignal | undefined]>();
+  const abandoned = deferred<undefined>();
+  const settle = deferred<{ readonly ok: false; readonly failureCode: "runtime-unavailable" }>();
+  const retry = (
+    runId: string,
+    _body: unknown,
+    _correlationId?: string,
+    signal?: AbortSignal,
+  ): typeof settle.promise => {
+    entered.resolve([runId, signal]);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        abandoned.resolve(undefined);
+      },
+      { once: true },
+    );
+    return settle.promise;
+  };
+  const host: CodingRunHost = {
+    operations: { getSnapshot: () => SNAPSHOT, retry } as unknown as CodingRunOperations,
+    events: capacityEvents,
+  };
+  await runThroughBff(host, async (base, cookie) => {
+    const client = new AbortController();
+    const request = fetch(`${base}/runs/${RUN_ID}/retry`, {
+      method: "POST",
+      headers: { cookie, "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+      body: "{}",
+      signal: client.signal,
+    }).then(
+      () => "response",
+      () => "disconnect",
+    );
+    try {
+      const [runId, signal] = await entered.promise;
+      expect(runId).toBe(RUN_ID);
+      expect(signal?.aborted).toBe(false);
+      client.abort();
+      await abandoned.promise;
+      expect(signal?.aborted).toBe(true);
+      expect(await request).toBe("disconnect");
+    } finally {
+      client.abort();
+      settle.resolve({ ok: false, failureCode: "runtime-unavailable" });
+      await request;
+    }
   });
 });
 
