@@ -2706,6 +2706,82 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  // ADR-0141 (#4673): a turn admitted on a browser session that ends while the turn waits for the
+  // gateway readiness neither persists nor dispatches; a live session's turn on another chat still
+  // completes once the same readiness settles.
+  it.each(["buffered", "streamed", "regenerated"] as const)(
+    "refuses a %s turn whose browser session ended during the readiness wait",
+    async (surface) => {
+      const endedChat = seedChat();
+      const liveChat = seedChat();
+      for (const chatId of [endedChat, liveChat]) {
+        seedMessage(chatId, "user", "Earlier question");
+        seedMessage(chatId, "assistant", "Earlier answer");
+      }
+      const endedHistory = store.listMessages(endedChat);
+      const liveHistory = store.listMessages(liveChat);
+      const holder = readyRuntimeGatewayConfig(customModelConfig(CHAT_MODEL));
+      holder.clearVerifiedCapability(CHAT_MODEL, holder.generation());
+      const response = deferred<Response>();
+      const events: ServerLogEvent[] = [];
+      const model = streamingModel("live answer");
+      const handlerDeps = deps(model.model, {
+        gatewayConfig: holder,
+        gatewayReadinessFetch: (): Promise<Response> => response.promise,
+        activityLog: {
+          write: (event): void => {
+            events.push(event);
+          },
+        },
+      });
+      initializeConfiguredConversationReadiness(handlerDeps, "session-end-readiness-proof");
+      const handlers = {
+        buffered: handleSendDesktopChat,
+        streamed: handleSendDesktopChatStream,
+        regenerated: handleRegenerateDesktopChat,
+      };
+      const send = (chatId: string, live: () => boolean): Promise<unknown> => {
+        const body =
+          surface === "regenerated"
+            ? {
+                chatId,
+                projectPath: projectDir,
+                assistantMessageId: store.listMessages(chatId).at(-1)?.id,
+              }
+            : { chatId, projectPath: projectDir, content: "New question" };
+        const req = makeReq(body);
+        const captured = captureRes();
+        Object.assign(captured.res, { req });
+        bindRequestStreamAuthority(req, live);
+        return handlers[surface](routeContext(req, captured.res), handlerDeps);
+      };
+      let endedLive = true;
+      const ended = send(endedChat, () => endedLive);
+      const live = send(liveChat, () => true);
+      await vi.waitFor(() => {
+        expect(
+          events.filter((event) => event.op === "gateway.readiness.automatic.joined").length,
+        ).toBeGreaterThanOrEqual(2);
+      });
+      endedLive = false;
+      response.resolve(
+        new Response(
+          JSON.stringify({ choices: [{ message: { role: "assistant", content: "OK" } }] }),
+          { headers: { "content-type": "application/json" } },
+        ),
+      );
+      await expect(ended).resolves.toMatchObject({
+        status: 401,
+        body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+      });
+      const liveOutcome = await live;
+      if (surface === "streamed") expect(liveOutcome).toBe(STREAMING);
+      else expect(liveOutcome).toMatchObject({ status: 200 });
+      expect(store.listMessages(endedChat)).toEqual(endedHistory);
+      expect(store.listMessages(liveChat)).not.toEqual(liveHistory);
+    },
+  );
+
   it("joins initialization before regenerating without exposing the original turn to its probe", async () => {
     const chatId = seedChat();
     seedMessage(chatId, "user", "private regeneration question");

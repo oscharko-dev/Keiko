@@ -132,6 +132,7 @@ import {
 } from "./memory-retrieval-signals.js";
 import { memoriesUsedInAnswer } from "./memory-answer-use.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
+import { chatTurnBrowserSessionEnded } from "./chat-browser-session-authority.js";
 import {
   extractCandidatesFromUserText,
   type CaptureContext,
@@ -2622,12 +2623,16 @@ async function persistModelChatTurn(
       messageCountBeforeTurn,
       startedAt,
       correlationId,
-      (message): void => {
-        onAdmitted(message);
-        releaseSession = beginAppSessionOperation(deps, httpRequest, abortSignal, {
-          correlationId,
-          surface: "desktop-chat",
-        });
+      {
+        onAdmitted: (message): void => {
+          onAdmitted(message);
+          releaseSession = beginAppSessionOperation(deps, httpRequest, abortSignal, {
+            correlationId,
+            surface: "desktop-chat",
+          });
+        },
+        ended: () =>
+          chatTurnBrowserSessionEnded(httpRequest, deps, correlationId, "POST /api/desktop/chat"),
       },
     );
   } catch (error) {
@@ -2812,6 +2817,25 @@ async function prepareBufferedToolTurn(
   }
 }
 
+/** The browser session a buffered turn runs on: its admission hook and its liveness re-check. */
+interface BufferedTurnSession {
+  readonly onAdmitted: (message: ChatMessage) => void;
+  readonly ended: () => RouteResult | undefined;
+}
+
+// The browser session is re-checked after the turn's asynchronous preparation: a session that ended
+// meanwhile never dispatches, and its admitted turn settles as cancelled (#4673).
+function refuseEndedBufferedTurn(
+  deps: UiHandlerDeps,
+  prepared: PreparedDesktopChatSend,
+  admitted: AdmittedTurnHandle,
+  sessionEnded: () => RouteResult | undefined,
+): RouteResult | undefined {
+  const ended = sessionEnded();
+  if (ended !== undefined) settleRejectedDesktopChatTurn(deps, prepared, admitted, "cancelled");
+  return ended;
+}
+
 async function executeBufferedModelTurn(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
@@ -2819,11 +2843,11 @@ async function executeBufferedModelTurn(
   messageCountBeforeTurn: number,
   startedAt: number,
   correlationId: string | undefined,
-  onAdmitted: (message: ChatMessage) => void,
+  session: BufferedTurnSession,
 ): Promise<RouteResult> {
   const outcome = admitBufferedModelTurn(deps, prepared, correlationId);
   if (isRouteResult(outcome)) return outcome;
-  onAdmitted(outcome.admitted.userMessage);
+  session.onAdmitted(outcome.admitted.userMessage);
   const { admitted } = outcome;
   const toolTurn = await prepareBufferedToolTurn(
     deps,
@@ -2848,6 +2872,8 @@ async function executeBufferedModelTurn(
     correlationId,
   );
   if (isRouteResult(memory)) return memory;
+  const endedBeforeDispatch = refuseEndedBufferedTurn(deps, prepared, admitted, session.ended);
+  if (endedBeforeDispatch !== undefined) return endedBeforeDispatch;
   return executePreparedBufferedModelTurn(turnDeps, prepared, outcome, {
     memory,
     snapshot,
@@ -4206,7 +4232,9 @@ export async function handleSendDesktopChat(
         if (isRouteResult(current)) return current;
         // Re-derived immediately before dispatch (not only at the earlier fast-fail check above):
         // a queued turn may wait long enough for the authority to expire in between.
-        const gitChangeDenial = admitPreparedGitChangeTurn(deps, current, ctx.correlationId);
+        const gitChangeDenial =
+          chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, "POST /api/desktop/chat") ??
+          admitPreparedGitChangeTurn(deps, current, ctx.correlationId);
         if (gitChangeDenial !== undefined) return gitChangeDenial;
         return persistCurrentDesktopChat(ctx, deps, current, cancellation);
       },
@@ -4860,6 +4888,15 @@ async function persistRegeneratedChatTurn(
   }
 }
 
+function regenerationSessionEnded(ctx: RouteContext, deps: UiHandlerDeps): RouteResult | undefined {
+  return chatTurnBrowserSessionEnded(
+    ctx.req,
+    deps,
+    ctx.correlationId,
+    "POST /api/desktop/chat/regenerate",
+  );
+}
+
 export async function handleRegenerateDesktopChat(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
@@ -4888,6 +4925,8 @@ export async function handleRegenerateDesktopChat(
           deps,
           ctx.correlationId,
         );
+        const sessionEnded = regenerationSessionEnded(ctx, deps);
+        if (sessionEnded !== undefined) return sessionEnded;
         return isRouteResult(current)
           ? current
           : persistRegeneratedChatTurn(

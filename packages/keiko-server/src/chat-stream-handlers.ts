@@ -17,6 +17,7 @@ import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js
 import { protectMarkdownSkillRequest } from "./markdown-skill-admission.js";
 import { gatewayAssemblyOutputAllocation } from "./chat-prompt-budget.js";
 import { beginAppSessionOperation } from "./coding-app-session/appSessionReadAuthority.js";
+import { chatTurnBrowserSessionEnded } from "./chat-browser-session-authority.js";
 import {
   withAdoptedContextWindowRetry,
   type ContextWindowAttempt,
@@ -1128,6 +1129,8 @@ async function runAdmittedDesktopChatStream(
   markStreamStarted: () => void,
   onAdmitted: (message: ChatMessage) => void,
 ): Promise<HandlerOutcome> {
+  const sessionEnded = chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, STREAM_OP);
+  if (sessionEnded !== undefined) return sessionEnded;
   const resolved = resolveStreamedChatPreflight(ctx, deps, start);
   if ("status" in resolved) return resolved;
   const { prepared, preflight } = resolved;
@@ -1150,6 +1153,16 @@ async function runAdmittedDesktopChatStream(
     ctx.correlationId,
   );
   if ("status" in provider) return provider;
+  const endedBeforeDispatch = chatTurnBrowserSessionEnded(
+    ctx.req,
+    deps,
+    ctx.correlationId,
+    STREAM_OP,
+  );
+  if (endedBeforeDispatch !== undefined) {
+    settleRejectedDesktopChatTurn(deps, prepared, admission, "cancelled");
+    return endedBeforeDispatch;
+  }
   return dispatchPreparedProviderStream(
     ctx,
     provider,
@@ -1192,6 +1205,8 @@ function dispatchPreparedProviderStream(
   );
 }
 
+const STREAM_OP = "POST /api/desktop/chat/stream";
+
 interface DesktopChatStreamState {
   started: boolean;
 }
@@ -1224,7 +1239,9 @@ async function runGitChangeDescriptionStream(
     async () => {
       const prepared = validateCurrentDesktopChatSend(start.parsed, deps);
       if ("status" in prepared) return prepared;
-      const denial = admitPreparedGitChangeTurn(deps, prepared, ctx.correlationId);
+      const denial =
+        chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, STREAM_OP) ??
+        admitPreparedGitChangeTurn(deps, prepared, ctx.correlationId);
       return denial ?? persistGitChangeDescriptionTurn(ctx, deps, prepared, controller.signal);
     },
     controller,

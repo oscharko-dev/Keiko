@@ -289,7 +289,9 @@ function requestedManagedRoot(deps: UiHandlerDeps, rootInput: string | null): st
 export function hasManagedRootReadAuthority(deps: UiHandlerDeps, ctx: RouteContext): boolean {
   return (
     ctx.delegatedManagedRoot !== undefined ||
-    resolveAppSessionReadAuthority(deps, ctx.req) !== undefined
+    // A read or a watch's re-proof is passive: it checks the session without renewing its
+    // inactivity deadline, like ingress. Only explicit activity, such as a save, renews it (#4673).
+    resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false }) !== undefined
   );
 }
 

@@ -31,8 +31,8 @@ import {
 import {
   CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
-  CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS,
   CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL,
+  acceptedCodingAppSessionLauncherSecret,
   encodeCodingAppSessionPairingFragment,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { KEIKO_PRODUCT_VERSION as SDK_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
@@ -675,14 +675,11 @@ function runningPid(
 // one-shot owner-only handoff page. An operator-provisioned secret in the caller's environment is
 // respected so external supervision setups keep working; it is still passed on the same way.
 function resolveLauncherPairingSecret(env: EnvSource): string {
-  const provisioned = env[CODING_APP_SESSION_LAUNCHER_SECRET_ENV];
-  if (
-    typeof provisioned === "string" &&
-    provisioned.length >= CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS
-  ) {
-    return provisioned;
-  }
-  return randomBytes(32).toString("hex");
+  // The same acceptance the BFF applies on every channel, so it never verifies a different value.
+  return (
+    acceptedCodingAppSessionLauncherSecret(env[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]) ??
+    randomBytes(32).toString("hex")
+  );
 }
 
 // Dynamic import: the claim construction stays single-source in keiko-server without re-introducing

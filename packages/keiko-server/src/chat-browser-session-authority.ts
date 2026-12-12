@@ -1,0 +1,38 @@
+import type { IncomingMessage } from "node:http";
+import type { UiHandlerDeps } from "./deps.js";
+import { correlationIdOrUnknown } from "./correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import { errorBody, type RouteResult } from "./routes.js";
+import { isRequestAuthorityEnded } from "./sse-write.js";
+
+type ChatTurnOperation =
+  "POST /api/desktop/chat" | "POST /api/desktop/chat/regenerate" | "POST /api/desktop/chat/stream";
+
+const CODE = "BROWSER_SESSION_REQUIRED";
+const MESSAGE = "Connect a browser to use this route.";
+
+/**
+ * Re-checks the browser session that ingress admitted `req` on. A Chat turn can wait for its chat's
+ * queue, the gateway readiness and its provider preparation; a session that ended in between must
+ * neither persist the turn nor dispatch it (ADR-0141, #4673). Returns the ingress refusal, or
+ * `undefined` while the session is still live or the request was not admitted on a browser session.
+ */
+export function chatTurnBrowserSessionEnded(
+  req: IncomingMessage | undefined,
+  deps: Pick<UiHandlerDeps, "diagnostics">,
+  correlationId: string | undefined,
+  operation: ChatTurnOperation,
+): RouteResult | undefined {
+  if (req === undefined || !isRequestAuthorityEnded(req)) return undefined;
+  emitServerDiagnostic(
+    deps.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: correlationIdOrUnknown(correlationId),
+      operation,
+      source: "chat.turn.browser-session",
+      error: Object.assign(new Error(MESSAGE), { code: CODE }),
+      redact: () => MESSAGE,
+    }),
+  );
+  return { status: 401, body: errorBody(CODE, MESSAGE, correlationId) };
+}
