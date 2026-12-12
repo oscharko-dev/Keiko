@@ -260,6 +260,7 @@ const EXPECTED_TABLES = new Set([
   "store_pending_scrubs",
   "task_workspace_active_pointer",
   "task_workspace_instances",
+  "task_workspace_slot_pointer",
   "workspace_manifest_roots",
   "workspace_manifests",
   "workspace_trust_records",

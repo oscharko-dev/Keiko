@@ -22,7 +22,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 94;
+export const SCHEMA_VERSION = 95;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3777,6 +3777,19 @@ export const MIGRATIONS: readonly Migration[] = [
     ) STRICT;
     ALTER TABLE chat_messages ADD COLUMN memory_learning_suppressed INTEGER NOT NULL DEFAULT 0
       CHECK (memory_learning_suppressed IN (0, 1));`,
+  },
+  {
+    version: 95,
+    // Owner decision 2026-12-12: parallel Coding Workbenches. Each Workbench slot beyond the first
+    // keeps its own content-free active-workspace pointer; slot 0 stays the V8 singleton row.
+    sql: `CREATE TABLE task_workspace_slot_pointer (
+      slot          INTEGER NOT NULL PRIMARY KEY CHECK (slot BETWEEN 1 AND 15),
+      workspace_id  TEXT NOT NULL,
+      set_by        TEXT NOT NULL,
+      set_at        TEXT NOT NULL,
+      updated_at    TEXT NOT NULL,
+      FOREIGN KEY (workspace_id) REFERENCES task_workspace_instances(workspace_id) ON DELETE CASCADE
+    ) STRICT;`,
   },
 ];
 

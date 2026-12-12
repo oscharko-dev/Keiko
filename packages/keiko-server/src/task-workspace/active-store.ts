@@ -9,6 +9,11 @@
 //
 // The pointer is content-free: an opaque workspace id + an opaque actor id + ISO timestamps. No root,
 // no branch, no path is persisted here. "Clear active" deletes the row → unbound mode.
+//
+// Parallel Coding Workbenches (owner decision 2026-12-12): every Workbench slot is an independent
+// copy of the one-workspace model, so each slot has its own pointer. Slot 0 is the original row
+// above (every surface that is not a Workbench keeps reading it); slots 1..N-1 live in
+// `task_workspace_slot_pointer` (schema V95), one row per slot, same columns and cascade.
 
 import type { DatabaseSync } from "node:sqlite";
 
@@ -68,9 +73,64 @@ function rowToPointer(row: PointerRow): ActiveWorkspacePointer {
   };
 }
 
+/** The highest Workbench slot a pointer row may name; pinned by the V95 CHECK constraint. */
+export const MAX_WORKSPACE_POINTER_SLOT = 15;
+
+const SQL_SLOT_GET = `SELECT workspace_id, set_by, set_at, updated_at FROM task_workspace_slot_pointer WHERE slot = ?`;
+const SQL_SLOT_CLEAR = `DELETE FROM task_workspace_slot_pointer WHERE slot = ?`;
+const SQL_SLOT_SET = `
+INSERT INTO task_workspace_slot_pointer (slot, workspace_id, set_by, set_at, updated_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(slot) DO UPDATE SET
+  set_at = CASE
+    WHEN task_workspace_slot_pointer.workspace_id = excluded.workspace_id
+    THEN task_workspace_slot_pointer.set_at
+    ELSE excluded.set_at
+  END,
+  workspace_id = excluded.workspace_id,
+  set_by = excluded.set_by,
+  updated_at = excluded.updated_at
+RETURNING workspace_id, set_by, set_at, updated_at
+`;
+
+function buildSlotPointerStore(db: DatabaseSync, slot: number): ActiveWorkspacePointerStore {
+  return {
+    get: (): ActiveWorkspacePointer | undefined => {
+      const row = db.prepare(SQL_SLOT_GET).get(slot) as unknown as PointerRow | undefined;
+      return row === undefined ? undefined : rowToPointer(row);
+    },
+    set: (input): ActiveWorkspacePointer => {
+      const row = db
+        .prepare(SQL_SLOT_SET)
+        .get(
+          slot,
+          input.workspaceId,
+          input.setBy,
+          input.atIso,
+          input.atIso,
+        ) as unknown as PointerRow;
+      return rowToPointer(row);
+    },
+    clear: (): void => {
+      db.prepare(SQL_SLOT_CLEAR).run(slot);
+    },
+  };
+}
+
+/**
+ * The pointer of one Workbench slot. Slot 0, the default, is the original single active pointer;
+ * any other slot must be an integer in 1..{@link MAX_WORKSPACE_POINTER_SLOT}.
+ */
 export function buildActiveWorkspacePointerStoreOverDatabase(
   db: DatabaseSync,
+  slot = 0,
 ): ActiveWorkspacePointerStore {
+  if (slot !== 0) {
+    if (!Number.isSafeInteger(slot) || slot < 1 || slot > MAX_WORKSPACE_POINTER_SLOT) {
+      throw new RangeError("workspace pointer slot out of range");
+    }
+    return buildSlotPointerStore(db, slot);
+  }
   return {
     get: (): ActiveWorkspacePointer | undefined => {
       const row = db.prepare(SQL_GET).get() as unknown as PointerRow | undefined;
