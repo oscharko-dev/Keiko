@@ -402,6 +402,31 @@ export function handleWorkbenchStreamMultiplex(
     if (served !== undefined) open.push(served);
   }
   logStreamMultiplexOpened(counts, ctx.correlationId);
-  startSseHeartbeat(ctx.res);
+  endWhenEveryStreamEnded(ctx.res, open, startSseHeartbeat(ctx.res));
   return STREAMING;
+}
+
+/**
+ * A connection whose every stream has ended (refused at once, or ended by its handler since) has
+ * nothing left to carry: it ends, instead of holding the browser's connection with heartbeats.
+ */
+function endWhenEveryStreamEnded(
+  outer: ServerResponse,
+  open: readonly OpenStream[],
+  stopHeartbeat: () => void,
+): void {
+  let live = open.filter(({ res }) => !res.destroyed && !res.writableEnded).length;
+  const endIfIdle = (): void => {
+    if (live > 0) return;
+    stopHeartbeat();
+    if (!outer.destroyed && !outer.writableEnded) outer.end();
+  };
+  for (const { res } of open) {
+    if (res.destroyed || res.writableEnded) continue;
+    res.once("close", () => {
+      live -= 1;
+      endIfIdle();
+    });
+  }
+  endIfIdle();
 }

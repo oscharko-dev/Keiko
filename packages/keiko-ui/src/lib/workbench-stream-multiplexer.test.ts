@@ -244,6 +244,25 @@ describe("the page's Workbench stream connection", () => {
     source.close();
   });
 
+  it("lets a connection whose streams all ended finish without reporting a drop", async () => {
+    const source = openMultiplexedRunEventSource("run-a");
+    const errors = vi.fn();
+    source.onerror = errors;
+    await settle();
+    const connection = live();
+    connection.end("run:run-a");
+    connection.drop();
+    await settle();
+
+    // The stream's own end is its one reconnect; the finished connection adds no second one.
+    expect(source.readyState).toBe(CONNECTING);
+    expect(errors).toHaveBeenCalledOnce();
+    await settle(1_000);
+    expect(served).toHaveLength(2);
+    expect(served[1]?.streams).toEqual(["run:run-a"]);
+    source.close();
+  });
+
   it("answers a refused connection to every stream it carried", async () => {
     refuseWith = 401;
     const source = openMultiplexedRunEventSource("run-a");

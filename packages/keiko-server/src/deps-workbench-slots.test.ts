@@ -15,6 +15,11 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "./coding-app-session/_support.js";
+import { CODING_APP_SESSION_MAX_LIVE_STREAMS } from "./coding-app-session/sessionChannel.js";
 import { buildCspHeader } from "./csp.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { UI_HOST } from "./server.js";
@@ -116,6 +121,36 @@ describe("parallel Coding Workbench slots", () => {
     expect(slot?.gatewayConfig).toBe(deps.gatewayConfig);
     expect(slot?.codingWorkbenchEvidenceStore).toBe(deps.codingWorkbenchEvidenceStore);
     expect(slot?.workspaceProvisioning).toBe(deps.workspaceProvisioning);
+  });
+
+  it("bounds the live activity streams of all Workbenches together, not per Workbench", () => {
+    const content = { kind: "probe", body: "bounded-canary-payload" } as const;
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-workbench-slots-"),
+      env: { [PARALLEL_SESSION_LIMIT_ENV]: "2" },
+      uiDbPath: join(tmp("ui-workbench-slots-"), "keiko-ui.db"),
+      sessionPairingPort: createFakeSessionPairingPort(),
+      codingAppSessionContentSource: {
+        contentFor: () => content,
+        subscribeContent: () => ({ admitted: true, detach: (): void => undefined }),
+      },
+    });
+    open.push(deps);
+    const first = deps.codingAppSessionChannel;
+    const second = deps.workbenchSlotDeps?.get(1)?.codingAppSessionChannel;
+    if (first === undefined || second === undefined) throw new Error("expected two channels");
+    const paired = first.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new Error("expected pairing");
+    const admitted = Array.from({ length: CODING_APP_SESSION_MAX_LIVE_STREAMS }, () =>
+      first.subscribe(paired.cookieToken, () => true),
+    );
+    expect(admitted.every((subscription) => subscription.live)).toBe(true);
+
+    expect(second.subscribe(paired.cookieToken, () => true).live).toBe(false);
+    admitted[0]?.detach();
+    expect(second.subscribe(paired.cookieToken, () => true).live).toBe(true);
+    for (const subscription of admitted) subscription.detach();
   });
 
   it("starts every further Workbench idle, with no workspace and no run", () => {

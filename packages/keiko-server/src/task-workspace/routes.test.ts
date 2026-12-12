@@ -14,6 +14,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,6 +42,7 @@ import { createWorkspaceLifecycleService } from "./lifecycle.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "./active-store.js";
 import { withLocalCheckout } from "./local-checkout.js";
 import { TaskWorkspaceError } from "./errors.js";
+import { holdWorkbenchCheckout } from "../workbench-checkout.js";
 import type {
   WorkspaceProvisioningService,
   WorkspaceLifecycleService,
@@ -1200,6 +1202,35 @@ describe("lifecycle actions under a live run", () => {
     const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.selectLocal).not.toHaveBeenCalled();
+  });
+
+  it("refuses a Local selection while a Git Client branch switch holds the checkout", async () => {
+    const { fixture } = await liveRunFixture();
+    const release = holdWorkbenchCheckout(repoRoot);
+    try {
+      const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "LOCK_CONTENTION" } });
+      expect(fixture.selectLocal).not.toHaveBeenCalled();
+    } finally {
+      release?.();
+    }
+    await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    expect(fixture.selectLocal).toHaveBeenCalledOnce();
+  });
+
+  it("refuses to switch a checkout another Workbench's run names by another spelling", async () => {
+    const { fixture } = await liveRunFixture();
+    const alias = join(mkdtempSync(join(tmpdir(), "keiko-checkout-alias-")), "repo");
+    symlinkSync(repoRoot, alias);
+    anotherWorkbench(
+      "ws-other-checkout",
+      { cause: "run-executing", runId: "run-other" },
+      { executionLocation: "local", repositoryRoot: alias, taskBranch: "release" },
+    );
+    const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    expect(response.status).toBe(409);
     expect(fixture.selectLocal).not.toHaveBeenCalled();
   });
 

@@ -693,6 +693,26 @@ describe("parallel Coding Workbenches through the assembled BFF", () => {
     });
   });
 
+  it("ends the connection once none of its streams is left open", async () => {
+    const { port, cookie } = await startTwoWorkbenches();
+    const refused = await openMux(port, cookie, ["run:run-missing", "run:run-also-missing"]);
+    await expect(refused.until(() => false)).rejects.toThrow("multiplexed stream ended early");
+    expect(refused.frames.map((frame) => [frame.key, frame.event])).toEqual([
+      ["run:run-missing", "mux-end"],
+      ["run:run-also-missing", "mux-end"],
+    ]);
+
+    const a = await start(port, cookie, "request-a", "/repository-a");
+    const key = `run:${a.runId}`;
+    const mux = await openMux(port, cookie, [key]);
+    await mux.until((frames) => textOf(frames, key).length > 0);
+    expect(
+      (await mutate(port, `/runs/${a.runId}/stop`, { requestId: a.runId }, cookie)).status,
+    ).toBe(200);
+    await mux.until((frames) => ended(frames, key) !== undefined);
+    await expect(mux.until(() => false)).rejects.toThrow("multiplexed stream ended early");
+  });
+
   it("refuses a malformed, repeated or oversized stream list", async () => {
     const { port, cookie } = await startTwoWorkbenches();
     const read = (query: string): Promise<Response> =>

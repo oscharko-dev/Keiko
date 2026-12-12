@@ -134,6 +134,9 @@ async function refusalCode(response: Response): Promise<string | undefined> {
   }
 }
 
+/** How a connection ended: refused, finished with every stream ended, or dropped. */
+type ConnectionEnd = "refused" | "finished" | "dropped";
+
 interface Connection {
   readonly controller: AbortController;
   readonly openedAt: number;
@@ -301,7 +304,7 @@ export class WorkbenchStreamMultiplexer {
   }
 
   /** Reads the connection to its end: `refused` when the server answered a status instead. */
-  private async read(connection: Connection, url: string): Promise<"refused" | "dropped"> {
+  private async read(connection: Connection, url: string): Promise<ConnectionEnd> {
     const response = await this.fetchImpl(url, {
       cache: "no-store",
       headers: { Accept: "text/event-stream", [CORRELATION_HEADER]: newClientCorrelationId() },
@@ -316,7 +319,8 @@ export class WorkbenchStreamMultiplexer {
     let buffer = "";
     for (;;) {
       const chunk = await reader.read();
-      if (chunk.done) return "dropped";
+      // The server ends a connection whose streams have all ended; any other end is a drop.
+      if (chunk.done) return connection.keys.size === 0 ? "finished" : "dropped";
       const taken = takeSseFrames(buffer + decoder.decode(chunk.value, { stream: true }));
       buffer = taken.rest;
       if (buffer.length > MAX_FRAME_BUFFER_CHARS) return "dropped";
@@ -362,12 +366,14 @@ export class WorkbenchStreamMultiplexer {
     }
   }
 
-  private connectionEnded(connection: Connection, ended: "refused" | "dropped"): void {
+  private connectionEnded(connection: Connection, ended: ConnectionEnd): void {
     // However it ended (an oversized frame, a refusal, a server close), its socket is given up.
     connection.controller.abort();
     if (this.connection !== connection) return;
     this.connection = undefined;
-    if (ended === "refused") return;
+    // A finished connection is not reopened here: each stream that ended asks for itself again
+    // (resubscribeLater) or has left, and a new reader opens a connection of its own.
+    if (ended !== "dropped") return;
     reportClientDiagnostic("[keiko] workbench stream connection dropped; reconnecting", {
       errorKind: "unavailable",
     });

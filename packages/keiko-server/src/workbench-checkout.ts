@@ -21,7 +21,7 @@ const heldCheckouts = new Set<string>();
  * rule repository registrations already use (Codex review of #4681). A folder that is gone
  * matches only its own resolved spelling.
  */
-function sameCheckout(first: string, second: string): boolean {
+export function sameCheckout(first: string, second: string): boolean {
   return isSameDirectory(resolve(first), resolve(second));
 }
 

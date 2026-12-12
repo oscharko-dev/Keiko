@@ -28,6 +28,11 @@ import {
 } from "./activity-log.js";
 import { isRegisteredLocalRoot } from "./canonical-root.js";
 import { TaskWorkspaceError } from "./errors.js";
+import {
+  logWorkbenchCheckoutRefused,
+  sameCheckout,
+  workbenchCheckoutHeld,
+} from "../workbench-checkout.js";
 import { assertSafeFieldValue } from "./field-safety.js";
 import { IssueProvisioningError, issueProvisioningBase } from "./issueProvisioning.js";
 import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
@@ -533,6 +538,20 @@ function refuseWhileAnotherWorkbenchRuns(
   }
 }
 
+/**
+ * A Local selection checks out its branch in the shared checkout, so it must not overlap a Git
+ * Client branch switch there (owner decision 2026-12-12). The check runs after the selection's last
+ * await, in the same synchronous turn as the checkout it guards.
+ */
+function refuseWhileGitClientSwitches(realRoot: string, correlationId: string | undefined): void {
+  if (!workbenchCheckoutHeld(realRoot)) return;
+  logWorkbenchCheckoutRefused("git-mutation-in-flight", correlationId);
+  throw new TaskWorkspaceError(
+    "LOCK_CONTENTION",
+    "The Git Client is switching this checkout's branch. Try again once it has finished.",
+  );
+}
+
 interface InPlaceSelection {
   readonly body: Record<string, unknown>;
   readonly realRoot: string;
@@ -663,9 +682,10 @@ async function readInPlaceSelection(
       deps,
       (instance) =>
         instance.executionLocation === "local" &&
-        instance.repositoryRoot === resolved.realRoot &&
+        sameCheckout(instance.repositoryRoot, resolved.realRoot) &&
         instance.taskBranch !== branch,
     );
+    refuseWhileGitClientSwitches(resolved.realRoot, ctx.correlationId);
   }
   return { body, realRoot: resolved.realRoot, requestedBy };
 }

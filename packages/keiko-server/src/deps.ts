@@ -576,6 +576,7 @@ import type { CodingRuntimeStartConfirmationConsumer } from "./coding-runtime/co
 import { createAuthenticatedSessionStartConfirmationPlane } from "./coding-runtime/codingRuntimeStartConfirmationPlane.js";
 import {
   createCodingAppSessionChannel,
+  createLiveSubscriptionAdmission,
   type CodingAppSessionChannel,
   type CodingAppSessionContentSource,
 } from "./coding-app-session/sessionChannel.js";
@@ -6109,6 +6110,8 @@ function codingAppSessionChannelBase(args: UiHandlerDepsAssemblyArgs): CodingApp
     // of being silently swallowed. #3099 P2: default to the stderr sink when no custom sink is
     // wired, so the normal composition records SSE fan-out failures.
     diagnostics: args.options.diagnostics ?? defaultServerDiagnosticSink,
+    // One live-stream bound for the process: every Workbench slot's channel counts against it.
+    liveAdmission: createLiveSubscriptionAdmission(),
   };
 }
 
