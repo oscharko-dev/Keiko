@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ab71ca7b16fddac3af61fb82d445a74f079d97c8fb7b1b75daa073d93e94ff43",
+    "catalogDigest": "f2c3d6c4c432a6fa0af1e17773dd19144ecc31655c326914ccf435cb18dc0450",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -19495,6 +19495,61 @@
         "emitterSites": [
           "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3245"
         ]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "coding-runtime.signed-runtime-admission",
+        "category": "security",
+        "owner": "keiko-server",
+        "emitter": "coding-runtime.opencodeRuntimeAdmission.recordAdmission",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["admitted", "refused"]
+          },
+          "reason": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "unreadable",
+              "document-malformed",
+              "key-untrusted",
+              "signature-invalid",
+              "approval-malformed",
+              "target-mismatch",
+              "qualification-mismatch",
+              "not-newer"
+            ]
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "end",
+        "diagnosticWhen": [
+          {
+            "field": "outcome",
+            "values": ["refused"]
+          }
+        ],
+        "analyzerProjection": "timeline",
+        "failureClasses": ["coding-runtime-signed-admission"],
+        "proofIds": ["coding-runtime.signed-runtime-admission.body-free"],
+        "releaseImpact": "minor",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:52",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:90"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -63838,6 +63893,27 @@
       {
         "contractKind": "activity-log-failure-class",
         "schemaVersion": 1,
+        "failureClass": "coding-runtime-signed-admission",
+        "requiredProductSurfaces": ["keiko-server"],
+        "requiredLifecycleOperations": {
+          "start": [],
+          "state": [],
+          "end": ["coding-runtime.signed-runtime-admission"],
+          "failure": [],
+          "loss": []
+        },
+        "requiredCausalOperations": ["coding-runtime.signed-runtime-admission"],
+        "requiredLossOperations": [],
+        "requiredProofOperations": ["coding-runtime.signed-runtime-admission"],
+        "requiredReplayProofIds": [],
+        "requiredResourceOperations": ["coding-runtime.signed-runtime-admission"],
+        "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+        "requiredFrameOperations": [],
+        "requiredCauseOperations": []
+      },
+      {
+        "contractKind": "activity-log-failure-class",
+        "schemaVersion": 1,
         "failureClass": "github-connection-custody",
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
@@ -75366,8 +75442,8 @@
     "failureClassCoverage": {
       "schemaVersion": 1,
       "releaseExpectation": "100%-complete",
-      "supportedClassCount": 438,
-      "completeClassCount": 438,
+      "supportedClassCount": 439,
+      "completeClassCount": 439,
       "completeness": "complete",
       "classes": [
         {
@@ -94823,6 +94899,62 @@
                 "causeChain": false
               },
               "proofIds": ["coding-runtime.run.shutdown.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            }
+          ],
+          "missingObligations": [],
+          "completeness": "complete"
+        },
+        {
+          "failureClass": "coding-runtime-signed-admission",
+          "requirementContract": "coding-runtime-signed-admission",
+          "productSurfaces": ["keiko-server"],
+          "lifecycleTransitions": ["end"],
+          "lifecycleOperations": {
+            "start": [],
+            "state": [],
+            "end": ["coding-runtime.signed-runtime-admission"],
+            "failure": [],
+            "loss": []
+          },
+          "causalEdges": [
+            {
+              "op": "coding-runtime.signed-runtime-admission",
+              "mode": "correlation"
+            }
+          ],
+          "lossSignals": [],
+          "resourceSignals": ["coding-runtime.signed-runtime-admission"],
+          "replayReferences": [],
+          "operations": [
+            {
+              "op": "coding-runtime.signed-runtime-admission",
+              "owner": "keiko-server",
+              "category": "security",
+              "lifecycle": "end",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "outcome",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "reason",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["coding-runtime.signed-runtime-admission.body-free"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -141890,7 +142022,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:315",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:321",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142369,6 +142501,12 @@
       "package": "keiko-server"
     },
     {
+      "op": "coding-runtime.signed-runtime-admission",
+      "category": "security",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts:55",
+      "package": "keiko-server"
+    },
+    {
       "op": "coding-runtime.skill-discovery",
       "category": "process",
       "site": "packages/keiko-server/src/coding-runtime/productionAuxiliaryPorts.ts:72",
@@ -142743,14 +142881,14 @@
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:213",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:226",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding.runtime.discover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:264",
+      "site": "packages/keiko-server/src/coding-runtime/devLanePortableCodingRuntime.ts:277",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -146180,6 +146318,7 @@
     "coding-runtime.schedule.wake",
     "coding-runtime.session-continuity",
     "coding-runtime.sidecar-session.bound",
+    "coding-runtime.signed-runtime-admission",
     "coding-runtime.skill-discovery",
     "coding-runtime.sse-fanout",
     "coding-runtime.start",

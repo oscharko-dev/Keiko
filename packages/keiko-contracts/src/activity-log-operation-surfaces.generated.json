@@ -242,6 +242,7 @@
   "coding-runtime.schedule.wake": "tools-workflows",
   "coding-runtime.session-continuity": "tools-workflows",
   "coding-runtime.sidecar-session.bound": "tools-workflows",
+  "coding-runtime.signed-runtime-admission": "tools-workflows",
   "coding-runtime.skill-discovery": "tools-workflows",
   "coding-runtime.task-replacement": "tools-workflows",
   "coding-runtime.tool-authority.denied": "tools-workflows",

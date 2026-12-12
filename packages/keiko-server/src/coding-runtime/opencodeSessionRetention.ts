@@ -43,6 +43,7 @@ import {
   UNADMITTED_AUTOMATION_PREDICATE,
 } from "./opencodeAutomationRows.js";
 import { SCHEDULER_LEASE_KEY } from "./opencodeScheduleLease.js";
+import { openCodeContractVersion } from "./opencodeRuntimeVersions.js";
 import {
   OPENCODE_PERSISTENCE_SCHEMAS,
   OPENCODE_PERSISTENCE_TABLE_CLASSES,
@@ -956,8 +957,9 @@ function editDatabase<Value>(path: string, edit: (database: DatabaseSync) => Val
 
 /** Whether the classified rows of an edited copy are ones a retain would refuse. */
 function stagedRowsRefused(path: string, manifest: RetainedSessionManifest): boolean {
-  const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, manifest.runtimeVersion)
-    ? OPENCODE_PERSISTENCE_TABLE_CLASSES[manifest.runtimeVersion]
+  const contractVersion = openCodeContractVersion(manifest.runtimeVersion);
+  const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, contractVersion)
+    ? OPENCODE_PERSISTENCE_TABLE_CLASSES[contractVersion]
     : undefined;
   if (classes === undefined) return true;
   const database = new DatabaseSync(path, { readOnly: true });
@@ -1130,8 +1132,9 @@ export function auditDatabase(path: string, expected: AuditExpectation): AuditRe
 }
 
 function auditOpenDatabase(database: DatabaseSync, expected: AuditExpectation): AuditResult {
-  const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, expected.version)
-    ? OPENCODE_PERSISTENCE_TABLE_CLASSES[expected.version]
+  const contractVersion = openCodeContractVersion(expected.version);
+  const classes = Object.hasOwn(OPENCODE_PERSISTENCE_TABLE_CLASSES, contractVersion)
+    ? OPENCODE_PERSISTENCE_TABLE_CLASSES[contractVersion]
     : undefined;
   const refusal =
     classes === undefined
@@ -1217,8 +1220,10 @@ interface SchemaObjectRow {
  * tables are the engine's, not the producer's.
  */
 function matchesPersistenceContract(database: DatabaseSync, version: string): boolean {
-  const contract = Object.hasOwn(OPENCODE_PERSISTENCE_SCHEMAS, version)
-    ? OPENCODE_PERSISTENCE_SCHEMAS[version]
+  // A signed admission runs under the schema of the pin it was qualified against (#4679).
+  const contractVersion = openCodeContractVersion(version);
+  const contract = Object.hasOwn(OPENCODE_PERSISTENCE_SCHEMAS, contractVersion)
+    ? OPENCODE_PERSISTENCE_SCHEMAS[contractVersion]
     : undefined;
   if (contract === undefined) return false;
   const objects = database

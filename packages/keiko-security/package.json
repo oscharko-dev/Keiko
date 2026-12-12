@@ -95,6 +95,10 @@
       "types": "./dist/portable-release-trust.d.ts",
       "import": "./dist/portable-release-trust.js"
     },
+    "./opencode-runtime-approval-trust": {
+      "types": "./dist/opencode-runtime-approval-trust.d.ts",
+      "import": "./dist/opencode-runtime-approval-trust.js"
+    },
     "./macos-keychain": {
       "types": "./dist/macos-keychain.d.ts",
       "import": "./dist/macos-keychain.js"

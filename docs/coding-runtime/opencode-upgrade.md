@@ -40,6 +40,41 @@ one issue titled `OpenCode <version> is available` that carries the upgrade repo
 step 1. The first run after the pin caught up closes it, and an issue closed earlier by hand is filed
 again on the next run. The lane never bumps anything itself: the fixtures need the real binary.
 
+### Signed runtime update without a Keiko release
+
+A release that keeps the admitted protocol surface can reach installed Keikos without a Keiko
+release (#4679). The npm runtime package then carries `runtime/opencode-runtime-approval.json`, an
+approval signed with the owner's Ed25519 key. Keiko trusts only the public keys compiled into
+`packages/keiko-security/src/opencode-runtime-approval-trust.ts`. The approval names the release
+(version, tag, commit, raw schema digest), the package's payload digests (executable tree, license,
+SBOM) and the pin it was qualified against. Discovery
+(`packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.ts`) admits it only when:
+
+- the signature holds under a compiled key;
+- target and package name are this package's;
+- the qualified pin and its protocol surface digest are this build's;
+- the release is newer than the pin.
+
+The helper, supervisor and step Node.js pins stay the compiled ones. The service is still checked
+against the same surface digest before every run. Persistence schema, tool schemas and retained
+schedules follow the qualified pin. Any other approval is logged as
+`coding-runtime.signed-runtime-admission` with its closed refusal reason, and the package is judged
+against the compiled approval as before.
+
+The owner's steps:
+
+1. Once per key, on the Mac: `node scripts/opencode-runtime-approval.mjs keygen`. It stores the key
+   in the login keychain and prints only the public half, which a reviewed change adds to the
+   trusted keys.
+2. For each release, on a scratch branch: follow steps 1 to 4 of section 2. The report must show an
+   unchanged protocol surface digest; a changed one needs a regular upgrade. Run the real-binary
+   suites, then build the runtime packages.
+3. For each package: `node scripts/opencode-runtime-approval.mjs sign <package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex>`.
+   Then check it with `verify <package-dir>`, and publish the package with a new version.
+
+The scratch branch is never merged. The next regular upgrade moves the pin as described in this
+page, and that Keiko release no longer needs the signed approval.
+
 ## 2. Commands, in order
 
 Run them in a clean checkout of the branch that carries the bump.

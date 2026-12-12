@@ -1,0 +1,336 @@
+// Owner-signed admission of a newer OpenCode runtime (#4679). A Keiko build compiles in exactly one
+// OpenCode pin. When upstream publishes a release that keeps the protocol surface Keiko admits, the
+// owner measures it on the release machine, signs an approval for each runtime package, and ships
+// the approval inside the runtime package. An installed Keiko then runs the newer release without
+// being rebuilt. The approval cannot widen anything: the protocol surface must be the compiled
+// pin's, the helper, supervisor and step Node stay the compiled ones, the version must be newer than
+// the pin, and the live service is still checked against the same surface digest before each run.
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
+import {
+  OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256,
+  OPENCODE_PINNED_VERSION,
+} from "@oscharko-dev/keiko-contracts/runtime/opencode-runtime-pins";
+import {
+  KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS,
+  OPENCODE_RUNTIME_APPROVAL_MAX_BYTES,
+  verifyOpenCodeRuntimeApproval,
+  type OpenCodeRuntimeApprovalTrustedKey,
+} from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import type { NpmLaneOpenCodeTarget, NpmLaneRuntimeApproval } from "./npmLaneRuntimeApprovals.js";
+import {
+  openCodeRuntimeVersionPin,
+  rememberSignedOpenCodeRuntime,
+} from "./opencodeRuntimeVersions.js";
+
+/** Where a runtime package carries its signed approval, beside the payload it approves. */
+export const OPENCODE_RUNTIME_APPROVAL_FILE = "opencode-runtime-approval.json";
+export const OPENCODE_RUNTIME_APPROVAL_KIND = "keiko-opencode-runtime-approval";
+
+const DIGEST = /^[a-f0-9]{64}$/u;
+const COMMIT = /^[a-f0-9]{40}$/u;
+const PLAIN_VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/u;
+
+const ADMISSION_REFUSALS = [
+  "unreadable",
+  "document-malformed",
+  "key-untrusted",
+  "signature-invalid",
+  "approval-malformed",
+  "target-mismatch",
+  "qualification-mismatch",
+  "not-newer",
+] as const;
+export type OpenCodeRuntimeAdmissionRefusal = (typeof ADMISSION_REFUSALS)[number];
+
+const OPENCODE_RUNTIME_ADMISSION_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.signed-runtime-admission",
+  category: "security",
+  owner: "keiko-server",
+  emitter: "coding-runtime.opencodeRuntimeAdmission.recordAdmission",
+  fields: {
+    outcome: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["admitted", "refused"],
+    },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [...ADMISSION_REFUSALS],
+    },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "end",
+  diagnosticWhen: [{ field: "outcome", values: ["refused"] }],
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-signed-admission"],
+  proofIds: ["coding-runtime.signed-runtime-admission.body-free"],
+  releaseImpact: "minor",
+});
+
+function recordAdmission(
+  log: ServerLogSink,
+  correlationId: string | undefined,
+  reason: OpenCodeRuntimeAdmissionRefusal | undefined,
+): void {
+  log.write(
+    activityLogEvent(
+      OPENCODE_RUNTIME_ADMISSION_OPERATION,
+      {
+        correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+        level: reason === undefined ? "info" : "warn",
+      },
+      {
+        outcome: reason === undefined ? "admitted" : "refused",
+        completeness: "complete",
+        loss: "none",
+        ...(reason === undefined ? {} : { reason }),
+      },
+    ),
+  );
+}
+
+/** What an owner signs for one runtime package. */
+export interface OpenCodeRuntimeApprovalBody {
+  readonly schemaVersion: 1;
+  readonly kind: typeof OPENCODE_RUNTIME_APPROVAL_KIND;
+  readonly target: NpmLaneOpenCodeTarget;
+  readonly packageName: string;
+  readonly upstream: {
+    readonly version: string;
+    readonly tag: string;
+    readonly commit: string;
+    readonly rawSchemaSha256: string;
+  };
+  readonly payload: {
+    readonly executableTreeSha256: string;
+    readonly licenseSha256: string;
+    readonly sbomSha256: string;
+  };
+  /** The compiled pin the release was measured against; its surface must be this build's. */
+  readonly qualifiedAgainst: {
+    readonly version: string;
+    readonly protocolSurfaceSha256: string;
+  };
+}
+
+const BODY_KEYS = [
+  "kind",
+  "packageName",
+  "payload",
+  "qualifiedAgainst",
+  "schemaVersion",
+  "target",
+  "upstream",
+];
+const UPSTREAM_KEYS = ["commit", "rawSchemaSha256", "tag", "version"];
+const PAYLOAD_KEYS = ["executableTreeSha256", "licenseSha256", "sbomSha256"];
+const QUALIFIED_KEYS = ["protocolSurfaceSha256", "version"];
+const TARGETS: ReadonlySet<unknown> = new Set(["macos-arm64", "macos-x64", "windows-x64"]);
+
+function recordOf(value: unknown, keys: readonly string[]): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const actual = Object.keys(value).sort((left, right) => left.localeCompare(right, "en-US"));
+  const expected = [...keys].sort((left, right) => left.localeCompare(right, "en-US"));
+  const exact =
+    actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+  return exact ? (value as Record<string, unknown>) : undefined;
+}
+
+function digests(record: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.every((key) => typeof record[key] === "string" && DIGEST.test(record[key]));
+}
+
+function validUpstream(value: unknown): boolean {
+  const upstream = recordOf(value, UPSTREAM_KEYS);
+  return (
+    upstream !== undefined &&
+    typeof upstream.version === "string" &&
+    PLAIN_VERSION.test(upstream.version) &&
+    upstream.tag === `v${upstream.version}` &&
+    typeof upstream.commit === "string" &&
+    COMMIT.test(upstream.commit) &&
+    digests(upstream, ["rawSchemaSha256"])
+  );
+}
+
+function validQualification(value: unknown): boolean {
+  const qualified = recordOf(value, QUALIFIED_KEYS);
+  return (
+    qualified !== undefined &&
+    typeof qualified.version === "string" &&
+    PLAIN_VERSION.test(qualified.version) &&
+    digests(qualified, ["protocolSurfaceSha256"])
+  );
+}
+
+function validIdentity(body: Record<string, unknown>): boolean {
+  return (
+    body.schemaVersion === 1 &&
+    body.kind === OPENCODE_RUNTIME_APPROVAL_KIND &&
+    TARGETS.has(body.target) &&
+    typeof body.packageName === "string" &&
+    body.packageName.length > 0
+  );
+}
+
+function validPayload(value: unknown): boolean {
+  const payload = recordOf(value, PAYLOAD_KEYS);
+  return payload !== undefined && digests(payload, PAYLOAD_KEYS);
+}
+
+/** The approval body, exactly in its version-1 shape, or undefined. */
+export function parseOpenCodeRuntimeApprovalBody(
+  value: unknown,
+): OpenCodeRuntimeApprovalBody | undefined {
+  const body = recordOf(value, BODY_KEYS);
+  if (body === undefined) return undefined;
+  const valid =
+    validIdentity(body) &&
+    validPayload(body.payload) &&
+    validUpstream(body.upstream) &&
+    validQualification(body.qualifiedAgainst);
+  return valid ? (body as unknown as OpenCodeRuntimeApprovalBody) : undefined;
+}
+
+function versionParts(version: string): readonly number[] {
+  return version.split(".").map(Number);
+}
+
+/** Whether plain version `left` orders after `right`. */
+export function isNewerOpenCodeVersion(left: string, right: string): boolean {
+  const [a, b] = [versionParts(left), versionParts(right)];
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
+
+function bodyRefusal(
+  body: OpenCodeRuntimeApprovalBody,
+  target: NpmLaneOpenCodeTarget,
+  compiled: NpmLaneRuntimeApproval,
+): OpenCodeRuntimeAdmissionRefusal | undefined {
+  if (body.target !== target || body.packageName !== compiled.packageName) {
+    return "target-mismatch";
+  }
+  if (
+    body.qualifiedAgainst.version !== OPENCODE_PINNED_VERSION ||
+    body.qualifiedAgainst.protocolSurfaceSha256 !== OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256 ||
+    compiled.upstreamVersion !== OPENCODE_PINNED_VERSION
+  ) {
+    return "qualification-mismatch";
+  }
+  return isNewerOpenCodeVersion(body.upstream.version, OPENCODE_PINNED_VERSION)
+    ? undefined
+    : "not-newer";
+}
+
+export interface OpenCodeRuntimeAdmissionInput {
+  readonly runtimeRoot: string;
+  readonly target: NpmLaneOpenCodeTarget;
+  readonly compiled: NpmLaneRuntimeApproval;
+  readonly log: ServerLogSink;
+  readonly correlationId?: string | undefined;
+  /** Hermetic test seam; production always trusts the keys compiled into keiko-security. */
+  readonly trustedKeys?: readonly OpenCodeRuntimeApprovalTrustedKey[] | undefined;
+}
+
+function readApprovalDocument(path: string): unknown {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) return undefined;
+  if (!stat.isFile() || stat.size > OPENCODE_RUNTIME_APPROVAL_MAX_BYTES) {
+    throw new TypeError("runtime approval is not a bounded regular file");
+  }
+  return JSON.parse(readFileSync(path, "utf8")) as unknown;
+}
+
+type ApprovalDocument =
+  | { readonly kind: "absent" }
+  | { readonly kind: "read"; readonly document: unknown }
+  | { readonly kind: "unreadable" };
+
+function approvalDocument(runtimeRoot: string): ApprovalDocument {
+  try {
+    const document = readApprovalDocument(join(runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE));
+    return document === undefined ? { kind: "absent" } : { kind: "read", document };
+  } catch {
+    // A link, an oversized file or text that is not JSON approves nothing; the refusal is logged.
+    return { kind: "unreadable" };
+  }
+}
+
+type VerifiedBody =
+  | { readonly ok: true; readonly body: OpenCodeRuntimeApprovalBody }
+  | { readonly ok: false; readonly reason: OpenCodeRuntimeAdmissionRefusal };
+
+function verifiedBody(input: OpenCodeRuntimeAdmissionInput, document: unknown): VerifiedBody {
+  const trust = verifyOpenCodeRuntimeApproval(
+    document,
+    input.trustedKeys ?? KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS,
+  );
+  if (!trust.ok) return { ok: false, reason: trust.reason };
+  const body = parseOpenCodeRuntimeApprovalBody(trust.approval);
+  if (body === undefined) return { ok: false, reason: "approval-malformed" };
+  const refusal = bodyRefusal(body, input.target, input.compiled);
+  return refusal === undefined ? { ok: true, body } : { ok: false, reason: refusal };
+}
+
+/**
+ * The approval a runtime package is verified against. Without an approval file it is the compiled
+ * one. A signed approval that holds replaces only the OpenCode identity (version, payload, license,
+ * SBOM, raw schema) and keeps every compiled helper pin; one that does not hold is logged and the
+ * compiled approval stays, so the package is judged exactly as before.
+ */
+export function npmLaneApprovalForPackage(
+  input: OpenCodeRuntimeAdmissionInput,
+): NpmLaneRuntimeApproval {
+  const read = approvalDocument(input.runtimeRoot);
+  if (read.kind === "absent") return input.compiled;
+  const verified =
+    read.kind === "read"
+      ? verifiedBody(input, read.document)
+      : ({ ok: false, reason: "unreadable" } as const);
+  if (!verified.ok) {
+    recordAdmission(input.log, input.correlationId, verified.reason);
+    return input.compiled;
+  }
+  const { body } = verified;
+  const compiledPin = openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION);
+  rememberSignedOpenCodeRuntime(
+    {
+      version: body.upstream.version,
+      tag: body.upstream.tag,
+      commit: body.upstream.commit,
+      rawSchemaSha256: body.upstream.rawSchemaSha256,
+      protocolSurfaceSha256: OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256,
+      ...(compiledPin?.decidesNestedEffects === undefined
+        ? {}
+        : { decidesNestedEffects: compiledPin.decidesNestedEffects }),
+    },
+    OPENCODE_PINNED_VERSION,
+  );
+  recordAdmission(input.log, input.correlationId, undefined);
+  return {
+    ...input.compiled,
+    upstreamVersion: body.upstream.version,
+    protocolSchemaSha256: body.upstream.rawSchemaSha256,
+    executableTreeSha256: body.payload.executableTreeSha256,
+    licenseSha256: body.payload.licenseSha256,
+    sbomSha256: body.payload.sbomSha256,
+  };
+}

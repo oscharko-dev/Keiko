@@ -7,7 +7,7 @@ import {
   RETAINED_SCHEDULE_MAX,
   UNADMITTED_AUTOMATION_PREDICATE,
 } from "./opencodeAutomationRows.js";
-import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import { runsUnderPinnedContracts } from "./opencodeRuntimeVersions.js";
 
 import type {
   EditEntryResult,
@@ -285,7 +285,7 @@ function schedulesOf(
   manifest: RetainedSessionManifest,
 ): readonly RetainedSchedule[] {
   if (manifest.scheduleModes === undefined) return [];
-  if (manifest.runtimeVersion !== OPENCODE_PINNED_VERSION) return removedSchedules(manifest);
+  if (!runsUnderPinnedContracts(manifest.runtimeVersion)) return removedSchedules(manifest);
   return readSchedules(database, manifest);
 }
 

@@ -1255,6 +1255,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "coding-runtime-signed-admission",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: ["coding-runtime.signed-runtime-admission"],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["coding-runtime.signed-runtime-admission"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["coding-runtime.signed-runtime-admission"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["coding-runtime.signed-runtime-admission"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "github-connection-custody",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

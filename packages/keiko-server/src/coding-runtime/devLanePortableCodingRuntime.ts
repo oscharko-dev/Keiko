@@ -4,6 +4,8 @@ import {
   type PortableSidecarTreeAttestation,
 } from "@oscharko-dev/keiko-security/portable-tree-attestation";
 import { bindSecurityLogCorrelation } from "@oscharko-dev/keiko-security";
+import type { OpenCodeRuntimeApprovalTrustedKey } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
+import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -22,6 +24,7 @@ import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
 import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
+import { npmLaneApprovalForPackage } from "./opencodeRuntimeAdmission.js";
 import {
   NPM_LANE_RETIRED_EXECUTABLE_TREES,
   NPM_LANE_RUNTIME_APPROVALS,
@@ -113,6 +116,10 @@ export interface DevLaneOpenCodeDiscoveryInput {
   readonly npmLaneApprovals?: Readonly<Partial<Record<string, NpmLaneRuntimeApproval>>> | undefined;
   /** Hermetic test seam for the retired executable trees a refusal names as outdated. */
   readonly npmLaneRetiredTrees?: ReadonlySet<string> | undefined;
+  /** Hermetic test seam for the keys a signed runtime approval must carry (#4679). */
+  readonly runtimeApprovalTrustedKeys?: readonly OpenCodeRuntimeApprovalTrustedKey[] | undefined;
+  /** Where a signed runtime approval's admission or refusal is recorded; the process sink by default. */
+  readonly activityLog?: ServerLogSink | undefined;
 }
 
 export function devLaneEnvEnabled(value: string | undefined): boolean {
@@ -197,12 +204,18 @@ export function discoverNpmLaneOpenCode(
   try {
     const packageRoot = npmLaneRuntimePackageRoot(input.env, approval.packageName);
     if (packageRoot === undefined) return { outcome: "inactive" };
-    return discoverNpmLanePackage(
-      join(packageRoot, NPM_LANE_RUNTIME_DIR),
+    const runtimeRoot = join(packageRoot, NPM_LANE_RUNTIME_DIR);
+    // An owner-signed approval in the package may name a newer OpenCode (#4679); without one, or
+    // when it does not hold, the compiled approval judges the package exactly as before.
+    const admitted = npmLaneApprovalForPackage({
+      runtimeRoot,
       target,
-      approval,
-      input.npmLaneRetiredTrees,
-    );
+      compiled: approval,
+      log: input.activityLog ?? processServerLogSink(),
+      correlationId: input.correlationId,
+      trustedKeys: input.runtimeApprovalTrustedKeys,
+    });
+    return discoverNpmLanePackage(runtimeRoot, target, admitted, input.npmLaneRetiredTrees);
   } catch (error) {
     // A verification that cannot be completed (an unreadable file, a directory that changed under
     // the walk) is a refusal, and the reason it could not be completed is evidence of its own.

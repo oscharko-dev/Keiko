@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ab71ca7b16fddac3af61fb82d445a74f079d97c8fb7b1b75daa073d93e94ff43"
+    "catalogDigest": "f2c3d6c4c432a6fa0af1e17773dd19144ecc31655c326914ccf435cb18dc0450"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 811,
-    "proofCount": 837,
-    "resolvedProofCount": 837,
-    "failureClassCount": 438,
+    "operationCount": 812,
+    "proofCount": 838,
+    "resolvedProofCount": 838,
+    "failureClassCount": 439,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -549,6 +549,7 @@
         "coding-runtime.schedule.wake",
         "coding-runtime.session-continuity",
         "coding-runtime.sidecar-session.bound",
+        "coding-runtime.signed-runtime-admission",
         "coding-runtime.skill-discovery",
         "coding-runtime.task-replacement",
         "coding-runtime.tool-authority.denied",
@@ -1045,6 +1046,7 @@
     "github-pod-lifecycle": ["bff.dependency-failure"],
     "coding-runtime-knowledge-pod": ["tools-workflows.dependency-failure"],
     "coding-runtime-memory-recall": ["tools-workflows.dependency-failure"],
+    "coding-runtime-signed-admission": ["tools-workflows.dependency-failure"],
     "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
@@ -2223,6 +2225,9 @@
     ],
     "coding-runtime.sidecar-session.bound.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.test.ts"
+    ],
+    "coding-runtime.signed-runtime-admission.body-free": [
+      "packages/keiko-server/src/coding-runtime/opencodeRuntimeAdmission.test.ts"
     ],
     "coding-runtime.skill-discovery.emitted-line": [
       "packages/keiko-server/src/coding-runtime/productionAuxiliaryPorts.test.ts"
