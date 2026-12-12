@@ -1318,3 +1318,12 @@ The German optional widget catalog now addresses readers of the help guides info
 of the interface does. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
 The three records were renewed from a clean clone of `420b6d4be`; the Editor bundle record did not
 change. The captures showed no visible change and were kept as committed.
+
+## Paired evidence browser — 2026-12-12 (#4650)
+
+Since #4673 the workspace routes need a paired browser session. This suite did not pair, so six of
+its nine Chromium cases failed before their first assertion; the required run selects only the
+real-BFF outage case, which pairs by itself. The suite now starts from the shared paired browser
+state. All nine cases passed in the Linux gates image with Node 26.13.1. The three records were
+renewed from a clean clone of `fd527807c`. A pixel comparison of all 14 captures with the committed
+ones found no visible change, so the committed captures were kept.
