@@ -1,4 +1,4 @@
-// Public, content-free lifecycle boundary for the singleton Coding Workbench runtime (#2256).
+// Public, content-free lifecycle boundary for the Coding Workbench runtime.
 // POST CSRF and JSON content-type enforcement is centralized in server.ts.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -63,11 +63,8 @@ import {
 } from "../routes.js";
 import { startSseHeartbeat, openSseResponse } from "../sse.js";
 import { writeSseFrame } from "../sse-write.js";
-import type { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
-import type {
-  CodingRuntimeOrchestrator,
-  CodingRuntimeStartResult,
-} from "./codingRuntimeOrchestrator.js";
+import type { CodingRunEvents, CodingRunHost } from "./codingRunHost.js";
+import type { CodingRuntimeStartResult } from "./codingRuntimeOrchestratorTypes.js";
 import type { ScheduleControlReason } from "./codingScheduledWakes.js";
 import { openCodeSelectableAgents } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
@@ -230,8 +227,8 @@ function runtimeRefusalErrorKind(reason: RuntimeMutationRefusalReason): Activity
 }
 
 interface RuntimeDeps {
-  readonly orchestrator: CodingRuntimeOrchestrator;
-  readonly eventHub: CodingRuntimeEventHub;
+  readonly orchestrator: CodingRunHost;
+  readonly eventHub: CodingRunEvents;
 }
 
 // KEIKO-0534: helper wrappers now accept the request's correlation id so 4xx/404/503 error
@@ -483,7 +480,7 @@ function requireMutationAuthority(
 function admittedMutation(
   deps: UiHandlerDeps,
   ctx: RouteContext,
-  orchestrator: CodingRuntimeOrchestrator,
+  orchestrator: CodingRunHost,
   snapshot: CodingWorkbenchRuntimeSnapshot,
 ): RouteResult {
   holdAppSessionForCodingRun(deps, ctx.req, snapshot, (id) => orchestrator.getSnapshot(id));
@@ -496,10 +493,10 @@ async function mutation(
   runId: string | undefined,
   operationName: RuntimeMutationOperationName,
   invoke: (
-    runtime: CodingRuntimeOrchestrator,
+    runtime: CodingRunHost,
     body: unknown,
     correlationId?: string,
-  ) => ReturnType<CodingRuntimeOrchestrator["start"]>,
+  ) => ReturnType<CodingRunHost["start"]>,
   concealment?: MutationConcealment,
 ): Promise<RouteResult> {
   const denied = requireMutationAuthority(ctx, deps, runId, concealment);
@@ -971,7 +968,7 @@ export function handleCodingRuntimeMcpAuthorizationCancel(
 async function mcpAuthorizationRoute(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  act: (orchestrator: CodingRuntimeOrchestrator, runId: string, body: unknown) => Promise<unknown>,
+  act: (orchestrator: CodingRunHost, runId: string, body: unknown) => Promise<unknown>,
 ): Promise<RouteResult> {
   const runId = ctx.params.runId;
   const denied = requireMutationAuthority(ctx, deps, runId);
@@ -1203,7 +1200,7 @@ function subscribeCodingRuntimeEvents(
 export function openCodingRuntimeSse(
   res: ServerResponse,
   req: IncomingMessage,
-  eventHub: CodingRuntimeEventHub,
+  eventHub: CodingRunEvents,
   runId: string,
   lastEventId: string | undefined,
 ): void {

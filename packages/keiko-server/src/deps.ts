@@ -500,7 +500,7 @@ import {
   type CodingRuntimeEvidenceAggregator,
 } from "./coding-runtime/codingRuntimeEvidenceAggregator.js";
 import type { CodingRuntimeEventHub } from "./coding-runtime/codingRuntimeEventHub.js";
-import type { CodingRuntimeOrchestrator } from "./coding-runtime/codingRuntimeOrchestrator.js";
+import type { CodingWorkbenchRuntimeControl } from "./coding-runtime/codingRunHost.js";
 import type { CodingScheduledWakes } from "./coding-runtime/codingScheduledWakes.js";
 import {
   createCodingRuntimeProjectMemoryPort,
@@ -1088,7 +1088,7 @@ export interface UiHandlerDeps
   readonly codingRuntimeSnapshotStore?: CodingRuntimeSnapshotStore | undefined;
   readonly codingRuntimeEvidenceAggregator?: CodingRuntimeEvidenceAggregator | undefined;
   /** Optional singleton lifecycle aggregate; runtime routes fail closed when it is not composed. */
-  readonly codingRuntimeOrchestrator?: CodingRuntimeOrchestrator | undefined;
+  readonly codingRuntimeOrchestrator?: CodingWorkbenchRuntimeControl | undefined;
   /** Scheduled continuations of Coding History tasks (#4271); absent without retained sessions. */
   readonly codingScheduledWakes?: CodingScheduledWakes | undefined;
   /** Server-owned bounded replay/fan-out source for the runtime SSE route. */
