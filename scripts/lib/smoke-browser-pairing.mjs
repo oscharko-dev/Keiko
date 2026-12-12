@@ -16,23 +16,25 @@ const APP_SESSION_COOKIE = /^keiko_coding_app_session=.+/u;
  * and a keep-alive socket the launched server closed meanwhile is then reused for the next request,
  * which fails with ECONNRESET before it reaches the server (#4673).
  */
-export async function loadLauncherAttestation(repoRoot) {
+async function loadLauncherAttestation(repoRoot) {
   const { mintLauncherPairingAttestation } = await import(
     pathToFileURL(join(repoRoot, "packages", "keiko-server", "dist", "index.js")).href
   );
   return mintLauncherPairingAttestation;
 }
 
-/** Reserves a free loopback TCP port for `keiko ui`; the listener is closed before it resolves. */
-export async function reserveLoopbackPort() {
+/**
+ * Reserves a free loopback TCP port for `keiko ui`: it resolves only after the reserving listener's
+ * own close callback, so the port is free when the UI binds it.
+ */
+export async function reserveLoopbackPort({ createListener = createServer } = {}) {
   return await new Promise((resolvePort, reject) => {
-    const server = createServer();
+    const server = createListener();
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (address === null || typeof address === "string") {
-        server.close();
-        reject(new Error("could not reserve a loopback TCP port for keiko ui"));
+        server.close(() => reject(new Error("could not reserve a loopback TCP port for keiko ui")));
         return;
       }
       server.close((error) => (error ? reject(error) : resolvePort(address.port)));
