@@ -321,9 +321,8 @@ describe("useCodingWorkbenchRuntimeRefreshEffects", () => {
       await pass(60);
       // 2 s, 8 s and 30 s after the previous answer, never faster.
       expect(reads).toBe(5);
-      // The window also asks which run is live, quietly: its own run may be the stale part.
-      expect(refreshRun).toHaveBeenCalledTimes(3);
-      expect(refreshRun).toHaveBeenCalledWith(true);
+      // The finished run stays on screen: nothing reads the other run in its place.
+      expect(refreshRun).not.toHaveBeenCalled();
       // The other run ends: the next answer is current, and the reads end with it.
       serverAnchored = false;
       await pass(30);

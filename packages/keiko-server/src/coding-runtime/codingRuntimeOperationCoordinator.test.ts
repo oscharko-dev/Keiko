@@ -1843,23 +1843,53 @@ describe("CodingRuntimeOperationCoordinator turn revert", () => {
       expect(revertState).toHaveBeenCalledTimes(2);
     });
 
-    it("tells the read when the run stops taking an undo while it runs", async () => {
-      let live: "running" | "stopping" = "running";
+    // An approval the model asks for during the read leaves the run alive: a failed read is then a
+    // failure. Only an end, or another run in its place, overtakes it.
+    it.each([
+      ["paused", false],
+      ["awaiting-approval", false],
+      ["stopping", true],
+      ["cancelled", true],
+      ["recovery-required", true],
+    ] as const)(
+      "tells the read whether a run that is now %s has ended: %s",
+      async (next, expected) => {
+        let live: CodingRuntimeSnapshot["state"] = "running";
+        const seen: (boolean | undefined)[] = [];
+        const revertState = vi.fn((_runId: string, ended?: () => boolean) => {
+          seen.push(ended?.());
+          live = next;
+          seen.push(ended?.());
+          return Promise.resolve(undefined);
+        });
+        const subject = coordinator({
+          taskDispatcher: dispatcher({ revertState }),
+          current: () => ({ ...runningSnapshot(), state: live }),
+        });
+
+        await expect(subject.revertState("run-1")).resolves.toBeUndefined();
+
+        expect(seen).toEqual([false, expected]);
+      },
+    );
+
+    it("never calls a run held for undo ended", async () => {
       const seen: (boolean | undefined)[] = [];
-      const revertState = vi.fn((_runId: string, offered?: () => boolean) => {
-        seen.push(offered?.());
-        live = "stopping";
-        seen.push(offered?.());
-        return Promise.resolve(undefined);
-      });
+      const held = { ...runningSnapshot(), state: "succeeded" as const };
       const subject = coordinator({
-        taskDispatcher: dispatcher({ revertState }),
-        current: () => ({ ...runningSnapshot(), state: live }),
+        taskDispatcher: dispatcher({
+          revertState: (_runId: string, ended?: () => boolean) => {
+            seen.push(ended?.());
+            return Promise.resolve(undefined);
+          },
+        }),
+        current: () => undefined,
+        held: () => held,
       });
 
-      await expect(subject.revertState("run-1")).resolves.toBeUndefined();
+      await subject.revertState("run-1");
 
-      expect(seen).toEqual([true, false]);
+      expect(seen).toEqual([false]);
     });
 
     it("is absent for another run's id and for a runtime that offers none", async () => {

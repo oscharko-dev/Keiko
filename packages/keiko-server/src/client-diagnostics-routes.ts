@@ -1923,7 +1923,7 @@ export const CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE = {
   failure: 60,
   // Two full pages. One page with five open Workbenches wants to send about 210 routine reports a
   // minute and one person with a single run 85 (Activity Log, 2026-12-12); at 60 the log lost
-  // evidence in ordinary use. The browser holds each page to half of this.
+  // evidence in ordinary use. The browser sends at most 240 per page and fixed minute.
   routine: 480,
   loss: 60,
 } as const;

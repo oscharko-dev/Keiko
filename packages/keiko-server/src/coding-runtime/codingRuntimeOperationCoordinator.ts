@@ -333,6 +333,14 @@ const FOLLOW_UP_STATES: ReadonlySet<CodingRuntimeSnapshot["state"]> = new Set([
   "running",
   "paused",
 ]);
+const ENDED_STATES: ReadonlySet<CodingRuntimeSnapshot["state"]> = new Set([
+  "stopping",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "taken-over",
+  "recovery-required",
+]);
 const HELD_STATES: ReadonlySet<CodingRuntimeSnapshot["state"]> = new Set(
   CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES,
 );
@@ -767,9 +775,21 @@ export class CodingRuntimeOperationCoordinator {
 
   /** The counts the Workbench shows beside the undo control; absent when no undo is available. */
   public revertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
-    const offered = (): boolean => this.revertTarget(runId) !== undefined;
-    if (!offered()) return Promise.resolve(undefined);
-    return this.deps.taskDispatcher.revertState?.(runId, offered) ?? Promise.resolve(undefined);
+    if (this.revertTarget(runId) === undefined) return Promise.resolve(undefined);
+    return (
+      this.deps.taskDispatcher.revertState?.(runId, () => this.runEnded(runId)) ??
+      Promise.resolve(undefined)
+    );
+  }
+
+  /**
+   * Whether the run is stopping, has ended without being held for undo, or was replaced. A run that
+   * waits for an approval takes no undo either, but it is alive: its failures stay failures.
+   */
+  private runEnded(runId: string): boolean {
+    if (this.deps.held?.()?.runId === runId) return false;
+    const current = this.deps.current();
+    return current?.runId !== runId || ENDED_STATES.has(current.state);
   }
 
   /** The live run, or the settled run held for undo, an undo or restore acts on. */

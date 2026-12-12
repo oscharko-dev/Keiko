@@ -304,7 +304,7 @@ export interface OpenCodeRevertRunPort {
   ) => Promise<CodingRuntimeRevertResult>;
   readonly revertState: (
     runId: string,
-    offered?: () => boolean,
+    ended?: () => boolean,
   ) => Promise<CodingRuntimeRevertState | undefined>;
   /**
    * Makes an undo the human left staged final (`session.revert.commit`) when the post-completion
@@ -318,7 +318,7 @@ export interface OpenCodeRevertRunPort {
 export function createOpenCodeRevertRunPort(ports: OpenCodeRevertPorts): OpenCodeRevertRunPort {
   return {
     revertTurn: (runId, action, correlationId) => revertTurn(ports, runId, action, correlationId),
-    revertState: (runId, offered) => revertState(ports, runId, offered),
+    revertState: (runId, ended) => revertState(ports, runId, ended),
     commitStagedRevert: (runId) => commitStagedRevert(ports, runId),
   };
 }
@@ -1108,7 +1108,7 @@ function heldRevertState(
 async function revertState(
   ports: OpenCodeRevertPorts,
   runId: string,
-  offered: () => boolean = (): boolean => true,
+  ended: () => boolean = (): boolean => false,
 ): Promise<CodingRuntimeRevertState | undefined> {
   const run = ports.readyRun(runId);
   if (run === undefined) return undefined;
@@ -1128,7 +1128,7 @@ async function revertState(
       ...(incomplete ? { indexIncomplete: true } : {}),
     };
   } catch (error) {
-    if (readOvertaken(ports, run, interrupts, offered)) return undefined;
+    if (readOvertaken(ports, run, interrupts, ended)) return undefined;
     recordRevertRefusal(ports, runId, "state", "revert-failed", undefined, error);
     return undefined;
   }
@@ -1139,16 +1139,16 @@ async function revertState(
  * the runtime under it) ends like a read of a run that is gone: no counts and no failure, since
  * nothing was reverted (#4119). So does a read the stop's interrupt of the still streaming session
  * overtook, before the disposal (#3907). A person's Stop ends the process some 50 ms before the run
- * counts as gone here, and each Stop left a false warning (Activity Log, 2026-12-12): `offered`
+ * counts as gone here, and each Stop left a false warning (Activity Log, 2026-12-12): `ended`
  * already knows then.
  */
 function readOvertaken(
   ports: OpenCodeRevertPorts,
   run: OpenCodeRevertRun,
   interrupts: number,
-  offered: () => boolean,
+  ended: () => boolean,
 ): boolean {
-  return !offered() || ports.readyRun(run.runId) !== run || interruptOvertook(run, interrupts);
+  return ended() || ports.readyRun(run.runId) !== run || interruptOvertook(run, interrupts);
 }
 
 /** Whether an interrupt was running, or began and ended, since the run's `interruptSeq` was `seen`. */

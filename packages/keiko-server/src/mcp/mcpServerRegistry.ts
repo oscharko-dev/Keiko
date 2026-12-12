@@ -169,10 +169,15 @@ function repeatsRecordedRead(
   load: McpServerRegistryLoad,
   digest: string | undefined,
 ): boolean {
-  if (load.state === "refused" || correlationId === UNKNOWN_CORRELATION_ID) return false;
+  if (correlationId === UNKNOWN_CORRELATION_ID) return false;
   const reads = recordedReads.get(activityLog) ?? new Map<string, string>();
   recordedReads.set(activityLog, reads);
   const request = `${consumer}:${correlationId}`;
+  if (load.state === "refused") {
+    // The refusal is the request's last line now: the registry it reads next is recorded again.
+    reads.delete(request);
+    return false;
+  }
   const content = `${load.state}:${digest ?? ""}`;
   const repeated = reads.get(request) === content;
   reads.delete(request);

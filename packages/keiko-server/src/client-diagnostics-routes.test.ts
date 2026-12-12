@@ -3882,8 +3882,11 @@ it("admits a final loss flush after both ordinary budgets are exhausted", async 
   const now = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
   const before = activityLogLossCounters()["client-post-throttled"];
   try {
-    for (const metadata of [{}, { selectDismissal: { reason: "escape", focus: "trigger" } }]) {
-      for (let index = 0; index < CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE.routine; index += 1) {
+    for (const [budget, metadata] of [
+      ["failure", {}],
+      ["routine", { selectDismissal: { reason: "escape", focus: "trigger" } }],
+    ] as const) {
+      for (let index = 0; index < CLIENT_DIAGNOSTIC_REPORTS_PER_MINUTE[budget]; index += 1) {
         expect(
           (
             await handleClientDiagnosticIngest(

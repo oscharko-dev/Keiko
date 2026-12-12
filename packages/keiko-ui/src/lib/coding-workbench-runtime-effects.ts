@@ -203,7 +203,7 @@ export function useCodingWorkbenchRuntimeRefreshEffects({
   useRunRereadOnReturn(refreshRun);
   usePostRunDescriptionRefresh(state.run.value, refreshRun);
   useRuntimeReadinessRetry(state.runtime.status, refreshRuntime);
-  useAnchoredReadinessReread(state, refreshRuntime, refreshRun);
+  useAnchoredReadinessReread(state, refreshRuntime);
 }
 
 /** Waits before each re-read of a failed runtime readiness; after the last one the failure stays. */
@@ -307,13 +307,13 @@ const ANCHORED_READINESS_REREAD_DELAYS_MS: readonly number[] = [0, 2_000, 8_000,
  * That answer can be anchored again, because another run of the installation is live. Every read
  * clears the value first, so an unbounded re-read here repeats as fast as the server answers: five
  * windows sent 2,863 reads in 12 s (Activity Log, 2026-12-12). Further reads are therefore spaced
- * out, and each one also asks quietly which run is live, since this window's own run may be the
- * stale part. The first answer that is not anchored, or a live run in this window, ends it.
+ * out. The first answer that is not anchored, or a live run in this window, ends them. The window
+ * keeps its own finished run on screen meanwhile: the other run is read when the person returns to
+ * the window (`useRunRereadOnReturn`), never swapped in while they may be reading the result.
  */
 function useAnchoredReadinessReread(
   state: CodingWorkbenchRuntimeState,
   refreshRuntime: () => Promise<void>,
-  refreshRun: (quiet?: boolean) => Promise<void>,
 ): void {
   const attempts = useRef(0);
   const answer = state.runtime.value;
@@ -327,7 +327,6 @@ function useAnchoredReadinessReread(
     const attempt = attempts.current;
     const reread = (): void => {
       attempts.current = attempt + 1;
-      if (attempt > 0) void refreshRun(true);
       void refreshRuntime();
     };
     const delay =
@@ -340,7 +339,7 @@ function useAnchoredReadinessReread(
     return (): void => {
       window.clearTimeout(timer);
     };
-  }, [answer, runSettled, refreshRun, refreshRuntime]);
+  }, [answer, runSettled, refreshRuntime]);
 }
 
 /**

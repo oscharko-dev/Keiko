@@ -2745,11 +2745,11 @@ describe("turn revert admission (B3, S04)", () => {
       ]),
     );
 
-    const offered = (): boolean => true;
-    await expect(dispatcher.revertState?.("run-r", offered)).resolves.toEqual(state);
+    const ended = (): boolean => false;
+    await expect(dispatcher.revertState?.("run-r", ended)).resolves.toEqual(state);
     await expect(dispatcher.revertState?.("run-codex")).resolves.toBeUndefined();
     await expect(dispatcher.revertState?.("run-missing")).resolves.toBeUndefined();
-    expect(revertState).toHaveBeenCalledExactlyOnceWith("run-r", offered);
+    expect(revertState).toHaveBeenCalledExactlyOnceWith("run-r", ended);
   });
 
   it("exposes revert on the OpenCode turn port only when the run port offers it", () => {

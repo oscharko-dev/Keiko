@@ -126,6 +126,12 @@ describe("the operator's MCP server registry file (#3903)", () => {
     read("request-1");
     read("request-1");
     expect(records).toHaveLength(7);
+    // The same registry as before the refusal is news again: the last line says refused.
+    writeRegistry(dir, JSON.stringify(REGISTRY));
+    expect(read("request-1")).toBe(2);
+    read("request-1");
+    expect(records).toHaveLength(8);
+    expect(records.at(-1)?.extra).toMatchObject({ state: "loaded", serverCount: 2 });
   });
 
   it("records every read that no request can be named for", () => {
