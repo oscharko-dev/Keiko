@@ -251,6 +251,8 @@ import { useSelectionMismatchRecovery } from "./useSelectionMismatchRecovery";
 import { useRefreshOnWindowReturn } from "../cards/git-client/useRepositoryStatusRefresh";
 import { useCodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
 import { CodingWorkbenchIssueIntake } from "./CodingWorkbenchIssueIntake";
+import { CodingWorkbenchJiraIssueHint } from "./CodingWorkbenchJiraIssueHint";
+import { jiraIssueSuggestion } from "./jiraIssueReference";
 import { CodingWorkbenchInfoPanel, type CodingWorkbenchInfoFact } from "./CodingWorkbenchInfoPanel";
 
 const EMPTY_WORKSPACE = {
@@ -2611,6 +2613,14 @@ function WorkbenchColumns(
           onCancel={issueIntake.cancel}
           onRetry={(): void => composerHandle.current?.submit()}
           repositoryPath={repositoryRoot ?? ""}
+        />
+        <CodingWorkbenchJiraIssueHint
+          suggestion={
+            runIsActive
+              ? undefined
+              : jiraIssueSuggestion(taskIntent, connectors.menu.pods, connectors.jiraPodId)
+          }
+          onChoose={connectors.menu.onPodChange}
         />
         <CodexSubscriptionAuthCard state={state} actions={actions} />
         <RunWorkspaceMismatchNotice visible={runIsActive && runWorkspace.mismatched} />

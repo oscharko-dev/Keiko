@@ -1838,6 +1838,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.error.multiple-issues":
     "This prompt names several issues. Choose one primary issue for this task and send it again.",
   "codingWorkbench.issue.retry": "Try again",
+  "codingWorkbench.jiraIssue.hint":
+    "This task names Jira issue {key}. The Jira Pod “{pod}” can let the agent read it.",
+  "codingWorkbench.jiraIssue.use": "Use this Jira Pod",
   "codingWorkbench.issue.cancel": "Cancel",
   "codingWorkbench.issue.accepted": "Issue {issue} · base {baseRef}",
   "codingWorkbench.issue.error.invalid-reference":

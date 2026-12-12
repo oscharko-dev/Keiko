@@ -14,6 +14,8 @@ export interface PodChoice {
   readonly id: string;
   readonly name: string;
   readonly ready: boolean;
+  /** The Jira site this Pod reads, so a pasted issue link can name its Pod. */
+  readonly baseUrl?: string;
 }
 function podChoices(metadata: readonly AtlassianConnectorMetadata[]): readonly PodChoice[] {
   return metadata.flatMap((item) =>
@@ -23,6 +25,7 @@ function podChoices(metadata: readonly AtlassianConnectorMetadata[]): readonly P
           {
             id: item.livePod.podId,
             name: item.displayName,
+            baseUrl: item.baseUrl,
             ready:
               item.livePod.verificationStatus === "ok" &&
               !item.livePod.verificationInProgress &&

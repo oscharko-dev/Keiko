@@ -137,7 +137,9 @@ describe("the Jira Pod the person picks for the next run", () => {
     const { result } = renderHook(() => useCodingWorkbenchConnectors(list));
 
     await waitFor(() => expect(result.current.menu.loading).toBe(false));
-    expect(result.current.menu.pods).toEqual([{ id: READY_POD, name: "Unverified", ready: false }]);
+    expect(result.current.menu.pods).toEqual([
+      { id: READY_POD, name: "Unverified", ready: false, baseUrl: "https://jira.example.invalid" },
+    ]);
     expect(result.current.jiraPodId).toBeUndefined();
     expect(result.current.menu.boundPodId).toBeUndefined();
   });

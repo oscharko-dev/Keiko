@@ -41,3 +41,9 @@
     background: Canvas;
   }
 }
+.cmp-issue-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-normal);
+}

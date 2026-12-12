@@ -2529,6 +2529,9 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // Another window (a Chat answer) handed the Workbench a draft for a new task; the composer took
   // it alone or after the person's own words. Whether it appended only, never the text.
   "task-seeded",
+  // The person took the Jira Pod the composer offered for an issue the task names. Whether a link
+  // named the Pod's site or a bare key matched the only ready Pod; never the key or the site.
+  "jira-issue-pod-chosen",
   // An unpaired window held one of its secondary notices: the run status sentence names the
   // missing pairing once instead of every surface reporting its own failure. Closed notice only
   // (#3880).
@@ -2812,6 +2815,7 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly opened: boolean;
     }
   | { readonly interaction: "task-seeded"; readonly appended: boolean }
+  | { readonly interaction: "jira-issue-pod-chosen"; readonly fromLink: boolean }
   | { readonly interaction: "notice-held"; readonly notice: ClientCodingWorkbenchHeldNotice }
   | {
       readonly interaction: "run-identity-observed";
@@ -2935,6 +2939,7 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
     opened: (value) => typeof value === "boolean",
   },
   "task-seeded": { appended: (value) => typeof value === "boolean" },
+  "jira-issue-pod-chosen": { fromLink: (value) => typeof value === "boolean" },
   "notice-held": { notice: (value) => isSetMember(value, CODING_WORKBENCH_HELD_NOTICE_SET) },
   "run-identity-observed": {
     modelReported: (value) => typeof value === "boolean",
