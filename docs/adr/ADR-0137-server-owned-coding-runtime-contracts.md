@@ -297,7 +297,11 @@ answers `409 WORKBENCH_SLOT_UNAVAILABLE`. A start persists the verified workspac
 the digests of the binding and canonical root, and subsequent operations re-prove that binding by
 workspace id. The server routes capability and run-scoped requests by run identity. One local
 implementation of the run-host port owns runtime authority, supervision and per-run evidence. The
-Workbench keeps its selection and admission state. Process-wide startup recovery, orphan sweep
+Workbench keeps its selection and a serial admission lane. Reading an idle window allocates no
+run controller. A new run owns its controller, and its browser operations and content reads
+resolve by run id. Coding History checks the requested task's starting or executing run before
+completing it. A Jira input advances the originating run's revision after its prompt is persisted.
+Process-wide startup recovery, orphan sweep
 and scheduled continuations use the whole durable run ledger. Schedule controls use the live
 session owner or retained task even when the open Workbenches have no execution capacity.
 An acknowledged recovery stays addressable by run id and releases the workspace lifecycle guard.

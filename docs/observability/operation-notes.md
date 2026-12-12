@@ -1166,10 +1166,17 @@ recovery's whole predecessor chain is that task. A start of another task or in a
 releases the slot without lineage; the recovery's issue is re-attached only in its own task, and a
 start naming another issue is neither refused nor bound by it. A start whose first row cannot be
 written is refused as `runtime-failed` with a `coding-runtime.start` diagnostic (`stage=start:reason=snapshot-create`)
-under the run's correlation id, and the minted run is released (`manager.stop`, outcome `failed`), so
-the next start is admitted. Linked across two tasks, the CI-repair lineage refused
+under the run's correlation id. If authority was already minted, the host calls `manager.stop`
+with the outcome `failed`. An unproven stop retains the workspace and continuing-task reservations
+until the owning run can prove cleanup. A continuation's durable History binding commits with the
+successor row and the acknowledged predecessor releases. Linked across two tasks, the CI-repair lineage refused
 every model call of the new run (`git.ci-repair.budget` `invalid-binding`, then
 `coding-sidecar.gateway.rejected` `runtime-model-call-denied`) (#4666).
+
+A start whose workspace proof changes during preparation records the closed
+`stage=start-scope:reason=workspace-proof-changed` diagnostic under its run id and returns
+`workspace-selection-mismatch`. The workspace identity and branch stay out of this diagnostic.
+A competing checkout change reports the existing `RUN_ACTIVE` lifecycle refusal.
 
 A manual or scheduled continuation checks the same durable predecessor. Before acknowledgement,
 a start can report `active-run-conflict` and record `coding-runtime.start` with
@@ -1187,8 +1194,12 @@ A run ended by its native resource policy carries `native-memory-bound`, `native
 or `native-resource-monitor-unavailable` as the closed `failureCode` on `coding-runtime.run.settled`
 under its own correlation. An exit diagnostic can carry the same closed reason if the supervisor
 has reported it by the time the exit arrives. The run stays `recovery-required` when reap proof is
-unavailable. The record carries no process names, PIDs, or memory samples. ADR-0187 records the
-platform's accounting and enforcement.
+unavailable. The record carries no process names, PIDs, or memory samples. On Windows,
+`native-memory-bound` reflects commitment accounting on the run's owning Job Object.
+`native-process-bound` means a sample observed that Job's live count at its cap. The kernel
+enforces both caps between samples. A brief arrival at the process cap can pass unobserved, and a
+nested Job notification alone does not establish that the owning run reached its cap. ADR-0187
+records the platform policies and qualification cases.
 
 `runner.subscriber.failed` records an event listener failure under the runner's correlation with
 the closed `runner` lane and lifecycle `eventKind`, plus safe `frames` and `causeChain`. Event
@@ -1358,13 +1369,12 @@ request the Coding Workbench gave up on at its own client-side deadline (#4109):
 (`status`, `snapshot`, `start`, `approval`, `stop`, `takeover`, `retry`, `recovery-ack`, `pause`,
 `resume`, `follow-up`, `revert`, `inbox`, `research-revoke`, `question-answer`,
 `question-reject`) and `deadlineMs`, under the failed request's correlation id; a mutation that
-Stop preempted is not a timeout and is not reported. The deadlines come from measurements: 10 s for
-status and snapshot reads, 15 s for Stop, 180 s for start (a cold start is unmeasured) and 60 s for
-every other, unmeasured, mutation. A start that hit its deadline re-reads the run, because the
-server may have started it; when the client hung up before a run existed, the server creates none
-and records `coding-runtime.operation.refused` with the route-level reason `start-abandoned`, a
-reason never stored or sent as a failure code. Stop is never queued behind another mutation: it ends the client
-wait of the one in flight (no alert, no failure) and drops those still waiting, and stays enabled
+Stop preempted is excluded. Readiness, status and snapshot reads have a 10 s client deadline.
+Stop has 15 s and the remaining bounded controls have 60 s. Start and recovery Retry use the
+server's readiness and launch deadlines. When the caller cancels an admission before its run exists,
+the server records `coding-runtime.operation.refused` with the route reason `start-abandoned`.
+The browser reconciles a timed-out transport against the server's run state. Stop cancels the
+client wait of the mutation in flight, drops queued mutations, and stays enabled
 while another mutation is pending. Closed values and one duration only.
 
 `client.editor.line-ending.adopted` records, at info and on the routine budget, that the Editor's

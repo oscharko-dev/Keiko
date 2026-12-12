@@ -28,7 +28,16 @@ were limited to the first Workbench. Raising the configured limit initialized mo
 The server admits a start against the Workbench's verified selection and persists the workspace
 identity on the run with the digests of the binding and canonical root. Runtime operations
 re-prove that identity at their existing authority boundaries. The selection store serves
-interactive Workbench requests and governs the scope offered when starting a task.
+interactive Workbench requests and governs the scope offered when starting a task. Admission
+reserves the verified workspace and branch during asynchronous model and repository preparation.
+A competing branch switch returns `RUN_ACTIVE`. Immediately before minting authority, the host
+rechecks the captured workspace identity and branch. The first durable run row takes over the
+reservation. If the row cannot be written, the runtime must prove cleanup before releasing a
+reservation for which authority was already minted.
+
+Start and recovery Retry wait for the server's model readiness and native startup decisions.
+If the caller leaves during preparation, admission ends before minting authority. The Workbench's
+Stop action uses the same cancellation signal. An interrupted Retry keeps its acknowledged predecessor available.
 
 One local runtime host implements the transport-neutral run-host port. The host resolves
 capabilities, authorization, supervision, event delivery and evidence by run id. Gateway and tool
@@ -43,11 +52,16 @@ and verification runners admit work fairly across run ids. The host bounds Keiko
 run data and runner output. On supported desktop runtime paths, the native resource policy
 allocates a quarter of host physical memory and up to 1,024 live processes to one run.
 
-| Native runtime | Accounting and outcome |
-| -------------- | ---------------------- |
-| Windows Workbench | A Job Object applies hard limits to aggregate committed memory and active process count before launch. The supervisor uses the kernel's delivered memory notification threshold at fifteen sixteenths of the hard cap to settle sustained exhaustion. Hard-limit notifications are best-effort. The kernel still denies a commit or process creation beyond its hard limit. |
-| macOS Workbench | The supervisor observes the process count and sum of resident bytes for the run's verified members. A memory page counted by several members contributes to each member's RSS. Polls are scheduled a second apart after sampling. A sampled excess or unavailable observation ends the affected tree. Short peaks between readings can go unobserved. |
-| Linux community tier | The existing qualified namespace runtime confines and reaps its process tree. Native resource accounting and enforcement for this policy are unavailable on that platform (ADR-0183). |
+| Native runtime       | Accounting and outcome                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows Workbench    | Before launch, Windows sets hard Job Object limits on the aggregate virtual memory commitment and the number of live processes. The supervisor attributes memory exhaustion through the owning Job's notification-limit and peak commit accounting. It samples the owning Job's process count once a second and ends the run when the observed count reaches the cap. |
+| macOS Workbench      | The supervisor observes the process count and sum of resident bytes for the run's verified members. A memory page counted by several members contributes to each member's RSS. Polls are scheduled a second apart after sampling. A sampled excess or unavailable observation ends the affected tree. Short peaks between readings can go unobserved.                 |
+| Linux community tier | The existing qualified namespace runtime confines and reaps its process tree. Native resource accounting and enforcement for this policy are unavailable on that platform (ADR-0183).                                                                                                                                                                                 |
+
+Windows accounts for the run's committed virtual memory. The memory notification threshold is
+fifteen sixteenths of the hard cap. A momentary arrival at the process cap can occur between
+samples without a process-bound outcome. The kernel still enforces both caps between observations.
+A nested Job's notification alone cannot attribute a resource-bound outcome to the owning Job.
 
 The host reports a closed resource failure after the supervisor proves that the run's whole tree
 has exited. A run whose exit cannot be proved keeps its recovery state. Concurrent runs retain
@@ -55,7 +69,9 @@ their own limits and settlement paths.
 
 A process-wide scheduler resolves each retained task through its latest run and its re-proven
 workspace. A due continuation waits for available admission and for the task's current run or
-undo window to end. Operators can read and manage retained schedules while all open Workbenches
+undo window to end. While one admission waits, later polls can start newly due tasks on free
+Workbenches. The scheduler reserves the task across a pending start or schedule mutation, even when
+its selected Workbench changes. Operators can read and manage retained schedules while all open Workbenches
 are busy with other tasks. Startup reconciliation and orphan-state retention consult the whole
 run ledger.
 An interrupted run from a Workbench above a lowered limit reports `recovery-required` until
@@ -85,8 +101,12 @@ through one production BFF, on separate Git checkouts and on one shared Local ch
 verify workspace-specific tool results, overlapping turns and independent completion with a
 scripted local model. The shared case also checks the Git status and worktree inventory.
 Native resource tests use lowered fixture limits to exercise memory and process exhaustion while
-a concurrent peer completes. The signed macOS release and native Windows harnesses exercise the
-same two cases on the artifact that will run in production.
+a concurrent peer completes. The Windows relay development lane tests both cases against the
+same supervisor executable it uploads as the release-image candidate. Its process case reaches
+the configured cap without attempting a further association. A separate nested Job case
+checks that the owning run can finish when only a child Job reaches its own cap. The signed
+macOS release and Windows qualification harnesses target their staged helpers. The relay
+development proof supplies candidate evidence before release approval and platform qualification.
 The support scenario drives five run lifecycles through the persisted writer, selects one run's
 correlation and runs `keiko support analyze`.
 `tests/e2e/parallel-sessions-limit.spec.ts` exercises the five-window default for Workbenches and
