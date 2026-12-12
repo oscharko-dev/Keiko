@@ -135,6 +135,8 @@ export class CodingRuntimeUndoWindow {
   private window: OpenWindow | undefined;
   /** Runs whose window is closing: their staged undo commits and their runtime stops and retains. */
   private readonly ending = new Set<string>();
+  /** Every close or release still committing or stopping; a later close waits for them. */
+  private readonly endingWork = new Set<Promise<void>>();
 
   public constructor(private readonly deps: CodingRuntimeUndoWindowDeps) {}
 
@@ -202,17 +204,32 @@ export class CodingRuntimeUndoWindow {
   }
 
   /** Closes the open window, if any: commits a staged undo, then stops the held runtime. */
+  // Codex review of #4681: a close that finds the window already closing (its expiry began the
+  // stop) still waits for that stop, so a shutdown never lets shared services close under it.
   public async close(reason: UndoWindowCloseReason): Promise<void> {
     const window = this.window;
-    if (window === undefined) return;
-    this.window = undefined;
-    clearTimeout(window.timer);
-    await this.end(window, reason);
+    if (window !== undefined) {
+      this.window = undefined;
+      clearTimeout(window.timer);
+      void this.track(this.end(window, reason));
+    }
+    await this.settled();
   }
 
   /** Stops a held runtime whose settlement cannot open an undo window. */
   public async release(runId: string, reason: UndoWindowCloseReason): Promise<void> {
-    await this.end({ runId, openedAtMs: this.deps.now(), timer: undefined }, reason);
+    await this.track(this.end({ runId, openedAtMs: this.deps.now(), timer: undefined }, reason));
+  }
+
+  /** Resolves once every close and release begun so far has finished. `end` never rejects. */
+  private async settled(): Promise<void> {
+    while (this.endingWork.size > 0) await Promise.all([...this.endingWork]);
+  }
+
+  private track(work: Promise<void>): Promise<void> {
+    this.endingWork.add(work);
+    void work.finally(() => this.endingWork.delete(work));
+    return work;
   }
 
   private async end(window: OpenWindow, reason: UndoWindowCloseReason): Promise<void> {

@@ -163,6 +163,37 @@ describe("the post-completion undo window", () => {
     }
   });
 
+  // Codex review of #4681: an expiry that already began its stop left the window empty, so a
+  // shutdown returned at once and shared services closed while that stop still ran.
+  it("waits for a close already under way before a later close returns", async () => {
+    const { window, stop } = subject();
+    let finishStop: (() => void) | undefined;
+    stop.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishStop = (): void => {
+            resolve(true);
+          };
+        }),
+    );
+    window.open(RUN_ID);
+    const expiring = window.close("expired");
+    await vi.waitFor(() => {
+      expect(stop).toHaveBeenCalledOnce();
+    });
+    let shutDown = false;
+    const shutdown = window.close("shutdown").then(() => {
+      shutDown = true;
+    });
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    expect(shutDown).toBe(false);
+
+    finishStop?.();
+    await Promise.all([expiring, shutdown]);
+    expect(shutDown).toBe(true);
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   it("closes once: a second close finds no window and touches nothing", async () => {
     const { window, commit, stop } = subject();
     window.open(RUN_ID);
