@@ -144,10 +144,9 @@ static int reach_process_budget(const wchar_t *image, wchar_t *command) {
 }
 
 static void end_fixture_process(PROCESS_INFORMATION *process) {
-  if (process->hProcess == NULL) return;
-  (void)TerminateProcess(process->hProcess, 4);
-  CloseHandle(process->hThread);
-  CloseHandle(process->hProcess);
+  if (process->hProcess != NULL) (void)TerminateProcess(process->hProcess, 4);
+  if (process->hThread != NULL) CloseHandle(process->hThread);
+  if (process->hProcess != NULL) CloseHandle(process->hProcess);
 }
 
 enum nested_stage {
@@ -210,17 +209,22 @@ static int check_nested_creation_refused(const wchar_t *image, wchar_t *command)
   int result;
   // Both attempts use ordinary Job inheritance. A refused creation must leave no live
   // process before cleanup, even if Windows returned a process handle.
-  if (!spawn_descendant(image, command, L"--descendant", CREATE_SUSPENDED, FALSE, &refused)) {
-    refusal = GetLastError();
-    result = refusal == 0 ? nested_failure(NESTED_WAIT_REFUSED, ERROR_INVALID_DATA) : 0;
-  } else {
-    result = check_nested_wait(refused.hProcess, 4000u, WAIT_OBJECT_0, NESTED_WAIT_REFUSED);
-    if (result == 0 && !GetExitCodeProcess(refused.hProcess, &exit_code))
+  const int created = spawn_descendant(image, command, L"--descendant", CREATE_SUSPENDED,
+                                       FALSE, &refused);
+  if (!created) refusal = GetLastError();
+  const HANDLE process = refused.hProcess;
+  if (process != NULL) {
+    result = check_nested_wait(process, 4000u, WAIT_OBJECT_0, NESTED_WAIT_REFUSED);
+    if (result == 0 && !GetExitCodeProcess(process, &exit_code))
       result = nested_failure(NESTED_READ_REFUSED_EXIT, GetLastError());
     if (result == 0 && exit_code == 0)
       result = nested_failure(NESTED_READ_REFUSED_EXIT, ERROR_INVALID_DATA);
-    end_fixture_process(&refused);
+  } else if (created) {
+    result = nested_failure(NESTED_WAIT_REFUSED, ERROR_INVALID_HANDLE);
+  } else {
+    result = refusal == 0 ? nested_failure(NESTED_WAIT_REFUSED, ERROR_INVALID_DATA) : 0;
   }
+  end_fixture_process(&refused);
   if (result != 0) return result;
   return write_nested_observation(NESTED_REFUSED, refusal) ? 0 : NESTED_WRITE_OBSERVATION;
 }
