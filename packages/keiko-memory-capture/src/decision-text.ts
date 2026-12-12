@@ -97,7 +97,21 @@ export function decisionClauseForEvidence(sentence: string, evidence: string): s
 const OPTION_ARTICLE = /^(?:an?|the|ein(?:e|en|em|er|es)?|d(?:er|ie|as|en|em))\s+/iu;
 const OPTION_QUALIFIER = /^ (?:for|für|fuer|in|at|an|am|auf|im|zum|zur) /u;
 const TRAILING_GERMAN_VERB = /(?<!\s)\s+(?:entschieden|verglichen|abgewogen)$/iu;
-const COMPARISON_JOIN = /(?<!\s)\s+(?:and|und|with|mit|against|gegen|versus)\s+/iu;
+// "and" separates two compared options more strongly than "with", which can also join the words
+// of one option: "tea with milk and coffee with oat milk" compares two options, not four.
+const COMPARISON_JOINS = [
+  /(?<!\s)\s+(?:and|und|against|gegen|versus)\s+/iu,
+  /(?<!\s)\s+(?:with|mit)\s+/iu,
+] as const;
+
+function comparedOptions(text: string): readonly string[] {
+  let options: readonly string[] = [text];
+  for (const join of COMPARISON_JOINS) {
+    options = text.split(join);
+    if (options.length === 2) return options;
+  }
+  return options;
+}
 const COMPARISON_OPENER = /^(?:i\s+(?:compared|weighed)|ich\s+(?:verglich|wog))\s+/iu;
 const COMPARISON_PERFECT_OPENER = /^ich\s+habe\s+/iu;
 const COMPARISON_PERFECT_CLOSER = /\b(?:verglichen|abgewogen)$/iu;
@@ -168,7 +182,7 @@ export function comparisonIncludesOption(comparison: string, option: string): bo
   const perfect = COMPARISON_PERFECT_CLOSER.test(comparison);
   const opening = (perfect ? COMPARISON_PERFECT_OPENER : COMPARISON_OPENER).exec(comparison)?.[0];
   if (opening === undefined) return false;
-  const options = comparison.slice(opening.length).split(COMPARISON_JOIN).map(optionKey);
+  const options = comparedOptions(comparison.slice(opening.length)).map(optionKey);
   const [first, second] = options;
   return (
     options.length === 2 &&

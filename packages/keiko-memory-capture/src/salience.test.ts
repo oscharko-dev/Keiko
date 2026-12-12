@@ -431,6 +431,32 @@ describe("extractSalientMemories", () => {
 
   it.each([
     [
+      "I compared tea with milk and coffee with oat milk",
+      "I chose coffee with oat milk",
+      "I chose milk",
+    ],
+    [
+      "Ich habe Tee mit Milch und Kaffee mit Hafermilch verglichen",
+      "Ich wähle Kaffee mit Hafermilch",
+      "Ich wähle Milch",
+    ],
+  ])(
+    "keeps the connectors inside compared option names (%s)",
+    async (comparison, choice, ambiguous) => {
+      const [selected] = candidates(await learn(`${comparison}. ${choice}.`, []));
+      expect(selected?.proposal.body).toBe(choice);
+      expect(selected?.proposal.payload).toMatchObject({
+        entries: [
+          { key: "decision", value: choice },
+          { key: "comparison", value: comparison },
+        ],
+      });
+      expect(await learn(`${comparison}. ${ambiguous}.`, [])).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
       "I picked up a parcel before lunch. I picked up groceries for the weekend.",
       "I picked the smaller kit rather than the larger kit",
     ],
