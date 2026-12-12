@@ -2,7 +2,7 @@
 // foreign-key child (`chat_tool_mutations.coding_run_id ... ON DELETE CASCADE`), so the table
 // rebuild must not cascade-delete the child's rows: the runner switches foreign keys off around the
 // flagged migration and checks them before the commit.
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "./schema.js";
@@ -91,6 +91,7 @@ describe("V81 supervisor-refusal causes", () => {
         stop_cause: null,
         verification_gap_detail: null,
         workbench_slot: 0,
+        workspace_id: null,
       })),
     );
     expect(db.prepare("SELECT COUNT(*) AS n FROM chat_tool_mutations").get()).toEqual({ n: 1 });
@@ -194,6 +195,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         stop_cause: null,
         verification_gap_detail: null,
         workbench_slot: 0,
+        workspace_id: null,
       })),
     );
     for (const cause of [...WINDOWS_CAUSES, ...CAUSES, "output-limit-reached"]) settle(db, cause);
@@ -233,6 +235,7 @@ describe("V84 Windows session and path causes (#4495)", () => {
         "stop_cause",
         "verification_gap_detail",
         "workbench_slot",
+        "workspace_id",
       ].sort(),
       indexes: before.indexes,
     });
@@ -257,6 +260,58 @@ describe("V85 stop cause (U-31)", () => {
   });
 });
 
+describe("V96 run workspace binding (#4682)", () => {
+  it("keeps V95 rows and recovers only the workspace id attested by each run's own digest", () => {
+    const db = databaseAtVersion(95);
+    db.exec(`
+      UPDATE coding_runtime_snapshots SET workbench_slot = 4 WHERE run_id = 'run-1';
+      INSERT INTO coding_runtime_snapshots (
+        run_id, schema_version, state, revision, requested_mode, runtime_source, model_source,
+        created_at, updated_at, task_digest, workspace_digest, operator_digest, authority_digest,
+        binding_digest, provenance_digest, workbench_slot
+      )
+      SELECT 'run-2', schema_version, state, revision, requested_mode, runtime_source, model_source,
+        created_at, updated_at, task_digest, workspace_digest, operator_digest, authority_digest,
+        binding_digest, provenance_digest, 15
+      FROM coding_runtime_snapshots WHERE run_id = 'run-1';
+      INSERT INTO task_workspace_instances (
+        workspace_id, schema_version, task_id, repository_id, repository_root, base_branch,
+        task_branch, managed_worktree_path, gitdir_identity, lifecycle_state, health, created_at,
+        updated_at, drift_markers_json, recovery_hints_json, audit_correlation_id
+      ) VALUES ('workspace-selected', '1', 'task-other', 'repo', '/fixture', 'dev', 'feature',
+        '/fixture', 'gitdir', 'active', 'healthy', 'created', 'updated', '[]', '[]', 'correlation'),
+        ('workspace-bound', '1', 'task-bound', 'repo', '/fixture', 'dev', 'feature',
+        '/fixture', 'gitdir', 'active', 'healthy', 'created', 'updated', '[]', '[]', 'correlation');
+      INSERT INTO task_workspace_slot_pointer (slot, workspace_id, set_by, set_at, updated_at)
+      VALUES (4, 'workspace-selected', 'operator', 'created', 'updated');
+    `);
+    // The historical digest of workspace-bound, captured from the V95 SHA-256 projection.
+    db.prepare("UPDATE coding_runtime_snapshots SET binding_digest = ? WHERE run_id = 'run-1'").run(
+      "6ef2acdf04d4d1ba8d1193ce48ebe355436c9991e6b01b0d4611288bbc284815",
+    );
+    const snapshots = (): Record<string, SQLOutputValue>[] =>
+      db.prepare("SELECT * FROM coding_runtime_snapshots ORDER BY run_id").all();
+    const selections = (): unknown[] =>
+      db.prepare("SELECT * FROM task_workspace_slot_pointer ORDER BY slot").all();
+    const receipts = (): unknown[] =>
+      db.prepare("SELECT * FROM chat_tool_mutations WHERE coding_run_id IS NOT NULL").all();
+    const before = snapshots();
+    const beforeSelections = selections();
+    const beforeReceipts = receipts();
+
+    runMigrations(db);
+
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 96 });
+    expect(snapshots()).toEqual([
+      { ...before[0], workspace_id: "workspace-bound" },
+      { ...before[1], workspace_id: null },
+    ]);
+    expect(selections()).toEqual(beforeSelections);
+    expect(receipts()).toEqual(beforeReceipts);
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+});
+
 // The stored CREATE TABLE text with the one part V81 is allowed to change taken out.
 // The columns v83 and v85 appended to the table; the V81 and V82 rebuilds are judged without it.
 const LATER_COLUMNS = [
@@ -264,6 +319,7 @@ const LATER_COLUMNS = [
   "stop_cause",
   "verification_gap_detail",
   "workbench_slot",
+  "workspace_id",
 ];
 
 function tableDefinition(db: DatabaseSync): string {
@@ -287,6 +343,10 @@ function tableDefinition(db: DatabaseSync): string {
     )
     .replace(
       /, workbench_slot INTEGER NOT NULL DEFAULT 0 CHECK \(workbench_slot BETWEEN 0 AND 15\)/u,
+      "",
+    )
+    .replace(
+      /, workspace_id TEXT CHECK \(workspace_id IS NULL OR length\(workspace_id\) BETWEEN 1 AND 128\)/u,
       "",
     );
 }

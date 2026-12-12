@@ -51,7 +51,7 @@ function authorityFixture(store: ReturnType<typeof createCodingRuntimeSnapshotSt
     deploymentCeiling: "autonomous-delivery",
     readWorkspaceHead: () => head,
     verifiedCommitResult: (runId) => store.getLastSuccessfulVerifiedCommit?.(runId),
-    workspaceLifecycle: { getActive: () => activeWorkspace(root, head) },
+    workspaceLifecycle: { getBoundWorkspace: () => activeWorkspace(root, head) },
   };
   const context = resolveProductionRuntimeContext(input, {
     runId: "run-1",

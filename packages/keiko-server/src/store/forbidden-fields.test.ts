@@ -117,6 +117,8 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "run_id",
   // V95: which parallel Coding Workbench owns the run (a small integer, no content).
   "workbench_slot",
+  // V96: immutable opaque workspace reference accepted when the run started.
+  "workspace_id",
   "schema_version",
   "state",
   "revision",

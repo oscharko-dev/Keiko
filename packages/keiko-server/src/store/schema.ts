@@ -2,6 +2,7 @@
 // transactional. Each migration is a `.sql` string of one or more CREATE/ALTER statements; the
 // runner applies migrations whose 1-based index > current user_version.
 
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
@@ -22,7 +23,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 95;
+export const SCHEMA_VERSION = 96;
 
 // The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
 // without roots that an upgrade from an older schema used to leave behind.
@@ -3799,7 +3800,42 @@ export const MIGRATIONS: readonly Migration[] = [
       ON coding_runtime_snapshots(workbench_slot)
       WHERE terminal_at IS NULL;`,
   },
+  {
+    version: 96,
+    // #4682: bind a run to the workspace it was admitted against. The Workbench's
+    // selection can change; it provides no evidence of an older run's workspace id.
+    // Keep this opaque reference even after the workspace is removed.
+    sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN workspace_id TEXT
+      CHECK (workspace_id IS NULL OR length(workspace_id) BETWEEN 1 AND 128);`,
+    apply: backfillCodingRunWorkspaceIds,
+  },
 ];
+
+function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {
+  const runs = db.prepare("SELECT run_id, binding_digest FROM coding_runtime_snapshots").all() as {
+    run_id: string;
+    binding_digest: string;
+  }[];
+  if (runs.length === 0) return;
+  const needed = new Set(runs.map((run) => run.binding_digest));
+  const matches = new Map<string, string>();
+  const workspaces = db.prepare("SELECT workspace_id FROM task_workspace_instances");
+  for (const { workspace_id } of workspaces.iterate()) {
+    if (
+      typeof workspace_id !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(workspace_id)
+    )
+      continue;
+    // V95's durable binding digest was computed from the workspace id at admission.
+    const digest = createHash("sha256").update(workspace_id).digest("hex");
+    if (needed.has(digest)) matches.set(digest, workspace_id);
+  }
+  const bind = db.prepare("UPDATE coding_runtime_snapshots SET workspace_id = ? WHERE run_id = ?");
+  for (const run of runs) {
+    const workspaceId = matches.get(run.binding_digest);
+    if (workspaceId !== undefined) bind.run(workspaceId, run.run_id);
+  }
+}
 
 function currentUserVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;

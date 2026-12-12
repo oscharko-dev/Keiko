@@ -36,6 +36,10 @@ interface VersionRollback {
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
   {
+    version: 96,
+    sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN workspace_id;",
+  },
+  {
     version: 95,
     sql: `DROP TABLE task_workspace_slot_pointer;
       DROP INDEX uniq_coding_runtime_active_slot;

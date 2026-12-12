@@ -13,6 +13,7 @@ import { CODING_WORKBENCH_OPERATOR_DECISIONS } from "@oscharko-dev/keiko-contrac
 import { restoreV13SchemaFixture } from "../store/legacySchemaTestFixture.js";
 import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "../store/schema.js";
 import {
+  createCodingRuntimeRunStore,
   createCodingRuntimeSnapshotStore,
   type CodingRuntimeSnapshot,
 } from "./codingRuntimeSnapshotStore.js";
@@ -176,17 +177,20 @@ describe("CodingRuntimeSnapshotStore", () => {
   // SQLITE_CONSTRAINT instead of recording the failure. Round-trip every literal so the two lists
   // are pinned in sync, not just the ones a hand-picked example happens to cover.
   it("round-trips every CODING_WORKBENCH_RUNTIME_FAILURE_CODES literal as a terminal failure_code", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const s = createCodingRuntimeSnapshotStore(db);
     for (const failureCode of CODING_WORKBENCH_RUNTIME_FAILURE_CODES) {
-      const s = store();
-      s.create(snapshot());
-      const failed = s.transition("run-1", {
+      const runId = `run-${failureCode}`;
+      s.create(snapshot(runId));
+      const failed = s.transition(runId, {
         state: "failed",
         revision: 1,
         updatedAt: at,
         failureCode,
       });
       expect(failed.failureCode).toBe(failureCode);
-      expect(s.get("run-1")?.failureCode).toBe(failureCode);
+      expect(s.get(runId)?.failureCode).toBe(failureCode);
     }
   });
 
@@ -1133,5 +1137,70 @@ describe("workbench slots", () => {
       .prepare("SELECT workbench_slot FROM coding_runtime_snapshots WHERE run_id = 'run-a'")
       .get() as { workbench_slot: number };
     expect(row.workbench_slot).toBe(0);
+  });
+});
+
+describe("run ledger", () => {
+  it("recovers every occupied Workbench, even when its slot is no longer offered", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const slots = [0, 1, 2, 4, 15];
+    for (const slot of slots) {
+      ledger.create(
+        { ...snapshot(`run-${String(slot)}`), workspaceId: `ws-${String(slot)}` },
+        undefined,
+        slot,
+      );
+    }
+
+    expect(ledger.listRecentActive()).toHaveLength(slots.length);
+    const recovered = ledger.markNonterminalRecoveryRequired(at);
+    expect(recovered).toHaveLength(slots.length);
+    for (const slot of slots) {
+      const runId = `run-${String(slot)}`;
+      expect(recovered).toContain(runId);
+      expect(ledger.get(runId)).toMatchObject({
+        state: "recovery-required",
+        failureCode: "recovery-required",
+        workspaceId: `ws-${String(slot)}`,
+        revision: 1,
+      });
+      expect(ledger.workbenchSlotOf(runId)).toBe(slot);
+    }
+    expect(ledger.markNonterminalRecoveryRequired(at)).toEqual([]);
+    expect(
+      ledger
+        .forWorkbench(4)
+        .listRecentActive()
+        .map(({ runId }) => runId),
+    ).toEqual(["run-4"]);
+  });
+
+  it("keeps the accepted workspace and affiliation across transitions and a new ledger view", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    ledger.forWorkbench(2).create({ ...snapshot(), workspaceId: "workspace-accepted" });
+    ledger.transition("run-1", { state: "running", revision: 1, updatedAt: at });
+
+    const reopened = createCodingRuntimeRunStore(db);
+    expect(reopened.get("run-1")).toMatchObject({
+      workspaceId: "workspace-accepted",
+      state: "running",
+    });
+    expect(reopened.workbenchSlotOf("run-1")).toBe(2);
+    expect(reopened.forWorkbench(0).listAll()).toEqual([]);
+  });
+
+  it("only accepts an opaque workspace id in the binding field", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+
+    for (const workspaceId of ["", "/fixture/workspace", "a".repeat(129)]) {
+      expect(() => ledger.create({ ...snapshot(), workspaceId })).toThrow(/workspaceId/u);
+    }
+    expect(ledger.listAll()).toEqual([]);
   });
 });
