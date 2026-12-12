@@ -1432,6 +1432,27 @@ describe("learning leaves body-free evidence", () => {
       const result = await buildMemoryResult(request, makeDeps(vault, []), ctx);
       expect(suppliedMemoryText(result)).toContain(learned.body);
       expect(suppliedMemoryText(result)).not.toContain(reason);
+      // The learner compares known details itself and never shows them to the model.
+      const prompts: string[] = [];
+      const model = scriptedModel([]);
+      const deps = {
+        ...makeDeps(vault, []),
+        modelPortFactory: (): ModelPort => ({
+          call: (call, signal): Promise<NormalizedResponse> => {
+            prompts.push(JSON.stringify(call.messages));
+            return model.call(call, signal);
+          },
+        }),
+      };
+      await captureSalientFromTurn(
+        deps,
+        { content: question, memory: { enabled: true } },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+      expect(prompts.join("\n")).toContain(learned.body);
+      expect(prompts.join("\n")).not.toContain(reason);
     },
   );
 
@@ -1802,6 +1823,30 @@ describe("learning leaves body-free evidence", () => {
       ]);
     },
   );
+
+  it("adds the message to a decision the model did not know but the Vault already holds", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const body = "I chose cork for the walls";
+    const item = { body, evidence: body, type: "decision" as const, relation: "new" as const };
+    const sayIn = (store: MemoryVaultStore, id: string): Promise<unknown> =>
+      captureSalientFromTurn(
+        makeDeps(store, [{ ...item, related: null }]),
+        { content: `${body}.`, memory: { enabled: true }, sourceMessageId: id },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    await sayIn(vault, "turn-1");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    // The learner's snapshot misses the decision, so only the Vault's duplicate check finds it.
+    await sayIn({ ...vault, listMemoriesByScope: () => [] }, "turn-2");
+    const [decision] = recordsWith(vault, ctx, "accepted");
+    expect(decision?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2"]);
+    const relations = sink.events.filter((event) => event.op === "memory.learn.relation");
+    expect(relations.map((event) => event.extra?.confirmingSource)).toContain("recorded");
+  });
 
   it.each([
     {

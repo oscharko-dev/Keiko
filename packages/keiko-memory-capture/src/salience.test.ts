@@ -572,6 +572,8 @@ describe("extractSalientMemories", () => {
     "Ich wähle die blaue Tasse, für die Vorführung, diesmal.",
     "I chose the blue mug, just this once for you.",
     "Ich wähle die blaue Tasse, nur dieses Mal für sie.",
+    "Ich habe mich für die blaue Tasse entschieden, dieses Wochenende.",
+    "Ich habe mich in diesem Sprint für die blaue Tasse entschieden.",
     "Für diese Reise, ich wähle die blaue Tasse.",
   ])("keeps a one-time choice out with its whole sentence as evidence (%s)", async (text) => {
     const sentence = text.slice(0, -1);
@@ -685,6 +687,15 @@ describe("extractSalientMemories", () => {
   it.each([
     ["I chose cork for the walls, which works well this month.", "I chose cork for the walls"],
     ["Ich wähle Kork für die Wände, der diesen Monat gut passt.", "Ich wähle Kork für die Wände"],
+    ["I decided to use Python, this week we agreed.", "I decided to use Python"],
+    [
+      "Ich wähle Kork für die Wände, diese Woche haben wir es bestätigt.",
+      "Ich wähle Kork für die Wände",
+    ],
+    [
+      "Ich habe mich in der Planung für Kork entschieden.",
+      "Ich habe mich in der Planung für Kork entschieden",
+    ],
   ])(
     "keeps a lasting decision without the model beside an aside with a time phrase (%s)",
     async (text, choice) => {
@@ -707,6 +718,20 @@ describe("extractSalientMemories", () => {
       expect(bodies(await learn(text, []))).toContain(choice);
     },
   );
+
+  it("reads a choice said twice in one turn as one choice", async () => {
+    expect(await learn("I picked the blue mug. I picked the blue mug.", [])).toEqual([]);
+    const decided = "I decided to use cork, ".repeat(400);
+    expect(bodies(await learn(decided, []))).toEqual(["I decided to use cork"]);
+  });
+
+  it.each([
+    "Ich habe mich nicht für Kork entschieden.",
+    "Ich habe mich gegen Filz für Kork entschieden.",
+    "Ich habe mich noch nie für Kork entschieden.",
+  ])("reads no German perfect choice past a negation or a rejection (%s)", async (text) => {
+    expect(await learn(text, [])).toEqual([]);
+  });
 
   it.each([
     "I compared the course in Bonn and the course in Ulm. Costs matter a lot to me. I chose the course.",

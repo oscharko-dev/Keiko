@@ -93,7 +93,7 @@ function validateRecordRetentionHint(input: Record<string, unknown>, errors: str
 function validateRecordDetailSources(input: Record<string, unknown>, errors: string[]): void {
   const provenance = isRecord(input.provenance) ? input.provenance : {};
   const sources = provenance.detailSources;
-  if (!Array.isArray(sources) || sources.length === 0) return;
+  if (!Array.isArray(sources)) return;
   const payload = isRecord(input.payload) ? input.payload : {};
   const entries = Array.isArray(payload.entries) ? (payload.entries as readonly unknown[]) : [];
   const keys = new Set(entries.map((entry) => (isRecord(entry) ? entry.key : undefined)));

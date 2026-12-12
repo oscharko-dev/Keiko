@@ -1516,11 +1516,12 @@ describe("memory handlers", () => {
       resetServerLogger();
     }
     expect(vault.getMemory(original.id)).toEqual(original);
+    // Only the log tells the refused correction from the unknown id.
     const settlements = sink.events.filter((event) => event.op === "memory.edit.settled");
-    expect(settlements).toHaveLength(2);
-    for (const settled of settlements) {
-      expect(settled.extra).toMatchObject({ attemptCount: 1, outcome: "not-found" });
-    }
+    expect(settlements.map((event) => event.extra)).toEqual([
+      expect.objectContaining({ attemptCount: 1, outcome: "refused" }),
+      expect.objectContaining({ attemptCount: 1, outcome: "not-found" }),
+    ]);
   });
 
   it("refuses to revive an elapsed memory through a wording correction", async () => {
