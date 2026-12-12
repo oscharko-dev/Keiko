@@ -596,6 +596,8 @@ function mergedExitStatus(
 }
 
 export interface CodingRuntimeManager {
+  /** Reserves startup capacity for a minted replacement before it becomes durable. */
+  reserveStartup?(runId: string, signal: AbortSignal): Promise<boolean>;
   start(
     request: CodingRuntimeLaunchRequest,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult>;

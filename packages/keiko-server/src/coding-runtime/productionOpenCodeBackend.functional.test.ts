@@ -53,6 +53,8 @@ import {
 import { runMigrations } from "../store/schema.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
+import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
+import * as nativeBackend from "./devLaneRuntimeProcessBackend.js";
 import { createVerificationRunnerManager } from "../editor/verificationRunner.js";
 import type { VerificationRunnerManager } from "../editor/verificationRunner.js";
 import {
@@ -397,6 +399,63 @@ describe("production OpenCode backend functional pipeline", () => {
   );
 
   it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
+    "[functional-only] preserves acknowledged recovery when a capacity-waiting Retry is cancelled",
+    async () => {
+      const roomy = totalmem();
+      const availableMemory = vi.spyOn(process, "availableMemory").mockReturnValue(roomy);
+      const native = trackParallelNativeSpawns();
+      const client = new AbortController();
+      try {
+        const root = parallelTestRoot();
+        const checkout = parallelCheckout(root, 0);
+        const { base, log, snapshots, observedReads } = await setupParallelNativeRuns(root, [
+          checkout,
+        ]);
+        if (snapshots === undefined) throw new Error("Missing snapshot store");
+        const predecessor = await seedParallelRecovery(base, snapshots, checkout);
+        availableMemory.mockReturnValue(1);
+        const cancelled = retryParallelRun(base, predecessor, checkout, client.signal).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        const waiting = await Promise.race([
+          queuedParallelMemoryAdmission(log),
+          cancelled.then(() => {
+            throw new Error("Retry finished before reserving host capacity");
+          }),
+        ]);
+        expect(snapshots.listAll().map(({ runId }) => runId)).toEqual([predecessor]);
+        expect(snapshots.get(predecessor)?.terminalAt).toBeUndefined();
+        await expectParallelRecoveryStatus(base, predecessor);
+        client.abort();
+        await expect(cancelled).resolves.toMatchObject({ name: "AbortError" });
+        await vi.waitFor(() => {
+          expect(log.events).toContainEqual(
+            expect.objectContaining({
+              op: "coding-runtime.host-memory-admission",
+              correlationId: waiting,
+              extra: expect.objectContaining({ state: "cancelled" }) as unknown,
+            }),
+          );
+        });
+        expect(snapshots.listAll().map(({ runId }) => runId)).toEqual([predecessor]);
+        expect(snapshots.get(predecessor)?.terminalAt).toBeUndefined();
+        expect(native.spawns).toEqual([]);
+        expect(observedReads.has(checkout.slot)).toBe(false);
+        await expectParallelRecoveryStatus(base, predecessor);
+
+        availableMemory.mockReturnValue(roomy);
+        await verifyParallelRetryCanProceed(base, snapshots, predecessor, checkout, native.spawns);
+      } finally {
+        client.abort();
+        native.restore();
+        availableMemory.mockRestore();
+      }
+    },
+    180_000,
+  );
+
+  it.skipIf(!devLaneDiscoveryFunctionalEnabled())(
     "[functional-only] guards the shared Local branch during gateway readiness and releases it after refusal",
     async () => {
       const root = parallelTestRoot();
@@ -644,6 +703,122 @@ async function queuedParallelMemoryAdmission(log: BufferedServerLogSink): Promis
   );
 }
 
+function trackParallelNativeSpawns(): {
+  readonly spawns: string[];
+  readonly restore: () => void;
+} {
+  const spawns: string[] = [];
+  const create = nativeBackend.createDevLaneRuntimeProcessBackend;
+  const spy = vi
+    .spyOn(nativeBackend, "createDevLaneRuntimeProcessBackend")
+    .mockImplementation((...args) => {
+      const backend = create(...args);
+      const spawn = backend.spawnOwnedTree.bind(backend);
+      backend.spawnOwnedTree = (request, sandbox): ReturnType<typeof spawn> => {
+        spawns.push(request.runId);
+        return spawn(request, sandbox);
+      };
+      return backend;
+    });
+  return {
+    spawns,
+    restore: (): void => {
+      spy.mockRestore();
+    },
+  };
+}
+
+async function seedParallelRecovery(
+  base: string,
+  snapshots: NonNullable<ParallelNativeRuns["snapshots"]>,
+  checkout: ParallelCheckout,
+): Promise<string> {
+  const active = await selectParallelLocalWorkspace(base, checkout);
+  const runId = randomUUID();
+  const at = new Date().toISOString();
+  const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+  snapshots.create({
+    schemaVersion: "1",
+    runId,
+    state: "recovery-required",
+    failureCode: "recovery-required",
+    revision: 3,
+    requestedMode: "autonomous-delivery",
+    runtimeSource: "keiko-sidecar",
+    modelSource: "keiko-model-gateway",
+    createdAt: at,
+    updatedAt: at,
+    taskDigest: digest(active.instance.taskId),
+    ...runtimeWorkspaceBindingFacts(active),
+    operatorDigest: digest("native-concurrency-operator"),
+    authorityDigest: digest("test-authority"),
+    provenanceDigest: digest("test-provenance"),
+    patchByteCount: 0,
+    modelRequestCount: 0,
+  });
+  const acknowledgement = await post(base, `${parallelRunPath(runId)}/recovery-ack`, {
+    requestId: runId,
+    acknowledged: true,
+  });
+  expect(acknowledgement.status, await acknowledgement.clone().text()).toBe(200);
+  expect(await acknowledgement.json()).toMatchObject({
+    runId,
+    state: "recovery-required",
+    recoveryAcknowledged: true,
+  });
+  return runId;
+}
+
+async function expectParallelRecoveryStatus(base: string, runId: string): Promise<void> {
+  const response = await functionalGet(`${base}/api/coding-workbench/runtime/status`);
+  expect(response.status, await response.clone().text()).toBe(200);
+  expect(await response.json()).toMatchObject({
+    runId,
+    state: "recovery-required",
+    recoveryAcknowledged: true,
+  });
+}
+
+function retryParallelRun(
+  base: string,
+  predecessor: string,
+  checkout: ParallelCheckout,
+  signal?: AbortSignal,
+): Promise<Response> {
+  return post(
+    base,
+    `${parallelRunPath(predecessor)}/retry`,
+    {
+      requestId: randomUUID(),
+      taskIntent: checkout.task,
+      requestedMode: "autonomous-delivery",
+      expectedWorkspace: { root: checkout.root },
+    },
+    signal,
+  );
+}
+
+async function verifyParallelRetryCanProceed(
+  base: string,
+  snapshots: NonNullable<ParallelNativeRuns["snapshots"]>,
+  predecessor: string,
+  checkout: ParallelCheckout,
+  spawns: readonly string[],
+): Promise<void> {
+  const retry = await retryParallelRun(base, predecessor, checkout);
+  expect(retry.status, await retry.clone().text()).toBe(200);
+  const successor = (await retry.json()) as CodingWorkbenchRuntimeSnapshot;
+  expect(successor.state).toBe("running");
+  const runId = successor.runId;
+  if (runId === undefined) throw new Error("Missing successor run");
+  expect(spawns).toEqual([runId]);
+  expect(snapshots.get(runId)?.predecessorRunId).toBe(predecessor);
+  expect(snapshots.get(predecessor)?.terminalAt).toBeDefined();
+  await vi.waitFor(() => parallelQuestion(base, runId), { timeout: 60_000 });
+  await answerParallelQuestion(base, runId);
+  await waitForParallelSuccess(base, [runId]);
+}
+
 async function proveParallelNativeRuns(
   { base, log, observedReads }: ParallelNativeRuns,
   checkouts: readonly ParallelCheckout[],
@@ -811,6 +986,14 @@ async function selectParallelLocalCheckout(
   base: string,
   checkout: ParallelCheckout,
 ): Promise<string> {
+  const selected = await selectParallelLocalWorkspace(base, checkout);
+  return selected.instance.workspaceId;
+}
+
+async function selectParallelLocalWorkspace(
+  base: string,
+  checkout: ParallelCheckout,
+): Promise<ActiveWorkspaceView> {
   const selected = await post(base, parallelSlotPath("/api/task-workspaces/local", checkout), {
     root: checkout.root,
     branch: "main",
@@ -822,7 +1005,7 @@ async function selectParallelLocalCheckout(
     instance: { executionLocation: "local", repositoryRoot: checkout.root },
     binding: { activeRoot: checkout.root },
   });
-  return active.instance.workspaceId;
+  return active;
 }
 
 async function startParallelRun(

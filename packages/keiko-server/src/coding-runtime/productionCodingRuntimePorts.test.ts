@@ -1383,6 +1383,45 @@ describe("production runtime manager", () => {
     ]);
   });
 
+  it.each(["start", "release unlaunched"] as const)(
+    "consumes a prepared Retry reservation once on %s",
+    async (outcome) => {
+      const first = fakeManager();
+      const authority = fakeAuthority();
+      const releaseMemory = vi.fn();
+      const acquire = vi.fn(() => Promise.resolve(releaseMemory));
+      const client = new AbortController();
+      const pending = { ...managedRecord("run-1", first), startupAbandoned: client.signal };
+      const runs = new Map([["run-1", pending]]);
+      const manager = createProductionRuntimeManager(runs, authority, undefined, undefined, {
+        acquire,
+      });
+      const reservation = manager.reserveStartup?.("run-1", client.signal);
+      const sameReservation = manager.reserveStartup?.("run-1", client.signal);
+      expect(await Promise.all([reservation, sameReservation])).toEqual([true, true]);
+      expect(acquire).toHaveBeenCalledOnce();
+      expect(releaseMemory).not.toHaveBeenCalled();
+      expect(first.start.mock.calls).toEqual([]);
+
+      client.abort();
+      if (outcome === "start") {
+        await expect(manager.start(launch("run-1"))).resolves.toMatchObject({ ok: true });
+        expect(first.start.mock.calls).toEqual([[launch("run-1")]]);
+        expect(pending.dispose).not.toHaveBeenCalled();
+      } else {
+        await expect(manager.stop("run-1", "failed")).resolves.toEqual({
+          ok: true,
+          status: "stopped",
+        });
+        expect(first.start.mock.calls).toEqual([]);
+        expect(pending.dispose).toHaveBeenCalledOnce();
+        expect(authority.abandonUnlaunched.mock.calls).toEqual([["run-1", expect.any(String)]]);
+      }
+      expect(acquire).toHaveBeenCalledOnce();
+      expect(releaseMemory).toHaveBeenCalledOnce();
+    },
+  );
+
   function waitForControlledStartup(runId: string): {
     readonly settled: ReturnType<typeof vi.fn>;
     readonly waiting: Promise<AbortSignal>;

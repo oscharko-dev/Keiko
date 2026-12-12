@@ -292,11 +292,14 @@ export interface ProductionRuntimeTurnPort {
     | undefined;
 }
 
+type StartupReservation = ReturnType<RuntimeStartupMemoryAdmission["acquire"]>;
+
 export interface ProductionRuntimeRunRecord {
   readonly manager?: CodingRuntimeManager | undefined;
   readonly turnPort: ProductionRuntimeTurnPort;
   readonly controller: AbortController;
   readonly startupAbandoned?: AbortSignal | undefined;
+  startupReservation?: StartupReservation | undefined;
   readonly operationGuard: ProductionRuntimeOperationGuard;
   /**
    * Set once the run settled and its runtime is held for the post-completion undo window (#3904
@@ -431,6 +434,7 @@ function buildProductionRuntimeManager(
   context: ProductionRuntimeManagerContext,
 ): CodingRuntimeManager {
   return {
+    ...productionStartupReservation(runs, context.startupMemoryAdmission),
     start: (request) => startProductionRuntime(runs, context, request),
     issueApproval: (request) =>
       context.lifetimes.manager(request.runId)?.issueApproval(request) ?? stoppedApprovalIssue(),
@@ -447,6 +451,24 @@ function buildProductionRuntimeManager(
       context.lifetimes.manager(runId)?.pendingApprovalReview(runId, requestId),
     result: (runId) =>
       context.lifetimes.manager(runId)?.result(runId) ?? context.results.get(runId),
+  };
+}
+
+function productionStartupReservation(
+  runs: ReadonlyMap<string, ProductionRuntimeRunRecord>,
+  admission: RuntimeStartupMemoryAdmission | undefined,
+): Pick<CodingRuntimeManager, "reserveStartup"> {
+  if (admission === undefined) return {};
+  return {
+    reserveStartup: async (runId, signal): Promise<boolean> => {
+      const record = runs.get(runId);
+      if (record === undefined) return false;
+      const startupSignal = hostStartupSignal(record, signal);
+      const reservation = (record.startupReservation ??= admission.acquire(runId, startupSignal));
+      return (
+        (await reservation) !== undefined && !startupSignal.aborted && runs.get(runId) === record
+      );
+    },
   };
 }
 
@@ -491,8 +513,9 @@ async function startWithHostMemoryAdmission(
   manager: CodingRuntimeManager,
   request: Parameters<CodingRuntimeManager["start"]>[0],
 ): Promise<CodingRuntimeStartResult> {
-  const signal = hostStartupSignal(record, request.signal);
-  const release = await admission.acquire(request.runId, signal);
+  const reserved = takeStartupReservation(record);
+  const signal = hostStartupSignal(record, request.signal, reserved === undefined);
+  const release = await (reserved ?? admission.acquire(request.runId, signal));
   try {
     if (release === undefined || signal.aborted)
       return { ok: false, failureCode: "start-aborted", retryable: true };
@@ -502,13 +525,22 @@ async function startWithHostMemoryAdmission(
   }
 }
 
+function takeStartupReservation(
+  record: ProductionRuntimeRunRecord,
+): StartupReservation | undefined {
+  const reserved = record.startupReservation;
+  record.startupReservation = undefined;
+  return reserved;
+}
+
 function hostStartupSignal(
   record: ProductionRuntimeRunRecord,
   signal: AbortSignal | undefined,
+  includeClient = true,
 ): AbortSignal {
   const sources = [record.controller.signal];
   if (signal !== undefined) sources.push(signal);
-  if (record.startupAbandoned !== undefined) sources.push(record.startupAbandoned);
+  if (includeClient && record.startupAbandoned !== undefined) sources.push(record.startupAbandoned);
   return AbortSignal.any(sources);
 }
 
@@ -717,6 +749,8 @@ class ProductionRuntimeLifetimes {
     // Claim disposal before running the first abort listener or asynchronous cleanup callback.
     const completion = Promise.resolve().then(async (): Promise<void> => {
       record.controller.abort();
+      const reservation = takeStartupReservation(record);
+      if (reservation !== undefined) (await reservation)?.();
       await record.dispose?.();
       beforeRelease?.();
       if (this.runs.get(runId) !== record) return;

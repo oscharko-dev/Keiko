@@ -5922,6 +5922,60 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(successfulSnapshot(next).runId).toBe("run-2");
   });
 
+  it("drains a capacity-waiting Retry's unlaunched backend before shutdown returns", async () => {
+    const f = fixture();
+    await f.orchestrator.start(start);
+    await f.orchestrator.startupReconcile();
+    await f.orchestrator.acknowledgeRecovery("run-1", { requestId: "run-1", acknowledged: true });
+    const predecessor = rowFor(f.rows, "run-1");
+    const waiting = deferred<AbortSignal>();
+    Object.assign(f.manager, {
+      reserveStartup: (_runId: string, signal: AbortSignal): Promise<boolean> => {
+        waiting.resolve(signal);
+        return new Promise((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              resolve(false);
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+    const disposing = deferred<undefined>();
+    const finishDisposal = deferred<undefined>();
+    f.manager.stop.mockImplementationOnce(async () => {
+      disposing.resolve(undefined);
+      await finishDisposal.promise;
+      return { ok: true, status: "stopped" };
+    });
+    const retry = f.orchestrator.retry("run-1", { ...start, requestId: "retry-during-shutdown" });
+    const pending = await Promise.race([waiting.promise, retry.then(() => undefined)]);
+    if (pending === undefined) throw new Error("Missing startup wait");
+    const finished = vi.fn();
+    const shutdown = f.orchestrator.shutdown().then((outcome) => {
+      finished();
+      return outcome;
+    });
+    try {
+      await disposing.promise;
+      expect(pending.aborted).toBe(true);
+      expect(finished).not.toHaveBeenCalled();
+      expect(f.manager.start).toHaveBeenCalledOnce();
+      expect([...f.rows.values()]).toEqual([predecessor]);
+    } finally {
+      finishDisposal.resolve(undefined);
+      await shutdown;
+    }
+    await expect(retry).resolves.toMatchObject({
+      ok: false,
+      failureCode: "runtime-unavailable",
+    });
+    expect(f.manager.stop).toHaveBeenCalledExactlyOnceWith("run-2", "failed");
+    expect([...f.rows.values()]).toEqual([predecessor]);
+  });
+
   // #3390: after a mid-run server restart the operator acknowledged recovery and the route
   // answered 200, but the returned snapshot still showed the SAME revision — a poller or SSE
   // catch-up comparing revisions could never observe the acknowledgement happened at all, and the
@@ -8661,6 +8715,76 @@ describe("issue-bound runs (#3385)", () => {
     ).toMatchObject({ extra: { runId: "run-2", issueNumber: 3385 } });
   });
 
+  it.each(["with native startup capacity", "without native startup capacity"] as const)(
+    "drains a Retry's durable issue lookup and recovery rollback before shutdown closes the store %s",
+    async (managerShape) => {
+      const db = new DatabaseSync(":memory:");
+      const close = vi.fn(() => {
+        db.close();
+      });
+      try {
+        runMigrations(db);
+        const snapshots = createCodingRuntimeSnapshotStore(db);
+        const intake = issueIntake();
+        const prepareLaunch = vi.fn(() => Promise.resolve());
+        const f = fixtureFrom({ issueIntake: intake, snapshotStore: snapshots, prepareLaunch });
+        const existing = successfulSnapshot(
+          await f.orchestrator.start({ ...start, issueRef: ISSUE_REF }),
+        );
+        expect(existing.issueBinding).toEqual(ISSUE_BINDING);
+        await f.orchestrator.startupReconcile();
+        await f.orchestrator.acknowledgeRecovery("run-1", {
+          requestId: "run-1",
+          acknowledged: true,
+        });
+        const predecessor = snapshots.get("run-1");
+        expect(predecessor?.recoveryAcknowledgedAt).toBeDefined();
+        const reserveStartup = vi.fn(() => Promise.resolve(true));
+        if (managerShape === "with native startup capacity")
+          Object.assign(f.manager, { reserveStartup });
+        const lookupEntered = deferred<undefined>();
+        const lookup = deferred<Awaited<ReturnType<CodingRuntimeIssueIntake["buildContext"]>>>();
+        intake.buildContext.mockImplementationOnce(() => {
+          lookupEntered.resolve(undefined);
+          return lookup.promise;
+        });
+        const retry = f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "shutdown-issue-retry",
+        });
+        const entered = await Promise.race([
+          lookupEntered.promise.then(() => true),
+          retry.then(() => false),
+        ]);
+        expect(entered).toBe(true);
+        const shutdown = f.orchestrator.shutdown().then(() => {
+          expect(snapshots.listAll()).toEqual([predecessor]);
+          close();
+        });
+        try {
+          // Observe an event-loop turn with the issue promise still held by the test.
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect(close).not.toHaveBeenCalled();
+        } finally {
+          lookup.resolve({ ok: true, attachment: ISSUE_ATTACHMENT });
+          await Promise.allSettled([shutdown, retry]);
+        }
+        await expect(shutdown).resolves.toBeUndefined();
+        await expect(retry).resolves.toMatchObject({
+          ok: false,
+          failureCode: "runtime-unavailable",
+        });
+        expect(close).toHaveBeenCalledOnce();
+        expect(prepareLaunch).toHaveBeenCalledOnce();
+        expect(f.launchResolver.resolve).toHaveBeenCalledOnce();
+        expect(f.manager.start).toHaveBeenCalledOnce();
+        expect(reserveStartup).not.toHaveBeenCalled();
+      } finally {
+        if (close.mock.calls.length === 0) db.close();
+      }
+    },
+  );
+
   // Same reattachment, reached through a plain "Start coding run" against an acknowledged
   // recovery-required predecessor (`start` auto-detects it, #3381) rather than the explicit retry
   // route — the orchestrator's `start -> admitIssue -> runInitialTurn` path is what #3390 named.
@@ -9842,44 +9966,58 @@ describe("a start after an acknowledged recovery (#4667 audit)", () => {
     db.close();
   });
 
-  it("keeps an acknowledged recovery open when the replacement's first write fails", async () => {
-    const db = new DatabaseSync(":memory:");
-    runMigrations(db);
-    const real = createCodingRuntimeSnapshotStore(db);
-    let failNext = false;
-    const snapshots: CodingRuntimeSnapshotStore = {
-      ...real,
-      create: (snapshot, released) => {
-        if (!failNext) return real.create(snapshot, released);
-        failNext = false;
-        throw new Error("database is locked");
-      },
-    };
-    const f = realStoreFixture(snapshots);
-    await f.orchestrator.start(start);
-    await f.orchestrator.startupReconcile();
-    await f.orchestrator.acknowledgeRecovery("start-run-1", {
-      requestId: "start-run-1",
-      acknowledged: true,
-    });
-    failNext = true;
+  it.each(["start", "retry"] as const)(
+    "keeps acknowledged recovery open when a replacement %s fails its first write",
+    async (entry) => {
+      const db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const real = createCodingRuntimeSnapshotStore(db);
+      let failNext = false;
+      const snapshots: CodingRuntimeSnapshotStore = {
+        ...real,
+        create: (snapshot, released) => {
+          if (!failNext) return real.create(snapshot, released);
+          failNext = false;
+          throw new Error("database is locked");
+        },
+      };
+      const f = realStoreFixture(snapshots);
+      const reserveStartup = vi.fn((_runId: string, _signal: AbortSignal) => Promise.resolve(true));
+      Object.assign(f.manager, { reserveStartup });
+      await f.orchestrator.start(start);
+      await f.orchestrator.startupReconcile();
+      await f.orchestrator.acknowledgeRecovery("start-run-1", {
+        requestId: "start-run-1",
+        acknowledged: true,
+      });
+      const replace = (requestId: string): Promise<CodingRuntimeStartResult> =>
+        entry === "start"
+          ? f.orchestrator.start({ ...start, requestId })
+          : f.orchestrator.retry("start-run-1", { ...start, requestId });
+      failNext = true;
 
-    const refused = await f.orchestrator.start({ ...start, requestId: "request-2" });
+      const refused = await replace("request-2");
 
-    expect(refused).toMatchObject({
-      ok: false,
-      failureCode: "runtime-failed",
-      runId: "start-run-2",
-    });
-    expect(real.get("start-run-1")?.terminalAt).toBeUndefined();
-    expect(f.manager.stop).toHaveBeenCalledWith("start-run-2", "failed");
+      expect(refused).toMatchObject({
+        ok: false,
+        failureCode: "runtime-failed",
+        runId: "start-run-2",
+      });
+      expect(real.get("start-run-1")?.terminalAt).toBeUndefined();
+      expect(f.manager.stop).toHaveBeenCalledWith("start-run-2", "failed");
 
-    const next = await f.orchestrator.start({ ...start, requestId: "request-3" });
+      const next = await replace("request-3");
 
-    expect(next).toMatchObject({ ok: true, snapshot: { runId: "start-run-3", state: "running" } });
-    expect(real.get("start-run-1")?.terminalAt).toBeDefined();
-    db.close();
-  });
+      expect(next).toMatchObject({
+        ok: true,
+        snapshot: { runId: "start-run-3", state: "running" },
+      });
+      expect(real.get("start-run-1")?.terminalAt).toBeDefined();
+      const queued = reserveStartup.mock.calls.map(([runId]) => runId);
+      expect(queued).toEqual(entry === "retry" ? ["start-run-2", "start-run-3"] : []);
+      db.close();
+    },
+  );
 
   it("starts a different task of the same repository without the recovery's issue or lineage", async () => {
     const db = new DatabaseSync(":memory:");
@@ -13337,6 +13475,49 @@ describe("coding runtime lifecycle races", () => {
       (record) => record.code === "stage=lifecycle:reason=reconcile-failed",
     );
     expect(line?.correlationId).toBe(runId);
+  });
+
+  it("keeps an unproven native startup reap active and reports recovery through status", async () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      runMigrations(db);
+      const snapshots = createCodingRuntimeSnapshotStore(db);
+      const f = fixtureFrom({ snapshotStore: snapshots });
+      f.manager.start.mockImplementationOnce(({ runId }) => {
+        f.manager.health.mockReturnValue({
+          activeRunId: runId,
+          status: "recovery-required",
+          failureCode: "runtime-reap-unproven",
+          restartDenied: true,
+        });
+        return Promise.resolve({
+          ok: false,
+          failureCode: "runtime-reap-unproven",
+          retryable: false,
+        });
+      });
+      const recovery = {
+        runId: "run-1",
+        state: "recovery-required",
+        failureCode: "recovery-required",
+      };
+      await expect(f.orchestrator.start(start)).resolves.toMatchObject({
+        ok: true,
+        snapshot: recovery,
+      });
+      expect(f.orchestrator.status()).toMatchObject(recovery);
+      expect(snapshots.get("run-1")).toMatchObject(recovery);
+      expect(snapshots.get("run-1")?.terminalAt).toBeUndefined();
+      expect(f.orchestrator.hasLiveRun()).toBe(true);
+      expect(f.orchestrator.workspaceSelectionBlock()).toEqual({
+        cause: "recovery-unacknowledged",
+        runId: "run-1",
+      });
+      expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
+      expect(f.manager.reconcile).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
   });
 
   // Audit finding 6: a failed stop at an undo window's close left the manager in recovery-required
