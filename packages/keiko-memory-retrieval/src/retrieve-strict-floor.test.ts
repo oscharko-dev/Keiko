@@ -394,6 +394,8 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       more: [
         "Which were the other two decisions next to cork?",
         "What were both of the decisions in the message about cork?",
+        "Can we go over the other decisions next to cork?",
+        "Let me look over both decisions in the message about cork.",
       ],
       bothOfThings: "Why did I choose cork for both of the materials?",
       otherOfOne: "What was the other of the decision about cork?",

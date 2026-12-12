@@ -764,6 +764,13 @@ describe("extractSalientMemories", () => {
   });
 
   it.each([
+    ["I CHOSE WOOL, IT IS CHEAP.", "I CHOSE WOOL"],
+    ["ICH WÄHLE WOLLE, ES IST GÜNSTIG.", "ICH WÄHLE WOLLE"],
+  ])("reads a text written all in capitals like any other (%s)", async (text, choice) => {
+    expect(bodies(await learn(text, []))).toEqual([choice]);
+  });
+
+  it.each([
     ["I chose cork, felt and wool, which are cheap this month.", "I chose cork, felt and wool"],
     ["I chose cork for the walls, a material that suits this trip.", "I chose cork for the walls"],
     [

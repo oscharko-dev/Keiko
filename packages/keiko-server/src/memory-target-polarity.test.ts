@@ -76,6 +76,7 @@ describe("agreesOnPolarity", () => {
     [["wolle"], "Wolle", "Statt Filz für die Wände, Wolle", false],
     [["chose", "support"], "I chose IT support", "I chose cork over felt and IT support", false],
     [["chose", "it"], "I chose it", "I chose cork over felt and it was cheap", true],
+    [["chose", "it"], "I CHOSE IT", "I CHOSE CORK OVER FELT AND IT WAS CHEAP", true],
     [["chose", "wool"], "I chose wool", "I chose cork over felt, I should add, and wool", false],
     [
       ["wähle", "wolle"],

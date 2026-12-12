@@ -92,7 +92,13 @@ function endsNegation(words: readonly string[], index: number): boolean {
 }
 
 function wordsOf(clause: string): readonly string[] {
-  return (clause.match(WORD_RE) ?? []).map(lowerWord);
+  return lowerWords(clause.match(WORD_RE) ?? [], clause);
+}
+
+// In a text written all in capitals ("I CHOSE CORK OVER FELT AND IT WAS CHEAP") capitals mark no
+// name, so every word is read in lower case.
+function lowerWords(words: readonly string[], text: string): readonly string[] {
+  return /\p{Ll}/u.test(text) ? words.map(lowerWord) : words.map((word) => word.toLowerCase());
 }
 
 // An all-capital word that reads like a pronoun ("IT support") is a name: it keeps its capitals, so
@@ -132,7 +138,7 @@ const OPTION_TOKEN_RE = /[\p{L}\p{N}'’-]+|,/gu;
 const LIST_COMMA = ",";
 
 function optionTokensOf(segment: string): readonly string[] {
-  return (segment.match(OPTION_TOKEN_RE) ?? []).map(lowerWord);
+  return lowerWords(segment.match(OPTION_TOKEN_RE) ?? [], segment);
 }
 
 // A purpose ("over felt for the walls") belongs to the option before it, and a list of rejected
@@ -198,10 +204,12 @@ function opensClause(words: readonly string[], index: number): boolean {
 // of felt I chose wool", "Statt Filz für die Wände nehme ich Wolle"). Inside a relative clause about
 // the rejected option ("…, den ich im Keller habe") a subject starts nothing.
 function opensFrontedChoice(words: readonly string[], index: number): boolean {
-  if (!ALTERNATIVE_MARKERS.has(words[0] ?? "") || insideRelativeClause(words, index)) return false;
+  if (!ALTERNATIVE_MARKERS.has(words[0] ?? "")) return false;
   const word = words[index] ?? "";
   if (word === LIST_COMMA || LIST_JOINS.has(word)) return opensClause(words, index);
-  return CLAUSE_STARTS.has(word) || INVERTED_SUBJECTS.has(words[index + 1] ?? "");
+  const opens = CLAUSE_STARTS.has(word) || INVERTED_SUBJECTS.has(words[index + 1] ?? "");
+  // Read only where a subject is found, so a long rejected option stays linear.
+  return opens && !insideRelativeClause(words, index);
 }
 
 function insideRelativeClause(words: readonly string[], index: number): boolean {

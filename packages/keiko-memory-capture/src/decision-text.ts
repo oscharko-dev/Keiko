@@ -304,9 +304,11 @@ function phraseWords(text: string): readonly string[] {
       .normalize("NFC")
       .replaceAll(/[\u2010\u2011]/gu, "-")
       .match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) ?? [];
+  // In a text written all in capitals ("I CHOSE WOOL, IT IS CHEAP") capitals mark no name.
+  const names = /\p{Ll}/u.test(text);
   return words.map((word) => {
     const lower = word.toLowerCase();
-    return isCapitalName(word, lower) && CLAUSE_SUBJECTS.has(lower) ? word : lower;
+    return names && isCapitalName(word, lower) && CLAUSE_SUBJECTS.has(lower) ? word : lower;
   });
 }
 
@@ -451,12 +453,14 @@ export function isOneOffOpening(opening: string): boolean {
 }
 
 // A verb that makes a choice, wherever it stands ("Diesmal wähle ich …", "This time I chose …").
-const CHOICE_VERB_RE =
-  /(?<![\p{L}\p{N}])(?:chose|choose|chosen|decided|opted|picked|selected|went with|settled on|wähle|wählte|gewählt|entscheide|entschied|entschieden|beschlossen|beschließe|beschloss)(?![\p{L}\p{N}])/iu;
+const ENGLISH_CHOICE_VERB_RE =
+  /(?<![\p{L}\p{N}])(?:chose|choose|chosen|decided|opted|picked|selected|went with|settled on)(?![\p{L}\p{N}])/iu;
+const GERMAN_CHOICE_VERB_RE =
+  /(?<![\p{L}\p{N}])(?:wähle|wählte|gewählt|entscheide|entschied|entschieden|beschlossen|beschließe|beschloss)(?![\p{L}\p{N}])/iu;
 
 /** Whether a clause makes a choice, whatever type a model gave the fact it carries. */
 export function statesChoice(clause: string): boolean {
-  return CHOICE_VERB_RE.test(clause);
+  return ENGLISH_CHOICE_VERB_RE.test(clause) || GERMAN_CHOICE_VERB_RE.test(clause);
 }
 
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */

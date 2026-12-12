@@ -729,10 +729,39 @@ const MARKER_GAP_WORDS: ReadonlySet<string> = new Set([
   "meiner",
 ]);
 
+// "over" after a verb it belongs to ("go over the other decisions", "look over both choices")
+// compares nothing: it asks to review them.
+const OVER_VERBS: ReadonlySet<string> = new Set([
+  "go",
+  "goes",
+  "going",
+  "went",
+  "gone",
+  "look",
+  "looks",
+  "looking",
+  "looked",
+  "read",
+  "reading",
+  "talk",
+  "talking",
+  "talked",
+  "think",
+  "thinking",
+  "check",
+  "checking",
+  "pass",
+  "run",
+  "running",
+  "ran",
+]);
+
 function comparedAgainst(words: readonly string[], index: number): boolean {
   let at = index - 1;
   while (at >= 0 && MARKER_GAP_WORDS.has(words[at] ?? "")) at -= 1;
-  return COMPARISON_MARKERS.has(words[at] ?? "");
+  const marker = words[at] ?? "";
+  if (marker === "over" && OVER_VERBS.has(words[at - 1] ?? "")) return false;
+  return COMPARISON_MARKERS.has(marker);
 }
 
 function standsForDecision(words: readonly string[], index: number): boolean {
