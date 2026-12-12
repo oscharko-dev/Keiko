@@ -203,7 +203,7 @@ export function useCodingWorkbenchRuntimeRefreshEffects({
   useRunRereadOnReturn(refreshRun);
   usePostRunDescriptionRefresh(state.run.value, refreshRun);
   useRuntimeReadinessRetry(state.runtime.status, refreshRuntime);
-  useAnchoredReadinessReread(state, refreshRuntime);
+  useAnchoredReadinessReread(state, refreshRuntime, refreshRun);
 }
 
 /** Waits before each re-read of a failed runtime readiness; after the last one the failure stays. */
@@ -295,19 +295,52 @@ function reportReadinessRetry(
 }
 
 /**
- * A readiness answer anchored to a live run states that run's posture. When the run has ended the
- * answer is stale (the next run holds what is selected now), so it is read again once; the new
- * answer is not anchored, which ends the effect.
+ * Waits before each further re-read of a readiness that stays anchored although this window's run
+ * has ended; the last wait repeats.
+ */
+const ANCHORED_READINESS_REREAD_DELAYS_MS: readonly number[] = [0, 2_000, 8_000, 30_000];
+
+/**
+ * A readiness answer anchored to a live run states that run's posture. When this window's run has
+ * ended the answer is stale (the next run holds what is selected now), so it is read again at once.
+ *
+ * That answer can be anchored again, because another run of the installation is live. Every read
+ * clears the value first, so an unbounded re-read here repeats as fast as the server answers: five
+ * windows sent 2,863 reads in 12 s (Activity Log, 2026-12-12). Further reads are therefore spaced
+ * out, and each one also asks quietly which run is live, since this window's own run may be the
+ * stale part. The first answer that is not anchored, or a live run in this window, ends it.
  */
 function useAnchoredReadinessReread(
   state: CodingWorkbenchRuntimeState,
   refreshRuntime: () => Promise<void>,
+  refreshRun: (quiet?: boolean) => Promise<void>,
 ): void {
-  const anchored = state.runtime.value?.liveRunAnchored === true;
+  const attempts = useRef(0);
+  const answer = state.runtime.value;
   const runSettled = state.run.status === "ready" && !activeRunState(state.run.value?.state);
+  // Runs for every answer, not only when the anchor appears: each new answer plans its own next read.
   useEffect(() => {
-    if (anchored && runSettled) void refreshRuntime();
-  }, [anchored, runSettled, refreshRuntime]);
+    const anchored = answer?.liveRunAnchored === true;
+    // No answer yet (a read is under way) keeps the count; a current answer or a live run ends it.
+    if ((answer !== null && !anchored) || !runSettled) attempts.current = 0;
+    if (!anchored || !runSettled) return;
+    const attempt = attempts.current;
+    const reread = (): void => {
+      attempts.current = attempt + 1;
+      if (attempt > 0) void refreshRun(true);
+      void refreshRuntime();
+    };
+    const delay =
+      ANCHORED_READINESS_REREAD_DELAYS_MS[attempt] ?? ANCHORED_READINESS_REREAD_DELAYS_MS.at(-1);
+    if (delay === 0) {
+      reread();
+      return;
+    }
+    const timer = window.setTimeout(reread, delay);
+    return (): void => {
+      window.clearTimeout(timer);
+    };
+  }, [answer, runSettled, refreshRun, refreshRuntime]);
 }
 
 /**

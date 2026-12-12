@@ -1,4 +1,4 @@
-import { StrictMode, useReducer } from "react";
+import { StrictMode, useCallback, useReducer, useState } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -262,6 +262,78 @@ describe("useCodingWorkbenchRuntimeRefreshEffects", () => {
     // The fresh answer is not anchored: nothing reads again.
     rerender({ state: stateFor("succeeded", false) });
     expect(refreshRuntime).toHaveBeenCalledOnce();
+  });
+
+  // Activity Log 2026-12-12: five open windows sent 2,863 readiness reads in 12 s. Their own runs had
+  // ended while the server still answered with the posture of another live run, and each read cleared
+  // the value that the next answer set again.
+  it("spaces out its readiness reads while the answer stays anchored to another live run", async () => {
+    vi.useFakeTimers();
+    // One act per second, so React commits each answer before the next wait is due.
+    const pass = async (seconds: number): Promise<void> => {
+      for (let second = 0; second < seconds; second += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(1_000));
+      }
+    };
+    try {
+      let serverAnchored = true;
+      let reads = 0;
+      const refreshRun = vi.fn(async () => undefined);
+      const { result } = renderHook(() => {
+        const [runtime, setRuntime] = useState<{ status: string; value: unknown }>({
+          status: "ready",
+          value: { liveRunAnchored: true },
+        });
+        // As the real read does: loading drops the value, the answer sets it.
+        const refreshRuntime = useCallback(async (): Promise<void> => {
+          reads += 1;
+          // A regression would otherwise never let this test end.
+          if (reads > 200) return;
+          setRuntime({ status: "loading", value: null });
+          await Promise.resolve();
+          setRuntime({
+            status: "ready",
+            value: { liveRunAnchored: serverAnchored ? true : undefined },
+          });
+        }, []);
+        const refreshSource = useCallback(async () => undefined, []);
+        useCodingWorkbenchRuntimeRefreshEffects({
+          state: {
+            ...createInitialCodingWorkbenchRuntimeState(),
+            runtime: { ...runtime, error: null } as never,
+            run: {
+              status: "ready",
+              value: { runId: "run-1", state: "succeeded" },
+              error: null,
+            } as never,
+          },
+          refreshSource,
+          refreshRuntime,
+          refreshRun,
+          intent: { current: { pickedModelId: null } },
+        });
+        return runtime;
+      });
+      await pass(1);
+      // The mount's own read and the one immediate re-read.
+      expect(reads).toBe(2);
+      refreshRun.mockClear();
+      await pass(60);
+      // 2 s, 8 s and 30 s after the previous answer, never faster.
+      expect(reads).toBe(5);
+      // The window also asks which run is live, quietly: its own run may be the stale part.
+      expect(refreshRun).toHaveBeenCalledTimes(3);
+      expect(refreshRun).toHaveBeenCalledWith(true);
+      // The other run ends: the next answer is current, and the reads end with it.
+      serverAnchored = false;
+      await pass(30);
+      expect(reads).toBe(6);
+      expect(result.current.value).toEqual({ liveRunAnchored: undefined });
+      await pass(120);
+      expect(reads).toBe(6);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // U-37: every retry attempt, the recovery and the exhaustion leave closed, body-free evidence, and
