@@ -53,11 +53,7 @@ import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
-import {
-  withKeptDetailSources,
-  withOwnDetailSources,
-  withRetainedFactState,
-} from "./memory-learned-facts.js";
+import { withRetainedFactState } from "./memory-learned-facts.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
 import {
@@ -1669,36 +1665,67 @@ describe("learning leaves body-free evidence", () => {
     },
   );
 
-  it("keeps the message of a detail a changed decision keeps unchanged", async () => {
-    const vault = makeVault();
-    const ctx = context();
-    await say(vault, ctx, "I chose cork.", [{ ...stated("I chose cork"), type: "decision" }]);
-    const [base] = recordsWith(vault, ctx, "accepted");
-    if (base === undefined) throw new Error("expected a learned decision");
-    const decided = (body: string, reason: string, sources: readonly string[]): MemoryRecord => ({
-      ...base,
-      body,
-      payload: {
-        kind: "key-value",
-        entries: [
-          { key: "decision", value: body },
-          { key: "reason", value: reason },
-        ],
-      },
-      provenance: { ...base.provenance, sourceMessageIds: sources },
-    });
-    const predecessor = withOwnDetailSources(decided("I chose cork", "it is light", ["turn-1"]));
-    const changed = withOwnDetailSources(decided("I chose wool", "it is light", ["turn-2"]));
-    const successor = withKeptDetailSources(changed, predecessor);
-    // The reason stays, so the message it was first stated in stays with it.
-    expect(successor.provenance.sourceMessageIds).toEqual(["turn-2", "turn-1"]);
-    expect(successor.provenance.detailSources).toEqual([
-      { detail: "reason", sourceMessageId: "turn-1" },
-    ]);
-    // A new reason rests on the new message alone.
-    const renewed = withOwnDetailSources(decided("I chose wool", "it is warm", ["turn-2"]));
-    expect(withKeptDetailSources(renewed, predecessor).provenance).toEqual(renewed.provenance);
-  });
+  it.each([
+    {
+      together: "I chose cork for the walls because it is light. I chose slate for the floor.",
+      changed: "I chose wool instead for the walls because it is light.",
+      choice: "I chose wool instead for the walls",
+      companion: "I chose slate for the floor",
+      ask: "Besides wool, what else did I choose in that message?",
+    },
+    {
+      together:
+        "Ich wähle Kork für die Wände, weil das Material leicht ist. Ich wähle Schiefer für den Boden.",
+      changed: "Ich wähle stattdessen Wolle für die Wände, weil das Material leicht ist.",
+      choice: "Ich wähle stattdessen Wolle für die Wände",
+      companion: "Ich wähle Schiefer für den Boden",
+      ask: "Was habe ich in dieser Nachricht außer Wolle sonst gewählt?",
+    },
+  ])(
+    "ties a changed decision only to its own message, even with the same reason ($choice)",
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string, items: readonly ScriptedItem[]): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, items), request, ctx, "gpt-test", "ok");
+      };
+      await sayIn(row.together, []);
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      const before = live().map((record) => record.id);
+      // The model reads the new choice as a change of the first one.
+      const change = { body: row.choice, evidence: row.choice, type: "decision" } as const;
+      await sayIn(row.changed, [{ ...change, relation: "update", related: 1 }]);
+      expect(live()).toHaveLength(2);
+      expect(live().filter((record) => before.includes(record.id))).toHaveLength(1);
+      const decision = live().find((record) => record.body.includes(row.choice));
+      const companion = live().find((record) => record.body === row.companion);
+      expect(companion).toBeDefined();
+      // The reason is stated again in the new message, so the changed decision rests on it alone.
+      expect(decision?.provenance.sourceMessageIds).toEqual(["turn-2"]);
+      expect(decision?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: "turn-2" },
+      ]);
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live() },
+      );
+      const included = recalled.included.map(({ memoryId }) => memoryId);
+      expect(included).toContain(decision?.id);
+      expect(included).not.toContain(companion?.id);
+    },
+  );
 
   it.each([
     {

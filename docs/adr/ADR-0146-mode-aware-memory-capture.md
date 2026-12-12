@@ -275,8 +275,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   payload, and a stated end in the future closes validity. A learned decision also names the
   message each of its details was first stated in (`detailSources`, schema v19); a later write keeps
   that message among its sources for as long as it keeps the detail, without reading the decision's
-  history, whether the write adds details, sets a new end or changes the decision itself, and the
-  message it rests on now is never the one to give way. A message another live, unexpired
+  history, when the write adds details or sets a new end, and the message it rests on now is never
+  the one to give way. A changed decision is a new statement: it carries only the details its own
+  message states and rests on its own messages alone, so it is never tied to the decisions stated
+  together with the one it replaces. A message another live, unexpired
   decision of the scope also rests on links the decisions stated together there: a confirmation never
   drops it, and a restatement drops it only after every other source. Keiko derives both directly from the
   person's words in the clause for that fact. A stated end that has passed means the fact is over,
@@ -436,7 +438,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   stores a second, possibly contradicting preference (Issue #4228).
 - **Paired statements.** A complete, explicitly stated choice from a comparison or from two decision
   clauses passes the same admission and relation checks even if the model misses part of it.
-  An ordinary action verb needs an unambiguous alternative or an admitted comparison. A
+  An ordinary action verb needs an unambiguous alternative or an admitted comparison. A choice
+  that nearly happened ("I almost chose cork", "Ich habe mich beinahe für Kork entschieden") chose
+  nothing and is dropped on every path, whatever type the model gives it. A
   concrete rule after an owned-topic announcement can use that topic to bind its pronoun, so an
   empty extraction or repeat produces the same procedural fact. An announcement without a concrete
   rule contributes no fact. These candidates share the existing per-message candidate allowance.

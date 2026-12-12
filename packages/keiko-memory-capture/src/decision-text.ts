@@ -463,6 +463,69 @@ export function statesChoice(clause: string): boolean {
   return ENGLISH_CHOICE_VERB_RE.test(clause) || GERMAN_CHOICE_VERB_RE.test(clause);
 }
 
+// A choice that nearly happened chose nothing: "I almost chose cork", "Ich habe mich beinahe für
+// Kork entschieden", "… für Kork fast schon entschieden". A near-miss word bends the verb right after
+// it, or, before the "für" or "dafür" of a reflexive choice ("… mich fast für Kork …"), the verb of
+// that choice. Elsewhere it belongs to the option ("die fast neuen Möbel"), a habit ("almost always")
+// or a purpose ("…, fast für alle Räume"). A clause is a near miss only when every choice it states
+// is bent, so "I almost chose cork, but in the end I chose wool" still chose wool.
+const NEAR_MISS_WORDS: ReadonlySet<string> = new Set([
+  "almost",
+  "nearly",
+  "beinahe",
+  "beinah",
+  "fast",
+  "nahezu",
+]);
+const NEAR_MISS_FILLERS: ReadonlySet<string> = new Set(["have", "had", "schon"]);
+const REFLEXIVE_OPTION_WORDS: ReadonlySet<string> = new Set(["für", "fuer", "dafür", "dafuer"]);
+const CHOICE_PHRASES: ReadonlySet<string> = new Set(["went with", "went for", "settled on"]);
+// How far "mich" may stand before the near-miss word ("mich in diesem Projekt fast für").
+const REFLEXIVE_REACH = 4;
+
+function choiceVerbAt(words: readonly string[], index: number): boolean {
+  const word = words[index] ?? "";
+  return statesChoice(word) || CHOICE_PHRASES.has(`${word} ${words[index + 1] ?? ""}`);
+}
+
+function afterFillers(words: readonly string[], index: number): number {
+  let next = index + 1;
+  while (NEAR_MISS_FILLERS.has(words[next] ?? "")) next += 1;
+  return next;
+}
+
+// The near-miss word stands inside "mich … für": "mich" close before it and no "für" between.
+function inReflexiveChoice(words: readonly string[], index: number): boolean {
+  const before = words.slice(Math.max(0, index - REFLEXIVE_REACH), index);
+  const mich = before.lastIndexOf("mich");
+  return mich >= 0 && !before.slice(mich).some((word) => REFLEXIVE_OPTION_WORDS.has(word));
+}
+
+// The choice verb a near-miss word bends, if any.
+function bentVerb(words: readonly string[], verbs: readonly number[], index: number): number {
+  const next = afterFillers(words, index);
+  if (verbs.includes(next)) return next;
+  if (!REFLEXIVE_OPTION_WORDS.has(words[next] ?? "") || !inReflexiveChoice(words, index)) return -1;
+  // "Ich entschied mich beinahe für Kork" bends the verb before it, "Ich habe mich fast für Kork
+  // entschieden" the one after it.
+  for (let verb = index - 1; verb >= Math.max(0, index - REFLEXIVE_REACH); verb -= 1) {
+    if (verbs.includes(verb)) return verb;
+  }
+  return verbs.find((verb) => verb > next) ?? -1;
+}
+
+/** Whether a clause says its choice nearly happened, so it chose nothing. */
+export function isNearMissChoice(clause: string): boolean {
+  const words = clause.toLowerCase().split(/[^\p{L}\p{N}-]+/u);
+  const verbs = words.flatMap((_word, index) => (choiceVerbAt(words, index) ? [index] : []));
+  const bent = new Set(
+    words.flatMap((word, index) =>
+      NEAR_MISS_WORDS.has(word) ? [bentVerb(words, verbs, index)] : [],
+    ),
+  );
+  return verbs.length > 0 && verbs.every((verb) => bent.has(verb));
+}
+
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
 export function isOneOffChoice(claim: string): boolean {
   const words = limitWords(claim);
