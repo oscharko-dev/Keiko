@@ -1296,7 +1296,8 @@ change.
 ## Repository list read after a removal — 2026-12-12
 
 `packages/keiko-ui/src/lib/api.ts` changed: a repository list read that was on its way during a
-removal no longer refills the list cache. The nine Chromium cases passed in the Linux gates image
+removal no longer refills the list cache, and a removal in another tab ends the list this tab
+holds. The nine Chromium cases passed in the Linux gates image
 with Node 26.13.1, from a clean clone of this branch. `11-progress-state.png` and
 `13-reconnecting-state-mocked.png` changed bytes and were inspected; the Editor bundle record did
 not change.

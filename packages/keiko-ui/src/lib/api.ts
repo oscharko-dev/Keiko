@@ -1093,7 +1093,8 @@ let projectsCache: { readonly value: ProjectsResponse; readonly expiresAt: numbe
 // way answers its own caller but never refills the cache with the list from before the change.
 let projectsGeneration = 0;
 
-function clearProjectCache(): void {
+/** Ends what this tab holds of the project list; another tab's removal calls it too (#4667). */
+export function clearProjectCache(): void {
   projectsGeneration += 1;
   projectsRequest = undefined;
   projectsCache = undefined;

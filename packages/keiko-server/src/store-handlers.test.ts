@@ -1426,7 +1426,7 @@ describe("DELETE /api/projects", () => {
   // as "try again"; it is a closed refusal the person can act on, and nothing is read or ended.
   it.each([
     ["before the request", false],
-    ["between the route's check and the write", true],
+    ["between the store's check and the write lock", true],
   ])("refuses removing one folder of a workspace that gained another %s", async (_, raced) => {
     const otherDir = join(tmp, "other-root");
     mkdirSync(otherDir);
@@ -1437,23 +1437,37 @@ describe("DELETE /api/projects", () => {
     const own = manifests.list().find((manifest) => manifest.roots[0]?.canonicalRoot === ownRoot);
     const root = own?.roots[0];
     if (own === undefined || root === undefined) throw new Error("missing workspace fixture");
-    manifests.addRoot(
-      {
-        kind: "workspace-root-dispatch",
-        schemaVersion: own.schemaVersion,
-        workspaceId: own.workspaceId,
-        manifestRef: own.manifestRef,
-        manifestRevision: own.revision,
-        manifestDigest: own.manifestDigest,
-        rootRef: root.rootRef,
-        rootIdentityDigest: root.identityDigest,
-        operationClass: "mutating",
-      },
-      otherDir,
-    );
+    const joinOther = (): void => {
+      manifests.addRoot(
+        {
+          kind: "workspace-root-dispatch",
+          schemaVersion: own.schemaVersion,
+          workspaceId: own.workspaceId,
+          manifestRef: own.manifestRef,
+          manifestRevision: own.revision,
+          manifestDigest: own.manifestDigest,
+          rootRef: root.rootRef,
+          rootIdentityDigest: root.identityDigest,
+          operationClass: "mutating",
+        },
+        otherDir,
+      );
+    };
+    if (!raced) joinOther();
     const chat = store.createChat(projDir, "kept", "m");
     if (raced) {
-      vi.spyOn(store, "findWorkspaceManifestRecordByProject").mockReturnValueOnce(undefined);
+      // After the route's check and the store's own, and before the store takes the write lock.
+      const deleteProject = store.deleteProject;
+      vi.spyOn(store, "deleteProject").mockImplementation((path, beforeDelete, cleanup) => {
+        deleteProject(
+          path,
+          () => {
+            joinOther();
+            return beforeDelete?.();
+          },
+          cleanup,
+        );
+      });
     }
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -1466,8 +1480,11 @@ describe("DELETE /api/projects", () => {
       expect(await res.json()).toMatchObject({
         error: { code: "PROJECT_IN_MULTI_ROOT_WORKSPACE" },
       });
-      expect(store.listProjects().map((project) => project.path)).toContain(projDir);
-      expect(store.listChats(projDir).map((kept) => kept.id)).toEqual([chat.id]);
+      const kept = store.listProjects().map((project) => project.path);
+      expect(kept).toEqual(expect.arrayContaining([projDir, otherDir]));
+      const workspace = manifests.list().find((each) => each.workspaceId === own.workspaceId);
+      expect(workspace?.roots).toHaveLength(2);
+      expect(store.listChats(projDir).map((each) => each.id)).toEqual([chat.id]);
       expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
         status: 409,
         outcome: "refused-multi-root",
