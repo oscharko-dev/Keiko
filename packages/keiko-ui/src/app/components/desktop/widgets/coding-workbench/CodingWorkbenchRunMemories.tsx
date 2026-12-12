@@ -41,7 +41,7 @@ export function RunMemoriesView({
       <ul className={styles["cmp-skills-list"]} aria-labelledby={MEMORIES_LABEL_ID}>
         {memories.map((memory) => (
           <li key={memory.memoryId} className={styles["cmp-skill-row"]}>
-            <span className={styles["cmp-skill-id"]}>{memory.bodyExcerpt}</span>
+            <span className={styles["cmp-memory-text"]}>{memory.bodyExcerpt}</span>
             <span className={styles["cmp-skill-readiness"]}>
               {t(
                 memory.via === "start"

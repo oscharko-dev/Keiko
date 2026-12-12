@@ -100,3 +100,44 @@ test("starts a Coding run with only the Knowledge Pods switched on @smoke", asyn
   await expect(fixture.workbench).toHaveAttribute("data-state", "awaiting-approval");
   fixture.assertValidRequests();
 });
+
+// A run lists the MemoriaViva memories it used, at the start or asked during the run, so the
+// person can see what shaped the work and correct it in MemoriaViva.
+test("shows which memories a Coding run used @smoke", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await page.route("**/api/coding-workbench/runtime/runs/*/memories", (route) =>
+    route.fulfill({
+      json: {
+        session: "active",
+        memories: [
+          {
+            memoryId: "mem-1",
+            bodyExcerpt: "This repository runs its tests with npm test, never with yarn.",
+            via: "start",
+          },
+          {
+            memoryId: "mem-2",
+            bodyExcerpt: "Pull requests target the dev branch.",
+            via: "recall",
+          },
+        ],
+      },
+    }),
+  );
+  await fixture.open();
+  await page.getByLabel("Task instructions").fill("Fix the failing test");
+  await page.getByRole("button", { name: "Start coding run" }).click();
+  await expect(fixture.workbench).toHaveAttribute("data-state", "awaiting-approval");
+
+  const summary = fixture.workbench.getByText("Memories used (2)", { exact: true });
+  await summary.click();
+  const list = fixture.workbench.getByRole("list", { name: "Memories used (2)" });
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list).toContainText("Asked during the run");
+  const violations = seriousOrCritical(
+    await runAxe(page, 'section[aria-label="Coding Workbench"][data-state]'),
+  );
+  expect(violations.length, formatViolations(violations)).toBe(0);
+  await page.screenshot({ path: test.info().outputPath("run-memories.png") });
+  fixture.assertValidRequests();
+});
