@@ -3559,10 +3559,10 @@ export class CodingRuntimeOrchestrator {
     const live = this.current();
     if (live?.runId !== current.runId) return this.settledResult(current.runId);
     if (!stopped) return this.transition(live, "recovery-required", "recovery-required");
-    const resourceLimit = this.deps.manager.result(live.runId)?.resourceLimitReason;
-    return resourceLimit === undefined
-      ? this.transition(live, "failed", failureCode, undefined, cause)
-      : this.transition(live, "failed", resourceLimit);
+    return (
+      this.settleReapedResourceFailure(live) ??
+      this.transition(live, "failed", failureCode, undefined, cause)
+    );
   }
 
   /** The clean answer for a run another mutation already settled while this one awaited. */
@@ -4438,18 +4438,7 @@ export class CodingRuntimeOrchestrator {
     cause: RunSettlementCause | undefined,
     verificationFailure?: VerificationFailureSettlement,
   ): void {
-    const resourceLimit = stopped
-      ? this.deps.manager.result(live.runId)?.resourceLimitReason
-      : undefined;
-    if (resourceLimit !== undefined) {
-      this.settleReachableTarget(
-        live,
-        { state: "failed", failureCode: resourceLimit },
-        undefined,
-        undefined,
-      );
-      return;
-    }
+    if (stopped && this.settleReapedResourceFailure(live) !== undefined) return;
     if (!stopped || !this.runtimeAgrees(live.runId, outcome, cause)) {
       this.transition(live, "recovery-required", "recovery-required");
       return;
@@ -4463,6 +4452,21 @@ export class CodingRuntimeOrchestrator {
     this.settleReachableTarget(live, target, cause, verificationFailure);
   }
 
+  /** After a proven reap, the owning supervisor supplies the terminal resource outcome. */
+  private settleReapedResourceFailure(
+    live: CodingRuntimeSnapshot,
+  ): CodingRuntimeOrchestratorResult | undefined {
+    const reason = this.deps.manager.result(live.runId)?.resourceLimitReason;
+    return reason === undefined
+      ? undefined
+      : this.settleReachableTarget(
+          live,
+          { state: "failed", failureCode: reason },
+          undefined,
+          undefined,
+        );
+  }
+
   private settleReachableTarget(
     live: CodingRuntimeSnapshot,
     target:
@@ -4473,17 +4477,16 @@ export class CodingRuntimeOrchestrator {
       | undefined,
     cause: RunSettlementCause | undefined,
     verificationFailure: VerificationFailureSettlement | undefined,
-  ): void {
+  ): CodingRuntimeOrchestratorResult {
     if (target === undefined || !this.isReachableSettlementTarget(live, target)) {
-      this.transition(live, "recovery-required", "recovery-required");
-      return;
+      return this.transition(live, "recovery-required", "recovery-required");
     }
     // The runtime already stopped for this settlement, so a turn that ended while the run waited
     // (`paused`, `awaiting-approval`) reaches its outcome through `stopping`, as a cancellation does.
     const settling = this.enterStoppingForSettlement(live, target.state);
-    if (settling === undefined) return;
+    if (settling === undefined) return this.fail("recovery-required");
     const settledCause = target.failureCode === cause?.failureCode ? cause : undefined;
-    this.transition(
+    return this.transition(
       settling,
       target.state,
       target.failureCode,
@@ -5327,7 +5330,7 @@ export class CodingRuntimeOrchestrator {
         (runId) => this.deps.snapshots.get(runId)?.terminalAt === undefined,
       );
       const selection = {
-        ...this.selectStartPredecessor(initial, lineage),
+        ...this.selectStartPredecessor(initial, lineage, scope.request.conversationId),
         releasedRecoveryRunId,
         releasedSlotRecoveryRunId,
       };
@@ -5629,6 +5632,7 @@ export class CodingRuntimeOrchestrator {
   private selectStartPredecessor(
     snapshot: CodingRuntimeSnapshot,
     recovery: string | undefined,
+    conversationId: string | undefined,
   ): PredecessorSelection {
     const released = recovery === undefined ? undefined : this.deps.snapshots.get(recovery);
     if (released !== undefined && this.chainIsOneTask(snapshot, released))
@@ -5636,13 +5640,16 @@ export class CodingRuntimeOrchestrator {
         snapshot: { ...snapshot, predecessorRunId: released.runId },
         reason: "acknowledged-recovery",
       };
-    const failed = this.failedSuccessorLineagePredecessor(snapshot);
+    // A new History conversation can share its workspace and issue with a previous task.
+    if (conversationId === undefined && this.deps.history !== undefined)
+      return { snapshot, reason: "no-bounded-lineage" };
+    const failed = this.failedSuccessorLineagePredecessor(snapshot, conversationId);
     if (failed !== undefined)
       return {
         snapshot: { ...snapshot, predecessorRunId: failed },
         reason: "failed-successor-lineage",
       };
-    const historical = this.uniqueHistoricalDraftPredecessor(snapshot);
+    const historical = this.uniqueHistoricalDraftPredecessor(snapshot, conversationId);
     return historical === undefined
       ? { snapshot, reason: "no-bounded-lineage" }
       : {
@@ -5672,7 +5679,10 @@ export class CodingRuntimeOrchestrator {
     return true;
   }
 
-  private failedSuccessorLineagePredecessor(snapshot: CodingRuntimeSnapshot): string | undefined {
+  private failedSuccessorLineagePredecessor(
+    snapshot: CodingRuntimeSnapshot,
+    conversationId: string | undefined,
+  ): string | undefined {
     const candidate =
       this.settledRunId === undefined ? undefined : this.deps.snapshots.get(this.settledRunId);
     if (!eligibleFailedLineageCandidate(snapshot, candidate)) return undefined;
@@ -5680,16 +5690,35 @@ export class CodingRuntimeOrchestrator {
       this.deps.snapshots.get(runId),
     );
     if (!isAcknowledgedDraftLineage(lineage) || lineage === undefined) return undefined;
+    if (
+      conversationId !== undefined &&
+      [candidate.runId, lineage.snapshot.runId].some(
+        (runId) => this.deps.history?.forRun(runId)?.id !== conversationId,
+      )
+    )
+      return undefined;
     const source = this.deps.snapshots.getLastSuccessfulVerifiedCommit?.(lineage.snapshot.runId);
     return localDraftDeliverySource(lineage.snapshot, lineage.record, source) === undefined
       ? undefined
       : candidate.runId;
   }
 
-  private uniqueHistoricalDraftPredecessor(snapshot: CodingRuntimeSnapshot): string | undefined {
-    const matches = this.deps.snapshots
-      .listAll(DRAFT_DELIVERY_RECOVERY_MAX_PREDECESSORS)
-      .filter((candidate) => this.isHistoricalDraftPredecessor(snapshot, candidate));
+  private uniqueHistoricalDraftPredecessor(
+    snapshot: CodingRuntimeSnapshot,
+    conversationId: string | undefined,
+  ): string | undefined {
+    const limit = DRAFT_DELIVERY_RECOVERY_MAX_PREDECESSORS;
+    const scoped = this.deps.snapshots.listHistoricalDraftCandidates?.(
+      snapshot,
+      conversationId,
+      limit + 1,
+    );
+    // Never call a source unique if other candidates were outside the bounded verification scan.
+    if (scoped !== undefined && scoped.length > limit) return undefined;
+    const candidates = scoped ?? this.deps.snapshots.listAll(limit);
+    const matches = candidates.filter((candidate) =>
+      this.isHistoricalDraftPredecessor(snapshot, candidate),
+    );
     return matches.length === 1 ? matches[0]?.runId : undefined;
   }
 
@@ -6266,7 +6295,11 @@ export class CodingRuntimeOrchestrator {
     if (result?.ok) {
       const settled = this.endSettledResult(runId);
       if (settled !== undefined) return settled;
-      return this.transitionActive(this.endSuccessState(kind));
+      const live = this.current();
+      if (live === undefined) return this.fail("runtime-failed");
+      return (
+        this.settleReapedResourceFailure(live) ?? this.transition(live, this.endSuccessState(kind))
+      );
     }
     return this.transitionActive("recovery-required", "recovery-required");
   }

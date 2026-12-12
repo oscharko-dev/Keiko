@@ -180,6 +180,11 @@ export interface CodingRuntimeSnapshotTransition {
 /** A continuation can also replace a separate acknowledged recovery in its chosen Workbench. */
 export type CodingRuntimeRecoveryReleases = string | readonly [string, string];
 
+type HistoricalDraftScope = Pick<
+  CodingRuntimeSnapshot,
+  "taskDigest" | "workspaceDigest" | "workspaceId" | "operatorDigest" | "issueBinding"
+>;
+
 export interface CodingRuntimeSnapshotStore {
   /** Optional only for explicitly injected legacy/test stores; absent means CI work is unavailable. */
   readonly ciReadiness?: CodingRuntimeCiReadinessStore;
@@ -239,6 +244,15 @@ export interface CodingRuntimeSnapshotStore {
   readonly listRecentActive: (limit?: number) => readonly CodingRuntimeSnapshot[];
   /** Every row, most recently updated first (`run_id` breaks ties), bounded by `limit`. */
   readonly listAll: (limit?: number) => readonly CodingRuntimeSnapshot[];
+  /**
+   * Historical draft candidates for an admitted task across Workbenches. The caller still proves
+   * each draft's complete binding and local verified source. Optional only for injected stores.
+   */
+  readonly listHistoricalDraftCandidates?: (
+    scope: HistoricalDraftScope,
+    conversationId: string | undefined,
+    limit: number,
+  ) => readonly CodingRuntimeSnapshot[];
   /** Startup-only containment: marks persisted active rows recoverable; never replays them. */
   readonly markNonterminalRecoveryRequired: (updatedAt: string) => readonly string[];
   /** Retains the recovery slot; acknowledgement alone never makes a run startable. */
@@ -359,6 +373,19 @@ export function createCodingRuntimeRunStore(
   const listAll = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
   );
+  const listHistoricalDrafts = db.prepare(`
+    SELECT ${readColumns} FROM coding_runtime_snapshots
+    WHERE task_digest = $taskDigest AND workspace_digest = $workspaceDigest
+      AND operator_digest = $operatorDigest
+      AND ($workspaceId IS NULL OR workspace_id IS NULL OR workspace_id = $workspaceId)
+      AND (CASE WHEN issue_purpose = 'context' THEN NULL ELSE issue_binding_digest END) IS $issueBindingDigest
+      AND ($conversationId IS NULL OR run_id IN (
+        SELECT run_id FROM coding_history_runs WHERE chat_id = $conversationId
+      ))
+      AND state = 'recovery-required' AND terminal_at IS NOT NULL
+      AND recovery_acknowledged_at IS NOT NULL AND draft_delivery_record IS NOT NULL
+    ORDER BY updated_at DESC, run_id LIMIT $limit
+  `);
   const insert = db.prepare(
     `INSERT INTO coding_runtime_snapshots (${COLUMNS}, workbench_slot, workspace_id) VALUES (${COLUMNS.split(
       ", ",
@@ -521,6 +548,22 @@ export function createCodingRuntimeRunStore(
       rows(listActive.all(null, null, assertLimit(limit)) as unknown as Row[]),
     listAll: (limit = 100): readonly CodingRuntimeSnapshot[] =>
       rows(listAll.all(null, null, assertLimit(limit)) as unknown as Row[]),
+    listHistoricalDraftCandidates: (
+      scope,
+      conversationId,
+      limit,
+    ): readonly CodingRuntimeSnapshot[] =>
+      rows(
+        listHistoricalDrafts.all({
+          $taskDigest: scope.taskDigest,
+          $workspaceDigest: scope.workspaceDigest,
+          $workspaceId: scope.workspaceId ?? null,
+          $operatorDigest: scope.operatorDigest,
+          $issueBindingDigest: scope.issueBinding?.bindingDigest ?? null,
+          $conversationId: conversationId ?? null,
+          $limit: assertLimit(limit),
+        }) as unknown as Row[],
+      ),
     markNonterminalRecoveryRequired: (updatedAt): readonly string[] =>
       markNonterminalRecoveryRequired(db, updatedAt, null),
     forWorkbench(workbenchSlot): CodingRuntimeSnapshotStore {

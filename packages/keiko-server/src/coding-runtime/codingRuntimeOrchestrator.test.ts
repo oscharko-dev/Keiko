@@ -1167,6 +1167,34 @@ function persistHistoricalDraft(
   snapshots.recordDraftDelivery(completed, current.revision);
 }
 
+async function seedAcknowledgedHistoricalDraft(
+  ledger: CodingRuntimeRunStore,
+  history: CodingRuntimeHistory,
+  input: { readonly runId: string; readonly slot: number; readonly conversationId?: string },
+): Promise<{ readonly row: CodingRuntimeSnapshot; readonly conversationId: string }> {
+  const { runId, slot, conversationId } = input;
+  const snapshots = ledger.forWorkbench(slot);
+  const { orchestrator } = fixtureFrom({
+    issueIntake: issueIntake(),
+    history,
+    workspaceBranch: () => "dev",
+    snapshotStore: snapshots,
+    newRunId: () => runId,
+  });
+  const started = successfulSnapshot(
+    await orchestrator.start({ ...start, issueRef: ISSUE_REF, conversationId }),
+  );
+  const row = snapshots.get(runId);
+  if (row === undefined || started.conversationId === undefined)
+    throw new Error("Expected a persisted Coding History run");
+  snapshots.recordVerifiedCommit(historicalVerifiedCommit(row));
+  persistHistoricalDraft(snapshots, row);
+  await orchestrator.startupReconcile();
+  await orchestrator.acknowledgeRecovery(runId, { requestId: runId, acknowledged: true });
+  snapshots.releaseRecoveryForRetry(runId, row.updatedAt);
+  return { row, conversationId: started.conversationId };
+}
+
 async function failedSuccessorWithDraftLineage(
   activityLog?: ServerLogSink,
   includeVerifiedSource = true,
@@ -6355,6 +6383,61 @@ describe("CodingRuntimeOrchestrator", () => {
     db.close();
   });
 
+  it.each([
+    ["manual", "none", "history-draft-origin"],
+    ["scheduled", "none", "history-draft-origin"],
+    ["manual", "same conversation", undefined],
+    ["manual", "another conversation", "history-draft-origin"],
+    ["fresh manual", "none", undefined],
+  ] as const)(
+    "preserves historical draft lineage across Workbenches (%s, duplicate: %s)",
+    async (entry, duplicate, expectedPredecessor) => {
+      using db = new DatabaseSync(":memory:");
+      runMigrations(db);
+      const store = buildUiStoreOverDatabase(db);
+      const history = new CodingRuntimeHistory(store, () => "operator", undefined);
+      const ledger = createCodingRuntimeRunStore(db, store.codingHistory);
+      const { row, conversationId } = await seedAcknowledgedHistoricalDraft(ledger, history, {
+        runId: "history-draft-origin",
+        slot: 4,
+      });
+      if (duplicate !== "none") {
+        await seedAcknowledgedHistoricalDraft(ledger, history, {
+          runId: "history-draft-duplicate",
+          slot: 0,
+          ...(duplicate === "same conversation" ? { conversationId } : {}),
+        });
+      }
+      ledger.createWithHistory?.(
+        { ...row, runId: "history-severed-tail", state: "succeeded", terminalAt: row.updatedAt },
+        conversationId,
+        undefined,
+        4,
+      );
+      expect(history.previousRunId(conversationId)).toBe("history-severed-tail");
+      const { orchestrator } = fixtureFrom({
+        history,
+        workspaceBranch: () => "dev",
+        issueIntake: issueIntake(),
+        snapshotStore: ledger.forWorkbench(0),
+        newRunId: () => "history-draft-successor",
+      });
+      const request =
+        entry === "fresh manual" ? { ...start, issueRef: ISSUE_REF } : { ...start, conversationId };
+      const result =
+        entry !== "scheduled"
+          ? await orchestrator.start(request)
+          : await orchestrator.scheduledWakeHost().start({
+              taskId: conversationId,
+              scheduleId: "aut_draft_followup",
+              intent: "Check the draft delivery again",
+              consentMode: "supervised-coding",
+            });
+      expect(result).toMatchObject({ ok: true });
+      expect(ledger.get("history-draft-successor")?.predecessorRunId).toBe(expectedPredecessor);
+    },
+  );
+
   it("rejects ambiguous local historical drafts after a settled run severed its edge", async () => {
     const prior = await failedSuccessorWithDraftLineage();
     const first = rowFor(prior.rows, "run-1");
@@ -7209,6 +7292,43 @@ describe("pause and resume (#2386 adversarial-review regressions)", () => {
     const stopped = await f.orchestrator.stop("run-1", { requestId: "run-1" });
     expect(stopped.ok).toBe(true);
     expect(f.manager.stop).toHaveBeenCalledWith("run-1");
+  });
+
+  it.each([
+    ["stop", undefined, "cancelled"],
+    ["takeover", undefined, "taken-over"],
+    ["stop", "native-memory-bound", "failed"],
+    ["takeover", "native-process-bound", "failed"],
+  ] as const)("settles %s with the proven reap reason %s as %s", async (kind, reason, state) => {
+    const { activityLog, records } = captureActivityLog();
+    const f = await runningFixture(undefined, undefined, activityLog);
+    const reaping = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    f.manager[kind].mockImplementationOnce(async () => {
+      reaping.resolve();
+      await finished.promise;
+      const digest = { byteCount: 0, lineCount: 0, sha256: "a".repeat(64), truncated: false };
+      f.manager.result.mockReturnValue({
+        status: reason === undefined ? "cancelled" : "failed",
+        exitCode: null,
+        output: digest,
+        error: digest,
+        ...(reason === undefined ? {} : { resourceLimitReason: reason }),
+      });
+      return { ok: true, status: "stopped" };
+    });
+    const ending = f.orchestrator[kind]("run-1", { requestId: "run-1" });
+    await reaping.promise;
+    finished.resolve();
+    const settled = successfulSnapshot(await ending);
+    expect(settled.state).toBe(state);
+    expect(settled.failureCode).toBe(reason);
+    expect(f.orchestrator.getSnapshot("run-1")).toEqual(settled);
+    const entry = records.find(
+      ({ op, extra }) => op === "coding-runtime.run.settled" && extra?.terminal,
+    );
+    expect(entry?.extra?.state).toBe(state);
+    expect(entry?.extra?.failureCode).toBe(reason);
   });
 });
 
