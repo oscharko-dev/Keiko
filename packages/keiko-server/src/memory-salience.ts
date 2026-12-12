@@ -81,7 +81,9 @@ import {
 } from "./memory-capture-policy.js";
 import {
   applyLearnedSupersession,
+  duplicateChange,
   isReplaceable,
+  withStoredDetails,
   type SeenFact,
   type SharedSourceReader,
 } from "./memory-learned-facts.js";
@@ -137,6 +139,9 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
 interface KnownFactSnapshot {
   readonly facts: readonly KnownFact[];
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
+  // When the snapshot was read: a fact unchanged since then stood as it stands now when the learner
+  // started, even if the bounded snapshot left it out.
+  readonly readAt: number;
 }
 
 // The reason and comparison stored with a learned decision, read as recall reads them. They stay in
@@ -151,10 +156,16 @@ function knownDecisionDetails(record: MemoryRecord): {
   return details.length === 0 ? {} : { decisionDetails: details };
 }
 
+// The facts the learner may compare a turn with, and so replace.
+function mayCompare(record: MemoryRecord): boolean {
+  return record.provenance.sensitivity === "public" && !isUnconfirmedMemoryUpdate(record);
+}
+
 function gatherKnownFacts(
   vault: MemoryVaultStore,
   context: ConversationMemoryRuntimeContext,
 ): KnownFactSnapshot {
+  const readAt = Date.now();
   const known: KnownFact[] = [];
   const seen = new Map<MemoryId, SeenFact>();
   for (const scope of conversationMemoryScopes(context)) {
@@ -164,7 +175,7 @@ function gatherKnownFacts(
       limit: MAX_KNOWN_FACTS - known.length,
     });
     for (const record of records) {
-      if (record.provenance.sensitivity !== "public" || isUnconfirmedMemoryUpdate(record)) continue;
+      if (!mayCompare(record)) continue;
       seen.set(record.id, { status: record.status, updatedAt: record.updatedAt });
       known.push({
         id: record.id,
@@ -177,10 +188,10 @@ function gatherKnownFacts(
           : { validUntil: record.validity.validUntil }),
         ...knownDecisionDetails(record),
       });
-      if (known.length >= MAX_KNOWN_FACTS) return { facts: known, seen };
+      if (known.length >= MAX_KNOWN_FACTS) return { facts: known, seen, readAt };
     }
   }
-  return { facts: known, seen };
+  return { facts: known, seen, readAt };
 }
 
 function buildSalienceContext(
@@ -430,7 +441,24 @@ function personRefused(
   );
 }
 
-// A paraphrased repeat with another end date replaces the fact it repeats, if the learner may.
+// How a duplicate the Vault found stood when the learner started: as the snapshot read it, or, for
+// one the bounded snapshot left out, as it stands now if it was last written before the snapshot
+// was read. A person's pin, rewrite or decision is stamped when it happens, so one made since then is
+// newer and keeps the fact as it is; a concurrent learner's write may carry its turn's earlier
+// stamp, but it only ever adds what Keiko learned. A fact the learner may not compare with is never
+// replaced.
+function seenDuplicate(trace: LearningTrace, existing: MemoryRecord): SeenFact | undefined {
+  const seen = trace.seen.get(existing.id);
+  if (seen !== undefined) return seen;
+  if (!mayCompare(existing) || existing.scope.kind !== "user") return undefined;
+  return existing.updatedAt < trace.seenAt
+    ? { status: existing.status, updatedAt: existing.updatedAt }
+    : undefined;
+}
+
+// A repeat with another end date, or a decision said again with a reason or comparison it lacks,
+// replaces the fact it repeats, if the learner may; the repeat keeps every detail it does not state
+// anew (#4212, #4684).
 function duplicateReplacer(
   vault: MemoryVaultStore,
   trace: LearningTrace,
@@ -438,12 +466,15 @@ function duplicateReplacer(
   readShared: SharedSourceReader,
 ): (record: MemoryRecord, duplicateOf: MemoryId) => MemoryRecord | undefined {
   return (record, duplicateOf) => {
-    const seenFact = trace.seen.get(duplicateOf);
-    if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
-    const change = "validity-changed";
+    const existing = vault.getMemory(duplicateOf);
+    if (!isReplaceable(existing)) return undefined;
+    const change = duplicateChange(existing, record);
+    const seenFact = seenDuplicate(trace, existing);
+    const successor = withStoredDetails(record, existing);
+    if (change === undefined || seenFact === undefined || successor === undefined) return undefined;
     const applied = applyLearnedSupersession(
       vault,
-      record,
+      successor,
       duplicateOf,
       seenFact,
       change,
@@ -543,8 +574,9 @@ interface LearningTrace {
   readonly signal: AbortSignal;
   // What the person said in the turn, which they may have forgotten while this capture was running.
   readonly statement: string;
-  // How the facts the learner compared with stood before the model call.
+  // How the facts the learner compared with stood before the model call, and when it read them.
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
+  readonly seenAt: number;
 }
 
 function recordLearningConfirmation(
@@ -777,6 +809,7 @@ type TurnSalienceExtraction =
       readonly kind: "outcomes";
       readonly outcomes: readonly SalienceOutcome[];
       readonly seen: ReadonlyMap<MemoryId, SeenFact>;
+      readonly seenAt: number;
       // Each content reason the learner refused an item for, once per turn (#4206).
       readonly refusals: ReadonlySet<LearnedRefusalReason>;
     };
@@ -863,7 +896,7 @@ async function extractTurnSalienceOutcomes(
       },
     },
   );
-  return { kind: "outcomes", outcomes, seen: known.seen, refusals };
+  return { kind: "outcomes", outcomes, seen: known.seen, seenAt: known.readAt, refusals };
 }
 
 interface SalienceCaptureSummary {
@@ -1019,7 +1052,7 @@ async function runSalienceCapture(
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, extraction.reason);
     return { kind: "captured", actions: [] };
   }
-  const { outcomes, seen, refusals } = extraction;
+  const { outcomes, seen, seenAt, refusals } = extraction;
   for (const reason of refusals) {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, reason);
   }
@@ -1035,6 +1068,7 @@ async function runSalienceCapture(
     signal: inputs.signal,
     statement: request.content,
     seen,
+    seenAt,
   });
   if (outcomes.length > 0) logSalienceCaptureSummary(mode, summary, deps, correlationId);
   return { kind: "captured", actions };

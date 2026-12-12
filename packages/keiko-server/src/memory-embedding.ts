@@ -990,30 +990,21 @@ export interface NoveltyInsertOptions {
   readonly refusedSinceStart?: (record: MemoryRecord) => MemoryCaptureSuppressionReason | null;
   // Learning turns can retry after the vault commits, so their confirmation is replay-safe.
   readonly confirmDuplicate?: (id: MemoryId) => void;
-  // Replaces the semantic duplicate when the person now gives the fact another end date. Returns
-  // undefined when that duplicate may not be replaced, and the candidate then only confirms it.
+  // Replaces the semantic duplicate when the repeat changes it (another end date, a decision's new
+  // reason or comparison: the owner decides). Returns undefined when the repeat does not change it
+  // or it may not be replaced, and the candidate then only confirms it.
   readonly replaceDuplicate?: (
     record: MemoryRecord,
     duplicateOf: MemoryId,
   ) => MemoryRecord | undefined;
 }
 
-// The person repeated a known fact with another end date than it has: a repeat that changes when the
-// fact stops holding is a change, not a confirmation (#4212).
-function endsDifferently(existing: MemoryRecord | undefined, record: MemoryRecord): boolean {
-  const end = record.validity.validUntil;
-  return end !== undefined && existing !== undefined && existing.validity.validUntil !== end;
-}
-
 function replacedDuplicate(
-  vault: MemoryVaultStore,
   record: MemoryRecord,
   duplicateOf: MemoryId,
   options: NoveltyInsertOptions,
 ): MemoryRecord | undefined {
-  if (options.replaceDuplicate === undefined) return undefined;
-  if (!endsDifferently(vault.getMemory(duplicateOf), record)) return undefined;
-  return options.replaceDuplicate(record, duplicateOf);
+  return options.replaceDuplicate?.(record, duplicateOf);
 }
 
 // A semantic near-duplicate that states a changed value or the opposite preference is a new fact,
@@ -1171,7 +1162,7 @@ function settleDuplicate(
   options: NoveltyInsertOptions,
 ): DuplicateSettlement {
   if (duplicateOf === null) return { kind: "none" };
-  const replaced = replacedDuplicate(vault, record, duplicateOf, options);
+  const replaced = replacedDuplicate(record, duplicateOf, options);
   if (replaced !== undefined) return { kind: "replaced", record: replaced };
   if (options.confirmDuplicate === undefined) {
     vault.recordAccess([duplicateOf], Date.now(), record.provenance.sourceConversationId);

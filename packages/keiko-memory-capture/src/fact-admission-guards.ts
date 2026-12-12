@@ -212,14 +212,24 @@ interface NounStemRule {
 const NOUN_STEM_READINGS: readonly NounStemRule[] = [
   // "Tag" and its compounds ("Feiertage", "Wochentage") beside a few feminine loanwords.
   { ending: "tage", reading: "plural" },
-  ...["etage", "reportage", "sabotage", "courtage", "stage", "vintage"].map(
+  ...["etage", "reportage", "sabotage", "courtage", "stage", "vintage", "gänze"].map(
     (ending): NounStemRule => ({ ending, reading: "singular", word: true }),
   ),
   { ending: "montage", reading: "either", word: true },
-  // Neuter and masculine nouns whose "-e" plural ends like a feminine singular.
-  ...["mente", "modelle", "duelle", "gestelle", "kartelle", "appelle", "pfade", "grade"].map(
-    (ending): NounStemRule => ({ ending, reading: "plural" }),
-  ),
+  // Neuter and masculine nouns whose "-e" plural ends like a feminine singular; an umlaut before
+  // "-nze" marks the plural of a masculine noun ("Tänze", "Kränze", "Schwänze"), while "Pflanze",
+  // "Grenze" and "Münze" stay singular.
+  ...[
+    "änze",
+    "mente",
+    "modelle",
+    "duelle",
+    "gestelle",
+    "kartelle",
+    "appelle",
+    "pfade",
+    "grade",
+  ].map((ending): NounStemRule => ({ ending, reading: "plural" })),
   ...[
     "age",
     "abe",

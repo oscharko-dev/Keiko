@@ -278,7 +278,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   history, when the write adds details or sets a new end, and the message it rests on now is never
   the one to give way. A changed decision is a new statement: it carries only the details its own
   message states and rests on its own messages alone, so it is never tied to the decisions stated
-  together with the one it replaces. A message another live, unexpired
+  together with the one it replaces. A decision said again with a reason or comparison it lacks or
+  states differently, or with another end, replaces the stored one and keeps every detail it does
+  not state anew, also when the learner's bounded snapshot left it out and only the Vault's duplicate
+  check finds it, as long as it was last written before the learner read its snapshot. A message another live, unexpired
   decision of the scope also rests on links the decisions stated together there: a confirmation never
   drops it, and a restatement drops it only after every other source. Keiko derives both directly from the
   person's words in the clause for that fact. A stated end that has passed means the fact is over,

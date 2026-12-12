@@ -31,6 +31,7 @@ export {
 } from "./intent-explicit.js";
 export { extractSalientMemories, SALIENCE_FACT_TYPES } from "./salience.js";
 export { isNegated, sameFactWord } from "./fact-text.js";
+export { statesChoice } from "./decision-text.js";
 export { FACT_DROP_REASONS, mayResolvePreviousTurn } from "./fact-admission.js";
 export {
   FACT_CHANGE_BASES,
