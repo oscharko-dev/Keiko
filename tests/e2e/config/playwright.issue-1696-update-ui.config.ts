@@ -2,6 +2,11 @@ import { defineConfig, devices } from "@playwright/test";
 import { join } from "node:path";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "../support/paired-browser-config.js";
 
 // Issue #3405 (Epic #3403) - browser evidence for the governed update UI:
 // Settings entry point, startup notice, update window state hierarchy, tokenized themes,
@@ -21,6 +26,7 @@ const prepareRuntimeConfig = [
 ].join(" ");
 
 export default defineConfig({
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e"),
   testMatch: "update-ui-1696.spec.ts",
   fullyParallel: false,
@@ -32,6 +38,7 @@ export default defineConfig({
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
     baseURL: `http://127.0.0.1:${String(publicPort)}`,
+    storageState: pairedBrowserStorageState(),
     permissions: ["clipboard-write"],
     trace: "off",
     video: "off",
@@ -56,6 +63,7 @@ export default defineConfig({
     timeout: 240_000,
     env: {
       ...HERMETIC_OUTBOUND_ENV,
+      ...PAIRED_BROWSER_SERVER_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_STATE_DIR: stateDir,
       KEIKO_UI_DATA_DIR: join(stateDir, "ui"),
