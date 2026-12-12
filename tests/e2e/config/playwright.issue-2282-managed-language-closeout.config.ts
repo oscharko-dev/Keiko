@@ -43,7 +43,9 @@ export default defineConfig({
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
     storageState: pairedBrowserStorageState(),
-    baseURL: `http://127.0.0.1:${String(publicPort)}`,
+    // The dev runner answers a document request on 127.0.0.1 with a redirect to localhost, so the
+    // paired session is issued for the origin the browser actually stays on.
+    baseURL: `http://localhost:${String(publicPort)}`,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
