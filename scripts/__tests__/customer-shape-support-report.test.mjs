@@ -372,6 +372,31 @@ describe("customer-shape activity log reading", () => {
     });
   });
 
+  it("validates a segment read through its sealed name as sealed", () => {
+    withLogs((stateDir, logs) => {
+      writeFileSync(join(logs, `${SEGMENT}.active.jsonl`), '{"op":"a"}\n{"op":');
+      const listNames = (directory) => {
+        const names = readdirSync(directory);
+        linkSync(join(directory, `${SEGMENT}.active.jsonl`), join(directory, `${SEGMENT}.jsonl`));
+        unlinkSync(join(directory, `${SEGMENT}.active.jsonl`));
+        return names;
+      };
+      expect(() => activityLogLines(stateDir, { listNames })).toThrow(SyntaxError);
+    });
+  });
+
+  it("validates a segment sealed but not yet unlinked under its active name as sealed", () => {
+    withLogs((stateDir, logs) => {
+      writeFileSync(join(logs, `${SEGMENT}.active.jsonl`), '{"op":"a"}\n{"op":');
+      const listNames = (directory) => {
+        const names = readdirSync(directory);
+        linkSync(join(directory, `${SEGMENT}.active.jsonl`), join(directory, `${SEGMENT}.jsonl`));
+        return names;
+      };
+      expect(() => activityLogLines(stateDir, { listNames })).toThrow(SyntaxError);
+    });
+  });
+
   it("reads a segment listed under both names while it is sealed only once", () => {
     withLogs((stateDir, logs) => {
       writeFileSync(join(logs, `${SEGMENT}.active.jsonl`), '{"op":"a"}');
