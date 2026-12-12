@@ -72,6 +72,9 @@ import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
+import { ModelSpeedIndicator } from "../../model-speed/ModelSpeedIndicator";
+import { useModelSpeed, type ModelSpeedView } from "../../model-speed/useModelSpeed";
+import { formatWaitDuration } from "@/lib/model-speed";
 import {
   CommandError,
   CommandOutput,
@@ -397,7 +400,7 @@ export function Timeline({
           restoreFocusRef={titleRef}
           t={t}
         />
-        <FirstStepWait waitKey={awaitedFirstStep(activity.feed, generating)} t={t} />
+        <RunModelProgress activity={activity} texts={modelTexts} generating={generating} t={t} />
       </section>
     </TimelineContexts>
   );
@@ -457,9 +460,11 @@ function awaitedFirstStep(
 // request it answers, below the rows.
 function FirstStepWait({
   waitKey,
+  speed,
   t,
 }: {
   readonly waitKey: string | undefined;
+  readonly speed: ModelSpeedView | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const [slowKey, setSlowKey] = useState<string | null>(null);
@@ -479,7 +484,88 @@ function FirstStepWait({
       {slowKey === waitKey
         ? t("codingWorkbench.activity.firstStep.slow")
         : t("codingWorkbench.activity.firstStep.waiting")}
+      {slowKey === waitKey && speed?.phase === "waiting" ? (
+        // The clock is hidden from assistive technology: a screen reader hears the sentence once.
+        <span className={styles.cmpFirstStepClock} aria-hidden="true">
+          {formatWaitDuration(speed.elapsedMs)}
+        </span>
+      ) : null}
     </output>
+  );
+}
+
+/** The speed indicator hides once the model has been quiet this long: it runs a tool, not text. */
+const RUN_MODEL_SPEED_QUIET_MS = 6_000;
+
+// The characters the open answer shows so far: its answer and its reasoning, each the longer of the
+// feed's excerpt and the complete text read beside it.
+function openMessageChars(
+  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  messageId: string | undefined,
+  texts: ModelTextsView,
+): number {
+  const message = feed?.turns.at(-1)?.messages.find((entry) => entry.messageId === messageId);
+  if (messageId === undefined || message?.role !== "assistant") return 0;
+  const own = texts.runId === feed?.runId;
+  const segments = message.segments.reduce((sum, segment) => sum + segment.text.length, 0);
+  return (
+    Math.max(segments, readTextLength(own, texts.answers, messageId)) +
+    Math.max(message.reasoning?.text.length ?? 0, readTextLength(own, texts.reasoning, messageId))
+  );
+}
+
+function readTextLength(own: boolean, texts: CodingWorkbenchAnswers, messageId: string): number {
+  return own ? (texts.get(messageId)?.text.length ?? 0) : 0;
+}
+
+// One measurement per model step: from the request (or the tool result) to the step's last text.
+// The wait for the first step is measured too, so its notice can show how long it has lasted.
+function useRunModelSpeed(
+  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  texts: ModelTextsView,
+  generating: boolean,
+): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
+  const waitKey = awaitedFirstStep(feed, generating);
+  const liveId = openMessageId(feed, generating);
+  const answerKey = waitKey ?? liveId;
+  const modelSpeed = useModelSpeed({
+    active: generating && answerKey !== undefined,
+    answerKey: answerKey === undefined ? undefined : `${feed?.runId ?? "run"}:${answerKey}`,
+    chars: waitKey === undefined ? openMessageChars(feed, liveId, texts) : 0,
+  });
+  return { waitKey, modelSpeed };
+}
+
+// Below the rows: the wait for the model's first step, then its speed while its text streams in.
+function RunModelProgress({
+  activity,
+  texts,
+  generating,
+  t,
+}: {
+  readonly activity: UseCodingWorkbenchSafeActivityResult;
+  readonly texts: ModelTextsView;
+  readonly generating: boolean;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const { waitKey, modelSpeed } = useRunModelSpeed(activity.feed, texts, generating);
+  return (
+    <>
+      <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />
+      <RunModelSpeed view={modelSpeed} />
+    </>
+  );
+}
+
+// The model's speed while its text streams in, below the rows; hidden while it waits or runs a tool.
+function RunModelSpeed({ view }: { readonly view: ModelSpeedView | undefined }): ReactNode {
+  if (view?.lastTextAt === undefined || view.now - view.lastTextAt > RUN_MODEL_SPEED_QUIET_MS) {
+    return null;
+  }
+  return (
+    <div className={styles.cmpModelSpeedRow}>
+      <ModelSpeedIndicator view={view} />
+    </div>
   );
 }
 

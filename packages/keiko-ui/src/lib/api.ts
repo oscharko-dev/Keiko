@@ -208,6 +208,7 @@ import {
   type DesktopChatStreamReadConsentEvent,
   type DesktopChatStreamToolExchangeEvent,
   type DesktopChatStreamWriteApprovalEvent,
+  type DesktopChatModelStatusState,
   type GitChangeConnectResponse,
   type GitChangeRefreshResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -1716,6 +1717,8 @@ export interface StreamHandlers {
   readonly onReadConsent?: (payload: DesktopChatStreamReadConsentEvent["data"]) => void;
   readonly onToolExchange?: (payload: DesktopChatStreamToolExchangeEvent["data"]) => void;
   readonly onStarted?: (correlationId: string) => void;
+  /** The gateway rides out an overloaded model service (`retrying`) or answered again. */
+  readonly onModelStatus?: (state: DesktopChatModelStatusState) => void;
   readonly onToken: (text: string) => void;
   readonly onDone: (payload: SseDonePayload) => void;
   readonly onError: (payload: SseErrorPayload) => void;
@@ -1770,6 +1773,11 @@ async function loadDesktopChatStreamEventGuard(): Promise<DesktopChatStreamEvent
   return wire.isDesktopChatStreamEvent;
 }
 
+// A handler set without a model-status listener simply ignores the notice.
+function notifyModelStatus(handlers: StreamHandlers, state: DesktopChatModelStatusState): void {
+  if (handlers.onModelStatus !== undefined) handlers.onModelStatus(state);
+}
+
 // Dispatches a parsed SSE (event, data) pair to the appropriate handler.
 function dispatchSseEvent(
   eventName: DesktopChatStreamEventType | undefined,
@@ -1799,6 +1807,10 @@ function dispatchSseEvent(
     }
     case "cancelled": {
       handlers.onCancelled();
+      break;
+    }
+    case "model-status": {
+      notifyModelStatus(handlers, candidate.data.state);
       break;
     }
     default:

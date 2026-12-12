@@ -99,6 +99,12 @@ import {
 import { MarkdownSkillControl } from "./skills/MarkdownSkillControl";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
+import {
+  ModelSpeedIndicator,
+  ModelWaitNotice,
+  ToolWaitNotice,
+} from "./model-speed/ModelSpeedIndicator";
+import { useChatModelProgress } from "./model-speed/useChatModelProgress";
 import { AnswerCopyButton } from "./AnswerCopyButton";
 import KeikoSelect from "./KeikoSelect";
 import { requestGatewayModelCatalogRefresh } from "./widgets/shared/gatewaySetupBus";
@@ -1436,6 +1442,15 @@ function ConversationThreadImpl({
       : undefined;
   const lastTurnId = turns.at(-1)?.id;
   const latestAssistantId = useMemo(() => latestRegenerableAssistantId(messages), [messages]);
+  // Owner decision 2026-12-12: how fast the model answers right now, and a calm word while it waits.
+  const modelServiceRetrying = useChatSessionContext().modelServiceRetrying === true;
+  const { modelSpeed, runningTool } = useChatModelProgress({
+    live: sending,
+    measuring: sendStatus === "contacting" || sendStatus === "streaming",
+    chatKey: `${activeChat?.id ?? "new"}:${String(messages.length)}`,
+    messages,
+    streamingAssistantMessage,
+  });
   return (
     <div
       className="chatw-thread"
@@ -1560,6 +1575,11 @@ function ConversationThreadImpl({
           <div className="chat-turn-cell chat-turn-answer">
             <div className="chatw-typing-row">
               {sendStatus === "awaiting-decision" ? null : <TypingBubble />}
+              {runningTool === undefined ? (
+                <ModelWaitNotice view={modelSpeed} retrying={modelServiceRetrying} />
+              ) : (
+                <ToolWaitNotice view={modelSpeed} tool={runningTool} />
+              )}
               {hasGroundingScope(activeChat) ? (
                 <button
                   type="button"
@@ -1571,6 +1591,14 @@ function ConversationThreadImpl({
                 </button>
               ) : null}
             </div>
+          </div>
+        </div>
+      ) : null}
+      {sendStatus === "streaming" ? (
+        <div className="chat-turn chat-turn-pending">
+          <div className="chat-turn-cell chat-turn-prompt" />
+          <div className={`chat-turn-cell chat-turn-answer ${styles.modelSpeedRow}`}>
+            <ModelSpeedIndicator view={modelSpeed} />
           </div>
         </div>
       ) : null}

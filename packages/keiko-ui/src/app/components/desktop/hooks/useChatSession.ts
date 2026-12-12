@@ -1785,6 +1785,11 @@ export interface UseChatSessionResult {
   // Live assistant text for the active streaming turn. Kept outside `messages`
   // so token deltas do not rewrite or scan the full conversation history.
   readonly streamingAssistantMessage?: ChatMessage | undefined;
+  /**
+   * True while the gateway rides out an overloaded model service for the turn that waits for its
+   * first answer text (owner decision 2026-12-12): the Chat says calmly that Keiko keeps trying.
+   */
+  readonly modelServiceRetrying?: boolean | undefined;
   models: ModelCapability[];
   /** True when the server catalog contains configured models, even if none is conversation-ready. */
   readonly configuredModelsAvailable?: boolean | undefined;
@@ -3795,6 +3800,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   const [streamingAssistantMessage, setStreamingAssistantMessage] = useState<
     ChatMessage | undefined
   >();
+  const [modelServiceRetrying, setModelServiceRetrying] = useState(false);
   const draftRevisionRef = useRef(0);
   const onDraftReplaced = useCallback((): void => {
     draftRevisionRef.current += 1;
@@ -4898,6 +4904,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       context: StreamFailureContext,
     ): import("@/lib/api").StreamHandlers => {
       let statusFlippedToStreaming = false;
+      setModelServiceRetrying(false);
       // GEN-PERF-CHAT-007 — coalesce streamed token deltas. Each onToken appends to a buffer and
       // schedules (at most) one requestAnimationFrame; the frame applies the whole accumulated
       // buffer in ONE setStreamingAssistantMessage. This collapses a burst of N tokens landing in
@@ -4928,6 +4935,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         onStarted: (correlationId): void => {
           context.kind = "sse-error";
           context.correlationId = correlationId;
+        },
+        onModelStatus: (modelStatus): void => {
+          if (isSupersededOrAborted(chatId, signal)) return;
+          setModelServiceRetrying(modelStatus === "retrying");
         },
         onWriteApproval: (event): void => {
           if (isSupersededOrAborted(chatId, signal) || event.approval.chatId !== chatId) return;
@@ -6408,6 +6419,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       chats: state.chats,
       messages: state.messages,
       streamingAssistantMessage,
+      modelServiceRetrying: modelServiceRetrying && sendStatus === "contacting",
       models: state.models,
       configuredModelsAvailable: state.configuredModelsAvailable,
       configuredModelIds: state.configuredModelIds,
@@ -6468,6 +6480,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       state.chats,
       state.messages,
       streamingAssistantMessage,
+      modelServiceRetrying,
       state.models,
       state.configuredModelsAvailable,
       state.configuredModelIds,

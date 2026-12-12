@@ -7184,6 +7184,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "workspaceTrust.settings.description":
     "Review or revoke the execution trust assigned to registered workspace roots.",
   "workspaceTrust.settings.open": "Open Workspace Trust",
+  "modelSpeed.level.fast": "Fast",
+  "modelSpeed.level.moderate": "Moderate",
+  "modelSpeed.level.slow": "Slow",
+  "modelSpeed.rate": "{rate} tok/s",
+  "modelSpeed.details": "Model speed: {level}, about {rate} tokens per second.",
+  "modelSpeed.detailsWithFirst":
+    "Model speed: {level}, about {rate} tokens per second. First text after {firstToken}.",
+  "modelWait.slow": "The model is answering slowly right now. Keiko keeps waiting.",
+  "modelWait.retrying": "The model service is busy right now. Keiko keeps trying.",
+  "modelWait.elapsed": "waiting {elapsed}",
+  "modelWait.tool": "{tool} is still answering. Keiko keeps waiting.",
 } as const;
 
 export type OptionalWidgetMessageKey = keyof typeof OPTIONAL_WIDGET_EN_MESSAGES;
