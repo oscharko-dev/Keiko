@@ -1,5 +1,5 @@
 // Every screenshot the shipped guides show (#4652). This module holds data only and imports nothing
-// but a type, because three readers share it: the guides (helpTopics.ts), the Playwright producer
+// but a type, because three readers share it: the guides (helpContent.ts), the Playwright producer
 // that captures the images, and the freshness gate that compares them with the manifest. The two
 // tools load it outside the bundler.
 import type { ClientWindowHelpTopic } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";

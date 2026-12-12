@@ -805,3 +805,10 @@ captured all 108 scenarios, the editor recorded zero gated differences over 160 
 all 14 reference pages, and the seven accessibility modes reported zero serious or critical
 violations and zero unresolved incomplete findings. The checked-in PNGs retain their original capture
 provenance. The generated JSON records the new run.
+
+## Help screenshot commands — 2026-12-12 (#4652)
+
+`package.json` gained the `generate:help-screenshots` and `check:help-screenshots` scripts. All four
+original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of the signed
+head the records name. No stylesheet, fixture or producer changed. The checked-in PNGs retain their
+original capture provenance. The generated JSON records the new run.

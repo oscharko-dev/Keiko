@@ -8,7 +8,7 @@ import {
   type OptionalWidgetMessageKey,
 } from "@/lib/i18n-messages.optional.en";
 import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
-import { HELP_CONTENT } from "./helpContent";
+import { helpContent } from "./helpContent";
 import {
   HELP_EXCLUSIONS,
   HELP_TOPICS,
@@ -34,7 +34,7 @@ function pngSize(bytes: Buffer): { readonly width: number; readonly height: numb
 }
 
 function guideKeys(topic: HelpTopic): readonly OptionalWidgetMessageKey[] {
-  const content = HELP_CONTENT[topic];
+  const content = helpContent(topic);
   return [
     content.summaryKey,
     ...content.pointKeys,
@@ -88,7 +88,7 @@ describe("help coverage (#4650)", () => {
 
 describe("help guides", () => {
   it.each(HELP_TOPICS)("writes a complete %s guide in German and English", (topic) => {
-    const content = HELP_CONTENT[topic];
+    const content = helpContent(topic);
     expect(content.pointKeys.length).toBeGreaterThanOrEqual(2);
     expect(content.steps.length).toBeGreaterThanOrEqual(3);
     expect(content.steps.length).toBeLessThanOrEqual(6);
@@ -103,6 +103,12 @@ describe("help guides", () => {
     }
   });
 
+  it("shows every guide text the catalogs ship", () => {
+    const shipped = Object.keys(en).filter((key) => key.startsWith("help.topic."));
+    const shown: readonly string[] = HELP_TOPICS.flatMap(guideKeys);
+    expect([...shown].sort()).toStrictEqual(shipped.sort());
+  });
+
   it.each([undefined, null, "", "Chat", "chat ", "../files", "help", "connector", 1, {}])(
     "rejects %s as a topic",
     (value) => {
@@ -111,7 +117,7 @@ describe("help guides", () => {
   );
 
   it.each(HELP_TOPICS)("shows every declared %s figure at its own step", (topic) => {
-    const shown = HELP_CONTENT[topic].steps.flatMap((step, index) =>
+    const shown = helpContent(topic).steps.flatMap((step, index) =>
       step.figure === undefined ? [] : [{ step: index + 1, figure: step.figure }],
     );
     const declared: readonly HelpFigureSpec[] = HELP_FIGURES[topic];
