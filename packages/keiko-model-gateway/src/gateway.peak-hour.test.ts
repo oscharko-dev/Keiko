@@ -154,6 +154,61 @@ function gatewayFor(provider: SimulatedProvider, maxRetries = 2): Gateway {
   );
 }
 
+type SupportedFieldTurn = "answer" | "overloaded" | "reset";
+
+// A provider that refuses one output-token field by name (or both) and scripts what the supported
+// field gets, recording the field each request sent.
+function outputFieldProvider(
+  policy: () => { readonly refused: string },
+  supported: () => SupportedFieldTurn,
+): { readonly gateway: Gateway; readonly fields: string[] } {
+  const fields: string[] = [];
+  const fetchImpl = ((_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<
+      string,
+      unknown
+    >;
+    const field = Object.keys(body).find((key) => key.startsWith("max_")) ?? "none";
+    fields.push(field);
+    const { refused } = policy();
+    if (refused === "both" || refused === field)
+      return Promise.resolve(
+        Response.json(
+          {
+            error: {
+              message: `Unsupported parameter: '${field}' is not supported with this model.`,
+              param: field,
+              code: "unsupported_parameter",
+            },
+          },
+          { status: 400 },
+        ),
+      );
+    const turn = supported();
+    if (turn === "reset") return Promise.reject(new TypeError("fetch failed"));
+    if (turn === "overloaded")
+      return Promise.resolve(Response.json({ error: { message: "overloaded" } }, { status: 503 }));
+    return Promise.resolve(scriptedStream(ANSWER_STEPS, init?.signal));
+  }) as typeof fetch;
+  const gateway = new Gateway(
+    parseGatewayConfig({
+      providers: [
+        {
+          modelId: MODEL,
+          baseUrl: "https://peak-hour.example.invalid/v1",
+          apiKey: "synthetic-test-token",
+          timeoutMs: 30_000,
+          maxRetries: 2,
+          retryBaseDelayMs: 500,
+        },
+      ],
+      capabilities: [{ ...createDefaultChatCapability(MODEL), maxOutputTokens: 1024 }],
+    }),
+    { fetchImpl },
+  );
+  return { gateway, fields };
+}
+
 function chatRequest(extra: Partial<GatewayCallRequest> = {}): GatewayCallRequest {
   return {
     modelId: MODEL,
@@ -281,57 +336,92 @@ describe("a chat stream at peak hours (simulated slow, stalling and overloaded g
   // attempt (a grounded synthesis slot) on the refused field again.
   it("keeps the proven output-token field across the call's outage retries", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const fields: string[] = [];
     let supportedRequests = 0;
-    const fetchImpl = ((_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
-      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<
-        string,
-        unknown
-      >;
-      const field = Object.keys(body).find((key) => key.startsWith("max_")) ?? "none";
-      fields.push(field);
-      if (field === "max_tokens")
-        return Promise.resolve(
-          Response.json(
-            {
-              error: {
-                message: "Unsupported parameter: 'max_tokens' is not supported with this model.",
-                param: "max_tokens",
-                code: "unsupported_parameter",
-              },
-            },
-            { status: 400 },
-          ),
-        );
-      supportedRequests += 1;
-      if (supportedRequests === 1)
-        return Promise.resolve(
-          Response.json({ error: { message: "overloaded" } }, { status: 503 }),
-        );
-      return Promise.resolve(scriptedStream(ANSWER_STEPS, init?.signal));
-    }) as typeof fetch;
-    const gateway = new Gateway(
-      parseGatewayConfig({
-        providers: [
-          {
-            modelId: MODEL,
-            baseUrl: "https://peak-hour.example.invalid/v1",
-            apiKey: "synthetic-test-token",
-            timeoutMs: 30_000,
-            maxRetries: 2,
-            retryBaseDelayMs: 500,
-          },
-        ],
-        capabilities: [{ ...createDefaultChatCapability(MODEL), maxOutputTokens: 1024 }],
-      }),
-      { fetchImpl },
+    const provider = outputFieldProvider(
+      () => ({ refused: "max_tokens" }),
+      () => {
+        supportedRequests += 1;
+        return supportedRequests === 1 ? "overloaded" : "answer";
+      },
     );
     const answer = await readWhileTimePasses(
-      gateway.chatStream(chatRequest({ outagePolicy: "outage-window" })),
+      provider.gateway.chatStream(chatRequest({ outagePolicy: "outage-window" })),
       5_000,
     );
     expect(answer.text).toBe("Keiko waited.");
-    expect(fields).toEqual(["max_tokens", "max_completion_tokens", "max_completion_tokens"]);
+    expect(provider.fields).toEqual([
+      "max_tokens",
+      "max_completion_tokens",
+      "max_completion_tokens",
+    ]);
+  });
+
+  // Codex review #9 (follow-up): the endpoint remembers a field it once accepted, and the
+  // deployment behind it now refuses that field. The call's own correction wins over the memo, so
+  // the outage retry after a 503 never repeats the refused field.
+  it("prefers the call's correction over a remembered field the provider now refuses", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let refused = "max_tokens";
+    let supportedRequests = 0;
+    const provider = outputFieldProvider(
+      () => ({ refused }),
+      () => {
+        supportedRequests += 1;
+        return supportedRequests === 2 ? "overloaded" : "answer";
+      },
+    );
+    await readWhileTimePasses(provider.gateway.chatStream(chatRequest()), 5_000);
+    expect(provider.fields).toEqual(["max_tokens", "max_completion_tokens"]);
+    refused = "max_completion_tokens";
+    provider.fields.length = 0;
+    const answer = await readWhileTimePasses(
+      provider.gateway.chatStream(chatRequest({ outagePolicy: "outage-window" })),
+      5_000,
+    );
+    expect(answer.text).toBe("Keiko waited.");
+    expect(provider.fields).toEqual(["max_completion_tokens", "max_tokens", "max_tokens"]);
+  });
+
+  // Codex review #9 (follow-up): the corrected request resets before any header arrives. The
+  // correction is recorded when the first field is refused, so the outage retry sends the
+  // supported field, not the refused one.
+  it("keeps the correction when the corrected request resets before its headers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let supportedRequests = 0;
+    const provider = outputFieldProvider(
+      () => ({ refused: "max_tokens" }),
+      () => {
+        supportedRequests += 1;
+        return supportedRequests === 1 ? "reset" : "answer";
+      },
+    );
+    const answer = await readWhileTimePasses(
+      provider.gateway.chatStream(chatRequest({ outagePolicy: "outage-window" })),
+      5_000,
+    );
+    expect(answer.text).toBe("Keiko waited.");
+    expect(provider.fields).toEqual([
+      "max_tokens",
+      "max_completion_tokens",
+      "max_completion_tokens",
+    ]);
+  });
+
+  // Both fields refused by name: the call ends as the provider's rejection after one correction,
+  // and no outage retry sends either refused field again.
+  it("gives up after both fields are refused by name, without a third request", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const provider = outputFieldProvider(
+      () => ({ refused: "both" }),
+      () => "answer",
+    );
+    await expect(
+      readWhileTimePasses(
+        provider.gateway.chatStream(chatRequest({ outagePolicy: "outage-window" })),
+        5_000,
+      ),
+    ).rejects.toBeInstanceOf(Error);
+    expect(provider.fields).toEqual(["max_tokens", "max_completion_tokens"]);
   });
 
   it("fails fast on the same burst without the outage window (the reason Chat now sets it)", async () => {

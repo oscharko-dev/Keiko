@@ -221,8 +221,9 @@ let chatCompatibilityEndpoints = new WeakMap<object, Map<string, ChatCompatibili
 // #3639: the output-token field a deployment turned out to accept when its name led to the other
 // one (a GPT-5 deployment named "prod-chat" gets max_tokens by default and rejects it). Scoped and
 // bounded like the stream memo; an operator's explicit outputTokenParameter always wins.
-// The field one logical call's retry showed not to be the cause of a rejection; keyed by the call's
-// request object, which every compatibility retry of that call shares.
+// The field one logical call switched to after the provider refused the other by name; keyed by
+// the call's compatibility scope (one per gateway call), else its request object, which every
+// compatibility and outage retry of that call shares.
 const callOutputTokenFields = new WeakMap<object, OutputTokenField>();
 
 let outputTokenFieldEndpoints = new WeakMap<object, Map<string, OutputTokenField>>();
@@ -2672,10 +2673,12 @@ export class OpenAiAdapter implements ProviderAdapter {
       this.deps.compatibilityMemoScope ?? config,
       chatCompletionsUrl(config),
     );
+    // The call's own correction wins over the endpoint memo: the deployment behind a remembered
+    // field can have changed, and this call has just been told by name which field it refuses.
     return (
       config.outputTokenParameter ??
-      remembered ??
       callOutputTokenFields.get(this.deps.compatibilityCallScope ?? request) ??
+      remembered ??
       sentOutputTokenField(request, config)
     );
   }
@@ -2700,15 +2703,18 @@ export class OpenAiAdapter implements ProviderAdapter {
     const url = chatCompletionsUrl(config);
     const other = OTHER_OUTPUT_TOKEN_FIELD[field];
     this.logChatCompatibilityRetry(url, config, first.response.status, field);
+    // Recorded before the other field is sent (Codex review #9): the provider refused `field` by
+    // name, so this logical call's next attempt starts from `other` even when the corrected request
+    // resets before its headers or answers 503. Not remembered for the endpoint, so no other
+    // rejection can poison later requests; that memo keeps only a field that was accepted.
+    const callScope = this.deps.compatibilityCallScope ?? request;
+    callOutputTokenFields.set(callScope, other);
     const retry = await send(other);
     if (retry.response.ok) {
       rememberOutputTokenField(this.deps.compatibilityMemoScope ?? config, url, other);
-    } else if (await this.failedForAnotherReason(retry, other, config, secrets)) {
-      // Not remembered for the endpoint (no other rejection may poison later requests), but this
-      // logical call's next attempt starts from the field that was not the cause: its next
-      // compatibility retry, and its outage retries after a 503 on the supported field (Codex
-      // review #9), which would otherwise spend a synthesis attempt on the refused field again.
-      callOutputTokenFields.set(this.deps.compatibilityCallScope ?? request, other);
+    } else if (!(await this.failedForAnotherReason(retry, other, config, secrets))) {
+      // The provider refuses the other field by name as well: the call pins neither.
+      callOutputTokenFields.delete(callScope);
     }
     return retry;
   }
