@@ -1274,6 +1274,10 @@ function fixtureRelease(control: StartBridgeControl | undefined, runId: string):
   return true;
 }
 
+function fixtureRunId(control: StartBridgeControl | undefined): string {
+  return control?.runId ?? FIXTURE_RUN_ID;
+}
+
 function fixtureWorkspaceRoot(root: string, control: StartBridgeControl | undefined): string {
   return control?.workspaceRoot ?? join(root, "workspace");
 }
@@ -1448,7 +1452,7 @@ async function startBridgeFixture(
   readonly stateBaseRoot: string;
   stop(): Promise<void>;
 }> {
-  const runId = control?.runId ?? FIXTURE_RUN_ID;
+  const runId = fixtureRunId(control);
   const root = tempDir("keiko-opencode-tool-bridge-");
   const resourceRoot = join(root, "resources");
   const portable = portableFixture(resourceRoot);
@@ -10286,16 +10290,14 @@ describe("turn revert on the run port (B3, S04)", () => {
           });
           expect(revertRequests.every(({ method }) => method === "GET")).toBe(true);
           expect(existsSync(target) ? readFileSync(target, "utf8") : undefined).toBe(startingBytes);
-          expect(activityLog.events).toContainEqual(
-            expect.objectContaining({
-              op: "coding-runtime.revert.refused",
-              correlationId: FIXTURE_RUN_ID,
-              extra: expect.objectContaining({
-                runId: FIXTURE_RUN_ID,
-                reason: "workspace-changed",
-              }),
-            }),
+          const refused = activityLog.events.find(
+            ({ op, correlationId }) =>
+              op === "coding-runtime.revert.refused" && correlationId === FIXTURE_RUN_ID,
           );
+          expect(refused?.extra).toMatchObject({
+            runId: FIXTURE_RUN_ID,
+            reason: "workspace-changed",
+          });
           expectBodyFreeEvidence(activityLog, root);
           await expect(peer.runtime.manager.hold?.(PEER)).resolves.toMatchObject({
             status: "held",
@@ -10326,7 +10328,7 @@ describe("turn revert on the run port (B3, S04)", () => {
       return {
         entered: enteredWrite.promise,
         pending,
-        finish: () => {
+        finish: (): void => {
           continueWrite.resolve(undefined);
         },
       };
@@ -10358,17 +10360,13 @@ describe("turn revert on the run port (B3, S04)", () => {
           expect(readFileSync(path, "utf8")).toBe(
             decision.effect === "allow" ? PEER_BYTES : expected,
           );
-          expect(decision).toMatchObject({
-            effect: "deny",
-            message: expect.stringContaining("RUN_ACTIVE"),
-          });
-          expect(activityLog.events).toContainEqual(
-            expect.objectContaining({
-              op: "coding-runtime.native-policy.decided",
-              correlationId: PEER,
-              extra: expect.objectContaining({ permission: "edit", outcome: "workspace-busy" }),
-            }),
+          expect(decision.effect).toBe("deny");
+          expect(decision.message).toMatch(/RUN_ACTIVE/u);
+          const refused = activityLog.events.find(
+            ({ op, correlationId }) =>
+              op === "coding-runtime.native-policy.decided" && correlationId === PEER,
           );
+          expect(refused?.extra).toMatchObject({ permission: "edit", outcome: "workspace-busy" });
           expectBodyFreeEvidence(activityLog, root);
         }),
     );
