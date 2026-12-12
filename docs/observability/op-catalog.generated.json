@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0c74e0f312a995241b4a558242a33ea00548c3720679f25ab831834b33ff0be4",
+    "catalogDigest": "f0ccaf48714250b41f10c9e106441c0c30259fe698bf47744c0c89dd608b6ab4",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -7147,7 +7147,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": false,
-            "values": ["changeset-review", "run-changes", "answer-diff"]
+            "values": ["changeset-review", "run-changes", "answer-diff", "tool-diff"]
           },
           "totalLineCount": {
             "type": "integer",

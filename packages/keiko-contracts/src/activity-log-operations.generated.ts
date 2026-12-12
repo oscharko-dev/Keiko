@@ -6880,7 +6880,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["changeset-review", "run-changes", "answer-diff"],
+        values: ["changeset-review", "run-changes", "answer-diff", "tool-diff"],
       },
       totalLineCount: {
         type: "integer",

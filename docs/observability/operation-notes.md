@@ -1236,8 +1236,8 @@ task-workspace state answered (`repository-seeded` from the shell's project or
 bridge registration
 (`bridge-registration-refused` with the closed `refusal` `root-boundary` or `lease`, under the
 refused request's correlation and the run as parent; #4117) and a diff that switched to the
-windowed review (`diff-windowed` with the closed `surface` `changeset-review`, `run-changes` or
-`answer-diff`, and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
+windowed review (`diff-windowed` with the closed `surface` `changeset-review`, `run-changes`,
+`answer-diff` or `tool-diff` (a file-change tool call's diff in the run timeline), and `fileCount`, `totalLineCount`, `totalByteCount`; once per diff, not per page turn;
 never a path or diff text; #4108). An unpaired window names the missing pairing once, in the
 run status sentence, and holds its secondary notices until it is paired; each hold is recorded as
 `notice-held` with the closed `notice` (`task-session`, `skills`, `mcp`, `activity`, `questions`,

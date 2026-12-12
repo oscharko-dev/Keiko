@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import type { GitEditorDiffFile, GitEditorDiffLine } from "@oscharko-dev/keiko-contracts";
+import type { ClientCodingWorkbenchDiffSurface } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 import type { SafeMarkdownNode } from "@/lib/safe-markdown";
 import type { SafeMarkdownRichContent } from "../../SafeMarkdown";
@@ -218,10 +219,12 @@ function diffFiles(text: string, unnamedPath: string): readonly GitEditorDiffFil
 }
 
 function DiffSections({
+  surface,
   files,
   labels,
   idPrefix,
 }: {
+  readonly surface: ClientCodingWorkbenchDiffSurface;
   readonly files: readonly GitEditorDiffFile[];
   readonly labels: DiffViewLabels;
   readonly idPrefix: string;
@@ -229,7 +232,7 @@ function DiffSections({
   return (
     <div className="rv-body">
       <CodingWorkbenchDiffFiles
-        surface="answer-diff"
+        surface={surface}
         files={files}
         idPrefix={idPrefix}
         labels={labels}
@@ -238,29 +241,39 @@ function DiffSections({
   );
 }
 
-function DiffBlockView({
+/**
+ * A unified diff as the Changes panel shows it, inside a bounded, keyboard-scrollable frame: a
+ * ```diff block of a model answer, or the diff a file-change tool call made. `standard` is shown
+ * when the text is not a diff Keiko can lay out.
+ */
+export function DiffBlockView({
   text,
   standard,
+  surface = "answer-diff",
+  regionLabel,
 }: {
   readonly text: string;
   readonly standard: ReactNode;
+  readonly surface?: ClientCodingWorkbenchDiffSurface;
+  /** The frame's accessible name; the model-answer wording when absent. */
+  readonly regionLabel?: string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const idPrefix = `coding-workbench-answer-diff-${useId()}`;
+  const idPrefix = `coding-workbench-${surface}-${useId()}`;
   const labels = useMemo(() => diffLabels(t), [t]);
   const unnamedPath = t("codingWorkbench.richContent.diff.unnamedFile");
   // Parsed and laid out once per distinct block: the element tree is memoized with its source.
   const body = useMemo(() => {
     const files = diffFiles(text, unnamedPath);
     return files === null ? null : (
-      <DiffSections files={files} labels={labels} idPrefix={idPrefix} />
+      <DiffSections surface={surface} files={files} labels={labels} idPrefix={idPrefix} />
     );
-  }, [text, unnamedPath, labels, idPrefix]);
+  }, [surface, text, unnamedPath, labels, idPrefix]);
   if (body === null) return standard;
   return (
     <section
       className={`${styles.cmpDiff} review`}
-      aria-label={t("codingWorkbench.richContent.diff.region")}
+      aria-label={regionLabel ?? t("codingWorkbench.richContent.diff.region")}
       tabIndex={0}
     >
       {body}

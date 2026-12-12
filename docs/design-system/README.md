@@ -115,6 +115,7 @@ alongside this blueprint:
 - [ai-components.md](ai-components.md) — AI/agent component set ([#1296](https://github.com/oscharko-dev/Keiko/issues/1296)): tokens, states, accessibility, product-surface mapping, and the deferred authority-bearing primitives.
 - [data-display-migration.md](data-display-migration.md) — table/data-grid + dataviz foundation ([#1297](https://github.com/oscharko-dev/Keiko/issues/1297)): `--table-*`/`--viz-*` tokens, states, adopters, and reuse analysis.
 - [input-nav-migration.md](input-nav-migration.md) — input/form + navigation coverage ([#1298](https://github.com/oscharko-dev/Keiko/issues/1298)): the 13 input/nav token families, breakpoint + density behaviour, and adopters.
+- [design-agent.md](design-agent.md) — the design agent's role and the rules every UI change follows; the Coding Workbench run transcript is specified in [coding-workbench.html](../../design-system/coding-workbench.html).
 
 ## Governance and component standards ([#1299](https://github.com/oscharko-dev/Keiko/issues/1299))
 

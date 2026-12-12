@@ -107,7 +107,9 @@ Temporary Items
 
 # Local, per-contributor agent/IDE state — never shared.
 /.agent/
-/.claude/
+/.claude/*
+# The shared project subagents are tracked, like AGENTS.md (the design agent lives there).
+!/.claude/agents/
 /.codex/
 /.air/
 /.playwright-mcp/

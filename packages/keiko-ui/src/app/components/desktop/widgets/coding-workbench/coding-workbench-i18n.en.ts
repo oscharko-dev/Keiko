@@ -1663,6 +1663,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.attachments": "Sent with this message",
   "codingWorkbench.activity.subagentReport": "Report",
   "codingWorkbench.activity.output": "Output",
+  "codingWorkbench.activity.changeStat": "Lines added: {added}, removed: {removed}",
+  "codingWorkbench.activity.diffRegion": "Diff of this file change",
   "codingWorkbench.activity.hiddenLines": "{count} lines hidden",
   "codingWorkbench.activity.hiddenLines.one": "1 line hidden",
   "codingWorkbench.activity.linesShortened": "Long lines were shortened.",

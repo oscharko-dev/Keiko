@@ -2602,6 +2602,7 @@ export const CLIENT_CODING_WORKBENCH_DIFF_SURFACES = [
   "changeset-review",
   "run-changes",
   "answer-diff",
+  "tool-diff",
 ] as const;
 export type ClientCodingWorkbenchDiffSurface =
   (typeof CLIENT_CODING_WORKBENCH_DIFF_SURFACES)[number];

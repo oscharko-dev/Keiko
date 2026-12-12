@@ -323,6 +323,12 @@ layer, a memory subsystem, a connector layer, a workflow engine, and a design-sy
 - If existing code is close but not quite right, refactoring it is preferred over a second copy.
 - New surface area is justified only by a documented capability gap in the linked issue.
 
+- **UI follows the design system.** Before you build or restyle UI, read the surface's page in
+  [`design-system/`](design-system/index.html) and the rules in
+  [`docs/design-system/design-agent.md`](docs/design-system/design-agent.md); route design
+  questions to the design agent (`.claude/agents/design-system.md`). A UI change the page does not
+  cover updates the page in the same pull request.
+
 ---
 
 ## 6. Code style and idioms

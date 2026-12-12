@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -577,5 +577,115 @@ describe("a group of finished steps", () => {
         "codingWorkbench.activity.group.other.one",
       ].join(" · "),
     );
+  });
+});
+
+describe("tool rows name what they worked on", () => {
+  const diff = [
+    "Index: src/a.ts",
+    "===================================================================",
+    "--- src/a.ts",
+    "+++ src/a.ts",
+    "@@ -1,3 +1,4 @@",
+    " keep",
+    "-old",
+    "+new",
+    "+added",
+    " keep",
+  ].join("\n");
+  const native = (
+    callId: string,
+    tool: string,
+    presentation: CodingSafeActivityTool["presentation"],
+  ): CodingSafeActivityTool => ({ callId, tool, state: "succeeded", occurredAt: AT, presentation });
+  const args = (input: Record<string, unknown>): { text: string; truncated: boolean } => ({
+    text: JSON.stringify(input, null, 2),
+    truncated: false,
+  });
+  const whole = (head: string): NonNullable<CodingSafeActivityTool["presentation"]>["output"] => ({
+    head,
+    tail: "",
+    lineCount: head.split("\n").length,
+    hiddenLineCount: 0,
+    truncated: false,
+  });
+
+  it("keeps a file change in view with its file, its line counts and its diff", async () => {
+    const container = renderTools([
+      native("c1", "read", { input: args({ filePath: "src/a.ts" }) }),
+      native("c2", "grep", { input: args({ pattern: "formatDuration" }) }),
+      native("c3", "edit", {
+        input: args({ filePath: "src/a.ts" }),
+        output: whole(diff),
+        addedLineCount: 2,
+        removedLineCount: 1,
+      }),
+    ]);
+    // The read and the search fold into one group; the edit stays its own row (it did not before).
+    const group = container.querySelector('[data-timeline-kind="group"]');
+    expect(group).toHaveTextContent("Read 1 file · Ran 1 search");
+    expect(group).not.toHaveTextContent("Edited");
+    const edit = row(container, 0);
+    const summary = within(edit.querySelector("summary") ?? edit);
+    expect(summary.getByText("src/a.ts")).toHaveAttribute("title", "src/a.ts");
+    expect(summary.getByText("Lines added: 2, removed: 1")).toHaveClass("sr-only");
+    // Opened, the result is the Changes panel's diff view, not a plain text dump.
+    edit.open = true;
+    const region = within(edit).getByRole("region", { name: "Diff of this file change" });
+    expect(within(region).getByText("added")).toBeInTheDocument();
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("names the subject of folded rows too, and nothing for an unknown tool", () => {
+    const container = renderTools([
+      native("c1", "read", { input: args({ filePath: "/home/dev/repo/src/ui/Row.tsx" }) }),
+      native("c2", "glob", { input: args({ pattern: "**/*.ts" }) }),
+      native("c3", "mcp_lookup", { input: args({ path: "secret/area" }) }),
+    ]);
+    const group = container.querySelector<HTMLDetailsElement>(
+      '[data-timeline-kind="group"] details',
+    );
+    if (group === null) throw new TypeError("missing group");
+    const summary = group.querySelector("summary");
+    if (summary === null) throw new TypeError("missing group summary");
+    fireEvent.click(summary);
+    expect(within(group).getByText("…/src/ui/Row.tsx")).toBeInTheDocument();
+    expect(within(group).getByText("**/*.ts")).toBeInTheDocument();
+    expect(within(group).queryByText("secret/area")).toBeNull();
+  });
+
+  it("shows a long diff as text, with the counts the server took from the whole diff", () => {
+    const container = renderTools([
+      native("c1", "edit", {
+        input: args({ filePath: "src/a.ts" }),
+        output: { head: diff, tail: " keep", lineCount: 40, hiddenLineCount: 29, truncated: false },
+        addedLineCount: 30,
+        removedLineCount: 4,
+      }),
+    ]);
+    const edit = row(container, 0);
+    expect(edit.querySelector("summary")).toHaveTextContent("Lines added: 30, removed: 4");
+    edit.open = true;
+    expect(within(edit).queryByRole("region", { name: "Diff of this file change" })).toBeNull();
+    expect(within(edit).getByText("29 lines hidden")).toBeInTheDocument();
+  });
+
+  it("keeps every native file change out of the group, and a failed one shows no counts", () => {
+    const container = renderTools([
+      native("c1", "read", { input: args({ filePath: "src/a.ts" }) }),
+      native("c2", "write", { input: args({ filePath: "src/b.ts" }) }),
+      native("c3", "read", { input: args({ filePath: "src/c.ts" }) }),
+      native("c4", "patch", { input: args({ filePath: "src/d.ts" }) }),
+      {
+        ...native("c5", "edit", { input: args({ filePath: "src/e.ts" }) }),
+        state: "failed",
+        presentation: { input: args({ filePath: "src/e.ts" }), failureOrigin: "tool-error" },
+      },
+    ]);
+    const kinds = [...container.querySelectorAll("[data-timeline-kind]")].map(
+      (item) => (item as HTMLElement).dataset.timelineKind,
+    );
+    expect(kinds).toEqual(["tool", "tool", "tool", "tool", "tool"]);
+    expect(row(container, 4).querySelector("summary")).not.toHaveTextContent("Lines added");
   });
 });

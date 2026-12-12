@@ -1592,8 +1592,13 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   }
 }
 
+/* A tool row reads as one line: the tool's name, then what it worked on ("Read  src/a.ts"), which
+   gives way with an ellipsis before the name does. */
 .toolMeta {
+  display: flex;
   min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
 }
 
 /* A tool row's title takes the free width, so its duration, failure label and chevron share one
@@ -1603,6 +1608,7 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .toolMeta .timelineTitle {
+  flex: 0 0 auto;
   overflow: hidden;
   color: var(--text-primary);
   font-size: var(--text-body-sm);
@@ -1613,8 +1619,8 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 
 .toolName {
   display: inline-block;
+  min-width: 0;
   max-width: 100%;
-  margin-top: var(--space-1);
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
@@ -1635,6 +1641,22 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   color: var(--text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
+}
+
+/* A file change's line counts, coloured as the Changes panel colours added and removed lines. */
+.cmpChangeStat {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmpChangeAdded {
+  color: var(--accent-text);
+}
+
+.cmpChangeRemoved {
+  color: var(--danger);
 }
 
 /* A failed row says who caused it. Only a Keiko refusal that blocks the work is red; a command or

@@ -73,6 +73,11 @@ import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
 import {
+  fileChangeStats,
+  isFileChangeTool,
+  toolArgumentSubject,
+} from "./codingWorkbenchToolSubject";
+import {
   CommandError,
   CommandOutput,
   moveRowFocus,
@@ -969,9 +974,10 @@ function groupCompletedTools(items: readonly TimelineItem[]): readonly TimelineI
 // A call folds into the "N steps" group only when its card itself reads "Succeeded": a Git step
 // Keiko refused keeps the call state `succeeded` but must stay visible on its own (lab T37, #4271).
 // A shell command never folds (#4586): every command a run executed stays on its own row with its
-// command line, so no command is hidden behind a count.
+// command line, so no command is hidden behind a count. Nor does a file change: the diff it made is
+// the result a developer reviews, so its row stays in view with the file and its line counts.
 function foldsIntoGroup(tool: CodingSafeActivityTool): boolean {
-  return !isCommandTool(tool) && shownToolState(tool) === "succeeded";
+  return !isCommandTool(tool) && !isFileChangeTool(tool) && shownToolState(tool) === "succeeded";
 }
 
 /** A native shell call: shown as a command row with its command line, exit status and output. */
@@ -2322,12 +2328,46 @@ function ToolRowBody({
   );
 }
 
-// What the row is about: a shell call's command line, else the file a read returned.
+// What the row is about: the file a governed read returned, a subagent's agent and task, else the
+// file, pattern or address the model passed a native tool ("Read  src/a.ts").
 function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): ReactNode {
   const path = tool.presentation?.relativePath;
   if (path !== undefined) return <code className={styles.toolName}>{path}</code>;
   const task = subagentSubject(tool);
-  return task === undefined ? null : <span className={styles.toolName}>{task}</span>;
+  if (task !== undefined) return <span className={styles.toolName}>{task}</span>;
+  const subject = toolArgumentSubject(tool);
+  return subject === undefined ? null : (
+    <code className={styles.toolName} title={subject} translate="no">
+      {subject}
+    </code>
+  );
+}
+
+// A file change's added and removed lines beside its name, as a diff view shows them. The signs are
+// visual; the sentence is what a screen reader hears.
+function FileChangeStat({
+  tool,
+  t,
+}: {
+  readonly tool: CodingSafeActivityTool;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const stats = fileChangeStats(tool);
+  if (stats === undefined) return null;
+  return (
+    <span className={styles.cmpChangeStat}>
+      <span aria-hidden="true">
+        <span className={styles.cmpChangeAdded}>+{stats.added}</span>{" "}
+        <span className={styles.cmpChangeRemoved}>-{stats.removed}</span>
+      </span>
+      <span className="sr-only">
+        {t("codingWorkbench.activity.changeStat", {
+          added: stats.added,
+          removed: stats.removed,
+        })}
+      </span>
+    </span>
+  );
 }
 
 // A subagent row names the agent it started and the task, as "explore — Count test files".
@@ -2378,6 +2418,7 @@ function ToolSummaryEnd({
     return (
       <>
         <span className="sr-only">{t("codingWorkbench.activity.toolState.succeeded")}</span>
+        <FileChangeStat tool={tool} t={t} />
         <ToolRowDuration tool={tool} t={t} />
       </>
     );
