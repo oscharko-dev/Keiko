@@ -134,6 +134,36 @@ function namesOption(chosen: string, available: string): boolean {
   );
 }
 
+function namesExactlyOne(options: readonly string[], option: string): boolean {
+  return options.filter((available) => namesOption(option, available)).length === 1;
+}
+
+// A qualifier after the last option can state the purpose of the whole comparison
+// ("cork and felt for the walls"). A choice that repeats that exact purpose names the option
+// it starts with; a different purpose or a qualifier on another option still does not match.
+// Only an otherwise unqualified earlier option can share the last option's purpose.
+const QUALIFIED_OPTION = / (?:for|für|fuer|in|at|an|am|auf|im|zum|zur) /u;
+
+function sharedPurpose(options: readonly string[], option: string): string | undefined {
+  const last = options.at(-1) ?? "";
+  if (options.slice(0, -1).some((earlier) => QUALIFIED_OPTION.test(earlier))) return undefined;
+  for (const qualifier of option.matchAll(/ (?=\p{L})/gu)) {
+    const purpose = option.slice(qualifier.index);
+    if (OPTION_QUALIFIER.test(purpose) && last.endsWith(purpose) && last !== purpose) {
+      return purpose;
+    }
+  }
+  return undefined;
+}
+
+function namesOptionWithSharedPurpose(options: readonly string[], option: string): boolean {
+  const purpose = sharedPurpose(options, option);
+  if (purpose === undefined) return false;
+  const withoutPurpose = (text: string): string =>
+    text.endsWith(purpose) ? text.slice(0, -purpose.length) : text;
+  return namesExactlyOne(options.map(withoutPurpose), withoutPurpose(option));
+}
+
 export function comparisonIncludesOption(comparison: string, option: string): boolean {
   const perfect = COMPARISON_PERFECT_CLOSER.test(comparison);
   const opening = (perfect ? COMPARISON_PERFECT_OPENER : COMPARISON_OPENER).exec(comparison)?.[0];
@@ -145,6 +175,6 @@ export function comparisonIncludesOption(comparison: string, option: string): bo
     first !== "" &&
     second !== "" &&
     first !== second &&
-    options.filter((available) => namesOption(option, available)).length === 1
+    (namesExactlyOne(options, option) || namesOptionWithSharedPurpose(options, option))
   );
 }

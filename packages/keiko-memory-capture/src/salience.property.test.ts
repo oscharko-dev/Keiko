@@ -211,3 +211,46 @@ it("links only a full option from the comparison", async () => {
   });
   expect(checked).toBe(8 * runs);
 });
+
+it("links either option when the choice repeats the comparison's shared purpose", async () => {
+  const name = "comparison-shared-purpose";
+  const { runs } = propertySettings({ name });
+  let checked = 0;
+  await checkProperty({
+    name,
+    runs,
+    generate: (random) => ({
+      join: random.pick([". ", "; "]),
+      pick: random.pick([0, 1] as const),
+      purpose: random.pick([
+        ["the walls", "the floor", "die Wände", "den Boden"],
+        ["the handles", "the lid", "die Griffe", "den Deckel"],
+        ["the cover", "the lining", "den Bezug", "das Futter"],
+      ] as const),
+    }),
+    property: async ({ join, pick, purpose: [shared, other, geteilt, anders] }) => {
+      const english = (["cork", "felt"] as const)[pick];
+      const german = (["Kork", "Filz"] as const)[pick];
+      const inputs = [
+        [
+          `I compared cork and felt for ${shared}`,
+          `I chose ${english} for ${shared}`,
+          `I chose ${english} for ${other}`,
+        ],
+        [
+          `Ich habe Kork und Filz für ${geteilt} verglichen`,
+          `Ich wähle ${german} für ${geteilt}`,
+          `Ich wähle ${german} für ${anders}`,
+        ],
+      ];
+      for (const [comparison = "", matched = "", different = ""] of inputs) {
+        expect(await learn(comparison + join + matched + ".", [])).toMatchObject([
+          { kind: "candidate", proposal: { body: matched, type: "decision" } },
+        ]);
+        expect(await learn(comparison + join + different + ".", [])).toEqual([]);
+        checked += 2;
+      }
+    },
+  });
+  expect(checked).toBe(4 * runs);
+});

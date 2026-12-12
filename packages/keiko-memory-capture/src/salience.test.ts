@@ -401,6 +401,35 @@ describe("extractSalientMemories", () => {
   });
 
   it.each([
+    {
+      comparison: "I compared cork and felt for the walls",
+      choices: ["I chose cork for the walls", "I chose felt for the walls", "I chose cork"],
+      otherPurpose: "I chose cork for the floor",
+      ownQualifier: "I compared cork for the floor and felt for the walls",
+    },
+    {
+      comparison: "Ich habe Kork und Filz für die Wände verglichen",
+      choices: ["Ich wähle Kork für die Wände", "Ich wähle Filz für die Wände", "Ich wähle Kork"],
+      otherPurpose: "Ich wähle Kork für den Boden",
+      ownQualifier: "Ich habe Kork für den Boden und Filz für die Wände verglichen",
+    },
+  ])("keeps a choice that repeats the comparison's shared purpose ($comparison)", async (row) => {
+    for (const choice of row.choices) {
+      const [selected] = candidates(await learn(`${row.comparison}. ${choice}.`, []));
+      expect(selected?.proposal.body).toBe(choice);
+      expect(selected?.proposal.payload).toMatchObject({
+        entries: [
+          { key: "decision", value: choice },
+          { key: "comparison", value: row.comparison },
+        ],
+      });
+    }
+    expect(await learn(`${row.comparison}. ${row.otherPurpose}.`, [])).toEqual([]);
+    // The earlier option names its own purpose, so the repeated one is not shared.
+    expect(await learn(`${row.ownQualifier}. ${row.choices[0] ?? ""}.`, [])).toEqual([]);
+  });
+
+  it.each([
     [
       "I picked up a parcel before lunch. I picked up groceries for the weekend.",
       "I picked the smaller kit rather than the larger kit",
