@@ -9,7 +9,9 @@ import {
   PROJECT_FACT_ID,
   vaultWithProjectFact,
 } from "./test-support/projectMemory.js";
+import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
+  CodingRunMemoryLedger,
   codingRuntimeProjectMemoryScopes,
   createCodingRuntimeProjectMemoryPort,
 } from "./codingRuntimeProjectMemory.js";
@@ -154,5 +156,35 @@ describe("memories a Coding run used", () => {
     enabled = true;
     vault.updateMemory(PROJECT_FACT_ID, { status: "forgotten" }, 1_700_000_000_001);
     expect(port.memoriesUsedInRun?.("run-off")).toEqual([]);
+  });
+});
+
+describe("CodingRunMemoryLedger", () => {
+  const scopes = codingRuntimeProjectMemoryScopes("/repo");
+  const ids = (count: number, prefix = "m"): MemoryId[] =>
+    Array.from({ length: count }, (_, index) => `${prefix}-${String(index)}` as MemoryId);
+
+  it("keeps the first way a memory came and at most 200 memories per run", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("run-1", scopes, ids(2), "start");
+    ledger.record("run-1", scopes, ids(250), "recall");
+    const used = ledger.run("run-1")?.used;
+    expect(used?.size).toBe(200);
+    expect(used?.get("m-0" as MemoryId)).toBe("start");
+    expect(used?.get("m-2" as MemoryId)).toBe("recall");
+    expect(used?.has("m-200" as MemoryId)).toBe(false);
+  });
+
+  it("forgets the least recently used run beyond 64 and ignores an empty use", () => {
+    const ledger = new CodingRunMemoryLedger();
+    ledger.record("run-0", scopes, [], "start");
+    expect(ledger.run("run-0")).toBeUndefined();
+    for (let run = 1; run <= 64; run += 1)
+      ledger.record(`run-${String(run)}`, scopes, ids(1), "start");
+    ledger.record("run-1", scopes, ids(1, "again"), "recall");
+    ledger.record("run-65", scopes, ids(1), "start");
+    expect(ledger.run("run-2")).toBeUndefined();
+    expect(ledger.run("run-1")?.used.size).toBe(2);
+    expect(ledger.run("run-65")).toBeDefined();
   });
 });

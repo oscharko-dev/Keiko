@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "468569600c42bda5a8194b0edfaf22c2f9bf076dc85d1956aee38099ce75704f",
+    "catalogDigest": "ab71ca7b16fddac3af61fb82d445a74f079d97c8fb7b1b75daa073d93e94ff43",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13600,8 +13600,8 @@
         "failureClasses": ["coding-runtime-knowledge-pod"],
         "proofIds": ["coding-runtime.knowledge-pod.body-free"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:79",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:127"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:80",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:128"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -14086,7 +14086,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": false,
-            "values": ["disabled", "unavailable"]
+            "values": ["disabled", "unavailable", "invalid-question"]
           },
           "count": {
             "type": "integer",
@@ -15199,8 +15199,8 @@
             "maxLength": 128
           }
         },
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:187",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:356"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:185",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:354"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -141840,14 +141840,14 @@
     {
       "op": "coding-runtime.knowledge-pod",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:222",
+      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:225",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.knowledge-pod",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:82",
+      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:83",
       "package": "keiko-server"
     },
     {
@@ -141890,7 +141890,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:286",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:315",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142057,7 +142057,7 @@
     {
       "op": "coding-runtime.operation.refused",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:159",
+      "site": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:157",
       "package": "keiko-server"
     },
     {

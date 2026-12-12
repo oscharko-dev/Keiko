@@ -13545,7 +13545,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["disabled", "unavailable"],
+        values: ["disabled", "unavailable", "invalid-question"],
       },
       count: {
         type: "integer",

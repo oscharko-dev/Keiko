@@ -917,7 +917,10 @@ export function unpairedCodingWorkbenchRunMemoriesChannelPayload(): CodingWorkbe
   return { session: "unpaired" };
 }
 
-const RUN_MEMORY_VIAS: readonly CodingWorkbenchRunMemoryVia[] = ["start", "recall"];
+const RUN_MEMORY_VIAS: ReadonlySet<unknown> = new Set<CodingWorkbenchRunMemoryVia>([
+  "start",
+  "recall",
+]);
 
 function isRunMemoryEntry(value: unknown): value is CodingWorkbenchRunMemoryEntry {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -927,7 +930,7 @@ function isRunMemoryEntry(value: unknown): value is CodingWorkbenchRunMemoryEntr
     typeof entry.memoryId === "string" &&
     entry.memoryId.length > 0 &&
     typeof entry.bodyExcerpt === "string" &&
-    RUN_MEMORY_VIAS.includes(entry.via as CodingWorkbenchRunMemoryVia)
+    RUN_MEMORY_VIAS.has(entry.via)
   );
 }
 
