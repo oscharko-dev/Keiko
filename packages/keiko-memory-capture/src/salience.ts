@@ -19,6 +19,7 @@ import {
   choiceAmbiguousIn,
   isLimitOccasion,
   isOneOffChoice,
+  statesChoice,
   isOneOffOpening,
   opensOwnStatement,
   opensWithOneOffPhrase,
@@ -543,7 +544,8 @@ function isTimeQualifier(segment: string): boolean {
 
 // When an admitted fact stops holding: null for no stated end, "ended" for one already over. A
 // choice for this one occasion ("this time", "nur heute") ends as it is made, whichever path proposed
-// it: a model item, a choice beside another, or one stated against an alternative.
+// it: a model item, a choice beside another, or one stated against an alternative, and whatever type
+// the model gave it.
 function admittedEnd(
   type: MemoryType,
   admission: {
@@ -553,7 +555,8 @@ function admittedEnd(
   },
   turn: LearningTurn,
 ): number | null | "ended" {
-  if (type === "decision" && isOneOffChoice(choiceWithModifiers(admission))) return "ended";
+  const choice = choiceWithModifiers(admission);
+  if ((type === "decision" || statesChoice(choice)) && isOneOffChoice(choice)) return "ended";
   const validUntil = statedDateEnd(
     admission.validityClause,
     turn.input.sourceTimestampMs ?? turn.context.nowMs,

@@ -450,6 +450,15 @@ export function isOneOffOpening(opening: string): boolean {
   );
 }
 
+// A verb that makes a choice, wherever it stands ("Diesmal wähle ich …", "This time I chose …").
+const CHOICE_VERB_RE =
+  /(?<![\p{L}\p{N}])(?:chose|choose|chosen|decided|opted|picked|selected|went with|settled on|wähle|wählte|gewählt|entscheide|entschied|entschieden|beschlossen|beschließe|beschloss)(?![\p{L}\p{N}])/iu;
+
+/** Whether a clause makes a choice, whatever type a model gave the fact it carries. */
+export function statesChoice(clause: string): boolean {
+  return CHOICE_VERB_RE.test(clause);
+}
+
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
 export function isOneOffChoice(claim: string): boolean {
   const words = limitWords(claim);

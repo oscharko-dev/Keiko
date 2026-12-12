@@ -655,6 +655,33 @@ describe("extractSalientMemories", () => {
     expect(await learn(`${sentence}.`, [item])).toEqual([]);
   });
 
+  it.each(
+    ["decision", "fact", "preference"].flatMap((type) =>
+      [
+        "This time I chose the blue mug for my coffee",
+        "Diesmal wähle ich die blaue Tasse für meinen Kaffee",
+        "I chose the blue mug, just this once",
+        "Ich habe mich heute für die blaue Tasse entschieden",
+      ].map((sentence) => [type, sentence] as const),
+    ),
+  )(
+    "keeps a one-time choice out whatever type the model gives it (%s: %s)",
+    async (type, sentence) => {
+      const item = fact(sentence, sentence, { type });
+      expect(await learn(`${sentence}.`, [item])).toEqual([]);
+    },
+  );
+
+  it.each(["fact", "preference"])(
+    "keeps a lasting choice the model gives another type (%s)",
+    async (type) => {
+      const sentence = "I chose cork for the walls";
+      expect(bodies(await learn(`${sentence}.`, [fact(sentence, sentence, { type })]))).toEqual([
+        sentence,
+      ]);
+    },
+  );
+
   it.each([
     "I chose the blue mug for this trip",
     "I chose the blue mug this week",
