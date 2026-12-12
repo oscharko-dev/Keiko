@@ -822,6 +822,38 @@ describe("the shared two-call ceiling across actual configured gateway synthesis
     expect(readPersistedActivityLog(stateDir)).toContain('"op":"gateway.retry.scheduled"');
   });
 
+  // Codex review #16: a provider that refuses `stream_options` and then answers 503 is ridden out
+  // as one logical synthesis attempt. The corrected shape is kept for the outage retry, so the
+  // refused option is never sent again and the second synthesis call stays free.
+  it.each([
+    [
+      "recovers after a stream_options rejection and an outage",
+      [UNSUPPORTED_USAGE, TRANSIENT, CITED],
+    ],
+    ["keeps the second call after a compatibility-corrected answer", [UNSUPPORTED_USAGE, CITED]],
+  ] as const)("%s under the outage window", async (_label, answers) => {
+    const requests = installProvider(answers);
+    const { deps, chatId } = configuredRuntime(0, undefined, undefined, 1024, 32768, 600_000);
+    const budgets = observeActualSynthesisBudgets();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const answer = { settled: false };
+    const pending = handleGroundedAsk(route(chatId), deps).finally(() => {
+      answer.settled = true;
+    });
+    while (!answer.settled) await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    const result = await pending;
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ content: CITED });
+    expect(requests).toHaveLength(answers.length);
+    expect(requests[0]).toContain("stream_options");
+    for (const corrected of requests.slice(1)) expect(corrected).not.toContain("stream_options");
+    const budget = budgets[0];
+    if (budget === undefined) throw new TypeError("Expected the actual synthesis budget");
+    expect(budget.completed()).toBe(1);
+    expect(budget.remaining()).toBe(1);
+  });
+
   // Codex review #8: an attempt reset after unmeasured output is retried as the same logical
   // synthesis attempt, so its reserved output leaves the logical grant. The citation repair is
   // gated on that logical output, not on the physical total the usage evidence keeps.
