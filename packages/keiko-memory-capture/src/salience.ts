@@ -892,10 +892,12 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     // An explicit decision verb ("I decided to", "I chose", "ich wähle") states a lasting decision
     // on its own; "I picked" or "ich nehme" does only beside another choice, an alternative or a
     // comparison. A choice for this one time ("this time", "diesmal") is no lasting decision, and a
-    // choice that could mean either compared option ("the course" of two courses) says too little.
-    const previous = claimClause(clauses[index - 1] ?? "");
+    // choice that could mean either option of a comparison in the turn ("the course" of two courses)
+    // says too little.
     const standsAlone =
-      option.clear && !isOneOffChoice(clause) && !choiceAmbiguousIn(previous, option.key);
+      option.clear &&
+      !isOneOffChoice(claim) &&
+      !clauses.some((other) => choiceAmbiguousIn(claimClause(other), option.key));
     return [{ claim, evidence, standsAlone }];
   });
   const items = choices

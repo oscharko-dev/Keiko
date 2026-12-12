@@ -524,6 +524,32 @@ describe("extractSalientMemories", () => {
   });
 
   it.each([
+    "I chose the blue mug for this trip",
+    "I chose the blue mug this week",
+    "I decided to use Postgres for the time being",
+    "Ich wähle die blaue Tasse für diese Woche",
+    "Ich habe beschlossen, vorübergehend Postgres zu nutzen",
+  ])("reads more time phrases as one-time choices (%s)", async (sentence) => {
+    expect(await learn(`${sentence}.`, [])).toEqual([]);
+  });
+
+  it.each([
+    "I decided to use today's report format for all reports",
+    "I decided to keep the weekly report format, since today it works well",
+    "I decided to use the Today view for planning",
+    "I decided to keep Redis right now",
+  ])("keeps a lasting decision that only mentions a day (%s)", async (sentence) => {
+    expect(bodies(await learn(`${sentence}.`, []))).toHaveLength(1);
+  });
+
+  it.each([
+    "I compared the course in Bonn and the course in Ulm. Costs matter a lot to me. I chose the course.",
+    "Ich habe den Kurs in Bonn und den Kurs in Ulm verglichen. Die Kosten sind mir wichtig. Ich wähle den Kurs.",
+  ])("learns no choice that could mean either compared option in the turn (%s)", async (text) => {
+    expect(await learn(text, [])).toEqual([]);
+  });
+
+  it.each([
     ["I compared Cisco and Juniper routers", "I chose cork for the walls"],
     ["Ich habe Cisco- und Juniper-Router verglichen", "Ich wähle Kork für die Wände"],
   ])(

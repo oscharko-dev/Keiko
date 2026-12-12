@@ -192,12 +192,15 @@ function namesOptionWithSharedPurpose(options: readonly string[], option: string
 }
 
 // A choice made for this one occasion, which the person does not mean to keep.
+// "today" and "tonight" count only lowercase and not as a possessive, so "the Today view" or "today's
+// report format" stay lasting decisions. A reason after the choice never makes it one-off.
 const ONE_OFF_RE =
-  /\b(?:this\s+time|just\s+(?:this\s+)?once|only\s+once|for\s+(?:now|today|tonight)|today|tonight|right\s+now)\b|(?:^|\s)(?:diesmal|dieses\s+mal|nur\s+(?:dieses\s+)?einmal|einmalig|ausnahmsweise|vorerst|für\s+(?:jetzt|heute|heute\s+abend)|heute|heute\s+abend|gerade\s+eben)(?=$|[\s.,;:!?])/iu;
+  /\b(?:this\s+(?:time|one\s+time|trip|week|month|sprint|morning|afternoon|evening|weekend)|one\s+time\s+only|just\s+(?:this\s+)?once|only\s+once|for\s+(?:now|the\s+moment|the\s+time\s+being)|temporarily)\b|(?:^|\s)(?:diesmal|dieses\s+mal|nur\s+(?:dieses\s+)?einmal|einmalig|ausnahmsweise|vorerst|vorübergehend|für\s+(?:jetzt|den\s+moment)|(?:für\s+)?(?:diese|dieser|diesen)\s+(?:woche|monat|reise|sprint|wochenende)|heute(?:\s+(?:morgen|abend|nachmittag))?|gerade\s+eben)(?=$|[\s.,;:!?])/iu;
+const LOWERCASE_DAY_RE = /\b(?:today|tonight)\b(?!['’]s)/u;
 
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
-export function isOneOffChoice(clause: string): boolean {
-  return ONE_OFF_RE.test(clause);
+export function isOneOffChoice(claim: string): boolean {
+  return ONE_OFF_RE.test(claim) || LOWERCASE_DAY_RE.test(claim);
 }
 
 function comparisonOptions(comparison: string): readonly string[] | undefined {
