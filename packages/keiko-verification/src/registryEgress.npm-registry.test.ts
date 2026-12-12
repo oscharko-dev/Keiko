@@ -17,9 +17,9 @@ import { DEPENDENCY_APPROVED_REGISTRY, DEPENDENCY_INSTALL_ARGS } from "./depende
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
-  writeRegistryEgressUserconfig,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
+import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
 
 const PACKAGE = "keiko-egress-fixture";
 const VERSION = "1.0.0";

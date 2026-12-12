@@ -1,5 +1,5 @@
 import { request, type FullConfig } from "@playwright/test";
-import { rm, writeFile } from "node:fs/promises";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./file-history-2531.js";
 
 export default async function preparePairedBrowserState(
@@ -30,9 +30,16 @@ export default async function preparePairedBrowserState(
           cookie.path === "/api/workspace" && cookie.httpOnly && cookie.sameSite === "Strict",
       )
     ) {
-      throw new Error("The browser fixture did not receive a paired workspace session.");
+      const paths = state.cookies.map((cookie) => cookie.path).join(",");
+      throw new Error(
+        `The browser fixture did not receive a paired workspace session (status ${String(
+          response.status(),
+        )}, cookie paths ${paths || "none"}).`,
+      );
     }
     await writeFile(storagePath, JSON.stringify(state), { mode: 0o600 });
+    // The mode applies only to a new file: keep a reused path owner-only too.
+    await chmod(storagePath, 0o600);
   } finally {
     await context.dispose();
   }

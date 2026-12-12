@@ -1,0 +1,183 @@
+// #4673 M-5: the install's npm user configuration carries the registry proxy's credential, so it is
+// written owner-only into a fresh folder bound to the identity `mkdtemp` gave it. Each step that
+// follows (the Windows DACL, the write, the checks after it and the removal of a failed attempt) is
+// preceded by a check that the folder is still that object, so a folder swapped for a link, a
+// junction or another directory fails closed instead of carrying the credential somewhere else.
+// The DACL tool and the removal act by path, so a process of the same OS user can still race a
+// check; the owner-private DACL keeps every other account out.
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+  type BigIntStats,
+} from "node:fs";
+import { join } from "node:path";
+import { unwiredSecurityLogSink, type SecurityLogSink } from "@oscharko-dev/keiko-security";
+import {
+  inspectWindowsOwnerPrivateFiles,
+  protectWindowsOwnerPrivateFile,
+  windowsOwnerPrivateDirectoryVerdict,
+  windowsOwnerPrivateVerdict,
+  type WindowsOpenedFileIdentity,
+} from "@oscharko-dev/keiko-security/windows-owner-private";
+import { authenticatedProxyUrl, type RegistryEgressProxy } from "./registryEgress.js";
+
+/** Where the user configuration's owner-only custody is established. */
+export interface RegistryEgressUserconfigOptions {
+  /** The host platform; Windows ignores POSIX modes, so its folder gets an owner-private DACL. */
+  readonly platform?: NodeJS.Platform | undefined;
+  /** Where Windows' DACL tools report a refusal. */
+  readonly securityLogSink?: SecurityLogSink | undefined;
+  /** Test seam: Keiko's owner-private DACL primitive. */
+  readonly protectDirectory?: typeof protectWindowsOwnerPrivateFile | undefined;
+  /** Test seam: Keiko's owner-private descriptor inspection. */
+  readonly inspect?: typeof inspectWindowsOwnerPrivateFiles | undefined;
+  /** Test seam: removes the folder of a user configuration that could not be written. */
+  readonly removeDirectory?: ((directory: string) => void) | undefined;
+}
+
+/**
+ * Writes the install's npm user configuration, owner-only, in a fresh owner-only folder under
+ * `parent` (the install's execution root, the only place its step may read), and returns its path.
+ * On Windows the folder gets Keiko's owner-private DACL, inherited by the file, before the
+ * credential is written, and both are inspected before the file is handed to npm. A folder whose
+ * custody or write fails is removed, if it is still the folder that was made, and the failure kept.
+ */
+export function writeRegistryEgressUserconfig(
+  parent: string,
+  proxy: Pick<RegistryEgressProxy, "url" | "credential">,
+  options: RegistryEgressUserconfigOptions = {},
+): string {
+  const directory = mkdtempSync(join(parent, ".keiko-npm-"));
+  let made: WindowsOpenedFileIdentity;
+  try {
+    made = identityOf(lstatSync(directory, { bigint: true }));
+  } catch (error) {
+    removeFolder(directory);
+    throw error;
+  }
+  const userconfig = join(directory, ".npmrc");
+  try {
+    const windows = (options.platform ?? process.platform) === "win32";
+    if (windows) {
+      assertSameFolder(directory, made);
+      protectFolder(directory, options);
+    }
+    assertSameFolder(directory, made);
+    const url = authenticatedProxyUrl(proxy);
+    writeCredential(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, (opened) => {
+      if (windows) assertWindowsCustody(directory, userconfig, opened, options);
+    });
+    assertSameFolder(directory, made);
+  } catch (error) {
+    removeUnwrittenUserconfig(directory, made, error, options.removeDirectory ?? removeFolder);
+    throw error;
+  }
+  return userconfig;
+}
+
+function identityOf(stat: BigIntStats): WindowsOpenedFileIdentity {
+  return { dev: stat.dev, ino: stat.ino };
+}
+
+function sameIdentity(left: WindowsOpenedFileIdentity, right: WindowsOpenedFileIdentity): boolean {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
+function protectFolder(directory: string, options: RegistryEgressUserconfigOptions): void {
+  (options.protectDirectory ?? protectWindowsOwnerPrivateFile)(directory, {
+    inheritToChildren: true,
+    securityLogSink: options.securityLogSink ?? unwiredSecurityLogSink(),
+  });
+}
+
+// The folder the credential goes into must still be the very directory `mkdtemp` made.
+function assertSameFolder(directory: string, made: WindowsOpenedFileIdentity): void {
+  const entry = lstatSync(directory, { bigint: true });
+  if (entry.isSymbolicLink() || !entry.isDirectory() || !sameIdentity(identityOf(entry), made)) {
+    throw new Error("registry-egress-userconfig-folder-replaced");
+  }
+}
+
+// Creates the file exclusively, writes it through its own descriptor and checks that descriptor
+// before it is closed, so the check is about the object that holds the credential.
+function writeCredential(
+  path: string,
+  content: string,
+  check: (opened: WindowsOpenedFileIdentity) => void,
+): void {
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    // writeFileSync on a descriptor writes until the whole content is on it.
+    writeFileSync(fd, content);
+    check(identityOf(fstatSync(fd, { bigint: true })));
+  } catch (error) {
+    closeAfterFailure(fd, error);
+    throw error;
+  }
+  closeSync(fd);
+}
+
+// A descriptor that fails to close after a failed write is reported beside that failure.
+function closeAfterFailure(fd: number, error: unknown): void {
+  try {
+    closeSync(fd);
+  } catch (closeError) {
+    throw new AggregateError([error, closeError], "registry-egress-userconfig-close-failed", {
+      cause: closeError,
+    });
+  }
+}
+
+// Both objects must carry Keiko's owner-private descriptor under the confidentiality policy of
+// secret material, and both must be the objects that were made and written.
+function assertWindowsCustody(
+  directory: string,
+  userconfig: string,
+  opened: WindowsOpenedFileIdentity,
+  options: RegistryEgressUserconfigOptions,
+): void {
+  const inspection = (options.inspect ?? inspectWindowsOwnerPrivateFiles)([directory, userconfig], {
+    securityLogSink: options.securityLogSink ?? unwiredSecurityLogSink(),
+  });
+  const [folderFacts, fileFacts] = inspection.files;
+  const current = identityOf(lstatSync(directory, { bigint: true }));
+  const folder =
+    folderFacts === undefined
+      ? undefined
+      : windowsOwnerPrivateDirectoryVerdict(folderFacts, inspection.principal, current, "none");
+  const file =
+    fileFacts === undefined
+      ? undefined
+      : windowsOwnerPrivateVerdict(fileFacts, inspection.principal, opened, "none");
+  if (folder?.kind !== "owner-private" || file?.kind !== "owner-private") {
+    throw new Error("registry-egress-userconfig-custody-refused");
+  }
+}
+
+function removeFolder(directory: string): void {
+  rmSync(directory, { recursive: true, force: true });
+}
+
+// Removes the folder of a user configuration that could not be written, only while it is still the
+// folder that was made: a replaced one is left where it is. A removal that fails, or a folder that
+// was replaced, is thrown beside the write's failure, never in its place.
+function removeUnwrittenUserconfig(
+  directory: string,
+  made: WindowsOpenedFileIdentity,
+  error: unknown,
+  remove: (directory: string) => void,
+): void {
+  try {
+    assertSameFolder(directory, made);
+    remove(directory);
+  } catch (cleanupError) {
+    throw new AggregateError([error, cleanupError], "registry-egress-userconfig-cleanup-failed", {
+      cause: cleanupError,
+    });
+  }
+}

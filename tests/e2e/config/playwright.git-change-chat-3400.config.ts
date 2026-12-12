@@ -3,6 +3,11 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "../support/paired-browser-config.js";
 
 // Issue #3400 (epic #3384) — browser evidence for "Connect a Git change to Chat": the Git
 // window's toolbar exposes a "Connect to Chat" action, the resulting dialog resolves the active
@@ -33,6 +38,7 @@ const prepareRuntimeConfig = [
 ].join(" ");
 
 export default defineConfig({
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e"),
   testMatch: "git-change-chat-3400.spec.ts",
   fullyParallel: false,
@@ -43,6 +49,7 @@ export default defineConfig({
   },
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
+    storageState: pairedBrowserStorageState(),
     baseURL: `http://127.0.0.1:${String(publicPort)}`,
     // The shared browser axe runner injects the checked-in axe-core bundle after navigation.
     // Bypass CSP inside this isolated Playwright context only; the production response retains
@@ -68,6 +75,7 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 30_000,
       env: {
+        ...PAIRED_BROWSER_SERVER_ENV,
         ...HERMETIC_OUTBOUND_ENV,
         KEIKO_OS_KEYCHAIN: "off",
         KEIKO_E2E_MODEL_PORT: String(modelPort),
@@ -84,6 +92,7 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 240_000,
       env: {
+        ...PAIRED_BROWSER_SERVER_ENV,
         ...HERMETIC_OUTBOUND_ENV,
         KEIKO_OS_KEYCHAIN: "off",
         KEIKO_GIT_CHANGE_CHAT_PROVIDER_STATE: providerStatePath,

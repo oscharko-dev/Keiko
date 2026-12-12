@@ -20,10 +20,10 @@ import {
 } from "./dependencies.js";
 import {
   registryEgressEnv,
-  writeRegistryEgressUserconfig,
   startRegistryEgressProxy,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
+import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
 
 interface Lane {
   readonly root: string;
