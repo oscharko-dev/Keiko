@@ -6,6 +6,12 @@ import type { I18nTranslate } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n-messages.en";
 import { localizedWindowTitle, type WindowType } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
+import {
+  HELP_FIGURES,
+  helpFigurePath,
+  type HelpFigureLocale,
+  type HelpFigureSpec,
+} from "./helpFigures";
 
 /**
  * The windows that carry a help button and a shipped guide. A help topic is named after the
@@ -18,7 +24,8 @@ export const HELP_TOPICS: readonly (ClientWindowHelpTopic & WindowType)[] =
 export type HelpTopic = ClientWindowHelpTopic;
 
 export interface HelpFigure {
-  readonly src: string;
+  /** One image per language, so a guide shows the window in the language it is read in. */
+  readonly src: Readonly<Record<HelpFigureLocale, string>>;
   readonly width: number;
   readonly height: number;
   readonly captionKey: MessageKey;
@@ -39,13 +46,18 @@ export interface HelpTopicContent {
   readonly noteKey: MessageKey;
 }
 
-// Real screenshots of the windows, shipped under public/help/. All are captured at the same size so
-// the guide reserves their space before they load.
-const FIGURE_WIDTH = 965;
-const FIGURE_HEIGHT = 569;
-
-function figure(topic: HelpTopic, captionKey: MessageKey): HelpFigure {
-  return { src: `/help/${topic}.png`, width: FIGURE_WIDTH, height: FIGURE_HEIGHT, captionKey };
+// A real screenshot of the window, generated from the running product (#4652). Its size comes from the
+// declaration the producer captures it by, so the guide reserves exactly the space it needs.
+function figure(topic: HelpTopic, step: number, captionKey: MessageKey): HelpFigure {
+  const specs: readonly HelpFigureSpec[] = HELP_FIGURES[topic];
+  const spec = specs.find((entry) => entry.step === step);
+  if (spec === undefined) throw new Error(`No help figure for ${topic} step ${String(step)}`);
+  return {
+    src: { en: helpFigurePath(topic, step, "en"), de: helpFigurePath(topic, step, "de") },
+    width: spec.width,
+    height: spec.height,
+    captionKey,
+  };
 }
 
 export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
@@ -58,11 +70,15 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
       {
         titleKey: "help.topic.chat.step1.title",
         bodyKey: "help.topic.chat.step1.body",
-        figure: figure("chat", "help.topic.chat.step1.caption"),
+        figure: figure("chat", 1, "help.topic.chat.step1.caption"),
       },
       { titleKey: "help.topic.chat.step2.title", bodyKey: "help.topic.chat.step2.body" },
       { titleKey: "help.topic.chat.step3.title", bodyKey: "help.topic.chat.step3.body" },
-      { titleKey: "help.topic.chat.step4.title", bodyKey: "help.topic.chat.step4.body" },
+      {
+        titleKey: "help.topic.chat.step4.title",
+        bodyKey: "help.topic.chat.step4.body",
+        figure: figure("chat", 4, "help.topic.chat.step4.caption"),
+      },
       { titleKey: "help.topic.chat.step5.title", bodyKey: "help.topic.chat.step5.body" },
     ],
     noteKey: "help.topic.chat.note",
@@ -76,7 +92,7 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
       {
         titleKey: "help.topic.files.step1.title",
         bodyKey: "help.topic.files.step1.body",
-        figure: figure("files", "help.topic.files.step1.caption"),
+        figure: figure("files", 1, "help.topic.files.step1.caption"),
       },
       { titleKey: "help.topic.files.step2.title", bodyKey: "help.topic.files.step2.body" },
       { titleKey: "help.topic.files.step3.title", bodyKey: "help.topic.files.step3.body" },
@@ -98,6 +114,7 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
       {
         titleKey: "help.topic.chatHistory.step1.title",
         bodyKey: "help.topic.chatHistory.step1.body",
+        figure: figure("chatHistory", 1, "help.topic.chatHistory.step1.caption"),
       },
       {
         titleKey: "help.topic.chatHistory.step2.title",
@@ -131,6 +148,7 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
       {
         titleKey: "help.topic.codingHistory.step1.title",
         bodyKey: "help.topic.codingHistory.step1.body",
+        figure: figure("codingHistory", 1, "help.topic.codingHistory.step1.caption"),
       },
       {
         titleKey: "help.topic.codingHistory.step2.title",
@@ -161,7 +179,11 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
     ],
     leadKey: "help.topic.memoria.lead",
     steps: [
-      { titleKey: "help.topic.memoria.step1.title", bodyKey: "help.topic.memoria.step1.body" },
+      {
+        titleKey: "help.topic.memoria.step1.title",
+        bodyKey: "help.topic.memoria.step1.body",
+        figure: figure("memoria", 1, "help.topic.memoria.step1.caption"),
+      },
       { titleKey: "help.topic.memoria.step2.title", bodyKey: "help.topic.memoria.step2.body" },
       { titleKey: "help.topic.memoria.step3.title", bodyKey: "help.topic.memoria.step3.body" },
       { titleKey: "help.topic.memoria.step4.title", bodyKey: "help.topic.memoria.step4.body" },
@@ -180,7 +202,11 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
     ],
     leadKey: "help.topic.quality.lead",
     steps: [
-      { titleKey: "help.topic.quality.step1.title", bodyKey: "help.topic.quality.step1.body" },
+      {
+        titleKey: "help.topic.quality.step1.title",
+        bodyKey: "help.topic.quality.step1.body",
+        figure: figure("quality", 1, "help.topic.quality.step1.caption"),
+      },
       { titleKey: "help.topic.quality.step2.title", bodyKey: "help.topic.quality.step2.body" },
       { titleKey: "help.topic.quality.step3.title", bodyKey: "help.topic.quality.step3.body" },
       { titleKey: "help.topic.quality.step4.title", bodyKey: "help.topic.quality.step4.body" },
@@ -201,6 +227,7 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
       {
         titleKey: "help.topic.promptEnhancer.step1.title",
         bodyKey: "help.topic.promptEnhancer.step1.body",
+        figure: figure("promptEnhancer", 1, "help.topic.promptEnhancer.step1.caption"),
       },
       {
         titleKey: "help.topic.promptEnhancer.step2.title",
@@ -230,11 +257,15 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
       {
         titleKey: "help.topic.coding.step1.title",
         bodyKey: "help.topic.coding.step1.body",
-        figure: figure("coding", "help.topic.coding.step1.caption"),
+        figure: figure("coding", 1, "help.topic.coding.step1.caption"),
       },
       { titleKey: "help.topic.coding.step2.title", bodyKey: "help.topic.coding.step2.body" },
       { titleKey: "help.topic.coding.step3.title", bodyKey: "help.topic.coding.step3.body" },
-      { titleKey: "help.topic.coding.step4.title", bodyKey: "help.topic.coding.step4.body" },
+      {
+        titleKey: "help.topic.coding.step4.title",
+        bodyKey: "help.topic.coding.step4.body",
+        figure: figure("coding", 4, "help.topic.coding.step4.caption"),
+      },
       { titleKey: "help.topic.coding.step5.title", bodyKey: "help.topic.coding.step5.body" },
       { titleKey: "help.topic.coding.step6.title", bodyKey: "help.topic.coding.step6.body" },
     ],
@@ -257,6 +288,7 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
       {
         titleKey: "help.topic.governedGit.step2.title",
         bodyKey: "help.topic.governedGit.step2.body",
+        figure: figure("governedGit", 2, "help.topic.governedGit.step2.caption"),
       },
       {
         titleKey: "help.topic.governedGit.step3.title",
@@ -284,7 +316,11 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
     leadKey: "help.topic.editor.lead",
     steps: [
       { titleKey: "help.topic.editor.step1.title", bodyKey: "help.topic.editor.step1.body" },
-      { titleKey: "help.topic.editor.step2.title", bodyKey: "help.topic.editor.step2.body" },
+      {
+        titleKey: "help.topic.editor.step2.title",
+        bodyKey: "help.topic.editor.step2.body",
+        figure: figure("editor", 2, "help.topic.editor.step2.caption"),
+      },
       { titleKey: "help.topic.editor.step3.title", bodyKey: "help.topic.editor.step3.body" },
       { titleKey: "help.topic.editor.step4.title", bodyKey: "help.topic.editor.step4.body" },
       { titleKey: "help.topic.editor.step5.title", bodyKey: "help.topic.editor.step5.body" },
@@ -304,7 +340,7 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
       {
         titleKey: "help.topic.localKnowledge.step1.title",
         bodyKey: "help.topic.localKnowledge.step1.body",
-        figure: figure("localKnowledge", "help.topic.localKnowledge.step1.caption"),
+        figure: figure("localKnowledge", 1, "help.topic.localKnowledge.step1.caption"),
       },
       {
         titleKey: "help.topic.localKnowledge.step2.title",
@@ -332,7 +368,11 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
     leadKey: "help.topic.figma.lead",
     steps: [
       { titleKey: "help.topic.figma.step1.title", bodyKey: "help.topic.figma.step1.body" },
-      { titleKey: "help.topic.figma.step2.title", bodyKey: "help.topic.figma.step2.body" },
+      {
+        titleKey: "help.topic.figma.step2.title",
+        bodyKey: "help.topic.figma.step2.body",
+        figure: figure("figma", 2, "help.topic.figma.step2.caption"),
+      },
       { titleKey: "help.topic.figma.step3.title", bodyKey: "help.topic.figma.step3.body" },
       { titleKey: "help.topic.figma.step4.title", bodyKey: "help.topic.figma.step4.body" },
       { titleKey: "help.topic.figma.step5.title", bodyKey: "help.topic.figma.step5.body" },
@@ -349,7 +389,11 @@ export const HELP_CONTENT: Readonly<Record<HelpTopic, HelpTopicContent>> = {
     ],
     leadKey: "help.topic.settings.lead",
     steps: [
-      { titleKey: "help.topic.settings.step1.title", bodyKey: "help.topic.settings.step1.body" },
+      {
+        titleKey: "help.topic.settings.step1.title",
+        bodyKey: "help.topic.settings.step1.body",
+        figure: figure("settings", 1, "help.topic.settings.step1.caption"),
+      },
       { titleKey: "help.topic.settings.step2.title", bodyKey: "help.topic.settings.step2.body" },
       { titleKey: "help.topic.settings.step3.title", bodyKey: "help.topic.settings.step3.body" },
       { titleKey: "help.topic.settings.step4.title", bodyKey: "help.topic.settings.step4.body" },

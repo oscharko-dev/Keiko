@@ -1,0 +1,66 @@
+{
+  "providers": [
+    {
+      "modelId": "demo-chat-model",
+      "baseUrl": "https://provider.invalid/v1",
+      "apiKey": "demo-fake-key",
+      "timeoutMs": 30000,
+      "maxRetries": 1,
+      "retryBaseDelayMs": 100
+    },
+    {
+      "modelId": "demo-embedding-model",
+      "baseUrl": "https://provider.invalid/v1",
+      "apiKey": "demo-fake-key",
+      "timeoutMs": 30000,
+      "maxRetries": 1,
+      "retryBaseDelayMs": 100
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "demo-chat-model",
+      "kind": "chat",
+      "contextWindow": 128000,
+      "maxOutputTokens": 8192,
+      "toolCalling": true,
+      "structuredOutput": true,
+      "streaming": true,
+      "supportsImageInput": false,
+      "supportsDocumentInput": true,
+      "workflowEligible": true,
+      "costClass": "low",
+      "latencyClass": "fast",
+      "throughputHint": "Fixture model of the help screenshot producer; never called for an answer.",
+      "preferredUseCases": ["Help screenshots"],
+      "knownLimitations": ["Fixture only."],
+      "supportsResponseFormat": true
+    },
+    {
+      "id": "demo-embedding-model",
+      "kind": "embedding",
+      "contextWindow": 8192,
+      "maxOutputTokens": 0,
+      "toolCalling": false,
+      "structuredOutput": false,
+      "streaming": false,
+      "supportsImageInput": false,
+      "supportsDocumentInput": false,
+      "workflowEligible": false,
+      "costClass": "low",
+      "latencyClass": "fast",
+      "throughputHint": "Fixture model of the help screenshot producer; never called for an answer.",
+      "preferredUseCases": ["Help screenshots"],
+      "knownLimitations": ["Fixture only."]
+    }
+  ],
+  "circuitBreaker": {
+    "failureThreshold": 5,
+    "cooldownMs": 30000,
+    "halfOpenProbes": 2
+  },
+  "grounding": {
+    "maxConnectedSources": 16,
+    "maxLocalKnowledgeSources": 16
+  }
+}

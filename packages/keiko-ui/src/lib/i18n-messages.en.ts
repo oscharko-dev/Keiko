@@ -476,6 +476,7 @@ export const EN_MESSAGES = {
   "help.topic.chat.step4.title": "Ask and send",
   "help.topic.chat.step4.body":
     "Type your question into Ask Keiko... and send it. While the answer is being written you can stop it with Cancel response.",
+  "help.topic.chat.step4.caption": "The composer with the model button and the send button",
   "help.topic.chat.step5.title": "Work with the answer",
   "help.topic.chat.step5.body":
     "Check the cited sources, ask a follow-up question or use Regenerate response for a new answer.",
@@ -515,6 +516,7 @@ export const EN_MESSAGES = {
   "help.topic.chatHistory.step1.title": "Search",
   "help.topic.chatHistory.step1.body":
     "Type into Search. The list matches the title, the model name and the branch.",
+  "help.topic.chatHistory.step1.caption": "The Chat History with the search field above the list",
   "help.topic.chatHistory.step2.title": "Choose a tab",
   "help.topic.chatHistory.step2.body":
     "Active shows your current chats, Deleted the chats you removed. Each tab shows how many chats it holds.",
@@ -540,6 +542,8 @@ export const EN_MESSAGES = {
   "help.topic.codingHistory.step1.title": "Search and filter",
   "help.topic.codingHistory.step1.body":
     "Type into Search coding tasks; the list matches the title, the project path and the branch. Active and Completed narrow the list.",
+  "help.topic.codingHistory.step1.caption":
+    "The Coding History with the search field and both tabs",
   "help.topic.codingHistory.step2.title": "Continue a task",
   "help.topic.codingHistory.step2.body":
     "Click a task to open it in the Coding Workbench. New task starts a fresh one.",
@@ -565,6 +569,7 @@ export const EN_MESSAGES = {
   "help.topic.memoria.step1.title": "Find memories",
   "help.topic.memoria.step1.body":
     "Type into Search memories and narrow the list with the Scope, Type, Status and Sensitivity filters.",
+  "help.topic.memoria.step1.caption": "MemoriaViva with the filters above the memories",
   "help.topic.memoria.step2.title": "Open a memory",
   "help.topic.memoria.step2.body":
     "Click a memory to see its details: status, confidence, source and sensitivity.",
@@ -593,6 +598,7 @@ export const EN_MESSAGES = {
   "help.topic.quality.step1.title": "Choose the source",
   "help.topic.quality.step1.body":
     "Under New run pick the Source type: requirements, folder, file, Knowledge Pod or Knowledge Pod Set. Paste the requirements or choose the path with Browse.",
+  "help.topic.quality.step1.caption": "A new run with pasted requirements",
   "help.topic.quality.step2.title": "Set the options",
   "help.topic.quality.step2.body":
     "Optionally name the source and choose a Policy profile and a Seed for repeatable results.",
@@ -617,6 +623,7 @@ export const EN_MESSAGES = {
     "The Prompt Enhancer turns a rough task description into a structured prompt and checks it before you use it. It works without a model; a model can improve the result further.",
   "help.topic.promptEnhancer.step1.title": "Describe the task",
   "help.topic.promptEnhancer.step1.body": "Type your rough prompt into Raw prompt.",
+  "help.topic.promptEnhancer.step1.caption": "The Prompt Enhancer with a rough prompt",
   "help.topic.promptEnhancer.step2.title": "Choose how it is improved",
   "help.topic.promptEnhancer.step2.body":
     "Optionally choose a Profile and decide whether missing information becomes clarifying questions or explicit assumptions.",
@@ -652,6 +659,7 @@ export const EN_MESSAGES = {
   "help.topic.coding.step4.title": "Describe the task and start",
   "help.topic.coding.step4.body":
     "Describe what Keiko should do in this project and choose Start coding run.",
+  "help.topic.coding.step4.caption": "The task field with the model and the run authority below it",
   "help.topic.coding.step5.title": "Answer approvals",
   "help.topic.coding.step5.body":
     "When the agent needs permission, an approval card appears. Choose Approve once or Deny.",
@@ -674,6 +682,7 @@ export const EN_MESSAGES = {
   "help.topic.governedGit.step2.title": "Stage changes",
   "help.topic.governedGit.step2.body":
     "On the Changes tab select the files you want to commit, or choose Stage all.",
+  "help.topic.governedGit.step2.caption": "The Git window with one staged and one open change",
   "help.topic.governedGit.step3.title": "Commit",
   "help.topic.governedGit.step3.body":
     "Write a Summary, or let Keiko draft one with Generate with Keiko, then commit to the current branch. On a protected branch, create a branch first.",
@@ -702,6 +711,7 @@ export const EN_MESSAGES = {
   "help.topic.editor.step2.title": "Pick a file",
   "help.topic.editor.step2.body":
     "Choose a file in the project tree. Show or hide project tree toggles the tree.",
+  "help.topic.editor.step2.caption": "The Editor with the project tree and an open file",
   "help.topic.editor.step3.title": "Edit and save",
   "help.topic.editor.step3.body":
     "Make your changes and choose Save. More file actions offers Format and Reload.",
@@ -753,6 +763,7 @@ export const EN_MESSAGES = {
   "help.topic.figma.step2.title": "Paste the board link",
   "help.topic.figma.step2.body":
     "Paste the link into Board link. Before the first snapshot of a board, confirm that the configured Figma token is read-only.",
+  "help.topic.figma.step2.caption": "The Figma window with the board link field",
   "help.topic.figma.step3.title": "Take the snapshot",
   "help.topic.figma.step3.body": "Choose Snapshot. Large boards can take a few minutes.",
   "help.topic.figma.step4.title": "Inspect a screen",
@@ -774,6 +785,7 @@ export const EN_MESSAGES = {
   "help.topic.settings.step1.title": "Connect models",
   "help.topic.settings.step1.body":
     "On the Models tab connect your model gateway with its address and access token, check readiness and activate the models you want to use. Credentials are stored locally and never sent back to the page.",
+  "help.topic.settings.step1.caption": "The Models tab with an activated model",
   "help.topic.settings.step2.title": "Add MCP servers",
   "help.topic.settings.step2.body":
     "On the MCP tab add MCP servers or import them as JSON. Chat and the Coding Workbench can then use them.",

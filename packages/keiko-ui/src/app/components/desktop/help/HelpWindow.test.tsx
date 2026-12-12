@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { translate } from "@/lib/i18n";
+import { I18N_STORAGE_KEY, I18nProvider, translate } from "@/lib/i18n";
 import { localizedWindowTitle } from "../windows/WindowsRegistry";
 import { HELP_CONTENT, HELP_TOPICS, type HelpTopic } from "./helpTopics";
 import { HelpWindow } from "./HelpWindow";
@@ -14,6 +14,7 @@ const title = (topic: HelpTopic): string => localizedWindowTitle(en, topic);
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
 
 function renderGuide(topic: unknown): {
@@ -30,22 +31,36 @@ function renderGuide(topic: unknown): {
 }
 
 describe("HelpWindow", () => {
+  it("shows the German screenshots to a person who reads Keiko in German", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    render(
+      <I18nProvider>
+        <HelpWindow topic="chat" onTopicChange={vi.fn()} onAskChat={vi.fn()} />
+      </I18nProvider>,
+    );
+    await waitFor(() => {
+      const sources = screen.getAllByRole("img").map((image) => image.getAttribute("src"));
+      expect(sources).toEqual(["/help/de/chat-step1.png", "/help/de/chat-step4.png"]);
+    });
+  });
+
   it.each(HELP_TOPICS)("renders the %s guide with its steps and screenshots", (topic) => {
     renderGuide(topic);
     const content = HELP_CONTENT[topic];
     expect(screen.getByRole("heading", { level: 1, name: en(content.titleKey) })).toBeVisible();
     expect(screen.getByText(en("help.guide.eyebrow", { label: title(topic) }))).toBeVisible();
-    const figures = content.steps.flatMap((step) =>
-      step.figure === undefined ? [] : [step.figure],
+    // A figure carries the number of the step it illustrates.
+    const figures = content.steps.flatMap((step, index) =>
+      step.figure === undefined ? [] : [{ ...step.figure, number: index + 1 }],
     );
     const images = screen.queryAllByRole("img");
-    expect(images.map((image) => image.getAttribute("src"))).toEqual(figures.map((f) => f.src));
+    expect(images.map((image) => image.getAttribute("src"))).toEqual(figures.map((f) => f.src.en));
     figures.forEach((figure, index) => {
       expect(images[index]).toHaveAttribute("width", String(figure.width));
       expect(images[index]).toHaveAttribute("height", String(figure.height));
       expect(
         screen.getByText(
-          en("help.guide.figure", { number: index + 1, caption: en(figure.captionKey) }),
+          en("help.guide.figure", { number: figure.number, caption: en(figure.captionKey) }),
         ),
       ).toBeVisible();
     });

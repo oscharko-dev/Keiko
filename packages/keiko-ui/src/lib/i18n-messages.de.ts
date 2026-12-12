@@ -490,6 +490,7 @@ export const DE_MESSAGES = {
   "help.topic.chat.step4.title": "Fragen und senden",
   "help.topic.chat.step4.body":
     "Geben Sie Ihre Frage in Frag Keiko… ein und senden Sie sie. Während die Antwort entsteht, können Sie sie mit Antwort abbrechen stoppen.",
+  "help.topic.chat.step4.caption": "Der Eingabebereich mit Modellauswahl und Senden",
   "help.topic.chat.step5.title": "Mit der Antwort arbeiten",
   "help.topic.chat.step5.body":
     "Prüfen Sie die angegebenen Quellen, stellen Sie eine Rückfrage oder erzeugen Sie mit Antwort neu generieren eine neue Antwort.",
@@ -532,6 +533,7 @@ export const DE_MESSAGES = {
   "help.topic.chatHistory.step1.title": "Suchen",
   "help.topic.chatHistory.step1.body":
     "Geben Sie einen Begriff in Suchen ein. Die Liste vergleicht Titel, Modellname und Branch.",
+  "help.topic.chatHistory.step1.caption": "Der Chatverlauf mit dem Suchfeld über der Liste",
   "help.topic.chatHistory.step2.title": "Reiter wählen",
   "help.topic.chatHistory.step2.body":
     "Aktiv zeigt Ihre aktuellen Chats, Gelöscht die entfernten. Jeder Reiter zeigt, wie viele Chats er enthält.",
@@ -557,6 +559,7 @@ export const DE_MESSAGES = {
   "help.topic.codingHistory.step1.title": "Suchen und filtern",
   "help.topic.codingHistory.step1.body":
     "Geben Sie einen Begriff in Coding-Aufgaben suchen ein; die Liste vergleicht Titel, Projektpfad und Branch. Aktiv und Abgeschlossen grenzen die Liste ein.",
+  "help.topic.codingHistory.step1.caption": "Die Coding History mit Suchfeld und beiden Reitern",
   "help.topic.codingHistory.step2.title": "Aufgabe fortsetzen",
   "help.topic.codingHistory.step2.body":
     "Klicken Sie auf eine Aufgabe, um sie in der Coding Workbench zu öffnen. Neue Aufgabe beginnt eine neue.",
@@ -582,6 +585,7 @@ export const DE_MESSAGES = {
   "help.topic.memoria.step1.title": "Erinnerungen finden",
   "help.topic.memoria.step1.body":
     "Geben Sie einen Begriff in Erinnerungen suchen ein und grenzen Sie die Liste mit den Filtern Bereich, Typ, Status und Sensitivität ein.",
+  "help.topic.memoria.step1.caption": "MemoriaViva mit den Filtern über den Erinnerungen",
   "help.topic.memoria.step2.title": "Erinnerung öffnen",
   "help.topic.memoria.step2.body":
     "Klicken Sie auf eine Erinnerung, um ihre Details zu sehen: Status, Konfidenz, Quelle und Sensitivität.",
@@ -610,6 +614,7 @@ export const DE_MESSAGES = {
   "help.topic.quality.step1.title": "Quelle wählen",
   "help.topic.quality.step1.body":
     "Wählen Sie unter Neuer Lauf den Quellentyp: Anforderungen, Ordner, Datei, Knowledge Pod oder Knowledge Pod Set. Fügen Sie die Anforderungen ein oder wählen Sie den Pfad mit Durchsuchen.",
+  "help.topic.quality.step1.caption": "Ein neuer Lauf mit eingefügten Anforderungen",
   "help.topic.quality.step2.title": "Optionen setzen",
   "help.topic.quality.step2.body":
     "Geben Sie der Quelle bei Bedarf ein Label und wählen Sie ein Policy-Profil und einen Seed für wiederholbare Ergebnisse.",
@@ -634,6 +639,7 @@ export const DE_MESSAGES = {
     "Der Prompt Enhancer macht aus einer groben Aufgabenbeschreibung einen strukturierten Prompt und prüft ihn, bevor Sie ihn verwenden. Er arbeitet ohne Modell; ein Modell kann das Ergebnis weiter verbessern.",
   "help.topic.promptEnhancer.step1.title": "Aufgabe beschreiben",
   "help.topic.promptEnhancer.step1.body": "Geben Sie Ihren rohen Prompt in Roher Prompt ein.",
+  "help.topic.promptEnhancer.step1.caption": "Der Prompt Enhancer mit einem rohen Prompt",
   "help.topic.promptEnhancer.step2.title": "Art der Verbesserung wählen",
   "help.topic.promptEnhancer.step2.body":
     "Wählen Sie bei Bedarf ein Profil und legen Sie fest, ob fehlende Informationen zu Klärungsfragen oder zu ausdrücklichen Annahmen werden.",
@@ -669,6 +675,7 @@ export const DE_MESSAGES = {
   "help.topic.coding.step4.title": "Aufgabe beschreiben und starten",
   "help.topic.coding.step4.body":
     "Beschreiben Sie, was Keiko in diesem Projekt tun soll, und wählen Sie Coding-Lauf starten.",
+  "help.topic.coding.step4.caption": "Das Aufgabenfeld mit Modell und Befugnis darunter",
   "help.topic.coding.step5.title": "Freigaben beantworten",
   "help.topic.coding.step5.body":
     "Braucht der Agent eine Erlaubnis, erscheint eine Freigabekarte. Wählen Sie Einmal genehmigen oder Ablehnen.",
@@ -691,6 +698,8 @@ export const DE_MESSAGES = {
   "help.topic.governedGit.step2.title": "Änderungen vormerken",
   "help.topic.governedGit.step2.body":
     "Wählen Sie im Reiter Änderungen die Dateien aus, die Sie committen möchten, oder wählen Sie Alle vormerken.",
+  "help.topic.governedGit.step2.caption":
+    "Das Git-Fenster mit einer vorgemerkten und einer offenen Änderung",
   "help.topic.governedGit.step3.title": "Committen",
   "help.topic.governedGit.step3.body":
     "Schreiben Sie eine Zusammenfassung oder lassen Sie Keiko mit Mit Keiko erzeugen einen Entwurf schreiben, und committen Sie in den aktuellen Branch. Auf einem geschützten Branch erstellen Sie zuerst einen Branch.",
@@ -719,6 +728,7 @@ export const DE_MESSAGES = {
   "help.topic.editor.step2.title": "Datei wählen",
   "help.topic.editor.step2.body":
     "Wählen Sie eine Datei im Projektbaum. Projektbaum anzeigen oder ausblenden schaltet den Baum um.",
+  "help.topic.editor.step2.caption": "Der Editor mit Projektbaum und geöffneter Datei",
   "help.topic.editor.step3.title": "Bearbeiten und speichern",
   "help.topic.editor.step3.body":
     "Nehmen Sie Ihre Änderungen vor und wählen Sie Speichern. Weitere Dateiaktionen bietet Formatieren und Neu laden.",
@@ -770,6 +780,7 @@ export const DE_MESSAGES = {
   "help.topic.figma.step2.title": "Board-Link einfügen",
   "help.topic.figma.step2.body":
     "Fügen Sie den Link in Board-Link ein. Vor dem ersten Snapshot eines Boards bestätigen Sie, dass das eingerichtete Figma-Token nur lesen darf.",
+  "help.topic.figma.step2.caption": "Das Figma-Fenster mit dem Feld für den Board-Link",
   "help.topic.figma.step3.title": "Snapshot erstellen",
   "help.topic.figma.step3.body": "Wählen Sie Snapshot. Große Boards können einige Minuten dauern.",
   "help.topic.figma.step4.title": "Screen ansehen",
@@ -791,6 +802,7 @@ export const DE_MESSAGES = {
   "help.topic.settings.step1.title": "Modelle verbinden",
   "help.topic.settings.step1.body":
     "Verbinden Sie im Reiter Modelle Ihr Modell-Gateway mit Adresse und Zugriffstoken, prüfen Sie die Bereitschaft und aktivieren Sie die Modelle, die Sie nutzen möchten. Zugangsdaten werden lokal gespeichert und nie an die Seite zurückgegeben.",
+  "help.topic.settings.step1.caption": "Der Reiter Modelle mit einem aktivierten Modell",
   "help.topic.settings.step2.title": "MCP-Server hinzufügen",
   "help.topic.settings.step2.body":
     "Fügen Sie im Reiter MCP Server hinzu oder importieren Sie sie als JSON. Chat und Coding Workbench können sie dann nutzen.",
