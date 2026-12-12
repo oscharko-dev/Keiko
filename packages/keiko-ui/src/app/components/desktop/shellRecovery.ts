@@ -10,13 +10,14 @@ import type {
   EditorM11SettingScope,
   EditorM11SettingsSnapshot,
 } from "@oscharko-dev/keiko-contracts";
-import { EDITOR_M7_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/editor-m7";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 
 const RESET_SCOPES: readonly EditorM11SettingScope[] = ["user", "workspace"];
 
 type MutateEditorSettings = (typeof import("@/lib/api"))["mutateEditorSettings"];
+type EditorSettingsSchemaVersion =
+  (typeof import("@oscharko-dev/keiko-contracts/runtime/editor-m7"))["EDITOR_M7_SCHEMA_VERSION"];
 
 function expectedRevisionFor(
   snapshot: EditorM11SettingsSnapshot,
@@ -34,13 +35,14 @@ function expectedRevisionFor(
 // user screenshots into a bug report.
 async function clearOverridesInScope(
   mutate: MutateEditorSettings,
+  schemaVersion: EditorSettingsSchemaVersion,
   snapshot: EditorM11SettingsSnapshot,
   scope: EditorM11SettingScope,
 ): Promise<EditorM11SettingsSnapshot | null> {
   try {
     const result = await mutate(
       {
-        schemaVersion: EDITOR_M7_SCHEMA_VERSION,
+        schemaVersion,
         scope,
         action: "reset",
         expectedRevision: expectedRevisionFor(snapshot, scope),
@@ -72,11 +74,22 @@ async function clearOverridesInScope(
  * invariant, and failing closed is the only way to honour it (Qodo review on #2869).
  */
 export async function resetPersistedShortcutOverrides(): Promise<void> {
-  const { fetchEditorSettings, mutateEditorSettings } = await import("@/lib/api");
+  // Both modules load only on this rare recovery path: the shell boundary is first-load surface,
+  // and the editor settings contract would otherwise ride into the initial chunk for one constant.
+  const [{ fetchEditorSettings, mutateEditorSettings }, { EDITOR_M7_SCHEMA_VERSION }] =
+    await Promise.all([
+      import("@/lib/api"),
+      import("@oscharko-dev/keiko-contracts/runtime/editor-m7"),
+    ]);
   let snapshot = await fetchEditorSettings();
   let refused = 0;
   for (const scope of RESET_SCOPES) {
-    const next = await clearOverridesInScope(mutateEditorSettings, snapshot, scope);
+    const next = await clearOverridesInScope(
+      mutateEditorSettings,
+      EDITOR_M7_SCHEMA_VERSION,
+      snapshot,
+      scope,
+    );
     if (next === null) {
       refused += 1;
       continue;

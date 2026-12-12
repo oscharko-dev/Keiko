@@ -2,7 +2,7 @@
   "releaseEvidenceVersion": 1,
   "staticExport": {
     "root": "dist/ui/static",
-    "fileCount": 442
+    "fileCount": 451
   },
   "b1": {
     "firstLoadScriptCount": 21,
@@ -11,17 +11,17 @@
   },
   "b2": {
     "budgetBytes": 2621440,
-    "shipsTotalBytes": 1067333,
-    "loadedTotalBytes": 1067333,
+    "shipsTotalBytes": 1067930,
+    "loadedTotalBytes": 1067930,
     "ok": true,
     "shipsOk": true,
     "loadedOk": true
   },
   "b3": {
     "budgetBytes": 768000,
-    "largestWorkerBytes": 118870,
+    "largestWorkerBytes": 118985,
     "largestWorkerLabel": "editor",
-    "largestLoadedWorkerBytes": 118870,
+    "largestLoadedWorkerBytes": 118985,
     "largestLoadedWorkerLabel": "editor",
     "ok": true,
     "shipsOk": true,
@@ -30,8 +30,8 @@
   "workers": [
     {
       "label": "editor",
-      "gzipBytes": 118870,
-      "path": "dist/ui/static/_next/static/chunks/2qaa27_kkdmp_.js"
+      "gzipBytes": 118985,
+      "path": "dist/ui/static/_next/static/chunks/1nbqtqnpyiorh.js"
     },
     {
       "label": "editor",
@@ -48,21 +48,21 @@
   "editorRuntimeChunkCount": 5,
   "editorRuntimeChunks": [
     {
-      "path": "dist/ui/static/_next/static/chunks/0n__fvh62ip2h.js",
-      "gzipBytes": 656408,
-      "rawBytes": 2639335,
+      "path": "dist/ui/static/_next/static/chunks/3vb3039rl-brq.js",
+      "gzipBytes": 656718,
+      "rawBytes": 2639662,
       "workerLabel": null
     },
     {
-      "path": "dist/ui/static/_next/static/chunks/158jej-6l8ddh.js",
-      "gzipBytes": 291781,
-      "rawBytes": 1230320,
+      "path": "dist/ui/static/_next/static/chunks/1b1m_j7naa9ab.js",
+      "gzipBytes": 291953,
+      "rawBytes": 1230496,
       "workerLabel": null
     },
     {
-      "path": "dist/ui/static/_next/static/chunks/2qaa27_kkdmp_.js",
-      "gzipBytes": 118870,
-      "rawBytes": 405243,
+      "path": "dist/ui/static/_next/static/chunks/1nbqtqnpyiorh.js",
+      "gzipBytes": 118985,
+      "rawBytes": 405448,
       "workerLabel": "editor"
     },
     {
@@ -78,5 +78,5 @@
       "workerLabel": "editor"
     }
   ],
-  "measurementSha256": "b7fdbf0e863b07ee3c011d11fe87e31f64ef4e9108acf176c9e341c04c7fef6c"
+  "measurementSha256": "6bd081b499e8d5acc5b8fb18fb12e3f80ab4498de1b20b9f0c72b3f9865baeac"
 }

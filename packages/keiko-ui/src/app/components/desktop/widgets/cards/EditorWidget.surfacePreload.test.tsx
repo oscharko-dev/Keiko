@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
+import type * as ClientOnlyModule from "@/lib/client-only-component";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// The runtime card's loader starts the Monaco surface chunk without waiting for it, so a document's
-// surface never suspends into React's Suspense reveal throttle (D12 B4, #4673) while a pane without a
-// document still renders at once.
+// The runtime card's loader starts the Monaco surface chunk without waiting for it, so a document
+// usually finds the surface loaded (D12 B4, #4673) while a pane without a document still renders at
+// once.
 
 const probe = vi.hoisted(() => ({
   loaders: new Map<string, () => Promise<unknown>>(),
@@ -11,15 +12,17 @@ const probe = vi.hoisted(() => ({
   report: vi.fn(),
 }));
 
-vi.mock("next/dynamic", () => ({
-  __esModule: true,
-  default: (loader: () => Promise<unknown>) => {
-    probe.loaders.set(loader.name, loader);
-    return function DynamicStub(): ReactNode {
-      return null;
-    };
-  },
-}));
+vi.mock("@/lib/client-only-component", async (importOriginal) => {
+  const actual = await importOriginal<typeof ClientOnlyModule>();
+  function recordingClientOnlyComponent<P extends object>(
+    load: () => Promise<ComponentType<P>>,
+    options?: ClientOnlyModule.ClientOnlyComponentOptions,
+  ): ClientOnlyModule.ClientOnlyComponent<P> {
+    probe.loaders.set(load.name, load);
+    return actual.clientOnlyComponent(load, options);
+  }
+  return { ...actual, clientOnlyComponent: recordingClientOnlyComponent };
+});
 
 vi.mock("../../../../../lib/client-diagnostics", () => ({
   reportClientDiagnostic: probe.report,
@@ -54,7 +57,7 @@ describe("editor runtime card loader", () => {
     });
     const loader = await runtimeLoader();
     expect(probe.surfaceImports).toBe(0);
-    await expect(loader()).resolves.toMatchObject({ default: RuntimeMarker });
+    await expect(loader()).resolves.toBe(RuntimeMarker);
     await vi.waitFor(() => {
       expect(probe.surfaceImports).toBe(1);
     });
@@ -67,7 +70,7 @@ describe("editor runtime card loader", () => {
       return new Promise<never>(() => undefined);
     });
     const loader = await runtimeLoader();
-    await expect(loader()).resolves.toMatchObject({ default: RuntimeMarker });
+    await expect(loader()).resolves.toBe(RuntimeMarker);
     await vi.waitFor(() => {
       expect(probe.surfaceImports).toBe(1);
     });
@@ -79,7 +82,7 @@ describe("editor runtime card loader", () => {
       throw new Error("surface chunk unavailable");
     });
     const loader = await runtimeLoader();
-    await expect(loader()).resolves.toMatchObject({ default: RuntimeMarker });
+    await expect(loader()).resolves.toBe(RuntimeMarker);
     await vi.waitFor(() => {
       expect(probe.report).toHaveBeenCalledWith(
         "Editor surface could not be preloaded.",

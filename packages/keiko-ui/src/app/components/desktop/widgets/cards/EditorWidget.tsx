@@ -3,6 +3,7 @@
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { discardEditorBufferSafetyFiles } from "./useEditorBufferSafety";
 import EditorSurfaceLoading from "./EditorSurfaceLoading";
+import { loadEditorSurface } from "./EditorSurfaceHost";
 
 import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import { useTranslate } from "@/lib/i18n";
@@ -26,7 +27,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/editor-layout";
 import { selectWorkspaceFileTarget } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import type { EditorDocumentSymbol } from "@oscharko-dev/keiko-editor";
-import dynamic from "next/dynamic";
+import { clientOnlyComponent } from "@/lib/client-only-component";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import {
@@ -35,6 +36,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
@@ -129,14 +131,11 @@ function splitResizerClassName(direction: EditorSplitDirection): string {
   return `ed-pane-resizer ${editorWidgetStyles.paneResizer} ${directionClass}`;
 }
 
-// The runtime card starts the Monaco surface chunk as soon as it loads itself instead of when a
-// document first renders the surface, so a document that arrives after the chunk renders without
-// suspending. A surface that suspends even a few milliseconds commits its loading fallback and waits
-// out React's ~300 ms Suspense reveal throttle (D12 B4, #4673). The card never waits for the surface:
-// a pane without a document renders at once, and a failed preload is reported and left to the
-// surface's own loader.
+// The runtime card starts the Monaco surface chunk as soon as it loads itself, so a document
+// usually finds the surface loaded (EditorSurfaceHost). The card never waits for it: a pane without
+// a document renders at once, and a failed preload is reported and retried by the surface itself.
 function preloadEditorSurface(): void {
-  import("./EditorSurface").then(undefined, (error: unknown) => {
+  loadEditorSurface().then(undefined, (error: unknown) => {
     reportClientDiagnostic("Editor surface could not be preloaded.", {
       kind: "other",
       errorKind: "unavailable",
@@ -145,13 +144,13 @@ function preloadEditorSurface(): void {
   });
 }
 
-function loadEditorRuntimeWidget(): Promise<typeof import("./EditorRuntimeWidget")> {
+function loadEditorRuntimeWidget(): Promise<ComponentType<EditorRuntimeWidgetProps>> {
   preloadEditorSurface();
-  return import("./EditorRuntimeWidget");
+  return import("./EditorRuntimeWidget").then((module) => module.default);
 }
 
-const EditorRuntimeWidget = dynamic<EditorRuntimeWidgetProps>(loadEditorRuntimeWidget, {
-  ssr: false,
+// Without Suspense, like every chunk on the editor open path (D12 B4, #4673).
+const EditorRuntimeWidget = clientOnlyComponent<EditorRuntimeWidgetProps>(loadEditorRuntimeWidget, {
   loading: EditorSurfaceLoading,
 });
 
