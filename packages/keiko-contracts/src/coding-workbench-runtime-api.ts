@@ -50,7 +50,7 @@ import {
   type CodingWorkbenchVerificationGapDetail,
 } from "./coding-workbench-runtime-constants.js";
 import { MODEL_REASONING_EFFORTS, type ModelReasoningEffort } from "./gateway.js";
-import { isChatJiraPodId } from "./bff-wire.js";
+import { isChatJiraPodId, MAX_LOCAL_KNOWLEDGE_SOURCES } from "./bff-wire.js";
 import { isMcpServerName, MCP_SERVER_MAX } from "./mcp-servers.js";
 export {
   CODING_WORKBENCH_GATEWAY_EVENT_KINDS,
@@ -885,6 +885,15 @@ function validateExpectedWorkspace(value: unknown, errors: string[]): void {
   }
 }
 
+/** A local Knowledge Pod a Coding run may read: one capsule or one capsule set, by id. */
+export type CodingWorkbenchKnowledgeScope =
+  | { readonly kind: "capsule"; readonly capsuleId: string }
+  | { readonly kind: "capsule-set"; readonly capsuleSetId: string };
+
+/** At most as many Knowledge Pods as a Chat may connect. */
+export const CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX = MAX_LOCAL_KNOWLEDGE_SOURCES;
+const KNOWLEDGE_SCOPE_ID_MAX_CHARS = 200;
+
 export interface CodingWorkbenchRuntimeStartRequest {
   readonly requestId: string;
   /** Transient model input; no response, snapshot, SSE projection, or evidence may retain it. */
@@ -959,6 +968,13 @@ export interface CodingWorkbenchRuntimeStartRequest {
   readonly jiraPodId?: string | undefined;
   /** Human selection of a repository-scoped GitHub Pod for this native run. */
   readonly githubPodId?: string | undefined;
+  /**
+   * The Knowledge Pods the human picked for this native run. The selection is the run's read grant
+   * for exactly these local capsules or capsule sets: the server checks each still exists before the
+   * start confirmation is consumed and offers the run Keiko's read-only Knowledge tools through the
+   * managed MCP relay. Absent or [] keeps the run exactly as before. Ids only, never content.
+   */
+  readonly knowledgeScopes?: readonly CodingWorkbenchKnowledgeScope[] | undefined;
   /**
    * Additional human-selected connector grants for this start. Currently only
    * issue-tracker.admin is accepted, and only with jiraPodId. Absent or [] adds nothing;
@@ -1700,6 +1716,7 @@ export function parseCodingWorkbenchRuntimeStartRequest(
   if (value.githubPodId !== undefined && !isChatJiraPodId(value.githubPodId))
     errors.push("githubPodId is invalid");
   validateStartConnectorScopes(value.connectorScopes, value.jiraPodId, errors);
+  validateKnowledgeScopes(value.knowledgeScopes, errors);
   validateMcpServerSelection(value.mcpServers, errors);
   validateStartPromptInputs(value, errors);
   if (
@@ -1733,6 +1750,7 @@ const START_REQUEST_KEYS: readonly string[] = [
   "fork",
   "jiraPodId",
   "githubPodId",
+  "knowledgeScopes",
   "connectorScopes",
   "mcpServers",
 ];
@@ -1741,6 +1759,42 @@ const START_REQUEST_KEYS: readonly string[] = [
 // server against the caller's own, ready Pods, never by this shape.
 function validateJiraPodId(value: unknown, errors: string[]): void {
   if (value !== undefined && !isChatJiraPodId(value)) errors.push("jiraPodId is invalid");
+}
+
+function knowledgeScopeId(value: unknown): string | undefined {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= KNOWLEDGE_SCOPE_ID_MAX_CHARS &&
+    value.trim() === value
+    ? value
+    : undefined;
+}
+
+/** The canonical key of one Knowledge Pod selection, or `undefined` for a malformed entry. */
+export function codingWorkbenchKnowledgeScopeKey(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const entry = value as Record<string, unknown>;
+  const keys = Object.keys(entry).sort().join(",");
+  if (entry.kind === "capsule" && keys === "capsuleId,kind") {
+    const id = knowledgeScopeId(entry.capsuleId);
+    return id === undefined ? undefined : `capsule:${id}`;
+  }
+  if (entry.kind === "capsule-set" && keys === "capsuleSetId,kind") {
+    const id = knowledgeScopeId(entry.capsuleSetId);
+    return id === undefined ? undefined : `capsule-set:${id}`;
+  }
+  return undefined;
+}
+
+function validateKnowledgeScopes(value: unknown, errors: string[]): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || value.length > CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX) {
+    errors.push("knowledgeScopes is invalid");
+    return;
+  }
+  const keys = value.map(codingWorkbenchKnowledgeScopeKey);
+  if (keys.some((key) => key === undefined) || new Set(keys).size !== keys.length)
+    errors.push("knowledgeScopes is invalid");
 }
 
 /** Start selections cannot invent scopes; Jira grants require an explicit Pod selection. */

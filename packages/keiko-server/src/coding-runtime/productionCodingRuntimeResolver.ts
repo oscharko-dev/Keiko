@@ -1,11 +1,13 @@
 import {
   CodingRuntimeAgentUnsupportedError,
   CodingRuntimeGitHubPodRefusedError,
+  CodingRuntimeKnowledgePodRefusedError,
   CodingRuntimeInputsUnsupportedError,
   CodingRuntimeJiraPodRefusedError,
   CodingRuntimeLaunchRejectedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPods } from "./codingGitHubPodMcp.js";
+import type { CodingKnowledgePods } from "./codingKnowledgePodMcp.js";
 import type { CodingJiraPods, CodingJiraRunAuthority } from "./codingJiraPodMcp.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { isAgentAdmitted, openCodeSelectableAgents } from "./opencodeAgents.js";
@@ -238,6 +240,8 @@ export interface ProductionCodingRuntimeResolverInput {
    */
   readonly jiraPods?: CodingJiraPods | undefined;
   readonly githubPods?: CodingGitHubPods | undefined;
+  /** The Knowledge Pods a native run may read; absent, a start that names one is refused. */
+  readonly knowledgePods?: CodingKnowledgePods | undefined;
   readonly verifiedCommit?: VerifiedCommitRuntimeDependencies;
   readonly draftDelivery?: DraftDeliveryDependencies;
   readonly workspaceAuthority: ProductionWorkspaceAuthorityInput;
@@ -769,9 +773,8 @@ function launchResolver(
       // nothing to undo, and the operator's confirmation stays valid for the corrected request.
       refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
       refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
-      // The Pod the human chose is checked here too, and its identity joins the confirmation claim.
-      const jira = withBoundJiraPod(input, requested, context, shared.toolProfile);
-      const request = withBoundGitHubPod(input, jira, context, shared.toolProfile);
+      // The Pods the human chose are checked here too, and their identity joins the confirmation.
+      const request = withBoundPods(input, requested, context, shared.toolProfile);
       const intent = startIntent(request, context);
       const nowIso = runtimeNow(input).toISOString();
       const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
@@ -888,6 +891,37 @@ function withBoundGitHubPod(
   return { ...request, githubPod: binding };
 }
 
+function withBoundPods(
+  input: ProductionCodingRuntimeResolverInput,
+  requested: ProductionRuntimeBackendInput["request"],
+  context: CodingRuntimeTrustedContext,
+  toolProfile: OpenCodeToolProfile,
+): ProductionRuntimeBackendInput["request"] {
+  const jira = withBoundJiraPod(input, requested, context, toolProfile);
+  const github = withBoundGitHubPod(input, jira, context, toolProfile);
+  return withBoundKnowledgePod(input, github, context, toolProfile);
+}
+
+function withBoundKnowledgePod(
+  input: ProductionCodingRuntimeResolverInput,
+  request: ProductionRuntimeBackendInput["request"],
+  context: CodingRuntimeTrustedContext,
+  toolProfile: OpenCodeToolProfile,
+): ProductionRuntimeBackendInput["request"] {
+  const scopes = request.knowledgeScopes ?? [];
+  if (scopes.length === 0) return request;
+  if (context.runtimeSource !== "keiko-sidecar" || toolProfile !== "native") {
+    input.knowledgePods?.recordBind(request.runId, "unsupported-runtime");
+    throw new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime");
+  }
+  const binding = input.knowledgePods?.resolve(request.runId, scopes);
+  if (binding === undefined) {
+    input.knowledgePods?.recordBind(request.runId, "pod-unavailable");
+    throw new CodingRuntimeKnowledgePodRefusedError("unavailable");
+  }
+  return { ...request, knowledgePod: binding };
+}
+
 function consumeStartConfirmation(
   input: ProductionCodingRuntimeResolverInput,
   request: ProductionRuntimeBackendInput["request"],
@@ -900,6 +934,8 @@ function consumeStartConfirmation(
   if (!isConsumedRuntimeStartConfirmation(confirmation)) {
     if (request.githubPod !== undefined)
       input.githubPods?.recordBind(request.runId, "confirmation-unconfirmed");
+    if (request.knowledgePod !== undefined)
+      input.knowledgePods?.recordBind(request.runId, "confirmation-unconfirmed");
     throw new Error("runtime-start-unconfirmed");
   }
   return confirmation.approvalDigest;
@@ -937,6 +973,9 @@ function confirmationFacts(
       : { issueBindingDigest: context.issueBinding.bindingDigest }),
     ...(request.jiraPod === undefined ? {} : { jiraPod: request.jiraPod }),
     ...(request.githubPod === undefined ? {} : { githubPod: request.githubPod }),
+    ...(request.knowledgePod === undefined
+      ? {}
+      : { knowledgePodDigest: request.knowledgePod.digest }),
     connectorScopes: context.connectorScopes,
   };
 }
@@ -1298,7 +1337,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
   const detachLease = attachedRuntimeMutationLease(input, surface, backend, request.runId);
   const finishJira = runPrivateFinalizer(input, request.runId);
   armRunExpiry(controller, deadlineMs, runtimeNow(input).getTime(), finishJira);
-  if (request.githubPod !== undefined) input.githubPods?.recordBind(request.runId, "completed");
+  recordConfirmedPodBindings(input, request);
   return {
     manager: backend.manager,
     ciRepairBudget: surface.ciRepairBudget,
@@ -1354,6 +1393,16 @@ function armRunExpiry(
   );
 }
 
+function recordConfirmedPodBindings(
+  input: ProductionCodingRuntimeResolverInput,
+  request: ProductionRuntimeBackendInput["request"],
+): void {
+  if (request.githubPod !== undefined) input.githubPods?.recordBind(request.runId, "completed");
+  const knowledge = request.knowledgePod;
+  if (knowledge !== undefined)
+    input.knowledgePods?.recordBind(request.runId, "completed", knowledge.scopes.length);
+}
+
 function runPrivateFinalizer(
   input: ProductionCodingRuntimeResolverInput,
   runId: string,
@@ -1365,6 +1414,7 @@ function runPrivateFinalizer(
       const outcomes = await Promise.allSettled([
         input.jiraPods?.closeRun(runId),
         input.githubPods?.closeRun(runId),
+        input.knowledgePods?.closeRun(runId),
       ]);
       for (const outcome of outcomes) {
         if (outcome.status === "rejected")

@@ -36,6 +36,8 @@ import {
   CodingRuntimeJiraPodRefusedError,
 } from "./launchFailure.js";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
+import { createCodingKnowledgePods } from "./codingKnowledgePodMcp.js";
+import { podFixture, specification } from "../_requirementSupport.js";
 import type { CodingJiraPods } from "./codingJiraPodMcp.js";
 import type { CodingJiraPodBinding, CodingJiraPodResolution } from "./codingJiraPodBinding.js";
 import { createExplicitSkillInvocationTracker } from "./explicitSkillInvocation.js";
@@ -1734,6 +1736,161 @@ describe("production coding runtime resolver", () => {
       correlationId: request.runId,
       extra: { action: "unbind", outcome: "completed" },
     });
+  });
+
+  async function knowledgeFixture(onTestFinished: (fn: () => void) => void) {
+    const pods = await podFixture(
+      [
+        { capsuleId: "cap-coding-specs", text: specification(2).text },
+        { capsuleId: "cap-coding-notes", text: specification(1).text },
+      ],
+      { bindPods: false },
+    );
+    onTestFinished(() => {
+      pods.cleanup();
+    });
+    const activity = createBufferedServerLogSink();
+    const native = createCodingKnowledgePods(activity);
+    native.attach(pods.deps);
+    const [first, second] = pods.capsuleIds;
+    if (first === undefined || second === undefined) throw new Error("Expected two capsules.");
+    return {
+      native,
+      activity,
+      first: { kind: "capsule" as const, capsuleId: first },
+      second: { kind: "capsule" as const, capsuleId: second },
+    };
+  }
+
+  it.for(["unsupported-runtime", "pod-unavailable", "confirmation-unconfirmed"] as const)(
+    "records a Knowledge Pod binding refusal without an unbind for %s",
+    async (reason, { onTestFinished }) => {
+      const workspace = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const request = {
+        ...launchRequest(workspace.workspace),
+        runId: "knowledge-coding-activity-test",
+      };
+      const knowledge = await knowledgeFixture(onTestFinished);
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+          backend: {
+            createRun,
+            toolProfile: reason === "unsupported-runtime" ? "direct" : "native",
+          },
+          knowledgePods: knowledge.native,
+        }),
+      );
+      if (host === undefined) throw new Error("Missing qualified Knowledge host");
+      const knowledgeScopes =
+        reason === "pod-unavailable"
+          ? [{ kind: "capsule" as const, capsuleId: "cap-removed" }]
+          : [knowledge.first];
+      expect(() => host.launchResolver.resolve({ ...request, knowledgeScopes })).toThrow(
+        expect.objectContaining({
+          name:
+            reason === "confirmation-unconfirmed"
+              ? "Error"
+              : "CodingRuntimeKnowledgePodRefusedError",
+        }),
+      );
+      await knowledge.native.closeRun(request.runId);
+      expect(createRun).not.toHaveBeenCalled();
+      const lines = knowledge.activity.events.filter(
+        ({ op }) => op === "coding-runtime.knowledge-pod",
+      );
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({
+        correlationId: request.runId,
+        extra: { action: "bind", outcome: "refused", reason },
+      });
+    },
+  );
+
+  it("binds the confirmed Knowledge Pods into the run, refuses another selection, and unbinds on stop", async ({
+    onTestFinished,
+  }) => {
+    const workspace = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const request = {
+      ...launchRequest(workspace.workspace),
+      runId: "run-71498232386635969776547670243483002382",
+    };
+    const knowledge = await knowledgeFixture(onTestFinished);
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+        backend: { createRun, toolProfile: "native" },
+        knowledgePods: knowledge.native,
+      }),
+    );
+    const bound = knowledge.native.resolve(request.runId, [knowledge.first]);
+    if (host === undefined || bound === undefined) throw new Error("Missing qualified host");
+    confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(workspace.authority, {
+        ...request,
+        knowledgePod: bound,
+      }),
+    );
+    const launch = host.launchResolver.resolve({ ...request, knowledgeScopes: [knowledge.first] });
+    const manager = host.createManager(vi.fn());
+    const started = await manager.start({
+      ...launch,
+      runId: request.runId,
+      workspaceRoot: workspace.workspace,
+      requestedMode: request.requestedMode,
+    });
+    expect(started).toMatchObject({ ok: true, runId: request.runId, status: "ready" });
+    expect(createRun.mock.calls[0]?.[0].request.knowledgePod).toEqual(bound);
+    expect(await manager.stop(request.runId)).toMatchObject({ ok: true, status: "stopped" });
+    const lines = knowledge.activity.events.filter(
+      ({ op }) => op === "coding-runtime.knowledge-pod",
+    );
+    expect(lines.map(({ extra }) => extra)).toMatchObject([
+      { action: "bind", outcome: "completed", count: 1 },
+      { action: "unbind", outcome: "completed" },
+    ]);
+  });
+
+  it("refuses a confirmation issued for another Knowledge Pod selection", async ({
+    onTestFinished,
+  }) => {
+    const workspace = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const request = {
+      ...launchRequest(workspace.workspace),
+      runId: "knowledge-coding-other-claim",
+    };
+    const knowledge = await knowledgeFixture(onTestFinished);
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(workspace, createRun, confirmations.consumer, undefined, {
+        backend: { createRun, toolProfile: "native" },
+        knowledgePods: knowledge.native,
+      }),
+    );
+    const one = knowledge.native.resolve(request.runId, [knowledge.first]);
+    if (host === undefined || one === undefined) throw new Error("Missing qualified host");
+    confirmations.issue(
+      resolveProductionRuntimeStartConfirmationClaim(workspace.authority, {
+        ...request,
+        knowledgePod: one,
+      }),
+    );
+    expect(() =>
+      host.launchResolver.resolve({
+        ...request,
+        knowledgeScopes: [knowledge.first, knowledge.second],
+      }),
+    ).toThrow("runtime-start-unconfirmed");
+    expect(createRun).not.toHaveBeenCalled();
   });
 
   it("refuses a GitHub start confirmation after its Pod's repository scope changes", async ({

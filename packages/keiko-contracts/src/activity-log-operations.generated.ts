@@ -13024,6 +13024,61 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "coding-runtime.knowledge-pod",
+    category: "security",
+    owner: "keiko-server",
+    emitter: "coding-runtime.codingKnowledgePodMcp.recordCodingKnowledgePod",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      action: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["bind", "unbind"],
+      },
+      outcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["completed", "refused"],
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["unsupported-runtime", "pod-unavailable", "confirmation-unconfirmed"],
+      },
+      count: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "end",
+    analyzerProjection: "timeline",
+    failureClasses: ["coding-runtime-knowledge-pod"],
+    proofIds: ["coding-runtime.knowledge-pod.body-free"],
+    releaseImpact: "minor",
+    diagnosticWhen: [
+      {
+        field: "outcome",
+        values: ["refused"],
+      },
+    ],
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "coding-runtime.linked-files.resolved",
     category: "process",
     owner: "keiko-server",

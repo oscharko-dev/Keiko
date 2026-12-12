@@ -53,6 +53,8 @@ import {
   validateCodingWorkbenchRuntimeReadiness,
   validateCodingWorkbenchRuntimeSseEvent,
   validateCodingWorkbenchRuntimeStatus,
+  codingWorkbenchKnowledgeScopeKey,
+  CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX,
 } from "./coding-workbench-runtime-api.js";
 
 const AT = "2026-07-13T12:00:00.000Z";
@@ -2840,5 +2842,60 @@ describe("attached prompt files", () => {
   it("tells an attached file from a workspace reference", () => {
     expect(isCodingWorkbenchPromptAttachedFile({ attached: { name: "a", data: png } })).toBe(true);
     expect(isCodingWorkbenchPromptAttachedFile({ path: "a" })).toBe(false);
+  });
+});
+
+describe("Knowledge Pods selected for a Coding run", () => {
+  const request = {
+    requestId: "knowledge-start",
+    taskIntent: "Implement the requirement",
+    requestedMode: "governed-assist",
+    expectedWorkspace: { root: "/work/repository-b" },
+  };
+  it("accepts capsules and capsule sets by id, and an empty selection", () => {
+    for (const knowledgeScopes of [
+      [],
+      [{ kind: "capsule", capsuleId: "cap-1" }],
+      [
+        { kind: "capsule", capsuleId: "cap-1" },
+        { kind: "capsule-set", capsuleSetId: "set-1" },
+      ],
+    ])
+      expect(
+        parseCodingWorkbenchRuntimeStartRequest({ ...request, knowledgeScopes }),
+      ).toMatchObject({ ok: true });
+  });
+  it("refuses malformed, duplicate, padded, extra-keyed and oversized selections", () => {
+    for (const knowledgeScopes of [
+      "cap-1",
+      [null],
+      [{ kind: "capsule" }],
+      [{ kind: "capsule", capsuleId: "" }],
+      [{ kind: "capsule", capsuleId: " cap-1" }],
+      [{ kind: "capsule", capsuleId: "x".repeat(201) }],
+      [{ kind: "capsule-set", capsuleId: "cap-1" }],
+      [{ kind: "capsule", capsuleId: "cap-1", name: "Specs" }],
+      [{ kind: "folder", capsuleId: "cap-1" }],
+      [
+        { kind: "capsule", capsuleId: "cap-1" },
+        { kind: "capsule", capsuleId: "cap-1" },
+      ],
+      Array.from({ length: CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX + 1 }, (_unused, index) => ({
+        kind: "capsule",
+        capsuleId: `cap-${String(index)}`,
+      })),
+    ])
+      expect(
+        parseCodingWorkbenchRuntimeStartRequest({ ...request, knowledgeScopes }),
+      ).toMatchObject({ ok: false });
+  });
+  it("names one selection by a canonical key", () => {
+    expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule", capsuleId: "a" })).toBe("capsule:a");
+    expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleSetId: "a" })).toBe(
+      "capsule-set:a",
+    );
+    expect(codingWorkbenchKnowledgeScopeKey({ kind: "capsule-set", capsuleId: "a" })).toBe(
+      undefined,
+    );
   });
 });

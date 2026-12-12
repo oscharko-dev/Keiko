@@ -37,6 +37,8 @@ export interface CodingRuntimeStartConfirmationFacts {
   /** The Jira Pod identity the run was bound to; a different Pod or credential is another claim. */
   readonly jiraPod?: CodingJiraPodBinding | undefined;
   readonly githubPod?: CodingGitHubPodBinding | undefined;
+  /** The digest of the Knowledge Pods the run was bound to; another selection is another claim. */
+  readonly knowledgePodDigest?: string | undefined;
   readonly connectorScopes?: readonly CodingWorkbenchConnectorScope[] | undefined;
   readonly repositoryIdentity?: {
     readonly kind: "github-origin" | "foreign-origin" | "local";
@@ -89,6 +91,9 @@ export function codingRuntimeStartConfirmationClaim(
           : { issueBindingDigest: facts.issueBindingDigest }),
         ...(facts.jiraPod === undefined ? {} : { jiraPod: facts.jiraPod }),
         ...(facts.githubPod === undefined ? {} : { githubPod: facts.githubPod }),
+        ...(facts.knowledgePodDigest === undefined
+          ? {}
+          : { knowledgePodDigest: facts.knowledgePodDigest }),
         ...(facts.connectorScopes === undefined
           ? {}
           : { connectorScopes: [...new Set(facts.connectorScopes)].sort(compareStrings) }),

@@ -1213,6 +1213,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "coding-runtime-knowledge-pod",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: ["coding-runtime.knowledge-pod"],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["coding-runtime.knowledge-pod"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["coding-runtime.knowledge-pod"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["coding-runtime.knowledge-pod"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "github-connection-custody",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

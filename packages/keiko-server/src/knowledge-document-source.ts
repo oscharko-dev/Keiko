@@ -13,6 +13,7 @@ import {
   type ScopedKnowledgeDocument,
   type PageCursor,
   type ScopeRefusal,
+  type RequirementScopeQuery,
 } from "./requirement-inventory.js";
 
 export const KNOWLEDGE_DOCUMENTS_MAX = KNOWLEDGE_DOCUMENT_INVENTORY_MAX;
@@ -77,15 +78,30 @@ export interface KnowledgeDocumentSnapshot {
 }
 
 /** Reads metadata for every admitted format, including files whose extraction failed. */
+/**
+ * Who reads: a Chat by its id, whose connected Knowledge Pods decide the scope, or a Coding run,
+ * which names the Knowledge Pods the human selected for it and has no Chat.
+ */
+export type KnowledgeReader =
+  string | { readonly chatId: string; readonly knowledgeScopes?: readonly RequirementScopeQuery[] };
+
+/** The Knowledge Pods a reader may read: a Coding run's own selection, else its Chat's. */
+export function knowledgeReaderScopes(
+  deps: UiHandlerDeps,
+  reader: KnowledgeReader,
+): readonly RequirementScopeQuery[] {
+  if (typeof reader !== "string" && reader.knowledgeScopes !== undefined)
+    return reader.knowledgeScopes;
+  const chatId = typeof reader === "string" ? reader : reader.chatId;
+  return chatKnowledgeScopes(deps.store.findChatById(chatId));
+}
+
 export function knowledgeDocumentSnapshot(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
-  chatId: string,
+  reader: KnowledgeReader,
 ): KnowledgeDocumentSnapshot {
-  const admitted = admittedKnowledgeDocumentInventory(
-    store,
-    chatKnowledgeScopes(deps.store.findChatById(chatId)),
-  );
+  const admitted = admittedKnowledgeDocumentInventory(store, knowledgeReaderScopes(deps, reader));
   const { documents, totalCount } = admitted;
   const fingerprint = knowledgeDigest(
     JSON.stringify([

@@ -1434,13 +1434,16 @@ function agentField(agent: CodingWorkbenchAgent | undefined): {
 function connectorPodFields({
   jiraPodId,
   githubPodId,
-}: Pick<CodingWorkbenchRuntimeStartRequest, "jiraPodId" | "githubPodId">): {
+  knowledgeScopes,
+}: Pick<CodingWorkbenchRuntimeStartRequest, "jiraPodId" | "githubPodId" | "knowledgeScopes">): {
   readonly jiraPodId?: string;
   readonly githubPodId?: string;
+  readonly knowledgeScopes?: CodingWorkbenchRuntimeStartRequest["knowledgeScopes"];
 } {
   return {
     ...(jiraPodId === undefined ? {} : { jiraPodId }),
     ...(githubPodId === undefined ? {} : { githubPodId }),
+    ...(knowledgeScopes === undefined || knowledgeScopes.length === 0 ? {} : { knowledgeScopes }),
   };
 }
 

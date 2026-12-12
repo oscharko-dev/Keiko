@@ -1,4 +1,5 @@
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
+import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingJiraPodBinding } from "./codingJiraPodBinding.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
@@ -80,6 +81,9 @@ export interface CodingRuntimeLaunchResolver {
     readonly jiraPodId?: string | undefined;
     readonly githubPodId?: string | undefined;
     readonly githubPod?: CodingGitHubPodBinding | undefined;
+    /** The Knowledge Pods the human picked for the run; the resolver binds them as `knowledgePod`. */
+    readonly knowledgeScopes?: CodingWorkbenchRuntimeStartRequest["knowledgeScopes"];
+    readonly knowledgePod?: CodingKnowledgePodBinding | undefined;
     readonly connectorScopes?: CodingWorkbenchRuntimeStartRequest["connectorScopes"];
     /** The Pod identity the resolver bound the run to; the resolver sets it, the orchestrator never. */
     readonly jiraPod?: CodingJiraPodBinding | undefined;

@@ -114,6 +114,13 @@ export class CodingRuntimeJiraPodRefusedError extends Error {
   }
 }
 
+export class CodingRuntimeKnowledgePodRefusedError extends Error {
+  public constructor(readonly reason: "unavailable" | "unsupported-runtime") {
+    super(`knowledge-pod:${reason}`);
+    this.name = "CodingRuntimeKnowledgePodRefusedError";
+  }
+}
+
 export class CodingRuntimeGitHubPodRefusedError extends Error {
   public constructor(readonly reason: "unavailable" | "unsupported-runtime") {
     super(`github-pod:${reason}`);
@@ -134,6 +141,8 @@ export function launchRejectionDiagnosticReason(error: unknown): string | undefi
   if (error instanceof CodingRuntimeInputsUnsupportedError) return "inputs-unsupported";
   if (error instanceof CodingRuntimeJiraPodRefusedError) return `jira-pod:${error.reason}`;
   if (error instanceof CodingRuntimeGitHubPodRefusedError) return `github-pod:${error.reason}`;
+  if (error instanceof CodingRuntimeKnowledgePodRefusedError)
+    return `knowledge-pod:${error.reason}`;
   return undefined;
 }
 
@@ -186,6 +195,7 @@ export function classifyLaunchRejection(error: unknown): CodingWorkbenchRuntimeS
   if (error instanceof CodingRuntimeInputsUnsupportedError) return "invalid-intent";
   if (error instanceof CodingRuntimeJiraPodRefusedError) return "invalid-intent";
   if (error instanceof CodingRuntimeGitHubPodRefusedError) return "invalid-intent";
+  if (error instanceof CodingRuntimeKnowledgePodRefusedError) return "invalid-intent";
   if (!(error instanceof CodingRuntimeLaunchRejectedError)) return "authority-resolution-failed";
   return LAUNCH_FAILURE_CODES.get(error.failureCode) ?? "authority-resolution-failed";
 }

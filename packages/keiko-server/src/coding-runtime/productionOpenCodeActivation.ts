@@ -232,6 +232,7 @@ export interface ProductionOpenCodeActivationInput {
   /** The Jira Pods a Coding run may be started with (owner decision 2026-10-30). */
   readonly codingJiraPods?: ProductionOpenCodeBackendInput["codingJiraPods"];
   readonly codingGitHubPods?: ProductionOpenCodeBackendInput["codingGitHubPods"];
+  readonly codingKnowledgePods?: ProductionOpenCodeBackendInput["codingKnowledgePods"];
   readonly env: NodeJS.ProcessEnv;
   /** Host identity injection for deterministic tests; production omits both. */
   readonly platform?: NodeJS.Platform | undefined;
@@ -372,6 +373,7 @@ function nativeMcpBackendInputs(
     ...(input.mcpConnections ? { mcpConnections: input.mcpConnections } : {}),
     ...(input.codingJiraPods ? { codingJiraPods: input.codingJiraPods } : {}),
     ...(input.codingGitHubPods ? { codingGitHubPods: input.codingGitHubPods } : {}),
+    ...(input.codingKnowledgePods ? { codingKnowledgePods: input.codingKnowledgePods } : {}),
   };
 }
 

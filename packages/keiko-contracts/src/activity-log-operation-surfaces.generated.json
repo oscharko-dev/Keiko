@@ -178,6 +178,7 @@
   "coding-runtime.initial-turn.stop-failed": "tools-workflows",
   "coding-runtime.install.unqualified": "tools-workflows",
   "coding-runtime.jira-pod": "tools-workflows",
+  "coding-runtime.knowledge-pod": "tools-workflows",
   "coding-runtime.linked-files.resolved": "tools-workflows",
   "coding-runtime.location.activation-wait": "tools-workflows",
   "coding-runtime.mcp-authorization": "tools-workflows",

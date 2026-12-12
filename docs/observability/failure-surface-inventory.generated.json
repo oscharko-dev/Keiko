@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "411ee234b704d59d6efcd58ae8e895e14e48494343af3da008d8adc2491fe651"
+    "catalogDigest": "73c96f89b6f9be91866bd80b09afc054c3b80426f0f780f202599457eff781f4"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 809,
-    "proofCount": 835,
-    "resolvedProofCount": 835,
-    "failureClassCount": 436,
+    "operationCount": 810,
+    "proofCount": 836,
+    "resolvedProofCount": 836,
+    "failureClassCount": 437,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -485,6 +485,7 @@
         "coding-runtime.initial-turn.stop-failed",
         "coding-runtime.install.unqualified",
         "coding-runtime.jira-pod",
+        "coding-runtime.knowledge-pod",
         "coding-runtime.linked-files.resolved",
         "coding-runtime.location.activation-wait",
         "coding-runtime.mcp-authorization",
@@ -1041,6 +1042,7 @@
     "github-review-template": ["bff.dependency-failure"],
     "github-review-workflow": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
+    "coding-runtime-knowledge-pod": ["tools-workflows.dependency-failure"],
     "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
@@ -2019,6 +2021,9 @@
     "coding-runtime.jira-pod.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingJiraPodBinding.test.ts",
       "packages/keiko-server/src/coding-runtime/codingJiraPodMcp.test.ts"
+    ],
+    "coding-runtime.knowledge-pod.body-free": [
+      "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.test.ts"
     ],
     "coding-runtime.linked-files.resolved.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeNativeLinkedFiles.test.ts"

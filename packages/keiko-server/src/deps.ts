@@ -42,6 +42,10 @@ import {
   createCodingGitHubPods,
   type CodingGitHubPods,
 } from "./coding-runtime/codingGitHubPodMcp.js";
+import {
+  createCodingKnowledgePods,
+  type CodingKnowledgePods,
+} from "./coding-runtime/codingKnowledgePodMcp.js";
 import { jiraEmailTemplateInspection } from "./atlassian/jiraEmailTemplateComposition.js";
 import {
   createStateCodingSessionContinuity,
@@ -5048,6 +5052,7 @@ interface UiHandlerDepsAssemblyArgs {
   /** The Jira Pods a Coding run may be started with; absent without the managed MCP relay. */
   readonly codingJiraPods?: CodingJiraPods | undefined;
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
+  readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
   /** The model check a coding run's start awaits; bound once the deps graph that runs it exists. */
   readonly codingModelReadiness?: CodingModelReadinessBinding | undefined;
 }
@@ -5491,6 +5496,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
   mcpAuthorization: McpAuthorization;
   codingJiraPods: CodingJiraPods | undefined;
   codingGitHubPods: CodingGitHubPods | undefined;
+  codingKnowledgePods: CodingKnowledgePods | undefined;
 } {
   const mcpSettings = buildMcpSettings(args);
   const mcpAuthorization = createMcpAuthorization({
@@ -5521,20 +5527,22 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
       args.mcpCredentialRelay === undefined
         ? undefined
         : createCodingGitHubPods(args.options.activityLog ?? processServerLogSink()),
+    codingKnowledgePods:
+      args.mcpCredentialRelay === undefined
+        ? undefined
+        : createCodingKnowledgePods(args.options.activityLog ?? processServerLogSink()),
   };
 }
 
 function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
-  const { mcpSettings, mcpConnections, mcpAuthorization, codingJiraPods, codingGitHubPods } =
-    buildMcpServices(args);
+  const { mcpSettings, mcpAuthorization, ...codingConnectors } = buildMcpServices(args);
+  const { mcpConnections } = codingConnectors;
   const dapRuntime = createDapRuntimeReference(args.options);
   const codingModelReadiness: CodingModelReadinessBinding = {};
   const runtimeArgs = {
     ...args,
     github: createGitHubRuntimeOwners(args),
-    mcpConnections,
-    codingJiraPods,
-    codingGitHubPods,
+    ...codingConnectors,
     codingModelReadiness,
   };
   const services = assembleUiHandlerRuntimeServices(runtimeArgs, dapRuntime);
@@ -5612,7 +5620,8 @@ function finishAssembledUiHandlerDeps(
     deps,
   );
   installCodingJiraPods(deps, runtimeArgs.codingJiraPods);
-  installCodingGitHubPods(deps, runtimeArgs.codingGitHubPods);
+  installCodingPodService(deps, runtimeArgs.codingGitHubPods);
+  installCodingPodService(deps, runtimeArgs.codingKnowledgePods);
   return installConversationReadinessInitialization(
     installChatToolCatalogs(deps, runtimeArgs.options),
   );
@@ -5650,7 +5659,15 @@ function installCodingJiraPods(
   });
 }
 
-function installCodingGitHubPods(deps: UiHandlerDeps, pods: CodingGitHubPods | undefined): void {
+/** Attach a Pod service to the deps graph and close its relay hosts with it. */
+function installCodingPodService(
+  deps: UiHandlerDeps,
+  pods:
+    | (Pick<CodingGitHubPods | CodingKnowledgePods, "close"> & {
+        readonly attach: (deps: UiHandlerDeps) => void;
+      })
+    | undefined,
+): void {
   if (pods === undefined) return;
   pods.attach(deps);
   const previous = deps.dispose;
@@ -7110,8 +7127,7 @@ function resolveProductionRuntimePorts(
     sessionContinuity: args.codingSessionContinuity,
     ...credentialRelayInputs(args),
     ...(args.mcpConnections === undefined ? {} : { mcpConnections: args.mcpConnections }),
-    ...(args.codingJiraPods === undefined ? {} : { codingJiraPods: args.codingJiraPods }),
-    ...(args.codingGitHubPods === undefined ? {} : { codingGitHubPods: args.codingGitHubPods }),
+    ...codingPodServices(args),
     mcpMutations: nativeMcpMutationJournalFor(args),
     env: args.options.env,
     runtimeStateDir: dirname(args.resolvedUiDbPath),
@@ -7210,6 +7226,40 @@ function runtimeWorkspaceAuthority(
       ),
     prepareManagedModel: (modelId, correlationId): Promise<void> =>
       args.codingModelReadiness?.check?.(modelId, correlationId) ?? Promise.resolve(),
+  };
+}
+
+/** The Pod services a native run's launch composes, each only where the deps graph built one. */
+function codingPodServices(
+  args: Pick<
+    UiHandlerRuntimeAssemblyArgs,
+    "codingJiraPods" | "codingGitHubPods" | "codingKnowledgePods"
+  >,
+): {
+  readonly codingJiraPods?: CodingJiraPods;
+  readonly codingGitHubPods?: CodingGitHubPods;
+  readonly codingKnowledgePods?: CodingKnowledgePods;
+} {
+  return {
+    ...(args.codingJiraPods === undefined ? {} : { codingJiraPods: args.codingJiraPods }),
+    ...(args.codingGitHubPods === undefined ? {} : { codingGitHubPods: args.codingGitHubPods }),
+    ...(args.codingKnowledgePods === undefined
+      ? {}
+      : { codingKnowledgePods: args.codingKnowledgePods }),
+  };
+}
+
+/** The same Pod services under the names the runtime resolver binds a start's selection with. */
+function resolverPodServices(
+  args: Pick<
+    UiHandlerRuntimeAssemblyArgs,
+    "codingJiraPods" | "codingGitHubPods" | "codingKnowledgePods"
+  >,
+): Pick<ProductionCodingRuntimeResolverInput, "jiraPods" | "githubPods" | "knowledgePods"> {
+  return {
+    ...(args.codingJiraPods === undefined ? {} : { jiraPods: args.codingJiraPods }),
+    ...(args.codingGitHubPods === undefined ? {} : { githubPods: args.codingGitHubPods }),
+    ...(args.codingKnowledgePods === undefined ? {} : { knowledgePods: args.codingKnowledgePods }),
   };
 }
 
@@ -7352,8 +7402,7 @@ function qualifiedRuntimeResolver(
     workspaceScriptTrust: args.bundle.workspaceScriptTrust,
     ...(verifiedCommit === undefined ? {} : { verifiedCommit }),
     ...(draftDelivery === undefined ? {} : { draftDelivery }),
-    ...(args.codingJiraPods === undefined ? {} : { jiraPods: args.codingJiraPods }),
-    ...(args.codingGitHubPods === undefined ? {} : { githubPods: args.codingGitHubPods }),
+    ...resolverPodServices(args),
     runtimeMutationLeaseBroker: input.runtimeMutationLeaseBroker,
     materializedPatches: input.materializedPatches,
     resolveWorkspaceRootAccess: collapsedWorkspaceRootAccessResolver(resolveWorkspaceRootAccess),
