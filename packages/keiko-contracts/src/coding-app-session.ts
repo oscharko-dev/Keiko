@@ -141,8 +141,9 @@ const OPERATOR_CAPABILITY_FILE_NAME = /^operator-capability-([1-9]\d{0,4})\.json
 export function operatorCapabilityStagingFileName(stem: string): string {
   return `operator-capability-${stem}.json`;
 }
+const OPERATOR_CAPABILITY_STAGING_DIRECTORY_PREFIX = "operator-capability-staging-";
 export function operatorCapabilityStagingDirectoryName(stem: string): string {
-  return `operator-capability-staging-${stem}`;
+  return `${OPERATOR_CAPABILITY_STAGING_DIRECTORY_PREFIX}${stem}`;
 }
 const OPERATOR_CAPABILITY_STAGING_STEM = String.raw`[1-9]\d{0,9}\.[\da-z]{1,11}\.[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}`;
 const OPERATOR_CAPABILITY_STAGING_FILE_NAME = new RegExp(
@@ -158,6 +159,16 @@ export function isOperatorCapabilityStagingFileName(name: string): boolean {
 }
 export function isOperatorCapabilityStagingDirectoryName(name: string): boolean {
   return OPERATOR_CAPABILITY_STAGING_DIRECTORY_NAME.test(name);
+}
+/**
+ * The one staging file a staging directory's own publication writes, derived from the directory's
+ * stem; `undefined` for a name that is not a staging directory.
+ */
+export function operatorCapabilityStagingFileNameIn(directoryName: string): string | undefined {
+  if (!isOperatorCapabilityStagingDirectoryName(directoryName)) return undefined;
+  return operatorCapabilityStagingFileName(
+    directoryName.slice(OPERATOR_CAPABILITY_STAGING_DIRECTORY_PREFIX.length),
+  );
 }
 /** Whether `name` is exactly a capability file name for a TCP port; repair and uninstall own it. */
 export function isOperatorCapabilityFileName(name: string): boolean {

@@ -16,8 +16,7 @@ import { isProcessAlive, isProcessId } from "@oscharko-dev/keiko-security/proces
 import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
 import {
   isOperatorCapabilityFileName,
-  isOperatorCapabilityStagingDirectoryName,
-  isOperatorCapabilityStagingFileName,
+  operatorCapabilityStagingFileNameIn,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 export {
   KEIKO_UI_LAUNCH_ID_ENV,
@@ -1318,14 +1317,17 @@ function topLevelFileCategory(name: string): RuntimeStateCategory | undefined {
 // already at the cyclomatic-complexity ceiling before `logs/` (#2902); adding a ninth top-level
 // child directory here would keep pushing straight-line lookups over that budget instead of
 // growing this data table by one row.
-// #4673: an operator capability publication's own staging directory owns exactly the staging file
-// a publication interrupted before its rename leaves behind, never a look-alike.
-const operatorCapabilityStagingSubtree: OwnedSubtree = {
-  category: "lifecycle",
-  whole: false,
-  ownsFile: isOperatorCapabilityStagingFileName,
-  childSubtree: NO_CHILD,
-};
+// #4673: an operator capability publication's own staging directory owns exactly the one staging
+// file that publication writes, named by the directory's own stem, never a look-alike or another
+// publication's valid name.
+function operatorCapabilityStagingSubtree(expectedFile: string): OwnedSubtree {
+  return {
+    category: "lifecycle",
+    whole: false,
+    ownsFile: (name) => name === expectedFile,
+    childSubtree: NO_CHILD,
+  };
+}
 
 const TOP_LEVEL_CHILD_SUBTREES: ReadonlyMap<string, OwnedSubtree> = new Map([
   [DEFAULT_UI_STATE_SUBDIR, uiDataSubtree],
@@ -1344,7 +1346,8 @@ const TOP_LEVEL_CHILD_SUBTREES: ReadonlyMap<string, OwnedSubtree> = new Map([
 function topLevelChildSubtree(name: string, absPath: string): OwnedSubtree | undefined {
   const direct = TOP_LEVEL_CHILD_SUBTREES.get(name);
   if (direct !== undefined) return direct;
-  if (isOperatorCapabilityStagingDirectoryName(name)) return operatorCapabilityStagingSubtree;
+  const stagingFile = operatorCapabilityStagingFileNameIn(name);
+  if (stagingFile !== undefined) return operatorCapabilityStagingSubtree(stagingFile);
   if (isMkdtempOwnedDir(absPath, name, LAUNCHER_STATE_TMP_PREFIX)) return launcherTmpSubtree;
   if (isMkdtempOwnedDir(absPath, name, PORTABLE_REGISTRATION_TMP_PREFIX)) {
     return launcherTmpSubtree;

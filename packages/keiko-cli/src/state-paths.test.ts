@@ -454,6 +454,8 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     ];
     const foreign = [
       `${staging}/operator-capability-4242.mj2k9x1a.not-a-uuid.json`,
+      // A valid staging name of another publication is not this directory's own file.
+      `${staging}/operator-capability-4243.mj2k9x1a.0f3a6b2c-1d4e-4f5a-8b9c-0d1e2f3a4b5c.json`,
       `${staging}/operator-capability-${stem}.json.bak`,
       // An unrecognized directory is retained whole, with whatever it holds.
       lookAlike,
