@@ -16,7 +16,8 @@ import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import { nativeBuildCacheAdmitted } from "./nativeBuildSettings.js";
-import { homedir } from "node:os";
+import { homedir, totalmem } from "node:os";
+import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { delimiter, dirname, join, win32 } from "node:path";
 
 import type {
@@ -311,8 +312,17 @@ export function createProductionOpenCodeBackend(
       : undefined;
   const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
   if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
+  const startupMemoryAdmission =
+    input.portable.target === "linux-x64" || input.createSupervisor !== undefined
+      ? undefined
+      : new NativeRuntimeStartupMemoryAdmission({
+          physicalBytes: totalmem(),
+          availableBytes: process.availableMemory,
+          activityLog: input.activityLog ?? processServerLogSink(),
+        });
   return Object.freeze({
     toolProfile,
+    startupMemoryAdmission,
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>

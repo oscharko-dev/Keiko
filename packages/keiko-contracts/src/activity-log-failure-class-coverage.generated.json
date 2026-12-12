@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 439,
+  "supportedClassCount": 440,
   "completeClassCount": 439,
-  "completeness": "complete",
+  "completeness": "incomplete",
   "classes": [
     {
       "failureClass": "activity-log-contract",
@@ -14028,6 +14028,73 @@
       ],
       "missingObligations": [],
       "completeness": "complete"
+    },
+    {
+      "failureClass": "coding-runtime-host-memory-admission",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["coding-runtime.host-memory-admission"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "coding-runtime.host-memory-admission",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["coding-runtime.host-memory-admission"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "coding-runtime.host-memory-admission",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "startingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "waitingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.host-memory-admission.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": ["coding-runtime-host-memory-admission", "failure-class-contract"],
+      "completeness": "incomplete"
     },
     {
       "failureClass": "coding-runtime-inbox-dispatch",

@@ -1383,12 +1383,16 @@ describe("production runtime manager", () => {
     ]);
   });
 
-  it("cancels a host-memory wait without starting the tree or disturbing a ready peer", async () => {
+  function waitForControlledStartup(runId: string): {
+    readonly settled: ReturnType<typeof vi.fn>;
+    readonly waiting: Promise<AbortSignal>;
+    readonly admission: NonNullable<Parameters<typeof createProductionRuntimeManager>[4]>;
+  } {
     const settled = vi.fn();
     const waiting = deferred<AbortSignal>();
     const admission = {
-      acquire: (runId: string, signal: AbortSignal) => {
-        if (runId !== "run-2") return Promise.resolve(settled);
+      acquire: (requestedRun: string, signal: AbortSignal) => {
+        if (requestedRun !== runId) return Promise.resolve(settled);
         waiting.resolve(signal);
         return new Promise<undefined>((resolve) => {
           signal.addEventListener(
@@ -1401,41 +1405,54 @@ describe("production runtime manager", () => {
         });
       },
     };
-    const first = fakeManager({ pause: () => ({ ok: true, paused: true }) });
-    const second = fakeManager({ health: () => ({ status: "stopped" }) });
-    const pending = managedRecord("run-2", second);
-    const runs = new Map([
-      ["run-1", managedRecord("run-1", first)],
-      ["run-2", pending],
-    ]);
-    const authorities = new Map([
-      ["run-1", fakeAuthority()],
-      ["run-2", fakeAuthority()],
-    ]);
-    const manager = createProductionRuntimeManager(
-      runs,
-      (runId) => authorities.get(runId),
-      undefined,
-      undefined,
-      admission,
-    );
+    return { settled, waiting: waiting.promise, admission };
+  }
 
-    await expect(manager.start(launch("run-1"))).resolves.toMatchObject({ ok: true });
-    const secondStart = manager.start(launch("run-2"));
-    await Promise.race([secondStart, waiting.promise]);
-    expect(second.start).not.toHaveBeenCalled();
-    expect(manager.pause("run-1")).toEqual({ ok: true, paused: true });
-    expect(settled).toHaveBeenCalledOnce();
-    await expect(manager.stop("run-2")).resolves.toEqual({ ok: true, status: "stopped" });
-    await expect(secondStart).resolves.toMatchObject({
-      ok: false,
-      failureCode: "start-aborted",
-    });
-    expect(second.start).not.toHaveBeenCalled();
-    expect(pending.dispose).toHaveBeenCalledOnce();
-    expect(runs.has("run-1")).toBe(true);
-    expect(runs.has("run-2")).toBe(false);
-  });
+  it.each(["stop", "reconcile", "response closed"] as const)(
+    "cancels a host-memory wait on %s and keeps the ready peer responsive",
+    async (cancel) => {
+      const { settled, waiting, admission } = waitForControlledStartup("run-2");
+      const first = fakeManager({ pause: () => ({ ok: true, paused: true }) });
+      const second = fakeManager({ health: () => ({ status: "stopped" }) });
+      const abandoned = new AbortController();
+      const pending = { ...managedRecord("run-2", second), startupAbandoned: abandoned.signal };
+      const replacement = fakeManager({
+        start: () => ({ ok: true, runId: "run-3", status: "ready" }),
+      });
+      const runs = new Map([
+        ["run-1", managedRecord("run-1", first)],
+        ["run-2", pending],
+        ["run-3", managedRecord("run-3", replacement)],
+      ]);
+      const authorities = new Map([...runs.keys()].map((runId) => [runId, fakeAuthority()]));
+      const manager = createProductionRuntimeManager(
+        runs,
+        (runId) => authorities.get(runId),
+        undefined,
+        undefined,
+        admission,
+      );
+
+      await expect(manager.start(launch("run-1"))).resolves.toMatchObject({ ok: true });
+      const secondStart = manager.start(launch("run-2"));
+      await Promise.race([secondStart, waiting]);
+      expect(second.start.mock.calls).toEqual([]);
+      expect(manager.pause("run-1")).toEqual({ ok: true, paused: true });
+      expect(settled).toHaveBeenCalledOnce();
+      if (cancel === "response closed") abandoned.abort();
+      else await expect(manager[cancel]("run-2")).resolves.toEqual({ ok: true, status: "stopped" });
+      await expect(secondStart).resolves.toMatchObject({ ok: false, failureCode: "start-aborted" });
+      expect(second.start.mock.calls).toEqual([]);
+      expect(pending.dispose).toHaveBeenCalledOnce();
+      expect(runs.has("run-1")).toBe(true);
+      expect(runs.has("run-2")).toBe(false);
+      await expect(manager.start(launch("run-3"))).resolves.toMatchObject({
+        ok: true,
+        runId: "run-3",
+      });
+      expect(settled).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("awaits disposal once per unlaunched run while an independent run starts", async () => {
     const disposalStarted = deferred<undefined>();
@@ -1610,7 +1627,10 @@ describe("production runtime manager", () => {
     const authority = fakeAuthority();
     const failed = managedRecord("run-1", inner);
     const runs = new Map([["run-1", failed]]);
-    const manager = createProductionRuntimeManager(runs, authority);
+    const releaseMemory = vi.fn();
+    const manager = createProductionRuntimeManager(runs, authority, undefined, undefined, {
+      acquire: () => Promise.resolve(releaseMemory),
+    });
 
     await expect(manager.start(launch("run-1"))).resolves.toMatchObject({ ok: false });
     expect(authority.abandonUnlaunched.mock.calls).toEqual([["run-1", expect.any(String)]]);
@@ -1618,6 +1638,7 @@ describe("production runtime manager", () => {
     expect(failed.controller.signal.aborted).toBe(true);
     expect(runs.size).toBe(0);
     expect(manager.health()).toEqual({ status: "stopped" });
+    expect(releaseMemory).toHaveBeenCalledOnce();
   });
 
   it("releases a runtime that stopped itself before admitting the next run", async () => {

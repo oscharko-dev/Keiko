@@ -1201,6 +1201,11 @@ enforces both caps between samples. A brief arrival at the process cap can pass 
 nested Job notification alone does not establish that the owning run reached its cap. ADR-0187
 records the platform policies and qualification cases.
 
+`coding-runtime.host-memory-admission` records a native start's `queued`, `admitted`, or
+`cancelled` state with its run correlation and the current pending and starting counts. A queued
+record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
+The host records a queued reason when it changes. Memory readings and process details stay private.
+
 `runner.subscriber.failed` records an event listener failure under the runner's correlation with
 the closed `runner` lane and lifecycle `eventKind`, plus safe `frames` and `causeChain`. Event
 delivery continues to the other listeners. Verification also writes its existing diagnostic.

@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "f5b76fe834e69d0e98803bbe7a0ec720a7bd40019c74489471f839d7e0e35cf9"
+    "catalogDigest": "7b17e87db9324d18dadc2b35e44b917c753faebfc4747dc0c3b47336282a9194"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 821,
-    "proofCount": 847,
-    "resolvedProofCount": 847,
+    "operationCount": 822,
+    "proofCount": 848,
+    "resolvedProofCount": 848,
     "failureClassCount": 439,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -488,6 +488,7 @@
         "coding-runtime.history-projection",
         "coding-runtime.history.export",
         "coding-runtime.history.import",
+        "coding-runtime.host-memory-admission",
         "coding-runtime.inbox.action",
         "coding-runtime.inbox.dispatch-failed",
         "coding-runtime.initial-turn.dispatch-failed",
@@ -2031,6 +2032,9 @@
     "coding-runtime.history.import.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingHistoryRoutes.test.ts",
       "packages/keiko-server/src/coding-runtime/codingTaskImport.test.ts"
+    ],
+    "coding-runtime.host-memory-admission.line": [
+      "packages/keiko-server/src/coding-runtime/nativeRuntimeStartupMemoryAdmission.test.ts"
     ],
     "coding-runtime.inbox.action.emitted-line": [
       "packages/keiko-server/src/coding-runtime/opencodeInbox.test.ts"

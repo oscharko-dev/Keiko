@@ -142,6 +142,24 @@ describe("production OpenCode backend composition", () => {
     }
   });
 
+  it.each(["macos-arm64", "windows-x64", "linux-x64"] as const)(
+    "composes the platform's host-memory gate for %s",
+    (target) => {
+      const root = mkdtempSync(join(tmpdir(), "keiko-host-admission-"));
+      try {
+        const fixture =
+          target === "windows-x64"
+            ? windowsDevLaneRuntime(root)
+            : { ...scriptedFunctionalPortable(root), target };
+        const backend = createProductionOpenCodeBackend(backendInput(root, fixture));
+        if (target === "linux-x64") expect(backend.startupMemoryAdmission).toBeUndefined();
+        else expect(backend.startupMemoryAdmission).toBeDefined();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   // Audit finding 8: a run that crashed, or whose disposal failed, left its state directory behind.
   it("sweeps the per-run state directories no live or recoverable run owns, under the owned base", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-orphaned-run-state-")));

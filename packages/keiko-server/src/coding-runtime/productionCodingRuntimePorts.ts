@@ -54,6 +54,7 @@ import {
   type CodingRuntimeRunOperation,
 } from "./productionCodingRuntimeHost.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import type { RuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import type { CodingRuntimeIssueAttachment } from "./codingRuntimeIssueIntake.js";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type {
@@ -295,6 +296,7 @@ export interface ProductionRuntimeRunRecord {
   readonly manager?: CodingRuntimeManager | undefined;
   readonly turnPort: ProductionRuntimeTurnPort;
   readonly controller: AbortController;
+  readonly startupAbandoned?: AbortSignal | undefined;
   readonly operationGuard: ProductionRuntimeOperationGuard;
   /**
    * Set once the run settled and its runtime is held for the post-completion undo window (#3904
@@ -397,6 +399,7 @@ function inadmissibleOperation(
 interface ProductionRuntimeManagerContext {
   readonly lifetimes: ProductionRuntimeLifetimes;
   readonly authorityForRun: (runId: string) => CodingRuntimeAuthorityService | undefined;
+  readonly startupMemoryAdmission: RuntimeStartupMemoryAdmission | undefined;
   readonly now: () => Date;
   readonly results: Map<string, NonNullable<ReturnType<CodingRuntimeManager["result"]>>>;
 }
@@ -410,11 +413,13 @@ export function createProductionRuntimeManager(
   authority: CodingRuntimeAuthorityService | ProductionRuntimeManagerContext["authorityForRun"],
   now: () => Date = () => new Date(),
   onRunReleased?: (runId: string) => void,
+  startupMemoryAdmission?: RuntimeStartupMemoryAdmission,
 ): CodingRuntimeManager {
   const context: ProductionRuntimeManagerContext = {
     lifetimes: new ProductionRuntimeLifetimes(runs, onRunReleased),
     authorityForRun:
       typeof authority === "function" ? authority : (): CodingRuntimeAuthorityService => authority,
+    startupMemoryAdmission,
     now,
     results: new Map(),
   };
@@ -459,11 +464,17 @@ async function startProductionRuntime(
     return startMismatch();
   }
   try {
-    const result = await record.manager.start(request);
+    const result =
+      context.startupMemoryAdmission === undefined
+        ? await record.manager.start(request)
+        : await startWithHostMemoryAdmission(
+            context.startupMemoryAdmission,
+            record,
+            record.manager,
+            request,
+          );
     if (!result.ok && record.manager.health(runId).status === "stopped") {
-      await context.lifetimes.cleanup(runId, () => {
-        authority.abandonUnlaunched(runId, context.now().toISOString());
-      });
+      await abandonUnlaunchedRuntime(context, runId, authority);
     } else if (result.ok && !record.controller.signal.aborted) {
       authority.transition(runId, "ready", context.now().toISOString());
       authority.transition(runId, "running", context.now().toISOString());
@@ -472,6 +483,43 @@ async function startProductionRuntime(
   } finally {
     context.lifetimes.finishStart(runId);
   }
+}
+
+async function startWithHostMemoryAdmission(
+  admission: RuntimeStartupMemoryAdmission,
+  record: ProductionRuntimeRunRecord,
+  manager: CodingRuntimeManager,
+  request: Parameters<CodingRuntimeManager["start"]>[0],
+): Promise<CodingRuntimeStartResult> {
+  const signal = hostStartupSignal(record, request.signal);
+  const release = await admission.acquire(request.runId, signal);
+  try {
+    if (release === undefined || signal.aborted)
+      return { ok: false, failureCode: "start-aborted", retryable: true };
+    return await manager.start(request);
+  } finally {
+    release?.();
+  }
+}
+
+function hostStartupSignal(
+  record: ProductionRuntimeRunRecord,
+  signal: AbortSignal | undefined,
+): AbortSignal {
+  const sources = [record.controller.signal];
+  if (signal !== undefined) sources.push(signal);
+  if (record.startupAbandoned !== undefined) sources.push(record.startupAbandoned);
+  return AbortSignal.any(sources);
+}
+
+function abandonUnlaunchedRuntime(
+  context: ProductionRuntimeManagerContext,
+  runId: string,
+  authority: CodingRuntimeAuthorityService | undefined,
+): Promise<void> {
+  return context.lifetimes.cleanup(runId, () => {
+    authority?.abandonUnlaunched(runId, context.now().toISOString());
+  });
 }
 
 function pauseProductionRuntime(
@@ -522,10 +570,11 @@ async function settleProductionRuntime(
 ): ReturnType<CodingRuntimeManager["stop"]> {
   const manager = context.lifetimes.manager(runId);
   if (manager === undefined) return stoppedRun();
+  const startingAuthority = context.lifetimes.interruptStart(runId);
   const result = await manager[action](runId);
   if (result.ok) {
     captureTerminalResult(context, manager, runId);
-    await context.lifetimes.cleanup(runId);
+    await abandonUnlaunchedRuntime(context, runId, startingAuthority);
   }
   return result;
 }
@@ -564,9 +613,7 @@ async function stopProductionRuntime(
   const result = await manager.stop(runId, resultStatus);
   if (result.ok) {
     captureTerminalResult(context, manager, runId);
-    await context.lifetimes.cleanup(runId, () => {
-      startingAuthority?.abandonUnlaunched(runId, context.now().toISOString());
-    });
+    await abandonUnlaunchedRuntime(context, runId, startingAuthority);
   }
   return result;
 }
@@ -591,9 +638,7 @@ async function releaseUnlaunchedRun(
   ) {
     return stoppedRun();
   }
-  await context.lifetimes.cleanup(runId, () => {
-    authority.abandonUnlaunched(runId, context.now().toISOString());
-  });
+  await abandonUnlaunchedRuntime(context, runId, authority);
   return { ok: true, status: "stopped" };
 }
 

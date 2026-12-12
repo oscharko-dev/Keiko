@@ -157,6 +157,7 @@ import {
 import { createServerApprovedSkillCatalog, type SkillCatalog } from "./skillCatalog.js";
 import type { RepositorySemanticSearchResolver } from "./codingRuntimeControlPlane.js";
 import { operatorSkillProjection } from "./skillDiscovery.js";
+import type { RuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { PRODUCTION_SKILL_STATIC_FACTS } from "./productionAuxiliaryPorts.js";
 import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
 import type { WorkspaceScriptTrustService } from "../workspace-script-trust.js";
@@ -223,6 +224,8 @@ export interface QualifiedProductionRuntimeRun {
 }
 
 export interface ProductionRuntimeBackendResolver {
+  /** Startup headroom shared by all runs of the native host. */
+  readonly startupMemoryAdmission?: RuntimeStartupMemoryAdmission | undefined;
   /** Captured by the server backend; never selected by task or tool input. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   readonly createRun: (input: ProductionRuntimeBackendInput) => QualifiedProductionRuntimeRun;
@@ -491,6 +494,7 @@ function composeRuntime(
     (runId) => {
       authorities.release(runId);
     },
+    input.backend.startupMemoryAdmission,
   );
   const shared = sharedRunComposition(input);
   const { research, skillCatalog } = shared;
@@ -1336,6 +1340,7 @@ function createRunRecord(args: Omit<RunToolSurfaceInput, "signal">): ResolverRun
     launch: backend.launch,
     turnPort: bindExplicitSkillTurns(backend.turnPort, surface.explicitSkills),
     controller,
+    startupAbandoned: request.abandoned,
     operationGuard: createProductionRuntimeOperationGuard(request.runId, () =>
       runtimeAuthorityLive(input, context, minted, authority),
     ),

@@ -67,6 +67,15 @@ The host reports a closed resource failure after the supervisor proves that the 
 has exited. A run whose exit cannot be proved keeps its recovery state. Concurrent runs retain
 their own limits and settlement paths.
 
+On macOS and Windows the local host admits starts from one ordered queue. At admission it checks
+that OS-available memory leaves one quarter of physical memory for the system and other work, plus
+one sixteenth of the remaining budget for each in-flight start. A start waits when the sample
+shows insufficient headroom or observation is unavailable. Stop, shutdown, or a disconnected
+start request can cancel the wait. The reservation ends when startup settles, and later samples
+account for memory then visible to the OS. On Windows this startup sample measures physical
+availability while the per-tree Job Object accounts for committed memory. Growth after admission
+and other OS activity can still put the machine under pressure.
+
 A process-wide scheduler resolves each retained task through its latest run and its re-proven
 workspace. A due continuation waits for available admission and for the task's current run or
 undo window to end. While one admission waits, later polls can start newly due tasks on free
