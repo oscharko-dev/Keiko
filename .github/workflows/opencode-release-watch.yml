@@ -68,18 +68,20 @@ jobs:
           set -eo pipefail
           marker="keiko-opencode-upgrade-available"
           node scripts/opencode-upgrade-report.mjs --to "${VERSION}" > "${RUNNER_TEMP}/report.md"
-          # An issue body holds at most 65536 characters; the report's head carries the pin entry
-          # and the breaking changes, and the runbook's first step prints the whole report again.
-          head -c 60000 "${RUNNER_TEMP}/report.md" > "${RUNNER_TEMP}/report-head.md"
+          # An issue body holds at most 65536 characters. The report is cut at a line boundary below
+          # that, and every "@" from upstream release notes is broken with a zero-width space so a
+          # heading cannot mention anyone. The marker goes first, so a cut fence cannot hide it.
+          LC_ALL=C awk -v max=55000 '{ n += length($0) + 1; if (n > max) { cut = 1; exit } print }
+            END { if (cut) print "\n(The report is cut here; run it locally for the full text.)" }' \
+            "${RUNNER_TEMP}/report.md" | sed 's/@/@\xE2\x80\x8B/g' > "${RUNNER_TEMP}/report-head.md"
           {
+            echo "<!-- ${marker} -->"
             echo "OpenCode ${VERSION} is published upstream and Keiko still pins an earlier release."
             echo
             echo "Upgrade in its own pull request, following docs/coding-runtime/opencode-upgrade.md."
-            echo "The read-only upgrade report for this release follows; run it locally for the full text."
+            echo "The read-only upgrade report for this release follows."
             echo
             cat "${RUNNER_TEMP}/report-head.md"
-            echo
-            echo "<!-- ${marker} -->"
           } > "${RUNNER_TEMP}/body.md"
           title="OpenCode ${VERSION} is available"
           # `set -e` matters here: a failed search must stop the step, not read as "no issue exists"

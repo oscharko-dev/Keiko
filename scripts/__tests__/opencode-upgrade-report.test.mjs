@@ -8,6 +8,7 @@ import {
   renderUpgradeReport,
   sourceTreeDiff,
   versionsBetween,
+  watchAnswer,
 } from "../opencode-upgrade-report.mjs";
 
 describe("versionsBetween", () => {
@@ -314,23 +315,46 @@ describe("renderUpgradeReport", () => {
 });
 
 describe("newerUpstreamRelease", () => {
-  const latest = (tag) => ({ fetchFn: offlineFetch({ "/releases/latest": { tag_name: tag } }) });
-
-  it("names a published release newer than the pin, numerically compared", async () => {
-    await expect(newerUpstreamRelease(latest("v2.10.0"), "2.9.4")).resolves.toBe("2.10.0");
+  const published = (tag, extra = {}) => ({
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    ...extra,
+  });
+  const listing = (...releases) => ({
+    fetchFn: offlineFetch({ "/releases?per_page=100": releases }),
   });
 
-  it("answers nothing for the pinned release or an older one", async () => {
-    await expect(newerUpstreamRelease(latest("v2.5.1"), "2.5.1")).resolves.toBeUndefined();
-    await expect(newerUpstreamRelease(latest("v2.4.9"), "2.5.1")).resolves.toBeUndefined();
+  it("names the highest published release, numerically, even when a backport is newer", async () => {
+    const deps = listing(published("v2.9.9"), published("v2.10.0"), published("v2.9.4"));
+    await expect(newerUpstreamRelease(deps, "2.9.4")).resolves.toBe("2.10.0");
   });
 
-  it("refuses a latest release that is not a plain version", async () => {
-    await expect(newerUpstreamRelease(latest("v2.6.0-beta.1"), "2.5.1")).rejects.toThrow(
-      "does not name a release version",
+  it("answers nothing for the pinned release, an older one, or a pin ahead of upstream", async () => {
+    await expect(
+      newerUpstreamRelease(listing(published("v2.5.1")), "2.5.1"),
+    ).resolves.toBeUndefined();
+    await expect(
+      newerUpstreamRelease(listing(published("v2.4.9")), "2.5.1"),
+    ).resolves.toBeUndefined();
+    await expect(
+      newerUpstreamRelease(listing(published("v2.5.1")), "2.6.0"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("never counts a draft, a prerelease or a tag that is not a plain version", async () => {
+    const deps = listing(
+      published("v3.0.0", { draft: true }),
+      published("v2.9.0", { prerelease: true }),
+      published("v2.8.0-beta.1"),
+      published("v2.6.0"),
     );
-    await expect(newerUpstreamRelease(latest(undefined), "2.5.1")).rejects.toThrow(
-      "does not name a release version",
+    await expect(newerUpstreamRelease(deps, "2.5.1")).resolves.toBe("2.6.0");
+  });
+
+  it("refuses a listing without any published release version", async () => {
+    await expect(newerUpstreamRelease(listing(published("nightly")), "2.5.1")).rejects.toThrow(
+      "no published release version",
     );
   });
 
@@ -338,5 +362,18 @@ describe("newerUpstreamRelease", () => {
     await expect(newerUpstreamRelease({ fetchFn: offlineFetch({}) }, "2.5.1")).rejects.toThrow(
       "answered 404",
     );
+  });
+});
+
+describe("watchAnswer", () => {
+  const deps = {
+    fetchFn: offlineFetch({
+      "/releases?per_page=100": [{ tag_name: "v2.6.0", draft: false, prerelease: false }],
+    }),
+  };
+
+  it("prints the one-line contract the watch lane parses", async () => {
+    await expect(watchAnswer(deps, "2.5.1")).resolves.toBe("newer=2.6.0");
+    await expect(watchAnswer(deps, "2.6.0")).resolves.toBe("current");
   });
 });

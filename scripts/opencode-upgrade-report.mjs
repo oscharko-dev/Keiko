@@ -339,15 +339,25 @@ export async function buildUpgradeReport(to, deps) {
 
 /**
  * The newest published upstream release when it is newer than the current pin, else `undefined`.
- * GitHub's "latest" release is never a draft or a prerelease, so a tag alone never counts.
+ * Drafts and prereleases never count, and the highest version wins: GitHub's "latest" is the most
+ * recently created release, which a backport on an older line would take.
  */
 export async function newerUpstreamRelease(deps, current = PINS.pins[0].version) {
-  const latest = await fetchJson(deps, `${API_BASE}/releases/latest`);
-  const version = String(latest?.tag_name ?? "").replace(/^v/u, "");
-  if (!VERSION_PATTERN.test(version)) {
-    throw new Error("the latest upstream release does not name a release version");
-  }
-  return compareVersions(version, current) > 0 ? version : undefined;
+  const releases = await fetchJson(deps, `${API_BASE}/releases?per_page=100`);
+  const versions = (Array.isArray(releases) ? releases : [])
+    .filter((release) => release?.draft === false && release.prerelease === false)
+    .map((release) => String(release.tag_name ?? "").replace(/^v/u, ""))
+    .filter((version) => VERSION_PATTERN.test(version))
+    .sort(compareVersions);
+  const newest = versions.at(-1);
+  if (newest === undefined) throw new Error("upstream lists no published release version");
+  return compareVersions(newest, current) > 0 ? newest : undefined;
+}
+
+/** The watch lane's one-line answer: `current`, or `newer=<version>`. */
+export async function watchAnswer(deps, current = PINS.pins[0].version) {
+  const newer = await newerUpstreamRelease(deps, current);
+  return newer === undefined ? "current" : `newer=${newer}`;
 }
 
 function parseTarget(argv) {
@@ -368,8 +378,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     };
     const argv = process.argv.slice(2);
     if (argv.length === 1 && argv[0] === "--watch") {
-      const newer = await newerUpstreamRelease(deps);
-      process.stdout.write(newer === undefined ? "current\n" : `newer=${newer}\n`);
+      process.stdout.write(`${await watchAnswer(deps)}\n`);
     } else {
       process.stdout.write(await buildUpgradeReport(parseTarget(argv), deps));
     }

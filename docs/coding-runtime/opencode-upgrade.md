@@ -34,12 +34,13 @@ features found while upgrading are recorded in the upgrade issue and delivered i
 request after the upgrade merged (owner decision, 2026-11-06), so the upgrade's own size stays
 reviewable.
 
-## 2. Commands, in order
-
 The weekly `OpenCode release watch` lane (`.github/workflows/opencode-release-watch.yml`) asks
 upstream for its newest published release. When it is newer than the pin, the lane files or updates
-one issue titled `OpenCode <version> is available` that carries this report; the first run after
-the pin caught up closes it. It never bumps anything itself: the fixtures below need the real binary.
+one issue titled `OpenCode <version> is available` that carries the upgrade report of section 2,
+step 1. The first run after the pin caught up closes it, and an issue closed earlier by hand is filed
+again on the next run. The lane never bumps anything itself: the fixtures need the real binary.
+
+## 2. Commands, in order
 
 Run them in a clean checkout of the branch that carries the bump.
 
