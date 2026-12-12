@@ -1721,6 +1721,14 @@ state is not a transmitted one: an outage that clears between two polls is never
 call clears it, and a second request for the same chat never reads another request's state. The
 line carries no prompt, answer, endpoint or model name.
 
+`chat.stream.queued` records a streamed turn that still waited after `waitedMs` (10 s), behind the
+same chat's running turn or for the model's readiness, and therefore opened its stream early with
+the usual heartbeat so the browser's 60 s header watchdog never drops it. `state` is always
+`opened`. Every later outcome of that turn ends on the opened stream: the answer, a refusal as an
+`error` frame with the code its status would have carried, a cancellation, or a redacted `error`
+frame for a failure before the turn's own stream started. The browser keeps the buffered fallback
+for a `STREAMING_UNSUPPORTED` frame that arrives before any output.
+
 ## Reasoning, tool arguments and answer repair
 
 An empty model turn (no text and no tool call) says what the provider itself reported (O-11), so
