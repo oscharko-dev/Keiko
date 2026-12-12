@@ -1733,7 +1733,37 @@ function* textChunksOf(
   }
 }
 
+// The attempt's running count of streamed characters, told to a caller that asked to hear it
+// (`GatewayCallRequest.generationObserver`): counted before redaction holds text back, so the count
+// follows the model, not the publication. Counts only.
+function observeGeneration(
+  request: GatewayCallRequest,
+  chunk: unknown,
+  acc: StreamAccumulator,
+): void {
+  const observer = request.generationObserver;
+  if (observer === undefined) return;
+  const added =
+    (reasoningFromChunk(chunk)?.length ?? 0) +
+    (deltaFromChunk(chunk)?.length ?? 0) +
+    toolCallArgumentChars(chunk);
+  if (added === 0) return;
+  acc.generatedChars += added;
+  observer(acc.generatedChars);
+}
+
+function toolCallArgumentChars(chunk: unknown): number {
+  let chars = 0;
+  for (const raw of toolCallDeltasFromChunk(chunk) ?? []) {
+    if (isRecord(raw) && isRecord(raw.function) && typeof raw.function.arguments === "string")
+      chars += raw.function.arguments.length;
+  }
+  return chars;
+}
+
 interface StreamAccumulator {
+  // Characters the provider streamed in this attempt (answer, reasoning, tool-call arguments).
+  generatedChars: number;
   content: string;
   // #3878: the raw reasoning, assembled like the content so the answer normalizes it once.
   reasoning: string;
@@ -1750,6 +1780,7 @@ interface StreamAccumulator {
 
 function newStreamAccumulator(): StreamAccumulator {
   return {
+    generatedChars: 0,
     content: "",
     reasoning: "",
     refusal: "",
@@ -2169,6 +2200,7 @@ export class OpenAiAdapter implements ProviderAdapter {
         throwOnStreamedFailure(chunk, read.config.modelId, read.secrets);
         yield* textChunksOf(chunk, lanes, acc, report);
         applyChunkMetadata(chunk, acc, report);
+        observeGeneration(read.request, chunk, acc);
         report.providerUsage = providerReportedUsageOf(acc.usage) ?? report.providerUsage;
       }
       // An explicit provider refusal must retain its refusal class even if the stream then closes.

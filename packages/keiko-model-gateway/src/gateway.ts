@@ -294,6 +294,15 @@ export interface GatewayCallRequest extends GatewayRequest {
    * returns. Only the coding sidecar route sets it.
    */
   readonly retryObserver?: GatewayRetryObserver | undefined;
+  /**
+   * Hears how much a streamed attempt has generated so far (Codex review 2026-12-12); local, never
+   * serialized into a provider request. It is told the attempt's running count of characters the
+   * provider streamed (answer, reasoning and tool-call arguments) after every provider event,
+   * before redaction holds any of it back, so a caller can show the model's speed while the
+   * published text still waits for a safe boundary. A count only, never the text; each attempt
+   * counts from 0. It must not throw. Only the Chat's streamed turn sets it.
+   */
+  readonly generationObserver?: ((generatedChars: number) => void) | undefined;
 }
 
 // The two ids a single gateway call carries.

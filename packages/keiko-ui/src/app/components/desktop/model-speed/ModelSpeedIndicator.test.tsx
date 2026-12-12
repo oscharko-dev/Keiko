@@ -12,7 +12,11 @@ import { MODEL_SPEED_CHARS_PER_TOKEN } from "@/lib/model-speed";
 import { ModelSpeedIndicator, ModelWaitNotice, ToolWaitNotice } from "./ModelSpeedIndicator";
 import { ModelSpeedThresholdsContext } from "./ModelSpeedThresholdsContext";
 import { useModelSpeed, type ModelSpeedView } from "./useModelSpeed";
-import { chatModelStepKey, runningChatToolExchange } from "./useChatModelProgress";
+import {
+  chatModelMeterInput,
+  chatModelStepKey,
+  runningChatToolExchange,
+} from "./useChatModelProgress";
 
 function view(overrides: Partial<ModelSpeedView>): ModelSpeedView {
   return {
@@ -285,5 +289,34 @@ describe("chatModelStepKey", () => {
     expect(chatModelStepKey("chat-1", [undefined, undefined])).toBe(
       chatModelStepKey("chat-1", [message([]), undefined]),
     );
+  });
+});
+
+describe("chatModelMeterInput", () => {
+  // Codex review 2026-12-12: a streamed turn measures the model's own counts, so a paragraph the
+  // redaction still holds or a tool round that publishes only at its end never reads as slow.
+  it("measures the model's reported characters instead of the text the Chat shows", () => {
+    const meter = chatModelMeterInput("chat-1", [undefined], 0, { step: 1, chars: 640 });
+    expect(meter).toEqual({ answerKey: chatModelStepKey("chat-1", [undefined]), chars: 640 });
+  });
+
+  it("keeps the first step's key, so the first frame never restarts the wait clock", () => {
+    const before = chatModelMeterInput("chat-1", [undefined], 0, undefined);
+    const first = chatModelMeterInput("chat-1", [undefined], 0, { step: 1, chars: 0 });
+    expect(first.answerKey).toBe(before.answerKey);
+  });
+
+  it("starts a new measurement when the model is asked again after a tool round", () => {
+    const first = chatModelMeterInput("chat-1", [undefined], 0, { step: 1, chars: 900 });
+    const second = chatModelMeterInput("chat-1", [undefined], 0, { step: 2, chars: 0 });
+    expect(second.answerKey).not.toBe(first.answerKey);
+    expect(second.chars).toBe(0);
+  });
+
+  it("falls back to the shown text for a turn without progress frames", () => {
+    expect(chatModelMeterInput("chat-1", [undefined], 12, undefined)).toEqual({
+      answerKey: chatModelStepKey("chat-1", [undefined]),
+      chars: 12,
+    });
   });
 });

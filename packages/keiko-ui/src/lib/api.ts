@@ -210,6 +210,7 @@ import {
   type DesktopChatStreamWriteApprovalEvent,
   type DesktopChatModelStatusState,
   type DesktopChatModelStatusView,
+  type DesktopChatStreamModelProgressEvent,
   type GitChangeConnectResponse,
   type GitChangeRefreshResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -1751,6 +1752,8 @@ export interface StreamHandlers {
   readonly onStarted?: (correlationId: string) => void;
   /** The gateway rides out an overloaded model service (`retrying`) or answered again. */
   readonly onModelStatus?: (state: DesktopChatModelStatusState) => void;
+  /** Counts only: how far the model got in the turn's current step, for the speed indicator. */
+  readonly onModelProgress?: (progress: DesktopChatStreamModelProgressEvent["data"]) => void;
   readonly onToken: (text: string) => void;
   readonly onDone: (payload: SseDonePayload) => void;
   readonly onError: (payload: SseErrorPayload) => void;
@@ -1810,6 +1813,21 @@ function notifyModelStatus(handlers: StreamHandlers, state: DesktopChatModelStat
   if (handlers.onModelStatus !== undefined) handlers.onModelStatus(state);
 }
 
+type ModelStreamEvent = Extract<
+  DesktopChatStreamEvent,
+  { readonly event: "model-status" | "model-progress" }
+>;
+
+function isModelStreamEvent(event: DesktopChatStreamEvent): event is ModelStreamEvent {
+  return event.event === "model-status" || event.event === "model-progress";
+}
+
+// What the gateway and the model report about the turn, beside its text.
+function dispatchModelStreamEvent(candidate: ModelStreamEvent, handlers: StreamHandlers): void {
+  if (candidate.event === "model-status") notifyModelStatus(handlers, candidate.data.state);
+  else handlers.onModelProgress?.(candidate.data);
+}
+
 // Dispatches a parsed SSE (event, data) pair to the appropriate handler.
 function dispatchSseEvent(
   eventName: DesktopChatStreamEventType | undefined,
@@ -1819,6 +1837,10 @@ function dispatchSseEvent(
 ): void {
   const candidate = { event: eventName, data: parsed };
   if (!isStreamEvent(candidate)) throw malformedDesktopChatStreamError();
+  if (isModelStreamEvent(candidate)) {
+    dispatchModelStreamEvent(candidate, handlers);
+    return;
+  }
   switch (candidate.event) {
     case "tool-write-approval":
     case "tool-read-consent":
@@ -1839,10 +1861,6 @@ function dispatchSseEvent(
     }
     case "cancelled": {
       handlers.onCancelled();
-      break;
-    }
-    case "model-status": {
-      notifyModelStatus(handlers, candidate.data.state);
       break;
     }
     default:
@@ -1959,6 +1977,9 @@ function terminalAwareHandlers(handlers: StreamHandlers, onTerminal: () => void)
       ? {}
       : { onWriteApproval: handlers.onWriteApproval }),
     ...(handlers.onModelStatus === undefined ? {} : { onModelStatus: handlers.onModelStatus }),
+    ...(handlers.onModelProgress === undefined
+      ? {}
+      : { onModelProgress: handlers.onModelProgress }),
     onDone: (payload): void => {
       onTerminal();
       handlers.onDone(payload);

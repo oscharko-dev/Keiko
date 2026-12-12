@@ -20,6 +20,7 @@ import {
   type ModelGatewayLogEvent,
   type ModelGatewayLogSink,
 } from "./observability.js";
+import type { GatewayCallRequest } from "./gateway.js";
 import type {
   GatewayRequest,
   GatewayStreamChunk,
@@ -508,6 +509,75 @@ describe("OpenAiAdapter.callStream with read bounds: the answer matches a whole 
       level: "info",
       extra: { outcome: "whole-body", dataEvents: 0, silenceMs: 1_000, readBudgetMs: 10_000 },
     });
+  });
+});
+
+describe("OpenAiAdapter.callStream: generation progress", () => {
+  // Codex review 2026-12-12: the Chat's speed indicator follows what the provider streamed, not
+  // what redaction already published, so one long paragraph still shows the model's speed.
+  it("tells the caller the attempt's running count of streamed characters", async () => {
+    const heard: number[] = [];
+    const request: GatewayCallRequest = {
+      ...REQUEST,
+      toolCatalog: gatewayCatalogAdvertisement(0, ["read_file"]),
+      generationObserver: (generatedChars): void => {
+        heard.push(generatedChars);
+      },
+    };
+    const toolArguments = data({
+      choices: [
+        {
+          index: 0,
+          delta: {
+            tool_calls: [
+              {
+                index: 0,
+                id: "c1",
+                type: "function",
+                function: { name: "read_file", arguments: '{"path":"a"}' },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const reasoning = data({ choices: [{ index: 0, delta: { reasoning_content: "think" } }] });
+    const published: string[] = [];
+    for await (const chunk of adapterWith(() =>
+      Promise.resolve(
+        sse([
+          reasoning,
+          delta("one long "),
+          delta("paragraph"),
+          PING,
+          toolArguments,
+          finish("tool_calls"),
+          DONE,
+        ]),
+      ),
+    ).callStream(request, CONFIG, BOUNDS)) {
+      if (chunk.type === "delta") published.push(chunk.token);
+    }
+    expect(heard).toEqual([5, 14, 23, 35]);
+    expect(published.join("")).toBe("one long paragraph");
+  });
+
+  it("hears nothing without an observer and never puts one on the wire", async () => {
+    const bodies: string[] = [];
+    const fetchImpl: typeof fetch = (_url, init) => {
+      bodies.push(typeof init?.body === "string" ? init.body : "");
+      return Promise.resolve(sse([delta("hi"), finish("stop"), DONE]));
+    };
+    await answerOf(
+      adapterWith(fetchImpl).callStream(
+        { ...REQUEST, generationObserver: (): void => undefined },
+        CONFIG,
+        BOUNDS,
+      ),
+    );
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain("example-chat-model");
+    expect(bodies[0]).not.toContain("generationObserver");
   });
 });
 

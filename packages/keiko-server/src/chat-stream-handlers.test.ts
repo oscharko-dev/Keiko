@@ -107,6 +107,8 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 
+// Frames that only count (answer text and the model's progress); every other frame is an event.
+const COUNTED_FRAMES: ReadonlySet<unknown> = new Set(["token", "model-progress"]);
 const CHAT_MODEL = "example-chat-model";
 // A model id reaches a rejection line only as its digest (#3557 review), from the producer itself.
 const CHAT_MODEL_DIGEST = modelIdEvidence(CHAT_MODEL).modelIdDigest;
@@ -4332,7 +4334,7 @@ describe("desktop chat SSE streaming handler", () => {
       after.filter((message) => message.role === "user" && message.content === "hello"),
     ).toHaveLength(1);
 
-    const terminal = parseSse(res.writes).filter((record) => record.event !== "token");
+    const terminal = parseSse(res.writes).filter((record) => !COUNTED_FRAMES.has(record.event));
     expect(terminal).toHaveLength(1);
     const done = terminal.find((record) => record.event === "done");
     expect(done).toBeDefined();
@@ -4366,8 +4368,12 @@ describe("desktop chat SSE streaming handler", () => {
       }),
     );
 
-    const firstTerminal = parseSse(first.writes).filter((record) => record.event !== "token");
-    const replayTerminal = parseSse(replay.writes).filter((record) => record.event !== "token");
+    const firstTerminal = parseSse(first.writes).filter(
+      (record) => !COUNTED_FRAMES.has(record.event),
+    );
+    const replayTerminal = parseSse(replay.writes).filter(
+      (record) => !COUNTED_FRAMES.has(record.event),
+    );
     expect(firstTerminal).toHaveLength(1);
     expect(replayTerminal).toHaveLength(1);
     const firstDone = firstTerminal.find((record) => record.event === "done")?.data as {
@@ -4398,7 +4404,7 @@ describe("desktop chat SSE streaming handler", () => {
 
     const records = parseSse(res.writes);
     expect(records.some((record) => record.event === "done")).toBe(false);
-    const terminal = records.filter((record) => record.event !== "token");
+    const terminal = records.filter((record) => !COUNTED_FRAMES.has(record.event));
     expect(terminal).toHaveLength(1);
     const error = terminal.find((record) => record.event === "error");
     expect(error).toBeDefined();
@@ -4611,7 +4617,7 @@ describe("desktop chat SSE streaming handler", () => {
 
     const events = parseSse(captured.writes).map((record) => record.event);
     expect(events.filter((event) => event === "cancelled")).toHaveLength(1);
-    expect(events.filter((event) => event !== "token")).toEqual(["cancelled"]);
+    expect(events.filter((event) => !COUNTED_FRAMES.has(event))).toEqual(["cancelled"]);
     expect(events).not.toContain("done");
 
     const persisted = store.listMessages(chatId);
@@ -4647,9 +4653,9 @@ describe("desktop chat SSE streaming handler", () => {
     );
 
     expect(release).toHaveBeenCalledOnce();
-    expect(parseSse(captured.writes).filter((record) => record.event !== "token")).toEqual([
-      expect.objectContaining({ event: "done" }),
-    ]);
+    expect(parseSse(captured.writes).filter((record) => !COUNTED_FRAMES.has(record.event))).toEqual(
+      [expect.objectContaining({ event: "done" })],
+    );
   });
 
   it("keeps the chat lock until a provider iterator that ignored cancellation settles", async () => {
@@ -4707,7 +4713,9 @@ describe("desktop chat SSE streaming handler", () => {
       await expect(successor).resolves.toMatchObject({ status: 200 });
       expect(release).toHaveBeenCalledOnce();
       expect(captured.status).toBe(200);
-      const terminal = parseSse(captured.writes).filter((record) => record.event !== "token");
+      const terminal = parseSse(captured.writes).filter(
+        (record) => !COUNTED_FRAMES.has(record.event),
+      );
       expect(terminal).toEqual([expect.objectContaining({ event: "cancelled" })]);
       const writesAfterSettlement = captured.writes.length;
       await vi.advanceTimersByTimeAsync(60_000);

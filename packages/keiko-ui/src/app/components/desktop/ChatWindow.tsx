@@ -105,6 +105,7 @@ import {
   ToolWaitNotice,
 } from "./model-speed/ModelSpeedIndicator";
 import { useChatModelProgress } from "./model-speed/useChatModelProgress";
+import type { ModelSpeedView } from "./model-speed/useModelSpeed";
 import { AnswerCopyButton } from "./AnswerCopyButton";
 import KeikoSelect from "./KeikoSelect";
 import { requestGatewayModelCatalogRefresh } from "./widgets/shared/gatewaySetupBus";
@@ -1589,13 +1590,15 @@ function ChatPendingTurn({
   readonly streamingAssistantMessage: ChatMessage | undefined;
   readonly onCancelGrounded: () => void;
 }): ReactNode {
-  const modelServiceRetrying = useChatSessionContext().modelServiceRetrying === true;
+  const session = useChatSessionContext();
+  const modelServiceRetrying = session.modelServiceRetrying === true;
   const progress = useChatModelProgress({
     live: sending,
     measuring: sendStatus === "contacting" || sendStatus === "streaming",
     chatKey: `${activeChat?.id ?? "new"}:${String(messages.length)}`,
     messages,
     streamingAssistantMessage,
+    progress: session.modelProgress,
   });
   const { modelSpeed, toolWait, runningTool } = progress;
   const tool =
@@ -1613,10 +1616,25 @@ function ChatPendingTurn({
   return (
     <ChatTypingRow
       typing={sendStatus !== "awaiting-decision"}
-      notice={tool ?? <ModelWaitNotice view={modelSpeed} retrying={modelServiceRetrying} />}
+      notice={tool ?? <ModelProgressNotice view={modelSpeed} retrying={modelServiceRetrying} />}
       onCancelGrounded={hasGroundingScope(activeChat) ? onCancelGrounded : undefined}
     />
   );
+}
+
+/**
+ * Before the answer's first text is shown: the calm wait notice, or the model's speed once the
+ * model is producing text the Chat still holds back (a long paragraph, a tool round's answer).
+ */
+function ModelProgressNotice({
+  view,
+  retrying,
+}: {
+  readonly view: ModelSpeedView | undefined;
+  readonly retrying: boolean;
+}): ReactNode {
+  if (view?.phase === "streaming") return <ModelSpeedIndicator view={view} />;
+  return <ModelWaitNotice view={view} retrying={retrying} />;
 }
 
 function ChatTypingRow({

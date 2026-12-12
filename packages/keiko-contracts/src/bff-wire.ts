@@ -1468,6 +1468,7 @@ export const DESKTOP_CHAT_STREAM_EVENT_TYPES = [
   "tool-write-approval",
   "tool-exchange",
   "model-status",
+  "model-progress",
 ] as const;
 export type DesktopChatStreamEventType = (typeof DESKTOP_CHAT_STREAM_EVENT_TYPES)[number];
 
@@ -1522,6 +1523,21 @@ export interface DesktopChatStreamModelStatusEvent {
   readonly data: { readonly state: DesktopChatModelStatusState };
 }
 
+/** The largest model step number and character count a `model-progress` frame carries. */
+export const DESKTOP_CHAT_MODEL_PROGRESS_MAX = 1_000_000_000;
+
+/**
+ * How far the model has got in the turn's current step (Codex review 2026-12-12): `step` counts the
+ * turn's model calls from 1 (each tool round is one), `chars` the characters the model produced in
+ * that step so far, answer and reasoning alike. Counts only, never text, sent at most twice a
+ * second, so the Chat's speed indicator measures the model and not the redaction's paragraph
+ * buffering or a tool round that publishes its answer only at its end.
+ */
+export interface DesktopChatStreamModelProgressEvent {
+  readonly event: "model-progress";
+  readonly data: { readonly step: number; readonly chars: number };
+}
+
 export interface DesktopChatStreamCancelledEvent {
   readonly event: "cancelled";
   readonly data: Readonly<Record<string, never>>;
@@ -1558,7 +1574,8 @@ export type DesktopChatStreamEvent =
   | DesktopChatStreamReadConsentEvent
   | DesktopChatStreamWriteApprovalEvent
   | DesktopChatStreamToolExchangeEvent
-  | DesktopChatStreamModelStatusEvent;
+  | DesktopChatStreamModelStatusEvent
+  | DesktopChatStreamModelProgressEvent;
 
 export type DesktopChatStreamTerminalEvent = Extract<
   DesktopChatStreamEvent,

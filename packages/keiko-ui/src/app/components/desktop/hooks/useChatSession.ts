@@ -51,6 +51,7 @@ import {
 } from "@/lib/chat-session-error";
 import type { ConversationAttachmentDescriptorWire, MemoryId } from "@oscharko-dev/keiko-contracts";
 import {
+  type DesktopChatStreamModelProgressEvent,
   type GatewayModelsResponseWire,
   MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS,
   MAX_DESKTOP_CHAT_INPUT_BYTES,
@@ -83,6 +84,9 @@ import {
   updateChat,
 } from "@/lib/api";
 import type { SseDonePayload, SseErrorPayload } from "@/lib/api";
+
+/** Counts only: the model step of a live streamed turn and the characters it produced so far. */
+export type ChatModelProgressView = DesktopChatStreamModelProgressEvent["data"];
 import { forgetMemory, loadMemoryAutonomyMode } from "@/lib/memory-session-api";
 import {
   GATEWAY_CONFIG_UPDATED_EVENT,
@@ -1794,6 +1798,11 @@ export interface UseChatSessionResult {
    * first answer text (owner decision 2026-12-12): the Chat says calmly that Keiko keeps trying.
    */
   readonly modelServiceRetrying?: boolean | undefined;
+  /**
+   * How far the model got in the live streamed turn's current step (counts only, Codex review
+   * 2026-12-12): the speed indicator measures it instead of the text the Chat shows.
+   */
+  readonly modelProgress?: ChatModelProgressView | undefined;
   models: ModelCapability[];
   /** True when the server catalog contains configured models, even if none is conversation-ready. */
   readonly configuredModelsAvailable?: boolean | undefined;
@@ -3805,6 +3814,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ChatMessage | undefined
   >();
   const [modelServiceRetrying, setModelServiceRetrying] = useState(false);
+  const [modelProgress, setModelProgress] = useState<ChatModelProgressView | undefined>(undefined);
   const draftRevisionRef = useRef(0);
   const onDraftReplaced = useCallback((): void => {
     draftRevisionRef.current += 1;
@@ -4187,7 +4197,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     sendStatusRef.current = next;
     setSendStatus(next);
     // A retry notice belongs to the request that saw it; no later request inherits it.
-    if (!isInFlight(next)) setModelServiceRetrying(false);
+    if (!isInFlight(next)) {
+      setModelServiceRetrying(false);
+      setModelProgress(undefined);
+    }
     if (!wasInFlight || isInFlight(next)) return;
     for (const release of sendSlotWaitersRef.current) release();
     sendSlotWaitersRef.current.clear();
@@ -4911,6 +4924,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ): import("@/lib/api").StreamHandlers => {
       let statusFlippedToStreaming = false;
       setModelServiceRetrying(false);
+      setModelProgress(undefined);
       // GEN-PERF-CHAT-007 — coalesce streamed token deltas. Each onToken appends to a buffer and
       // schedules (at most) one requestAnimationFrame; the frame applies the whole accumulated
       // buffer in ONE setStreamingAssistantMessage. This collapses a burst of N tokens landing in
@@ -4945,6 +4959,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         onModelStatus: (modelStatus): void => {
           if (isSupersededOrAborted(chatId, signal)) return;
           setModelServiceRetrying(modelStatus === "retrying");
+        },
+        onModelProgress: (progress): void => {
+          if (isSupersededOrAborted(chatId, signal)) return;
+          setModelProgress(progress);
         },
         onWriteApproval: (event): void => {
           if (isSupersededOrAborted(chatId, signal) || event.approval.chatId !== chatId) return;
@@ -6446,6 +6464,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       messages: state.messages,
       streamingAssistantMessage,
       modelServiceRetrying: modelServiceRetrying && sendStatus === "contacting",
+      modelProgress: isInFlight(sendStatus) ? modelProgress : undefined,
       models: state.models,
       configuredModelsAvailable: state.configuredModelsAvailable,
       configuredModelIds: state.configuredModelIds,
@@ -6507,6 +6526,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       state.messages,
       streamingAssistantMessage,
       modelServiceRetrying,
+      modelProgress,
       state.models,
       state.configuredModelsAvailable,
       state.configuredModelIds,

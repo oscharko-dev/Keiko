@@ -54,6 +54,7 @@ import {
   type GroundingLimits,
   type HybridGroundedAnswer,
   type LocalKnowledgeEvidenceCitation,
+  DESKTOP_CHAT_MODEL_PROGRESS_MAX,
 } from "./bff-wire.js";
 import {
   CONTEXT_ENGINEERING_SCHEMA_VERSION,
@@ -596,6 +597,27 @@ describe("desktop chat BFF wire contracts", () => {
     ]) {
       expect(isDesktopChatStreamEvent({ event: "model-status", data })).toBe(false);
     }
+  });
+
+  // Codex review 2026-12-12: model progress is counts only, bounded, and nothing else passes.
+  it("accepts only a well-formed, count-only model-progress frame", () => {
+    for (const data of [
+      { step: 1, chars: 0 },
+      { step: 3, chars: 4096 },
+      { step: DESKTOP_CHAT_MODEL_PROGRESS_MAX, chars: DESKTOP_CHAT_MODEL_PROGRESS_MAX },
+    ])
+      expect(isDesktopChatStreamEvent({ event: "model-progress", data })).toBe(true);
+    for (const data of [
+      null,
+      {},
+      { step: 0, chars: 1 },
+      { step: 1, chars: -1 },
+      { step: 1.5, chars: 1 },
+      { step: 1, chars: DESKTOP_CHAT_MODEL_PROGRESS_MAX + 1 },
+      { step: "1", chars: 1 },
+      { step: 1, chars: 1, text: "leak" },
+    ])
+      expect(isDesktopChatStreamEvent({ event: "model-progress", data })).toBe(false);
   });
 
   it("pins terminal SSE events as an exhaustive subset", () => {

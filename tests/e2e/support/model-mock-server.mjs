@@ -112,8 +112,9 @@ function streamTokens(content) {
 
 // A paced answer for the slow-gateway journey (owner decision 2026-12-12): a request whose prompt
 // carries `KEIKO_E2E_PACED delay=<ms> cps=<characters per second> chars=<count>` waits `delay` before
-// its first token and then streams `chars` characters at `cps`, like a gateway at peak hours.
-const PACED_PATTERN = /KEIKO_E2E_PACED delay=(\d+) cps=(\d+) chars=(\d+)/u;
+// its first token and then streams `chars` characters at `cps`, like a gateway at peak hours. A
+// trailing ` paragraph=one` streams one long paragraph, which the BFF publishes only at its end.
+const PACED_PATTERN = /KEIKO_E2E_PACED delay=(\d+) cps=(\d+) chars=(\d+)( paragraph=one)?/u;
 // `KEIKO_E2E_BUSY id=<id> times=<n>` answers the first `n` requests of that id with 503 and a short
 // Retry-After, as an overloaded gateway does, before it answers.
 const BUSY_PATTERN = /KEIKO_E2E_BUSY id=(\w+) times=(\d+)/u;
@@ -134,7 +135,12 @@ function lastUserText(rawRequest) {
 function pacedRequest(rawRequest) {
   const match = PACED_PATTERN.exec(lastUserText(rawRequest));
   if (match === null) return undefined;
-  return { delayMs: Number(match[1]), cps: Number(match[2]), chars: Number(match[3]) };
+  return {
+    delayMs: Number(match[1]),
+    cps: Number(match[2]),
+    chars: Number(match[3]),
+    oneParagraph: match[4] !== undefined,
+  };
 }
 
 function answersBusy(res, rawRequest) {
@@ -151,8 +157,8 @@ function answersBusy(res, rawRequest) {
 
 // Short paragraphs: the BFF publishes streamed text at paragraph boundaries, so a slow stream
 // must cross one every second or so for the visible answer (and the speed meter) to move.
-function pacedText(chars) {
-  const paragraph = "Keiko waits.\n\n";
+function pacedText(chars, oneParagraph) {
+  const paragraph = oneParagraph ? "Keiko waits. " : "Keiko waits.\n\n";
   return paragraph.repeat(Math.ceil(chars / paragraph.length)).slice(0, chars);
 }
 
@@ -163,7 +169,7 @@ function streamPacedCompletion(res, paced) {
     connection: "keep-alive",
   });
   res.write(chunkFrame({ role: "assistant", content: "" }));
-  const text = pacedText(paced.chars);
+  const text = pacedText(paced.chars, paced.oneParagraph);
   const slice = Math.max(1, Math.round((paced.cps * PACED_SLICE_MS) / 1000));
   let offset = 0;
   const sendSlice = () => {

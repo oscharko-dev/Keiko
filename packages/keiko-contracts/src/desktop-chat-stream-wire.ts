@@ -18,6 +18,7 @@ import {
 } from "./chat-tool-authority.js";
 import {
   DESKTOP_CHAT_MODEL_STATUS_STATES,
+  DESKTOP_CHAT_MODEL_PROGRESS_MAX,
   CHAT_TOOL_BATCH_TOOL_NAME,
   isChatToolBatchProgress,
   type ChatToolExchange,
@@ -37,6 +38,24 @@ function isDesktopChatModelStatusData(data: unknown): boolean {
     isWireRecord(data) &&
     exactKeys(data, ["state"], "data").length === 0 &&
     (DESKTOP_CHAT_MODEL_STATUS_STATES as readonly unknown[]).includes(data.state)
+  );
+}
+
+function isProgressCount(value: unknown, minimum: number): boolean {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= minimum &&
+    value <= DESKTOP_CHAT_MODEL_PROGRESS_MAX
+  );
+}
+
+function isDesktopChatModelProgressData(data: unknown): boolean {
+  return (
+    isWireRecord(data) &&
+    exactKeys(data, ["step", "chars"], "data").length === 0 &&
+    isProgressCount(data.step, 1) &&
+    isProgressCount(data.chars, 0)
   );
 }
 
@@ -239,6 +258,8 @@ export function isDesktopChatStreamEvent(value: unknown): value is DesktopChatSt
       return isDesktopChatDoneData(data);
     case "model-status":
       return isDesktopChatModelStatusData(data);
+    case "model-progress":
+      return isDesktopChatModelProgressData(data);
     default:
       return false;
   }

@@ -422,4 +422,8 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   measured on its own, from the request or the tool result it follows; the rate holds still while
   the text pauses, and the pill hides after four quiet seconds, so a tool call or a thinking pause
   never reads as a slow model. Slow MCP servers are shown on their tool call, never in this
-  indicator.
+  indicator. In Chat the rate follows the model's own output, not the published text: the gateway
+  counts the characters the provider streams (answer, reasoning, tool-call arguments) before
+  redaction holds a paragraph back, and the turn's stream carries those counts per model step as
+  `model-progress` frames (counts only, at most twice a second), so one long paragraph or a tool
+  round that publishes only at its end still shows the model's speed.

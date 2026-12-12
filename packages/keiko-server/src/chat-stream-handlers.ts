@@ -34,6 +34,11 @@ import { logChatResponseMessages } from "./chat-activity.js";
 
 import { startSseHeartbeat, openSseResponse } from "./sse.js";
 import { chatModelWaitTrace } from "./chat-model-wait.js";
+import {
+  withChatModelProgress,
+  type ChatModelProgress,
+  type ChatModelSteps,
+} from "./chat-model-progress.js";
 import { recordSseStreamFrame, whenSseWritable, writeSseFrame } from "./sse-write.js";
 import {
   STREAMING,
@@ -555,11 +560,12 @@ async function streamWindowAttempt(
     admitted.gatewayTurn.currentUserMessageId,
     deps.markdownSkillAuthority,
   );
+  const callStream = countedCallStream(ctx, admitted.callStream, run.controller);
   const stream =
     admitted.toolTurn === undefined
-      ? admitted.callStream(request, run.controller.signal)
+      ? callStream(request, run.controller.signal)
       : admitted.toolTurn.stream(
-          admitted.callStream,
+          callStream,
           request,
           run.controller.signal,
           run.attempt.retryFollows,
@@ -568,6 +574,49 @@ async function streamWindowAttempt(
     assembly,
     turn: await streamConversation(ctx, deps, stream, run.controller, run.termination),
   };
+}
+
+// The turn's model calls, each counted for the Chat's speed indicator (`model-progress` frames).
+function countedCallStream(
+  ctx: RouteContext,
+  callStream: AdmittedDesktopChatStream["callStream"],
+  controller: AbortController,
+): AdmittedDesktopChatStream["callStream"] {
+  return withChatModelProgress(
+    callStream,
+    (progress) => {
+      writeModelProgressFrame(ctx, controller, progress);
+    },
+    turnModelSteps(controller),
+  );
+}
+
+// Every attempt of one turn shares its controller, so a context-window retry continues the count.
+const modelSteps = new WeakMap<AbortController, ChatModelSteps>();
+function turnModelSteps(controller: AbortController): ChatModelSteps {
+  let steps = modelSteps.get(controller);
+  if (steps === undefined) {
+    steps = { count: 0 };
+    modelSteps.set(controller, steps);
+  }
+  return steps;
+}
+
+// One `model-progress` frame (counts only); nothing once the turn was cancelled or its stream went
+// away. A frame the stream could not take is dropped: the next one carries the newer count.
+function writeModelProgressFrame(
+  ctx: RouteContext,
+  controller: AbortController,
+  progress: ChatModelProgress,
+): void {
+  if (controller.signal.aborted || isDetachedRequestResponse(ctx.res)) return;
+  writeSseFrame(
+    ctx.res,
+    sseMessage({ event: "model-progress", data: { step: progress.step, chars: progress.chars } }),
+    controller,
+    undefined,
+    ctx.correlationId,
+  );
 }
 
 // One `model-status` frame on the turn's stream; nothing once the turn was cancelled or its stream

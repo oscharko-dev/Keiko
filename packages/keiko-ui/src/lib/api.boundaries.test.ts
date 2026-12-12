@@ -477,6 +477,45 @@ describe("API BFF boundary helpers", () => {
     }
   });
 
+  it("passes count-only model progress on and rejects a frame that carries more", async () => {
+    const request = { chatId: "chat-1", projectPath: "/repo", content: "hi", modelId: "model-a" };
+    const frames = (data: string): string =>
+      ["event: model-progress", `data: ${data}`, "event: token", 'data: {"text":"Hi"}', ""].join(
+        "\n",
+      );
+    const handlers = (): {
+      readonly onToken: () => void;
+      readonly onDone: () => void;
+      readonly onError: () => void;
+      readonly onCancelled: () => void;
+      readonly onModelProgress: ReturnType<typeof vi.fn<(progress: unknown) => void>>;
+    } => ({
+      onToken: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+      onCancelled: vi.fn(),
+      onModelProgress: vi.fn<(progress: unknown) => void>(),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(streamResponse(frames('{"step":2,"chars":640}')))),
+    );
+    const accepted = handlers();
+    await sendDesktopChatStream(request, new AbortController().signal, accepted);
+    expect(accepted.onModelProgress.mock.calls).toEqual([[{ step: 2, chars: 640 }]]);
+    for (const data of ['{"step":0,"chars":1}', '{"step":1,"chars":1,"text":"leak"}']) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => Promise.resolve(streamResponse(frames(data)))),
+      );
+      const refused = handlers();
+      await expect(
+        sendDesktopChatStream(request, new AbortController().signal, refused),
+      ).rejects.toThrow("invalid event");
+      expect(refused.onModelProgress).not.toHaveBeenCalled();
+    }
+  });
+
   it("allows explicit capability fallback but preserves ambiguous null-body failures", async () => {
     vi.stubGlobal(
       "fetch",

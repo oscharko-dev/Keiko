@@ -105,6 +105,23 @@ test("shows a fast model's speed in green", async ({ page, request }) => {
   await expect(pill).toBeHidden({ timeout: 30_000 });
 });
 
+// Codex review 2026-12-12: the indicator measures the model's own progress, so one long paragraph
+// that the BFF publishes only at its end still shows the model's speed while it streams.
+test("shows the model's speed while one long paragraph is still held back", async ({
+  page,
+  request,
+}) => {
+  const chat = await openChat(page, request, "Long paragraph");
+  await send(
+    chat,
+    "KEIKO_E2E_PACED delay=300 cps=160 chars=2400 paragraph=one Explain the module in one paragraph.",
+  );
+  const pill = chat.locator("[data-model-speed]");
+  await expect(pill).toHaveAttribute("data-level", "fast", { timeout: 10_000 });
+  await expect(chat.getByText("Keiko waits. Keiko waits.")).toHaveCount(0);
+  await expect(pill).toBeHidden({ timeout: 30_000 });
+});
+
 test("says at once that Keiko keeps trying while the gateway is overloaded", async ({
   page,
   request,
