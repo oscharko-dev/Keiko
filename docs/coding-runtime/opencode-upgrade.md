@@ -72,6 +72,14 @@ The owner's steps:
 3. For each package: `node scripts/opencode-runtime-approval.mjs sign <package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex>`.
    Then check it with `verify <package-dir>`, and publish the package with a new version.
 
+Take the protocol surface digest from the upgrade report, never type it by hand. The script
+refuses a digest that differs from the pin's, and Keiko checks the live service against the pin's
+digest before every run anyway.
+
+An approval does not expire, and nothing orders signed approvals among themselves. An approval
+once signed stays valid for any package that carries exactly its bytes. To withdraw one, ship a
+Keiko release that trusts a new key. Sign only what you would let every installation run.
+
 The scratch branch is never merged. The next regular upgrade moves the pin as described in this
 page, and that Keiko release no longer needs the signed approval.
 

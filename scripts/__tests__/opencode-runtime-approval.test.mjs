@@ -49,8 +49,7 @@ function deps(overrides = {}) {
     treeDigest: computePortableSidecarPayloadTreeDigest,
     platform: "darwin",
     now: () => new Date("2026-12-12T06:00:00.000Z"),
-    readKey: () =>
-      stored === undefined ? { kind: "not-found" } : { kind: "found", secret: stored },
+    readKey: () => (stored === undefined ? { kind: "absent" } : { kind: "found", secret: stored }),
     writeKey: (secret) => {
       stored = secret;
       return true;
@@ -77,6 +76,13 @@ describe("opencode-runtime-approval", () => {
     expect(printed.join("\n")).not.toContain(stored.secret);
     expect(() => keygen(owner)).toThrow(/already exists/u);
     expect(() => keygen(deps({ platform: "linux" }))).toThrow(/macOS keychain/u);
+    let written = false;
+    const locked = deps({
+      readKey: () => ({ kind: "unavailable" }),
+      writeKey: () => (written = true),
+    });
+    expect(() => keygen(locked)).toThrow(/did not answer/u);
+    expect(written).toBe(false);
   });
 
   it("signs a package that Keiko then admits with the owner's public key", () => {

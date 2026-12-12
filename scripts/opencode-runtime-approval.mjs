@@ -67,16 +67,20 @@ function sha256File(path) {
 
 function regularFile(path) {
   const status = lstatSync(path, { throwIfNoEntry: false });
-  return status !== undefined && status.isFile();
+  return status?.isFile() === true;
 }
 
 /** Creates the owner key in the keychain; returns the public half, never the private one. */
 export function keygen(deps) {
   if (deps.platform !== "darwin")
     throw new Error("keygen stores the key in the macOS keychain; run it on the Mac");
-  if (deps.readKey().kind === "found") {
+  // Only a keychain that answered "no such item" may get a key: a locked or unanswering keychain
+  // could still hold the owner key, and the write below would replace it.
+  const existing = deps.readKey().kind;
+  if (existing === "found") {
     throw new Error("an owner key already exists in the keychain; it was not replaced");
   }
+  if (existing !== "absent") throw new Error("the keychain did not answer; nothing was changed");
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   // One line, so the keychain's two stdin reads see the whole value.
   const secret = privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");

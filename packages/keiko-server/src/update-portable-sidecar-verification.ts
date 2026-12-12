@@ -11,7 +11,9 @@ import {
   signatureKind,
 } from "./update-portable-staging-shared.js";
 import { OPEN_CODE_V2_PROTOCOL_SURFACE_ALGORITHM } from "./coding-runtime/opencodeProtocolSurface.js";
-import { openCodeRuntimeVersionPin } from "./coding-runtime/opencodeRuntimeVersions.js";
+// The portable release names only compiled pins: an owner-signed npm-lane admission (#4679) never
+// widens what a release-signed desktop payload may carry.
+import { openCodeRuntimeVersionPin } from "@oscharko-dev/keiko-contracts/runtime/opencode-runtime-pins";
 import {
   evaluationAttestationDeclaredNegative,
   platformCheckKeys,

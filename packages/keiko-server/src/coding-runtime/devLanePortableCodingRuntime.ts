@@ -23,8 +23,14 @@ import { productionUpdateFacts } from "../update-install-mode.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
-import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
-import { npmLaneApprovalForPackage } from "./opencodeRuntimeAdmission.js";
+import {
+  forgetSignedOpenCodeRuntimes,
+  openCodeRuntimeVersionPin,
+} from "./opencodeRuntimeVersions.js";
+import {
+  npmLaneApprovalForPackage,
+  rememberVerifiedSignedRuntime,
+} from "./opencodeRuntimeAdmission.js";
 import {
   NPM_LANE_RETIRED_EXECUTABLE_TREES,
   NPM_LANE_RUNTIME_APPROVALS,
@@ -215,7 +221,18 @@ export function discoverNpmLaneOpenCode(
       correlationId: input.correlationId,
       trustedKeys: input.runtimeApprovalTrustedKeys,
     });
-    return discoverNpmLanePackage(runtimeRoot, target, admitted, input.npmLaneRetiredTrees);
+    // The latest discovery decides: a version admitted earlier stays approved only while the
+    // package that carries it still verifies.
+    forgetSignedOpenCodeRuntimes();
+    if (admitted.signedPin !== undefined) rememberVerifiedSignedRuntime(admitted.signedPin);
+    const discovery = discoverNpmLanePackage(
+      runtimeRoot,
+      target,
+      admitted.approval,
+      input.npmLaneRetiredTrees,
+    );
+    if (discovery.outcome !== "activated") forgetSignedOpenCodeRuntimes();
+    return discovery;
   } catch (error) {
     // A verification that cannot be completed (an unreadable file, a directory that changed under
     // the walk) is a refusal, and the reason it could not be completed is evidence of its own.

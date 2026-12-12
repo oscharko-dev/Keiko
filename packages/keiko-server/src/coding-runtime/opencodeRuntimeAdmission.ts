@@ -20,13 +20,14 @@ import {
   verifyOpenCodeRuntimeApproval,
   type OpenCodeRuntimeApprovalTrustedKey,
 } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { NpmLaneOpenCodeTarget, NpmLaneRuntimeApproval } from "./npmLaneRuntimeApprovals.js";
 import {
   openCodeRuntimeVersionPin,
   rememberSignedOpenCodeRuntime,
+  type OpenCodeRuntimeVersionPin,
 } from "./opencodeRuntimeVersions.js";
 
 /** Where a runtime package carries its signed approval, beside the payload it approves. */
@@ -251,12 +252,26 @@ export interface OpenCodeRuntimeAdmissionInput {
 }
 
 function readApprovalDocument(path: string): unknown {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat === undefined) return undefined;
-  if (!stat.isFile() || stat.size > OPENCODE_RUNTIME_APPROVAL_MAX_BYTES) {
-    throw new TypeError("runtime approval is not a bounded regular file");
+  let descriptor: number;
+  try {
+    // No link is followed, and the bound is enforced on the bytes actually read.
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
   }
-  return JSON.parse(readFileSync(path, "utf8")) as unknown;
+  try {
+    if (!fstatSync(descriptor).isFile())
+      throw new TypeError("runtime approval is not a regular file");
+    const buffer = Buffer.alloc(OPENCODE_RUNTIME_APPROVAL_MAX_BYTES + 1);
+    const length = readSync(descriptor, buffer, 0, buffer.length, 0);
+    if (length > OPENCODE_RUNTIME_APPROVAL_MAX_BYTES) {
+      throw new TypeError("runtime approval exceeds its bound");
+    }
+    return JSON.parse(buffer.subarray(0, length).toString("utf8")) as unknown;
+  } finally {
+    closeSync(descriptor);
+  }
 }
 
 type ApprovalDocument =
@@ -290,29 +305,46 @@ function verifiedBody(input: OpenCodeRuntimeAdmissionInput, document: unknown): 
   return refusal === undefined ? { ok: true, body } : { ok: false, reason: refusal };
 }
 
+/** The approval a package is judged by, and the pin a signed admission asks to remember. */
+export interface NpmLanePackageApproval {
+  readonly approval: NpmLaneRuntimeApproval;
+  readonly signedPin?: OpenCodeRuntimeVersionPin | undefined;
+}
+
 /**
  * The approval a runtime package is verified against. Without an approval file it is the compiled
  * one. A signed approval that holds replaces only the OpenCode identity (version, payload, license,
  * SBOM, raw schema) and keeps every compiled helper pin; one that does not hold is logged and the
- * compiled approval stays, so the package is judged exactly as before.
+ * compiled approval stays, so the package is judged exactly as before. The signed pin is returned,
+ * not remembered: only a package whose bytes then verify may make its version approved
+ * ({@link rememberVerifiedSignedRuntime}).
  */
 export function npmLaneApprovalForPackage(
   input: OpenCodeRuntimeAdmissionInput,
-): NpmLaneRuntimeApproval {
+): NpmLanePackageApproval {
   const read = approvalDocument(input.runtimeRoot);
-  if (read.kind === "absent") return input.compiled;
+  if (read.kind === "absent") return { approval: input.compiled };
   const verified =
     read.kind === "read"
       ? verifiedBody(input, read.document)
       : ({ ok: false, reason: "unreadable" } as const);
   if (!verified.ok) {
     recordAdmission(input.log, input.correlationId, verified.reason);
-    return input.compiled;
+    return { approval: input.compiled };
   }
   const { body } = verified;
   const compiledPin = openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION);
-  rememberSignedOpenCodeRuntime(
-    {
+  recordAdmission(input.log, input.correlationId, undefined);
+  return {
+    approval: {
+      ...input.compiled,
+      upstreamVersion: body.upstream.version,
+      protocolSchemaSha256: body.upstream.rawSchemaSha256,
+      executableTreeSha256: body.payload.executableTreeSha256,
+      licenseSha256: body.payload.licenseSha256,
+      sbomSha256: body.payload.sbomSha256,
+    },
+    signedPin: {
       version: body.upstream.version,
       tag: body.upstream.tag,
       commit: body.upstream.commit,
@@ -322,15 +354,10 @@ export function npmLaneApprovalForPackage(
         ? {}
         : { decidesNestedEffects: compiledPin.decidesNestedEffects }),
     },
-    OPENCODE_PINNED_VERSION,
-  );
-  recordAdmission(input.log, input.correlationId, undefined);
-  return {
-    ...input.compiled,
-    upstreamVersion: body.upstream.version,
-    protocolSchemaSha256: body.upstream.rawSchemaSha256,
-    executableTreeSha256: body.payload.executableTreeSha256,
-    licenseSha256: body.payload.licenseSha256,
-    sbomSha256: body.payload.sbomSha256,
   };
+}
+
+/** Makes a signed version approved once the package carrying it verified completely. */
+export function rememberVerifiedSignedRuntime(pin: OpenCodeRuntimeVersionPin): void {
+  rememberSignedOpenCodeRuntime(pin, OPENCODE_PINNED_VERSION);
 }

@@ -243,6 +243,19 @@ describe("owner-signed OpenCode runtime admission", () => {
       outcome: "refused",
       reason: "payload-tampered",
     });
+    // A signature alone never makes a version approved: its bytes must verify too.
+    expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
+  });
+
+  it("keeps a signed version approved only while the latest discovery verifies its package", () => {
+    const signer = owner();
+    const target = install();
+    placeApproval(target, signed(signer.privateKeyPem));
+    expect(discover(target, [signer.key]).outcome).toBe("activated");
+    expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(true);
+    rmSync(join(target.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE));
+    expect(discover(target, [signer.key]).outcome).toBe("refused");
+    expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
   });
 
   it.each<[string, (privateKeyPem: string, trusted: string) => unknown, string]>([
@@ -404,6 +417,7 @@ describe("approval body and version order", () => {
       undefined,
       [],
       { ...approvalBody(), schemaVersion: 2 },
+      JSON.parse(`{"__proto__": {"x": 1}, ${JSON.stringify(approvalBody()).slice(1)}`) as unknown,
       { ...approvalBody(), kind: "other" },
       { ...approvalBody(), target: "linux-x64" },
       { ...approvalBody(), packageName: "" },
