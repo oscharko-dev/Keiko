@@ -1095,13 +1095,14 @@ async function prepareDesktopChatProviderStream(
   return callStream;
 }
 
-// #4673: every streamed provider call, tool rounds and context-window retries included, first
-// re-checks the admitted browser session without renewing it, on every physical attempt. An ended session cancels the turn
-// before the model is reached; the refusal is recorded on the request's correlation.
 // The streams the session guard refused: their turn settles like every ended-session turn, by
 // whether an attempt already reached the provider, not by the abort the refusal raised.
 const sessionEndedStreams = new WeakSet<AbortController>();
 
+// #4673: every streamed provider call, tool rounds and context-window retries included, first
+// re-checks the admitted browser session without renewing it, on every physical attempt. An ended
+// session cancels the turn before the model is reached; the refusal is recorded on the request's
+// correlation.
 function sessionGuardedStreamCall(
   call: StreamCall,
   deps: UiHandlerDeps,

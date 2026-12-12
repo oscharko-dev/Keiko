@@ -355,6 +355,32 @@ describe("startRegistryEgressProxy", () => {
     expect(readdirSync(parent)).toEqual(["elsewhere"]);
   });
 
+  it("keeps the protection failure beside a removal that fails too", () => {
+    const parent = userconfigParent();
+    const refusal = new Error("icacls refused");
+    const removal = new Error("folder locked");
+    let thrown: unknown;
+    try {
+      writeRegistryEgressUserconfig(
+        parent,
+        { url: "http://127.0.0.1:4873", credential: "b".repeat(64) },
+        {
+          platform: "win32",
+          protectDirectory: () => {
+            throw refusal;
+          },
+          removeDirectory: () => {
+            throw removal;
+          },
+        },
+      );
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect((thrown as AggregateError).errors).toEqual([refusal, removal]);
+  });
+
   it("leaves a POSIX user configuration to its owner-only modes", () => {
     const parent = userconfigParent();
     const protectDirectory = vi.fn();

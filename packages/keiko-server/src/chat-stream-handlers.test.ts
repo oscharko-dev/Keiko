@@ -3000,15 +3000,21 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
-  it.each([false, true])(
-    "leaves no state for a streamed turn refused before its first attempt (canonical=%s)",
-    async (canonical) => {
+  it.each([
+    { canonical: false, admitted: 0 },
+    { canonical: true, admitted: 0 },
+    { canonical: false, admitted: 1 },
+    { canonical: true, admitted: 1 },
+  ] as const)(
+    "settles a streamed turn refused after $admitted admitted attempts as cancelled (canonical=$canonical)",
+    async ({ canonical, admitted }) => {
       const chatId = seedChat();
       let live = true;
       const model: ModelPort = {
         call: (): Promise<NormalizedResponse> => Promise.resolve(normalizedResponse("never")),
         async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
-          live = false; // the session ends before the answer's first attempt is admitted
+          if (admitted > 0) request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          live = false; // the session ends before the next attempt is admitted
           request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
           yield await Promise.resolve({ type: "done", response: normalizedResponse("never") });
         },
@@ -3028,7 +3034,8 @@ describe("desktop chat SSE streaming handler", () => {
           expect(failTurn).toHaveBeenCalledWith(chatId, "first-attempt-refused", "cancelled");
           expect(failTurn).not.toHaveBeenCalledWith(chatId, "first-attempt-refused", "failed");
         } else {
-          expect(store.listMessages(chatId)).toHaveLength(0);
+          // A turn that reached the provider keeps its user row; one that never did leaves none.
+          expect(store.listMessages(chatId)).toHaveLength(admitted);
         }
       });
       failTurn.mockRestore();

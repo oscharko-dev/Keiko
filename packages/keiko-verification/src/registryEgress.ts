@@ -112,6 +112,8 @@ export interface RegistryEgressUserconfigOptions {
   readonly securityLogSink?: SecurityLogSink | undefined;
   /** Test seam: Keiko's owner-private DACL primitive. */
   readonly protectDirectory?: typeof protectWindowsOwnerPrivateFile | undefined;
+  /** Test seam: removes the folder of a user configuration that could not be written. */
+  readonly removeDirectory?: ((directory: string) => void) | undefined;
 }
 
 /**
@@ -137,11 +139,19 @@ export function writeRegistryEgressUserconfig(
     assertPlainDirectory(directory);
     const url = authenticatedProxyUrl(proxy);
     writeFileSync(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, { mode: 0o600, flag: "wx" });
+    // Checked again after the write: a swap between the check and the write fails closed, so npm
+    // never runs on a credential that went elsewhere. A process of the same OS user can still race
+    // both checks; the folder's owner-private DACL keeps every other account out of it.
+    assertPlainDirectory(directory);
   } catch (error) {
-    removeUnwrittenUserconfig(directory, error);
+    removeUnwrittenUserconfig(directory, error, options.removeDirectory ?? removeFolder);
     throw error;
   }
   return userconfig;
+}
+
+function removeFolder(directory: string): void {
+  rmSync(directory, { recursive: true, force: true });
 }
 
 // The folder the credential goes into must still be the one `mkdtemp` made: a link or junction put
@@ -155,9 +165,13 @@ function assertPlainDirectory(directory: string): void {
 
 // Removes the folder of a user configuration that could not be written; a removal that fails too is
 // thrown beside the write's failure, never in its place.
-function removeUnwrittenUserconfig(directory: string, error: unknown): void {
+function removeUnwrittenUserconfig(
+  directory: string,
+  error: unknown,
+  remove: (directory: string) => void,
+): void {
   try {
-    rmSync(directory, { recursive: true, force: true });
+    remove(directory);
   } catch (cleanupError) {
     throw new AggregateError([error, cleanupError], "registry-egress-userconfig-cleanup-failed", {
       cause: cleanupError,
