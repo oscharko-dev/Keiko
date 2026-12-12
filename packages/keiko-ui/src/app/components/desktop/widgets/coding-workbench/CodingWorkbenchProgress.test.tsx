@@ -1,9 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { CodingWorkbenchProgress } from "./CodingWorkbenchProgress";
 import { PanelTitle } from "./CodingWorkbenchPanelTitle";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 
 // #3637: `focusDecision` (CodingWorkbenchProgress.tsx) scrolls the target heading into view and
 // calls `.focus()` on it by a fixed id, but an ordinary `<h3>` is never focusable. Reproduces each
@@ -76,5 +78,38 @@ describe("CodingWorkbenchProgress decision focus (#3637)", () => {
     await user.click(screen.getByRole("button", { name: "Answer question" }));
 
     expect(screen.getByRole("heading", { name: "Question from the run" })).toHaveFocus();
+  });
+});
+
+// #4681: with two Workbenches open, "Answer question" in Workbench 2 focused Workbench 1's question,
+// because every Workbench rendered the same fixed heading id.
+describe("CodingWorkbenchProgress with several Workbenches open", () => {
+  it("focuses the question of its own Workbench, never another one's", async () => {
+    const user = userEvent.setup();
+    const workbench = (slot: number): ReactNode => (
+      <WorkbenchSlotProvider slot={slot}>
+        <section aria-label={`Workbench ${String(slot + 1)}`}>
+          <CodingWorkbenchProgress state="running" review={false} questions={1} starting={false} />
+          <PanelTitle eyebrow="Eyebrow" id="coding-workbench-questions-title" focusable>
+            {`Question ${String(slot + 1)}`}
+          </PanelTitle>
+        </section>
+      </WorkbenchSlotProvider>
+    );
+    render(
+      <>
+        {workbench(0)}
+        {workbench(1)}
+      </>,
+    );
+
+    const second = screen.getByRole("region", { name: "Workbench 2" });
+    await user.click(within(second).getByRole("button"));
+
+    expect(document.activeElement).toBe(
+      within(second).getByRole("heading", { name: "Question 2" }),
+    );
+    const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

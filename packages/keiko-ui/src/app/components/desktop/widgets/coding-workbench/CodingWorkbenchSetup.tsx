@@ -19,6 +19,7 @@
 // repository path and target branch" — a sentence about the wrong thing — and the refused row had no
 // exit in the product (2026-09-03 dev log). The target branch comes from the same setup form.
 
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useRepositoryBranchState,
   type RepositoryBranchState,
@@ -586,6 +587,7 @@ function SetupNotices({
   readonly status: SetupStatus;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const wid = useWorkbenchDomId();
   const tGlobal = useTranslate();
   return (
     <>
@@ -606,7 +608,7 @@ function SetupNotices({
         </p>
       ) : null}
       {status.kind === "error" ? (
-        <p className={styles.alert} role="alert" id="coding-workbench-setup-alert">
+        <p className={styles.alert} role="alert" id={wid("coding-workbench-setup-alert")}>
           <span aria-hidden="true">!</span> {alertMessage(status, t, tGlobal)}
         </p>
       ) : null}
@@ -629,13 +631,14 @@ function SetupActionRow({
   readonly onRepair: () => void;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const wid = useWorkbenchDomId();
   return (
     <div className={styles.setupActions}>
       <button
         className={cx(styles.button, styles.buttonPrimary)}
         type="submit"
         disabled={submitDisabled}
-        aria-describedby="coding-workbench-setup-help"
+        aria-describedby={wid("coding-workbench-setup-help")}
       >
         {submitLabel(status, t)}
       </button>
@@ -644,7 +647,7 @@ function SetupActionRow({
           className={styles.button}
           type="button"
           onClick={onRepair}
-          aria-describedby="coding-workbench-setup-alert"
+          aria-describedby={wid("coding-workbench-setup-alert")}
         >
           {t("codingWorkbench.setup.repairAndBind")}
         </button>
@@ -723,6 +726,7 @@ interface SetupCardProps {
 
 function SetupCard(props: SetupCardProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   return (
     <section className={styles.card} aria-label={t("codingWorkbench.setup.title")}>
       <PanelTitle eyebrow={t("codingWorkbench.setup.eyebrow")} id="coding-workbench-setup-title">
@@ -736,7 +740,7 @@ function SetupCard(props: SetupCardProps): ReactNode {
       />
       <form onSubmit={props.actions.onSubmit}>
         {props.repositoryControls}
-        <p id="coding-workbench-setup-help" className={styles.helpText}>
+        <p id={wid("coding-workbench-setup-help")} className={styles.helpText}>
           {t(props.folderMode ? "codingWorkbench.setup.folderHelp" : "codingWorkbench.setup.help")}
         </p>
         <SetupActionRow

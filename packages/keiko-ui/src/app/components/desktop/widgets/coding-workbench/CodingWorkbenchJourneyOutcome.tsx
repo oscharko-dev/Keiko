@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useEffect, type ReactNode } from "react";
 import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
 import type { JourneyOutcome } from "@oscharko-dev/keiko-contracts/runtime/git-journey-outcome";
@@ -332,12 +333,13 @@ function ProposeReadyButton({
   readonly state: JourneyProposeState;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   return (
     <button
       type="button"
       className={common.button}
       disabled={busy || !state.canPropose}
-      aria-describedby={state.pending ? "journey-propose-ready-pending" : undefined}
+      aria-describedby={state.pending ? wid("journey-propose-ready-pending") : undefined}
       onClick={state.propose}
     >
       {t("codingWorkbench.journey.proposeReady")}
@@ -389,11 +391,16 @@ function JourneyActionFeedback({
   readonly pending: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   return (
     <>
       {ready && <p className={common.helpText}>{t("codingWorkbench.journey.readyHelp")}</p>}
       {pending && (
-        <output id="journey-propose-ready-pending" aria-live="polite" className={common.helpText}>
+        <output
+          id={wid("journey-propose-ready-pending")}
+          aria-live="polite"
+          className={common.helpText}
+        >
           {t("codingWorkbench.journey.proposeReadyPending")}
         </output>
       )}

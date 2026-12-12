@@ -323,6 +323,17 @@ async function status(port: number, cookie: string, slot?: number): Promise<unkn
   return response.json();
 }
 
+async function readiness(port: number, cookie: string, slot?: number): Promise<unknown> {
+  const response = await fetch(runtimeUrl(port, "/readiness?requestedMode=governed-assist"), {
+    headers: {
+      cookie,
+      ...(slot === undefined ? {} : { [WORKBENCH_SLOT_HEADER]: String(slot) }),
+    },
+  });
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
 /** A run's sidecar calling its tool facade with its own capability, as the sandboxed runtime does. */
 function toolCall(port: number, runId: string): Promise<Response> {
   return fetch(`http://${UI_HOST}:${String(port)}/api/coding-sidecar/tool`, {
@@ -481,6 +492,17 @@ describe("parallel Coding Workbenches through the assembled BFF", () => {
     expect(second.calls.at(-1)).toBe(`reaped:${b.runId}`);
     expect(first.calls.filter((call) => call.startsWith("reaped:"))).toEqual([`reaped:${a.runId}`]);
   });
+  // Mac lab (#4681): a Workbench's readiness answers for its own run, never for the installation's
+  // first Workbench, so a Workbench with no run is not anchored to another Workbench's authority.
+  it("answers readiness for the Workbench that asks, anchored only to its own live run", async () => {
+    const { port, cookie } = await startTwoWorkbenches();
+
+    await start(port, cookie, "request-b", "/repository-b", 1);
+
+    expect(await readiness(port, cookie, 1)).toMatchObject({ liveRunAnchored: true });
+    expect(await readiness(port, cookie)).not.toHaveProperty("liveRunAnchored");
+  });
+
   // Codex review of #4681: each Workbench's live channels -- its run's event stream and its run's
   // runtime capability -- stay its own; stopping one run leaves the other's stream and capability
   // working.

@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { isCodingWorkbenchBuiltInAgent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
@@ -173,6 +174,7 @@ import {
   type ComposerHandle,
   type DraftSettlement,
 } from "./CodingWorkbenchSections";
+import { WorkbenchSection } from "./CodingWorkbenchPanelTitle";
 import {
   CodingWorkbenchSetup,
   type CodingWorkbenchSetupRuntimePosture,
@@ -2978,6 +2980,7 @@ function RuntimeControls({
   onResumeModeChange,
 }: RuntimeControlsProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   const busy = state.mutation.status === "pending";
   if (
     state.run.value?.state !== "paused" ||
@@ -2988,15 +2991,15 @@ function RuntimeControls({
   return (
     <div className={styles.runtimeControls}>
       <div className={styles.resumeModeControl}>
-        <label className={styles.resumeModeLabel} htmlFor="coding-workbench-resume-mode">
+        <label className={styles.resumeModeLabel} htmlFor={wid("coding-workbench-resume-mode")}>
           {t("codingWorkbench.controls.resumeMode.label")}
         </label>
         <select
           className={styles.resumeModeSelect}
-          id="coding-workbench-resume-mode"
+          id={wid("coding-workbench-resume-mode")}
           value={resumeMode ?? undefined}
           disabled={busy}
-          aria-describedby="coding-workbench-resume-mode-help"
+          aria-describedby={wid("coding-workbench-resume-mode-help")}
           onChange={(event): void => {
             if (isCodingWorkbenchMode(event.target.value)) {
               onResumeModeChange(event.target.value);
@@ -3009,7 +3012,7 @@ function RuntimeControls({
             </option>
           ))}
         </select>
-        <span className="sr-only" id="coding-workbench-resume-mode-help">
+        <span className="sr-only" id={wid("coding-workbench-resume-mode-help")}>
           {t("codingWorkbench.controls.resumeMode.help")}
         </span>
       </div>
@@ -3118,7 +3121,7 @@ function PermissionPrompt({
   // Less is more (#3907, owner): the card leads with what the agent wants to do and the decision.
   // Every bounded policy fact stays one click away in the collapsed details, never off the card.
   return (
-    <section className={cx(styles.card, styles.permission)} aria-labelledby="permission-title">
+    <WorkbenchSection labelledBy="permission-title" className={cx(styles.card, styles.permission)}>
       <PanelTitle eyebrow={approvalEyebrow(request, t)} id="permission-title" focusable>
         {approvalTitle(request, native ? approvalReview.review : null, branchOf(approvalReview), t)}
       </PanelTitle>
@@ -3140,7 +3143,7 @@ function PermissionPrompt({
         t={t}
       />
       <ApprovalDetails request={request} native={native} t={t} />
-    </section>
+    </WorkbenchSection>
   );
 }
 
@@ -3371,9 +3374,9 @@ export function ChangesetReviewPanel({
   const labels = diffLabels(t);
   const failureCode = review.deliveryFailure?.code;
   return (
-    <section
+    <WorkbenchSection
+      labelledBy="changeset-review-title"
       className={cx(styles.card, styles.permission)}
-      aria-labelledby="changeset-review-title"
     >
       <PanelTitle
         eyebrow={t("codingWorkbench.changesetReview.eyebrow")}
@@ -3424,7 +3427,7 @@ export function ChangesetReviewPanel({
           {t("codingWorkbench.changesetReview.deny")}
         </button>
       </div>
-    </section>
+    </WorkbenchSection>
   );
 }
 
@@ -3838,13 +3841,14 @@ function RecoveryPanel({
   composerHandle,
 }: RecoveryPanelProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   const snapshot = state.run.value;
   if (snapshot?.state !== "recovery-required") return null;
   const acknowledged = snapshot.recoveryAcknowledged === true;
   const intentEmpty = taskIntent.trim().length === 0;
   const busy = state.mutation.status === "pending";
   return (
-    <section className={cx(styles.card, styles.recovery)} aria-labelledby="recovery-title">
+    <section className={cx(styles.card, styles.recovery)} aria-labelledby={wid("recovery-title")}>
       <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id="recovery-title">
         {t("codingWorkbench.recovery.title")}
       </PanelTitle>

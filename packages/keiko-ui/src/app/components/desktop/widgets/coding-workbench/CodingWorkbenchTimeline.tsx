@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkbenchSection } from "./CodingWorkbenchPanelTitle";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   createContext,
   memo,
@@ -380,7 +382,7 @@ export function Timeline({
       modelTexts={modelTexts}
       toolDetails={toolDetails}
     >
-      <section className={styles.cmpConversation} aria-labelledby="timeline-title">
+      <WorkbenchSection labelledBy="timeline-title" className={styles.cmpConversation}>
         <TimelineHeading titleRef={titleRef} t={t} />
         <ActivityStatus activity={activity} attention={attention} t={t} />
         <RunDetailsToggle
@@ -398,7 +400,7 @@ export function Timeline({
           t={t}
         />
         <FirstStepWait waitKey={awaitedFirstStep(activity.feed, generating)} t={t} />
-      </section>
+      </WorkbenchSection>
     </TimelineContexts>
   );
 }
@@ -506,9 +508,10 @@ function TimelineHeading({
   readonly titleRef: RefObject<HTMLHeadingElement | null>;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const wid = useWorkbenchDomId();
   return (
     <>
-      <h3 className="sr-only" id="timeline-title" ref={titleRef} tabIndex={-1}>
+      <h3 className="sr-only" id={wid("timeline-title")} ref={titleRef} tabIndex={-1}>
         {t("codingWorkbench.timeline.title")}
       </h3>
       <p className="sr-only">{t("codingWorkbench.activity.reasoningBoundary")}</p>

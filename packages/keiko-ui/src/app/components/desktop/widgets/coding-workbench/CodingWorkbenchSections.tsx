@@ -1,4 +1,5 @@
 import { autonomyOptions } from "../../autonomyOptions";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCallback,
   useEffect,
@@ -807,22 +808,23 @@ function useTaskComposerController(
 
 export function TaskStartSection(input: TaskStartSectionProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   const controller = useTaskComposerController(input, t);
   return (
     <form
       // As wide as the stream above it (no 760 px cap): the context line, the status line and the
       // composer share one left edge (#4586).
       className="composer composer-compact"
-      aria-labelledby="coding-workbench-task-title"
+      aria-labelledby={wid("coding-workbench-task-title")}
       onSubmit={(event): void => {
         event.preventDefault();
         controller.submit();
       }}
     >
-      <h3 className="sr-only" id="coding-workbench-task-title">
+      <h3 className="sr-only" id={wid("coding-workbench-task-title")}>
         {t("codingWorkbench.task.title")}
       </h3>
-      <label className="sr-only" htmlFor="coding-workbench-task-intent">
+      <label className="sr-only" htmlFor={wid("coding-workbench-task-intent")}>
         {t("codingWorkbench.task.instructions")}
       </label>
       <TaskComposerBox input={input} controller={controller} t={t} />
@@ -863,13 +865,14 @@ function ProjectMemoryToggle({ input, t }: ControlProps): ReactNode {
 }
 
 function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode {
+  const wid = useWorkbenchDomId();
   const followUpHelpId = useId();
   const showFollowUpHelp =
     input.runState === "running" && !controller.deliveryEnabled && input.taskIntent.trim() !== "";
   return (
     <div className="cmp-box">
       <ComposerShell
-        id="coding-workbench-task-intent"
+        id={wid("coding-workbench-task-intent")}
         value={input.taskIntent}
         placeholder={t(
           input.runId === undefined && input.continuesConversation !== true

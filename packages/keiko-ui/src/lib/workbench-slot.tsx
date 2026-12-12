@@ -29,6 +29,21 @@ export function useWorkbenchSlot(): number {
   return useContext(WorkbenchSlotContext);
 }
 
+/**
+ * A DOM id unique to one Coding Workbench window: slot 0 keeps the plain id, a further Workbench
+ * adds its slot. Several Workbenches are open in one document, so a fixed id would make a label,
+ * a description or a "go to the question" shortcut reach another Workbench's element (#4681).
+ */
+export function workbenchDomId(slot: number, id: string): string {
+  return slot === PRIMARY_WORKBENCH_SLOT ? id : `${id}-workbench-${String(slot)}`;
+}
+
+/** {@link workbenchDomId} for the Workbench the calling component renders in. */
+export function useWorkbenchDomId(): (id: string) => string {
+  const slot = useWorkbenchSlot();
+  return (id: string): string => workbenchDomId(slot, id);
+}
+
 /** The request headers that name a Workbench slot; none for slot 0. */
 export function workbenchSlotHeaders(
   slot: number = PRIMARY_WORKBENCH_SLOT,

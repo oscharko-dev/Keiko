@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import type {
   CodingWorkbenchCodexAuthMethod,
   CodingWorkbenchCodexSubscriptionProfile,
@@ -44,12 +45,13 @@ export function CodexSubscriptionAuthCard({
   >;
 }): ReactNode {
   const t = useTranslate();
+  const wid = useWorkbenchDomId();
   if (state.runtimePreference !== "codex-subscription") return null;
   if (state.profile.value?.status === "connected") return null;
   return (
     <section
       className={styles.card}
-      aria-labelledby="coding-workbench-codex-auth-title"
+      aria-labelledby={wid("coding-workbench-codex-auth-title")}
       data-testid="coding-workbench-codex-auth"
     >
       <PanelTitle

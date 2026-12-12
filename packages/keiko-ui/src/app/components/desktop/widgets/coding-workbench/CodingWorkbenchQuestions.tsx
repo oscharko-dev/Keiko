@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCallback,
   useEffect,
@@ -78,6 +79,7 @@ export function CodingWorkbenchQuestionsSurface({
   restoreFocusRef,
 }: CodingWorkbenchQuestionsSurfaceProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const focusedRequestRef = useRef<string | undefined>(undefined);
   const firstRequestId = result.questions[0]?.id;

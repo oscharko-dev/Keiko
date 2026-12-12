@@ -1,4 +1,5 @@
 "use client";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useEffect, type ReactNode } from "react";
 import type { CodingWorkbenchRuntimeStateName } from "@oscharko-dev/keiko-contracts";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
@@ -48,8 +49,10 @@ export function CodingWorkbenchProgress({
   readonly starting: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   const status = codingProgressState(starting ? "starting" : state, review, questions);
-  const decisionId = progressDecisionId(status, review);
+  // The decision of this Workbench, never the same-named one of another open Workbench (#4681).
+  const decisionId = wid(progressDecisionId(status, review));
   useEffect(() => {
     reportCodingWorkbenchInteraction({ interaction: "progress-state", progressState: status });
   }, [status]);
