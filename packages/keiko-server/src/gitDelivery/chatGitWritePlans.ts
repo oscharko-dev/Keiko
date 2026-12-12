@@ -1409,18 +1409,15 @@ function switchToFetchedBranch(
   };
 }
 
+interface FetchedBranchSelection {
+  readonly context: ChatGitWriteContext;
+  readonly log: ServerLogSink;
+  readonly runWith: CheckoutGit;
+  readonly observe: ObserveGit;
+}
+
 async function switchFetched(
-  {
-    context,
-    log,
-    runWith,
-    observe,
-  }: {
-    context: ChatGitWriteContext;
-    log: ServerLogSink;
-    runWith: CheckoutGit;
-    observe: ObserveGit;
-  },
+  { context, log, runWith, observe }: FetchedBranchSelection,
   { branch, ownedRef }: { branch: string; ownedRef: string },
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {

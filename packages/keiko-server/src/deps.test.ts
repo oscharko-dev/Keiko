@@ -951,12 +951,12 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
         ...options,
         activityLog: { write: (event): void => void records.push(event) },
       });
-      expect(deps.codingRuntimeSnapshotStore?.get("run-shutdown-0")?.state).toBe(
-        "recovery-required",
-      );
-      expect(deps.codingRuntimeSnapshotStore?.get("run-shutdown-4")?.state).toBe(
-        "recovery-required",
-      );
+      for (const runId of ["run-shutdown-0", "run-shutdown-4"]) {
+        expect(deps.codingRuntimeSnapshotStore?.get(runId)).toMatchObject({
+          runId,
+          state: "recovery-required",
+        });
+      }
       if (closeFirst) {
         deps.store.close();
         await expect(deps.dispose?.()).rejects.toThrow();

@@ -6805,7 +6805,8 @@ function reserveOutsideCodingRun(
   // An operation outside a run cannot adopt the new HEAD on its behalf, so every owner blocks it.
   return guard === undefined
     ? undefined
-    : (workspaceRoot) => checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve();
+    : (workspaceRoot): ReturnType<ReserveCodingCheckout> =>
+        checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve();
 }
 
 type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
@@ -7364,15 +7365,11 @@ async function disposeUiHandler(
   const activityLog = args.options.activityLog ?? processServerLogSink();
   const correlationId = randomUUID();
   const startedAtMs = Date.now();
-  const { openSseStreamCount, activeRunCount } = runtimeShutdownStartState(
-    services,
-    args.bundle.readShutdownActiveRunCount,
-  );
+  const counts = runtimeShutdownStartState(services, args.bundle.readShutdownActiveRunCount);
   markServerShuttingDown();
   logRuntimeShutdown(activityLog, correlationId, {
     state: "started",
-    openSseStreamCount,
-    activeRunCount,
+    ...counts,
   });
   // What the teardown achieved for the live run, not merely "the call did not throw". A refused
   // shutdown resolves normally with `{ok: false}` (a run in `recovery-required`, for one), and
@@ -7399,8 +7396,7 @@ async function disposeUiHandler(
           logRuntimeShutdown(activityLog, correlationId, {
             state: "completed",
             durationMs: Date.now() - startedAtMs,
-            openSseStreamCount,
-            activeRunCount,
+            ...counts,
             runtimeShutdown,
             ...cleanup,
           });

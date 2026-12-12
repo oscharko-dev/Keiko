@@ -1254,7 +1254,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     // caller's own checks and this call still gets one last live look before the effect.
     const blocked = await this.preflightBlock(proposal);
     if (blocked !== undefined) return blocked;
-    if (!this.contextIsCurrent(context) || this.review(binding.proposalId) === undefined)
+    if (!this.proposalIsCurrent(proposal))
       return this.record(context, binding, "blocked", "authority-denied");
     if (!claim.required && this.options.policyAllowsWithoutApproval?.("commit") !== true)
       return this.record(context, binding, "blocked", "approval-invalid");
@@ -1277,6 +1277,10 @@ class VerifiedCommitController implements VerifiedCommitService {
     const notRecorded = this.recordWriteAhead(context, binding);
     if (notRecorded !== undefined) return notRecorded;
     return await this.mutate(proposal, claim);
+  }
+
+  private proposalIsCurrent({ context, binding }: VerifiedCommitProposal): boolean {
+    return this.contextIsCurrent(context) && this.review(binding.proposalId) !== undefined;
   }
 
   private recordWriteAhead(

@@ -219,9 +219,19 @@ async function seedRetiredLocalRun(
     execFileSync("git", ["branch", "topic"], { cwd: root });
     initial.store.createProject(root);
   }
+  const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId);
+  await initial.dispose?.();
+  return workspaceId;
+}
+
+function seedRetiredLocalSnapshot(
+  initial: UiHandlerDeps,
+  root: string,
+  retainWorkspaceId: boolean,
+): string | undefined {
   const view = initial.workbenchSelection?.(4);
   const bound = view?.workspaceLifecycle?.selectLocal?.({
-    root: roots[0],
+    root,
     branch: "main",
     requestedBy: TEST_OPERATOR,
   });
@@ -233,7 +243,6 @@ async function seedRetiredLocalRun(
     ...binding,
     ...(retainWorkspaceId ? { workspaceId } : {}),
   });
-  await initial.dispose?.();
   return retainWorkspaceId ? workspaceId : undefined;
 }
 
