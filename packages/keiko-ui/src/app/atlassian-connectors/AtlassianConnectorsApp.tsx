@@ -11,16 +11,16 @@
 import type { ReactNode } from "react";
 import { I18nProvider } from "@/lib/i18n";
 import { AtlassianConnectorsPanel } from "@/app/components/desktop/widgets/connectors/AtlassianConnectorsPanel";
-import { PairedBrowserBoundary } from "@/app/components/desktop/PairedBrowserBoundary";
+import { LazyPairedBrowserBoundary } from "@/app/components/desktop/LazyPairedBrowserBoundary";
 
 export default function AtlassianConnectorsApp(): ReactNode {
   return (
-    <PairedBrowserBoundary>
+    <LazyPairedBrowserBoundary>
       <I18nProvider>
         <main style={{ height: "100vh" }}>
           <AtlassianConnectorsPanel />
         </main>
       </I18nProvider>
-    </PairedBrowserBoundary>
+    </LazyPairedBrowserBoundary>
   );
 }
