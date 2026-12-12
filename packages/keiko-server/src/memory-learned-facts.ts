@@ -138,7 +138,10 @@ function detailSourceOf(record: MemoryRecord, key: string): DetailSource | undef
 
 /**
  * A learned decision names the message each of its details was stated in: the message it was
- * learned from (#4684). A later write keeps that message for as long as it keeps the detail.
+ * learned from (#4684). A later write of the same decision keeps that message for as long as it
+ * keeps the detail. A changed decision is a new statement: capture gives it only the details its own
+ * message states, so it rests on its own messages alone and never names the message its
+ * predecessor was stated in, which would tie it to the decisions stated together there.
  */
 export function withOwnDetailSources(record: MemoryRecord): MemoryRecord {
   const source = record.provenance.sourceMessageIds?.[0];
@@ -212,26 +215,6 @@ function withCombinedSources(
 }
 
 /**
- * A changed decision is a new statement and rests on its own messages, but a detail it keeps
- * unchanged ("I switched to wool because it is light" after "I chose cork because it is light")
- * still names the message it was first stated in, and that message joins its sources (#4684).
- */
-export function withKeptDetailSources(
-  record: MemoryRecord,
-  predecessor: MemoryRecord,
-): MemoryRecord {
-  const own = record.provenance.sourceMessageIds ?? [];
-  if (record.type !== "decision" || own.length === 0) return record;
-  const details = successorDetailSources(record, predecessor);
-  const kept = [...new Set(details.map((entry) => entry.sourceMessageId))];
-  const { detailSources: _own, ...base } = record.provenance;
-  const sourceMessageIds = [...own, ...kept.filter((id) => !own.includes(id))];
-  const named = details.length === 0 ? {} : { detailSources: details };
-  const provenance = { ...base, sourceMessageIds, ...named };
-  return validateMemoryProvenance(provenance).ok ? { ...record, provenance } : record;
-}
-
-/**
  * Reads which of a scope's source messages another live decision also rests on, leaving out the
  * excluded memories. A caller that cannot afford a failed read reports it and counts every message
  * as linked, so none gives way before the others.
@@ -288,6 +271,6 @@ export function applyLearnedSupersession(
           basis,
           linkedSources(readShared, record, predecessor),
         )
-      : withKeptDetailSources(record, predecessor);
+      : record;
   return supersedeMemoryFact(vault, successor, predecessor, seen);
 }
