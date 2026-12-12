@@ -3,7 +3,7 @@
 This evidence set proves that persisted model-stage failures are presented consistently as a
 degraded terminal outcome in the Quality Intelligence run list, run detail, and live launcher.
 
-Regenerate on Node 24 with:
+Regenerate on the pinned Node 26 runtime (`engines.node` in `package.json`) with:
 
 ```bash
 npm run build:packages && npm run build:ui

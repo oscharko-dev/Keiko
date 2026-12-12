@@ -204,18 +204,38 @@ describe("smoke UI launch preparation", () => {
     expect(launch).toEqual({ mintAttestation: mint, port: 4242 });
   });
 
-  it("releases the reserved loopback port before it resolves", async () => {
-    const port = await reserveLoopbackPort();
-    expect(port).toBeGreaterThan(0);
-    const rebound = createServer();
-    try {
-      await new Promise((resolveListen, reject) => {
-        rebound.once("error", reject);
-        rebound.listen(port, "127.0.0.1", () => resolveListen(undefined));
-      });
-      expect(rebound.address()).toMatchObject({ port });
-    } finally {
-      await new Promise((resolveClose) => rebound.close(() => resolveClose(undefined)));
-    }
+  function controlledListener(address, order) {
+    return () => ({
+      once: () => undefined,
+      listen: (port, host, ready) => {
+        order.push(`listen:${String(port)}:${host}`);
+        ready();
+      },
+      address: () => address,
+      close: (closed) => {
+        order.push("close");
+        globalThis.queueMicrotask(() => {
+          order.push("closed");
+          closed();
+        });
+      },
+    });
+  }
+
+  it("resolves the reserved port only after its listener's own close callback", async () => {
+    const order = [];
+    const port = await reserveLoopbackPort({
+      createListener: controlledListener({ port: 4242, address: "127.0.0.1" }, order),
+    });
+    order.push(`resolved:${String(port)}`);
+    expect(order).toEqual(["listen:0:127.0.0.1", "close", "closed", "resolved:4242"]);
+  });
+
+  it("closes the listener and fails when no IPv4 port was bound", async () => {
+    const order = [];
+    await expect(
+      reserveLoopbackPort({ createListener: controlledListener("/tmp/socket", order) }),
+    ).rejects.toThrow(/could not reserve a loopback TCP port/u);
+    expect(order).toEqual(["listen:0:127.0.0.1", "close", "closed"]);
   });
 });

@@ -706,6 +706,20 @@ at `3dad0a78e`, alternating, on the quiet host earlier that morning. Bounded thr
 129.3 and 131.2 against 129.0 and 128.8, and cold start p50 was equal within 6 ms. Cold start p95
 was 1648.8 and 1666.8 against 1656.2 and 1823.4; the last one, on `dev`, exceeded the ceiling.
 
+**Ruler recalibrated again, 2026-12-12 (PR #4673).** The D12 measurement toolchain, which the
+coding-runtime ruler digest includes, gained the browser-pairing helpers. The recorded environment is
+unchanged, so the shrink-only `--recalibrate` ran at `66c612e8e`, followed by an independent
+measurement and the freshness check, in one quiet window. A first calibration attempt was stopped by
+the load guard when a macOS system process took the host, and wrote nothing. No ceiling widened and
+none tightened.
+
+| Metric                | Previous ceiling (2026-12-12) | Fresh calibration ceiling | Committed ceiling | Measured p95 |
+| --------------------- | ----------------------------- | ------------------------- | ----------------- | ------------ |
+| `coldStartMs`         | 1744.0                        | 1825.5                    | 1744.0            | 1720.6       |
+| `readinessMs`         | 0.695                         | 1.344                     | 0.695             | 0.593        |
+| `sseFirstByteMs`      | 0.817                         | 1.404                     | 0.817             | 0.671        |
+| `boundedThroughputMs` | 138.4                         | 227.8                     | 138.4             | 137.4        |
+
 Homebrew Git 2.56.0 precedes Apple Git on this host's default `PATH`, and the producer records the
 Git it finds first. Put `/usr/bin` ahead of `/opt/homebrew/bin` with the pinned Node, or the
 environment no longer matches the reference.

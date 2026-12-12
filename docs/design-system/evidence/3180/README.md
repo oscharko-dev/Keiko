@@ -21,7 +21,7 @@ that outcome.
 
 ## Rerunnable browser proof
 
-From the repository root with Node 24 and the Playwright Chromium dependency installed:
+From the repository root with the pinned Node 26 runtime (`engines.node` in `package.json`) and the Playwright Chromium dependency installed:
 
 ```bash
 npm run build:packages && npm run build:ui
