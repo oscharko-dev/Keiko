@@ -29,16 +29,19 @@ const MEMBER_SCRIPT = [
   '$SIG{$_} = "IGNORE" for qw(HUP INT TERM);',
   "$| = 1;",
   // PROC_PIDT_BSDINFOWITHUNIQID (18) is 192 bytes; p_uniqueid and p_puniqueid sit at offset 152.
-  String.raw`sub identity { my $info = "\0" x 192; return syscall(336, 2, $_[0] + 0, 18, 0, $info, 192) == 192 ? unpack("Q Q", substr($info, 152, 16)) : (); }`,
+  String.raw`sub identity { my $info = "\0" x 192; $! = 0; return syscall(336, 2, $_[0] + 0, 18, 0, $info, 192) == 192 ? unpack("Q Q", substr($info, 152, 16)) : (); }`,
+  'sub unavailable_or_gone { return ($! == 1 || $! == 3) ? () : "unavailable"; }',
   // PROC_PIDTASKINFO (4) is 96 bytes. Offset 8 holds pti_resident_size. The two
   // identity reads prove the RSS came from the same live sandbox member.
   "sub resident {",
   "  my ($pid) = @_; return () if $pid == $$;",
   "  my ($before) = identity($pid);",
-  '  return ($! == 1 || $! == 3) ? () : "unavailable" unless defined $before;',
+  "  return unavailable_or_gone() unless defined $before;",
   String.raw`  my $info = "\0" x 96;`,
   "  my $read = syscall(336, 2, $pid + 0, 4, 0, $info, 96);",
-  "  my ($after) = identity($pid); return () unless defined $after && $before eq $after;",
+  "  my ($after) = identity($pid);",
+  "  return unavailable_or_gone() unless defined $after;",
+  "  return () if $before ne $after;",
   '  return $read == 96 ? unpack("Q", substr($info, 8, 8)) : "unavailable";',
   "}",
   "sub resources {",

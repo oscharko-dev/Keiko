@@ -305,6 +305,8 @@ function runSourceContractOn(rawSource) {
     /ResumeThread\(process->hThread\)/u,
     /JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO/u,
     /accounting\.ActiveProcesses == 0/u,
+    /accounting\.ActiveProcesses >= process_limit/u,
+    /observed_process_count\(job, budget->processes\)/u,
     /PROC_THREAD_ATTRIBUTE_HANDLE_LIST/u,
   ]) {
     assert.match(codeText, required);
@@ -515,8 +517,17 @@ if (process.platform === "win32") {
       limitOffset: 4,
       reason: 2,
     });
+    await withWindowsFixture(
+      helper,
+      runtime,
+      root,
+      false,
+      "nested process budget",
+      reapBudgetFixture,
+      { args: ["--nested-process-budget"] },
+    );
     console.log(
-      "windows-runtime-supervisor: PASS (one Job exhausts its bound while its peer completes)",
+      "windows-runtime-supervisor: PASS (one Job reaches its bound while its peer completes; a child Job limit leaves the owning run healthy)",
     );
     await qualifyMcpStdioOwner(helper, runtime, root);
     await qualifyMcpFinalResponse(helper);

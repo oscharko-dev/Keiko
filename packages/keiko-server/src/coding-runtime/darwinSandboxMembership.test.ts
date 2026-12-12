@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { Duplex } from "node:stream";
 import { promisify } from "node:util";
 
@@ -50,6 +50,29 @@ const SIGNAL_PROFILE =
   "(version 1)(allow default)(deny signal process-info* mach-priv-task-port mach-task-name)" +
   "(allow signal process-info* mach-priv-task-port mach-task-name " +
   "(target self) (target same-sandbox))";
+
+// The member's production script runs with synthetic libproc results and signals no processes.
+const MOCK_RESOURCE_PROBES = String.raw`
+BEGIN {
+  my $identity_error = shift @ARGV;
+  my $child_id_reads = 0;
+  *CORE::GLOBAL::syscall = sub {
+    my ($call, $selector, $pid, $kind) = @_;
+    die "unexpected probe" unless $call == 336 && $selector == 2;
+    if ($kind == 18) {
+      if ($pid == 2147483640 && ++$child_id_reads == 2) {
+        $! = $identity_error;
+        return -1;
+      }
+      $_[5] = ("\0" x 152) . pack("Q Q", $pid, 1) . ("\0" x 24);
+      return 192;
+    }
+    die "unexpected flavor" unless $kind == 4;
+    $_[5] = ("\0" x 8) . pack("Q", 4096) . ("\0" x 80);
+    return 96;
+  };
+}
+`;
 
 function alive(pid: number | undefined): boolean {
   if (pid === undefined) return false;
@@ -137,6 +160,29 @@ describe("the run's sandbox member (#3899 AC2, #3901 AC3)", () => {
     answer("resources 2 16777216\n");
     await expect(result).resolves.toEqual({ processes: 2, residentBytes: 16777216n });
   });
+
+  it.skipIf(process.platform !== "darwin")(
+    "distinguishes a vanished member from a failed resource identity proof",
+    () => {
+      const member = sandboxMemberLaunch("/runtime/bin/opencode", []).args[3];
+      if (member === undefined) throw new Error("Missing member script");
+      for (const [errno, reply] of [
+        ["3", "resources 1 4096"],
+        ["5", "resources unavailable"],
+      ] as const) {
+        const response = spawnSync("/usr/bin/perl", ["-e", MOCK_RESOURCE_PROBES + member, errno], {
+          input: "resources 2147483640 2147483641\nexit\n",
+          encoding: "utf8",
+          env: {},
+          timeout: 2_000,
+        });
+        expect(response.error).toBeUndefined();
+        expect(response.stderr).toBe("");
+        expect(response.status).toBe(0);
+        expect(response.stdout.trim().split("\n").at(-1)).toBe(reply);
+      }
+    },
+  );
 
   it("keeps the membership channel available for cleanup after a refused resource read", async () => {
     const { duplex, written, answer } = channel();

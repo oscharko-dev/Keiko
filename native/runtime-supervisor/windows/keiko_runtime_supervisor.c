@@ -28,6 +28,7 @@
 #define KRP_RECOVERY_HANDLE_BYTES 32u
 #define JOB_MIB (1024u * 1024u)
 #define JOB_PROCESS_LIMIT 1024u
+#define JOB_PROCESS_OBSERVATION_INTERVAL_MS 1000u
 
 enum response_kind { RESPONSE_LAUNCHED = 1, RESPONSE_REAPED = 2, RESPONSE_ERROR = 3 };
 enum resource_reason {
@@ -660,16 +661,26 @@ static enum resource_reason observed_memory_peak(HANDLE job, SIZE_T notification
   return accounting.PeakJobMemoryUsed > notification_bytes ? RESOURCE_MEMORY : RESOURCE_NONE;
 }
 
-static enum resource_reason observed_resource_limit(HANDLE job, DWORD message,
-                                                    SIZE_T notification_bytes) {
+static enum resource_reason observed_memory_notification(HANDLE job, DWORD message,
+                                                         SIZE_T notification_bytes) {
   JOBOBJECT_LIMIT_VIOLATION_INFORMATION violation = {0};
-  if (message == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT) return RESOURCE_MEMORY;
-  if (message == JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT) return RESOURCE_PROCESS_COUNT;
+  // Notifications from child Jobs can reach this port. Only the owned Job's accounting may
+  // confirm its memory threshold.
+  if (message == JOB_OBJECT_MSG_JOB_MEMORY_LIMIT) return observed_memory_peak(job, notification_bytes);
   if (message != JOB_OBJECT_MSG_NOTIFICATION_LIMIT) return RESOURCE_NONE;
   if (!QueryInformationJobObject(job, JobObjectLimitViolationInformation, &violation,
                                  sizeof(violation), NULL)) return RESOURCE_OBSERVATION_UNAVAILABLE;
   if ((violation.ViolationLimitFlags & JOB_OBJECT_LIMIT_JOB_MEMORY) != 0) return RESOURCE_MEMORY;
   return observed_memory_peak(job, notification_bytes);
+}
+
+static enum resource_reason observed_process_count(HANDLE job, DWORD process_limit) {
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting = {0};
+  if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting,
+                                 sizeof(accounting), NULL)) return RESOURCE_OBSERVATION_UNAVAILABLE;
+  // The hard process limit blocks new associations past this count. End a tree that reaches
+  // the boundary on an owned sample, without waiting for a best-effort limit notification.
+  return accounting.ActiveProcesses >= process_limit ? RESOURCE_PROCESS_COUNT : RESOURCE_NONE;
 }
 
 /*
@@ -684,6 +695,7 @@ static int wait_for_zero_active(HANDLE job, HANDLE completion_port, HANDLE root,
                                 const struct job_budget *budget, uint32_t *observed,
                                 enum resource_reason *reason) {
   int root_ended = 0;
+  ULONGLONG next_process_observation = 0;
   *observed = UINT32_MAX;
   for (;;) {
     DWORD bytes = 0;
@@ -692,9 +704,14 @@ static int wait_for_zero_active(HANDLE job, HANDLE completion_port, HANDLE root,
     BOOL dequeued = GetQueuedCompletionStatus(completion_port, &bytes, &key, &overlapped, 50);
     int from_job = dequeued && key == (ULONG_PTR)job;
     if (!dequeued && GetLastError() != WAIT_TIMEOUT) return 0;
-    if (budget != NULL && from_job && *reason == RESOURCE_NONE) {
-      *reason = observed_resource_limit(job, bytes, budget->notification_bytes);
-      if (*reason != RESOURCE_NONE && !root_ended) {
+    if (budget != NULL && !root_ended && *reason == RESOURCE_NONE) {
+      if (from_job) *reason = observed_memory_notification(job, bytes, budget->notification_bytes);
+      ULONGLONG now = GetTickCount64();
+      if (*reason == RESOURCE_NONE && now >= next_process_observation) {
+        *reason = observed_process_count(job, budget->processes);
+        next_process_observation = now + JOB_PROCESS_OBSERVATION_INTERVAL_MS;
+      }
+      if (*reason != RESOURCE_NONE) {
         if (!TerminateJobObject(job, 137)) return 0;
         root_ended = 1;
       }
