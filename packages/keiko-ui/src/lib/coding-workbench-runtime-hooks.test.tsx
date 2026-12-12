@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -636,8 +637,9 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
     const dispatch = vi.fn();
     const refreshRun = vi.fn(() => Promise.resolve());
     const stateRef = { current: state };
-    const view = renderHook(() =>
-      useCodingWorkbenchRuntimeMutations({ stateRef, refreshRun, dispatch }),
+    const view = renderHook(
+      () => useCodingWorkbenchRuntimeMutations({ stateRef, refreshRun, dispatch }),
+      { wrapper: StrictMode },
     );
     return {
       mutations: view.result.current,
@@ -1105,6 +1107,88 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
       expect(dispatch).not.toHaveBeenCalledWith(
         expect.objectContaining({ kind: "mutation-failed" }),
       );
+    });
+
+    it.each(["start", "retry"] as const)(
+      "closing a Workbench aborts its pending %s request without stopping a run",
+      async (kind) => {
+        const api = await vi.importActual<typeof import("./coding-workbench-runtime-api")>(
+          "./coding-workbench-runtime-api",
+        );
+        vi.mocked(startCodingWorkbenchRuntime).mockImplementationOnce(
+          api.startCodingWorkbenchRuntime,
+        );
+        vi.mocked(retryCodingWorkbenchRuntime).mockImplementationOnce(
+          api.retryCodingWorkbenchRuntime,
+        );
+        let admissionSignal: AbortSignal | undefined;
+        let releaseResponse = (): void => undefined;
+        const fetch = vi.fn((path: string, init?: RequestInit): Promise<Response> => {
+          if (!path.includes("/coding-workbench/runtime/runs")) {
+            return Promise.resolve(Response.json({ active: { instance: {}, binding: {} } }));
+          }
+          const signal = init?.signal;
+          if (!signal) throw new Error("Missing admission signal");
+          admissionSignal = signal;
+          return new Promise<Response>((resolve, reject) => {
+            releaseResponse = (): void => resolve(new Response(null, { status: 409 }));
+            signal.addEventListener(
+              "abort",
+              () => reject(new DOMException("Aborted", "AbortError")),
+              { once: true },
+            );
+          });
+        });
+        vi.stubGlobal("fetch", fetch);
+        const prior = snapshot({ state: "recovery-required", recoveryAcknowledged: true });
+        const { mutations, unmount, refreshRun, dispatch } = renderMutations(
+          readyRunState(kind === "retry" ? prior : null, { canStart: true, canRetry: true }),
+        );
+        const pending =
+          kind === "retry"
+            ? mutations.retry("Retry the test", EXPECTED_ROOT)
+            : mutations.start("Start the test", {
+                projectMemoryEnabled: true,
+                expectedWorkspaceRoot: EXPECTED_ROOT,
+              });
+        try {
+          await vi.waitFor(() => expect(admissionSignal?.aborted).toBe(false));
+          unmount();
+          expect(admissionSignal?.aborted).toBe(true);
+          const requestId =
+            kind === "retry"
+              ? vi.mocked(retryCodingWorkbenchRuntime).mock.calls[0]?.[1].requestId
+              : vi.mocked(startCodingWorkbenchRuntime).mock.calls[0]?.[0].requestId;
+          expect(requestId).toEqual(expect.any(String));
+          expect(reportClientDiagnostic).toHaveBeenCalledWith(expect.any(String), {
+            codingWorkbenchInteraction: { interaction: "start-cancelled" },
+            correlationId: requestId,
+            ...(kind === "retry" ? { parentCorrelationId: prior.runId } : {}),
+          });
+          expect(
+            fetch.mock.calls.map(([url]) => url).filter((url) => url.endsWith("/stop")),
+          ).toEqual([]);
+          expect(stopCodingWorkbenchRuntime).not.toHaveBeenCalled();
+          expect(refreshRun).not.toHaveBeenCalled();
+          expect(dispatch).not.toHaveBeenCalledWith(
+            expect.objectContaining({ kind: "mutation-failed" }),
+          );
+        } finally {
+          releaseResponse();
+          await act(() => pending);
+          vi.unstubAllGlobals();
+          vi.mocked(startCodingWorkbenchRuntime).mockReset();
+          vi.mocked(retryCodingWorkbenchRuntime).mockReset();
+        }
+      },
+    );
+
+    it("keeps an admitted run available after its Workbench closes", () => {
+      const { unmount, refreshRun, dispatch } = renderMutations(readyRunState(snapshot()));
+      unmount();
+      expect(stopCodingWorkbenchRuntime).not.toHaveBeenCalled();
+      expect(refreshRun).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
     });
 
     // #4271: only ending the request tells the server to create no run, and it may have lost that

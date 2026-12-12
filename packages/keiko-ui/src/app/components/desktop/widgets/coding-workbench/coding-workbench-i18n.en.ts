@@ -1369,6 +1369,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.summaryNoAction":
     "Keiko's activity record shows no action had started. Check your workspace if you are unsure, then retry as a fresh run.",
   "codingWorkbench.recovery.retry": "Retry as a fresh run",
+  "codingWorkbench.recovery.retryPending": "Starting a fresh run…",
+  "codingWorkbench.recovery.cancelRetry": "Cancel retry",
   "codingWorkbench.recovery.acknowledge": "Acknowledge recovery",
   "codingWorkbench.recovery.newTask": "Start a new task",
   "codingWorkbench.recovery.retryHint":

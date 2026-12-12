@@ -524,6 +524,8 @@ function isServerConflict(error: unknown): boolean {
 interface PendingMutation {
   readonly kind: CodingWorkbenchMutationKind;
   readonly controller: AbortController;
+  requestId?: string;
+  predecessorId?: string;
 }
 
 function wasPreempted(signal: AbortSignal): boolean {
@@ -635,16 +637,21 @@ function refuseStartWithoutTask(
 
 async function runMutation(
   context: RuntimeMutationQueueInput,
-  { kind, controller: { signal } }: PendingMutation,
+  entry: PendingMutation,
   prepare: (current: CodingWorkbenchRuntimeState) => CodingWorkbenchMutationCommand,
 ): Promise<void> {
+  const {
+    kind,
+    controller: { signal },
+  } = entry;
   // Stop took this mutation's place while it still waited for its turn: it is never sent.
   if (wasPreempted(signal)) return;
   // The attempt a late failure is bound to, so it never lands on whatever the window shows later.
-  let requestId: string | undefined;
   try {
     const command = prepare(context.stateRef.current);
-    requestId = command.requestId;
+    entry.requestId = command.requestId;
+    if (kind === "retry" && command.expected !== undefined)
+      entry.predecessorId = command.expected.runId;
     context.dispatch({ kind: "mutation-start", mutation: kind, requestId: command.requestId });
     const snapshot = await command.run(signal);
     if (wasPreempted(signal)) return;
@@ -658,7 +665,7 @@ async function runMutation(
     });
   } catch (error) {
     reportMutationFailure(error, signal);
-    await failMutation(context, error, signal, requestId);
+    await failMutation(context, error, signal, entry.requestId);
   }
 }
 
@@ -682,6 +689,21 @@ export const CANCELLED_START_REREAD_DELAYS_MS: readonly number[] = [1_000, 4_000
 
 type ScheduleReread = (reread: () => void, delayMs: number) => void;
 
+function abortPendingAdmissions(pending: ReadonlySet<PendingMutation>): boolean {
+  let cancelled = false;
+  for (const entry of pending) {
+    if (!isCodingWorkbenchRunAdmission(entry.kind) || entry.controller.signal.aborted) continue;
+    entry.controller.abort(new CodingWorkbenchPreemptedError());
+    reportCodingWorkbenchInteraction(
+      { interaction: "start-cancelled" },
+      entry.requestId,
+      entry.predecessorId,
+    );
+    cancelled = true;
+  }
+  return cancelled;
+}
+
 // Ending the start's request is what tells the server to create no run. The request may have lost
 // that race, so the window re-reads: a run that already exists appears with its own Stop.
 function cancelPendingStart(
@@ -689,12 +711,9 @@ function cancelPendingStart(
   pending: ReadonlySet<PendingMutation>,
   schedule: ScheduleReread,
 ): void {
-  const admissions = [...pending].filter((entry) => isCodingWorkbenchRunAdmission(entry.kind));
-  if (admissions.length === 0) return;
   const predecessorId = runBoundTarget(stateRef.current)?.runId;
-  for (const entry of admissions) entry.controller.abort(new CodingWorkbenchPreemptedError());
+  if (!abortPendingAdmissions(pending)) return;
   dispatch({ kind: "mutation-cancelled" });
-  reportCodingWorkbenchInteraction({ interaction: "start-cancelled" });
   void refreshRun();
   const reread = (): void => {
     const current = runBoundTarget(stateRef.current);
@@ -729,6 +748,12 @@ function useRuntimeMutationQueue(input: RuntimeMutationQueueInput): RuntimeMutat
   const mutationTail = useRef<Promise<void>>(Promise.resolve());
   const [pending] = useState(() => new Set<PendingMutation>());
   const schedule = useScheduledRereads();
+  useEffect(
+    () => (): void => {
+      abortPendingAdmissions(pending);
+    },
+    [pending],
+  );
   const cancelStart = useCallback((): void => {
     cancelPendingStart({ stateRef, refreshRun, dispatch }, pending, schedule);
   }, [dispatch, pending, refreshRun, schedule, stateRef]);

@@ -39,6 +39,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -2341,7 +2342,7 @@ function WorkbenchColumns(
       mutationPending={issuePending || state.mutation.status === "pending"}
       stopPending={state.mutation.kind === "stop" && state.mutation.status === "pending"}
       startBusy={issuePending || admissionPending}
-      startCancellable={admissionPending}
+      startCancellable={admissionPending && state.mutation.kind === "start"}
       startBlockedReason={startBlocker}
       projectMemoryEnabled={projectMemoryEnabled}
       onProjectMemoryEnabledChange={setProjectMemoryEnabled}
@@ -3839,17 +3840,19 @@ function RecoveryPanel({
   composerHandle,
 }: RecoveryPanelProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const titleId = useId();
   const snapshot = state.run.value;
   if (snapshot?.state !== "recovery-required") return null;
   const acknowledged = snapshot.recoveryAcknowledged === true;
   const intentEmpty = taskIntent.trim().length === 0;
   const busy = state.mutation.status === "pending";
+  const retryPending = busy && state.mutation.kind === "retry";
   return (
-    <section className={cx(styles.card, styles.recovery)} aria-labelledby="recovery-title">
-      <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id="recovery-title">
+    <section className={cx(styles.card, styles.recovery)} aria-labelledby={titleId}>
+      <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id={titleId}>
         {t("codingWorkbench.recovery.title")}
       </PanelTitle>
-      <RecoverySummary toolStarted={toolStarted} />
+      <RecoverySummary titleId={titleId} toolStarted={toolStarted} retryPending={retryPending} />
       <RecoveryButtons
         actions={actions}
         acknowledged={acknowledged}
@@ -3859,14 +3862,11 @@ function RecoveryPanel({
         expectedRoot={expectedRoot}
         composerHandle={composerHandle}
       />
-      <button
-        className={styles.button}
-        type="button"
-        disabled={busy || newTaskPending}
-        onClick={onNewTask}
-      >
-        {t("codingWorkbench.recovery.newTask")}
-      </button>
+      <RecoveryNextAction
+        cancelRetry={retryPending ? actions.cancelStart : undefined}
+        onNewTask={onNewTask}
+        newTaskDisabled={busy || newTaskPending}
+      />
       {acknowledged && intentEmpty ? (
         <p className={styles.summary}>{t("codingWorkbench.recovery.retryHint")}</p>
       ) : null}
@@ -3876,19 +3876,49 @@ function RecoveryPanel({
 }
 
 function RecoverySummary({
+  titleId,
   toolStarted,
+  retryPending,
 }: {
+  readonly titleId: string;
   readonly toolStarted: boolean | undefined;
+  readonly retryPending: boolean;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const summary =
+    toolStarted === false
+      ? "codingWorkbench.recovery.summaryNoAction"
+      : "codingWorkbench.recovery.summary";
+  return (
+    <p className={styles.summary} role="status" aria-atomic="true" aria-labelledby={titleId}>
+      {t(retryPending ? "codingWorkbench.recovery.retryPending" : summary)}
+    </p>
+  );
+}
+
+function RecoveryNextAction({
+  cancelRetry,
+  onNewTask,
+  newTaskDisabled,
+}: {
+  readonly cancelRetry: (() => void) | undefined;
+  readonly onNewTask: () => void;
+  readonly newTaskDisabled: boolean;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
-    <p className={styles.summary}>
+    <button
+      className={styles.button}
+      type="button"
+      disabled={cancelRetry === undefined && newTaskDisabled}
+      onClick={cancelRetry ?? onNewTask}
+    >
       {t(
-        toolStarted === false
-          ? "codingWorkbench.recovery.summaryNoAction"
-          : "codingWorkbench.recovery.summary",
+        cancelRetry === undefined
+          ? "codingWorkbench.recovery.newTask"
+          : "codingWorkbench.recovery.cancelRetry",
       )}
-    </p>
+    </button>
   );
 }
 

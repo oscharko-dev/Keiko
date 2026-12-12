@@ -1417,6 +1417,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.recovery.summaryNoAction":
     "Laut dem Aktivitätsprotokoll von Keiko hatte keine Aktion begonnen. Prüfe deinen Arbeitsbereich, wenn du unsicher bist, und wiederhole dann den Lauf.",
   "codingWorkbench.recovery.retry": "Als neuen Lauf wiederholen",
+  "codingWorkbench.recovery.retryPending": "Ein neuer Lauf wird gestartet …",
+  "codingWorkbench.recovery.cancelRetry": "Wiederholung abbrechen",
   "codingWorkbench.recovery.acknowledge": "Wiederherstellung bestätigen",
   "codingWorkbench.recovery.newTask": "Neue Aufgabe starten",
   "codingWorkbench.recovery.retryHint":
