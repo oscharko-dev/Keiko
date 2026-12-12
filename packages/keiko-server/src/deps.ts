@@ -6994,20 +6994,36 @@ function asTeardownError(reason: unknown): Error {
   return reason instanceof Error ? reason : new Error("Teardown failed.", { cause: reason });
 }
 
-// Every Workbench's run stops, concurrently; one refusal among them makes the whole stop refused.
-async function shutdownCodingRuntime(
+/**
+ * Every Workbench's run stops, concurrently; one refusal among them makes the whole stop refused.
+ * A stop that throws never cuts the others short: every stop settles first, because the shared
+ * services (MCP connections, the store) close only after this returns, and a Workbench still
+ * stopping may need them. The first fault is rethrown once all have settled.
+ */
+export async function stopEveryWorkbench(
+  stops: readonly (() => Promise<{ readonly ok: boolean }>)[],
+): Promise<Exclude<RuntimeShutdownOutcome, "faulted">> {
+  if (stops.length === 0) return "not-applicable";
+  const settled = await Promise.allSettled(stops.map((stop) => stop()));
+  const fault = settled.find((result) => result.status === "rejected");
+  if (fault !== undefined) throw asTeardownError(fault.reason);
+  return settled.every((result) => result.status === "fulfilled" && result.value.ok)
+    ? "ended"
+    : "refused";
+}
+
+function shutdownCodingRuntime(
   services: UiHandlerRuntimeServices,
   correlationId: string,
 ): Promise<Exclude<RuntimeShutdownOutcome, "faulted">> {
-  const orchestrators = workbenchSlotsOf(services).flatMap((slot) => {
-    const orchestrator = slot.codingRuntimeControlPlane?.orchestrator;
-    return orchestrator === undefined ? [] : [orchestrator];
-  });
-  if (orchestrators.length === 0) return "not-applicable";
-  const outcomes = await Promise.all(
-    orchestrators.map((orchestrator) => orchestrator.shutdown(correlationId)),
+  return stopEveryWorkbench(
+    workbenchSlotsOf(services).flatMap((slot) => {
+      const orchestrator = slot.codingRuntimeControlPlane?.orchestrator;
+      return orchestrator === undefined
+        ? []
+        : [(): Promise<{ readonly ok: boolean }> => orchestrator.shutdown(correlationId)];
+    }),
   );
-  return outcomes.every((outcome) => outcome.ok) ? "ended" : "refused";
 }
 
 function createUiHandlerDispose(
