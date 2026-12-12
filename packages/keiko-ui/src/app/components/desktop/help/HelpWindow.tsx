@@ -7,7 +7,7 @@ import {
 } from "@/lib/optional-widget-i18n";
 import { Icons } from "../Icons";
 import { localizedWindowTitle } from "../windows/WindowsRegistry";
-import { HELP_CONTENT, type HelpStep } from "./helpContent";
+import { helpContent, type HelpStep } from "./helpContent";
 import { HELP_TOPICS, isHelpTopic, type HelpTopic } from "./helpTopics";
 import styles from "./HelpWindow.module.css";
 
@@ -49,7 +49,7 @@ interface HelpGuideProps {
 }
 
 function HelpGuide({ t, topic, onTopicChange, onAskChat }: HelpGuideProps): ReactNode {
-  const content = HELP_CONTENT[topic];
+  const content = helpContent(topic);
   const stepRefs = useRef<(HTMLElement | null)[]>([]);
   const windowTitle = localizedWindowTitle(t, topic);
   return (

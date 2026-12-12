@@ -3,7 +3,7 @@ import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import { localizedWindowTitle } from "../windows/WindowsRegistry";
-import { HELP_CONTENT } from "./helpContent";
+import { helpContent } from "./helpContent";
 import { HELP_TOPICS, type HelpTopic } from "./helpTopics";
 import { HelpWindow } from "./HelpWindow";
 
@@ -33,7 +33,7 @@ function renderGuide(topic: unknown): {
 describe("HelpWindow", () => {
   it.each(HELP_TOPICS)("renders the %s guide with its steps and screenshots", (topic) => {
     renderGuide(topic);
-    const content = HELP_CONTENT[topic];
+    const content = helpContent(topic);
     expect(screen.getByRole("heading", { level: 1, name: en(content.titleKey) })).toBeVisible();
     expect(screen.getByText(en("help.guide.eyebrow", { label: title(topic) }))).toBeVisible();
     const figures = content.steps.flatMap((step) =>
@@ -75,7 +75,7 @@ describe("HelpWindow", () => {
     renderGuide("coding");
     const contents = screen.getByRole("navigation", { name: en("help.guide.contents") });
     const chips = within(contents).getAllByRole("button");
-    expect(chips).toHaveLength(HELP_CONTENT.coding.steps.length);
+    expect(chips).toHaveLength(helpContent("coding").steps.length);
     const last = chips.at(-1);
     if (last === undefined) throw new Error("no contents entry");
     fireEvent.click(last);

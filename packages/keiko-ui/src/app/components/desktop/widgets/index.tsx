@@ -16,8 +16,7 @@ import { ManagedTaskWorkspaceGate } from "./ManagedTaskWorkspaceGate";
 import { createWindowChunkFallback } from "./WindowChunkFallback";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
-import { isHelpTopic } from "../help/helpTopics";
-import { openWindowHelp } from "../help/openWindowHelp";
+import { LazyHelpWindowHost } from "../help/LazyHelpWindowHost";
 
 const windowChunkFallback = createWindowChunkFallback("window chunk"); // i18n-exempt: diagnostic stage id, never rendered
 const BoundRootTarget = dynamic(
@@ -173,10 +172,6 @@ const PdfCitationPreviewWindow = dynamic(
   () => import("./cards/PdfCitationPreviewWindow").then((mod) => mod.PdfCitationPreviewWindow),
   { ssr: false, loading: windowChunkFallback },
 );
-const HelpWindow = dynamic(() => import("../help/helpModule").then((mod) => mod.HelpWindow), {
-  ssr: false,
-  loading: windowChunkFallback,
-});
 const FigmaSnapshotWindow = dynamic(
   () => import("./figma/FigmaSnapshotWindow").then((mod) => mod.FigmaSnapshotWindow),
   { ssr: false, loading: windowChunkFallback },
@@ -554,20 +549,7 @@ registerWindowRender("pdfCitationPreview", (cfg, ctx) => (
   <PdfCitationPreviewWindow cfg={cfg} updateCfg={ctx.updateCfg} windowId={ctx.windowId} />
 ));
 
-registerWindowRender("help", (cfg, ctx) => (
-  <HelpWindow
-    topic={cfg.topic}
-    onTopicChange={(topic) => {
-      // One Help window per topic: a guide links to another topic's window. A window restored
-      // without a known topic shows the chooser and becomes the chosen guide itself.
-      if (isHelpTopic(cfg.topic)) openWindowHelp({ add: ctx.openWindow }, topic, "guide");
-      else ctx.updateCfg({ topic });
-    }}
-    onAskChat={() => {
-      ctx.openWindow("chat");
-    }}
-  />
-));
+registerWindowRender("help", (cfg, ctx) => <LazyHelpWindowHost cfg={cfg} ctx={ctx} />);
 
 // Epic #270 — Quality Intelligence. The hub is a singleton tool window; selecting/finishing a run
 // opens a `qiRun` result card on the canvas (one per run, keyed by cfg.runId).

@@ -12,8 +12,8 @@ const WINDOW_IDENTITY_CFG_KEYS = {
   help: "topic",
 } as const satisfies Partial<Record<WindowType, string>>;
 
-export type IdentifiedWindowType = keyof typeof WINDOW_IDENTITY_CFG_KEYS;
-export type WindowIdentityCfgKey = (typeof WINDOW_IDENTITY_CFG_KEYS)[IdentifiedWindowType];
+type IdentifiedWindowType = keyof typeof WINDOW_IDENTITY_CFG_KEYS;
+type WindowIdentityCfgKey = (typeof WINDOW_IDENTITY_CFG_KEYS)[IdentifiedWindowType];
 
 export interface WindowIdentity {
   readonly type: IdentifiedWindowType;

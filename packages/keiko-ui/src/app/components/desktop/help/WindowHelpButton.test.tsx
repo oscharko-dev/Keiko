@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
-import { HELP_CONTENT } from "./helpContent";
+import { helpContent } from "./helpContent";
 import { WindowHelpButton } from "./WindowHelpButton";
 
 const en = (
@@ -24,8 +24,8 @@ describe("WindowHelpButton", () => {
     expect(button.closest("[data-window-help]")).toContainElement(tooltip);
     expect(tooltip).toHaveTextContent(en("help.tooltip.eyebrow", { label: "Local Knowledge" }));
     expect(tooltip).toHaveTextContent(en("help.tooltip.heading"));
-    expect(tooltip).toHaveTextContent(en(HELP_CONTENT.localKnowledge.summaryKey));
-    for (const key of HELP_CONTENT.localKnowledge.pointKeys) {
+    expect(tooltip).toHaveTextContent(en(helpContent("localKnowledge").summaryKey));
+    for (const key of helpContent("localKnowledge").pointKeys) {
       expect(tooltip).toHaveTextContent(en(key));
     }
     expect(tooltip).toHaveTextContent(en("help.tooltip.open"));
