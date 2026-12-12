@@ -1429,7 +1429,6 @@ function ConversationThreadImpl({
   registerQuestionAnchor,
   focusedMessageId,
 }: ConversationThreadProps): ReactNode {
-  const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   const turns = useMemo(() => conversationTurns(messages), [messages]);
   const turnWindow = useMemo(
