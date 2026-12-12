@@ -69,6 +69,8 @@ export interface CodingRuntimeDescriptionJobStore {
   readonly claimDispatch: (runId: string, revision: number) => DescriptionDispatchLease | undefined;
   /** Removes the description job after snapshot retention and cancels its live attempt, if any. */
   readonly pruneRun: (runId: string) => number | undefined;
+  /** Startup sweep for a job store that owns the same database as the process run ledger. */
+  readonly pruneOrphanedOnStartup: () => Iterable<PrunedDescriptionJob>;
   /** Finalizes a dispatched attempt. Returns false when superseded meanwhile (stale, discarded). */
   readonly settle: (
     scope: WorkbenchDescriptionScope,
@@ -112,6 +114,11 @@ export interface CodingRuntimeDescriptionJobStore {
   readonly reconcileInterrupted: (nowIso: string) => readonly string[];
 }
 
+interface PrunedDescriptionJob {
+  readonly runId: string;
+  readonly generationVersion: number;
+}
+
 interface Row {
   readonly run_id: string;
   readonly remote_digest: string;
@@ -126,6 +133,7 @@ interface Row {
 
 const DIGEST = /^[a-f0-9]{64}$/u;
 const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
+const STARTUP_PRUNE_BATCH_SIZE = 256;
 export const DEFAULT_MAX_CONCURRENT_DESCRIPTION_DISPATCHES = 4;
 
 // `runId` is threaded downstream as a log `correlationId` (codingRuntimeOrchestrator.ts), so it
@@ -229,6 +237,7 @@ interface Statements {
   readonly markProposalLost: ReturnType<DatabaseSync["prepare"]>;
   readonly interrupted: ReturnType<DatabaseSync["prepare"]>;
   readonly pruneOrphan: ReturnType<DatabaseSync["prepare"]>;
+  readonly pruneOrphanBatch: ReturnType<DatabaseSync["prepare"]>;
 }
 
 const ROW_COLUMNS =
@@ -274,6 +283,14 @@ function prepareStatements(db: DatabaseSync): Statements {
       DELETE FROM coding_runtime_description_jobs AS job WHERE job.run_id = ?
         AND NOT EXISTS (SELECT 1 FROM coding_runtime_snapshots WHERE run_id = job.run_id)
       RETURNING revision, generation_version
+    `),
+    pruneOrphanBatch: db.prepare(`
+      DELETE FROM coding_runtime_description_jobs WHERE run_id IN (
+        SELECT job.run_id FROM coding_runtime_description_jobs AS job
+        WHERE NOT EXISTS (SELECT 1 FROM coding_runtime_snapshots WHERE run_id = job.run_id)
+        LIMIT ?
+      )
+      RETURNING run_id AS runId, generation_version AS generationVersion
     `),
   };
 }
@@ -488,6 +505,15 @@ export function createCodingRuntimeDescriptionJobStore(
         Pick<Row, "revision" | "generation_version"> | undefined;
       if (removed === undefined || !cancelDispatch(live, runId, removed.revision)) return undefined;
       return removed.generation_version;
+    },
+    *pruneOrphanedOnStartup(): Iterable<PrunedDescriptionJob> {
+      let batch: readonly PrunedDescriptionJob[];
+      do {
+        batch = statements.pruneOrphanBatch.all(
+          STARTUP_PRUNE_BATCH_SIZE,
+        ) as unknown as PrunedDescriptionJob[];
+        yield* batch;
+      } while (batch.length === STARTUP_PRUNE_BATCH_SIZE);
     },
     settle: (scope, generationVersion, revision, status, nowIso): boolean =>
       settle(statements, scope, generationVersion, revision, status, nowIso),

@@ -6552,7 +6552,10 @@ function attachWorkbenchDescriptionSupport(
       ),
       now: (): number => Date.now(),
     });
-  codingRuntimeControlPlane.orchestrator.attachDescriptionSupport({ jobs, dispatcher }, phase);
+  codingRuntimeControlPlane.orchestrator.attachDescriptionSupport(
+    { jobs, dispatcher, ownsRunLedger: args.bundle.codingRuntimeRunStore !== undefined },
+    phase,
+  );
 }
 
 interface WorkbenchRetentionBinding {

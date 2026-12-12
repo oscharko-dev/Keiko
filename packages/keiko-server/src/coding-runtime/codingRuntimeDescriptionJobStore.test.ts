@@ -64,6 +64,28 @@ function generatedStatus(
 }
 
 describe("codingRuntimeDescriptionJobStore — dispatch, dedup, coalesce, supersede", () => {
+  it("reports startup orphan removals before consuming the whole legacy job table", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const jobs = createCodingRuntimeDescriptionJobStore(db);
+    const remaining = db.prepare("SELECT COUNT(*) AS count FROM coding_runtime_description_jobs");
+    const expected = new Set<string>();
+    for (let index = 0; index < 1_025; index += 1) {
+      const runId = `legacy-description-${String(index)}`;
+      jobs.recordBudgetExhausted(scope({ runId }), NOW);
+      expected.add(runId);
+    }
+    const seen = new Set<string>();
+    for (const { runId, generationVersion } of jobs.pruneOrphanedOnStartup()) {
+      if (seen.size === 0) expect(Number(remaining.get()?.count)).toBeGreaterThan(0);
+      expect(generationVersion).toBe(1);
+      expect(seen.has(runId)).toBe(false);
+      seen.add(runId);
+    }
+    expect(seen).toEqual(expected);
+    expect(remaining.get()?.count).toBe(0);
+  });
+
   it("retains generation binding through recovery and rejects settlement with a different binding", () => {
     const store = openStore();
     const target = scope({

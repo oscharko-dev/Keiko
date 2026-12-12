@@ -1187,6 +1187,7 @@ const CODING_RUNTIME_DESCRIPTION_OPERATION = defineActivityLogOperation({
         "coalesced",
         "superseded",
         "pruned",
+        "orphan-pruned",
         "blocked",
         "generated",
         "failed",
@@ -1338,6 +1339,7 @@ export interface WorkbenchDescriptionDispatcher {
 export interface CodingRuntimeDescriptionSupport {
   readonly jobs: CodingRuntimeDescriptionJobStore;
   readonly dispatcher?: WorkbenchDescriptionDispatcher;
+  readonly ownsRunLedger?: boolean;
 }
 
 /**
@@ -2272,6 +2274,7 @@ type DescriptionLogEvent =
   | "coalesced"
   | "superseded"
   | "pruned"
+  | "orphan-pruned"
   | "blocked"
   | "generated"
   | "failed"
@@ -6622,7 +6625,12 @@ export class CodingRuntimeOrchestrator {
     phase: "bootstrap" | "run-actor" = "bootstrap",
   ): void {
     this.description = support;
-    if (phase === "bootstrap") this.reconcileInterruptedDescriptionJobs(support);
+    if (phase !== "bootstrap") return;
+    if (support.ownsRunLedger === true) {
+      for (const { runId, generationVersion } of support.jobs.pruneOrphanedOnStartup())
+        this.logDescriptionEvent({ runId }, "orphan-pruned", { generationVersion });
+    }
+    this.reconcileInterruptedDescriptionJobs(support);
   }
 
   private reconcileInterruptedDescriptionJobs(
