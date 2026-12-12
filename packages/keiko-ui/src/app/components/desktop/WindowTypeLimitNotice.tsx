@@ -24,9 +24,9 @@ import { subText } from "./windows/connectionUtils";
 import type { AppWindow } from "./windows/types";
 
 /** The window types that carry their own open-window limit and therefore this notice. */
-export type LimitedWindowType = Extract<WindowType, "chat" | "coding">;
+type LimitedWindowType = Extract<WindowType, "chat" | "coding">;
 
-export function isLimitedWindowType(type: WindowType): type is LimitedWindowType {
+function isLimitedWindowType(type: WindowType): type is LimitedWindowType {
   return type === "chat" || type === "coding";
 }
 
