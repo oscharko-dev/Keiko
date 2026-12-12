@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { MemoryEdge, MemoryRecord } from "@oscharko-dev/keiko-contracts/memory";
 
+import { assembleContextBlock } from "./context.js";
 import { RetrievalError } from "./errors.js";
 import { sharedInformativeWordCount } from "./relevance.js";
 import { retrieveMemoryContext } from "./retrieve.js";
@@ -323,6 +324,60 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
     );
     expect(result.contextBlock.text).toContain(row.comparison);
     expect(result.budget.used).toBeLessThanOrEqual(withoutReason.budget.used);
+  });
+
+  it.each([
+    {
+      named: "I chose cork for the walls",
+      companion: "I chose slate for the floor",
+      ask: "Besides cork, what else did I choose in that message?",
+      plain: "Why did I choose cork?",
+    },
+    {
+      named: "Ich wähle Kork für die Wände",
+      companion: "Ich wähle Schiefer für den Boden",
+      ask: "Was habe ich außer Kork in derselben Nachricht noch gewählt?",
+      plain: "Warum habe ich Kork gewählt?",
+    },
+  ])(
+    "admits a decision stated with the named one when the question asks for it ($named)",
+    (row) => {
+      const decision = (id: string, body: string, source: string): MemoryRecord => {
+        const base = record(id, body, { type: "decision", sourceKind: "system-default" });
+        return { ...base, provenance: { ...base.provenance, sourceMessageIds: [source] } };
+      };
+      const named = decision("named", row.named, "message-1");
+      const companion = decision("companion", row.companion, "message-1");
+      const ids = (query: string, records: readonly MemoryRecord[]): string[] =>
+        included(strict(query, { maxIncluded: 3 }), records);
+      expect(ids(row.ask, [named, companion])).toEqual(["named", "companion"]);
+      // The companion joins only when the question asks for more than the named decision.
+      expect(ids(row.plain, [named, companion])).toEqual(["named"]);
+      // A decision from another message is not a companion.
+      expect(ids(row.ask, [named, decision("companion", row.companion, "message-2")])).toEqual([
+        "named",
+      ]);
+    },
+  );
+
+  it("renders no decision detail when the context assembler is called directly", () => {
+    const body = "I chose cork";
+    const choice: MemoryRecord = {
+      ...record("choice", body, { type: "decision", sourceKind: "system-default" }),
+      payload: {
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: body },
+          { key: "reason", value: "the offer is confidential" },
+          { key: "comparison", value: "I compared cork and felt" },
+        ],
+      },
+    };
+    const ranked = retrieveMemoryContext(strict("Why cork?"), port([choice])).included;
+    const direct = assembleContextBlock(ranked, [choice], { budgetTokens: 500, maxIncluded: 3 });
+    expect(direct.contextBlock.text).toContain(body);
+    expect(direct.contextBlock.text).not.toContain("confidential");
+    expect(direct.contextBlock.text).not.toContain("felt");
   });
 
   it("retrieves nothing without a query signal", () => {

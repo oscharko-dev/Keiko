@@ -552,12 +552,78 @@ function applyStrictRelevanceFloor(
   const profileIds = input.request.standingProfileIds;
   const kept: IncludedMemory[] = [];
   const omitted: OmittedMemory[] = [];
+  const below: IncludedMemory[] = [];
   for (const entry of ranked) {
     const semantic = entry.subscores.semantic > 0 && profileIds?.has(entry.memoryId) !== true;
     if (semantic || sharedWords(input, entry.memoryId) >= minShared) kept.push(entry);
+    else below.push(entry);
+  }
+  const companions = requestedCompanions(kept, below, input);
+  for (const entry of below) {
+    if (companions.has(entry.memoryId)) kept.push(entry);
     else omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
   }
   return { ranked: kept, omitted };
+}
+
+// "What else did I choose?" asks for the decisions the person stated together with the one the
+// question names. They share the message they were learned from and the scope (#4684).
+const COMPANION_REQUEST_WORDS: ReadonlySet<string> = new Set([
+  "else",
+  "other",
+  "another",
+  "besides",
+  "also",
+  "both",
+  "außer",
+  "ausser",
+  "sonst",
+  "außerdem",
+  "ausserdem",
+]);
+const COMPANION_REQUEST_PREFIXES = ["andere", "beide", "zweite"] as const;
+
+function asksForCompanion(queryText: string | undefined): boolean {
+  return (queryText ?? "")
+    .toLowerCase()
+    .split(/[^\p{L}]+/u)
+    .some(
+      (word) =>
+        COMPANION_REQUEST_WORDS.has(word) ||
+        COMPANION_REQUEST_PREFIXES.some((prefix) => word.startsWith(prefix)),
+    );
+}
+
+function decisionSources(record: MemoryRecord | undefined): readonly string[] {
+  if (record?.type !== "decision") return [];
+  return record.provenance.sourceMessageIds ?? [];
+}
+
+function requestedCompanions(
+  kept: readonly IncludedMemory[],
+  below: readonly IncludedMemory[],
+  input: StrictFloorInput,
+): ReadonlySet<MemoryId> {
+  const companions = new Set<MemoryId>();
+  if (below.length === 0 || !asksForCompanion(input.request.queryText)) {
+    return companions;
+  }
+  const anchors = new Set(
+    kept.flatMap((entry) => {
+      const record = input.candidates.get(entry.memoryId);
+      return decisionSources(record).map((source) => `${scopeKey(record)}\u0000${source}`);
+    }),
+  );
+  for (const entry of below) {
+    const record = input.candidates.get(entry.memoryId);
+    const keys = decisionSources(record).map((source) => `${scopeKey(record)}\u0000${source}`);
+    if (keys.some((key) => anchors.has(key))) companions.add(entry.memoryId);
+  }
+  return companions;
+}
+
+function scopeKey(record: MemoryRecord | undefined): string {
+  return record === undefined ? "" : JSON.stringify(record.scope);
 }
 
 function applyRelevanceFloor(
@@ -667,6 +733,18 @@ function recallableRecords(
   return dedupeById(fetched).map((record) => withRecallableDetails(record, recallable));
 }
 
+function decisionDetailOptions(
+  port: MemoryQueryPort,
+  relevanceRequest: MemoryRetrievalRequest,
+): Partial<AssembleContextOptions> {
+  return {
+    // Every candidate's details went through the port's policy in recallableRecords.
+    renderDecisionDetails: true,
+    onDecisionDetailsIncluded: (count): void => port.onDecisionDetailsIncluded?.(count),
+    prioritizeComparison: (record): boolean => comparisonSuppliedMatch(record, relevanceRequest),
+  };
+}
+
 export function retrieveMemoryContext(
   request: MemoryRetrievalRequest,
   port: MemoryQueryPort,
@@ -709,8 +787,7 @@ export function retrieveMemoryContext(
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,
-    onDecisionDetailsIncluded: (count): void => port.onDecisionDetailsIncluded?.(count),
-    prioritizeComparison: (record): boolean => comparisonSuppliedMatch(record, relevanceRequest),
+    ...decisionDetailOptions(port, relevanceRequest),
     ...earlierValueOption({ port, request, candidateEdges: edgesByMemory }),
   });
   return {

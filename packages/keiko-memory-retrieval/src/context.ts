@@ -89,6 +89,11 @@ export interface AssembleContextOptions {
   readonly maxIncluded: number;
   /** The superseded values a record replaced, nearest first; asked only for records considered. */
   readonly earlierValuesOf?: (record: MemoryRecord) => readonly string[];
+  /**
+   * Render stored decision reasons and comparisons. Only a caller whose records already passed a
+   * detail policy sets it (retrieveMemoryContext does); otherwise no detail is rendered.
+   */
+  readonly renderDecisionDetails?: boolean;
   readonly onDecisionDetailsIncluded?: (count: number) => void;
   readonly prioritizeComparison?: (record: MemoryRecord) => boolean;
 }
@@ -376,6 +381,7 @@ function withDecisionDetails(
   options: AssembleContextOptions,
 ): readonly MemoryContextBlockEntry[] {
   const enriched = [...entries];
+  if (options.renderDecisionDetails !== true) return enriched;
   const eligible = entries.flatMap((entry, index): DetailedEntry[] => {
     const record = recordById.get(entry.memoryId);
     if (record?.body !== entry.bodyExcerpt) return [];
