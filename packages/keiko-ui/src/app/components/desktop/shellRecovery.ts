@@ -63,6 +63,27 @@ async function clearOverridesInScope(
   }
 }
 
+interface ResetProgress {
+  readonly snapshot: EditorM11SettingsSnapshot;
+  readonly refused: number;
+}
+
+// The layers reset one after another: each accepted reset returns the snapshot, and so the etag
+// and revisions, that the next layer's reset must be made against.
+async function resetNextScope(
+  previous: Promise<ResetProgress>,
+  scope: EditorM11SettingScope,
+  reset: (
+    snapshot: EditorM11SettingsSnapshot,
+    scope: EditorM11SettingScope,
+  ) => Promise<EditorM11SettingsSnapshot | null>,
+): Promise<ResetProgress> {
+  const progress = await previous;
+  const next = await reset(progress.snapshot, scope);
+  if (next === null) return { snapshot: progress.snapshot, refused: progress.refused + 1 };
+  return { snapshot: next, refused: progress.refused };
+}
+
 /**
  * Clear the persisted keybinding override in EVERY writable layer.
  *
@@ -81,21 +102,15 @@ export async function resetPersistedShortcutOverrides(): Promise<void> {
       import("@/lib/api"),
       import("@oscharko-dev/keiko-contracts/runtime/editor-m7"),
     ]);
-  let snapshot = await fetchEditorSettings();
-  let refused = 0;
-  for (const scope of RESET_SCOPES) {
-    const next = await clearOverridesInScope(
-      mutateEditorSettings,
-      EDITOR_M7_SCHEMA_VERSION,
-      snapshot,
-      scope,
-    );
-    if (next === null) {
-      refused += 1;
-      continue;
-    }
-    snapshot = next;
-  }
+  const reset = (
+    snapshot: EditorM11SettingsSnapshot,
+    scope: EditorM11SettingScope,
+  ): Promise<EditorM11SettingsSnapshot | null> =>
+    clearOverridesInScope(mutateEditorSettings, EDITOR_M7_SCHEMA_VERSION, snapshot, scope);
+  const { refused } = await RESET_SCOPES.reduce<Promise<ResetProgress>>(
+    (previous, scope) => resetNextScope(previous, scope, reset),
+    Promise.resolve({ snapshot: await fetchEditorSettings(), refused: 0 }),
+  );
   if (refused > 0) {
     const layers = refused === 1 ? "setting layer" : "setting layers";
     throw new Error(`Keyboard shortcut override reset refused by ${String(refused)} ${layers}.`);
