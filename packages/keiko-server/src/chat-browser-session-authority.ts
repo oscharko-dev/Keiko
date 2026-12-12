@@ -66,18 +66,21 @@ export function chatTurnBrowserSessionEnded(
 /**
  * Checks the bound browser session on every physical provider attempt, a gateway transport retry
  * included, so a session that ends between attempts sends nothing further (ADR-0141, #4673).
- * `refuse` throws the caller's own failure for an ended session.
+ * `refuse` throws the caller's own failure for an ended session, told how many attempts of this
+ * port were already admitted, so the caller can keep the evidence of one that did dispatch.
  */
 export function withChatTurnBrowserSessionAttempts(
   model: ModelPort,
   deps: Pick<UiHandlerDeps, "chatTurnBrowserSessionEnded">,
-  refuse: () => never,
+  refuse: (admittedAttempts: number) => never,
 ): ModelPort {
   const ended = deps.chatTurnBrowserSessionEnded;
   if (ended === undefined) return model;
+  let admittedAttempts = 0;
   return guardedModelPort(model, (request) =>
     withAttemptCheck(request, () => {
-      if (ended()) refuse();
+      if (ended()) refuse(admittedAttempts);
+      admittedAttempts += 1;
     }),
   );
 }

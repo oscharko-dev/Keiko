@@ -4046,6 +4046,7 @@
     "ChatMutationFailure",
     "ChatMutationTimeoutFailure",
     "ChatPromptPreparationRejection",
+    "ChatTurnSessionEndedRejection",
     "CheckpointWriteError",
     "ChunkingError",
     "CircuitAdmissionRefusal",

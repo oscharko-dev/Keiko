@@ -2902,6 +2902,46 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  // #4673: a buffered turn refused at the provider-attempt boundary settles as cancelled. A legacy
+  // turn that never dispatched leaves no user row; a canonical turn whose first attempt dispatched
+  // keeps its row and records the cancellation.
+  it.each([
+    { label: "legacy turn before any dispatch", canonical: false, admittedBeforeEnd: 0 },
+    { label: "canonical turn after one dispatch", canonical: true, admittedBeforeEnd: 1 },
+  ])("settles a $label refused at the attempt boundary as cancelled", async (c) => {
+    const chatId = seedChat();
+    let live = true;
+    const model: ModelPort = {
+      call: (request): Promise<NormalizedResponse> => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (attempt === c.admittedBeforeEnd) live = false;
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+        }
+        return Promise.resolve(normalizedResponse("never"));
+      },
+    };
+    const failTurn = vi.spyOn(store, "failChatTurn");
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      content: "New question",
+      ...(c.canonical ? { clientTurnId: "attempt-refused" } : {}),
+    });
+    bindRequestStreamAuthority(req, () => live);
+    const outcome = await handleSendDesktopChat(routeContext(req, captureRes().res), deps(model));
+    expect(outcome).toMatchObject({
+      status: 401,
+      body: { error: { code: "BROWSER_SESSION_REQUIRED" } },
+    });
+    if (c.canonical) {
+      expect(failTurn).toHaveBeenCalledWith(chatId, "attempt-refused", "cancelled");
+      expect(failTurn).not.toHaveBeenCalledWith(chatId, "attempt-refused", "failed");
+    } else {
+      expect(store.listMessages(chatId)).toHaveLength(0);
+    }
+    failTurn.mockRestore();
+  });
+
   it("joins initialization before regenerating without exposing the original turn to its probe", async () => {
     const chatId = seedChat();
     seedMessage(chatId, "user", "private regeneration question");

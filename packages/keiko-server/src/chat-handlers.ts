@@ -592,6 +592,16 @@ class ChatPromptPreparationRejection extends Error {
   }
 }
 
+/** A provider attempt refused because the turn's browser session ended (#4673). */
+class ChatTurnSessionEndedRejection extends ChatPromptPreparationRejection {
+  constructor(
+    result: RouteResult,
+    readonly admittedAttempts: number,
+  ) {
+    super(result);
+  }
+}
+
 const CHAT_TOOL_ERROR_RESPONSES: Readonly<
   Record<CatalogDispatchFault["status"], readonly [number, string, string]>
 > = {
@@ -2454,11 +2464,16 @@ function bufferedModelAtProviderBoundary(
   if (model === undefined)
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   // Every physical attempt, a gateway transport retry included, checks the session again.
-  return withChatTurnBrowserSessionAttempts(withChatContentPolicy(deps, model), deps, () => {
-    throw new ChatPromptPreparationRejection(
-      chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute),
-    );
-  });
+  return withChatTurnBrowserSessionAttempts(
+    withChatContentPolicy(deps, model),
+    deps,
+    (admittedAttempts) => {
+      throw new ChatTurnSessionEndedRejection(
+        chatTurnBrowserSessionRefusal(deps, correlationId, browserRoute),
+        admittedAttempts,
+      );
+    },
+  );
 }
 
 function desktopSkillCompactionReserve(
@@ -2835,21 +2850,55 @@ async function assembleAndCallBuffered(
     settleProviderBoundaryRejection(deps, prepared, admission.admitted, model);
     return model;
   }
+  return callGuardedAssembly(deps, model, prepared, admission.admitted, snapshot, assembly, run);
+}
+
+// The turn's model call behind its skill admission; an attempt refused for an ended browser session
+// is settled here, every other failure goes to the turn's own failure path.
+async function callGuardedAssembly(
+  deps: UiHandlerDeps,
+  model: BufferedModelPort,
+  prepared: PreparedDesktopChatSend,
+  admitted: AdmittedTurnHandle,
+  snapshot: GatewayTurnSnapshot,
+  assembly: MemoryPromptAssembly,
+  run: BufferedAssemblyAttempt,
+): Promise<{ assembly: MemoryPromptAssembly; response: NormalizedResponse } | RouteResult> {
   const guarded = withMarkdownSkillAdmission(
     model,
     deps.store.markdownSkills,
     snapshot.currentUserMessageId,
     deps.markdownSkillAuthority,
   );
-  const response = await callPreparedAssembly(
-    deps,
-    guarded,
-    modelId,
-    assembly,
-    run,
-    prepared.chat.id,
-  );
-  return { assembly, response };
+  try {
+    const response = await callPreparedAssembly(
+      deps,
+      guarded,
+      prepared.modelId,
+      assembly,
+      run,
+      prepared.chat.id,
+    );
+    return { assembly, response };
+  } catch (error) {
+    return settleSessionEndedAttempt(deps, prepared, admitted, error);
+  }
+}
+
+// A provider attempt refused for an ended browser session settles the turn as cancelled, like the
+// earlier session checks. A turn with an attempt that already dispatched keeps its user row as the
+// evidence of that send; one that never reached the provider leaves no state behind. Any other
+// failure is rethrown to the turn's own failure path.
+function settleSessionEndedAttempt(
+  deps: UiHandlerDeps,
+  prepared: PreparedDesktopChatSend,
+  admitted: AdmittedTurnHandle,
+  error: unknown,
+): RouteResult {
+  if (!(error instanceof ChatTurnSessionEndedRejection)) throw error;
+  if (error.admittedAttempts > 0) failDesktopChatTurn(deps, prepared.request, "cancelled");
+  else settleRejectedDesktopChatTurn(deps, prepared, admitted, "cancelled");
+  return error.result;
 }
 
 async function prepareBufferedToolTurn(
