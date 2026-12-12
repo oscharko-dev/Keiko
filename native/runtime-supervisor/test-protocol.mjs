@@ -177,10 +177,10 @@ async function reapBudgetFixture(fixture, reason) {
   assert.equal(reap.kind, 2);
   assert.equal(reap.payload.readUInt32LE(4), 0, "Job accounting must prove zero active processes");
   if (resourceReap) assert.equal(reap.payload.readUInt32LE(8), reason);
-  else assert.equal(reap.payload.readUInt32LE(0), 0, "healthy peer must complete successfully");
   await Promise.all(pids.map(waitForExit));
   assert.equal(await exited, 0);
   assert.equal(Buffer.concat(stderr).length, 0, "budget diagnostics must remain content-free");
+  return reap.payload.readUInt32LE(0);
 }
 
 async function qualifyBudgetIsolation(helper, runtime, root, scenario) {
@@ -226,9 +226,86 @@ async function qualifyBudgetIsolation(helper, runtime, root, scenario) {
         pressured,
       );
       for (const pid of healthy.pids) process.kill(pid, 0);
-      await reapBudgetFixture(healthy);
+      assert.equal(await reapBudgetFixture(healthy), 0, "healthy peer must complete successfully");
     },
     peer,
+  );
+}
+
+const NESTED_STAGES = new Map([
+  [0, "inner Job reaped"],
+  [1, "over-limit process refused"],
+  [6, "create inner Job"],
+  [7, "set inner process limit"],
+  [8, "create inner probe"],
+  [9, "assign probe to inner Job"],
+  [10, "verify inner membership"],
+  [11, "read initial inner process count"],
+  [12, "resume inner probe"],
+  [13, "wait for inner probe"],
+  [14, "read inner probe exit"],
+  [15, "read inner Job limit"],
+  [16, "create admitted process"],
+  [17, "verify admitted process remains live"],
+  [18, "read full inner process count"],
+  [19, "verify over-limit process stopped"],
+  [20, "read over-limit process exit"],
+  [21, "terminate inner Job"],
+  [22, "read final inner process count"],
+  [23, "write fixture observation"],
+]);
+
+async function nestedBudgetObservations(output, fixtureExit) {
+  const count = output.size / 12;
+  const label = `nested process budget: fixture exit=${String(fixtureExit)}`;
+  assert.ok(Number.isInteger(count) && count <= 3, `${label}: invalid diagnostic byte count`);
+  const observations = [];
+  for (let index = 0; index < count; index += 1) {
+    const record = await readBytes(output, 12);
+    const stage = record.readUInt32LE(4);
+    assert.ok(
+      record.subarray(0, 4).toString("ascii") === "KRN1" && NESTED_STAGES.has(stage),
+      `${label}: invalid diagnostic record`,
+    );
+    observations.push({ stage, detail: record.readUInt32LE(8) });
+  }
+  return observations;
+}
+
+function requireNestedBudgetProof(fixtureExit, observations) {
+  if (fixtureExit !== 0) {
+    const diagnostics = observations
+      .filter(({ stage }) => stage >= 6)
+      .map(({ stage, detail }) => `${NESTED_STAGES.get(stage)} (Win32 error=${String(detail)})`)
+      .join("; ");
+    throw new Error(
+      `nested process budget: fixture exit=${String(fixtureExit)}; ${diagnostics || "no failure observation"}`,
+    );
+  }
+  assert.equal(observations.length, 2, "nested Job must report refusal and reap");
+  assert.equal(observations[0]?.stage, 1, "nested Job must refuse process creation at its own cap");
+  assert.deepEqual(
+    observations[1],
+    { stage: 0, detail: 0 },
+    "inner Job must prove zero active processes",
+  );
+}
+
+async function qualifyNestedBudget(helper, runtime, root, argument) {
+  await withWindowsFixture(
+    helper,
+    runtime,
+    root,
+    false,
+    "nested process budget",
+    async (fixture) => {
+      const fixtureExit = await reapBudgetFixture(fixture);
+      requireNestedBudgetProof(
+        fixtureExit,
+        await nestedBudgetObservations(fixture.output, fixtureExit),
+      );
+    },
+    { args: [argument] },
   );
 }
 
@@ -517,15 +594,11 @@ if (process.platform === "win32") {
       limitOffset: 4,
       reason: 2,
     });
-    await withWindowsFixture(
-      helper,
-      runtime,
-      root,
-      false,
-      "nested process budget",
-      reapBudgetFixture,
-      { args: ["--nested-process-budget"] },
+    await assert.rejects(
+      () => qualifyNestedBudget(helper, runtime, root, "--nested-budget-diagnostic-probe"),
+      { message: "nested process budget: fixture exit=14; read inner probe exit (Win32 error=6)" },
     );
+    await qualifyNestedBudget(helper, runtime, root, "--nested-process-budget");
     console.log(
       "windows-runtime-supervisor: PASS (one Job reaches its bound while its peer completes; a child Job limit leaves the owning run healthy)",
     );

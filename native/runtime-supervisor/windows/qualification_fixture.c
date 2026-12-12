@@ -51,8 +51,10 @@ static int spawn_descendant(const wchar_t *image, wchar_t *command, const wchar_
     startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
   }
   memset(process, 0, sizeof(*process));
-  if (_snwprintf_s(command, COMMAND_CHARS, _TRUNCATE, L"\"%ls\" %ls", image, argument) < 0)
+  if (_snwprintf_s(command, COMMAND_CHARS, _TRUNCATE, L"\"%ls\" %ls", image, argument) < 0) {
+    SetLastError(ERROR_INSUFFICIENT_BUFFER);
     return 0;
+  }
   return CreateProcessW(image, command, NULL, NULL, inherit_stdio, flags, NULL, NULL,
                         &startup, process) != FALSE;
 }
@@ -102,28 +104,168 @@ static void end_fixture_process(PROCESS_INFORMATION *process) {
   CloseHandle(process->hProcess);
 }
 
+enum nested_stage {
+  NESTED_REAPED = 0,
+  NESTED_REFUSED = 1,
+  NESTED_CREATE_JOB = 6,
+  NESTED_SET_LIMIT,
+  NESTED_SPAWN_PROBE,
+  NESTED_ASSIGN_PROBE,
+  NESTED_VERIFY_MEMBER,
+  NESTED_INITIAL_COUNT,
+  NESTED_RESUME_PROBE,
+  NESTED_WAIT_PROBE,
+  NESTED_READ_PROBE_EXIT,
+  NESTED_READ_LIMIT,
+  NESTED_SPAWN_ADMITTED,
+  NESTED_WAIT_ADMITTED,
+  NESTED_FULL_COUNT,
+  NESTED_WAIT_REFUSED,
+  NESTED_READ_REFUSED_EXIT,
+  NESTED_TERMINATE_JOB,
+  NESTED_FINAL_COUNT,
+  NESTED_WRITE_OBSERVATION
+};
+
+/* The fixture's stdout is separate from the supervisor's KRS1 response pipe. Only closed
+ * stages and Win32 integers leave the fixture; no diagnostic strings or process data. */
+static int write_nested_observation(enum nested_stage stage, DWORD detail) {
+  unsigned char observation[12] = {'K', 'R', 'N', '1', 0, 0, 0, 0, 0, 0, 0, 0};
+  DWORD written = 0;
+  write_u32(observation + 4, (uint32_t)stage);
+  write_u32(observation + 8, (uint32_t)detail);
+  return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), observation, sizeof(observation), &written, NULL) &&
+         written == sizeof(observation);
+}
+
+static int nested_failure(enum nested_stage stage, DWORD error) {
+  (void)write_nested_observation(stage, error);
+  return (int)stage;
+}
+
+static int check_nested_count(HANDLE job, DWORD expected, enum nested_stage stage) {
+  JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting = {0};
+  if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting,
+                                 sizeof(accounting), NULL))
+    return nested_failure(stage, GetLastError());
+  return accounting.ActiveProcesses == expected ? 0 : nested_failure(stage, ERROR_INVALID_DATA);
+}
+
+static int check_nested_wait(HANDLE process, DWORD timeout, DWORD expected, enum nested_stage stage) {
+  DWORD wait = WaitForSingleObject(process, timeout);
+  if (wait == WAIT_FAILED) return nested_failure(stage, GetLastError());
+  if (wait == expected) return 0;
+  return nested_failure(stage, wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : ERROR_INVALID_DATA);
+}
+
+static int check_nested_creation_refused(const wchar_t *image, wchar_t *command) {
+  PROCESS_INFORMATION refused = {0};
+  DWORD exit_code = 0, refusal = 0;
+  int result;
+  // Both attempts use ordinary Job inheritance. A refused creation must leave no live
+  // process before cleanup, even if Windows returned a process handle.
+  if (!spawn_descendant(image, command, L"--descendant", CREATE_SUSPENDED, FALSE, &refused)) {
+    refusal = GetLastError();
+    result = refusal == 0 ? nested_failure(NESTED_WAIT_REFUSED, ERROR_INVALID_DATA) : 0;
+  } else {
+    result = check_nested_wait(refused.hProcess, 4000u, WAIT_OBJECT_0, NESTED_WAIT_REFUSED);
+    if (result == 0 && !GetExitCodeProcess(refused.hProcess, &exit_code))
+      result = nested_failure(NESTED_READ_REFUSED_EXIT, GetLastError());
+    if (result == 0 && exit_code == 0)
+      result = nested_failure(NESTED_READ_REFUSED_EXIT, ERROR_INVALID_DATA);
+    end_fixture_process(&refused);
+  }
+  if (result != 0) return result;
+  return write_nested_observation(NESTED_REFUSED, refusal) ? 0 : NESTED_WRITE_OBSERVATION;
+}
+
+static int run_nested_budget_spawner(const wchar_t *image, wchar_t *command) {
+  JOBOBJECT_BASIC_LIMIT_INFORMATION limits = {0};
+  PROCESS_INFORMATION admitted = {0};
+  int result;
+  // NULL queries the calling process's immediate Job. One ordinary descendant inherits
+  // that Job, using its one remaining process slot.
+  if (!QueryInformationJobObject(NULL, JobObjectBasicLimitInformation, &limits,
+                                  sizeof(limits), NULL))
+    return nested_failure(NESTED_READ_LIMIT, GetLastError());
+  if ((limits.LimitFlags & JOB_OBJECT_LIMIT_ACTIVE_PROCESS) == 0 || limits.ActiveProcessLimit != 2u)
+    return nested_failure(NESTED_READ_LIMIT, ERROR_INVALID_DATA);
+  if (!spawn_descendant(image, command, L"--descendant", CREATE_SUSPENDED, FALSE, &admitted))
+    return nested_failure(NESTED_SPAWN_ADMITTED, GetLastError());
+  result = check_nested_wait(admitted.hProcess, 0, WAIT_TIMEOUT, NESTED_WAIT_ADMITTED);
+  if (result == 0) result = check_nested_count(NULL, 2u, NESTED_FULL_COUNT);
+  if (result == 0) result = check_nested_creation_refused(image, command);
+  if (result == 0)
+    result = check_nested_wait(admitted.hProcess, 0, WAIT_TIMEOUT, NESTED_WAIT_ADMITTED);
+  end_fixture_process(&admitted);
+  return result;
+}
+
+static int read_nested_probe_exit(HANDLE process) {
+  DWORD result = 0;
+  if (!GetExitCodeProcess(process, &result))
+    return nested_failure(NESTED_READ_PROBE_EXIT, GetLastError());
+  return (int)result;
+}
+
+static int run_nested_probe(HANDLE job, const wchar_t *image, wchar_t *command) {
+  PROCESS_INFORMATION spawner = {0};
+  BOOL member = FALSE;
+  int result;
+  if (!spawn_descendant(image, command, L"--nested-budget-spawner", CREATE_SUSPENDED, TRUE, &spawner))
+    return nested_failure(NESTED_SPAWN_PROBE, GetLastError());
+  if (!AssignProcessToJobObject(job, spawner.hProcess))
+    result = nested_failure(NESTED_ASSIGN_PROBE, GetLastError());
+  else if (!IsProcessInJob(spawner.hProcess, job, &member))
+    result = nested_failure(NESTED_VERIFY_MEMBER, GetLastError());
+  else if (!member)
+    result = nested_failure(NESTED_VERIFY_MEMBER, ERROR_INVALID_DATA);
+  else
+    result = check_nested_count(job, 1u, NESTED_INITIAL_COUNT);
+  if (result == 0 && ResumeThread(spawner.hThread) == (DWORD)-1)
+    result = nested_failure(NESTED_RESUME_PROBE, GetLastError());
+  if (result == 0)
+    result = check_nested_wait(spawner.hProcess, 6500u, WAIT_OBJECT_0, NESTED_WAIT_PROBE);
+  if (result == 0) result = read_nested_probe_exit(spawner.hProcess);
+  end_fixture_process(&spawner);
+  return result;
+}
+
+static int reap_nested_job(HANDLE job) {
+  const ULONGLONG deadline = GetTickCount64() + 1500u;
+  int terminated = 0;
+  do {
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting = {0};
+    if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting,
+                                    sizeof(accounting), NULL))
+      return nested_failure(NESTED_FINAL_COUNT, GetLastError());
+    if (accounting.ActiveProcesses == 0)
+      return write_nested_observation(NESTED_REAPED, accounting.ActiveProcesses) ?
+             0 : NESTED_WRITE_OBSERVATION;
+    if (!terminated) {
+      if (!TerminateJobObject(job, 4)) return nested_failure(NESTED_TERMINATE_JOB, GetLastError());
+      terminated = 1;
+    }
+    Sleep(10u);
+  } while (GetTickCount64() < deadline);
+  return nested_failure(NESTED_FINAL_COUNT, ERROR_TIMEOUT);
+}
+
 static int prove_nested_process_limit(const wchar_t *image, wchar_t *command) {
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {0};
-  PROCESS_INFORMATION admitted = {0}, refused = {0};
   HANDLE nested_job = CreateJobObjectW(NULL, NULL);
-  int proven = 0;
-  if (nested_job == NULL) return 0;
-  limits.BasicLimitInformation.ActiveProcessLimit = 1u;
+  int result, reap_result;
+  if (nested_job == NULL) return nested_failure(NESTED_CREATE_JOB, GetLastError());
+  limits.BasicLimitInformation.ActiveProcessLimit = 2u;
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
                                            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-  if (SetInformationJobObject(nested_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) &&
-      spawn_descendant(image, command, L"--descendant", CREATE_SUSPENDED, FALSE, &admitted) &&
-      AssignProcessToJobObject(nested_job, admitted.hProcess) &&
-      spawn_descendant(image, command, L"--descendant", CREATE_SUSPENDED, FALSE, &refused) &&
-      !AssignProcessToJobObject(nested_job, refused.hProcess)) {
-    // The local active-process limit must terminate the refused association. The outer Job
-    // remains well below its own bound and its root must still be able to exit successfully.
-    proven = WaitForSingleObject(refused.hProcess, 5000u) == WAIT_OBJECT_0;
-  }
-  end_fixture_process(&refused);
-  end_fixture_process(&admitted);
+  if (!SetInformationJobObject(nested_job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+    result = nested_failure(NESTED_SET_LIMIT, GetLastError());
+  else
+    result = run_nested_probe(nested_job, image, command);
+  reap_result = reap_nested_job(nested_job);
   CloseHandle(nested_job);
-  return proven;
+  return result == 0 ? reap_result : result;
 }
 
 int wmain(int argc, wchar_t **argv) {
@@ -136,6 +278,7 @@ int wmain(int argc, wchar_t **argv) {
   int process_budget = argc == 2 && wcscmp(argv[1], L"--process-budget") == 0;
   int budget_peer = argc == 2 && wcscmp(argv[1], L"--budget-peer") == 0;
   int nested_budget = argc == 2 && wcscmp(argv[1], L"--nested-process-budget") == 0;
+  int diagnostic_probe = argc == 2 && wcscmp(argv[1], L"--nested-budget-diagnostic-probe") == 0;
   int result = 0;
   /* Deterministic wire check only; these values are never reported as live processes. */
   if (argc == 2 && wcscmp(argv[1], L"--observation-encoding") == 0)
@@ -163,6 +306,12 @@ int wmain(int argc, wchar_t **argv) {
     free(command);
     return 2;
   }
+  if (argc == 2 && wcscmp(argv[1], L"--nested-budget-spawner") == 0) {
+    result = run_nested_budget_spawner(executable, command);
+    free(executable);
+    free(command);
+    return result;
+  }
   /* Console detachment must never detach a descendant from its owning Job Object (#4068 W2). */
   if (argc == 3 && wcscmp(argv[1], L"--qualified-detached") == 0) {
     creation_flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
@@ -182,13 +331,15 @@ int wmain(int argc, wchar_t **argv) {
   }
   CloseHandle(child.hThread);
   CloseHandle(child.hProcess);
-  if (result == 0 && (memory_budget || process_budget || budget_peer || nested_budget) &&
+  if (result == 0 && (memory_budget || process_budget || budget_peer || nested_budget || diagnostic_probe) &&
       !await_budget_trigger()) result = 4;
   if (result == 0 && memory_budget) press_memory_budget();
   if (result == 0 && process_budget && !reach_process_budget(executable, command)) result = 5;
-  if (result == 0 && nested_budget && !prove_nested_process_limit(executable, command)) result = 6;
+  if (result == 0 && nested_budget) result = prove_nested_process_limit(executable, command);
+  /* Force a documented Win32 failure on the real fixture reporting path. */
+  if (result == 0 && diagnostic_probe) result = read_nested_probe_exit(NULL);
   free(executable);
   free(command);
-  if (result == 0 && !budget_peer && !nested_budget) Sleep(INFINITE);
+  if (result == 0 && !budget_peer && !nested_budget && !diagnostic_probe) Sleep(INFINITE);
   return result;
 }
