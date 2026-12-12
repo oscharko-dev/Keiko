@@ -171,11 +171,13 @@ function leftByLastTurn(
 function namesRecord(target: string, record: MemoryRecord): boolean {
   const words = tokenize(target);
   if (words.length === 0) return false;
-  const statements = [
-    `${record.body} ${personMemoryTags(record.tags).join(" ")}`,
-    decisionDetailOf(record, "comparison"),
-    decisionDetailOf(record, "reason"),
-  ];
+  // A single word can occur in many reasons and comparisons, so a detail names its decision only
+  // with at least two of the person's words; the body keeps its single-word match.
+  const details =
+    words.length < 2
+      ? []
+      : [decisionDetailOf(record, "comparison"), decisionDetailOf(record, "reason")];
+  const statements = [`${record.body} ${personMemoryTags(record.tags).join(" ")}`, ...details];
   return statements.some((statement) => {
     const candidates = tokenize(statement);
     return words.every((word) => candidates.some((candidate) => sameFactWord(word, candidate)));

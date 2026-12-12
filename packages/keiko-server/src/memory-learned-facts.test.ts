@@ -2001,12 +2001,14 @@ describe("what a forget covers (#4223)", () => {
       choice: "I chose cork",
       opposite: "Forget that I chose felt",
       byReason: "Forget that it absorbs echoes",
+      singleDetailWord: "Forget echoes",
     },
     {
       text: "Ich habe Kork und Filz für die Wände verglichen. Ich wähle Kork, weil er den Schall dämpft.",
       choice: "Ich wähle Kork",
       opposite: "Vergiss, dass ich Filz wähle",
       byReason: "Vergiss, dass er den Schall dämpft",
+      singleDetailWord: "Vergiss Schall",
     },
   ])("keeps a decision the person did not name by one of its statements ($choice)", async (row) => {
     const vault = makeVault();
@@ -2015,6 +2017,10 @@ describe("what a forget covers (#4223)", () => {
     expect(liveBodies(vault, ctx)).toEqual([row.choice]);
     const opposite = await forgetByWords(vault, ctx, row.opposite);
     expect(opposite).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    // One word that a stored detail happens to contain does not name the decision.
+    const single = await forgetByWords(vault, ctx, row.singleDetailWord);
+    expect(single).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
     expect(liveBodies(vault, ctx)).toEqual([row.choice]);
     expect(await forgetByWords(vault, ctx, row.byReason)).toEqual([
       {

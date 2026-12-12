@@ -573,25 +573,21 @@ const COMPANION_REQUEST_WORDS: ReadonlySet<string> = new Set([
   "other",
   "another",
   "besides",
-  "also",
-  "both",
   "außer",
   "ausser",
-  "sonst",
   "außerdem",
   "ausserdem",
+  "andere",
+  "anderen",
+  "anderer",
+  "anderes",
 ]);
-const COMPANION_REQUEST_PREFIXES = ["andere", "beide", "zweite"] as const;
 
 function asksForCompanion(queryText: string | undefined): boolean {
   return (queryText ?? "")
     .toLowerCase()
     .split(/[^\p{L}]+/u)
-    .some(
-      (word) =>
-        COMPANION_REQUEST_WORDS.has(word) ||
-        COMPANION_REQUEST_PREFIXES.some((prefix) => word.startsWith(prefix)),
-    );
+    .some((word) => COMPANION_REQUEST_WORDS.has(word));
 }
 
 function decisionSources(record: MemoryRecord | undefined): readonly string[] {
