@@ -13,6 +13,7 @@ import {
   makeOwnerPrivateDirectory,
 } from "../test-support/owner-private-fixture.js";
 import { plantSymlinkOrSkip } from "../../../../tests/support/symlink-fixture.js";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { loadMcpServerRegistry, MCP_SERVER_REGISTRY_FILE } from "./mcpServerRegistry.js";
 
 const RUN_ID = "run-mcp-registry";
@@ -95,6 +96,45 @@ describe("the operator's MCP server registry file (#3903)", () => {
       toolCount: 2,
     });
     expect(line.registrySha256).toMatch(/^[0-9a-f]{64}$/u);
+  });
+
+  // One Chat turn with seven servers wrote this line thirty-two times (Activity Log, 2026-12-12).
+  it("records a registry once per request, and again when the request sees another one", () => {
+    const dir = stateDir();
+    const records: ServerLogEvent[] = [];
+    const activityLog: ServerLogSink = { write: (event) => void records.push(event) };
+    const read = (correlationId: string, consumer: "settings" | "chat" = "settings"): number =>
+      loadMcpServerRegistry({ stateDir: dir, activityLog, correlationId, consumer }).servers.length;
+
+    writeRegistry(dir, JSON.stringify(REGISTRY));
+    for (let turn = 0; turn < 32; turn += 1) expect(read("request-1")).toBe(2);
+    expect(records).toHaveLength(1);
+    read("request-1", "chat");
+    read("request-2");
+    expect(records).toHaveLength(3);
+
+    // The file itself is read every time: an edit in the middle of a request applies and is recorded.
+    writeRegistry(dir, JSON.stringify({ ...REGISTRY, servers: REGISTRY.servers.slice(0, 1) }));
+    expect(read("request-1")).toBe(1);
+    expect(records).toHaveLength(4);
+    writeRegistry(dir, JSON.stringify(REGISTRY));
+    expect(read("request-1")).toBe(2);
+    expect(records).toHaveLength(5);
+
+    // A refused read is a failure: every one is recorded.
+    writeRegistry(dir, "{");
+    read("request-1");
+    read("request-1");
+    expect(records).toHaveLength(7);
+  });
+
+  it("records every read that no request can be named for", () => {
+    const records: ServerLogEvent[] = [];
+    const activityLog: ServerLogSink = { write: (event) => void records.push(event) };
+    const input = { stateDir: stateDir(), activityLog, correlationId: UNKNOWN_CORRELATION_ID };
+    loadMcpServerRegistry(input);
+    loadMcpServerRegistry(input);
+    expect(records).toHaveLength(2);
   });
 
   it.each([

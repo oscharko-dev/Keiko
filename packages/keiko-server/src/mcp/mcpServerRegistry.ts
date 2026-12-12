@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { OwnerPrivateFileRefused, readOwnerPrivateFile } from "../ownerPrivateStateFile.js";
 import { causeChain, keikoStackFrames, type ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
@@ -115,7 +116,10 @@ function refusalOf(error: unknown): McpRegistryLoadReason {
   return (error as NodeJS.ErrnoException).code === "ELOOP" ? "not-regular-file" : "unreadable";
 }
 
-/** Reads the registry for one consumer and records the outcome; never throws. */
+/**
+ * Reads the registry for one consumer and records the outcome, once per request and content; never
+ * throws.
+ */
 export function loadMcpServerRegistry(input: {
   readonly stateDir: string;
   readonly activityLog: ServerLogSink | undefined;
@@ -147,6 +151,39 @@ function registryDigest(servers: readonly McpServerDefinition[]): string | undef
   return createHash("sha256").update(JSON.stringify(servers), "utf8").digest("hex");
 }
 
+/** Requests whose last recorded registry is remembered; the oldest is forgotten first. */
+const RECORDED_READS_MAX = 512;
+const recordedReads = new WeakMap<ServerLogSink, Map<string, string>>();
+
+/**
+ * Whether this read shows the request the registry its last line already states. One Chat turn reads
+ * the registry at every trust decision, more than thirty times with seven servers, and each read
+ * wrote the same line (Activity Log, 2026-12-12). The file is still read every time; only the
+ * repeated line is left out. A changed registry is a new line, and so is every refused read and
+ * every read without a request to tie it to.
+ */
+function repeatsRecordedRead(
+  activityLog: ServerLogSink,
+  correlationId: string,
+  consumer: string,
+  load: McpServerRegistryLoad,
+  digest: string | undefined,
+): boolean {
+  if (load.state === "refused" || correlationId === UNKNOWN_CORRELATION_ID) return false;
+  const reads = recordedReads.get(activityLog) ?? new Map<string, string>();
+  recordedReads.set(activityLog, reads);
+  const request = `${consumer}:${correlationId}`;
+  const content = `${load.state}:${digest ?? ""}`;
+  const repeated = reads.get(request) === content;
+  reads.delete(request);
+  reads.set(request, content);
+  if (reads.size > RECORDED_READS_MAX) {
+    const oldest = reads.keys().next();
+    if (oldest.done !== true) reads.delete(oldest.value);
+  }
+  return repeated;
+}
+
 export function recordMcpRegistryLoaded(
   activityLog: ServerLogSink | undefined,
   correlationId: string,
@@ -156,7 +193,9 @@ export function recordMcpRegistryLoaded(
 ): void {
   const enabled = load.servers.filter((server) => server.enabled);
   const digest = registryDigest(load.servers);
-  activityLog?.write(
+  if (activityLog === undefined) return;
+  if (repeatsRecordedRead(activityLog, correlationId, consumer, load, digest)) return;
+  activityLog.write(
     activityLogEvent(
       MCP_REGISTRY_LOADED_OPERATION,
       { correlationId, ...(load.state === "refused" ? { level: "warn" as const } : {}) },
