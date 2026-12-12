@@ -56,6 +56,7 @@ import type {
 } from "./types.js";
 import {
   STANDING_FACT_RETENTION_POLICY_KEY,
+  validateMemoryStructuredPayload,
   type MemoryId,
   type MemoryProposal,
   type MemoryStructuredPayload,
@@ -394,15 +395,24 @@ function decisionPayload(
     null;
   const comparison =
     turn.comparisons.get(fact.evidence.trim().normalize("NFC")) ?? knownDetail(known, "comparison");
-  if (reason === null && comparison === undefined) return undefined;
-  return {
+  const details = [
+    ...(reason === null ? [] : [{ key: "reason", value: reason }]),
+    ...(comparison === undefined ? [] : [{ key: "comparison", value: comparison }]),
+  ].filter((detail) => storableDetail(fact.body, detail));
+  if (details.length === 0) return undefined;
+  return { kind: "key-value", entries: [{ key: "decision", value: fact.body }, ...details] };
+}
+
+// A detail the Vault would refuse is left out, so it never fails the decision it belongs to or the
+// rest of the turn (#4684).
+function storableDetail(
+  body: string,
+  detail: { readonly key: string; readonly value: string },
+): boolean {
+  return validateMemoryStructuredPayload({
     kind: "key-value",
-    entries: [
-      { key: "decision", value: fact.body },
-      ...(reason === null ? [] : [{ key: "reason", value: reason }]),
-      ...(comparison === undefined ? [] : [{ key: "comparison", value: comparison }]),
-    ],
-  };
+    entries: [{ key: "decision", value: body }, detail],
+  }).ok;
 }
 
 function payloadDetails(payload: MemoryStructuredPayload | undefined): readonly string[] {

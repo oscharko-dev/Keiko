@@ -165,15 +165,21 @@ function leftByLastTurn(
   return record.provenance.evidenceSpan === undefined && record.createdAt >= startedAt;
 }
 
-// A decision's stored comparison names it for recall, so it names it for Forget too (#4684).
+// The person names a memory by one statement: its body (with its tags), or a decision's stored
+// comparison or reason, which recall supplies with it (#4684). Words are never combined across them,
+// so "Forget that I chose felt" cannot reach "I chose cork" through a comparison that names felt.
 function namesRecord(target: string, record: MemoryRecord): boolean {
-  const comparison = decisionDetailOf(record, "comparison");
-  const body = tokenize(`${record.body} ${comparison} ${personMemoryTags(record.tags).join(" ")}`);
   const words = tokenize(target);
-  return (
-    words.length > 0 &&
-    words.every((word) => body.some((candidate) => sameFactWord(word, candidate)))
-  );
+  if (words.length === 0) return false;
+  const statements = [
+    `${record.body} ${personMemoryTags(record.tags).join(" ")}`,
+    decisionDetailOf(record, "comparison"),
+    decisionDetailOf(record, "reason"),
+  ];
+  return statements.some((statement) => {
+    const candidates = tokenize(statement);
+    return words.every((word) => candidates.some((candidate) => sameFactWord(word, candidate)));
+  });
 }
 
 // What a bare "Vergiss das" refers to: what the last turn of this conversation left behind or drew

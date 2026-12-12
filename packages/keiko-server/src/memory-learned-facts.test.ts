@@ -243,6 +243,42 @@ function fillComparisonWindow(vault: MemoryVaultStore, older: MemoryRecord): voi
   }
 }
 
+describe("a decision detail the Vault cannot store (#4684)", () => {
+  it.each([
+    [
+      "I chose ash over oak",
+      " because it stays\fstraight",
+      "I chose cork over slate",
+      " because it absorbs echoes",
+    ],
+    [
+      "Ich wähle Esche statt Eiche",
+      ", weil sie\fgerade bleibt",
+      "Ich wähle Kork statt Schiefer",
+      ", weil er den Schall dämpft",
+    ],
+  ])(
+    "learns both decisions and leaves out the invalid reason (%s)",
+    async (first, badReason, second, reason) => {
+      const vault = makeVault();
+      const ctx = context();
+      const content = `${first}${badReason}. ${second}${reason}.`;
+      await sourceLearner(vault, ctx, content, "control-character-reason")([]);
+      const stored = recordsWith(vault, ctx, "accepted");
+      expect(stored.map((record) => record.body).sort()).toEqual([first, second].sort());
+      const firstRecord = stored.find((record) => record.body === first);
+      expect(JSON.stringify(firstRecord?.payload ?? null)).not.toContain("\f");
+      const secondRecord = stored.find((record) => record.body === second);
+      expect(secondRecord?.payload).toMatchObject({
+        entries: [
+          { key: "decision" },
+          { key: "reason", value: reason.replace(/^,? ?(?:because|weil) /u, "") },
+        ],
+      });
+    },
+  );
+});
+
 describe("durable source replay identity", () => {
   it("keeps a replay unique after its fact leaves the comparison window", async () => {
     const vault = makeVault();
@@ -1957,6 +1993,38 @@ describe("what a forget covers (#4223)", () => {
       { kind: "rejected", reason: "ambiguous-forget", explicitStatement: true },
     ]);
     expect(liveBodies(both, ctx)).toHaveLength(2);
+  });
+
+  it.each([
+    {
+      text: "I compared cork and felt for the walls. I chose cork because it absorbs echoes.",
+      choice: "I chose cork",
+      opposite: "Forget that I chose felt",
+      byReason: "Forget that it absorbs echoes",
+    },
+    {
+      text: "Ich habe Kork und Filz für die Wände verglichen. Ich wähle Kork, weil er den Schall dämpft.",
+      choice: "Ich wähle Kork",
+      opposite: "Vergiss, dass ich Filz wähle",
+      byReason: "Vergiss, dass er den Schall dämpft",
+    },
+  ])("keeps a decision the person did not name by one of its statements ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, row.text, []);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const opposite = await forgetByWords(vault, ctx, row.opposite);
+    expect(opposite).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(await forgetByWords(vault, ctx, row.byReason)).toEqual([
+      {
+        kind: "forget",
+        memoryId: expect.any(String) as string,
+        requiresConfirmation: false,
+        forgotten: true,
+      },
+    ]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
   });
 
   it("forgets only the old value when the person's words name only the old value", async () => {
