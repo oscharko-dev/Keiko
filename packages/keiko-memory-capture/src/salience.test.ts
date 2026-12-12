@@ -494,6 +494,47 @@ describe("extractSalientMemories", () => {
   it.each([
     [
       "I have a new rule for my printer.",
+      "They must approve all expenses.",
+      "My printer must approve all expenses",
+    ],
+    [
+      "Für meinen Drucker habe ich eine neue Regel.",
+      "Sie müssen alle Ausgaben genehmigen.",
+      "Meine Drucker müssen alle Ausgaben genehmigen",
+    ],
+  ])(
+    "refuses a model-resolved rule whose pronoun cannot refer to the subject (%s)",
+    async (previousUserText, text, resolved) => {
+      const evidence = text.slice(0, -1);
+      const items = [fact(resolved, evidence, { type: "procedural" })];
+      expect(await learn(text, items, { previousUserText })).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my reports.",
+      "they always start with a summary.",
+      "My reports always start with a summary",
+    ],
+    [
+      "Für meine Berichte habe ich eine neue Regel.",
+      "sie beginnen immer mit einer Zusammenfassung.",
+      "Meine Berichte beginnen immer mit einer Zusammenfassung",
+    ],
+  ])(
+    "binds a lowercase pronoun like a capitalized one (%s)",
+    async (previousUserText, text, body) => {
+      const evidence = text.slice(0, -1);
+      for (const items of [[], [fact(body, evidence, { type: "procedural" })]]) {
+        expect(bodies(await learn(text, items, { previousUserText }))).toEqual([body]);
+      }
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my printer.",
       "It must print double-sided.",
       "My printer must print double-sided",
     ],
