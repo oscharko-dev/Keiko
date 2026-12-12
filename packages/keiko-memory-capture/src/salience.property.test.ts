@@ -254,3 +254,48 @@ it("links either option when the choice repeats the comparison's shared purpose"
   });
   expect(checked).toBe(4 * runs);
 });
+
+it("binds a rule's pronoun only to an announced subject of the same number", async () => {
+  const name = "rule-pronoun-agreement";
+  const { runs } = propertySettings({ name });
+  let bound = 0;
+  let refused = 0;
+  await checkProperty({
+    name,
+    runs,
+    generate: (random) => ({
+      english: random.pick([
+        ["printer", "singular"],
+        ["reports", "plural"],
+        ["calendar", "singular"],
+        ["invoices", "plural"],
+      ] as const),
+      german: random.pick([
+        ["meinen Drucker", "singular"],
+        ["mein Notizbuch", "singular"],
+        ["meine Berichte", "open"],
+      ] as const),
+      plural: random.pick([true, false]),
+    }),
+    property: async ({ english: [noun, number], german: [phrase, germanNumber], plural }) => {
+      const englishRule = plural ? "They must be checked weekly." : "It must be checked weekly.";
+      const english = await learn(englishRule, [], `I have a new rule for my ${noun}.`);
+      const englishAgrees = (number === "plural") === plural;
+      expect(english).toHaveLength(englishAgrees ? 1 : 0);
+      const germanRule = plural
+        ? "Sie müssen wöchentlich geprüft werden."
+        : "Es muss wöchentlich geprüft werden.";
+      const german = await learn(germanRule, [], `Für ${phrase} habe ich eine neue Regel.`);
+      // "Es" never refers to "meine …"; "Sie müssen" does.
+      const germanAgrees = germanNumber === "open" ? plural : !plural;
+      expect(german).toHaveLength(germanAgrees ? 1 : 0);
+      for (const agrees of [englishAgrees, germanAgrees]) {
+        if (agrees) bound += 1;
+        else refused += 1;
+      }
+    },
+  });
+  expect(bound + refused).toBe(2 * runs);
+  expect(bound).toBeGreaterThan(0);
+  expect(refused).toBeGreaterThan(0);
+});

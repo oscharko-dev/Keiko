@@ -477,6 +477,44 @@ describe("extractSalientMemories", () => {
   );
 
   it.each([
+    ["I have a new rule for my printer.", "They must approve all expenses."],
+    ["I have a new rule for my invoices.", "It must show the currency."],
+    ["Für meinen Drucker habe ich eine neue Regel.", "Sie müssen alle Ausgaben genehmigen."],
+    ["Für mein Notizbuch habe ich eine neue Regel.", "Sie müssen alle Ausgaben genehmigen."],
+  ])(
+    "does not bind a pronoun that cannot refer to the announced subject (%s %s)",
+    async (previousUserText, text) => {
+      const evidence = text.slice(0, -1);
+      for (const items of [[], [fact(evidence, evidence, { type: "procedural" })]]) {
+        expect(await learn(text, items, { previousUserText })).toEqual([]);
+      }
+    },
+  );
+
+  it.each([
+    [
+      "I have a new rule for my printer.",
+      "It must print double-sided.",
+      "My printer must print double-sided",
+    ],
+    [
+      "Für mein Notizbuch habe ich eine neue Regel.",
+      "Es muss immer datiert sein.",
+      "Mein Notizbuch muss immer datiert sein",
+    ],
+    [
+      "Für meine Mappe habe ich eine neue Regel.",
+      "Sie muss immer beschriftet sein.",
+      "Meine Mappe muss immer beschriftet sein",
+    ],
+  ])(
+    "binds a pronoun that agrees with the announced subject (%s)",
+    async (previousUserText, text, body) => {
+      expect(bodies(await learn(text, [], { previousUserText }))).toEqual([body]);
+    },
+  );
+
+  it.each([
     [
       "I have a new rule for my invoices and receipts.",
       "They must show the currency.",

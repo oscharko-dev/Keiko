@@ -19,6 +19,7 @@ import {
   decisionClauseForEvidence,
   decisionClauses,
 } from "./decision-text.js";
+import { pronounAgreesWithSubject } from "./rule-antecedent.js";
 import {
   admitProposedFact,
   claimClause,
@@ -863,7 +864,7 @@ function statedRuleItem(
   const opener = RULE_FOLLOW_UP_RE.exec(sentence)?.[0];
   if (opener === undefined) return;
   const topic = ownedRuleTopic(turn);
-  if (topic === undefined) return;
+  if (topic === undefined || !pronounAgreesWithSubject(sentence, topic)) return;
   return statedItem(sentence, "procedural", `${topic.join(" ")} ${sentence.slice(opener.length)}`);
 }
 
