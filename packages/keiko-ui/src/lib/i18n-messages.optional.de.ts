@@ -3344,7 +3344,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.textLeftOut": "Der Text dieses Eintrags passt nicht auf diese Seite.",
   "githubResults.diffDialogTitle": "Kombinierter Diff",
   "githubResults.diffDialogClose": "Diff-Fenster schließen",
-  "githubResults.diffDialogDone": "Schließen",
   "githubResults.diffCopy": "Diff kopieren",
   "githubResults.diffCopied": "Diff kopiert.",
   "githubResults.diffPartial":
@@ -6862,7 +6861,6 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Es werden nur die ersten {count} Einträge angezeigt — dieser Ordner enthält weitere.",
   "filesWidget.directory.showMore": "{count} weitere Einträge anzeigen",
   "filesWidget.directory.empty": "Leerer Ordner.",
-  "filesWidget.diff.backToFiles": "Zurück zu den Dateien",
   "filesWidget.diff.langLabel": "Git-Diff",
   "filesWidget.diff.close": "Diff schließen",
   "filesWidget.diff.loading": "Diff wird geladen…",

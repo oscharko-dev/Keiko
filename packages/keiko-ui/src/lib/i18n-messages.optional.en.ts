@@ -3166,7 +3166,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.textLeftOut": "The text of this entry does not fit on this page.",
   "githubResults.diffDialogTitle": "Combined diff",
   "githubResults.diffDialogClose": "Close diff window",
-  "githubResults.diffDialogDone": "Close",
   "githubResults.diffCopy": "Copy diff",
   "githubResults.diffCopied": "Diff copied.",
   "githubResults.diffPartial":
@@ -6534,7 +6533,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Showing only the first {count} entries — this folder contains more.",
   "filesWidget.directory.showMore": "Show {count} more entries",
   "filesWidget.directory.empty": "Empty folder.",
-  "filesWidget.diff.backToFiles": "Back to files",
   "filesWidget.diff.langLabel": "git diff",
   "filesWidget.diff.close": "Close diff",
   "filesWidget.diff.loading": "Loading diff…",

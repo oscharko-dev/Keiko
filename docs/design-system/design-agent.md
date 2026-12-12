@@ -26,7 +26,9 @@ take that role; Claude Code loads it as the project subagent
 3. **Component-scoped styles.** A `*.module.css` class with the `cmp` prefix, never new rules in
    `globals.css` (SHA-pinned, see `EXPERIENCE.md`).
 4. **Reuse.** Extend the existing component (diff view, disclosure, badge, notice) before writing a
-   second one.
+   second one. One item opened to be read (a file, a diff) opens in the shared viewer
+   (`ViewerDialog`, [`patterns.html#viewer`](../../design-system/patterns.html#viewer)), never in a
+   window-local pane or a new dialog.
 5. **Every reader.** Light, dark, high contrast and forced colours; state in words and icon, never
    colour alone; keyboard reachable; `prefers-reduced-motion` honoured; axe clean.
 6. **Both languages.** Every visible string in the English and German catalogs; model text,

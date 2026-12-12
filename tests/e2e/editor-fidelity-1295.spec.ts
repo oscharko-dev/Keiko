@@ -508,7 +508,10 @@ async function openEditor(page: Page, projectPath: string, mode: ThemeMode): Pro
   await expect(filesWindow).toBeVisible();
   await openTreePath(filesWindow, "src");
   await openTreePath(filesWindow, "src/App.tsx");
-  await filesWindow.getByRole("button", { name: "Open in editor" }).click();
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Open in editor" })
+    .click();
   const editorRegion = page.getByRole("region", { name: /Editor.*src\/App\.tsx/u });
   await expect(editorRegion).toBeVisible();
   await clickWindowChromeButton(filesWindow, "Close Files window");

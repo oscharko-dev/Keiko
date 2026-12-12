@@ -1734,9 +1734,9 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(screen.queryByText("added line")).toBeNull();
     const open = screen.getByRole("button", { name: "Show diff" });
     await user.click(open);
-    const dialog = within(screen.getByRole("dialog", { name: "src/fixture.ts" }));
-    // The window names the file once, with its repository and what was added and removed.
-    expect(dialog.getByText("synthetic/review")).toBeVisible();
+    const dialog = within(screen.getByRole("dialog", { name: "fixture.ts" }));
+    // The window names the file once, with its repository, folder and what was added and removed.
+    expect(dialog.getByText("synthetic/review · src")).toBeVisible();
     expect(dialog.getAllByText("+1")).toHaveLength(2);
     // The shared diff view highlights syntax, so one line is several elements.
     const window = screen.getByRole("dialog");
@@ -1748,7 +1748,11 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(open).toHaveFocus();
     await user.click(open);
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    // One close action, at the end of the header row; no second Close at the foot.
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Close" })).toBeNull();
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Close diff window" }),
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

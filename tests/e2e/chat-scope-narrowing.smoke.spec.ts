@@ -148,9 +148,14 @@ function scopeViews(page: Page): {
   readonly chatWindow: ReturnType<Page["getByRole"]>;
   readonly pill: ReturnType<Page["locator"]>;
 } {
-  const chatWindow = page.getByRole("region", { name: "Chat — Scope narrowing" });
+  // A file opened from Files shows in the modal viewer, which makes the rest of the workspace inert
+  // and hidden from assistive technology; the scope these views prove stays rendered behind it.
+  const chatWindow = page.getByRole("region", {
+    name: "Chat — Scope narrowing",
+    includeHidden: true,
+  });
   return {
-    files: page.getByRole("region", { name: /^(?:Files|Dateien) — /u }),
+    files: page.getByRole("region", { name: /^(?:Files|Dateien) — /u, includeHidden: true }),
     chatWindow,
     pill: chatWindow.locator(".scope-pill"),
   };
@@ -221,13 +226,22 @@ async function switchFilePreview(
 ): Promise<void> {
   const { root, chat } = fixture;
   const { files, chatWindow, pill } = scopeViews(page);
-  await expect(chatWindow.getByRole("button", { name: "Keep folder", exact: true })).toHaveCount(0);
-  await expect(chatWindow.getByRole("button", { name: "OK", exact: true })).toHaveCount(0);
-  await files.getByRole("button", { name: "Back to files", exact: true }).click();
+  await expect(
+    chatWindow.getByRole("button", { name: "Keep folder", exact: true, includeHidden: true }),
+  ).toHaveCount(0);
+  await expect(
+    chatWindow.getByRole("button", { name: "OK", exact: true, includeHidden: true }),
+  ).toHaveCount(0);
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Close preview", exact: true })
+    .click();
   await expectScope(request, root, chat.id, "directory", ["docs"]);
   await expect(pill).toContainText("/docs");
   await files.locator('.tr-file[data-path="docs/other.ts"]').click();
-  await expect(files.getByRole("region", { name: "File preview: other.ts" })).toBeVisible();
+  await expect(
+    page.getByTestId("file-preview-viewer").getByRole("region", { name: "File preview: other.ts" }),
+  ).toBeVisible();
   await expectScope(request, root, chat.id, "files", ["docs/other.ts"]);
   await expect(pill).toContainText("File: other.ts");
   await expect(pill.locator("[title]").first()).toHaveAttribute("title", `${root}/docs/other.ts`);
@@ -247,11 +261,15 @@ async function verifyReloadedVisibleScope(
   const folder = files.locator('.tr-dir-enter[data-path="docs"]');
   if (await folder.isVisible()) await folder.click();
   await files.locator('.tr-file[data-path="docs/guide.ts"]').click();
-  await expect(files.getByRole("region", { name: "File preview: guide.ts" })).toBeVisible();
+  await expect(
+    page.getByTestId("file-preview-viewer").getByRole("region", { name: "File preview: guide.ts" }),
+  ).toBeVisible();
   await expectScope(request, fixture.root, fixture.chat.id, "files", ["docs/guide.ts"]);
   await expect(pill).toContainText("File: guide.ts");
   await expect(page.locator(".conn-badge")).toContainText("guide.ts");
-  await expect(chatWindow.getByRole("button", { name: "Keep folder", exact: true })).toHaveCount(0);
+  await expect(
+    chatWindow.getByRole("button", { name: "Keep folder", exact: true, includeHidden: true }),
+  ).toHaveCount(0);
 }
 
 test("Files navigation follows each visible selection and discards restored folder pins @smoke", async ({
@@ -327,14 +345,21 @@ async function expectDraftRecoveryUsable(chat: ReturnType<Page["getByRole"]>): P
   await expect(chat.getByRole("alert")).toHaveCount(2);
 }
 
-async function chatGeometry(chat: ReturnType<Page["getByRole"]>): Promise<{
+interface ChatGeometry {
   readonly headerHeight: number;
   readonly overflowX: number;
   readonly logHeight: number;
   readonly footerBottom: number;
   readonly windowBottom: number;
-}> {
+}
+
+async function chatGeometry(chat: ReturnType<Page["getByRole"]>): Promise<ChatGeometry> {
   await expectDraftRecoveryUsable(chat);
+  return measureChat(chat);
+}
+
+// The layout alone, readable while the file viewer holds the workspace inert.
+async function measureChat(chat: ReturnType<Page["getByRole"]>): Promise<ChatGeometry> {
   return chat.evaluate((node) => {
     const measure = (selector: string): DOMRect => {
       const element = node.querySelector(selector);
@@ -354,7 +379,15 @@ async function chatGeometry(chat: ReturnType<Page["getByRole"]>): Promise<{
   });
 }
 
-function expectUsableConversation(geometry: Awaited<ReturnType<typeof chatGeometry>>): void {
+// Closing the viewer hands the workspace back; the file selection, and with it the file scope,
+// ends there (the Files window returns to the folder).
+async function closeFileViewer(page: Page): Promise<void> {
+  const viewer = page.getByTestId("file-preview-viewer");
+  await viewer.getByRole("button", { name: /^(?:Close preview|Vorschau schließen)$/u }).click();
+  await expect(viewer).toHaveCount(0);
+}
+
+function expectUsableConversation(geometry: ChatGeometry): void {
   expect(geometry.overflowX).toBeLessThanOrEqual(1);
   expect(geometry.headerHeight, JSON.stringify(geometry)).toBeLessThan(220);
   expect(geometry.logHeight, JSON.stringify(geometry)).toBeGreaterThan(80);
@@ -377,9 +410,15 @@ for (const locale of ["en", "de"]) {
     await page.goto("/");
     await openNarrowedPreview(page, request, fixture, locale);
     const { chatWindow } = scopeViews(page);
-    const geometry = await chatGeometry(chatWindow);
-    await expect(chatWindow.getByRole("button", { name: "OK", exact: true })).toHaveCount(0);
+    // The file scope's layout is measured while the viewer shows the file; the conversation is
+    // then used once the viewer hands the workspace back.
+    expectUsableConversation(await measureChat(chatWindow));
+    await expect(
+      chatWindow.getByRole("button", { name: "OK", exact: true, includeHidden: true }),
+    ).toHaveCount(0);
     await expectScope(request, fixture.root, fixture.chat.id, "files", ["docs/guide.ts"]);
+    await closeFileViewer(page);
+    const geometry = await chatGeometry(chatWindow);
     const disconnect = chatWindow.locator(".scope-pill-disconnect");
     await disconnect.focus();
     await expect(disconnect).toBeFocused();
@@ -422,8 +461,14 @@ test("@smoke file scope exposes a full unbroken path without horizontal overflow
       await element.evaluate((node) => node.scrollWidth - node.clientWidth),
     ).toBeLessThanOrEqual(1);
   }
-  await expect(chatWindow.getByRole("button", { name: "Keep folder", exact: true })).toHaveCount(0);
-  await expect(chatWindow.getByRole("button", { name: "OK", exact: true })).toHaveCount(0);
+  await expect(
+    chatWindow.getByRole("button", { name: "Keep folder", exact: true, includeHidden: true }),
+  ).toHaveCount(0);
+  await expect(
+    chatWindow.getByRole("button", { name: "OK", exact: true, includeHidden: true }),
+  ).toHaveCount(0);
+  expectUsableConversation(await measureChat(chatWindow));
+  await closeFileViewer(page);
   expectUsableConversation(await chatGeometry(chatWindow));
 });
 

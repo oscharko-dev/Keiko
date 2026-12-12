@@ -37,28 +37,7 @@
   overflow-wrap: anywhere;
 }
 
-/* The backdrop, the panel and the header come from the shared modal shell. */
-.cmpDiffDialog {
-  inline-size: min(1180px, 100%);
-  block-size: min(860px, 100%);
-}
-
-.cmpDiffTitle {
-  flex: 1;
-  min-inline-size: 0;
-}
-
-.cmpDiffTitle h2 {
-  overflow-wrap: anywhere;
-}
-
-.cmpDiffTitle p {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
+/* The window, its header and its size come from the shared viewer (modals/ViewerDialog). */
 .cmpDiffBody {
   flex: 1;
   min-block-size: 0;
@@ -75,33 +54,44 @@
 }
 
 .cmpDiffNotes {
-  display: grid;
   flex: 1;
-  gap: 2px;
   min-inline-size: 0;
-}
-
-.cmpDiffNotes p {
   margin: 0;
-}
-
-.cmpDiffNotes p,
-.cmpDiffNotes output {
   color: var(--text-secondary);
 }
 
+/* A quiet segmented switch that sits with the viewer's icon actions. */
 .cmpDiffSwitch {
   display: flex;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
+  gap: 2px;
+  margin: 0 var(--space-1) 0 0;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+
+.cmpDiffSwitch button {
+  block-size: 26px;
+  padding: 0 var(--space-2);
   border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+.cmpDiffSwitch button:hover {
+  color: var(--text-primary);
 }
 
 .cmpDiffSwitch button[aria-pressed="true"] {
-  border-color: transparent;
-  background: var(--accent-dim);
-  color: var(--accent-text);
+  background: var(--surface-secondary);
+  color: var(--text-primary);
+}
+
+.cmpDiffSwitch button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .cmpDiffColumns {

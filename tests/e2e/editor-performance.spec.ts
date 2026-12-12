@@ -526,11 +526,14 @@ async function navigateToFixtureFile(page: Page): Promise<ReturnType<Page["getBy
 
 /**
  * Open the editor card and close the Files window (matching the release smoke flow), so the editor is
- * the only foreground window and Monaco clicks are not intercepted by the Files preview pane.
+ * the only foreground window and Monaco clicks are not intercepted by the Files window.
  */
 async function openEditorCard(page: Page): Promise<ReturnType<Page["getByRole"]>> {
   const filesWindow = await navigateToFixtureFile(page);
-  await filesWindow.getByRole("button", { name: "Open in editor" }).click();
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Open in editor" })
+    .click();
   const editorWindow = page.getByRole("region", { name: /Editor.*run\.ts/u });
   await expect(editorWindow.locator(".monaco-editor")).toBeVisible();
   await clickWindowChromeButton(filesWindow, "Close Files window");
@@ -549,7 +552,10 @@ async function measureColdStarts(page: Page, warmups: number, runs: number): Pro
     await page.goto("/");
     const filesWindow = await navigateToFixtureFile(page);
     const start = Date.now();
-    await filesWindow.getByRole("button", { name: "Open in editor" }).click();
+    await page
+      .getByTestId("file-preview-viewer")
+      .getByRole("button", { name: "Open in editor" })
+      .click();
     const editorWindow = page.getByRole("region", { name: /Editor.*run\.ts/u });
     await expect(editorWindow.locator(".monaco-editor")).toBeVisible();
     await expect(

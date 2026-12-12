@@ -443,7 +443,10 @@ async function openSmokeEditor(
   await openTreePath(filesWindow, "packages/keiko-cli");
   await openTreePath(filesWindow, "packages/keiko-cli/src");
   await openTreePath(filesWindow, relativePath);
-  await filesWindow.getByRole("button", { name: "Open in editor" }).click();
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Open in editor" })
+    .click();
   const editorWindow = page.getByRole("region", {
     name: /Editor.*packages\/keiko-cli\/src\/run\.ts/u,
   });
@@ -925,7 +928,10 @@ test("editor surfaces diagnostics and hover from the governed language service @
   await openTreePath(filesWindow, "packages/keiko-cli");
   await openTreePath(filesWindow, "packages/keiko-cli/src");
   await openTreePath(filesWindow, relativePath);
-  await filesWindow.getByRole("button", { name: "Open in editor" }).click();
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Open in editor" })
+    .click();
 
   const editorWindow = page.getByRole("region", {
     name: /Editor.*packages\/keiko-cli\/src\/run\.ts/u,

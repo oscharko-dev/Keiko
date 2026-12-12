@@ -346,13 +346,13 @@ describe("Files preview authority during background refresh", () => {
           mounted.rerender(<FilesWidget root={canonical} resolvedRoot={canonical} {...props} />);
         }
         fireEvent.click(await screen.findByRole("treeitem", { name: /one\.ts/u }));
-        await screen.findByRole("button", { name: "Back to files" });
+        await screen.findByRole("button", { name: "Close preview" });
         active.mockClear();
         act(() => notifyWorkspaceFileMutated(native.root, { relativePath: "README.md" }));
         await waitFor(() => expect(active).toHaveBeenCalled());
         expect(active).toHaveBeenLastCalledWith("Alpha/one.ts", native.root, "Alpha");
-        expect(screen.getByRole("button", { name: "Back to files" })).toBeInTheDocument();
-        fireEvent.click(screen.getByRole("button", { name: "Back to files" }));
+        expect(screen.getByRole("button", { name: "Close preview" })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
         expect(active).toHaveBeenLastCalledWith(null, native.root);
         active.mockClear();
         act(() => notifyWorkspaceFileMutated(native.root, { relativePath: "README.md" }));
@@ -558,7 +558,7 @@ it.each(["close-preview", "change-root"] as const)(
         />,
       );
       fireEvent.click(await screen.findByRole("treeitem", { name: /one\.ts/u }));
-      await screen.findByRole("button", { name: "Back to files" });
+      await screen.findByRole("button", { name: "Close preview" });
       await act(async () => pending.initialRootRead);
       pending.hold();
       await act(async () => {
@@ -566,7 +566,7 @@ it.each(["close-preview", "change-root"] as const)(
         await pending.entered;
       });
       if (action === "close-preview")
-        fireEvent.click(screen.getByRole("button", { name: "Back to files" }));
+        fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
       else {
         mounted.rerender(
           <FilesWidget
@@ -579,7 +579,7 @@ it.each(["close-preview", "change-root"] as const)(
       }
       active.mockClear();
       await act(async () => pending.release());
-      expect(screen.queryByRole("button", { name: "Back to files" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Close preview" })).toBeNull();
       expect(active.mock.calls.some(([path]) => path === "Alpha/one.ts")).toBe(false);
       if (action === "close-preview")
         expect(active).toHaveBeenLastCalledWith(null, native.root, "Alpha");
@@ -625,7 +625,7 @@ it("keeps the committed selection while a concurrent preview render is suspended
       }),
     );
     expect(attempted).toBe(true);
-    expect(screen.queryByRole("button", { name: "Back to files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close preview" })).toBeNull();
     active.mockClear();
     await act(async () => pending.release());
     expect(active).toHaveBeenLastCalledWith(null, native.root, "Alpha");
@@ -657,7 +657,7 @@ it("clears a preview and its directory when an unchanged root resolves elsewhere
       />,
     );
     fireEvent.click(await screen.findByRole("treeitem", { name: /one\.ts/u }));
-    await screen.findByRole("button", { name: "Back to files" });
+    await screen.findByRole("button", { name: "Close preview" });
     active.mockClear();
     replaced = true;
     act(() => notifyWorkspaceFileMutated(native.root, { relativePath: "README.md" }));
@@ -665,7 +665,7 @@ it("clears a preview and its directory when an unchanged root resolves elsewhere
     // (same root, same selection) before the read that observes the replacement settles; the
     // contract is the settled report, so wait for it rather than for the first call.
     await waitFor(() => expect(active).toHaveBeenLastCalledWith(null, resolved, null));
-    expect(screen.queryByRole("button", { name: "Back to files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close preview" })).toBeNull();
     expect(await screen.findByRole("treeitem", { name: /two\.ts/u })).toBeInTheDocument();
     // Once the replacement tree is shown, nothing may report the old root or preview again.
     expect(active).toHaveBeenLastCalledWith(null, resolved, null);

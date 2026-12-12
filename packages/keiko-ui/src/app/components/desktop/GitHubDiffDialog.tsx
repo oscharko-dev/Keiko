@@ -1,18 +1,16 @@
 "use client";
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
-import { useDialogTabTrap } from "./hooks/useDialogTabTrap";
-import { useModalInteractionLock } from "./hooks/useModalInteractionLock";
 import { Icons } from "./Icons";
+import { ViewerDialog, VIEWER_SCROLL_REGION, viewerActionClassName } from "./modals/ViewerDialog";
 import { parseUnifiedDiff } from "./widgets/cards/shared/diffParser";
 import { DiffFileSection } from "./widgets/cards/shared/diffView";
 import styles from "./GitHubResults.module.css";
-import shell from "./modals/modalShell.module.css";
 
-const CloseIcon = Icons.close;
+const CopyIcon = Icons.copy;
+const DiffIcon = Icons.diff;
 
 export interface GitHubDiffSubject {
   /** The file the diff belongs to; a combined diff of a pull request has none. */
@@ -33,25 +31,6 @@ interface DialogProps {
 function unifiedDiff({ path, patch }: GitHubDiffSubject): string {
   if (path === undefined || patch.startsWith("diff --git ")) return patch;
   return `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${patch}`;
-}
-
-// Dismissal works from the moment the window opens: the modal lock moves the focus into it one
-// frame later, so the key is heard on the document, not only inside the window.
-function useCloseOnEscape(onClose: () => void): void {
-  const latest = useRef(onClose);
-  latest.current = onClose;
-  useEffect(() => {
-    const close = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      event.stopPropagation();
-      latest.current();
-    };
-    document.addEventListener("keydown", close, true);
-    return (): void => {
-      document.removeEventListener("keydown", close, true);
-    };
-  }, []);
 }
 
 type CopyState = "idle" | "copied" | "failed";
@@ -191,7 +170,6 @@ function LayoutSwitch({
         <button
           key={value}
           type="button"
-          className={`lk-btn ${layout === value ? "" : "lk-btn-ghost"}`}
           aria-pressed={layout === value}
           onClick={() => {
             onChoose(value);
@@ -274,6 +252,7 @@ function RawDiff({ patch }: { readonly patch: string }): ReactNode {
       // A long text must be scrollable without a pointer.
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
+      {...VIEWER_SCROLL_REGION}
       data-testid="github-diff-raw"
     >
       <pre className={styles.cmpDiffRaw}>
@@ -356,39 +335,31 @@ function DiffBody({
   );
 }
 
-interface HeaderProps extends DialogProps {
-  readonly titleId: string;
-  /** The file the title names, for its added and removed line counts. */
-  readonly file?: DiffFile | undefined;
-  readonly children?: ReactNode;
-}
-
-function DialogHeader({ subject, titleId, onClose, file, children }: HeaderProps): ReactNode {
+// Where the diff comes from (the repository and, for one file, its folder) and, for one file, its
+// added and removed line counts; the outcome of a copy is said beside them.
+function DiffMeta({
+  subject,
+  file,
+  copyState,
+}: {
+  readonly subject: GitHubDiffSubject;
+  readonly file: DiffFile | undefined;
+  readonly copyState: CopyState;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const folder = subject.path === undefined ? "" : pathParts(subject.path).folder;
+  const source = [subject.repository ?? "", folder].filter((part) => part !== "").join(" · ");
   return (
-    <header className={shell.cmpShellHeader}>
-      <div className={styles.cmpDiffTitle}>
-        <h2 id={titleId}>{subject.path ?? t("githubResults.diffDialogTitle")}</h2>
-        <p>
-          {subject.repository}
-          {file === undefined ? null : (
-            <>
-              <span className="rv-stat add">+{file.addedLines}</span>
-              <span className="rv-stat del">−{file.removedLines}</span>
-            </>
-          )}
-        </p>
-      </div>
-      {children}
-      <button
-        type="button"
-        className="lk-btn lk-btn-ghost"
-        onClick={onClose}
-        aria-label={t("githubResults.diffDialogClose")}
-      >
-        <CloseIcon size={18} />
-      </button>
-    </header>
+    <>
+      {source === "" ? null : <span>{source}</span>}
+      {file === undefined ? null : (
+        <>
+          <span className="rv-stat add">+{file.addedLines}</span>
+          <span className="rv-stat del">−{file.removedLines}</span>
+        </>
+      )}
+      <output>{copyState === "idle" ? null : t(COPY_NOTICE[copyState])}</output>
+    </>
   );
 }
 
@@ -397,79 +368,79 @@ const COPY_NOTICE = {
   failed: "githubResults.diffCopyFailed",
 } as const;
 
-function DialogFooter({
-  subject,
-  onClose,
-  windowPartial,
-}: DialogProps & { readonly windowPartial: boolean }): ReactNode {
+// Copy sits with the window's other actions; a cut result copies only the part it holds.
+function CopyAction({
+  shortened,
+  onCopy,
+}: {
+  readonly shortened: boolean;
+  readonly onCopy: () => void;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const { state, copy } = useCopy(subject.patch);
+  const label = t(shortened ? "githubResults.diffCopyShown" : "githubResults.diffCopy");
+  return (
+    <button
+      type="button"
+      className={viewerActionClassName}
+      onClick={onCopy}
+      title={label}
+      aria-label={label}
+    >
+      <CopyIcon size={15} />
+    </button>
+  );
+}
+
+// What is missing stays visible at the window's foot; a complete diff needs no footer.
+function DiffNotice({
+  shortened,
+  windowPartial,
+}: {
+  readonly shortened: boolean;
+  readonly windowPartial: boolean;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
   // A result that was cut is one thing; a complete text this window shows in part is another.
-  const partial = subject.shortened;
+  if (!shortened && !windowPartial) return null;
   return (
     <footer className={styles.cmpDiffFooter}>
-      {/* What is missing stays visible; the outcome of a copy is said beside it, not instead. */}
-      <div className={styles.cmpDiffNotes}>
-        {partial ? <p>{t("githubResults.diffPartial")}</p> : null}
-        {!partial && windowPartial ? <p>{t("githubResults.diffWindowPartial")}</p> : null}
-        <output>{state === "idle" ? null : t(COPY_NOTICE[state])}</output>
-      </div>
-      <button type="button" className="lk-btn lk-btn-ghost" onClick={copy}>
-        {t(partial ? "githubResults.diffCopyShown" : "githubResults.diffCopy")}
-      </button>
-      <button type="button" className="lk-btn" onClick={onClose}>
-        {t("githubResults.diffDialogDone")}
-      </button>
+      <p className={styles.cmpDiffNotes}>
+        {t(shortened ? "githubResults.diffPartial" : "githubResults.diffWindowPartial")}
+      </p>
     </footer>
   );
 }
 
 /**
- * One diff in a centred window: the person reads it with line numbers and colours, copies it if
- * needed, closes it and is back in the Chat where they were.
+ * One diff in the standard viewer: the person reads it with line numbers and colours, copies it
+ * if needed, closes it and is back in the Chat where they were.
  */
 export function GitHubDiffDialog({ subject, onClose }: DialogProps): ReactNode {
-  const titleId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-  useCloseOnEscape(onClose);
+  const t = useOptionalWidgetTranslate();
   const diff = useMemo(() => parsedDiff(subject), [subject]);
   const [layout, setLayout] = useLayout();
-  useDialogTabTrap(dialog);
-  useModalInteractionLock({ initialFocusRef: dialog });
-  return createPortal(
-    // A click beside the window closes it, as every other modal of the product does.
-    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
-    <div
-      className={shell.cmpShellBackdrop}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <dialog
-        open
-        ref={dialog}
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        className={`${shell.cmpShellDialog ?? ""} ${styles.cmpDiffDialog ?? ""}`}
-        data-testid="github-diff-dialog"
-      >
-        <DialogHeader
-          subject={subject}
-          titleId={titleId}
-          onClose={onClose}
-          file={soleFile(subject, diff)}
-        >
+  const { state, copy } = useCopy(subject.patch);
+  const title =
+    subject.path === undefined ? t("githubResults.diffDialogTitle") : pathParts(subject.path).name;
+  return (
+    <ViewerDialog
+      title={title}
+      icon={<DiffIcon size={16} />}
+      meta={<DiffMeta subject={subject} file={soleFile(subject, diff)} copyState={state} />}
+      actions={
+        <>
           {diff.raw ? null : <LayoutSwitch layout={layout} onChoose={setLayout} />}
-        </DialogHeader>
-        <DiffBody subject={subject} diff={diff} layout={layout} />
-        <DialogFooter
-          subject={subject}
-          onClose={onClose}
-          windowPartial={diff.truncated && !diff.raw}
-        />
-      </dialog>
-    </div>,
-    document.body,
+          <CopyAction shortened={subject.shortened} onCopy={copy} />
+        </>
+      }
+      closeLabel={t("githubResults.diffDialogClose")}
+      onClose={onClose}
+      testId="github-diff-dialog"
+      footer={
+        <DiffNotice shortened={subject.shortened} windowPartial={diff.truncated && !diff.raw} />
+      }
+    >
+      <DiffBody subject={subject} diff={diff} layout={layout} />
+    </ViewerDialog>
   );
 }
