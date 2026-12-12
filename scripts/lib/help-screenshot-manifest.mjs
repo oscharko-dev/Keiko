@@ -12,7 +12,7 @@ import { compareStrings } from "./compare-strings.mjs";
 import { measureHelpScreenshotSources, sha256 } from "./help-screenshot-sources.mjs";
 
 export const HELP_PUBLIC_ROOT = "packages/keiko-ui/public";
-export const HELP_IMAGE_ROOT = `${HELP_PUBLIC_ROOT}/help`;
+const HELP_IMAGE_ROOT = `${HELP_PUBLIC_ROOT}/help`;
 export const HELP_MANIFEST_PATH = `${HELP_IMAGE_ROOT}/manifest.json`;
 export const HELP_REGENERATE_COMMAND = "npm run generate:help-screenshots";
 const BUNDLE_EVIDENCE_PATH = "docs/release/1209-bundle-evidence.json";
@@ -35,7 +35,7 @@ export function declaredHelpImages() {
 }
 
 /** Every file below public/help/ except the manifest, as paths below public/. */
-export function shippedHelpFiles(repoRoot) {
+function shippedHelpFiles(repoRoot) {
   const root = join(repoRoot, HELP_IMAGE_ROOT);
   if (!existsSync(root)) return [];
   return readdirSync(root, { recursive: true, withFileTypes: true })

@@ -18,7 +18,7 @@ import {
   routePods,
 } from "./fixtures.js";
 
-export interface SceneContext {
+interface SceneContext {
   readonly page: Page;
   readonly request: APIRequestContext;
   readonly content: FixtureContent;
@@ -73,7 +73,10 @@ export const SCENES: Readonly<Record<ClientWindowHelpTopic, Scene>> = {
       await routeMemories(page, content);
       return {};
     },
-    stage: (frame, { content }) => visible(frame.getByText(content.memories[0])),
+    stage: async (frame, { content }) => {
+      await visible(frame.getByText(content.profile[0]));
+      await visible(frame.getByText(content.memories[0]));
+    },
   },
   quality: {
     stage: async (frame, { content }) => {

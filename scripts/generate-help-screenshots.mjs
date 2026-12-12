@@ -3,37 +3,40 @@
 //
 // The images are always captured inside the pinned Linux gates image, on every operating system: the
 // fonts and the anti-aliasing of the host would otherwise end up in the guides.
-import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { buildHelpManifest, HELP_MANIFEST_PATH } from "./lib/help-screenshot-manifest.mjs";
 import { measureHelpScreenshotSources } from "./lib/help-screenshot-sources.mjs";
+import { spawnHostExecutable } from "./lib/host-command.mjs";
 
 const COMPOSE = ["compose", "-f", "docker/gates/docker-compose.yml"];
 
+function run(command, args, options) {
+  const result = spawnHostExecutable(command, args, options);
+  if (result.error !== undefined) {
+    throw new Error(`${command} could not be started; the help screenshots need it.`, {
+      cause: result.error,
+    });
+  }
+  if (result.status !== 0) {
+    throw new Error(`${command} ${args[0]} failed (${String(result.status)}).`);
+  }
+  return result.stdout;
+}
+
 function docker(repoRoot, args, input) {
-  const result = spawnSync("docker", [...COMPOSE, ...args], {
+  run("docker", [...COMPOSE, ...args], {
     cwd: repoRoot,
     input,
     stdio: [input === undefined ? "ignore" : "pipe", "inherit", "inherit"],
   });
-  if (result.error !== undefined) {
-    throw new Error("Docker could not be started; the help screenshots need it.", {
-      cause: result.error,
-    });
-  }
-  if (result.status !== 0) throw new Error(`docker ${args[0]} failed (${String(result.status)}).`);
 }
 
 /** The working tree as it is now, including new files; a file deleted on disk is left out. */
 export function checkoutFiles(repoRoot) {
-  const listed = execFileSync("git", ["ls-files", "-z", "-co", "--exclude-standard"], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const listed = run("git", ["ls-files", "-z", "-co", "--exclude-standard"], { cwd: repoRoot });
   const paths = listed.split("\0").filter((path) => path !== "");
   return [...new Set(paths)].filter((path) => existsSync(join(repoRoot, path)));
 }

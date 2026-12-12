@@ -6,6 +6,7 @@ import type { Chat, MemoryRecord } from "@oscharko-dev/keiko-contracts";
 import type {
   CodingHistoryTask,
   MarkdownSkillSelectionView,
+  PersonalMemoryProfileEntryWire,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { E2E_CHAT_MODEL_ID } from "../support/chat-model-activation.js";
 import {
@@ -183,7 +184,7 @@ function demoMemory(body: string, index: number): MemoryRecord {
     },
     validity: { validFrom: at },
     status: "accepted",
-    pinned: index === 0,
+    pinned: false,
     tags: [],
     createdAt: at,
     updatedAt: at,
@@ -192,12 +193,20 @@ function demoMemory(body: string, index: number): MemoryRecord {
 
 export async function routeMemories(page: Page, content: FixtureContent): Promise<void> {
   const memories = content.memories.map(demoMemory);
+  const profile: readonly PersonalMemoryProfileEntryWire[] = content.profile.map((text, index) => ({
+    memoryId: `demo-profile-${String(index)}`,
+    text,
+    pinned: index === 0,
+  }));
   await page.route(
     (url) => url.pathname === "/api/memory",
     async (route) => {
       const response = await route.fetch();
       const body = (await response.json()) as Record<string, unknown>;
-      await route.fulfill({ response, json: { ...body, memories, total: memories.length } });
+      await route.fulfill({
+        response,
+        json: { ...body, profile, memories, total: memories.length },
+      });
     },
   );
 }

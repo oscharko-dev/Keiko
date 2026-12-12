@@ -9,6 +9,8 @@ export interface FixtureContent {
   readonly answer: string;
   readonly chatTitles: readonly [string, string, string, string];
   readonly codingTitles: readonly [string, string, string];
+  /** What MemoriaViva lists first: the facts Keiko takes into a chat. The first one is pinned. */
+  readonly profile: readonly [string, string];
   readonly memories: readonly [string, string, string];
   readonly requirements: string;
   readonly rawPrompt: string;
@@ -36,6 +38,7 @@ export const FIXTURE_CONTENT: Readonly<Record<HelpFigureLocale, FixtureContent>>
       "Cover the cart total with tests",
       "Rename the checkout module",
     ],
+    profile: ["Prefers short answers with an example.", "Works on the demo shop."],
     memories: [
       "Write commit messages in English and keep them short.",
       "The demo shop ships orders of 50 euros or more for free.",
@@ -68,6 +71,7 @@ export const FIXTURE_CONTENT: Readonly<Record<HelpFigureLocale, FixtureContent>>
       "Warenkorb-Summe mit Tests absichern",
       "Bestellmodul umbenennen",
     ],
+    profile: ["Bevorzugt kurze Antworten mit einem Beispiel.", "Arbeitet am Demo-Shop."],
     memories: [
       "Commit-Nachrichten auf Englisch und kurz schreiben.",
       "Der Demo-Shop liefert ab 50 Euro versandkostenfrei.",

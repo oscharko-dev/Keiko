@@ -47,7 +47,7 @@ export const HELP_WINDOW_ENTRIES = Object.freeze({
   settings: [`${DESKTOP}/widgets/panels/SettingsPanel.tsx`],
 });
 
-export const HELP_FRAME_ENTRIES = Object.freeze([
+const HELP_FRAME_ENTRIES = Object.freeze([
   `${UI_SOURCE_ROOT}/app/globals.css`,
   `${DESKTOP}/windows/WindowFrame.tsx`,
 ]);
@@ -98,7 +98,7 @@ function readSource(repoRoot, path) {
   return readFileSync(join(repoRoot, path), "utf8").replaceAll("\r\n", "\n");
 }
 
-export function measureFiles(repoRoot, paths) {
+function measureFiles(repoRoot, paths) {
   return Object.fromEntries(
     [...paths].sort(compareStrings).map((path) => [path, sha256(readSource(repoRoot, path))]),
   );
@@ -183,7 +183,7 @@ function readFacts(repoRoot, path) {
 }
 
 /** A per-run cache: the windows share most of their sources, and each is parsed once. */
-export function createSourceGraph(repoRoot) {
+function createSourceGraph(repoRoot) {
   const cache = new Map();
   const factsOf = (path) => {
     const known = cache.get(path);

@@ -19,7 +19,8 @@ const OUTPUT_ROOT =
 const WINDOW = { id: "help-figure", x: 40, y: 40, w: 960, h: 640, z: 1, max: false } as const;
 const STABLE_CAPTURES = 3;
 
-test.use({ locale: "en-US" });
+// Dates and numbers follow the browser's language, not Keiko's, so each guide gets the matching one.
+const BROWSER_LOCALES: Readonly<Record<HelpFigureLocale, string>> = { en: "en-US", de: "de-DE" };
 
 function figuresOf(topic: ClientWindowHelpTopic): readonly HelpFigureSpec[] {
   return HELP_FIGURES[topic];
@@ -97,18 +98,21 @@ test.beforeAll(async ({ request }) => {
 });
 
 for (const locale of HELP_FIGURE_LOCALES) {
-  for (const topic of Object.keys(HELP_FIGURES) as ClientWindowHelpTopic[]) {
-    test(`${topic} (${locale})`, async ({ page, request }) => {
-      const scene = SCENES[topic];
-      const context = { page, request, content: FIXTURE_CONTENT[locale] };
-      await page.clock.setFixedTime(FIXED_NOW);
-      const cfg = (await scene.seed?.(context)) ?? {};
-      const frame = await openScene(page, scene, topic, locale, cfg);
-      await scene.stage(frame, context);
-      await page.evaluate(() => document.fonts.ready.then(() => undefined));
-      // Away from every control, so no hover state or tooltip lands on an image.
-      await page.mouse.move(0, 0);
-      for (const figure of figuresOf(topic)) await captureFigure(frame, topic, figure, locale);
-    });
-  }
+  test.describe(locale, () => {
+    test.use({ locale: BROWSER_LOCALES[locale] });
+    for (const topic of Object.keys(HELP_FIGURES) as ClientWindowHelpTopic[]) {
+      test(topic, async ({ page, request }) => {
+        const scene = SCENES[topic];
+        const context = { page, request, content: FIXTURE_CONTENT[locale] };
+        await page.clock.setFixedTime(FIXED_NOW);
+        const cfg = (await scene.seed?.(context)) ?? {};
+        const frame = await openScene(page, scene, topic, locale, cfg);
+        await scene.stage(frame, context);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        // Away from every control, so no hover state or tooltip lands on an image.
+        await page.mouse.move(0, 0);
+        for (const figure of figuresOf(topic)) await captureFigure(frame, topic, figure, locale);
+      });
+    }
+  });
 }

@@ -1318,3 +1318,11 @@ The German optional widget catalog now addresses readers of the help guides info
 of the interface does. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
 The three records were renewed from a clean clone of `420b6d4be`; the Editor bundle record did not
 change. The captures showed no visible change and were kept as committed.
+
+## Captions of the generated help screenshots — 2026-12-12 (#4652)
+
+The optional widget catalogs gained the captions of the generated help screenshots. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1, and the three records were renewed
+from a clean copy of the signed head; the updater evidence, Editor release evidence and first-load
+bundle checks passed there. No source that renders the updater changed, so the captures were kept as
+committed.

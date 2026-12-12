@@ -7,7 +7,7 @@ import {
 } from "./helpFigures";
 import type { HelpTopic } from "./helpTopics";
 
-export interface HelpFigure {
+interface HelpFigure {
   /** One image per language, so a guide shows the window in the language it is read in. */
   readonly src: Readonly<Record<HelpFigureLocale, string>>;
   readonly width: number;

@@ -19,8 +19,8 @@
       "locale": "de",
       "width": 960,
       "height": 640,
-      "bytes": 47763,
-      "sha256": "4ae22373c100877009685ffbcf423e57930f88e5106e17b316ec9a2f8ed8e206"
+      "bytes": 47284,
+      "sha256": "50988ff992e562c8a0e0f86eaa36f7531469d01d4e2343bf33e5c86d3a4486bf"
     },
     {
       "path": "help/en/chat-step4.png",
@@ -79,8 +79,8 @@
       "locale": "de",
       "width": 960,
       "height": 640,
-      "bytes": 50781,
-      "sha256": "1b2812d516144ba4b84ffb031bfb1fa876774d43a85ca1ed86f8feb8ae070973"
+      "bytes": 49874,
+      "sha256": "a5fcf59d15d9ff767fc2530a8b54fb2442c79ead0ec34773ffd95af7f64a428c"
     },
     {
       "path": "help/en/codingHistory-step1.png",
@@ -109,8 +109,8 @@
       "locale": "en",
       "width": 960,
       "height": 640,
-      "bytes": 49089,
-      "sha256": "7e8eeb06c09c6eaa4c2a7bcb8857ff38afa8ced7839bef68071613a191e94b6a"
+      "bytes": 61918,
+      "sha256": "5cc6f3a685f8228a1812b3dd41931260f6ec81055417aa6f5de22be7cab9dc60"
     },
     {
       "path": "help/de/memoria-step1.png",
@@ -119,8 +119,8 @@
       "locale": "de",
       "width": 960,
       "height": 640,
-      "bytes": 52356,
-      "sha256": "1eb1189a12048015326a1b92802483b3f7a84bc71fe818a653b14a62b2252593"
+      "bytes": 65893,
+      "sha256": "93da6ab68a7a757c68dce3b022653d2e68f59bc6882a072f14a880c8c236c4d9"
     },
     {
       "path": "help/en/quality-step1.png",
@@ -1240,12 +1240,12 @@
   "harness": {
     "packages/keiko-ui/src/app/components/desktop/help/helpFigures.ts": "ae00d4e46164a7d89983e34b2aea4b8f79e2d3c113570d91188dfd2bd9171cfa",
     "scripts/lib/workspace-storage-fixture.mjs": "204a424e0b09a8ffd3238464d5eafa7c728846298bc0b92faa5014453ee53d52",
-    "tests/e2e/help-screenshots/fixture-content.ts": "4d79eaf780cd855f01e64e8529ec06e9550e73ad8ddf31e409215c4740fcf91a",
-    "tests/e2e/help-screenshots/fixtures.ts": "57c9f5288849f3cbc7c847eada01142a17f30e85f72ec8d8d944896cecd28a77",
-    "tests/e2e/help-screenshots/help-screenshots.producer.ts": "48b6e5452c631df92412edebf55d2996b29957785ae2db7fbaa6dee9dbc9ffe8",
+    "tests/e2e/help-screenshots/fixture-content.ts": "fb54f8bc02d41781e49d9b83c7fc2614b3b3e6a1a4afda024f9a2beb0e8a453a",
+    "tests/e2e/help-screenshots/fixtures.ts": "c643feee935284f6e3425812b2f7878e78318a466f4089b5354b5aee8b267fb5",
+    "tests/e2e/help-screenshots/help-screenshots.producer.ts": "fefee5a59fdaca81381a726d5e1da124c9b9a87c6a6d03364d46a3185e7070e3",
     "tests/e2e/help-screenshots/keiko.help.config.json": "cd9498d83aeecc9c35f38b970dbf77eeb6ba79309bc53de0b3ce3add5389fe38",
     "tests/e2e/help-screenshots/playwright.config.ts": "8119ee1558585b75651abe2d2da99a6f4287da9ae330721987a2d2e815381356",
-    "tests/e2e/help-screenshots/scenes.ts": "efb3cccb45202cb18ebfb8bdf504e727525364009e3324c4f05abf8e200e37de",
+    "tests/e2e/help-screenshots/scenes.ts": "03e2a3eb75e7dfa51c4f32d55f67ec1d53e85513745d5d1e45276b5008e3a98c",
     "tests/e2e/support/autonomyPolicyRequest.ts": "72409d898268607bed321f994d4609baadc7b95c6037915b6c7b23d7a5ba3202",
     "tests/e2e/support/chat-model-activation.ts": "38159f66b1a3c391b2b1899529e8bf82bd4f1843be48cc3a1ee04fe48920e02a",
     "tests/e2e/support/coding-workbench-live-runtime-fixtures.ts": "e1bfa413ee165e8fef39f6c718a7b096f13256ce6e05422b8120487c59d06c6b",
