@@ -330,7 +330,7 @@
       }
     },
     "keiko-verification": {
-      "files": 20,
+      "files": 21,
       "uncoveredFiles": 0,
       "uncoveredLines": 31,
       "totalLines": 1168,

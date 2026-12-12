@@ -3816,6 +3816,7 @@
     "keiko-verification/package-dir",
     "keiko-verification/plan",
     "keiko-verification/registryEgress",
+    "keiko-verification/registryEgressUserconfig",
     "keiko-verification/summary",
     "keiko-verification/targeted-project",
     "keiko-verification/types",
