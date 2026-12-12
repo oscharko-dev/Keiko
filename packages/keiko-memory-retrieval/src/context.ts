@@ -343,42 +343,53 @@ interface AssemblyStep {
 }
 
 const REASON_FIRST = ["reason", "comparison"] as const;
-const COMPARISON_FIRST = ["comparison", "reason"] as const;
+const AFTER_MATCH = ["reason"] as const;
 
-function fitDecisionDetails(
+function fitDecisionDetail(
   entries: MemoryContextBlockEntry[],
   index: number,
-  entry: MemoryContextBlockEntry,
   record: MemoryRecord,
-  options: AssembleContextOptions,
+  key: "reason" | "comparison",
+  budgetTokens: number,
 ): boolean {
-  const order = options.prioritizeComparison?.(record) === true ? COMPARISON_FIRST : REASON_FIRST;
-  let fitted = entry;
-  for (const key of order) {
-    const detail = decisionDetailOf(record, key);
-    if (detail === "") continue;
-    const label = key === "reason" ? "reason: " : "";
-    const candidate = { ...fitted, bodyExcerpt: `${fitted.bodyExcerpt} (${label}${detail})` };
-    entries[index] = candidate;
-    if (renderedCost(entries) <= options.budgetTokens) fitted = candidate;
-    else entries[index] = fitted;
-  }
-  return fitted !== entry;
+  const detail = decisionDetailOf(record, key);
+  const fitted = entries[index];
+  if (detail === "" || fitted === undefined) return false;
+  const label = key === "reason" ? "reason: " : "";
+  entries[index] = { ...fitted, bodyExcerpt: `${fitted.bodyExcerpt} (${label}${detail})` };
+  if (renderedCost(entries) <= budgetTokens) return true;
+  entries[index] = fitted;
+  return false;
 }
 
+interface DetailedEntry {
+  readonly index: number;
+  readonly record: MemoryRecord;
+  readonly matched: boolean;
+}
+
+// A comparison that supplied the query match is fitted for every selected entry before any optional
+// detail, so an earlier entry's reason never takes the room a later entry's match needs (#4684).
 function withDecisionDetails(
   entries: readonly MemoryContextBlockEntry[],
   recordById: ReadonlyMap<MemoryId, MemoryRecord>,
   options: AssembleContextOptions,
 ): readonly MemoryContextBlockEntry[] {
   const enriched = [...entries];
-  let count = 0;
-  for (const [index, entry] of entries.entries()) {
+  const eligible = entries.flatMap((entry, index): DetailedEntry[] => {
     const record = recordById.get(entry.memoryId);
-    if (record?.body !== entry.bodyExcerpt) continue;
-    if (fitDecisionDetails(enriched, index, entry, record, options)) count += 1;
+    if (record?.body !== entry.bodyExcerpt) return [];
+    return [{ index, record, matched: options.prioritizeComparison?.(record) === true }];
+  });
+  const detailed = new Set<number>();
+  const fit = ({ index, record }: DetailedEntry, key: "reason" | "comparison"): void => {
+    if (fitDecisionDetail(enriched, index, record, key, options.budgetTokens)) detailed.add(index);
+  };
+  for (const entry of eligible) if (entry.matched) fit(entry, "comparison");
+  for (const entry of eligible) {
+    for (const key of entry.matched ? AFTER_MATCH : REASON_FIRST) fit(entry, key);
   }
-  if (count > 0) options.onDecisionDetailsIncluded?.(count);
+  if (detailed.size > 0) options.onDecisionDetailsIncluded?.(detailed.size);
   return enriched;
 }
 

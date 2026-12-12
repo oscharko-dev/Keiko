@@ -278,6 +278,53 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
     },
   );
 
+  it.each([
+    {
+      first: "I chose oak shelves",
+      reason: "they are sturdy",
+      second: "I chose ash",
+      comparison: "I compared oak and ash",
+      query: "What about oak?",
+    },
+    {
+      first: "Ich wähle Regale aus Eiche",
+      reason:
+        "sie tragen schwere Bücher auch nach vielen Jahren täglicher Nutzung ohne Durchbiegen",
+      second: "Ich wähle Esche",
+      comparison: "Ich habe Eiche und Esche verglichen",
+      query: "Was war mit Eiche?",
+    },
+  ])("fits a later matching alternative before an earlier optional reason ($second)", (row) => {
+    const decision = (
+      id: string,
+      body: string,
+      detail: { key: string; value: string },
+    ): MemoryRecord => ({
+      ...record(id, body, { type: "decision", sourceKind: "system-default" }),
+      payload: { kind: "key-value", entries: [{ key: "decision", value: body }, detail] },
+    });
+    const bareFirst = record("first", row.first, {
+      type: "decision",
+      sourceKind: "system-default",
+    });
+    const second = decision("second", row.second, { key: "comparison", value: row.comparison });
+    const request = strict(row.query, { maxIncluded: 2 });
+    const withoutReason = retrieveMemoryContext(request, port([bareFirst, second]));
+    expect(withoutReason.included).toHaveLength(2);
+    expect(withoutReason.contextBlock.text).toContain(row.comparison);
+
+    const first = decision("first", row.first, { key: "reason", value: row.reason });
+    const result = retrieveMemoryContext(
+      strict(row.query, { maxIncluded: 2, budgetTokens: withoutReason.budget.used }),
+      port([first, second]),
+    );
+    expect(result.included.map(({ memoryId }) => memoryId)).toEqual(
+      withoutReason.included.map(({ memoryId }) => memoryId),
+    );
+    expect(result.contextBlock.text).toContain(row.comparison);
+    expect(result.budget.used).toBeLessThanOrEqual(withoutReason.budget.used);
+  });
+
   it("retrieves nothing without a query signal", () => {
     expect(included(strict(undefined), vault)).toEqual([]);
     expect(included(strict("?!"), vault)).toEqual([]);
