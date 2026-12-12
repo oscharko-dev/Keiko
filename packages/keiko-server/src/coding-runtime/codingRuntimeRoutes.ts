@@ -734,35 +734,42 @@ export async function handleGetCodingRuntimeRun(
   return snapshot ? { status: 200, body: snapshot } : notFound(ctx.correlationId);
 }
 
-export function handleCodingRuntimeApproval(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "approval", (runtime, body) =>
-        runtime.decideApproval(runId, body),
-      );
+function runMutationRoute(
+  operationName: RuntimeMutationOperationName,
+  invoke: (
+    runtime: CodingRunOperations,
+    runId: string,
+    body: unknown,
+    correlationId?: string,
+  ) => ReturnType<CodingRunOperations["start"]>,
+  concealment?: MutationConcealment,
+): (ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult> {
+  return (ctx, deps): Promise<RouteResult> => {
+    const runId = ctx.params.runId;
+    if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
+    return mutation(
+      ctx,
+      deps,
+      runId,
+      operationName,
+      (runtime, body, correlationId) => invoke(runtime, runId, body, correlationId),
+      concealment,
+    );
+  };
 }
-export function handleCodingRuntimeStop(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "stop", (runtime, body) => runtime.stop(runId, body));
-}
-export function handleCodingRuntimeTakeover(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "takeover", (runtime, body) => runtime.takeover(runId, body));
-}
+
+export const handleCodingRuntimeApproval = runMutationRoute("approval", (runtime, runId, body) =>
+  runtime.decideApproval(runId, body),
+);
+
+export const handleCodingRuntimeStop = runMutationRoute("stop", (runtime, runId, body) =>
+  runtime.stop(runId, body),
+);
+
+export const handleCodingRuntimeTakeover = runMutationRoute("takeover", (runtime, runId, body) =>
+  runtime.takeover(runId, body),
+);
+
 export function handleCodingRuntimeRetry(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -774,69 +781,36 @@ export function handleCodingRuntimeRetry(
     runtime.retry(runId, body, correlationId, abandoned),
   );
 }
-export function handleCodingRuntimeRecoveryAcknowledgement(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "recovery-ack", (runtime, body) =>
-        runtime.acknowledgeRecovery(runId, body),
-      );
-}
+export const handleCodingRuntimeRecoveryAcknowledgement = runMutationRoute(
+  "recovery-ack",
+  (runtime, runId, body) => runtime.acknowledgeRecovery(runId, body),
+);
 
-export function handleCodingRuntimePause(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "pause", (runtime, body) => runtime.pause(runId, body));
-}
+export const handleCodingRuntimePause = runMutationRoute("pause", (runtime, runId, body) =>
+  runtime.pause(runId, body),
+);
 
-export function handleCodingRuntimeResume(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "resume", (runtime, body) => runtime.resume(runId, body));
-}
+export const handleCodingRuntimeResume = runMutationRoute("resume", (runtime, runId, body) =>
+  runtime.resume(runId, body),
+);
 
 // Revoking the #2387 internet research grant drops it for the parent run and every child in one
 // revision bump; the response is the revision-bumped, grant-absent snapshot. A stale revision or a
 // grant id the server does not hold fails closed as invalid intent.
-export function handleCodingRuntimeResearchRevoke(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "research-revoke", (runtime, body) =>
-        runtime.revokeResearch(runId, body),
-      );
-}
+export const handleCodingRuntimeResearchRevoke = runMutationRoute(
+  "research-revoke",
+  (runtime, runId, body) => runtime.revokeResearch(runId, body),
+);
 
 // Inline follow-up: a drafted message is admitted while the run is running or paused; the
 // orchestrator's operation coordinator enforces the revision and one-use request-id serial
 // admission, so exactly one turn is admitted per revision. A message that carries `delivery`
 // (ADR-0137 D10) starts no turn: it joins the one in flight, and the only queue is the runtime's
 // own inbox for that turn, filled one admitted message per revision.
-export function handleCodingRuntimeFollowUp(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "follow-up", (runtime, body, correlationId) =>
-        runtime.submitFollowUp(runId, body, correlationId),
-      );
-}
+export const handleCodingRuntimeFollowUp = runMutationRoute(
+  "follow-up",
+  (runtime, runId, body, correlationId) => runtime.submitFollowUp(runId, body, correlationId),
+);
 
 /**
  * Undo or restore of the run's newest turn (B3, S04). The orchestrator's operation coordinator
@@ -844,17 +818,10 @@ export function handleCodingRuntimeFollowUp(
  * authority guard in the dispatcher. It is a workspace write the human asked for, so the click is
  * the approval in every mode; it never reaches outside the run's task workspace.
  */
-export function handleCodingRuntimeRevert(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "revert", (runtime, body, correlationId) =>
-        runtime.submitRevert(runId, body, correlationId),
-      );
-}
+export const handleCodingRuntimeRevert = runMutationRoute(
+  "revert",
+  (runtime, runId, body, correlationId) => runtime.submitRevert(runId, body, correlationId),
+);
 
 /**
  * Withdraws or promotes a message the operator sent into the running turn and the runtime has not
@@ -863,17 +830,10 @@ export function handleCodingRuntimeRevert(
  * the dispatcher. It changes only the runtime's own inbox, for a message the operator delivered
  * themselves; the run port proves that and answers one the runtime already took as delivered.
  */
-export function handleCodingRuntimeInboxAction(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(ctx, deps, runId, "inbox", (runtime, body, correlationId) =>
-        runtime.submitInboxAction(runId, body, correlationId),
-      );
-}
+export const handleCodingRuntimeInboxAction = runMutationRoute(
+  "inbox",
+  (runtime, runId, body, correlationId) => runtime.submitInboxAction(runId, body, correlationId),
+);
 
 /**
  * The messages the operator sent into the running turn that the runtime has not handed to the model
@@ -1015,42 +975,20 @@ async function mcpAuthorizationRoute(
 // already logs `coding-runtime.operation.refused` once, centrally, for every other mutation — the
 // exact gap defect B fixed everywhere else. A third route added later by copying that precheck
 // shape without also copying the inline log call would have silently reproduced it. Both handlers
-// now call `mutation()` directly with `{ conceal: "not-found" }` (see `requireMutationAuthority`),
+// now use the shared mutation route with `{ conceal: "not-found" }` (see `requireMutationAuthority`),
 // so the concealing 404 and its refusal log are inherited from the funnel by construction, exactly
 // like every other per-run mutation below.
-export function handleCodingRuntimeQuestionAnswer(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(
-        ctx,
-        deps,
-        runId,
-        "answer",
-        (runtime, body, correlationId) => runtime.answerQuestion(runId, body, correlationId),
-        { conceal: "not-found" },
-      );
-}
+export const handleCodingRuntimeQuestionAnswer = runMutationRoute(
+  "answer",
+  (runtime, runId, body, correlationId) => runtime.answerQuestion(runId, body, correlationId),
+  { conceal: "not-found" },
+);
 
-export function handleCodingRuntimeQuestionReject(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const runId = ctx.params.runId;
-  return runId === undefined
-    ? Promise.resolve(notFound(ctx.correlationId))
-    : mutation(
-        ctx,
-        deps,
-        runId,
-        "reject",
-        (runtime, body, correlationId) => runtime.rejectQuestion(runId, body, correlationId),
-        { conceal: "not-found" },
-      );
-}
+export const handleCodingRuntimeQuestionReject = runMutationRoute(
+  "reject",
+  (runtime, runId, body, correlationId) => runtime.rejectQuestion(runId, body, correlationId),
+  { conceal: "not-found" },
+);
 
 export async function handleCodingRuntimeQuestionList(
   ctx: RouteContext,

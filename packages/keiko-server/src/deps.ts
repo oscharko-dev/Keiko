@@ -432,6 +432,7 @@ import type {
   WorkspaceProvisioningService,
   WorkspaceProvisioningServiceDeps,
   WorkspaceReconciliationService,
+  WorkspaceReconciliationServiceDeps,
   WorkspaceRepairService,
 } from "./task-workspace/types.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -497,6 +498,7 @@ import { createLocalCodingRunHost } from "./coding-runtime/localCodingRunHost.js
 import {
   createCodingRunWindowView,
   removeRepositoryThroughRunWindows,
+  shutdownCodingRunActors,
   withLocalControl,
   type CodingRunWindowView,
 } from "./coding-runtime/codingRunWindowView.js";
@@ -3655,167 +3657,92 @@ function buildWorkspaceProvisioning(
   });
 }
 
-// Issue #446 — the active-binding lifecycle service. It composes the SAME #445 instance store,
-// provisioning service, evidence store, and active-pointer store (no second worktree/lock/transition
-// engine). Returns undefined whenever any composed dependency is absent (injected UiStore tests), so
-// the active-binding routes degrade to 503 exactly like the provisioning routes.
-interface BuildWorkspaceLifecycleArgs {
+interface BuildWorkspaceBindingArgs {
   readonly options: BuildHandlerDepsOptions;
-  readonly uiStore: UiStore;
   readonly instanceStore: WorkspaceInstanceStore | undefined;
   readonly activePointerStore: ActiveWorkspacePointerStore | undefined;
-  readonly provisioning: WorkspaceProvisioningService | undefined;
   readonly resolvedUiDbPath: string;
   readonly evidenceStore: EvidenceStore;
   readonly redactString: (value: string) => string;
   readonly mutex: WorkspaceMutexRegistry;
 }
 
+type WorkspaceBindingDeps = Omit<WorkspaceReconciliationServiceDeps, "createAdapter">;
+
+function workspaceBindingDeps(args: BuildWorkspaceBindingArgs): WorkspaceBindingDeps | undefined {
+  const { instanceStore, activePointerStore } = args;
+  if (instanceStore === undefined || activePointerStore === undefined) return undefined;
+  return {
+    store: instanceStore,
+    activePointerStore,
+    managedRoot: resolveManagedWorktreeRoot(args.resolvedUiDbPath),
+    evidenceStore: args.evidenceStore,
+    redactString: args.redactString,
+    now: () => Date.now(),
+    newId: randomUUID,
+    mutex: args.mutex,
+  };
+}
+
+function workspaceInspectionDeps(
+  args: BuildWorkspaceBindingArgs,
+): WorkspaceReconciliationServiceDeps | undefined {
+  const binding = workspaceBindingDeps(args);
+  if (binding === undefined) return undefined;
+  return { ...binding, createAdapter: createGitWorktreeAdapterFactory(args.options.env) };
+}
+
+// Issue #446 — the active-binding lifecycle uses the shared stores and #445 provisioning service.
 function buildWorkspaceLifecycle(
-  args: BuildWorkspaceLifecycleArgs,
+  args: BuildWorkspaceBindingArgs & {
+    readonly uiStore: UiStore;
+    readonly provisioning: WorkspaceProvisioningService | undefined;
+  },
 ): WorkspaceLifecycleService | undefined {
   if (args.options.workspaceLifecycle !== undefined) return args.options.workspaceLifecycle;
-  if (
-    args.instanceStore === undefined ||
-    args.activePointerStore === undefined ||
-    args.provisioning === undefined
-  ) {
-    return undefined;
-  }
+  const binding = workspaceBindingDeps(args);
+  if (binding === undefined || args.provisioning === undefined) return undefined;
   return createWorkspaceLifecycleService({
-    store: args.instanceStore,
-    activePointerStore: args.activePointerStore,
+    ...binding,
+    provisioning: args.provisioning,
     repositoryRegistered: (root) => isRegisteredLocalRoot(args.uiStore, root),
-    managedRoot: resolveManagedWorktreeRoot(args.resolvedUiDbPath),
-    provisioning: args.provisioning,
-    evidenceStore: args.evidenceStore,
-    redactString: args.redactString,
-    now: () => Date.now(),
-    newId: randomUUID,
-    mutex: args.mutex,
   });
 }
 
-// Issue #447 — the startup reconciliation service. It composes the SAME #445 instance store, #446
-// active pointer, evidence store, managed root, and node worktree adapter (no second engine). Returns
-// undefined whenever a composed dependency is absent (injected UiStore tests) so the reconciliation
-// routes degrade to 503 exactly like the provisioning routes.
 function buildWorkspaceReconciliation(
-  options: BuildHandlerDepsOptions,
-  instanceStore: WorkspaceInstanceStore | undefined,
-  activePointerStore: ActiveWorkspacePointerStore | undefined,
-  resolvedUiDbPath: string,
-  evidenceStore: EvidenceStore,
-  redactString: (value: string) => string,
-  mutex: WorkspaceMutexRegistry,
+  args: BuildWorkspaceBindingArgs,
 ): WorkspaceReconciliationService | undefined {
-  if (options.workspaceReconciliation !== undefined) return options.workspaceReconciliation;
-  if (instanceStore === undefined || activePointerStore === undefined) return undefined;
-  return createWorkspaceReconciliationService({
-    store: instanceStore,
-    activePointerStore,
-    evidenceStore,
-    managedRoot: resolveManagedWorktreeRoot(resolvedUiDbPath),
-    createAdapter: createGitWorktreeAdapterFactory(options.env),
-    redactString,
-    now: () => Date.now(),
-    newId: randomUUID,
-    mutex,
-  });
+  if (args.options.workspaceReconciliation !== undefined)
+    return args.options.workspaceReconciliation;
+  const inspection = workspaceInspectionDeps(args);
+  return inspection === undefined ? undefined : createWorkspaceReconciliationService(inspection);
 }
 
-// Issue #447 — the controlled repair service. It reuses the #445 provisioning service for the
-// worktree-recreating strategies and the same store/pointer/adapter for the rest (no second engine).
-interface BuildWorkspaceRepairArgs {
-  readonly options: BuildHandlerDepsOptions;
-  readonly instanceStore: WorkspaceInstanceStore | undefined;
-  readonly activePointerStore: ActiveWorkspacePointerStore | undefined;
-  readonly provisioning: WorkspaceProvisioningService | undefined;
-  readonly resolvedUiDbPath: string;
-  readonly evidenceStore: EvidenceStore;
-  readonly redactString: (value: string) => string;
-  readonly mutex: WorkspaceMutexRegistry;
-}
-
-function buildWorkspaceRepair(args: BuildWorkspaceRepairArgs): WorkspaceRepairService | undefined {
+// Issue #447 — controlled repair reuses provisioning for worktree-recreating strategies.
+function buildWorkspaceRepair(
+  args: BuildWorkspaceBindingArgs,
+  provisioning: WorkspaceProvisioningService | undefined,
+): WorkspaceRepairService | undefined {
   if (args.options.workspaceRepair !== undefined) return args.options.workspaceRepair;
-  if (
-    args.instanceStore === undefined ||
-    args.activePointerStore === undefined ||
-    args.provisioning === undefined
-  ) {
-    return undefined;
-  }
-  return createWorkspaceRepairService({
-    store: args.instanceStore,
-    activePointerStore: args.activePointerStore,
-    evidenceStore: args.evidenceStore,
-    provisioning: args.provisioning,
-    managedRoot: resolveManagedWorktreeRoot(args.resolvedUiDbPath),
-    createAdapter: createGitWorktreeAdapterFactory(args.options.env),
-    redactString: args.redactString,
-    now: () => Date.now(),
-    newId: randomUUID,
-    mutex: args.mutex,
-  });
+  const inspection = workspaceInspectionDeps(args);
+  if (inspection === undefined || provisioning === undefined) return undefined;
+  return createWorkspaceRepairService({ ...inspection, provisioning });
 }
 
-// Issue #448 — the read-only health/drift/orphan report service and the governed cleanup service. Both
-// reuse the SAME #445 instance store, #446 active pointer, evidence store, managed root, and node
-// worktree adapter (no second engine). Return undefined whenever a composed dependency is absent so the
-// health/cleanup routes degrade to 503 exactly like the provisioning routes.
-function buildWorkspaceHealth(
-  options: BuildHandlerDepsOptions,
-  instanceStore: WorkspaceInstanceStore | undefined,
-  activePointerStore: ActiveWorkspacePointerStore | undefined,
-  resolvedUiDbPath: string,
-  evidenceStore: EvidenceStore,
-  redactString: (value: string) => string,
-  mutex: WorkspaceMutexRegistry,
-): WorkspaceHealthService | undefined {
-  if (options.workspaceHealth !== undefined) return options.workspaceHealth;
-  if (instanceStore === undefined || activePointerStore === undefined) return undefined;
-  return createWorkspaceHealthService({
-    store: instanceStore,
-    activePointerStore,
-    evidenceStore,
-    managedRoot: resolveManagedWorktreeRoot(resolvedUiDbPath),
-    createAdapter: createGitWorktreeAdapterFactory(options.env),
-    redactString,
-    now: () => Date.now(),
-    newId: randomUUID,
-    // WorkspaceHealthServiceDeps is the SAME type as WorkspaceReconciliationServiceDeps (aliased, never
-    // re-declared, so the shape can't drift — see types.ts). Health itself stays read-only and never
-    // calls the mutex; it is threaded through only to satisfy that shared shape (KEIKO-0996, #3339).
-    mutex,
-  });
-}
-
-interface BuildWorkspaceCleanupArgs {
-  readonly options: BuildHandlerDepsOptions;
-  readonly instanceStore: WorkspaceInstanceStore | undefined;
-  readonly activePointerStore: ActiveWorkspacePointerStore | undefined;
-  readonly uiStore: UiStore;
-  readonly resolvedUiDbPath: string;
-  readonly evidenceStore: EvidenceStore;
-  readonly redactString: (value: string) => string;
-  readonly mutex: WorkspaceMutexRegistry;
+function buildWorkspaceHealth(args: BuildWorkspaceBindingArgs): WorkspaceHealthService | undefined {
+  if (args.options.workspaceHealth !== undefined) return args.options.workspaceHealth;
+  const inspection = workspaceInspectionDeps(args);
+  return inspection === undefined ? undefined : createWorkspaceHealthService(inspection);
 }
 
 function buildWorkspaceCleanup(
-  args: BuildWorkspaceCleanupArgs,
+  args: BuildWorkspaceBindingArgs & { readonly uiStore: UiStore },
 ): WorkspaceCleanupService | undefined {
   if (args.options.workspaceCleanup !== undefined) return args.options.workspaceCleanup;
-  if (args.instanceStore === undefined || args.activePointerStore === undefined) return undefined;
+  const inspection = workspaceInspectionDeps(args);
+  if (inspection === undefined) return undefined;
   return createWorkspaceCleanupService({
-    store: args.instanceStore,
-    activePointerStore: args.activePointerStore,
-    evidenceStore: args.evidenceStore,
-    managedRoot: resolveManagedWorktreeRoot(args.resolvedUiDbPath),
-    createAdapter: createGitWorktreeAdapterFactory(args.options.env),
-    redactString: args.redactString,
-    now: () => Date.now(),
-    newId: randomUUID,
+    ...inspection,
     removeManagedWorkspaceIdentity: (instance): void => {
       if (
         args.uiStore.listProjects().some((project) => project.path === instance.managedWorktreePath)
@@ -3823,7 +3750,6 @@ function buildWorkspaceCleanup(
         args.uiStore.deleteProject(instance.managedWorktreePath);
       }
     },
-    mutex: args.mutex,
   });
 }
 
@@ -4796,104 +4722,24 @@ interface TaskWorkspaceServices {
   readonly workspaceCleanup: WorkspaceCleanupService | undefined;
 }
 
-// Issue #448 — the health + cleanup pair, split out to keep composeTaskWorkspaceServices small.
-function composeHealthAndCleanup(
-  args: ComposeCoreTaskWorkspaceServicesArgs,
-): Pick<TaskWorkspaceServices, "workspaceHealth" | "workspaceCleanup"> {
-  return {
-    workspaceHealth: buildWorkspaceHealth(
-      args.options,
-      args.workspaceInstanceStore,
-      args.activeWorkspacePointerStore,
-      args.resolvedUiDbPath,
-      args.evidenceStore,
-      args.redactString,
-      args.mutex,
-    ),
-    workspaceCleanup: buildWorkspaceCleanup({
-      options: args.options,
-      instanceStore: args.workspaceInstanceStore,
-      activePointerStore: args.activeWorkspacePointerStore,
-      uiStore: args.uiStore,
-      resolvedUiDbPath: args.resolvedUiDbPath,
-      evidenceStore: args.evidenceStore,
-      redactString: args.redactString,
-      mutex: args.mutex,
-    }),
-  };
-}
-
-interface ComposeCoreTaskWorkspaceServicesArgs {
-  readonly options: BuildHandlerDepsOptions;
-  readonly workspaceInstanceStore: WorkspaceInstanceStore | undefined;
-  readonly activeWorkspacePointerStore: ActiveWorkspacePointerStore | undefined;
+interface ComposeTaskWorkspaceServicesArgs extends BuildWorkspaceBindingArgs {
   readonly uiStore: UiStore;
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
-  readonly resolvedUiDbPath: string;
-  readonly evidenceStore: EvidenceStore;
-  readonly redactString: (value: string) => string;
-  readonly mutex: WorkspaceMutexRegistry;
 }
 
-// Issue #445/#446/#447 — provisioning + active-binding lifecycle + reconciliation + repair.
-function composeCoreTaskWorkspaceServices(
-  args: ComposeCoreTaskWorkspaceServicesArgs,
-): Omit<TaskWorkspaceServices, "workspaceHealth" | "workspaceCleanup"> {
-  const workspaceProvisioning = buildWorkspaceProvisioning({
-    options: args.options,
-    instanceStore: args.workspaceInstanceStore,
-    uiStore: args.uiStore,
-    workspaceScriptTrust: args.workspaceScriptTrust,
-    resolvedUiDbPath: args.resolvedUiDbPath,
-    evidenceStore: args.evidenceStore,
-    redactString: args.redactString,
-    mutex: args.mutex,
-  });
+// One shared mutex registry serializes task-workspace mutations on the same workspace keys
+// (#449, ADR-0093 D1), including lifecycle operations from every Workbench window.
+function composeTaskWorkspaceServices(
+  args: ComposeTaskWorkspaceServicesArgs,
+): TaskWorkspaceServices {
+  const workspaceProvisioning = buildWorkspaceProvisioning(args);
   return {
     workspaceProvisioning,
-    workspaceLifecycle: buildWorkspaceLifecycle({
-      options: args.options,
-      uiStore: args.uiStore,
-      instanceStore: args.workspaceInstanceStore,
-      activePointerStore: args.activeWorkspacePointerStore,
-      provisioning: workspaceProvisioning,
-      resolvedUiDbPath: args.resolvedUiDbPath,
-      evidenceStore: args.evidenceStore,
-      redactString: args.redactString,
-      mutex: args.mutex,
-    }),
-    workspaceReconciliation: buildWorkspaceReconciliation(
-      args.options,
-      args.workspaceInstanceStore,
-      args.activeWorkspacePointerStore,
-      args.resolvedUiDbPath,
-      args.evidenceStore,
-      args.redactString,
-      args.mutex,
-    ),
-    workspaceRepair: buildWorkspaceRepair({
-      options: args.options,
-      instanceStore: args.workspaceInstanceStore,
-      activePointerStore: args.activeWorkspacePointerStore,
-      provisioning: workspaceProvisioning,
-      resolvedUiDbPath: args.resolvedUiDbPath,
-      evidenceStore: args.evidenceStore,
-      redactString: args.redactString,
-      mutex: args.mutex,
-    }),
-  };
-}
-
-// One shared in-process mutex registry across ALL mutating task-workspace services (#449, ADR-0093 D1):
-// provisioning, lifecycle, repair, and cleanup must serialize against each other on the same `ws:`
-// keyspace, so they receive the SAME registry instance -- and so does every Workbench slot's
-// lifecycle. Read-only services (reconciliation, health) do not take it.
-function composeTaskWorkspaceServices(
-  composedArgs: ComposeCoreTaskWorkspaceServicesArgs,
-): TaskWorkspaceServices {
-  return {
-    ...composeCoreTaskWorkspaceServices(composedArgs),
-    ...composeHealthAndCleanup(composedArgs),
+    workspaceLifecycle: buildWorkspaceLifecycle({ ...args, provisioning: workspaceProvisioning }),
+    workspaceReconciliation: buildWorkspaceReconciliation(args),
+    workspaceRepair: buildWorkspaceRepair(args, workspaceProvisioning),
+    workspaceHealth: buildWorkspaceHealth(args),
+    workspaceCleanup: buildWorkspaceCleanup(args),
   };
 }
 
@@ -4911,8 +4757,8 @@ function composePersistenceTaskWorkspaceServices(
   const mutex = createWorkspaceMutexRegistry();
   const services = composeTaskWorkspaceServices({
     options,
-    workspaceInstanceStore: persistence.workspaceInstanceStore,
-    activeWorkspacePointerStore: persistence.activeWorkspacePointerStore,
+    instanceStore: persistence.workspaceInstanceStore,
+    activePointerStore: persistence.activeWorkspacePointerStore,
     uiStore: persistence.store,
     workspaceScriptTrust,
     resolvedUiDbPath,
@@ -6218,6 +6064,7 @@ function createWorkbenchView(
   const hostView = shared.runtimeHost?.forView();
   const runView: CodingRunWindowView = createCodingRunWindowView({
     fallback: bootstrap.orchestrator,
+    controlForRun: shared.runControls.forRun,
     snapshots,
     projection: hostView?.projection,
     createActor: (durable) => {
@@ -7396,9 +7243,7 @@ async function shutdownCodingRuntime(
     }),
   );
   if (orchestrators.size === 0) return "not-applicable";
-  const outcomes = await Promise.all(
-    [...orchestrators].map((orchestrator) => orchestrator.shutdown(correlationId)),
-  );
+  const outcomes = await shutdownCodingRunActors(orchestrators, correlationId);
   return outcomes.every((outcome) => outcome.ok) ? "ended" : "refused";
 }
 

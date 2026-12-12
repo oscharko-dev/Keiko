@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as runtimeControl from "./coding-runtime/codingRuntimeControlPlane.js";
+import { CodingRunAdmissionWindow } from "./coding-runtime/codingRunAdmissionWindow.js";
 import {
   PARALLEL_SESSION_LIMIT_ENV,
   WORKBENCH_SLOT_HEADER,
@@ -229,6 +230,46 @@ async function disposeComposedWorkbenches(): Promise<void> {
 afterEach(disposeComposedWorkbenches);
 
 describe("parallel Coding Workbench slots", () => {
+  it("awaits every run's shutdown and retains its faults before closing MCP and the store", async () => {
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("parallel-shutdown-ev-"),
+      uiDbPath: join(tmp("parallel-shutdown-store-"), "keiko-ui.db"),
+      env: { [PARALLEL_SESSION_LIMIT_ENV]: "2" },
+    });
+    if (deps.mcpConnections === undefined) throw new Error("Missing shared MCP connections");
+    const closeMcp = vi.spyOn(deps.mcpConnections, "close");
+    const first = new RangeError("first actor");
+    const second = new TypeError("second actor");
+    const entered = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const actors = vi.spyOn(CodingRunAdmissionWindow.prototype, "close").mockReturnValueOnce([
+      { shutdown: () => Promise.reject(first) },
+      {
+        shutdown: async () => {
+          entered.resolve();
+          await finish.promise;
+          throw second;
+        },
+      },
+    ]);
+    const disposed = Promise.resolve(deps.dispose?.()).catch((error: unknown) => error);
+    try {
+      await entered.promise;
+      await new Promise<void>((done) => setImmediate(done));
+      expect(closeMcp).not.toHaveBeenCalled();
+      expect(deps.store.listProjects()).toEqual([]);
+      finish.resolve();
+      expect(await disposed).toMatchObject({ errors: [first, second] });
+      expect(closeMcp).toHaveBeenCalledOnce();
+    } finally {
+      finish.resolve();
+      await disposed;
+      actors.mockRestore();
+      closeMcp.mockRestore();
+    }
+  });
+
   it.each([1, 16])("has a single bootstrap runtime while %i Workbenches remain idle", (limit) => {
     const construct = vi.spyOn(runtimeControl, "createCodingRuntimeControlPlane");
     try {

@@ -3,7 +3,7 @@ import {
   CodingRunAdmissionWindow,
   type CodingRunAdmissionActor,
 } from "./codingRunAdmissionWindow.js";
-import type { CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
+import type { CodingRunOperations, CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
 import type { CodingSafeActivityProjection } from "./codingSafeActivityProjection.js";
 import {
   finishRepositoryRemoval,
@@ -11,7 +11,10 @@ import {
   type RepositoryRemovalOutcome,
 } from "./codingRuntimeOrchestrator.js";
 import { codingRuntimeIdleSnapshot } from "./codingRuntimeOrchestratorState.js";
-import type { CodingRuntimeStartResult } from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeOrchestratorResult,
+  CodingRuntimeStartResult,
+} from "./codingRuntimeOrchestratorTypes.js";
 import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
@@ -32,6 +35,7 @@ export interface CodingRunWindowView {
 
 export interface CodingRunWindowViewInput {
   readonly fallback: CodingRuntimeOrchestrator;
+  readonly controlForRun: (runId: string) => CodingWorkbenchRuntimeControl | undefined;
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly projection?: CodingSafeActivityProjection | undefined;
   readonly createActor: (durable: () => void) => CodingRunAdmissionActor<CodingRuntimeOrchestrator>;
@@ -88,27 +92,41 @@ function activeRow(input: CodingRunWindowViewInput): CodingRuntimeSnapshot | und
   return input.snapshots.listRecentActive(1)[0];
 }
 
+/** Every actor finishes writing its terminal row and evidence before shared services close. */
+export async function shutdownCodingRunActors(
+  actors: Iterable<Pick<CodingWorkbenchRuntimeControl, "shutdown">>,
+  correlationId?: string,
+): Promise<CodingRuntimeOrchestratorResult[]> {
+  const stops = await Promise.allSettled(
+    Array.from(actors, async (actor) => actor.shutdown(correlationId)),
+  );
+  const faults: unknown[] = [];
+  const results: CodingRuntimeOrchestratorResult[] = [];
+  for (const stop of stops) {
+    if (stop.status === "rejected") faults.push(stop.reason);
+    else results.push(stop.value);
+  }
+  if (faults.length === 1 && faults[0] instanceof Error) throw faults[0];
+  if (faults.length > 0) throw new AggregateError(faults, "Coding run shutdown failed.");
+  return results;
+}
+
 function unacknowledgedRecovery(input: CodingRunWindowViewInput): boolean {
   const row = activeRow(input);
   return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined;
 }
 
+type WindowOperation =
+  | Exclude<keyof CodingWorkbenchRuntimeControl, keyof CodingRunOperations | "refreshHistory">
+  | "start"
+  | "retry"
+  | "status";
+
 function scopedWorkbenchControl(
   input: CodingRunWindowViewInput,
   window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
 ): CodingWorkbenchRuntimeControl {
-  const block = (): ReturnType<CodingRuntimeOrchestrator["workspaceSelectionBlock"]> => {
-    const current = window.current();
-    if (current !== undefined) return current.workspaceSelectionBlock();
-    const row = activeRow(input);
-    return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined
-      ? { cause: "recovery-unacknowledged", runId: row.runId }
-      : undefined;
-  };
-  const selectionRefused = (correlationId?: string): boolean =>
-    window.current()?.workspaceSelectionRefused(correlationId) ??
-    input.fallback.workspaceSelectionRecoveryRefused(block()?.runId, correlationId);
-  const view: Partial<CodingWorkbenchRuntimeControl> = {
+  const view: Pick<CodingWorkbenchRuntimeControl, WindowOperation> = {
     start: (body, correlationId, abandoned) =>
       window.admit<CodingRuntimeStartResult>(CLOSED_START, async (actor, previous) => {
         if (abandoned?.aborted === true) return actor.start(body, correlationId, abandoned);
@@ -120,11 +138,48 @@ function scopedWorkbenchControl(
         actor.retry(runId, body, correlationId, abandoned, () => preparePrecedingActor(previous)),
       ),
     status: () => readViewStatus(input, window.current()),
+    getHistory: () => input.fallback.getHistory(),
+    pruneRetainedSessions: () => input.fallback.pruneRetainedSessions(),
+    removeRepository: (owns, commit, correlationId) =>
+      window.serial(() =>
+        (window.current() ?? input.fallback).removeRepository(owns, commit, correlationId),
+      ),
+    shutdown: async (correlationId) => {
+      const results = await shutdownCodingRunActors(window.close(), correlationId);
+      return (
+        results.find((result) => !result.ok) ??
+        results.at(-1) ?? { ok: true, snapshot: readViewStatus(input, undefined) }
+      );
+    },
     hasLiveRun: () => activeRow(input) !== undefined,
     hasExecutingRun: () => {
       const row = activeRow(input);
       return row !== undefined && row.state !== "recovery-required";
     },
+    ...windowSelection(input, window),
+  };
+  return withLocalControl(input.fallback, view, input.controlForRun);
+}
+
+function windowSelection(
+  input: CodingRunWindowViewInput,
+  window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
+): Pick<
+  CodingWorkbenchRuntimeControl,
+  "workspaceSelectionBlock" | "workspaceSelectionRefused" | "admitWorkspaceSelection"
+> {
+  const block = (): ReturnType<CodingRuntimeOrchestrator["workspaceSelectionBlock"]> => {
+    const current = window.current();
+    if (current !== undefined) return current.workspaceSelectionBlock();
+    const row = activeRow(input);
+    return row?.state === "recovery-required" && row.recoveryAcknowledgedAt === undefined
+      ? { cause: "recovery-unacknowledged", runId: row.runId }
+      : undefined;
+  };
+  const selectionRefused = (correlationId?: string): boolean =>
+    window.current()?.workspaceSelectionRefused(correlationId) ??
+    input.fallback.workspaceSelectionRecoveryRefused(block()?.runId, correlationId);
+  return {
     workspaceSelectionBlock: block,
     workspaceSelectionRefused: selectionRefused,
     admitWorkspaceSelection: (correlationId) =>
@@ -134,7 +189,6 @@ function scopedWorkbenchControl(
           !selectionRefused(correlationId),
       ),
   };
-  return withLocalControl(input.fallback, view);
 }
 
 async function preparePrecedingActor(
@@ -148,12 +202,19 @@ async function preparePrecedingActor(
 export function withLocalControl(
   control: CodingWorkbenchRuntimeControl,
   overrides: Partial<CodingWorkbenchRuntimeControl>,
+  controlForRun?: CodingRunWindowViewInput["controlForRun"],
 ): CodingWorkbenchRuntimeControl {
   return new Proxy(control, {
     get(target, key): unknown {
       if (Object.hasOwn(overrides, key)) return Reflect.get(overrides, key);
       const member: unknown = Reflect.get(target, key, target);
-      return typeof member === "function" ? member.bind(target) : member;
+      if (typeof member !== "function") return member;
+      if (controlForRun === undefined || typeof key !== "string") return member.bind(target);
+      return (runId: string, ...args: unknown[]): unknown => {
+        const owner = controlForRun(runId) ?? target;
+        const operation = owner[key as keyof CodingWorkbenchRuntimeControl];
+        return Reflect.apply(operation, owner, [runId, ...args]) as unknown;
+      };
     },
   });
 }
