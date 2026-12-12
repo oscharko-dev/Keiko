@@ -979,10 +979,24 @@ function withFallbackOnly(
   return outcomes;
 }
 
-// The model's valid items keep their order. An item that drafts a fact the person stated takes that
-// stated fact, with its full evidence, in its place; each item takes at most one, so a partial span
-// shared by several choices never pushes the model's later items out. Facts only the fallback found
-// take the places left (#4684).
+// The model's valid items keep their order. An item that drafts exactly one fact the person stated
+// takes that stated fact, with its full evidence, in its place. An item whose span several stated
+// facts share, or that repeats an earlier such span, takes no place, so a partial span never
+// pushes the model's later items out. Facts only the fallback found take the places left (#4684).
+// The stated facts an item drafts, or undefined when an earlier item already drafted from its span.
+function draftedStatedFacts(
+  item: RawSalienceItem,
+  stated: readonly SalienceOutcome[],
+  draftedSpans: Set<string>,
+): readonly SalienceOutcome[] | undefined {
+  const drafted = stated.filter((outcome) => finishesStatedFact(item, outcome));
+  if (drafted.length === 0) return drafted;
+  const span = item.evidence.normalize("NFC").trim().toLowerCase();
+  if (draftedSpans.has(span)) return undefined;
+  draftedSpans.add(span);
+  return drafted;
+}
+
 function selectOutcomes(
   items: readonly RawSalienceItem[],
   turn: LearningTurn,
@@ -990,16 +1004,20 @@ function selectOutcomes(
 ): { readonly outcomes: readonly SalienceOutcome[]; readonly fromModel: number } {
   const accepted: SalienceOutcome[] = [];
   const taken = new Set<SalienceOutcome>();
+  const draftedSpans = new Set<string>();
   for (const item of items) {
     if (accepted.length >= MAX_CANDIDATES) break;
-    const drafted = stated.filter((outcome) => finishesStatedFact(item, outcome));
-    const match = drafted.find((outcome) => !taken.has(outcome));
-    if (match !== undefined) {
-      taken.add(match);
-      accepted.push(match);
-    } else if (drafted.length === 0) {
+    const drafted = draftedStatedFacts(item, stated, draftedSpans);
+    if (drafted === undefined) continue;
+    if (drafted.length === 0) {
       const outcome = outcomeForItem(item, turn, accepted);
       if (outcome !== null && !repeatsConfirmation(outcome, accepted)) accepted.push(outcome);
+      continue;
+    }
+    const [match] = drafted;
+    if (drafted.length === 1 && match !== undefined && !taken.has(match)) {
+      taken.add(match);
+      accepted.push(match);
     }
   }
   const fromModel = accepted.length;

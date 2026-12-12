@@ -643,6 +643,29 @@ describe("extractSalientMemories", () => {
   );
 
   it.each([
+    ["I always write reports in English.", "Always writes reports in English"],
+    ["Ich schreibe Berichte immer auf Englisch.", "Schreibt Berichte immer auf Englisch"],
+  ])("keeps a valid model item after a refused one with the same span (%s)", async (text, body) => {
+    const evidence = text.slice(0, -1);
+    const refused = fact("", evidence, { type: "procedural" });
+    const valid = fact(body, evidence, { type: "procedural" });
+    expect(bodies(await learn(text, [refused, valid]))).toEqual([evidence]);
+  });
+
+  it("leaves a German rule unbound when its verb disagrees with a singular noun", async () => {
+    const previousUserText = "Für meine Rechnung habe ich eine neue Regel.";
+    const text = "Sie müssen immer die Belegnummer enthalten.";
+    const resolved = "Meine Rechnung müssen immer die Belegnummer enthalten";
+    for (const items of [[], [fact(resolved, text.slice(0, -1), { type: "procedural" })]]) {
+      expect(await learn(text, items, { previousUserText })).toEqual([]);
+    }
+    // The agreeing verb still binds the rule to the noun.
+    expect(
+      bodies(await learn("Sie muss immer die Belegnummer enthalten.", [], { previousUserText })),
+    ).toEqual(["Meine Rechnung muss immer die Belegnummer enthalten"]);
+  });
+
+  it.each([
     [
       "I have a new rule for my invoices and receipts.",
       "They must show the currency.",
@@ -735,19 +758,28 @@ describe("extractSalientMemories", () => {
         "Ich wähle Leinen statt Wolle",
       ],
     },
-  ])("lets each model item take at most one stated choice ($partial)", async (row) => {
+  ])("lets a model item take only the one stated choice it names ($partial)", async (row) => {
     const [ruleBody = "", ruleEvidence = ""] = row.rule;
     const [first = "", second = "", third = ""] = row.choices;
     const rule = fact(ruleBody, ruleEvidence, { type: "procedural" });
-    // A partial span that all three choices contain takes one of them, not all three.
-    const { deps, diagnostics } = harness(
-      reply(fact(row.partial, row.partial, { type: "decision" }), rule),
-    );
-    const shared = bodies(await extractSalientMemories(input(row.text), deps));
-    expect(shared).toEqual([first, ruleEvidence, second]);
-    expect(diagnostics).toContainEqual(
-      expect.objectContaining({ kind: "extraction-summary", acceptedCount: 2, statedFactCount: 1 }),
-    );
+    const partial = fact(row.partial, row.partial, { type: "decision" });
+    // A partial span that all three choices contain names none of them, so it takes no place, and
+    // repeating it changes nothing: the model's rule keeps its place and the choices fill the rest.
+    for (const items of [
+      [partial, rule],
+      [partial, partial, partial, rule],
+    ]) {
+      const { deps, diagnostics } = harness(reply(...items));
+      const shared = bodies(await extractSalientMemories(input(row.text), deps));
+      expect(shared).toEqual([ruleEvidence, first, second]);
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+          kind: "extraction-summary",
+          acceptedCount: 1,
+          statedFactCount: 2,
+        }),
+      );
+    }
     // Three complete choices after the model's rule leave the rule its place.
     const ruleFirst = bodies(
       await learn(row.text, [

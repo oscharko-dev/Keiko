@@ -85,9 +85,23 @@ function englishSubjectNumber(subject: readonly string[]): GrammaticalNumber {
   return head.endsWith("s") ? "plural" : "singular";
 }
 
+// "meine" and "unsere" introduce a feminine thing or many things, never a neuter one.
+const GERMAN_FEMININE_OR_PLURAL_POSSESSIVES = new Set(["meine", "unsere"]);
+
+// After "meine" or "unsere" the noun tells the number where its ending is a feminine singular
+// suffix ("meine Rechnung"); the plural forms end otherwise ("meine Rechnungen"). Any other noun
+// leaves the number open.
+const GERMAN_FEMININE_SINGULAR_NOUN_RE = /(?:ung|heit|keit|schaft|ion|tät)$/u;
+
 function germanSubjectNumber(subject: readonly string[]): GrammaticalNumber {
   const possessive = subject[0]?.toLowerCase() ?? "";
-  return GERMAN_SINGULAR_POSSESSIVES.has(possessive) ? "singular" : "open";
+  if (GERMAN_SINGULAR_POSSESSIVES.has(possessive)) return "singular";
+  const head = (subject.at(-1) ?? "").normalize("NFC").toLowerCase();
+  return subject.length > 1 &&
+    GERMAN_FEMININE_OR_PLURAL_POSSESSIVES.has(possessive) &&
+    GERMAN_FEMININE_SINGULAR_NOUN_RE.test(head)
+    ? "singular"
+    : "open";
 }
 
 function pronounNumber(pronoun: string, verb: string): GrammaticalNumber {
@@ -101,9 +115,6 @@ function pronounNumber(pronoun: string, verb: string): GrammaticalNumber {
 function isEnglishPronoun(pronoun: string): boolean {
   return pronoun === "it" || pronoun === "they";
 }
-
-// "meine" and "unsere" introduce a feminine thing or many things, never a neuter one.
-const GERMAN_FEMININE_OR_PLURAL_POSSESSIVES = new Set(["meine", "unsere"]);
 
 export function pronounAgreesWithSubject(rule: string, subject: readonly string[]): boolean {
   const [pronoun = "", verb = ""] = rule.trim().toLowerCase().split(/\s+/u);

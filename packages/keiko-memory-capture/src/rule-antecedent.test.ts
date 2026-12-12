@@ -26,6 +26,9 @@ describe("pronounAgreesWithSubject", () => {
     ["Sie muss erledigt werden", ["meine", "Mappe"]],
     ["Sie müssen erledigt werden", ["meine", "Berichte"]],
     ["Sie bleiben offen", ["meine", "Berichte"]],
+    ["Sie muss die Belegnummer enthalten", ["meine", "Rechnung"]],
+    ["Sie müssen die Belegnummer enthalten", ["meine", "Rechnungen"]],
+    ["Sie müssen geprüft werden", ["unsere", "Abrechnungen"]],
   ])("binds %s to %j", (rule, subject) => {
     expect(pronounAgreesWithSubject(rule, subject)).toBe(true);
   });
@@ -44,6 +47,10 @@ describe("pronounAgreesWithSubject", () => {
     ["Sie müssen alle Ausgaben genehmigen", ["mein", "Notizbuch"]],
     ["Es muss datiert sein", ["meine", "Berichte"]],
     ["Es muss datiert sein", ["unsere", "Mappe"]],
+    ["Sie müssen immer die Belegnummer enthalten", ["meine", "Rechnung"]],
+    ["Sie müssen geprüft werden", ["unsere", "Abrechnung"]],
+    ["Sie müssen erledigt werden", ["meine", "Steuererklärung"]],
+    ["Sie müssen geprüft werden", ["meine", "Universita\u0308t"]],
   ])("refuses %s for %j", (rule, subject) => {
     expect(pronounAgreesWithSubject(rule, subject)).toBe(false);
   });
