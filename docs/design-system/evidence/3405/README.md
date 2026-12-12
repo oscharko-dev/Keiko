@@ -1349,3 +1349,10 @@ The optional widget catalogs gained the texts of the Keiko orb that reads a help
 Chromium cases passed in the Linux gates image with Node 26.13.1. The three records were renewed
 from a clean clone of this branch; the Editor bundle record did not change. A pixel comparison of
 the new captures with the committed ones showed no visible change, so the committed ones were kept.
+
+## Help screenshots and reading orb together — 2026-12-13 (#4653)
+
+The records were renewed from a clean clone of `d363faa94`, which holds the generated help
+screenshots and the reading orb together. All nine cases passed in the Linux gates image with Node
+26.13.1, and the Editor bundle record did not change. A pixel comparison of the 14 captures showed
+no visible change, so the committed ones were kept.
