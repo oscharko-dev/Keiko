@@ -476,11 +476,40 @@ function appendPagingParams(params: (string | number)[], options: ListMemoriesOp
 const UPDATE_SOURCES_SQL =
   "UPDATE memories SET source_message_ids_json = ? WHERE id = ? AND source_message_ids_json = ?";
 
+// A live memory in the same scope that rests on the same message is a companion stated with it: that
+// shared message is what links the two, so a write that trims a source list never drops it (#4684).
+const SELECT_SHARED_SOURCES_SQL = `
+  SELECT DISTINCT membership.source_message_id AS source_message_id
+  FROM memory_message_sources membership CROSS JOIN memories companion
+    ON companion.id = membership.memory_id
+  WHERE membership.unreadable = 0
+    AND membership.source_message_id IN (SELECT value FROM json_each(?))
+    AND companion.id NOT IN (SELECT value FROM json_each(?))
+    AND companion.scope_kind = ? AND companion.scope_coordinate = ?
+    AND companion.status IN ('proposed', 'accepted')`;
+
+export function listSharedSourceRows(
+  db: DatabaseSync,
+  scope: MemoryScope,
+  sourceMessageIds: readonly string[],
+  excludedIds: readonly MemoryId[],
+): readonly string[] {
+  if (sourceMessageIds.length === 0) return [];
+  const rows = cachedPrepare(db, SELECT_SHARED_SOURCES_SQL).all(
+    JSON.stringify(sourceMessageIds),
+    JSON.stringify(excludedIds),
+    scopeKindOf(scope),
+    toUSVString(scopeCoordinateOf(scope)),
+  ) as unknown as readonly { readonly source_message_id: string }[];
+  return rows.map((row) => row.source_message_id);
+}
+
 // A fact said again in another message also rests on that message: the message joins its sources,
 // so facts stated together there stay together (#4684). Only the source list changes; the content,
 // revision and timestamps stay. A fact without recorded sources gains none, since the message it was
-// first learned from is unknown. When the list is full, the oldest source that is neither the first
-// nor the source of a detail the fact keeps gives way; with none to give, the list stays as it is.
+// first learned from is unknown. When the list is full, the oldest source gives way that is not the
+// first, not the source of a detail the fact keeps and not shared with a live companion memory; with
+// none to give, the list stays as it is.
 export function appendConfirmingSourceRow(
   db: DatabaseSync,
   id: MemoryId,
@@ -496,7 +525,8 @@ export function appendConfirmingSourceRow(
   const kept = new Set(
     (record.provenance.detailSources ?? []).map((entry) => entry.sourceMessageId),
   );
-  const droppable = rest.filter((source) => !kept.has(source));
+  const shared = new Set(listSharedSourceRows(db, record.scope, rest, [record.id]));
+  const droppable = rest.filter((source) => !kept.has(source) && !shared.has(source));
   for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
     const gone = new Set(droppable.slice(0, dropped));
     const sourceMessageIds = [

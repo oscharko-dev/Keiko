@@ -399,12 +399,23 @@ export interface MemoryVaultStore {
   readonly recordAccess: (ids: readonly MemoryId[], nowMs: number, conversationId?: string) => void;
   /**
    * Adds the message a stored fact was said again in to its sources. A full list lets its oldest
-   * source give way, never the first one nor the source of a detail the fact keeps.
+   * source give way, never the first one, the source of a detail the fact keeps, nor a message
+   * a live companion memory also rests on.
    */
   readonly recordConfirmingSource: (
     id: MemoryId,
     sourceMessageId: string,
   ) => MemoryConfirmingSourceOutcome;
+  /**
+   * The given source messages that another live (proposed or accepted) memory in the scope also
+   * rests on, leaving out the excluded memories. Such a message links the memories stated together
+   * in it, so a write that trims a source list keeps it.
+   */
+  readonly listSharedSourceMessageIds: (
+    scope: MemoryScope,
+    sourceMessageIds: readonly string[],
+    excludedIds: readonly MemoryId[],
+  ) => readonly string[];
   /** Reinforces a fact once for an ordered learning turn. Returns true when counted. */
   readonly recordLearnedConfirmation: (
     id: MemoryId,

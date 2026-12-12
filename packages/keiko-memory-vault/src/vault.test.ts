@@ -1431,19 +1431,56 @@ describe("list filters", () => {
       v.insertMemory(makeMemory({ id: "bare" as MemoryId, body: "bare body" }));
       expect(v.recordConfirmingSource("bare" as MemoryId, "m-2")).toBe("no-sources");
       expect(sources("bare")).toBeUndefined();
-      const full = Array.from({ length: 16 }, (_, index) => `m-${String(index)}`);
+      const full = Array.from({ length: 16 }, (_, index) => `f-${String(index)}`);
       // A full list lets its oldest source give way, never the first one nor a detail's source.
-      v.insertMemory(sourced("full", full, [{ detail: "reason", sourceMessageId: "m-1" }]));
-      expect(v.recordConfirmingSource("full" as MemoryId, "m-new")).toBe("recorded-evicting");
-      expect(sources("full")).toEqual(["m-0", "m-1", ...full.slice(3), "m-new"]);
+      v.insertMemory(sourced("full", full, [{ detail: "reason", sourceMessageId: "f-1" }]));
+      expect(v.recordConfirmingSource("full" as MemoryId, "f-new")).toBe("recorded-evicting");
+      expect(sources("full")).toEqual(["f-0", "f-1", ...full.slice(3), "f-new"]);
       expect(v.getMemory("full" as MemoryId)?.provenance.detailSources).toEqual([
-        { detail: "reason", sourceMessageId: "m-1" },
+        { detail: "reason", sourceMessageId: "f-1" },
       ]);
       // A message the provenance contract does not admit stays out, and says so.
       v.insertMemory(sourced("kept", full));
       expect(v.recordConfirmingSource("kept" as MemoryId, "m".repeat(200))).toBe("refused");
       expect(sources("kept")).toEqual(full);
       expect(v.recordConfirmingSource("missing" as MemoryId, "m-2")).toBe("missing");
+    } finally {
+      v.close();
+    }
+  });
+
+  it("keeps a confirmed memory's sources that link it to a live companion", () => {
+    const v = openVault(freshDir());
+    try {
+      const sourced = (
+        id: string,
+        sourceMessageIds: readonly string[],
+        status: MemoryRecord["status"] = "accepted",
+      ): MemoryRecord => {
+        const base = makeMemory({ id: id as MemoryId, type: "decision", body: `body ${id}` });
+        return { ...base, status, provenance: { ...base.provenance, sourceMessageIds } };
+      };
+      const sources = (id: string): readonly string[] | undefined =>
+        v.getMemory(id as MemoryId)?.provenance.sourceMessageIds;
+      const full = Array.from({ length: 16 }, (_, index) => `m-${String(index)}`);
+      v.insertMemory(sourced("a", full));
+      // B was stated together with A in m-1 and m-2, so A's oldest own message is m-3.
+      v.insertMemory(sourced("b", ["m-1", "m-2"]));
+      // A companion that is no longer live, or lives in another scope, does not hold a source back.
+      v.insertMemory(sourced("old", ["m-3"], "superseded"));
+      v.insertMemory(sourced("no", ["m-3"], "rejected"));
+      v.insertMemory({
+        ...sourced("elsewhere", ["m-3"]),
+        scope: { kind: "user", userId: "u-2" as UserId },
+      });
+      expect(v.recordConfirmingSource("a" as MemoryId, "m-new")).toBe("recorded-evicting");
+      expect(sources("a")).toEqual(["m-0", "m-1", "m-2", ...full.slice(4), "m-new"]);
+      // When every other source links a live companion, the list stays as it is.
+      const linked = Array.from({ length: 16 }, (_, index) => `x-${String(index)}`);
+      v.insertMemory(sourced("c", linked));
+      v.insertMemory(sourced("d", linked.slice(1)));
+      expect(v.recordConfirmingSource("c" as MemoryId, "x-new")).toBe("refused");
+      expect(sources("c")).toEqual(linked);
     } finally {
       v.close();
     }

@@ -275,7 +275,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   payload, and a stated end in the future closes validity. A learned decision also names the
   message each of its details was first stated in (`detailSources`, schema v19); a later write keeps
   that message among its sources for as long as it keeps the detail, without reading the decision's
-  history, and the message it rests on now is never the one to give way. Keiko derives both directly from the
+  history, and the message it rests on now is never the one to give way. A message another live
+  memory of the scope also rests on links the facts stated together there: a confirmation never
+  drops it, and a restatement drops it only after every other source. Keiko derives both directly from the
   person's words in the clause for that fact. A stated end that has passed means the fact is over,
   so nothing is stored.
   A settled comparison keeps both options in the decision's words or in its key-value payload

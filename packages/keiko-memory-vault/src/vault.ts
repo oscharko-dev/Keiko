@@ -51,6 +51,7 @@ import {
   getMemoryRow,
   getMemoryScopeRow,
   appendConfirmingSourceRow,
+  listSharedSourceRows,
   getMemoryRowsByIds,
   backfillMemoryBodyHashes,
   insertMemoryRow,
@@ -1628,6 +1629,8 @@ function buildStore(db: DatabaseSync, opts: ResolvedOptions): MemoryVaultStore {
       withSidecarHardening(opts, () =>
         appendConfirmingSourceRow(db, id, sourceMessageId, opts.cipher),
       ),
+    listSharedSourceMessageIds: (scope, sourceMessageIds, excludedIds): readonly string[] =>
+      listSharedSourceRows(db, scope, sourceMessageIds, excludedIds),
     recordLearnedConfirmation: (id, conversationId, position, nowMs): boolean =>
       withSidecarHardening(opts, () =>
         recordLearnedConfirmationRows(db, id, conversationId, position, nowMs),

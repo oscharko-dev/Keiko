@@ -92,11 +92,13 @@ export function supersedeMemoryFact(
 
 // A fact restated with a new end date or, for a decision, a reason or comparison it lacked is
 // still the same fact: it keeps its pin and tags and the messages it came from (#4684). Only new
-// details also keep the old end date; a new end date is the change itself.
+// details also keep the old end date; a new end date is the change itself. `linked` names the
+// messages another live memory also rests on.
 export function withRetainedFactState(
   record: MemoryRecord,
   predecessor: MemoryRecord,
   basis: "details-added" | "validity-changed",
+  linked: ReadonlySet<string> = new Set(),
 ): MemoryRecord {
   const validUntil =
     basis === "details-added"
@@ -110,7 +112,7 @@ export function withRetainedFactState(
     pinned: record.pinned || predecessor.pinned,
     tags,
     ...(keepsEnd ? { validity: { ...record.validity, validUntil } } : {}),
-    provenance: withCombinedSources(record, predecessor),
+    provenance: withCombinedSources(record, predecessor, linked),
   };
 }
 
@@ -167,11 +169,13 @@ function successorDetailSources(
 // The source messages that the provenance contract admits. The message the decision was first
 // learned from stays, the message this write rests on stays, and so does each message that
 // supplied a detail the record keeps, since it ties the decision to the others stated there
-// (#4684). Of the rest the oldest give way first. Both lists come from records the Vault already
-// validated and a decision names at most two detail sources, so the combined list always fits.
+// (#4684). Of the rest the oldest give way first, a message a live companion also rests on last.
+// Both lists come from records the Vault already validated and a decision names at most two
+// detail sources, so the combined list always fits.
 function withCombinedSources(
   record: MemoryRecord,
   predecessor: MemoryRecord,
+  linked: ReadonlySet<string>,
 ): MemoryRecord["provenance"] {
   const details = successorDetailSources(record, predecessor);
   const { detailSources: _own, ...base } = record.provenance;
@@ -188,7 +192,11 @@ function withCombinedSources(
     (id, index) => id !== original && combined.lastIndexOf(id) === index,
   );
   const fixed = new Set([...reserved, ...own]);
-  const droppable = rest.filter((id) => !fixed.has(id));
+  const unfixed = rest.filter((id) => !fixed.has(id));
+  const droppable = [
+    ...unfixed.filter((id) => !linked.has(id)),
+    ...unfixed.filter((id) => linked.has(id)),
+  ];
   const named = details.length === 0 ? {} : { detailSources: details };
   for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
     const gone = new Set(droppable.slice(0, dropped));
@@ -197,6 +205,17 @@ function withCombinedSources(
     if (validateMemoryProvenance(provenance).ok) return provenance;
   }
   return base;
+}
+
+// The messages the predecessor rests on that another live memory in the scope also rests on.
+function linkedSources(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): ReadonlySet<string> {
+  const sources = predecessor.provenance.sourceMessageIds ?? [];
+  const excluded = [predecessor.id, record.id];
+  return new Set(vault.listSharedSourceMessageIds(predecessor.scope, sources, excluded));
 }
 
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
@@ -220,7 +239,7 @@ export function applyLearnedSupersession(
   }
   const successor =
     basis === "details-added" || basis === "validity-changed"
-      ? withRetainedFactState(record, predecessor, basis)
+      ? withRetainedFactState(record, predecessor, basis, linkedSources(vault, record, predecessor))
       : record;
   return supersedeMemoryFact(vault, successor, predecessor, seen);
 }

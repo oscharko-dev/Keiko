@@ -1642,6 +1642,72 @@ describe("learning leaves body-free evidence", () => {
       expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
     },
   );
+
+  it.each([
+    {
+      choice: "I chose cork for the walls",
+      together: "I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      path: "confirmed",
+      again: (): string => "I chose cork for the walls.",
+      ask: "Besides cork, what else did I choose?",
+    },
+    {
+      choice: "I chose cork for the walls",
+      together: "I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      path: "reason updated",
+      again: (index: number): string =>
+        `I chose cork for the walls because of quote ${String(index)}.`,
+      ask: "Besides cork, what else did I choose?",
+    },
+    {
+      choice: "Ich wähle Kork für die Wände",
+      together: "Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+      path: "confirmed",
+      again: (): string => "Ich wähle Kork für die Wände.",
+      ask: "Was habe ich außer Kork sonst gewählt?",
+    },
+  ])(
+    "keeps the message a companion was stated in past the source cap ($companion, $path)",
+    // Twenty learned turns through the real capture path take longer than one.
+    { timeout: 120_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, []), request, ctx, "gpt-test", "ok");
+      };
+      await sayIn(`${row.choice}.`);
+      await sayIn(row.together);
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      const companion = live().find((record) => record.body === row.companion);
+      expect(companion?.provenance.sourceMessageIds).toEqual(["turn-2"]);
+      for (let index = 0; index < 20; index += 1) await sayIn(row.again(index));
+      const decision = live().find((record) => record.body === row.choice);
+      const sources = decision?.provenance.sourceMessageIds ?? [];
+      expect(sources).toHaveLength(16);
+      expect(sources).toContain("turn-2");
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live() },
+      );
+      expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
+    },
+  );
   it.each([
     {
       first: "I chose cork for the walls.",
