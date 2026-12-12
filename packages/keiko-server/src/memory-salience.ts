@@ -22,6 +22,7 @@ import {
   type MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/keiko-model-gateway";
+import { decisionDetailOf } from "@oscharko-dev/keiko-memory-retrieval";
 import {
   extractSalientMemories,
   isExplicitMemoryStatement,
@@ -29,6 +30,7 @@ import {
   memoryTextSecretEgressRejectionReason,
   SALIENCE_FACT_TYPES,
   type CaptureContext,
+  type KnownDecisionDetail,
   type KnownFact,
   type LearnedFactRelation,
   type RejectionReason,
@@ -131,6 +133,17 @@ interface KnownFactSnapshot {
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
 }
 
+// The reason and comparison stored with a learned decision, read as recall reads them.
+function knownDecisionDetails(record: MemoryRecord): {
+  readonly decisionDetails?: readonly KnownDecisionDetail[];
+} {
+  const details = (["reason", "comparison"] as const).flatMap((key) => {
+    const value = decisionDetailOf(record, key);
+    return value === "" ? [] : [{ key, value }];
+  });
+  return details.length === 0 ? {} : { decisionDetails: details };
+}
+
 function gatherKnownFacts(
   vault: MemoryVaultStore,
   context: ConversationMemoryRuntimeContext,
@@ -155,6 +168,7 @@ function gatherKnownFacts(
         ...(record.validity.validUntil === undefined
           ? {}
           : { validUntil: record.validity.validUntil }),
+        ...knownDecisionDetails(record),
       });
       if (known.length >= MAX_KNOWN_FACTS) return { facts: known, seen };
     }

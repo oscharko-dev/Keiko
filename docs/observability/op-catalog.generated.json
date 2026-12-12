@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a7e874eae1654380b07d792737eb1ce93b9d274b9ec80c2a7a08439aa283be74",
+    "catalogDigest": "240d8376c762391e17e0d0e571a3fc4b028af9c34d8834d94ab95c4d4bc58875",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -49433,7 +49433,8 @@
               "polarity-changed",
               "slot-changed",
               "stated-change",
-              "validity-changed"
+              "validity-changed",
+              "details-added"
             ]
           },
           "sourceMessageCount": {
@@ -49443,8 +49444,8 @@
           }
         },
         "proofIds": ["memory.learn.relation.line"],
-        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:169",
-        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:207"]
+        "registrationSite": "packages/keiko-server/src/memory-learned-facts-log.ts:170",
+        "emitterSites": ["packages/keiko-server/src/memory-learned-facts-log.ts:208"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -140297,7 +140298,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:335",
+      "site": "packages/keiko-server/src/memory-salience.ts:349",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144581,7 +144582,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1038",
+      "site": "packages/keiko-server/src/memory-salience.ts:1052",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144600,7 +144601,7 @@
     {
       "op": "memory.learn.relation",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:171",
+      "site": "packages/keiko-server/src/memory-learned-facts-log.ts:172",
       "package": "keiko-server"
     },
     {
@@ -144659,7 +144660,7 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:266",
+      "site": "packages/keiko-server/src/memory-salience.ts:280",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

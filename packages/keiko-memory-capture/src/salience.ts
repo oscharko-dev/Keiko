@@ -36,6 +36,7 @@ import {
   statesPreference,
   statesSameFact,
   type FactRelationLabel,
+  type KnownDecisionDetail,
   type KnownFact,
 } from "./fact-relation.js";
 import { applyPolicy } from "./policy.js";
@@ -372,16 +373,27 @@ function isDeniedContent(texts: readonly string[], policy: CapturePolicyOptions)
   );
 }
 
+function knownDetail(
+  known: KnownFact | undefined,
+  key: KnownDecisionDetail["key"],
+): string | undefined {
+  return known?.decisionDetails?.find((detail) => detail.key === key)?.value;
+}
+
+// A decision the person repeats keeps the details already stored for it unless they now state
+// another one; `known` is passed only for that same decision.
 function decisionPayload(
   fact: AdmittedFact,
   turn: LearningTurn,
+  known?: KnownFact,
 ): MemoryStructuredPayload | undefined {
   if (fact.type !== "decision") return undefined;
-  const reason = safeDecisionReason(
-    decisionClauseForEvidence(fact.sentence, fact.evidence),
-    turn.policy,
-  );
-  const comparison = turn.comparisons.get(fact.evidence.trim().normalize("NFC"));
+  const reason =
+    safeDecisionReason(decisionClauseForEvidence(fact.sentence, fact.evidence), turn.policy) ??
+    knownDetail(known, "reason") ??
+    null;
+  const comparison =
+    turn.comparisons.get(fact.evidence.trim().normalize("NFC")) ?? knownDetail(known, "comparison");
   if (reason === null && comparison === undefined) return undefined;
   return {
     kind: "key-value",
@@ -499,12 +511,13 @@ function learnedCandidate(
   fact: AdmittedFact,
   relation: LearnedFactRelation,
   turn: LearningTurn,
+  known?: KnownFact,
 ): SalienceOutcome | null {
   // A team's fact belongs to its project and is not learned outside one.
   const scopeKind = fact.subject === "team" ? "project" : "user";
   const scope = inferScopeFromContext(turn.context, { scopeKind });
   if (scope === null) return null;
-  const payload = decisionPayload(fact, turn);
+  const payload = decisionPayload(fact, turn, known);
   // A stored reason or comparison is recalled with the decision, so the whole record is classified.
   const decision = applyPolicy([fact.evidence, ...payloadDetails(payload)].join("\n"), {
     ...(turn.policy.defaultSensitivity !== undefined && {
@@ -558,15 +571,25 @@ function confirmationOf(
     known !== undefined &&
     known.fixed !== true &&
     known.validUntil !== validUntil;
-  if (newEnd) {
-    const relation = {
-      kind: "supersede",
-      memoryId: factId as MemoryId,
-      basis: "validity-changed",
-    } as const;
-    return learnedCandidate(fact, relation, turn);
+  const basis = newEnd ? "validity-changed" : addedDecisionDetails(fact, known, turn);
+  if (basis !== undefined) {
+    const relation = { kind: "supersede", memoryId: factId as MemoryId, basis } as const;
+    return learnedCandidate(fact, relation, turn, known);
   }
   return { kind: "confirmation", memoryId: factId as MemoryId, relationLabel: fact.item.relation };
+}
+
+// A learned decision said again with a reason or comparison it lacks is replaced by one that carries
+// it, through the same governed, revision-checked replacement as a new end date.
+function addedDecisionDetails(
+  fact: AdmittedFact,
+  known: KnownFact | undefined,
+  turn: LearningTurn,
+): "details-added" | undefined {
+  if (fact.type !== "decision" || known === undefined || known.fixed === true) return undefined;
+  const stored = new Set(known.decisionDetails?.map(({ value }) => value));
+  const stated = payloadDetails(decisionPayload(fact, turn));
+  return stated.some((value) => !stored.has(value)) ? "details-added" : undefined;
 }
 
 function outcomeForItem(

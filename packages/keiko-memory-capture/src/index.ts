@@ -40,6 +40,7 @@ export {
   statesSameFact,
   type FactChangeBasis,
   type FactRelationLabel,
+  type KnownDecisionDetail,
   type KnownFact,
 } from "./fact-relation.js";
 export { memoryTextEgressRejectionReason } from "./capture-safety.js";

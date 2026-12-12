@@ -1391,6 +1391,64 @@ describe("learning leaves body-free evidence", () => {
     },
   );
 
+  it.each([
+    {
+      choice: "I chose ash",
+      reasoned: "I chose ash because it stays straight.",
+      reason: "it stays straight",
+      compared: "I compared oak and ash for the handles. I chose ash.",
+      comparison: "I compared oak and ash for the handles",
+    },
+    {
+      choice: "Ich wähle Esche",
+      reasoned: "Ich wähle Esche, weil sie gerade bleibt.",
+      reason: "sie gerade bleibt",
+      compared: "Ich habe Eiche und Esche für die Griffe verglichen. Ich wähle Esche.",
+      comparison: "Ich habe Eiche und Esche für die Griffe verglichen",
+    },
+  ])("adds newly stated details to a known decision ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    const decision = { ...stated(row.choice), type: "decision" };
+    await say(vault, ctx, `${row.choice}.`, [decision]);
+    expect(recordsWith(vault, ctx, "accepted").map((record) => record.payload)).toEqual([
+      undefined,
+    ]);
+    const detailsOf = (): readonly unknown[] =>
+      recordsWith(vault, ctx, "accepted").map((record) => record.payload);
+
+    await say(vault, ctx, row.reasoned, [decision]);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(detailsOf()).toEqual([
+      {
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: row.choice },
+          { key: "reason", value: row.reason },
+        ],
+      },
+    ]);
+
+    // A later comparison joins the reason already known instead of replacing it.
+    await say(vault, ctx, row.compared, []);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(detailsOf()).toEqual([
+      {
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: row.choice },
+          { key: "reason", value: row.reason },
+          { key: "comparison", value: row.comparison },
+        ],
+      },
+    ]);
+
+    // Saying it again with nothing new only confirms it.
+    const before = recordsWith(vault, ctx, "accepted").map((record) => record.id);
+    await say(vault, ctx, row.reasoned, [decision]);
+    expect(recordsWith(vault, ctx, "accepted").map((record) => record.id)).toEqual(before);
+  });
+
   it("counts the person's message the fact came from", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));

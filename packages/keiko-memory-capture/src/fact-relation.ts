@@ -38,6 +38,8 @@ export const FACT_CHANGE_BASES = [
   "stated-change",
   // The person repeated the fact with a new end date (#4212).
   "validity-changed",
+  // The person repeated a decision with a reason or comparison it did not have yet (#4684).
+  "details-added",
 ] as const;
 
 export type FactChangeBasis = (typeof FACT_CHANGE_BASES)[number];
@@ -53,6 +55,13 @@ export interface KnownFact {
   readonly scopeKind?: MemoryScopeKind;
   // When the fact stops holding. Absent means it holds without a stated end.
   readonly validUntil?: number;
+  // A learned decision's stored reason and comparison, so a repeat that adds one keeps the others.
+  readonly decisionDetails?: readonly KnownDecisionDetail[];
+}
+
+export interface KnownDecisionDetail {
+  readonly key: "reason" | "comparison";
+  readonly value: string;
 }
 
 export type FactRelationDecision =

@@ -47682,6 +47682,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "slot-changed",
           "stated-change",
           "validity-changed",
+          "details-added",
         ],
       },
       sourceMessageCount: {
