@@ -86,7 +86,7 @@ import { useConnectorWindows } from "../../connector-windows-context";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CodingWorkbenchIcon = Icons.codingWorkbench;
-const MinimizeIcon = Icons.minimize;
+const PauseIcon = Icons.pause;
 const FwdIcon = Icons.fwd;
 const ArrowUpIcon = Icons.arrowUp;
 const CubeIcon = Icons.cube;
@@ -1302,7 +1302,7 @@ function RunningControl({ input, controller, t }: ComposerViewProps): ReactNode 
         disabled={input.mutationPending}
         onClick={input.actions.onPause}
       >
-        <MinimizeIcon size={16} />
+        <PauseIcon size={16} />
       </button>
       {controller.deliveryEnabled ? (
         <DeliveryControls input={input} controller={controller} t={t} />

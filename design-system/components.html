@@ -10,7 +10,7 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
+      } catch {
         // localStorage can throw when storage is disabled or restricted (private browsing,
         // blocked cookies); the hardcoded fallback below is the complete, correct handling —
         // there is no logging sink on a static doc page to report to.
@@ -442,8 +442,9 @@
           <div class="num">08 — COMPOSER</div>
           <h2>The composer</h2>
           <p>
-            The heart of the chat window — a focusable card with the send action as the only filled
-            control.
+            One composer for Chat and the Coding Workbench — a focusable card with the send action
+            as the only filled control. Both surfaces share the same card, type, bar and notices;
+            Chat may add controls, never a second look.
           </p>
         </div>
         <div class="card demo-card">
@@ -471,6 +472,82 @@
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.cmp-box / .cmp-input / .cmp-send</span>
           </p>
+        </div>
+        <table class="tbl" style="margin-top: 18px">
+          <thead>
+            <tr>
+              <th>Part</th>
+              <th>Rule</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Shell</td>
+              <td>
+                Both surfaces render <span class="cls">ComposerShell</span>: the input stack on top,
+                one bar below. Never a second card style, border or radius for one surface.
+              </td>
+            </tr>
+            <tr>
+              <td>Input</td>
+              <td>
+                15 px / 1.5 UI type, a 3 px × 4 px inset, so text starts where the bar's first
+                control starts. The field grows with its text; attachments sit above it as chips.
+              </td>
+            </tr>
+            <tr>
+              <td>Bar</td>
+              <td>
+                <b>One row, never wrapping.</b> Left: attach, the model chip, the context meter,
+                then context chips (mode, skills, connectors, reasoning). Right: dictation, then
+                send — which becomes Stop while work runs. Pause, where a surface has it, sits just
+                left of Stop as a quiet icon button with two upright bars.
+              </td>
+            </tr>
+            <tr>
+              <td>Model chip</td>
+              <td>
+                One shared chip (<span class="cls">cmpModelChip</span>): cube icon in the text
+                colour, never the accent; between 9 rem and 22 rem wide, ellipsis with the full name
+                as tooltip; icon-only when the window is narrow.
+              </td>
+            </tr>
+            <tr>
+              <td>Chips</td>
+              <td>
+                Every chip in the bar has the same height (34 px), subtle border, 10 px radius and
+                12.5 px label. A chip shows its state only through its label and icon.
+              </td>
+            </tr>
+            <tr>
+              <td>Notices</td>
+              <td>
+                Hints, warnings and errors (a model check, a skill that needs a connection, a
+                rejected attachment) go <b>under the input as one caption line</b> (<span
+                  class="cls"
+                  >cmpComposerNotice</span
+                >), never inside the bar. Warning and danger use their feedback colours; an error is
+                announced with <span class="cls">role="alert"</span>.
+              </td>
+            </tr>
+            <tr>
+              <td>Themes &amp; languages</td>
+              <td>
+                Built from card, input and button tokens only, so light, dark and high contrast
+                follow. Labels are checked in English and German at the narrowest window width; when
+                the window is narrow the bar switches to its compact form (icon-only model chip,
+                name kept as tooltip and accessible name) instead of wrapping.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="note" style="margin-top: 18px">
+          <span class="tag" style="color: var(--fg-faint)">Chat may add</span>
+          <div>
+            Controls that only make sense in a conversation — the context meter, skills, connectors,
+            dictation. The Workbench adds run controls (Pause, Stop, delivery). Each addition uses
+            the bar's chip or icon-button form and its place in the order above.
+          </div>
         </div>
       </section>
     </main>
