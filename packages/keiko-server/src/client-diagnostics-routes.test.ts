@@ -4380,7 +4380,7 @@ it.each([
   ["no evidence", { stage: "window help" }],
   [
     "a topic outside the closed set",
-    { stage: "window help", windowHelp: { action: "open", topic: "settings", trigger: "click" } },
+    { stage: "window help", windowHelp: { action: "open", topic: "help", trigger: "click" } },
   ],
   [
     "an open without a trigger",

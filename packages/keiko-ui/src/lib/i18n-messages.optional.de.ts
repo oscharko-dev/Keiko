@@ -7550,102 +7550,102 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.guide.chooseTitle": "Anleitung wählen",
   "help.topic.chat.title": "Mit Keiko chatten",
   "help.topic.chat.lead":
-    "Das Chat-Fenster ist ein Gespräch mit einem Modell, das Sie aktiviert haben. Keiko kann die Antwort auf Knowledge Pods oder ein verbundenes Dateien-Fenster stützen und zeigt, woher die Antwort stammt.",
+    "Das Chat-Fenster ist ein Gespräch mit einem Modell, das du aktiviert hast. Keiko kann die Antwort auf Knowledge Pods oder ein verbundenes Dateien-Fenster stützen und zeigt, woher die Antwort stammt.",
   "help.topic.chat.step1.title": "Modell wählen",
   "help.topic.chat.step1.body":
-    "Öffnen Sie im Eingabebereich die Modellauswahl (Modell wechseln) und wählen Sie eines Ihrer aktivierten Modelle. Ohne aktiviertes Modell verweist der Chat auf Einstellungen > Modelle.",
+    "Öffne im Eingabebereich die Modellauswahl (Modell wechseln) und wähle eines deiner aktivierten Modelle. Ohne aktiviertes Modell verweist der Chat auf Einstellungen > Modelle.",
   "help.topic.chat.step1.caption": "Ein Chat mit dem Eingabebereich unten",
   "help.topic.chat.step2.title": "Quellen wählen",
   "help.topic.chat.step2.body":
-    "Wählen Sie im Quellenmenü Nur Modell, Live-Dateikontext oder einen bereiten Knowledge Pod oder ein Pod Set. Live-Dateikontext steht bereit, sobald ein Dateien-Fenster mit dem Chat verbunden ist.",
+    "Wähle im Quellenmenü Nur Modell, Live-Dateikontext oder einen bereiten Knowledge Pod oder ein Pod Set. Live-Dateikontext steht bereit, sobald ein Dateien-Fenster mit dem Chat verbunden ist.",
   "help.topic.chat.step3.title": "Bei Bedarf Dateien anfügen",
   "help.topic.chat.step3.body":
-    "Nutzen Sie Datei anfügen oder ziehen Sie Dateien in den Eingabebereich. Für Modelle, die ein Format nicht selbst lesen, liest Keiko den Text des Dokuments; Bilder brauchen ein Modell, das Bilder liest.",
+    "Nutze Datei anfügen oder ziehe Dateien in den Eingabebereich. Für Modelle, die ein Format nicht selbst lesen, liest Keiko den Text des Dokuments; Bilder brauchen ein Modell, das Bilder liest.",
   "help.topic.chat.step4.title": "Fragen und senden",
   "help.topic.chat.step4.body":
-    "Geben Sie Ihre Frage in Frag Keiko… ein und senden Sie sie. Während die Antwort entsteht, können Sie sie mit Antwort abbrechen stoppen.",
+    "Gib deine Frage in Frag Keiko… ein und sende sie. Während die Antwort entsteht, kannst du sie mit Antwort abbrechen stoppen.",
   "help.topic.chat.step4.caption": "Der Eingabebereich mit Modellauswahl und Senden",
   "help.topic.chat.step5.title": "Mit der Antwort arbeiten",
   "help.topic.chat.step5.body":
-    "Prüfen Sie die angegebenen Quellen, stellen Sie eine Rückfrage oder erzeugen Sie mit Antwort neu generieren eine neue Antwort.",
+    "Prüfe die angegebenen Quellen, stelle eine Rückfrage oder erzeuge mit Antwort neu generieren eine neue Antwort.",
   "help.topic.chat.note":
-    "Konnektoren wie MCP-Server oder Jira- und GitHub-Pods schalten Sie im Menü Konnektoren ein. Die Einstellung Zugriff legt fest, ob Keiko fragt, bevor ein Konnektor handelt. Ein ausgeschalteter Konnektor wird dem Modell nie angeboten.",
+    "Konnektoren wie MCP-Server oder Jira- und GitHub-Pods schaltest du im Menü Konnektoren ein. Die Einstellung Zugriff legt fest, ob Keiko fragt, bevor ein Konnektor handelt. Ein ausgeschalteter Konnektor wird dem Modell nie angeboten.",
   "help.topic.files.title": "Dateien durchsuchen und öffnen",
   "help.topic.files.lead":
-    "Das Dateien-Fenster zeigt den Baum eines Ordners auf Ihrem Computer. Sie sehen Dateien schreibgeschützt an, verwalten Dateien und Ordner und übergeben eine Datei an den Editor, wenn Sie sie ändern möchten.",
+    "Das Dateien-Fenster zeigt den Baum eines Ordners auf deinem Computer. Du siehst Dateien schreibgeschützt an, verwaltest Dateien und Ordner und übergibst eine Datei an den Editor, wenn du sie ändern möchtest.",
   "help.topic.files.step1.title": "Ordner öffnen",
   "help.topic.files.step1.body":
-    "Geben Sie den Pfad des Ordners in das Pfadfeld ein und wählen Sie Öffnen. Der Baum des Ordners erscheint.",
+    "Gib den Pfad des Ordners in das Pfadfeld ein und wähle Öffnen. Der Baum des Ordners erscheint.",
   "help.topic.files.step1.caption": "Das Dateien-Fenster mit einem Ordnerbaum",
   "help.topic.files.step2.title": "Datei ansehen",
   "help.topic.files.step2.body":
-    "Klappen Sie Ordner auf und klicken Sie auf eine Datei. Die Vorschau ist schreibgeschützt, beim Ansehen ändert sich nichts.",
+    "Klappe Ordner auf und klicke auf eine Datei. Die Vorschau ist schreibgeschützt, beim Ansehen ändert sich nichts.",
   "help.topic.files.step3.title": "Im Editor bearbeiten",
   "help.topic.files.step3.body":
-    "Wählen Sie Im Editor öffnen, um die Datei in einem Editor-Fenster zu ändern.",
+    "Wähle Im Editor öffnen, um die Datei in einem Editor-Fenster zu ändern.",
   "help.topic.files.step4.title": "Dateien verwalten",
   "help.topic.files.step4.body":
-    "Nutzen Sie in der Werkzeugleiste Neue Datei, Neuer Ordner und Ordner aktualisieren. Das Menü Dateiaktionen bietet Umbenennen, Duplizieren und Löschen; vor dem Löschen fragt Keiko nach.",
+    "Nutze in der Werkzeugleiste Neue Datei, Neuer Ordner und Ordner aktualisieren. Das Menü Dateiaktionen bietet Umbenennen, Duplizieren und Löschen; vor dem Löschen fragt Keiko nach.",
   "help.topic.files.step5.title": "Mit einem Chat verbinden",
   "help.topic.files.step5.body":
-    "Verbinden Sie das Dateien-Fenster mit einem Chat-Fenster, damit der Chat Live-Dateikontext als Quelle nutzen kann.",
+    "Verbinde das Dateien-Fenster mit einem Chat-Fenster, damit der Chat Live-Dateikontext als Quelle nutzen kann.",
   "help.topic.files.note":
     "Geheime und erzeugte Pfade wie .env-Dateien, Schlüssel, node_modules oder .git werden nie angezeigt. Große Ordner zeigen zuerst die ersten Einträge, lange Dateien werden nur bis zu einer Größengrenze angezeigt.",
   "help.topic.chatHistory.title": "Chats finden und verwalten",
   "help.topic.chatHistory.lead":
-    "Der Chatverlauf listet Ihre Gespräche. Sie finden einen Chat über Titel, Modell oder Branch, öffnen ihn wieder und halten die Liste übersichtlich.",
+    "Der Chatverlauf listet deine Gespräche. Du findest einen Chat über Titel, Modell oder Branch, öffnest ihn wieder und hältst die Liste übersichtlich.",
   "help.topic.chatHistory.step1.title": "Suchen",
   "help.topic.chatHistory.step1.body":
-    "Geben Sie einen Begriff in Suchen ein. Die Liste vergleicht Titel, Modellname und Branch.",
+    "Gib einen Begriff in Suchen ein. Die Liste vergleicht Titel, Modellname und Branch.",
   "help.topic.chatHistory.step1.caption": "Der Chatverlauf mit dem Suchfeld über der Liste",
   "help.topic.chatHistory.step2.title": "Reiter wählen",
   "help.topic.chatHistory.step2.body":
-    "Aktiv zeigt Ihre aktuellen Chats, Gelöscht die entfernten. Jeder Reiter zeigt, wie viele Chats er enthält.",
+    "Aktiv zeigt deine aktuellen Chats, Gelöscht die entfernten. Jeder Reiter zeigt, wie viele Chats er enthält.",
   "help.topic.chatHistory.step3.title": "Chat öffnen",
   "help.topic.chatHistory.step3.body":
-    "Klicken Sie auf einen Chat, um ihn in einem Chat-Fenster fortzusetzen. Neu beginnt einen neuen Chat.",
+    "Klicke auf einen Chat, um ihn in einem Chat-Fenster fortzusetzen. Neu beginnt einen neuen Chat.",
   "help.topic.chatHistory.step4.title": "Umbenennen",
   "help.topic.chatHistory.step4.body":
-    "Wählen Sie Umbenennen, ändern Sie den Titel und bestätigen Sie mit Speichern oder der Eingabetaste. Esc bricht ab.",
+    "Wähle Umbenennen, ändere den Titel und bestätige mit Speichern oder der Eingabetaste. Esc bricht ab.",
   "help.topic.chatHistory.step5.title": "Löschen und wiederherstellen",
   "help.topic.chatHistory.step5.body":
-    "Löschen verschiebt einen Chat in den Reiter Gelöscht. Markieren Sie mehrere Chats, um sie gemeinsam zu löschen. Im Reiter Gelöscht wählen Sie Wiederherstellen oder löschen den Chat endgültig.",
+    "Löschen verschiebt einen Chat in den Reiter Gelöscht. Markiere mehrere Chats, um sie gemeinsam zu löschen. Im Reiter Gelöscht wählst du Wiederherstellen oder löschst den Chat endgültig.",
   "help.topic.chatHistory.note":
     "Löschen im Reiter Aktiv lässt sich rückgängig machen. Endgültiges Löschen im Reiter Gelöscht fragt vorher nach und entfernt den Chat mit seinen gespeicherten Nachrichten dauerhaft.",
   "help.topic.codingHistory.title": "Coding-Aufgaben fortsetzen",
   "help.topic.codingHistory.lead":
-    "Die Coding History listet die Aufgaben, die Sie dem Coding-Agenten gegeben haben. Sie öffnen eine Aufgabe wieder, benennen sie um oder bringen sie als Export auf einen anderen Computer.",
+    "Die Coding History listet die Aufgaben, die du dem Coding-Agenten gegeben hast. Du öffnest eine Aufgabe wieder, benennst sie um oder bringst sie als Export auf einen anderen Computer.",
   "help.topic.codingHistory.step1.title": "Suchen und filtern",
   "help.topic.codingHistory.step1.body":
-    "Geben Sie einen Begriff in Coding-Aufgaben suchen ein; die Liste vergleicht Titel, Projektpfad und Branch. Aktiv und Abgeschlossen grenzen die Liste ein.",
+    "Gib einen Begriff in Coding-Aufgaben suchen ein; die Liste vergleicht Titel, Projektpfad und Branch. Aktiv und Abgeschlossen grenzen die Liste ein.",
   "help.topic.codingHistory.step1.caption": "Die Coding History mit Suchfeld und beiden Reitern",
   "help.topic.codingHistory.step2.title": "Aufgabe fortsetzen",
   "help.topic.codingHistory.step2.body":
-    "Klicken Sie auf eine Aufgabe, um sie in der Coding Workbench zu öffnen. Neue Aufgabe beginnt eine neue.",
+    "Klicke auf eine Aufgabe, um sie in der Coding Workbench zu öffnen. Neue Aufgabe beginnt eine neue.",
   "help.topic.codingHistory.step3.title": "Umbenennen",
   "help.topic.codingHistory.step3.body":
-    "Wählen Sie Umbenennen und geben Sie der Aufgabe einen klaren Titel mit bis zu 100 Zeichen.",
+    "Wähle Umbenennen und gib der Aufgabe einen klaren Titel mit bis zu 100 Zeichen.",
   "help.topic.codingHistory.step4.title": "Exportieren",
   "help.topic.codingHistory.step4.body":
-    "Als JSON exportieren oder Als Markdown exportieren speichert eine bereinigte Kopie auf Ihrem Computer. Es wird nichts hochgeladen.",
+    "Als JSON exportieren oder Als Markdown exportieren speichert eine bereinigte Kopie auf deinem Computer. Es wird nichts hochgeladen.",
   "help.topic.codingHistory.step5.title": "Importieren",
   "help.topic.codingHistory.step5.body":
     "Aufgabe importieren liest einen Keiko-JSON-Export oder ein OpenCode-Transkript in den geöffneten Arbeitsbereich. Aktualisieren lädt die Liste neu.",
   "help.topic.codingHistory.note":
-    "Ein Import bleibt auf Ihrem Computer und braucht einen geöffneten Arbeitsbereich. Keiko lehnt zu große, ungültige oder von einer neueren Keiko-Version erstellte Dateien ab und lässt bei langen Aufgaben unter Umständen ältere Nachrichten weg.",
+    "Ein Import bleibt auf deinem Computer und braucht einen geöffneten Arbeitsbereich. Keiko lehnt zu große, ungültige oder von einer neueren Keiko-Version erstellte Dateien ab und lässt bei langen Aufgaben unter Umständen ältere Nachrichten weg.",
   "help.topic.memoria.title": "Prüfen, was Keiko sich merkt",
   "help.topic.memoria.lead":
-    "MemoriaViva ist Keikos kontrollierter Speicher. Er zeigt, was Keiko aus Ihren Gesprächen gelernt hat, und Sie entscheiden, was bleibt, was sich ändert und was gelöscht wird.",
+    "MemoriaViva ist Keikos kontrollierter Speicher. Er zeigt, was Keiko aus deinen Gesprächen gelernt hat, und du entscheidest, was bleibt, was sich ändert und was gelöscht wird.",
   "help.topic.memoria.step1.title": "Erinnerungen finden",
   "help.topic.memoria.step1.body":
-    "Das weiß Keiko über dich zeigt die Angaben, die Keiko in Ihre Chats mitnehmen kann. Darunter stehen die übrigen Erinnerungen; eine bestimmte finden Sie über Erinnerungen suchen.",
+    "Das weiß Keiko über dich zeigt die Angaben, die Keiko in deine Chats mitnehmen kann. Darunter stehen die übrigen Erinnerungen; eine bestimmte findest du über Erinnerungen suchen.",
   "help.topic.memoria.step1.caption": "MemoriaViva mit dem Suchfeld über den Erinnerungen",
   "help.topic.memoria.step2.title": "Erinnerung öffnen",
   "help.topic.memoria.step2.body":
-    "Klicken Sie auf eine Erinnerung, um zu sehen, woher sie stammt. Ist Ihre Aussage noch vorhanden, blendet Zeig, was du gesagt hast sie ein.",
+    "Klicke auf eine Erinnerung, um zu sehen, woher sie stammt. Ist deine Aussage noch vorhanden, blendet Zeig, was du gesagt hast sie ein.",
   "help.topic.memoria.step3.title": "Erinnerung korrigieren",
   "help.topic.memoria.step3.body":
-    "Wählen Sie Korrigieren, ändern Sie den Text und speichern Sie ihn. Unter Schlagwörter und Vertraulichkeit passen Sie auch diese Angaben an.",
+    "Wähle Korrigieren, ändere den Text und speichere ihn. Unter Schlagwörter und Vertraulichkeit passt du auch diese Angaben an.",
   "help.topic.memoria.step4.title": "Wichtiges anheften",
   "help.topic.memoria.step4.body":
     "Anheften hält eine Erinnerung oben in Das weiß Keiko über dich. Lösen nimmt sie aus diesem Bereich heraus; die Erinnerung selbst bleibt erhalten.",
@@ -7654,248 +7654,248 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Löschen entfernt eine einzelne Erinnerung, und Keiko nutzt sie nicht mehr. Alles löschen fragt vorher nach und entfernt alle privaten Erinnerungen und ungenutzten Vorschläge.",
   "help.topic.memoria.step6.title": "Gedächtnis erlauben oder stoppen",
   "help.topic.memoria.step6.body":
-    "Mit Gedächtnis erlauben schalten Sie das Gedächtnis ein oder aus. Das Journal zeigt, was Keiko zuletzt gelernt, abgelehnt oder gelöscht hat.",
+    "Mit Gedächtnis erlauben schaltest du das Gedächtnis ein oder aus. Das Journal zeigt, was Keiko zuletzt gelernt, abgelehnt oder gelöscht hat.",
   "help.topic.memoria.note":
-    "Wenn Sie Keiko im Chat klar sagen, dass es sich etwas merken oder etwas vergessen soll, geschieht das in jedem Modus sofort. Einträge unter Nicht verwendet nutzt Keiko nicht. Ihr Betreiber kann das Gedächtnis für die ganze Installation ausschalten.",
+    "Wenn du Keiko im Chat klar sagst, dass es sich etwas merken oder etwas vergessen soll, geschieht das in jedem Modus sofort. Einträge unter Nicht verwendet nutzt Keiko nicht. Dein Betreiber kann das Gedächtnis für die ganze Installation ausschalten.",
   "help.topic.quality.title": "Testfälle erzeugen und prüfen",
   "help.topic.quality.lead":
-    "Quality Intelligence macht aus Anforderungen, Dateien, Ordnern oder Knowledge Pods Testfälle. Jeder Lauf öffnet sich als QI-Lauf, in dem Sie die Testfälle prüfen und die freigegebenen exportieren.",
+    "Quality Intelligence macht aus Anforderungen, Dateien, Ordnern oder Knowledge Pods Testfälle. Jeder Lauf öffnet sich als QI-Lauf, in dem du die Testfälle prüfst und die freigegebenen exportierst.",
   "help.topic.quality.step1.title": "Quelle wählen",
   "help.topic.quality.step1.body":
-    "Wählen Sie unter Neuer Lauf den Quellentyp: Anforderungen, Ordner, Datei, Knowledge Pod oder Knowledge Pod Set. Fügen Sie die Anforderungen ein oder wählen Sie den Pfad mit Durchsuchen.",
+    "Wähle unter Neuer Lauf den Quellentyp: Anforderungen, Ordner, Datei, Knowledge Pod oder Knowledge Pod Set. Füge die Anforderungen ein oder wähle den Pfad mit Durchsuchen.",
   "help.topic.quality.step1.caption": "Ein neuer Lauf mit eingefügten Anforderungen",
   "help.topic.quality.step2.title": "Optionen setzen",
   "help.topic.quality.step2.body":
-    "Geben Sie der Quelle bei Bedarf ein Label und wählen Sie ein Policy-Profil und einen Seed für wiederholbare Ergebnisse.",
+    "Gib der Quelle bei Bedarf ein Label und wähle ein Policy-Profil und einen Seed für wiederholbare Ergebnisse.",
   "help.topic.quality.step3.title": "Erzeugen",
   "help.topic.quality.step3.body":
-    "Wählen Sie Testfälle generieren. Während der Lauf arbeitet, bricht dieselbe Schaltfläche ihn ab; danach öffnet sich der QI-Lauf.",
+    "Wähle Testfälle generieren. Während der Lauf arbeitet, bricht dieselbe Schaltfläche ihn ab; danach öffnet sich der QI-Lauf.",
   "help.topic.quality.step4.title": "Prüfen",
   "help.topic.quality.step4.body":
-    "Tragen Sie einen Anzeigenamen für Audit-Notizen ein und geben Sie jeden Testfall frei, lehnen Sie ihn ab oder fordern Sie Änderungen an. Erneut öffnen hebt eine endgültige Entscheidung auf.",
+    "Trage einen Anzeigenamen für Audit-Notizen ein und gib jeden Testfall frei, lehne ihn ab oder fordere Änderungen an. Erneut öffnen hebt eine endgültige Entscheidung auf.",
   "help.topic.quality.step5.title": "Exportieren",
   "help.topic.quality.step5.body":
-    "Wählen Sie unter Export ein Format und Herunterladen oder Vorschau. Nur freigegebene ist vorausgewählt.",
+    "Wähle unter Export ein Format und Herunterladen oder Vorschau. Nur freigegebene ist vorausgewählt.",
   "help.topic.quality.note":
-    "Läufe werden nach einer Aufbewahrungsfrist automatisch gelöscht, und nur die neuesten bleiben erhalten; das legen Sie in der Aufbewahrungsrichtlinie für neue Läufe fest. Exporte nach Jira, qTest, Xray, Polarion oder Quality Center sind Vorschauen, bis ein Konnektor eingerichtet ist.",
+    "Läufe werden nach einer Aufbewahrungsfrist automatisch gelöscht, und nur die neuesten bleiben erhalten; das legst du in der Aufbewahrungsrichtlinie für neue Läufe fest. Exporte nach Jira, qTest, Xray, Polarion oder Quality Center sind Vorschauen, bis ein Konnektor eingerichtet ist.",
   "help.topic.promptEnhancer.title": "Einen Prompt verbessern",
   "help.topic.promptEnhancer.lead":
-    "Der Prompt Enhancer macht aus einer groben Aufgabenbeschreibung einen strukturierten Prompt und prüft ihn, bevor Sie ihn verwenden. Er arbeitet ohne Modell; ein Modell kann das Ergebnis weiter verbessern.",
+    "Der Prompt Enhancer macht aus einer groben Aufgabenbeschreibung einen strukturierten Prompt und prüft ihn, bevor du ihn verwendest. Er arbeitet ohne Modell; ein Modell kann das Ergebnis weiter verbessern.",
   "help.topic.promptEnhancer.step1.title": "Aufgabe beschreiben",
-  "help.topic.promptEnhancer.step1.body": "Geben Sie Ihren rohen Prompt in Roher Prompt ein.",
+  "help.topic.promptEnhancer.step1.body": "Gib deinen rohen Prompt in Roher Prompt ein.",
   "help.topic.promptEnhancer.step1.caption": "Der Prompt Enhancer mit einem rohen Prompt",
   "help.topic.promptEnhancer.step2.title": "Art der Verbesserung wählen",
   "help.topic.promptEnhancer.step2.body":
-    "Wählen Sie bei Bedarf ein Profil und legen Sie fest, ob fehlende Informationen zu Klärungsfragen oder zu ausdrücklichen Annahmen werden.",
+    "Wähle bei Bedarf ein Profil und lege fest, ob fehlende Informationen zu Klärungsfragen oder zu ausdrücklichen Annahmen werden.",
   "help.topic.promptEnhancer.step3.title": "Bei Bedarf ein Modell wählen",
   "help.topic.promptEnhancer.step3.body":
-    "Unter Verbesserungsmodell behalten Sie Nur deterministisch oder wählen ein Modell. Scheitert das Modell, nutzt Keiko das deterministische Ergebnis.",
+    "Unter Verbesserungsmodell behältst du Nur deterministisch oder wählst ein Modell. Scheitert das Modell, nutzt Keiko das deterministische Ergebnis.",
   "help.topic.promptEnhancer.step4.title": "Verbessern und prüfen",
   "help.topic.promptEnhancer.step4.body":
-    "Wählen Sie Prompt verbessern. Lesen Sie die Sicherheitsprüfung: Ein zur Prüfung markierter Prompt braucht eine menschliche Prüfung, ein abgelehnter Prompt darf nicht verwendet werden.",
+    "Wähle Prompt verbessern. Lies die Sicherheitsprüfung: Ein zur Prüfung markierter Prompt braucht eine menschliche Prüfung, ein abgelehnter Prompt darf nicht verwendet werden.",
   "help.topic.promptEnhancer.step5.title": "Ergebnis kopieren",
   "help.topic.promptEnhancer.step5.body":
     "Gerenderten Prompt kopieren legt das Ergebnis in die Zwischenablage. Leeren beginnt von vorn.",
   "help.topic.promptEnhancer.note":
-    "In diesem Fenster wird nichts gespeichert; Leeren oder Schließen verwirft den Inhalt. Um den Prompt auf Dateien zu stützen, verbinden Sie ein Dateien-Fenster.",
+    "In diesem Fenster wird nichts gespeichert; Leeren oder Schließen verwirft den Inhalt. Um den Prompt auf Dateien zu stützen, verbinde ein Dateien-Fenster.",
   "help.topic.coding.title": "Mit der Coding Workbench arbeiten",
   "help.topic.coding.lead":
-    "Die Coding Workbench gibt einem Coding-Agenten eine Aufgabe in einem Repository oder Ordner Ihrer Wahl. Der gewählte Modus legt fest, was der Agent ohne Rückfrage darf; Sie prüfen seine Freigaben, Änderungen und das Ergebnis.",
+    "Die Coding Workbench gibt einem Coding-Agenten eine Aufgabe in einem Repository oder Ordner deiner Wahl. Der gewählte Modus legt fest, was der Agent ohne Rückfrage darf; du prüfst seine Freigaben, Änderungen und das Ergebnis.",
   "help.topic.coding.step1.title": "Arbeitsbereich binden",
   "help.topic.coding.step1.body":
-    "Wählen Sie unter Code-Einrichtung das Repository und den Branch und dann Workspace binden.",
+    "Wähle unter Code-Einrichtung das Repository und den Branch und dann Workspace binden.",
   "help.topic.coding.step1.caption": "Die Coding Workbench mit gebundenem Repository",
   "help.topic.coding.step2.title": "Modell wählen",
   "help.topic.coding.step2.body":
-    "Wählen Sie das Coding-Modell und, falls angeboten, die Reasoning-Stufe. Das Modell muss die Prüfung der Tool-Aufrufe bestanden haben.",
+    "Wähle das Coding-Modell und, falls angeboten, die Reasoning-Stufe. Das Modell muss die Prüfung der Tool-Aufrufe bestanden haben.",
   "help.topic.coding.step3.title": "Rechte für den Lauf wählen",
   "help.topic.coding.step3.body":
-    "Wählen Sie unter Rechte für diesen Lauf Um Genehmigung bitten, Überwachter Workspace oder Vollzugriff. Modi oberhalb der Grenze Ihrer Installation sind nicht wählbar.",
+    "Wähle unter Rechte für diesen Lauf Um Genehmigung bitten, Überwachter Workspace oder Vollzugriff. Modi oberhalb der Grenze deiner Installation sind nicht wählbar.",
   "help.topic.coding.step4.title": "Aufgabe beschreiben und starten",
   "help.topic.coding.step4.body":
-    "Beschreiben Sie, was Keiko in diesem Projekt tun soll, und wählen Sie Coding-Lauf starten.",
+    "Beschreibe, was Keiko in diesem Projekt tun soll, und wähle Coding-Lauf starten.",
   "help.topic.coding.step4.caption": "Das Aufgabenfeld mit Modell und Befugnis darunter",
   "help.topic.coding.step5.title": "Freigaben beantworten",
   "help.topic.coding.step5.body":
-    "Braucht der Agent eine Erlaubnis, erscheint eine Freigabekarte. Wählen Sie Einmal genehmigen oder Ablehnen.",
+    "Braucht der Agent eine Erlaubnis, erscheint eine Freigabekarte. Wähle Einmal genehmigen oder Ablehnen.",
   "help.topic.coding.step6.title": "Abschließen",
   "help.topic.coding.step6.body":
-    "Verfolgen Sie den Lauf und seine Änderungen. Wenn Sie fertig sind, schließen Sie die Aufgabe ab oder beginnen eine neue; die Coding History bewahrt sie auf.",
+    "Verfolge den Lauf und seine Änderungen. Wenn du fertig bist, schließt du die Aufgabe ab oder beginnst eine neue; die Coding History bewahrt sie auf.",
   "help.topic.coding.note":
     "Geheime Dateien und Dateien außerhalb des Arbeitsbereichs sind in keinem Modus zugänglich. Commit, Push und Pull Request führt Keiko aus, nicht der Agent; ein Merge braucht immer eine eigene Freigabe. Ein Ordner ohne Git erlaubt keine Commits oder Pushes.",
   "help.topic.governedGit.title": "Committen, pushen und Pull Requests öffnen",
   "help.topic.governedGit.lead":
-    "Das Git-Fenster ist die Zentrale eines Repositorys. Sie prüfen Änderungen, committen sie, gleichen mit dem Remote ab und öffnen die Bereiche Pull Request und Merge. Jeder Schritt wird gegen die Richtlinie geprüft.",
+    "Das Git-Fenster ist die Zentrale eines Repositorys. Du prüfst Änderungen, committest sie, gleichst mit dem Remote ab und öffnest die Bereiche Pull Request und Merge. Jeder Schritt wird gegen die Richtlinie geprüft.",
   "help.topic.governedGit.step1.title": "Repository verbinden",
   "help.topic.governedGit.step1.body":
-    "Ist noch kein Repository verbunden, wählen Sie Repository verbinden oder Aus URL klonen.",
+    "Ist noch kein Repository verbunden, wähle Repository verbinden oder Aus URL klonen.",
   "help.topic.governedGit.step2.title": "Änderungen vormerken",
   "help.topic.governedGit.step2.body":
-    "Wählen Sie im Reiter Änderungen die Dateien aus, die Sie committen möchten, oder wählen Sie Alle vormerken.",
+    "Wähle im Reiter Änderungen die Dateien aus, die du committen möchtest, oder wähle Alle vormerken.",
   "help.topic.governedGit.step2.caption":
     "Das Git-Fenster mit einer vorgemerkten und einer offenen Änderung",
   "help.topic.governedGit.step3.title": "Committen",
   "help.topic.governedGit.step3.body":
-    "Schreiben Sie eine Zusammenfassung oder lassen Sie Keiko mit Mit Keiko erzeugen einen Entwurf schreiben, und committen Sie in den aktuellen Branch. Auf einem geschützten Branch erstellen Sie zuerst einen Branch.",
+    "Schreibe eine Zusammenfassung oder lass Keiko mit Mit Keiko erzeugen einen Entwurf schreiben, und committe in den aktuellen Branch. Auf einem geschützten Branch erstellst du zuerst einen Branch.",
   "help.topic.governedGit.step4.title": "Pushen",
   "help.topic.governedGit.step4.body":
-    "Wählen Sie Pushen oder für einen neuen Branch Upstream veröffentlichen. Keiko pusht nie mit Gewalt und prüft jeden Push gegen die Richtlinie.",
+    "Wähle Pushen oder für einen neuen Branch Upstream veröffentlichen. Keiko pusht nie mit Gewalt und prüft jeden Push gegen die Richtlinie.",
   "help.topic.governedGit.step5.title": "Pull Request öffnen",
   "help.topic.governedGit.step5.body":
-    "Wählen Sie Pull Request erstellen, prüfen Sie Vorschau und Titel und erstellen oder aktualisieren Sie den Pull Request. Jedes Erstellen oder Aktualisieren fragt nach Ihrer Freigabe.",
+    "Wähle Pull Request erstellen, prüfe Vorschau und Titel und erstelle oder aktualisiere den Pull Request. Jedes Erstellen oder Aktualisieren fragt nach deiner Freigabe.",
   "help.topic.governedGit.step6.title": "Mergen",
   "help.topic.governedGit.step6.body":
-    "Wählen Sie Mergen, geben Sie die Pull-Request-Nummer ein, prüfen Sie die Vorschau, wählen Sie eine Strategie und mergen Sie. Ein Merge mit hohem Risiko braucht Ihre ausdrückliche Bestätigung.",
+    "Wähle Mergen, gib die Pull-Request-Nummer ein, prüfe die Vorschau, wähle eine Strategie und merge. Ein Merge mit hohem Risiko braucht deine ausdrückliche Bestätigung.",
   "help.topic.governedGit.note":
-    "Branch wechseln und Pull fragen vorher nach. Ein Entwurf der Commit-Nachricht braucht ein aktiviertes Modell. Ihr Repository kann signierte Commits verlangen oder Pushes auf geschützte Branches sperren.",
+    "Branch wechseln und Pull fragen vorher nach. Ein Entwurf der Commit-Nachricht braucht ein aktiviertes Modell. Dein Repository kann signierte Commits verlangen oder Pushes auf geschützte Branches sperren.",
   "help.topic.editor.title": "Dateien bearbeiten",
   "help.topic.editor.lead":
-    "Der Editor ist ein Dateieditor für einen Projektordner. Sie bearbeiten Dateien selbst, teilen die Ansicht und haben einen lokalen Dateiverlauf mit Wiederherstellungspunkten.",
+    "Der Editor ist ein Dateieditor für einen Projektordner. Du bearbeitest Dateien selbst, teilst die Ansicht und hast einen lokalen Dateiverlauf mit Wiederherstellungspunkten.",
   "help.topic.editor.step1.title": "Ordner öffnen",
   "help.topic.editor.step1.body":
-    "Wählen Sie Ordner auswählen oder geben Sie den Pfad zum Projektordner ein und wählen Sie Öffnen.",
+    "Wähle Ordner auswählen oder gib den Pfad zum Projektordner ein und wähle Öffnen.",
   "help.topic.editor.step2.title": "Datei wählen",
   "help.topic.editor.step2.body":
-    "Wählen Sie eine Datei im Projektbaum. Projektbaum anzeigen oder ausblenden schaltet den Baum um.",
+    "Wähle eine Datei im Projektbaum. Projektbaum anzeigen oder ausblenden schaltet den Baum um.",
   "help.topic.editor.step2.caption": "Der Editor mit Projektbaum und geöffneter Datei",
   "help.topic.editor.step3.title": "Bearbeiten und speichern",
   "help.topic.editor.step3.body":
-    "Nehmen Sie Ihre Änderungen vor und wählen Sie Speichern. Weitere Dateiaktionen bietet Formatieren und Neu laden.",
+    "Nimm deine Änderungen vor und wähle Speichern. Weitere Dateiaktionen bietet Formatieren und Neu laden.",
   "help.topic.editor.step4.title": "Ansicht teilen",
   "help.topic.editor.step4.body":
-    "Teilen Sie eine Datei nach rechts oder nach unten, um an zwei Stellen gleichzeitig zu arbeiten.",
+    "Teile eine Datei nach rechts oder nach unten, um an zwei Stellen gleichzeitig zu arbeiten.",
   "help.topic.editor.step5.title": "Dateiverlauf nutzen",
   "help.topic.editor.step5.body":
-    "Öffnen Sie den Dateiverlauf, um eine frühere Version mit der aktuellen zu vergleichen oder sie wiederherzustellen. Vor dem Wiederherstellen sichert Keiko die aktuelle Datei als Wiederherstellungspunkt.",
+    "Öffne den Dateiverlauf, um eine frühere Version mit der aktuellen zu vergleichen oder sie wiederherzustellen. Vor dem Wiederherstellen sichert Keiko die aktuelle Datei als Wiederherstellungspunkt.",
   "help.topic.editor.note":
-    "Schließen Sie eine Datei mit ungespeicherten Änderungen, fragt der Editor, ob Sie speichern, verwerfen oder abbrechen möchten. Ändert sich eine geöffnete Datei auf dem Datenträger, wählen Sie, welche Version gilt. Das Arbeitsbereichsvertrauen kann Skripte des Arbeitsbereichs einschränken.",
+    "Schließt du eine Datei mit ungespeicherten Änderungen, fragt der Editor, ob du speichern, verwerfen oder abbrechen möchtest. Ändert sich eine geöffnete Datei auf dem Datenträger, wählst du, welche Version gilt. Das Arbeitsbereichsvertrauen kann Skripte des Arbeitsbereichs einschränken.",
   "help.topic.localKnowledge.title": "Knowledge Pods anlegen und nutzen",
   "help.topic.localKnowledge.lead":
-    "In Lokales Wissen legen Sie Knowledge Pods an und pflegen sie: indexierte lokale Ordner oder Dokumente, die Chat und Quality Intelligence als Quelle nutzen können. Das Fenster Knowledge Pod wählt einen bereiten Pod oder ein Pod Set als Quelle.",
+    "In Lokales Wissen legst du Knowledge Pods an und pflegst sie: indexierte lokale Ordner oder Dokumente, die Chat und Quality Intelligence als Quelle nutzen können. Das Fenster Knowledge Pod wählt einen bereiten Pod oder ein Pod Set als Quelle.",
   "help.topic.localKnowledge.step1.title": "Pod anlegen",
   "help.topic.localKnowledge.step1.body":
-    "Wählen Sie Knowledge Pod erstellen, geben Sie einen Namen ein und bestätigen Sie. Die Details des Pods öffnen sich.",
+    "Wähle Knowledge Pod erstellen, gib einen Namen ein und bestätige. Die Details des Pods öffnen sich.",
   "help.topic.localKnowledge.step1.caption": "Lokales Wissen mit einem Knowledge Pod",
   "help.topic.localKnowledge.step2.title": "Quelle verbinden",
   "help.topic.localKnowledge.step2.body":
-    "Wählen Sie unter Knowledgequelle verbinden einen Ordner oder Dokumente und dann Verbinden.",
+    "Wähle unter Knowledgequelle verbinden einen Ordner oder Dokumente und dann Verbinden.",
   "help.topic.localKnowledge.step3.title": "Indexieren",
   "help.topic.localKnowledge.step3.body":
-    "Wählen Sie Jetzt indexieren. Der Zustand zeigt Bereit, sobald der Pod genutzt werden kann.",
+    "Wähle Jetzt indexieren. Der Zustand zeigt Bereit, sobald der Pod genutzt werden kann.",
   "help.topic.localKnowledge.step4.title": "Pods kombinieren",
   "help.topic.localKnowledge.step4.body":
-    "Erstellen Sie ein Knowledge Pod Set, um mehrere Pods gemeinsam zu nutzen, oder fügen Sie einen Pod als Karte zum Arbeitsbereich hinzu.",
+    "Erstelle ein Knowledge Pod Set, um mehrere Pods gemeinsam zu nutzen, oder füge einen Pod als Karte zum Arbeitsbereich hinzu.",
   "help.topic.localKnowledge.step5.title": "Als Quelle nutzen",
   "help.topic.localKnowledge.step5.body":
-    "Wählen Sie den Pod in einem Chat als Quelle. Im Fenster Knowledge Pod wählen Sie ihn aus der Quellenliste.",
+    "Wähle den Pod in einem Chat als Quelle. Im Fenster Knowledge Pod wählst du ihn aus der Quellenliste.",
   "help.topic.localKnowledge.note":
-    "Pods werden lokal gespeichert. Auch Jira- und GitHub-Pods legen Sie hier an. Das Trennen einer Quelle und das Löschen eines Sets fragen vorher nach, beim Löschen eines Pods geben Sie seinen Namen ein.",
+    "Pods werden lokal gespeichert. Auch Jira- und GitHub-Pods legst du hier an. Das Trennen einer Quelle und das Löschen eines Sets fragen vorher nach, beim Löschen eines Pods gibst du seinen Namen ein.",
   "help.topic.figma.title": "Figma-Screens erfassen",
   "help.topic.figma.lead":
-    "Das Fenster Figma-Snapshot erfasst die Screens eines Abschnitts eines Figma-Boards als gespeicherten Snapshot, der sich danach nicht mehr ändert. Sie sehen einzelne Screens an und nutzen sie als Quelle für Quality Intelligence.",
+    "Das Fenster Figma-Snapshot erfasst die Screens eines Abschnitts eines Figma-Boards als gespeicherten Snapshot, der sich danach nicht mehr ändert. Du siehst einzelne Screens an und nutzt sie als Quelle für Quality Intelligence.",
   "help.topic.figma.step1.title": "Link in Figma kopieren",
   "help.topic.figma.step1.body":
-    "Wählen Sie in Figma einen Frame oder Abschnitt und kopieren Sie den Link mit Copy link to selection.",
+    "Wähle in Figma einen Frame oder Abschnitt und kopiere den Link mit Copy link to selection.",
   "help.topic.figma.step2.title": "Board-Link einfügen",
   "help.topic.figma.step2.body":
-    "Fügen Sie den Link in Board-Link ein. Vor dem ersten Snapshot eines Boards bestätigen Sie, dass das eingerichtete Figma-Token nur lesen darf.",
+    "Füge den Link in Board-Link ein. Vor dem ersten Snapshot eines Boards bestätigst du, dass das eingerichtete Figma-Token nur lesen darf.",
   "help.topic.figma.step2.caption": "Das Figma-Fenster mit dem Feld für den Board-Link",
   "help.topic.figma.step3.title": "Snapshot erstellen",
-  "help.topic.figma.step3.body": "Wählen Sie Snapshot. Große Boards können einige Minuten dauern.",
+  "help.topic.figma.step3.body": "Wähle Snapshot. Große Boards können einige Minuten dauern.",
   "help.topic.figma.step4.title": "Screen ansehen",
   "help.topic.figma.step4.body":
-    "Klicken Sie auf einen Screen, um ihn in einer Figma-Ansicht zu öffnen. Dort prüfen oder kopieren Sie sein JSON oder ziehen ihn als eigenes JSON- oder Bild-Fenster heraus.",
+    "Klicke auf einen Screen, um ihn in einer Figma-Ansicht zu öffnen. Dort prüfst oder kopierst du sein JSON oder ziehst ihn als eigenes JSON- oder Bild-Fenster heraus.",
   "help.topic.figma.step5.title": "Als Quelle nutzen",
   "help.topic.figma.step5.body":
-    "Wählen Sie Zum Arbeitsbereich hinzufügen, um einen Screen zur Quelle für Quality Intelligence zu machen. Erneut Snapshot erstellen erfasst den aktuellen Stand des Boards.",
+    "Wähle Zum Arbeitsbereich hinzufügen, um einen Screen zur Quelle für Quality Intelligence zu machen. Erneut Snapshot erstellen erfasst den aktuellen Stand des Boards.",
   "help.topic.figma.note":
-    "Keiko braucht ein Figma-Zugriffstoken mit reinem Leserecht, das Sie in der Einrichtung des Modell-Gateways eintragen. Das Token bleibt auf dem Server und erreicht die Seite nie. Erzeugter Code ist nur ein Vorschlag und wird nie automatisch angewendet.",
+    "Keiko braucht ein Figma-Zugriffstoken mit reinem Leserecht, das du in der Einrichtung des Modell-Gateways einträgst. Das Token bleibt auf dem Server und erreicht die Seite nie. Erzeugter Code ist nur ein Vorschlag und wird nie automatisch angewendet.",
   "help.topic.settings.title": "Keiko einrichten",
   "help.topic.settings.lead":
-    "In den Einstellungen verbinden Sie Keiko mit Ihren Modellen und Werkzeugen und legen fest, wie es sich verhält. Jeder Reiter umfasst einen Bereich.",
+    "In den Einstellungen verbindest du Keiko mit deinen Modellen und Werkzeugen und legst fest, wie es sich verhält. Jeder Reiter umfasst einen Bereich.",
   "help.topic.settings.step1.title": "Modelle verbinden",
   "help.topic.settings.step1.body":
-    "Verbinden Sie im Reiter Modelle Ihr Modell-Gateway mit Adresse und Zugriffstoken, prüfen Sie die Bereitschaft und aktivieren Sie die Modelle, die Sie nutzen möchten. Zugangsdaten werden lokal gespeichert und nie an die Seite zurückgegeben.",
+    "Verbinde im Reiter Modelle dein Modell-Gateway mit Adresse und Zugriffstoken, prüfe die Bereitschaft und aktiviere die Modelle, die du nutzen möchtest. Zugangsdaten werden lokal gespeichert und nie an die Seite zurückgegeben.",
   "help.topic.settings.step1.caption": "Der Reiter Modelle mit einem aktivierten Modell",
   "help.topic.settings.step2.title": "MCP-Server hinzufügen",
   "help.topic.settings.step2.body":
-    "Fügen Sie im Reiter MCP Server hinzu oder importieren Sie sie als JSON. Chat und Coding Workbench können sie dann nutzen.",
+    "Füge im Reiter MCP Server hinzu oder importiere sie als JSON. Chat und Coding Workbench können sie dann nutzen.",
   "help.topic.settings.step3.title": "Allgemeines einstellen",
   "help.topic.settings.step3.body":
-    "Wählen Sie im Reiter Allgemein die Sprache, die Assistenzstimme, den Hintergrund des Arbeitsbereichs und den Umgang mit Updates.",
+    "Wähle im Reiter Allgemein die Sprache, die Assistenzstimme, den Hintergrund des Arbeitsbereichs und den Umgang mit Updates.",
   "help.topic.settings.step4.title": "Editor einrichten",
   "help.topic.settings.step4.body":
     "Die Reiter Editor, Sprachen und Debugging enthalten Editor-Einstellungen, Tastenkürzel, Snippets, Language Server und das Debugging.",
   "help.topic.settings.step5.title": "Sicherheit prüfen",
   "help.topic.settings.step5.body":
-    "Im Reiter Sicherheit verwalten Sie Browser-Freigaben, legen unter Autonomie und Governance den Autonomiemodus fest und öffnen das Arbeitsbereichsvertrauen. Ein Modus oberhalb der Grenze Ihrer Bereitstellung ist nicht wählbar.",
+    "Im Reiter Sicherheit verwaltest du Browser-Freigaben, legst unter Autonomie und Governance den Autonomiemodus fest und öffnest das Arbeitsbereichsvertrauen. Ein Modus oberhalb der Grenze deiner Bereitstellung ist nicht wählbar.",
   "help.topic.settings.note":
-    "Knowledge Pods und ihre Jira- und GitHub-Verbindungen richten Sie nicht hier ein, sondern in Lokales Wissen. Ein aktiviertes Modell bleibt über Neustarts hinweg aktiv, solange sich seine Konfiguration nicht ändert.",
+    "Knowledge Pods und ihre Jira- und GitHub-Verbindungen richtest du nicht hier ein, sondern in Lokales Wissen. Ein aktiviertes Modell bleibt über Neustarts hinweg aktiv, solange sich seine Konfiguration nicht ändert.",
   "help.tooltip.eyebrow": "Hilfe · {label}",
   "help.tooltip.heading": "Was kann ich hier tun?",
   "help.tooltip.open": "Klick öffnet die ganze Anleitung",
   "help.topic.chat.summary":
-    "Sprechen Sie mit einem Modell, auf Wunsch gestützt auf Ihre Knowledge Pods oder Dateien.",
+    "Sprich mit einem Modell, auf Wunsch gestützt auf deine Knowledge Pods oder Dateien.",
   "help.topic.chat.point1": "Fragen stellen und Antworten erhalten",
   "help.topic.chat.point2": "Antworten auf Pods oder verbundene Dateien stützen",
   "help.topic.chat.point3": "Dokumente und Bilder anfügen",
   "help.topic.files.summary":
-    "Durchsuchen Sie einen Ordner, sehen Sie Dateien an und öffnen Sie sie im Editor.",
+    "Durchsuche einen Ordner, sieh dir Dateien an und öffne sie im Editor.",
   "help.topic.files.point1": "Beliebigen Ordner öffnen und durchsuchen",
   "help.topic.files.point2": "Dateien schreibgeschützt ansehen",
   "help.topic.files.point3": "Dateien anlegen, umbenennen und löschen",
   "help.topic.chatHistory.summary":
-    "Finden, öffnen, umbenennen, löschen und wiederherstellen Sie Ihre Chats.",
+    "Finde, öffne und lösche deine Chats, benenne sie um oder stelle sie wieder her.",
   "help.topic.chatHistory.point1": "Alle Chats durchsuchen",
-  "help.topic.chatHistory.point2": "Einen Chat dort fortsetzen, wo Sie aufgehört haben",
+  "help.topic.chatHistory.point2": "Einen Chat dort fortsetzen, wo du aufgehört hast",
   "help.topic.chatHistory.point3": "Chats löschen und wiederherstellen",
   "help.topic.codingHistory.summary":
-    "Finden Sie eine Coding-Aufgabe wieder, setzen Sie sie fort oder exportieren und importieren Sie sie.",
+    "Finde eine Coding-Aufgabe wieder, setze sie fort oder exportiere und importiere sie.",
   "help.topic.codingHistory.point1": "Coding-Aufgaben durchsuchen",
   "help.topic.codingHistory.point2": "Eine Aufgabe in der Coding Workbench fortsetzen",
   "help.topic.codingHistory.point3": "Aufgaben exportieren und importieren",
   "help.topic.memoria.summary":
-    "Sehen, korrigieren und löschen Sie, was Keiko sich aus Ihren Gesprächen merkt.",
-  "help.topic.memoria.point1": "Sehen, was Keiko über Sie weiß",
+    "Sieh, korrigiere und lösche, was Keiko sich aus deinen Gesprächen merkt.",
+  "help.topic.memoria.point1": "Sehen, was Keiko über dich weiß",
   "help.topic.memoria.point2": "Eine Erinnerung korrigieren, anheften oder löschen",
   "help.topic.memoria.point3": "Das Gedächtnis ein- oder ausschalten",
   "help.topic.quality.summary":
-    "Erzeugen Sie Testfälle aus Anforderungen, Dateien oder Knowledge Pods und prüfen Sie sie.",
+    "Erzeuge Testfälle aus Anforderungen, Dateien oder Knowledge Pods und prüfe sie.",
   "help.topic.quality.point1": "Testfälle aus einer Quelle erzeugen",
   "help.topic.quality.point2": "Jeden Testfall prüfen",
   "help.topic.quality.point3": "Die freigegebenen Testfälle exportieren",
   "help.topic.promptEnhancer.summary":
-    "Machen Sie aus einem rohen Prompt einen strukturierten Prompt mit Sicherheitsprüfung.",
+    "Mach aus einem rohen Prompt einen strukturierten Prompt mit Sicherheitsprüfung.",
   "help.topic.promptEnhancer.point1": "Einen rohen Prompt strukturieren",
   "help.topic.promptEnhancer.point2": "Klärungsfragen oder ausdrückliche Annahmen erhalten",
   "help.topic.promptEnhancer.point3": "Das Ergebnis kopieren",
   "help.topic.coding.summary":
-    "Geben Sie einem Coding-Agenten eine Aufgabe in einem Repository und prüfen Sie, was er tut.",
+    "Gib einem Coding-Agenten eine Aufgabe in einem Repository und prüfe, was er tut.",
   "help.topic.coding.point1": "Repository und Branch binden",
   "help.topic.coding.point2": "Festlegen, wie viel der Agent darf",
   "help.topic.coding.point3": "Freigaben und Änderungen prüfen",
   "help.topic.governedGit.summary":
-    "Prüfen Sie Änderungen, committen und pushen Sie und öffnen oder mergen Sie Pull Requests nach Richtlinie.",
+    "Prüfe Änderungen, committe und pushe sie und öffne oder merge Pull Requests nach Richtlinie.",
   "help.topic.governedGit.point1": "Änderungen prüfen und vormerken",
   "help.topic.governedGit.point2": "Committen und pushen",
   "help.topic.governedGit.point3": "Pull Requests öffnen und mergen",
   "help.topic.editor.summary":
-    "Öffnen Sie einen Projektordner, bearbeiten Sie Dateien und kehren Sie zu einer früheren Version zurück.",
+    "Öffne einen Projektordner, bearbeite Dateien und kehre zu einer früheren Version zurück.",
   "help.topic.editor.point1": "Einen Projektordner öffnen",
   "help.topic.editor.point2": "Dateien bearbeiten und speichern",
   "help.topic.editor.point3": "Frühere Versionen vergleichen und wiederherstellen",
   "help.topic.localKnowledge.summary":
-    "Indexieren Sie lokale Ordner und Dokumente als Knowledge Pods für Chat und Quality Intelligence.",
+    "Indexiere lokale Ordner und Dokumente als Knowledge Pods für Chat und Quality Intelligence.",
   "help.topic.localKnowledge.point1": "Einen Knowledge Pod anlegen",
   "help.topic.localKnowledge.point2": "Ordner oder Dokumente verbinden und indexieren",
   "help.topic.localKnowledge.point3": "Pods als Quelle nutzen",
   "help.topic.figma.summary":
-    "Erfassen Sie die Screens eines Figma-Boards als gespeicherten Snapshot und nutzen Sie sie als Quelle.",
+    "Erfasse die Screens eines Figma-Boards als gespeicherten Snapshot und nutze sie als Quelle.",
   "help.topic.figma.point1": "Einen Figma-Frame oder -Abschnitt erfassen",
   "help.topic.figma.point2": "Einen Screen als Bild oder Struktur ansehen",
   "help.topic.figma.point3": "Screens als Quelle für Quality Intelligence nutzen",
   "help.topic.settings.summary":
-    "Verbinden Sie Modelle und MCP-Server und legen Sie Sprache, Editor und Sicherheit fest.",
+    "Verbinde Modelle und MCP-Server und lege Sprache, Editor und Sicherheit fest.",
   "help.topic.settings.point1": "Modelle verbinden und aktivieren",
   "help.topic.settings.point2": "MCP-Server hinzufügen",
   "help.topic.settings.point3": "Sprache, Editor und Sicherheit festlegen",
