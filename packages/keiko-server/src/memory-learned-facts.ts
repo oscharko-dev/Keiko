@@ -2,6 +2,7 @@
 // the `superseded` status and the closed validity of the human correction path (memory-handlers.ts).
 
 import { randomUUID } from "node:crypto";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 
 import {
   UNCONFIRMED_MEMORY_UPDATE_REASON,
@@ -146,8 +147,6 @@ function withCombinedSources(
 }
 
 const DETAIL_KEYS = ["comparison", "reason"] as const;
-// A lineage is short; the bound only stops a damaged graph from looping.
-const LINEAGE_STEPS_MAX = 64;
 
 function detailValue(record: MemoryRecord, key: string): string {
   const payload = record.payload;
@@ -155,66 +154,87 @@ function detailValue(record: MemoryRecord, key: string): string {
   return payload.entries.find((entry) => entry.key === key)?.value ?? "";
 }
 
-function supersededParent(vault: MemoryVaultStore, record: MemoryRecord): MemoryRecord | undefined {
-  const edge = vault
-    .listIncomingEdges(record.id)
-    .find((candidate) => candidate.kind === "supersedes");
-  const parent = edge === undefined ? undefined : vault.getMemory(edge.fromMemoryId);
-  // A lineage never crosses scopes, so a predecessor elsewhere ends the walk.
-  return parent !== undefined && JSON.stringify(parent.scope) === JSON.stringify(record.scope)
-    ? parent
-    : undefined;
+// A record's lineage, newest first: the records it replaced, in its own scope. The walk ends at the
+// first record without a predecessor or at one already seen, so a damaged graph cannot loop and a
+// long healthy history is read whole. `complete` is false when a predecessor could not be read.
+interface Lineage {
+  readonly records: readonly MemoryRecord[];
+  readonly complete: boolean;
+}
+
+function lineageOf(
+  vault: MemoryVaultStore,
+  start: MemoryRecord,
+  correlationId: string | undefined,
+): Lineage {
+  const records = [start];
+  const seen = new Set<string>([start.id]);
+  for (let record = start; ;) {
+    const edge = vault
+      .listIncomingEdges(record.id)
+      .find((candidate) => candidate.kind === "supersedes");
+    if (edge === undefined || seen.has(edge.fromMemoryId)) return { records, complete: true };
+    let parent: MemoryRecord | undefined;
+    try {
+      // A lineage never crosses scopes, so a predecessor elsewhere is not read at all.
+      parent = vault.getMemory(edge.fromMemoryId, [record.scope]);
+    } catch (error) {
+      // Without a learning turn to report it to, the caller decides.
+      if (correlationId === undefined) throw error;
+      emitServerDiagnostic(
+        undefined,
+        serverDiagnosticFromError({
+          correlationId,
+          operation: "memory.learn.lineage",
+          source: "memory-learned-facts.lineageOf",
+          error,
+          redact: () => "[REDACTED]",
+        }),
+      );
+      return { records, complete: false };
+    }
+    if (parent === undefined) return { records, complete: true };
+    seen.add(parent.id);
+    records.push(parent);
+    record = parent;
+  }
 }
 
 // The message that first stated a detail the lineage still carries: the message the oldest record
 // in an unbroken run with that value was created from. That is the first of its sources no earlier
 // record carries, since a write keeps its predecessors' sources ahead of its own and a message the
-// decision was later said again in only joins at the end (#4684).
-function introducingSource(
-  vault: MemoryVaultStore,
-  start: MemoryRecord,
-  key: string,
-  value: string,
-): string | undefined {
-  let current = start;
-  let parent = supersededParent(vault, current);
-  let steps = 0;
-  while (parent !== undefined && detailValue(parent, key) === value && steps < LINEAGE_STEPS_MAX) {
-    current = parent;
-    parent = supersededParent(vault, current);
-    steps += 1;
-  }
-  const earlier = ancestorSources(vault, parent, LINEAGE_STEPS_MAX - steps);
-  return current.provenance.sourceMessageIds?.find((id) => !earlier.has(id));
+// decision was later said again in only joins at the end (#4684). Undefined when the run reaches a
+// record that could not be read.
+function introducingSource(lineage: Lineage, key: string, value: string): string | undefined {
+  const { records } = lineage;
+  const firstOther = records.findIndex((record) => detailValue(record, key) !== value);
+  const oldest = (firstOther < 0 ? records.length : firstOther) - 1;
+  if (!lineage.complete && oldest === records.length - 1) return undefined;
+  const earlier = new Set(
+    records.slice(oldest + 1).flatMap((record) => record.provenance.sourceMessageIds ?? []),
+  );
+  return records[oldest]?.provenance.sourceMessageIds?.find((id) => !earlier.has(id));
 }
 
-// Every source of a record and of the records it replaced.
-function ancestorSources(
-  vault: MemoryVaultStore,
-  first: MemoryRecord | undefined,
-  steps: number,
-): ReadonlySet<string> {
-  const sources = new Set<string>();
-  let record = first;
-  for (let step = 0; record !== undefined && step < steps; step += 1) {
-    for (const id of record.provenance.sourceMessageIds ?? []) sources.add(id);
-    record = supersededParent(vault, record);
-  }
-  return sources;
-}
-
-// The sources of the details a successor keeps unchanged from its predecessor.
+// The sources of the details a successor keeps unchanged from its predecessor. When the lineage
+// cannot tell where a kept detail came from, every source the predecessor has stays.
 function retainedDetailSources(
   vault: MemoryVaultStore,
   record: MemoryRecord,
   predecessor: MemoryRecord,
+  correlationId: string | undefined,
 ): readonly string[] {
-  return DETAIL_KEYS.flatMap((key) => {
+  const kept = DETAIL_KEYS.filter((key) => {
     const value = detailValue(record, key);
-    if (value === "" || value !== detailValue(predecessor, key)) return [];
-    const source = introducingSource(vault, predecessor, key, value);
-    return source === undefined ? [] : [source];
+    return value !== "" && value === detailValue(predecessor, key);
   });
+  if (kept.length === 0) return [];
+  const lineage = lineageOf(vault, predecessor, correlationId);
+  const sources = kept.map((key) => introducingSource(lineage, key, detailValue(record, key)));
+  if (sources.includes(undefined)) {
+    return predecessor.provenance.sourceMessageIds ?? [];
+  }
+  return sources.filter((source) => source !== undefined);
 }
 
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
@@ -225,6 +245,7 @@ export function applyLearnedSupersession(
   predecessorId: MemoryId,
   seen: SeenFact | undefined,
   basis?: FactChangeBasis,
+  correlationId?: string,
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
   if (seen === undefined || !isReplaceable(predecessor)) {
@@ -242,7 +263,7 @@ export function applyLearnedSupersession(
           record,
           predecessor,
           basis,
-          retainedDetailSources(vault, record, predecessor),
+          retainedDetailSources(vault, record, predecessor, correlationId),
         )
       : record;
   return supersedeMemoryFact(vault, successor, predecessor, seen);

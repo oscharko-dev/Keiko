@@ -189,7 +189,8 @@ export function ruleAnnouncementTopic(evidence: string): readonly string[] | und
 // possessive turns back to its nominative form directly. The noun does only where its dative plural
 // is its nominative plural ("Rechnungen", "Autos"): "Berichten" may come from "Berichte" or, like
 // "Tabellen", be the plural itself, so it needs the nominative from the model's own words ("Meine
-// Berichte"), and without one the topic stays unresolved.
+// Berichte", "Meine Vorlagen"), and without one the topic stays unresolved. The topic names many
+// things either way, so a rule about it must speak of many (see isDativePluralTopic).
 const DATIVE_PLURAL_POSSESSIVES: Readonly<Record<string, string>> = { meinen: "meine" };
 const UNCHANGED_DATIVE_PLURAL_RE = /(?:ungen|heiten|keiten|schaften|ionen|täten|innen|s)$/u;
 
@@ -198,7 +199,9 @@ function nominativePluralNoun(dative: string, named: string | undefined): string
   if (named === undefined) return undefined;
   const lower = named.normalize("NFC").toLowerCase();
   const target = dative.normalize("NFC").toLowerCase();
-  return `${lower}n` === target ? named : undefined;
+  // The model's form equal to the dative is taken as the nominative ("Vorlagen"): words alone
+  // cannot tell it from an echoed dative ("Berichten"), and a refusal would lose a correct rule.
+  return lower === target || `${lower}n` === target ? named : undefined;
 }
 
 /**
@@ -209,12 +212,21 @@ function nominativePluralNoun(dative: string, named: string | undefined): string
 export function ruleSubjectTopic(evidence: string, named?: string): readonly string[] | undefined {
   const topic = ruleAnnouncementTopic(evidence);
   if (topic === undefined || topic.length < 2) return topic;
-  const words = announcementWords(trimAnnouncement(evidence)).map((word) => word.toLowerCase());
   const owner = DATIVE_PLURAL_POSSESSIVES[topic[0]?.toLowerCase() ?? ""];
-  const preposition = words[words.length - topic.length - 1];
-  if (owner === undefined || preposition !== "zu") return topic;
+  if (owner === undefined || !isDativePluralTopic(evidence)) return topic;
   const noun = nominativePluralNoun(topic.at(-1) ?? "", named);
   return noun === undefined ? undefined : [owner, ...topic.slice(1, -1), noun];
+}
+
+/** Whether the announced topic is a dative plural ("zu meinen Vorlagen"), so it names many things. */
+export function isDativePluralTopic(evidence: string): boolean {
+  const topic = ruleAnnouncementTopic(evidence);
+  if (topic === undefined || topic.length < 2) return false;
+  const words = announcementWords(trimAnnouncement(evidence)).map((word) => word.toLowerCase());
+  return (
+    DATIVE_PLURAL_POSSESSIVES[topic[0]?.toLowerCase() ?? ""] !== undefined &&
+    words[words.length - topic.length - 1] === "zu"
+  );
 }
 
 export function isBareRuleAnnouncement(evidence: string): boolean {

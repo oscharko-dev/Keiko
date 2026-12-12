@@ -1575,6 +1575,18 @@ describe("learning leaves body-free evidence", () => {
       companion: "I chose slate for the floor",
       reason: (index: number): string =>
         `I chose cork for the walls because of quote ${String(index)}.`,
+      updates: 18,
+      ask: "Besides cork, what else did I choose?",
+    },
+    {
+      // A healthy history longer than any fixed walk bound.
+      choice: "I chose cork for the walls",
+      compared:
+        "I compared cork and felt for the walls. I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      reason: (index: number): string =>
+        `I chose cork for the walls because of quote ${String(index)}.`,
+      updates: 70,
       ask: "Besides cork, what else did I choose?",
     },
     {
@@ -1584,12 +1596,13 @@ describe("learning leaves body-free evidence", () => {
       companion: "Ich wähle Schiefer für den Boden",
       reason: (index: number): string =>
         `Ich wähle Kork für die Wände, weil Angebot ${String(index)} passt.`,
+      updates: 18,
       ask: "Was habe ich außer Kork sonst gewählt?",
     },
   ])(
     "keeps the message of a later comparison past the source cap ($choice)",
     // Twenty learned turns through the real capture path take longer than one.
-    { timeout: 30_000 },
+    { timeout: 120_000 },
     async (row) => {
       const vault = makeVault();
       const ctx = context();
@@ -1609,7 +1622,7 @@ describe("learning leaves body-free evidence", () => {
       const companion = live().find((record) => record.body === row.companion);
       const comparisonSource = companion?.provenance.sourceMessageIds?.[0];
       expect(comparisonSource).toBeDefined();
-      for (let index = 0; index < 18; index += 1) await sayIn(row.reason(index));
+      for (let index = 0; index < row.updates; index += 1) await sayIn(row.reason(index));
       const decision = live().find((record) => record.body === row.choice);
       const sources = decision?.provenance.sourceMessageIds ?? [];
       expect(sources).toHaveLength(16);
@@ -1627,6 +1640,57 @@ describe("learning leaves body-free evidence", () => {
       expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
     },
   );
+  it.each([
+    {
+      first: "I chose cork for the walls.",
+      reason: "I chose cork for the walls because it is quiet.",
+      next: "I compared cork and felt for the walls. I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+    },
+    {
+      first: "Ich wähle Kork für die Wände.",
+      reason: "Ich wähle Kork für die Wände, weil er leise ist.",
+      next: "Ich habe Kork und Filz für die Wände verglichen. Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+    },
+  ])(
+    "learns the other decisions when an old record of the lineage cannot be read ($companion)",
+    { timeout: 30_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      const sayIn = (store: MemoryVaultStore, content: string, id: string): Promise<unknown> =>
+        captureSalientFromTurn(
+          makeDeps(store, []),
+          { content, memory: { enabled: true }, sourceMessageId: id },
+          ctx,
+          "gpt-test",
+          "ok",
+        );
+      await sayIn(vault, row.first, "turn-1");
+      const [original] = recordsWith(vault, ctx, "accepted");
+      await sayIn(vault, row.reason, "turn-2");
+      const [withReason] = recordsWith(vault, ctx, "accepted");
+      expect(withReason?.id).not.toBe(original?.id);
+      const broken: MemoryVaultStore = {
+        ...vault,
+        getMemory: (id, scopes) => {
+          if (id === original?.id) throw new Error("unreadable record");
+          return vault.getMemory(id, scopes);
+        },
+      };
+      await sayIn(broken, row.next, "turn-3");
+      const live = recordsWith(vault, ctx, "accepted");
+      expect(live.map((record) => record.body)).toContain(row.companion);
+      const decision = live.find(
+        (record) => record.type === "decision" && record.body !== row.companion,
+      );
+      expect(JSON.stringify(decision?.payload)).toContain('"comparison"');
+      // Where the reason came from cannot be read, so every earlier source stays.
+      expect(decision?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2", "turn-3"]);
+    },
+  );
+
   it(
     "keeps the message of a reason past repeats that joined the sources later",
     { timeout: 60_000 },

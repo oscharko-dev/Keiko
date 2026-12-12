@@ -21,7 +21,7 @@ import {
   decisionClauseForEvidence,
   decisionClauses,
 } from "./decision-text.js";
-import { pronounAgreesWithSubject } from "./rule-antecedent.js";
+import { pronounAgreesWithSubject, ruleMayBePlural } from "./rule-antecedent.js";
 import {
   admitProposedFact,
   claimClause,
@@ -29,7 +29,7 @@ import {
   namesOtherPerson,
   reasonNamesOtherPerson,
 } from "./fact-admission.js";
-import { ruleSubjectTopic } from "./fact-admission-guards.js";
+import { isDativePluralTopic, ruleSubjectTopic } from "./fact-admission-guards.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -473,12 +473,46 @@ interface AdmittedFact {
 // When an admitted fact stops holding: null for no stated end, "ended" for one already over. A
 // choice for this one occasion ("this time", "nur heute") ends as it is made, whichever path proposed
 // it: a model item, a choice beside another, or one stated against an alternative.
+// The person's whole choice from the model's span on, with what follows it in the same decision
+// clause ("I chose the blue mug, just this once"), so a clipped span keeps its time limit; a reason
+// after it ("because …") is not part of it.
+function choiceWithModifiers(admission: {
+  readonly evidence: string;
+  readonly sentence: string;
+}): string {
+  const at = admission.sentence.indexOf(admission.evidence);
+  const rest = at < 0 ? admission.evidence : admission.sentence.slice(at);
+  const clause = claimClause(decisionClauses(rest)[0] ?? rest);
+  const [head = "", tail] = clause.split(QUALIFIER_BREAK_RE, 2);
+  return tail !== undefined && isTimeQualifier(tail) ? `${head.trimEnd()} ${tail.trim()}` : head;
+}
+
+// A comma or dash may set off a short time limit of the choice itself (", just this once", "–
+// ausnahmsweise"). A longer aside or a relative clause (", which works well this month", ", der
+// diesen Monat passt") says something about the option, not about how long the choice holds.
+const QUALIFIER_BREAK_RE = /[,–—]| - /u;
+const RELATIVE_OPENING_RE = /^(?:which|that|who|der|die|das|welche[rsnm]?)\b/iu;
+const QUALIFIER_WORDS_MAX = 4;
+
+function isTimeQualifier(segment: string): boolean {
+  const words = segment.trim().split(/\s+/u);
+  return (
+    words.length <= QUALIFIER_WORDS_MAX &&
+    !RELATIVE_OPENING_RE.test(segment.trim()) &&
+    isOneOffChoice(segment)
+  );
+}
+
 function admittedEnd(
   type: MemoryType,
-  admission: { readonly evidence: string; readonly validityClause: string },
+  admission: {
+    readonly evidence: string;
+    readonly sentence: string;
+    readonly validityClause: string;
+  },
   turn: LearningTurn,
 ): number | null | "ended" {
-  if (type === "decision" && isOneOffChoice(claimClause(admission.evidence))) return "ended";
+  if (type === "decision" && isOneOffChoice(choiceWithModifiers(admission))) return "ended";
   const validUntil = statedDateEnd(
     admission.validityClause,
     turn.input.sourceTimestampMs ?? turn.context.nowMs,
@@ -941,8 +975,18 @@ function statedRuleItem(
   const opener = RULE_FOLLOW_UP_RE.exec(sentence)?.[0];
   if (opener === undefined) return;
   const topic = ownedRuleTopic(turn);
-  if (topic === undefined || !pronounAgreesWithSubject(sentence, topic)) return;
+  if (topic === undefined || !ruleAgreesWithTopic(sentence, topic, turn)) return;
   return statedItem(sentence, "procedural", `${topic.join(" ")} ${sentence.slice(opener.length)}`);
+}
+
+// A dative plural topic ("zu meinen Vorlagen") names many things, so its rule must speak of many.
+function ruleAgreesWithTopic(
+  sentence: string,
+  topic: readonly string[],
+  turn: LearningTurn,
+): boolean {
+  if (!pronounAgreesWithSubject(sentence, topic)) return false;
+  return !isDativePluralTopic(turn.input.previousUserText ?? "") || ruleMayBePlural(sentence);
 }
 
 function ownedRuleTopic(turn: LearningTurn): readonly string[] | undefined {

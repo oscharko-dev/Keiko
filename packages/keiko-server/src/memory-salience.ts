@@ -426,14 +426,21 @@ function personRefused(
 // A paraphrased repeat with another end date replaces the fact it repeats, if the learner may.
 function duplicateReplacer(
   vault: MemoryVaultStore,
-  seen: LearningTrace["seen"],
+  trace: LearningTrace,
   onDecision: (decision: LearnedRelationDecision) => void,
 ): (record: MemoryRecord, duplicateOf: MemoryId) => MemoryRecord | undefined {
   return (record, duplicateOf) => {
-    const seenFact = seen.get(duplicateOf);
+    const seenFact = trace.seen.get(duplicateOf);
     if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
     const change = "validity-changed";
-    const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact, change);
+    const applied = applyLearnedSupersession(
+      vault,
+      record,
+      duplicateOf,
+      seenFact,
+      change,
+      trace.correlationId,
+    );
     if (applied.superseded !== undefined) onDecision("superseded");
     return applied.record;
   };
@@ -456,7 +463,7 @@ function noveltyOptions(
     onDecision(counted ? "confirmed" : "merged");
   };
   const common = { signal: trace.signal, refusedSinceStart, confirmDuplicate };
-  const replaceDuplicate = duplicateReplacer(vault, seen, onDecision);
+  const replaceDuplicate = duplicateReplacer(vault, trace, onDecision);
   if (relation.kind === "same-unconfirmed") {
     return { ...common, onlyConfirm: true, replaceDuplicate };
   }
@@ -471,6 +478,7 @@ function noveltyOptions(
         relation.memoryId,
         seen.get(relation.memoryId),
         relation.basis,
+        trace.correlationId,
       );
       if (applied.superseded !== undefined) onDecision("superseded");
       return applied.record;

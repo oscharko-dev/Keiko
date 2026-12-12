@@ -22,10 +22,11 @@ import {
   opensWithRuleAnnouncement,
   ruleAnnouncementTopic,
   ruleSubjectTopic,
+  isDativePluralTopic,
   singleQuoteRole,
 } from "./fact-admission-guards.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
-import { pronounAgreesWithSubject } from "./rule-antecedent.js";
+import { pronounAgreesWithSubject, ruleMayBePlural } from "./rule-antecedent.js";
 
 export const FACT_DROP_REASONS = [
   "no-evidence",
@@ -1661,6 +1662,7 @@ function resolvedClaim(body: string, evidence: string, context: AdmissionContext
   if (pronoun?.index !== 0 || earlier === undefined || earlier.endsWith("?")) return evidence;
   const thing = referent(body, earlier);
   if (thing === null || !pronounAgreesWithSubject(evidence, thing.written)) return evidence;
+  if (isDativePluralTopic(earlier) && !ruleMayBePlural(evidence)) return evidence;
   return `${thing.subject} ${evidence.slice(pronoun[0].length)}`;
 }
 

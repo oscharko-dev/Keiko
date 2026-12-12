@@ -128,3 +128,9 @@ export function pronounAgreesWithSubject(rule: string, subject: readonly string[
     : germanSubjectNumber(subject);
   return ruleNumber === "open" || subjectNumber === "open" || ruleNumber === subjectNumber;
 }
+
+/** Whether a rule's opening pronoun and verb may speak of many things ("Sie müssen", not "Sie muss"). */
+export function ruleMayBePlural(rule: string): boolean {
+  const [pronoun = "", verb = ""] = rule.trim().toLowerCase().split(/\s+/u);
+  return pronounNumber(pronoun, verb) !== "singular";
+}

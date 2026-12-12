@@ -541,6 +541,32 @@ describe("extractSalientMemories", () => {
   );
 
   it.each([
+    ["I chose the blue mug, just this once.", "I chose the blue mug"],
+    ["I chose the blue mug — just this once.", "I chose the blue mug"],
+    ["Ich wähle die blaue Tasse, nur dieses eine Mal.", "Ich wähle die blaue Tasse"],
+    ["Ich wähle die blaue Tasse – ausnahmsweise.", "Ich wähle die blaue Tasse"],
+  ])("keeps a one-time choice out when the model clips its time limit (%s)", async (text, span) => {
+    expect(await learn(text, [fact(span, span, { type: "decision" })])).toEqual([]);
+  });
+
+  it.each([
+    [
+      "I chose cork for the walls, and I chose the blue mug just this once.",
+      "I chose cork for the walls",
+    ],
+    ["I chose cork for the walls because for now it is cheap.", "I chose cork for the walls"],
+    ["I chose cork for the walls, which works well this month.", "I chose cork for the walls"],
+    ["I chose cork for the walls, a material that suits this trip.", "I chose cork for the walls"],
+    ["Ich wähle Kork für die Wände, der diesen Monat gut passt.", "Ich wähle Kork für die Wände"],
+    ["Ich wähle Kork für die Wände, weil er vorerst billig ist.", "Ich wähle Kork für die Wände"],
+  ])(
+    "keeps a lasting decision beside a time limit that is not its own (%s)",
+    async (text, span) => {
+      expect(bodies(await learn(text, [fact(span, span, { type: "decision" })]))).toContain(span);
+    },
+  );
+
+  it.each([
     "This time I chose the blue mug for my coffee",
     "Nur dieses eine Mal wähle ich die blaue Tasse",
   ])("keeps a one-time choice the model proposes out (%s)", async (sentence) => {
@@ -693,17 +719,42 @@ describe("extractSalientMemories", () => {
     expect(await learn(text, [], { previousUserText })).toEqual([]);
     const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
     expect(bodies(await learn(text, items, { previousUserText }))).toEqual([body]);
-    // The dative form itself is no nominative.
-    const dative = [
-      fact("Meine Berichten müssen immer datiert sein", text.slice(0, -1), { type: "procedural" }),
+    // A singular subject never stands for "zu meinen Berichten".
+    const singular = [
+      fact("Mein Bericht muss immer datiert sein", "Sie muss immer datiert sein", {
+        type: "procedural",
+      }),
     ];
-    expect(await learn(text, dative, { previousUserText })).toEqual([]);
+    const singularText = "Sie muss immer datiert sein.";
+    for (const items of [[], singular]) {
+      for (const outcome of candidates(await learn(singularText, items, { previousUserText }))) {
+        expect(outcome.proposal.body).not.toMatch(/Bericht/u);
+      }
+    }
     // "für meinen Drucker" stays one printer.
     expect(
       await learn("Sie müssen drucken.", [], {
         previousUserText: "Ich habe eine Regel für meinen Drucker.",
       }),
     ).toEqual([]);
+  });
+
+  it("binds a plural rule to a dative plural that is its own nominative", async () => {
+    const previousUserText = "Ich habe eine neue Regel zu meinen Vorlagen.";
+    const text = "Sie müssen immer datiert sein.";
+    const body = "Meine Vorlagen müssen immer datiert sein";
+    const items = [fact(body, text.slice(0, -1), { type: "procedural" })];
+    expect(bodies(await learn(text, items, { previousUserText }))).toEqual([body]);
+    // The model's singular is refused: "zu meinen Vorlagen" names many.
+    const singularText = "Sie muss immer datiert sein.";
+    const singular = [
+      fact("Meine Vorlage muss immer datiert sein", singularText.slice(0, -1), {
+        type: "procedural",
+      }),
+    ];
+    for (const outcome of candidates(await learn(singularText, singular, { previousUserText }))) {
+      expect(outcome.proposal.body).not.toMatch(/Vorlage/u);
+    }
   });
 
   it.each([
