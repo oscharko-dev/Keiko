@@ -218,6 +218,11 @@ interface ChatCompatibilityMemo {
 
 let chatCompatibilityEndpoints = new WeakMap<object, Map<string, ChatCompatibilityMemo>>();
 
+// Codex review #16: the stream shape one logical call was told by name to drop. Recorded before
+// the corrected request is sent, so an outage retry of the same call (after a 503 or a reset before
+// headers) never sends the rejected shape again; the endpoint memo still keeps only an accepted one.
+const callChatCompatibility = new WeakMap<object, ChatCompatibilityMode>();
+
 // #3639: the output-token field a deployment turned out to accept when its name led to the other
 // one (a GPT-5 deployment named "prod-chat" gets max_tokens by default and rejects it). Scoped and
 // bounded like the stream memo; an operator's explicit outputTokenParameter always wins.
@@ -2555,7 +2560,9 @@ export class OpenAiAdapter implements ProviderAdapter {
       memoScope,
       url,
     };
-    const mode = chatCompatibilityMode(memoScope, url, this.now);
+    const mode =
+      callChatCompatibility.get(this.deps.compatibilityCallScope ?? request) ??
+      chatCompatibilityMode(memoScope, url, this.now);
     if (mode === "whole-body") {
       return this.dispatchWithReasoningFallback(request, config, () =>
         this.dispatchWithOutputTokenFallback(request, config, (field) =>
@@ -2600,6 +2607,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       failed.dispose();
     }
     this.logChatCompatibilityRetry(url, config, failed.response.status, "stream_options");
+    callChatCompatibility.set(this.deps.compatibilityCallScope ?? request, "omit-usage");
     // A deployment can reject the output-token field only once the stream shape is accepted, so the
     // field fallback wraps every compatibility dispatch, not only the first (PR #3625 review).
     return this.dispatchWithOutputTokenFallback(request, config, (field) =>
@@ -2655,6 +2663,7 @@ export class OpenAiAdapter implements ProviderAdapter {
       failed.dispose();
     }
     this.logChatCompatibilityRetry(url, config, failed.response.status, "stream");
+    callChatCompatibility.set(this.deps.compatibilityCallScope ?? request, "whole-body");
     const retry = await this.dispatchWithOutputTokenFallback(request, config, (field) =>
       this.dispatchWithinBudget(context, { stream: false, includeUsage: true, field }),
     );

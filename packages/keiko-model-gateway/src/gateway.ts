@@ -213,7 +213,9 @@ export interface GatewayCallRequest extends GatewayRequest {
          * True only for the attempt that retries the call's previous attempt after it failed
          * retryably before any content reached the caller (a transport failure, a timeout, a rate
          * limit or a retryable 5xx), and only while the call rides out an outage window
-         * (`outagePolicy`). Announced once per retried attempt; the gateway never announces it
+         * (`outagePolicy`). Announced once per retried attempt, and on a compatibility re-dispatch
+         * of the same attempt after the provider refused the previous request's shape by name
+         * before any output (Codex review #16); the gateway never announces it
          * with `correctsUnusableAttempt`. A caller that keeps a grant of logical attempts may count
          * the retry as the same logical attempt; the physical usage it settled stays reported, and
          * the spend ceiling and the caller's own envelope still bound it (owner decision
@@ -2878,8 +2880,11 @@ export class Gateway {
   }
 
   // The adapter owns admission at its HTTP boundary: each dispatched request asks the caller. A
-  // repair or retry is announced on the first HTTP request of its attempt only; a compatibility
-  // fallback re-dispatch of the same attempt is not another one.
+  // repair or retry is announced on the first HTTP request of its attempt only. A compatibility
+  // re-dispatch of the same attempt follows a request the provider refused by name before any
+  // output: under an outage window it is announced as a retry of that failed request (Codex review
+  // #16), so a caller that counts logical attempts keeps it inside the same one; without the window
+  // every dispatch keeps counting against the caller's grant, as before.
   private transportBoundaryAttempt(
     request: GatewayCallRequest,
     capability: ModelCapability,
@@ -2888,14 +2893,18 @@ export class Gateway {
   ): ReturnType<Gateway["reserveAdapterAttempt"]> {
     let dispatched = false;
     let pending = announcement;
+    let redispatch: AttemptAnnouncement;
+    const redispatchAnnouncement: AttemptAnnouncement =
+      this.outageWindowMs(request) > 0 ? "retries-failed" : undefined;
     return {
       request: {
         ...request,
         attemptAdmission: (
           input,
         ): ReturnType<NonNullable<GatewayCallRequest["attemptAdmission"]>> => {
-          const announced = pending;
+          const announced = pending ?? redispatch;
           pending = undefined;
+          redispatch = redispatchAnnouncement;
           return this.reserveTransportAttempt(
             {
               ...request,

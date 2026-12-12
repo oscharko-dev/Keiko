@@ -424,6 +424,101 @@ describe("a chat stream at peak hours (simulated slow, stalling and overloaded g
     expect(provider.fields).toEqual(["max_tokens", "max_completion_tokens"]);
   });
 
+  // Codex review #16: the provider refuses `stream_options` by name and the corrected request
+  // answers 503. The call keeps the corrected stream shape, so the outage retry never sends the
+  // refused option again, and a caller counting logical attempts sees one attempt per failed
+  // request, not one per compatibility re-dispatch.
+  it("keeps a refused stream option out of the outage retry and inside one logical attempt", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const shapes: string[] = [];
+    let correctedRequests = 0;
+    const fetchImpl = ((_url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<
+        string,
+        unknown
+      >;
+      const withOption = "stream_options" in body;
+      shapes.push(withOption ? "stream_options" : "plain");
+      if (withOption)
+        return Promise.resolve(
+          Response.json(
+            { error: { param: "stream_options", code: "unsupported_parameter" } },
+            { status: 400 },
+          ),
+        );
+      correctedRequests += 1;
+      if (correctedRequests === 1)
+        return Promise.resolve(
+          Response.json({ error: { message: "overloaded" } }, { status: 503 }),
+        );
+      return Promise.resolve(scriptedStream(ANSWER_STEPS, init?.signal));
+    }) as typeof fetch;
+    const gateway = new Gateway(
+      parseGatewayConfig({
+        providers: [
+          {
+            modelId: MODEL,
+            baseUrl: "https://peak-hour-stream.example.invalid/v1",
+            apiKey: "synthetic-test-token",
+            timeoutMs: 30_000,
+            maxRetries: 2,
+            retryBaseDelayMs: 500,
+          },
+        ],
+        capabilities: [{ ...createDefaultChatCapability(MODEL), maxOutputTokens: 1024 }],
+      }),
+      { fetchImpl },
+    );
+    const announcements: string[] = [];
+    let open = 0;
+    const answer = await readWhileTimePasses(
+      gateway.chatStream(
+        chatRequest({
+          outagePolicy: "outage-window",
+          attemptAdmission: (input) => {
+            announcements.push(
+              input.retriesFailedAttempt === true
+                ? "retry"
+                : input.correctsUnusableAttempt === true
+                  ? "correction"
+                  : "new",
+            );
+            if (input.retriesFailedAttempt === true) open -= 1;
+            open += 1;
+            // A grant of two logical synthesis attempts, like grounded answers.
+            return open > 2 ? undefined : { settle: (): void => undefined };
+          },
+        }),
+      ),
+      5_000,
+    );
+    expect(answer.text).toBe("Keiko waited.");
+    expect(shapes).toEqual(["stream_options", "plain", "plain"]);
+    expect(announcements).toEqual(["new", "retry", "retry"]);
+  });
+
+  it("counts every compatibility re-dispatch without the outage window, as before", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const announcements: string[] = [];
+    const provider = outputFieldProvider(
+      () => ({ refused: "max_tokens" }),
+      () => "answer",
+    );
+    const answer = await readWhileTimePasses(
+      provider.gateway.chatStream(
+        chatRequest({
+          attemptAdmission: (input) => {
+            announcements.push(input.retriesFailedAttempt === true ? "retry" : "new");
+            return { settle: (): void => undefined };
+          },
+        }),
+      ),
+      5_000,
+    );
+    expect(answer.text).toBe("Keiko waited.");
+    expect(announcements).toEqual(["new", "new"]);
+  });
+
   it("fails fast on the same burst without the outage window (the reason Chat now sets it)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const provider = simulatedProvider([
