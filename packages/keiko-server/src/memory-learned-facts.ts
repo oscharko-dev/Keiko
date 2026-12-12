@@ -97,6 +97,7 @@ export function withRetainedFactState(
   record: MemoryRecord,
   predecessor: MemoryRecord,
   basis: "details-added" | "validity-changed",
+  reserved: readonly string[] = [],
 ): MemoryRecord {
   const validUntil =
     basis === "details-added"
@@ -110,34 +111,90 @@ export function withRetainedFactState(
     pinned: record.pinned || predecessor.pinned,
     tags,
     ...(keepsEnd ? { validity: { ...record.validity, validUntil } } : {}),
-    provenance: withCombinedSources(record, predecessor),
+    provenance: withCombinedSources(record, predecessor, reserved),
   };
 }
 
 // The source messages that the provenance contract admits. The message the decision was first
-// learned from stays, since it carries the comparison stated with it and ties the decision to the
-// others stated there (#4684); after it the oldest give way first. Both lists come from records the
-// Vault already validated, so only their combined count can fail.
+// learned from stays, and so does each message that supplied a detail the record keeps, since it
+// ties the decision to the others stated there (#4684); of the rest the oldest give way first. Both
+// lists come from records the Vault already validated, so only their combined count can fail.
 function withCombinedSources(
   record: MemoryRecord,
   predecessor: MemoryRecord,
+  reserved: readonly string[],
 ): MemoryRecord["provenance"] {
-  const combined = [
-    ...(predecessor.provenance.sourceMessageIds ?? []),
-    ...(record.provenance.sourceMessageIds ?? []),
-  ];
+  const inherited = predecessor.provenance.sourceMessageIds ?? [];
+  // A reserved message an earlier write already let go of comes back.
+  const restored = reserved.filter((id) => !inherited.includes(id));
+  const combined = [...inherited, ...restored, ...(record.provenance.sourceMessageIds ?? [])];
   const original = combined[0];
   // A message cited again counts at its newest place, so it is not the first to give way.
   const rest = combined.filter(
     (id, index) => id !== original && combined.lastIndexOf(id) === index,
   );
   if (original === undefined) return record.provenance;
-  for (let dropped = 0; dropped <= rest.length; dropped += 1) {
-    const sourceMessageIds = [original, ...rest.slice(dropped)];
+  const kept = new Set(reserved);
+  const droppable = rest.filter((id) => !kept.has(id));
+  for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
+    const gone = new Set(droppable.slice(0, dropped));
+    const sourceMessageIds = [original, ...rest.filter((id) => !gone.has(id))];
     const provenance = { ...record.provenance, sourceMessageIds };
     if (validateMemoryProvenance(provenance).ok) return provenance;
   }
   return record.provenance;
+}
+
+const DETAIL_KEYS = ["comparison", "reason"] as const;
+// A lineage is short; the bound only stops a damaged graph from looping.
+const LINEAGE_STEPS_MAX = 64;
+
+function detailValue(record: MemoryRecord, key: string): string {
+  const payload = record.payload;
+  if (payload?.kind !== "key-value") return "";
+  return payload.entries.find((entry) => entry.key === key)?.value ?? "";
+}
+
+function supersededParent(vault: MemoryVaultStore, record: MemoryRecord): MemoryRecord | undefined {
+  const edge = vault
+    .listIncomingEdges(record.id)
+    .find((candidate) => candidate.kind === "supersedes");
+  const parent = edge === undefined ? undefined : vault.getMemory(edge.fromMemoryId);
+  // A lineage never crosses scopes, so a predecessor elsewhere ends the walk.
+  return parent !== undefined && JSON.stringify(parent.scope) === JSON.stringify(record.scope)
+    ? parent
+    : undefined;
+}
+
+// The message that first stated a detail the lineage still carries: the newest source of the oldest
+// record in an unbroken run with that value.
+function introducingSource(
+  vault: MemoryVaultStore,
+  start: MemoryRecord,
+  key: string,
+  value: string,
+): string | undefined {
+  let current = start;
+  for (let step = 0; step < LINEAGE_STEPS_MAX; step += 1) {
+    const parent = supersededParent(vault, current);
+    if (parent === undefined || detailValue(parent, key) !== value) break;
+    current = parent;
+  }
+  return current.provenance.sourceMessageIds?.at(-1);
+}
+
+// The sources of the details a successor keeps unchanged from its predecessor.
+function retainedDetailSources(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): readonly string[] {
+  return DETAIL_KEYS.flatMap((key) => {
+    const value = detailValue(record, key);
+    if (value === "" || value !== detailValue(predecessor, key)) return [];
+    const source = introducingSource(vault, predecessor, key, value);
+    return source === undefined ? [] : [source];
+  });
 }
 
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
@@ -161,7 +218,12 @@ export function applyLearnedSupersession(
   }
   const successor =
     basis === "details-added" || basis === "validity-changed"
-      ? withRetainedFactState(record, predecessor, basis)
+      ? withRetainedFactState(
+          record,
+          predecessor,
+          basis,
+          retainedDetailSources(vault, record, predecessor),
+        )
       : record;
   return supersedeMemoryFact(vault, successor, predecessor, seen);
 }

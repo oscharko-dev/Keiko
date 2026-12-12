@@ -1567,6 +1567,67 @@ describe("learning leaves body-free evidence", () => {
     expect(restated).toMatchObject({ pinned: true, tags: ["work"] });
   });
 
+  it.each([
+    {
+      choice: "I chose cork for the walls",
+      compared:
+        "I compared cork and felt for the walls. I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      reason: (index: number): string =>
+        `I chose cork for the walls because of quote ${String(index)}.`,
+      ask: "Besides cork, what else did I choose?",
+    },
+    {
+      choice: "Ich wähle Kork für die Wände",
+      compared:
+        "Ich habe Kork und Filz für die Wände verglichen. Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+      reason: (index: number): string =>
+        `Ich wähle Kork für die Wände, weil Angebot ${String(index)} passt.`,
+      ask: "Was habe ich außer Kork sonst gewählt?",
+    },
+  ])(
+    "keeps the message of a later comparison past the source cap ($choice)",
+    // Twenty learned turns through the real capture path take longer than one.
+    { timeout: 30_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, []), request, ctx, "gpt-test", "ok");
+      };
+      await sayIn(`${row.choice}.`);
+      await sayIn(row.compared);
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      const companion = live().find((record) => record.body === row.companion);
+      const comparisonSource = companion?.provenance.sourceMessageIds?.[0];
+      expect(comparisonSource).toBeDefined();
+      for (let index = 0; index < 18; index += 1) await sayIn(row.reason(index));
+      const decision = live().find((record) => record.body === row.choice);
+      const sources = decision?.provenance.sourceMessageIds ?? [];
+      expect(sources).toHaveLength(16);
+      expect(sources).toContain(comparisonSource);
+      expect(JSON.stringify(decision?.payload)).toContain('"comparison"');
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live() },
+      );
+      expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
+    },
+  );
+
   it("carries the first and the newest source messages the contract admits and the end only with details", async () => {
     const vault = makeVault();
     const ctx = context();
