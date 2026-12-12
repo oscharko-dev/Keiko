@@ -1600,8 +1600,10 @@ client failure incident; their owning lifecycle evidence remains.
     It names no person, tab, title or URL, and a support export reduces it to an artifact-local
     reference like every other opaque id. A malformed one refuses the report as malformed.
     Routine evidence (a stage, a resolved binding, a recovered repair) spends its own rate-limit
-    budget in the browser (60 per minute, failures 20) and on the server (a separate 60-per-minute
-    sliding window), so it can never starve a failure report. Every drop is still counted as loss.
+    budget in the browser (240 per minute and page, failures 20) and on the server (a separate
+    sliding window of 480 per minute, failures 60), so it can never starve a failure report. Both
+    were 60 until 2026-12-12, when five open Workbenches on one page lost more than half of theirs.
+    Every drop is still counted as loss.
 
 The agent-reading step this adds: **for a failed request**, read `routeTemplate`,
 `queryParamNames`, `responseBytes`, `aborted` and — for a stream — the `sse.stream.closed` line's
