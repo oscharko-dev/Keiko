@@ -14,6 +14,11 @@
 //
 // Every response is redacted through `deps.redactor` before serialisation to honour D9.
 
+import type {
+  MemoryWindowClearPreviewWire,
+  PersonalMemoryProfileEntryWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import type { IncomingMessage } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -24,36 +29,23 @@ import {
   MemoryStorageError,
   MemoryStoragePreconditionError,
   MemoryStorageValidationError,
-  type MemoryBatchUpdate,
+  type MemoryCenterPage,
   type MemoryTombstone,
   type MemoryTombstoneLedgerCursor,
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
 import {
   GovernanceError,
-  buildArchiveOperation,
-  buildConflictTransitions,
-  buildCorrection,
   buildForgetOperations,
   buildPinOperation,
   buildUnpinOperation,
-  detectConflictPair,
   selectMemoriesForForget,
-  supersededValidity,
   type ForgetSelector,
 } from "@oscharko-dev/keiko-memory-governance";
-import { standingProfileSuccession } from "@oscharko-dev/keiko-memory-retrieval";
 import type {
-  AcceptMemoryProposalOptions,
   MemoryConversationId,
-  MemoryCorrectionPredecessorsResponse,
-  MemoryAuditEvent,
-  MemoryEdge,
-  MemoryEdgeId,
   MemoryForgetReason,
   MemoryId,
-  MemoryProposal,
-  MemoryProposalId,
   MemoryRecord,
   MemoryReviewerId,
   MemoryScope,
@@ -61,10 +53,8 @@ import type {
   MemorySensitivity,
   MemoryStatus,
   MemoryType,
-  MemorySupersession,
 } from "@oscharko-dev/keiko-contracts";
 import {
-  checkStatusTransition,
   MEMORY_FORGET_REASON_EXPLICIT_USER_REQUEST,
   MEMORY_FORGET_REASON_USER_REQUEST,
   MEMORY_SCOPE_KINDS,
@@ -75,23 +65,23 @@ import {
   isMemoryRecord,
   personMemoryTags,
   validateMemoryScope,
-  validateMemoryAcceptance,
 } from "@oscharko-dev/keiko-contracts/runtime/memory";
-import type { UiHandlerDeps } from "./deps.js";
+import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
 import type { ApiError, RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
-import {
-  assertMemoryAuditWritable,
-  auditRunIdFor,
-  recordMemoryAudit,
-} from "./memory-audit-handler.js";
+import { assertMemoryAuditWritable, recordMemoryAudit } from "./memory-audit-handler.js";
 import {
   MemoryCaptureProjectionReadError,
   projectMemoryCaptureDecisions,
   replayMemoryCaptureAuditLedger,
   type MemoryCaptureDecision,
 } from "./memory-capture-projection.js";
-import { embedMemoryText, refreshMemoryEmbeddingAfterBodyEdit } from "./memory-embedding.js";
+import {
+  embedAndStoreMemory,
+  embedMemoryText,
+  refreshMemoryEmbeddingAfterBodyEdit,
+} from "./memory-embedding.js";
+import { supersedeMemoryFact } from "./memory-learned-facts.js";
 import { memoryCapturePolicyForDeps } from "./memory-capture-policy.js";
 import { memoryTextSecretEgressRejectionReason } from "@oscharko-dev/keiko-memory-capture";
 import { readJsonRequestBodyOutcome, type JsonRequestBodyOutcome } from "./bounded-request-body.js";
@@ -102,8 +92,9 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { getServerLogger } from "./observability/index.js";
+import { PRIVATE_MEMORY_SCOPE } from "./memory-conversation-context.js";
+import { readStandingProfileForUser } from "./memory-profile.js";
 import { earlierValues, hasStoredSuccessor } from "./memory-lineage.js";
-import { resolveMemoryTargetRecords } from "./memory-target-resolver.js";
 import { logExplicitMemoryForget } from "./memory-explicit-statement-log.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -135,10 +126,13 @@ const MEMORY_VAULT_RECORDS_SELECTED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["list", "review-queue"],
+      values: ["list", "review-queue", "clear-preview"],
     },
     decodedCount: { type: "integer", dataClass: "count", required: true },
     selectedCount: { type: "integer", dataClass: "count", required: true },
+    metadataMatchCount: { type: "integer", dataClass: "count", required: false },
+    listDecodedCount: { type: "integer", dataClass: "count", required: false },
+    profileDecodedCount: { type: "integer", dataClass: "count", required: false },
   },
   causal: "correlation",
   lifecycle: "state",
@@ -148,17 +142,23 @@ const MEMORY_VAULT_RECORDS_SELECTED = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+interface VaultSelectionCounts {
+  readonly metadataMatchCount: number;
+  readonly listDecodedCount: number;
+  readonly profileDecodedCount: number;
+  readonly selectedCount: number;
+}
+
 function logVaultRecordSelection(
   ctx: RouteContext,
-  selection: "list" | "review-queue",
-  decodedCount: number,
-  selectedCount: number,
+  selection: "list" | "clear-preview",
+  counts: VaultSelectionCounts,
 ): void {
   getServerLogger().debug(() =>
     activityLogEvent(
       MEMORY_VAULT_RECORDS_SELECTED,
       { correlationId: handlerCorrelationId(ctx) },
-      { selection, decodedCount, selectedCount },
+      { selection, decodedCount: counts.listDecodedCount + counts.profileDecodedCount, ...counts },
     ),
   );
 }
@@ -199,32 +199,6 @@ function logMemoryEditSettlement(
       { attemptCount, outcome },
     ),
   );
-}
-
-// KEIKO-0216 / KEIKO-0348: closed-vocabulary sanitisation for user-supplied 'reason'
-// fields on conflict-resolution, proposal-rejection, and explicit-archive routes.
-// Mirrors sanitizeMemoryTombstoneReason for the forget path (AUDIT-MEMSEC-001): any
-// out-of-enum value collapses to a safe default so raw memory bodies or PII from a
-// coerced client cannot end up written to staleReason (which is verbatim-persisted).
-const MEMORY_STATUS_MUTATION_REASONS = [
-  "conflict-resolved",
-  "rejected-by-user",
-  "archived-by-user",
-  "user-request",
-] as const;
-type MemoryStatusMutationReason = (typeof MEMORY_STATUS_MUTATION_REASONS)[number];
-const MEMORY_STATUS_MUTATION_REASON_SET = new Set<string>(MEMORY_STATUS_MUTATION_REASONS);
-
-function sanitizeMemoryStatusMutationReason(
-  reason: string | undefined,
-  fallback: MemoryStatusMutationReason,
-): MemoryStatusMutationReason {
-  if (reason === undefined) return fallback;
-  const trimmed = reason.trim();
-  if (trimmed.length === 0) return fallback;
-  return MEMORY_STATUS_MUTATION_REASON_SET.has(trimmed)
-    ? (trimmed as MemoryStatusMutationReason)
-    : fallback;
 }
 
 // ─── Type guards / helpers ─────────────────────────────────────────────────────
@@ -425,15 +399,29 @@ function resolveVault(deps: UiHandlerDeps): MemoryVaultStore | RouteResult {
 // ─── Redaction helper ──────────────────────────────────────────────────────────
 
 function redactMemory(deps: UiHandlerDeps, record: MemoryRecord): MemoryRecord {
-  const redacted = deps.redactor(record);
+  const redacted = deps.redactor(memoryWithChatTitle(deps, record));
   if (!isMemoryRecord(redacted)) {
     throw new TypeError("Memory redaction produced an invalid record shape.");
   }
   return redacted;
 }
 
+function memoryWithChatTitle(
+  deps: UiHandlerDeps,
+  record: MemoryRecord,
+): MemoryRecord & { readonly sourceChatTitle?: string } {
+  const id = record.provenance.sourceConversationId;
+  const title = id === undefined ? undefined : deps.store.findChatById(id)?.title;
+  return title === undefined ? record : { ...record, sourceChatTitle: title };
+}
+
+function memoryWithinResponseGrant(deps: UiHandlerDeps, record: MemoryRecord): boolean {
+  const scopes = deps.memoryAuthorization?.authorizedScopes();
+  return scopes === undefined || scopeAuthorized(record.scope, scopes);
+}
+
 function redactMemories(deps: UiHandlerDeps, records: readonly MemoryRecord[]): unknown {
-  return deps.redactor(records);
+  return deps.redactor(records.map((record) => memoryWithChatTitle(deps, record)));
 }
 
 // ─── Scope enumeration helper ──────────────────────────────────────────────────
@@ -476,15 +464,14 @@ function memoryMatchesQuery(record: MemoryRecord, query: string | undefined): bo
 function listMemoryCandidates(
   vault: MemoryVaultStore,
   options: ListAcrossScopesOptions,
+  permittedScopes?: readonly MemoryScope[],
 ): readonly MemoryRecord[] {
-  const scopes = vault
-    .listMemoryScopes()
-    .filter(
-      (scope) =>
-        options.scopeKinds === undefined ||
-        options.scopeKinds.length === 0 ||
-        options.scopeKinds.includes(scope.kind),
-    );
+  const scopes = (permittedScopes ?? vault.listMemoryScopes()).filter(
+    (scope) =>
+      options.scopeKinds === undefined ||
+      options.scopeKinds.length === 0 ||
+      options.scopeKinds.includes(scope.kind),
+  );
   return vault.listMemoriesAcrossScopes(scopes, {
     ...(options.types !== undefined && options.types.length > 0 ? { type: options.types } : {}),
     ...(options.statuses !== undefined && options.statuses.length > 0
@@ -665,7 +652,7 @@ function governedExcerptMap(
   deps: UiHandlerDeps,
   records: readonly MemoryRecord[],
 ): ReadonlyMap<string, string> {
-  const redacted = redactMemories(deps, records);
+  const redacted = deps.redactor(records);
   if (!Array.isArray(redacted)) return new Map();
   const excerpts = new Map<string, string>();
   for (const value of redacted) {
@@ -702,10 +689,11 @@ function handleRecentMemories(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   params: RecentListParams,
+  personal: boolean,
 ): RouteResult {
-  const authorized = authorizedMemoryScopes(deps, vault).filter(
-    (scope) => params.scopeKinds.length === 0 || params.scopeKinds.includes(scope.kind),
-  );
+  const authorized = (
+    personal ? personalMemoryScopes(deps) : authorizedMemoryScopes(deps, vault)
+  ).filter((scope) => params.scopeKinds.length === 0 || params.scopeKinds.includes(scope.kind));
   const liveRecords = listAuthorizedRecords(vault, authorized);
   const events = replayMemoryCaptureAuditLedger(deps.evidenceStore, params.since);
   const projected = projectMemoryCaptureDecisions(events, {
@@ -731,44 +719,169 @@ function handleRecentMemories(
   };
 }
 
+function personalMemoryScopes(deps: UiHandlerDeps): readonly MemoryScope[] {
+  const grant = deps.memoryAuthorization;
+  return grant === undefined || scopeAuthorized(PRIVATE_MEMORY_SCOPE, grant.authorizedScopes())
+    ? [PRIVATE_MEMORY_SCOPE]
+    : [];
+}
+
+interface MemoryWindowView {
+  readonly scopes: readonly MemoryScope[];
+  readonly profile: readonly PersonalMemoryProfileEntryWire[];
+  readonly profileDecodedCount: number;
+}
+
+function windowScopes(deps: UiHandlerDeps, vault: MemoryVaultStore): readonly MemoryScope[] {
+  const allowed = authorizedMemoryScopes(deps, vault).filter(
+    (scope) => scope.kind !== "user" || scopeKey(scope) === scopeKey(PRIVATE_MEMORY_SCOPE),
+  );
+  return [...new Map(allowed.map((scope) => [scopeKey(scope), scope])).values()];
+}
+
+// The only non-private records in this window are held proposals. Apply this boundary before
+// counting, paging or returning a record, and use the same selection for an acknowledged clear.
+function windowRecord(record: Pick<MemoryRecord, "scope" | "status">): boolean {
+  return record.scope.kind === "user" || record.status === "proposed";
+}
+
+function windowClearPreview(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+): MemoryWindowClearPreviewWire {
+  const rows = windowScopes(deps, vault).flatMap((scope) => {
+    const filter =
+      scope.kind === "user"
+        ? { includeExpired: true }
+        : { includeExpired: true, status: ["proposed"] as const };
+    return vault.listMemoryMetadataByScope(scope, filter);
+  });
+  const revisions = rows
+    .filter((row) => row.status !== "forgotten")
+    .map(({ id, scope, status, updatedAt }) =>
+      JSON.stringify([id, scopeKey(scope), status, updatedAt]),
+    )
+    .sort(compareStrings);
+  return {
+    count: revisions.length,
+    revision: createHash("sha256").update(JSON.stringify(revisions), "utf8").digest("hex"),
+  };
+}
+
+function assertWindowClearRevision(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  expected: string,
+): void {
+  if (windowClearPreview(deps, vault).revision !== expected) {
+    throw new MemoryStoragePreconditionError("selection");
+  }
+}
+
+function personalMemoryView(deps: UiHandlerDeps, vault: MemoryVaultStore): MemoryWindowView {
+  const scopes = windowScopes(deps, vault);
+  const selected = scopeAuthorized(PRIVATE_MEMORY_SCOPE, scopes)
+    ? readStandingProfileForUser(vault, PRIVATE_MEMORY_SCOPE.userId, Date.now())
+    : undefined;
+  return {
+    scopes,
+    profile: (selected?.profile.entries ?? []).map(({ id, text, pinned }) => ({
+      memoryId: id,
+      text,
+      pinned,
+    })),
+    profileDecodedCount: selected?.decodedCount ?? 0,
+  };
+}
+
+function listWindowCandidates(
+  vault: MemoryVaultStore,
+  options: ListAcrossScopesOptions,
+  scopes: readonly MemoryScope[],
+): readonly MemoryRecord[] {
+  const personal = listMemoryCandidates(
+    vault,
+    options,
+    scopes.filter((scope) => scope.kind === "user"),
+  );
+  const statuses = options.statuses ?? [];
+  if (statuses.length > 0 && !statuses.includes("proposed")) return personal;
+  const proposals = listMemoryCandidates(
+    vault,
+    { ...options, statuses: ["proposed"] },
+    scopes.filter((scope) => scope.kind !== "user"),
+  );
+  return [...personal, ...proposals];
+}
+
+function readMemoryListPage(
+  vault: MemoryVaultStore,
+  params: LegacyListParams,
+  scopes: readonly MemoryScope[] | undefined,
+  view?: MemoryWindowView,
+): MemoryCenterPage & Pick<VaultSelectionCounts, "metadataMatchCount" | "listDecodedCount"> {
+  const { query, limit, offset } = params;
+  const scopeKinds = params.scopeKinds as readonly MemoryScopeKind[];
+  const type = params.types as readonly MemoryType[];
+  const status = params.statuses as readonly MemoryStatus[];
+  const sensitivity = params.sensitivities as readonly MemorySensitivity[];
+  if (query === undefined) {
+    const profileIds = new Set(view?.profile.map((entry) => entry.memoryId));
+    const page = vault.listMemoryCenterPage({
+      scopeKinds,
+      type,
+      status,
+      sensitivity,
+      limit,
+      offset,
+      ...(scopes === undefined ? {} : { scopes }),
+      ...(view === undefined
+        ? {}
+        : {
+            includeRecord: (record): boolean => windowRecord(record) && !profileIds.has(record.id),
+          }),
+    });
+    return { ...page, metadataMatchCount: page.total, listDecodedCount: page.memories.length };
+  }
+  const filters = { scopeKinds, types: type, statuses: status, sensitivities: sensitivity };
+  const candidates =
+    view === undefined
+      ? listMemoryCandidates(vault, filters, scopes)
+      : listWindowCandidates(vault, filters, view.scopes);
+  const matches = sortMemories(candidates.filter((record) => memoryMatchesQuery(record, query)));
+  return {
+    memories: matches.slice(offset, offset + limit),
+    total: matches.length,
+    metadataMatchCount: candidates.length,
+    listDecodedCount: candidates.length,
+  };
+}
+
 function handleLegacyMemories(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   params: LegacyListParams,
+  personal: boolean,
 ): RouteResult {
-  const { scopeKinds, types, statuses, sensitivities, query, limit, offset } = params;
-  if (query === undefined) {
-    const page = vault.listMemoryCenterPage({
-      scopeKinds: scopeKinds as readonly MemoryScopeKind[],
-      type: types as readonly MemoryType[],
-      status: statuses as readonly MemoryStatus[],
-      sensitivity: sensitivities as readonly MemorySensitivity[],
-      limit,
-      offset,
-    });
-    const memories = redactMemories(deps, page.memories);
-    logVaultRecordSelection(ctx, "list", page.total, page.memories.length);
-    return {
-      status: 200,
-      body: { memories, total: page.total, limit, offset },
-    };
-  }
-  const candidates = listMemoryCandidates(vault, {
-    ...(scopeKinds.length > 0 ? { scopeKinds: scopeKinds as readonly MemoryScopeKind[] } : {}),
-    ...(types.length > 0 ? { types: types as readonly MemoryType[] } : {}),
-    ...(statuses.length > 0 ? { statuses: statuses as readonly MemoryStatus[] } : {}),
-    ...(sensitivities.length > 0
-      ? { sensitivities: sensitivities as readonly MemorySensitivity[] }
-      : {}),
+  const view = personal ? personalMemoryView(deps, vault) : undefined;
+  const scopes = view?.scopes ?? deps.memoryAuthorization?.authorizedScopes();
+  const page = readMemoryListPage(vault, params, scopes, view);
+  logVaultRecordSelection(ctx, "list", {
+    metadataMatchCount: page.metadataMatchCount,
+    listDecodedCount: page.listDecodedCount,
+    profileDecodedCount: view?.profileDecodedCount ?? 0,
+    selectedCount: page.memories.length,
   });
-  const filtered = sortMemories(candidates.filter((record) => memoryMatchesQuery(record, query)));
-  const page = filtered.slice(offset, offset + limit);
-  const memories = redactMemories(deps, page);
-  logVaultRecordSelection(ctx, "list", candidates.length, page.length);
   return {
     status: 200,
-    body: { memories, total: filtered.length, limit, offset },
+    body: {
+      memories: redactMemories(deps, page.memories),
+      total: page.total,
+      limit: params.limit,
+      offset: params.offset,
+      ...(view === undefined ? {} : { profile: deps.redactor(view.profile) }),
+    },
   };
 }
 
@@ -780,8 +893,19 @@ export function handleListMemories(ctx: RouteContext, deps: UiHandlerDeps): Rout
   if (isRouteResult(params)) return params;
 
   try {
-    if (params.kind === "recent") return handleRecentMemories(deps, vault, params);
-    return handleLegacyMemories(ctx, deps, vault, params);
+    const personal = ctx.url.searchParams.get("view") === "personal";
+    if (personal && ctx.url.searchParams.get("summary") === "clear") {
+      const preview = windowClearPreview(deps, vault);
+      logVaultRecordSelection(ctx, "clear-preview", {
+        metadataMatchCount: preview.count,
+        listDecodedCount: 0,
+        profileDecodedCount: 0,
+        selectedCount: 0,
+      });
+      return { status: 200, body: preview };
+    }
+    if (params.kind === "recent") return handleRecentMemories(deps, vault, params, personal);
+    return handleLegacyMemories(ctx, deps, vault, params, personal);
   } catch (err) {
     const correlationId = handlerCorrelationId(ctx);
     if (err instanceof MemoryCaptureProjectionReadError) {
@@ -876,38 +1000,6 @@ export function handleListMemoryTombstones(ctx: RouteContext, deps: UiHandlerDep
   };
 }
 
-// ─── Handler: GET /api/memory/review-queue ────────────────────────────────────
-
-export function handleMemoryReviewQueue(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const vault = resolveVault(deps);
-  if (isRouteResult(vault)) return vault;
-
-  try {
-    const proposed = sortMemories(vault.listMemoryReviewQueue());
-    const memories = redactMemories(deps, proposed);
-    logVaultRecordSelection(ctx, "review-queue", proposed.length, proposed.length);
-    return {
-      status: 200,
-      body: {
-        memories,
-        total: proposed.length,
-      },
-    };
-  } catch (err) {
-    if (err instanceof MemoryStorageError) {
-      reportMemoryHandlerFailure(
-        deps,
-        handlerCorrelationId(ctx),
-        "memory.review-queue",
-        "memory-handlers.handleMemoryReviewQueue",
-        err,
-      );
-      return { status: 500, body: errorBody("MEMORY_ERROR", "Failed to load review queue.") };
-    }
-    throw err;
-  }
-}
-
 // ─── Handler: GET /api/memory/:id ─────────────────────────────────────────────
 
 export function handleGetMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
@@ -920,7 +1012,7 @@ export function handleGetMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteRe
   }
 
   try {
-    const record = vault.getMemory(id as MemoryId);
+    const record = vault.getMemory(id as MemoryId, deps.memoryAuthorization?.authorizedScopes());
     if (record === undefined) {
       return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
     }
@@ -1090,13 +1182,14 @@ function updateEditedMemory(
 
 function editCurrentMemoryVersion(
   ctx: RouteContext,
+  deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   id: MemoryId,
   input: EditInput,
 ): MemoryRecord | undefined {
   const attempts = input.expectedUpdatedAt === undefined ? MAX_MEMORY_EDIT_ATTEMPTS : 1;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const existing = vault.getMemory(id);
+    const existing = vault.getMemory(id, deps.memoryAuthorization?.authorizedScopes());
     if (existing === undefined) {
       logMemoryEditSettlement(ctx, attempt, "not-found");
       return undefined;
@@ -1125,12 +1218,18 @@ async function applyMemoryEdit(
   id: MemoryId,
   input: EditInput,
 ): Promise<RouteResult> {
-  const updated = editCurrentMemoryVersion(ctx, vault, id, input);
+  const updated = editCurrentMemoryVersion(ctx, deps, vault, id, input);
   if (updated === undefined) {
     return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   }
-  if (typeof input.newBody === "string" && input.newBody.trim().length > 0) {
+  if (
+    typeof input.newBody === "string" ||
+    (input.sensitivity !== undefined && updated.provenance.sensitivity !== "public")
+  ) {
     await refreshMemoryEmbeddingAfterBodyEdit(deps, vault, updated.id, updated.body);
+  }
+  if (!memoryWithinResponseGrant(deps, updated)) {
+    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   }
   return { status: 200, body: { memory: redactMemory(deps, updated) } };
 }
@@ -1167,152 +1266,158 @@ export async function handleEditMemory(
   }
 }
 
-// ─── Handler: POST /api/memory/:id/pin ────────────────────────────────────────
-
-export function handlePinMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const vault = resolveVault(deps);
-  if (isRouteResult(vault)) return vault;
-
-  const { id } = ctx.params;
-  if (id === undefined || id.length === 0) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "Memory id is required.") };
-  }
-
-  try {
-    const record = vault.getMemory(id as MemoryId);
-    if (record === undefined) {
-      return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-    }
-    buildPinOperation(record, {
-      reviewerId: reviewerIdForMemoryMutation(deps),
-      nowMs: Date.now(),
-    });
-    // Pinning also lifts an earlier removal from the standing profile (#4228).
-    const updated = vault.updateMemory(
-      id as MemoryId,
-      { pinned: true, tags: personMemoryTags(record.tags) },
-      Date.now(),
-    );
-    return { status: 200, body: { memory: redactMemory(deps, updated) } };
-  } catch (err) {
-    if (err instanceof GovernanceError) {
-      return {
-        status: err.code === "idempotent-noop" ? 409 : 400,
-        body: governanceErrorBody(err),
-      };
-    }
-    if (err instanceof MemoryStorageError) {
-      reportMemoryHandlerFailure(
-        deps,
-        handlerCorrelationId(ctx),
-        "memory.pin",
-        "memory-handlers.handlePinMemory",
-        err,
-      );
-      return { status: 500, body: errorBody("MEMORY_ERROR", "Failed to pin memory.") };
-    }
-    throw err;
-  }
+function correctedRecord(existing: MemoryRecord, input: EditInput, nowMs: number): MemoryRecord {
+  const successor = {
+    ...existing,
+    ...buildEditPatch(input, existing),
+    id: randomUUID() as MemoryId,
+    createdAt: nowMs,
+    updatedAt: nowMs,
+    validity: { ...existing.validity, validFrom: Math.max(nowMs, existing.validity.validFrom) },
+  };
+  delete successor.payload;
+  delete successor.staleReason;
+  return successor;
 }
 
-// ─── Handler: POST /api/memory/:id/unpin ──────────────────────────────────────
-
-export function handleUnpinMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const vault = resolveVault(deps);
-  if (isRouteResult(vault)) return vault;
-
-  const { id } = ctx.params;
-  if (id === undefined || id.length === 0) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "Memory id is required.") };
+async function commitMemoryCorrection(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  existing: MemoryRecord,
+  input: EditInput,
+): Promise<RouteResult> {
+  const reason = "The person corrected this memory.";
+  const nowMs = Math.max(Date.now(), existing.updatedAt + 1);
+  if (existing.validity.validUntil !== undefined && nowMs >= existing.validity.validUntil) {
+    logMemoryEditSettlement(ctx, 1, "conflict");
+    return changedMemoryResult();
   }
-
-  try {
-    const record = vault.getMemory(id as MemoryId);
-    if (record === undefined) {
-      return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-    }
-    buildUnpinOperation(record, {
-      reviewerId: reviewerIdForMemoryMutation(deps),
-      nowMs: Date.now(),
-    });
-    // Unpinning takes the fact out of the standing profile until it is pinned again (#4228).
-    const updated = vault.updateMemory(
-      id as MemoryId,
-      { pinned: false, tags: [...personMemoryTags(record.tags), PROFILE_EXCLUDED_MEMORY_TAG] },
-      Date.now(),
-    );
-    return { status: 200, body: { memory: redactMemory(deps, updated) } };
-  } catch (err) {
-    if (err instanceof GovernanceError) {
-      return {
-        status: err.code === "idempotent-noop" ? 409 : 400,
-        body: governanceErrorBody(err),
-      };
-    }
-    if (err instanceof MemoryStorageError) {
-      reportMemoryHandlerFailure(
-        deps,
-        handlerCorrelationId(ctx),
-        "memory.unpin",
-        "memory-handlers.handleUnpinMemory",
-        err,
-      );
-      return { status: 500, body: errorBody("MEMORY_ERROR", "Failed to unpin memory.") };
-    }
-    throw err;
+  const candidate = correctedRecord(existing, input, nowMs);
+  const { record } = supersedeMemoryFact(
+    vault,
+    candidate,
+    existing,
+    {
+      status: "accepted",
+      updatedAt: input.expectedUpdatedAt ?? existing.updatedAt,
+    },
+    reason,
+  );
+  logMemoryEditSettlement(ctx, 1, "updated");
+  recordMemoryAudit(
+    { evidenceStore: deps.evidenceStore, redactString: currentAuditRedactString(deps) },
+    {
+      schemaVersion: "1",
+      kind: "memory:superseded",
+      eventId: randomUUID(),
+      occurredAt: record.createdAt,
+      initiatorSurface: "memory-center",
+      summary: reason,
+      oldMemoryId: existing.id,
+      newMemoryId: record.id,
+      scope: record.scope,
+    },
+  );
+  await embedAndStoreMemory(deps, vault, record.id, record.body);
+  if (!memoryWithinResponseGrant(deps, record)) {
+    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
   }
+  return {
+    status: 201,
+    body: { correction: redactMemory(deps, record), originalMemoryId: existing.id },
+  };
 }
 
-// ─── Handler: POST /api/memory/:id/archive ────────────────────────────────────
-
-function archiveReason(body: Record<string, unknown>): string {
-  const rawReason = typeof body.reason === "string" ? body.reason : undefined;
-  return sanitizeMemoryStatusMutationReason(rawReason, "archived-by-user");
-}
-
-export async function handleArchiveMemory(
+export async function handleCorrectMemory(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const request = await readMemoryBodyRequest(ctx, deps);
   if (isRouteResult(request)) return request;
   const { vault, id, body } = request;
-  const reason = archiveReason(body);
-
-  try {
-    const record = vault.getMemory(id);
-    if (record === undefined) {
-      return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-    }
-    buildArchiveOperation(
-      record,
-      { reviewerId: reviewerIdForMemoryMutation(deps), nowMs: Date.now() },
-      reason,
-    );
-    // KEIKO-0348: persist the (sanitised) archive reason on the record — before this
-    // wiring the field was validated and then discarded, leaving staleReason undefined
-    // and the archive event without operator context.
-    const updated = vault.updateMemory(id, { status: "archived", staleReason: reason }, Date.now());
-    return { status: 200, body: { memory: redactMemory(deps, updated) } };
-  } catch (err) {
-    if (err instanceof GovernanceError) {
-      return {
-        status: 400,
-        body: governanceErrorBody(err),
-      };
-    }
-    if (err instanceof MemoryStorageError) {
-      reportMemoryHandlerFailure(
-        deps,
-        handlerCorrelationId(ctx),
-        "memory.archive",
-        "memory-handlers.handleArchiveMemory",
-        err,
-      );
-      return { status: 500, body: errorBody("MEMORY_ERROR", "Failed to archive memory.") };
-    }
-    throw err;
+  const input = parseEditInput(body);
+  if (isRouteResult(input)) return input;
+  const existing = vault.getMemory(id);
+  if (existing === undefined)
+    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
+  if (!scopeAuthorized(existing.scope, authorizedMemoryScopes(deps, vault))) {
+    return forbiddenMemoryScopeResult();
   }
+  if (typeof input.newBody !== "string" || input.newBody.trim() === existing.body.trim()) {
+    return { status: 400, body: errorBody("BAD_REQUEST", "Enter a new wording for this memory.") };
+  }
+  try {
+    return await commitMemoryCorrection(ctx, deps, vault, existing, input);
+  } catch (error) {
+    if (error instanceof MemoryStoragePreconditionError)
+      logMemoryEditSettlement(ctx, 1, "conflict");
+    return memoryMutationErrorBody(
+      deps,
+      handlerCorrelationId(ctx),
+      "memory.correct",
+      error,
+      "Failed to correct memory.",
+    );
+  }
+}
+
+// ─── Handlers: POST /api/memory/:id/pin and /unpin ────────────────────────────
+
+function updateMemoryPin(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  id: MemoryId,
+  pinned: boolean,
+): RouteResult {
+  const record = vault.getMemory(id, deps.memoryAuthorization?.authorizedScopes());
+  if (record === undefined) {
+    return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
+  }
+  const buildOperation = pinned ? buildPinOperation : buildUnpinOperation;
+  buildOperation(record, { reviewerId: reviewerIdForMemoryMutation(deps), nowMs: Date.now() });
+  // Unpinning takes the fact out of the standing profile until the person pins it again (#4228).
+  const personTags = personMemoryTags(record.tags);
+  const tags = pinned ? personTags : [...personTags, PROFILE_EXCLUDED_MEMORY_TAG];
+  const updated = vault.updateMemory(id, { pinned, tags }, Date.now());
+  return { status: 200, body: { memory: redactMemory(deps, updated) } };
+}
+
+function setMemoryPinned(ctx: RouteContext, deps: UiHandlerDeps, pinned: boolean): RouteResult {
+  const vault = resolveVault(deps);
+  if (isRouteResult(vault)) return vault;
+  const id = memoryIdFromParams(ctx);
+  if (isRouteResult(id)) return id;
+  try {
+    return updateMemoryPin(deps, vault, id, pinned);
+  } catch (err) {
+    if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
+    if (err instanceof GovernanceError) {
+      return err.code === "idempotent-noop"
+        ? changedMemoryResult()
+        : { status: 400, body: governanceErrorBody(err) };
+    }
+    if (!(err instanceof MemoryStorageError)) throw err;
+    const { operation, handler } = pinned
+      ? { operation: "pin", handler: "handlePinMemory" }
+      : { operation: "unpin", handler: "handleUnpinMemory" };
+    reportMemoryHandlerFailure(
+      deps,
+      handlerCorrelationId(ctx),
+      `memory.${operation}`,
+      `memory-handlers.${handler}`,
+      err,
+    );
+    return { status: 500, body: errorBody("MEMORY_ERROR", `Failed to ${operation} memory.`) };
+  }
+}
+
+export function handlePinMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+  return setMemoryPinned(ctx, deps, true);
+}
+
+export function handleUnpinMemory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
+  return setMemoryPinned(ctx, deps, false);
 }
 
 // ─── Handler: POST /api/memory/:id/forget + POST /api/memory/forget ───────────
@@ -1326,8 +1431,16 @@ interface DestructiveInput {
   readonly reason: MemoryForgetReason;
 }
 
+type RevisionedForgetSelector = ForgetSelector & { readonly expectedUpdatedAt?: number };
+type MemoryWindowForgetSelector =
+  | RevisionedForgetSelector
+  | {
+      readonly kind: "all-in-window";
+      readonly expectedRevision: string;
+    };
+
 interface ForgetSelectionInput extends DestructiveInput {
-  readonly selector: ForgetSelector;
+  readonly selector: MemoryWindowForgetSelector;
 }
 
 function parseDestructiveInput(raw: Record<string, unknown>): DestructiveInput | RouteResult {
@@ -1438,6 +1551,22 @@ function parseForgetSelectionInput(
 ): ForgetSelectionInput | RouteResult {
   const destructive = parseDestructiveInput(raw);
   if (isRouteResult(destructive)) return destructive;
+  if (isRecord(raw.selector) && raw.selector.kind === "all-in-window") {
+    if (Object.keys(raw.selector).length !== 1) {
+      return {
+        status: 400,
+        body: errorBody("BAD_REQUEST", "The whole-window selector takes no filters."),
+      };
+    }
+    const expectedRevision = raw.expectedRevision;
+    if (typeof expectedRevision !== "string" || !/^[a-f0-9]{64}$/u.test(expectedRevision)) {
+      return {
+        status: 400,
+        body: errorBody("BAD_REQUEST", "The clear preview revision is required."),
+      };
+    }
+    return { ...destructive, selector: { kind: "all-in-window", expectedRevision } };
+  }
   const selector = parseForgetSelector(raw.selector);
   if (isRouteResult(selector)) return selector;
   return { ...destructive, selector };
@@ -1461,8 +1590,9 @@ function authorizedScopeDigest(scopes: readonly MemoryScope[]): string {
   return createHash("sha256").update(JSON.stringify(keys), "utf8").digest("hex");
 }
 
-function selectorScope(selector: ForgetSelector): MemoryScope | undefined {
+function selectorScope(selector: MemoryWindowForgetSelector): MemoryScope | undefined {
   switch (selector.kind) {
+    case "all-in-window":
     case "by-id":
       return undefined;
     case "by-scope":
@@ -1556,7 +1686,8 @@ function withEarlierValues(
   caller: ForgetCaller,
 ): ForgetTargets | RouteResult {
   const [record] = selected;
-  if (record === undefined) return { records: selected, crossScopeSkipped: 0 };
+  if (record === undefined || record.status === "proposed")
+    return { records: selected, crossScopeSkipped: 0 };
   const history = earlierValues(vault, record);
   if (hasStoredSuccessor(vault, record, history.records)) {
     return { records: selected, crossScopeSkipped: 0 };
@@ -1565,7 +1696,7 @@ function withEarlierValues(
     return {
       status: 409,
       body: errorBody(
-        "GOVERNANCE_ERROR",
+        "MEMORY_LINEAGE_LIMIT",
         "The history of this memory is too long to forget in one step.",
       ),
     };
@@ -1582,10 +1713,28 @@ interface ForgetCandidates {
   readonly scopeKind: MemoryScopeKind | undefined;
 }
 
+function forgetLookupFailure(
+  result: RouteResult,
+  expectedUpdatedAt: number | undefined,
+): RouteResult {
+  return result.status === 404 && expectedUpdatedAt !== undefined ? changedMemoryResult() : result;
+}
+
+function hasExpectedForgetRevision(
+  selector: RevisionedForgetSelector,
+  record: MemoryRecord | undefined,
+): boolean {
+  return (
+    selector.kind !== "by-id" ||
+    selector.expectedUpdatedAt === undefined ||
+    record?.updatedAt === selector.expectedUpdatedAt
+  );
+}
+
 // The records a selector reaches, or why the caller may not forget them.
 function authorizedForgetCandidates(
   vault: MemoryVaultStore,
-  selector: ForgetSelector,
+  selector: RevisionedForgetSelector,
   authorizedScopes: readonly MemoryScope[],
 ): ForgetCandidates | ForgetRefusal {
   const requestedScope = selectorScope(selector);
@@ -1593,10 +1742,18 @@ function authorizedForgetCandidates(
     return { route: forbiddenMemoryScopeResult(), scopeKind: requestedScope.kind };
   }
   const records = listForgetCandidates(vault, selector);
-  if (isRouteResult(records)) return { route: records, scopeKind: requestedScope?.kind };
+  if (isRouteResult(records)) {
+    return {
+      route: forgetLookupFailure(records, selector.expectedUpdatedAt),
+      scopeKind: requestedScope?.kind,
+    };
+  }
   const scopeKind = requestedScope?.kind ?? records[0]?.scope.kind;
   if (records.some((record) => !scopeAuthorized(record.scope, authorizedScopes))) {
     return { route: forbiddenMemoryScopeResult(), scopeKind };
+  }
+  if (!hasExpectedForgetRevision(selector, records[0])) {
+    return { route: changedMemoryResult(), scopeKind };
   }
   return { records, scopeKind };
 }
@@ -1604,12 +1761,18 @@ function authorizedForgetCandidates(
 function selectForgetTargets(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
-  selector: ForgetSelector,
+  selector: MemoryWindowForgetSelector,
   caller: ForgetCaller,
   nowMs: number,
 ): ForgetTargets | ForgetRefusal {
-  const authorizedScopes = authorizedMemoryScopes(deps, vault);
-  const found = authorizedForgetCandidates(vault, selector, authorizedScopes);
+  if (selector.kind === "all-in-window") {
+    const scopes = windowScopes(deps, vault);
+    const records = listWindowCandidates(vault, {}, scopes).filter(
+      (record) => record.status !== "forgotten",
+    );
+    return { records, crossScopeSkipped: 0 };
+  }
+  const found = authorizedForgetCandidates(vault, selector, authorizedMemoryScopes(deps, vault));
   if (isForgetRefusal(found)) return found;
   const { records, scopeKind } = found;
   // Pinning protects a fact from a sweep by scope or type and from a Chat's word match. An entry the
@@ -1631,25 +1794,63 @@ function selectForgetTargets(
 // words, so that naming is the acknowledgement the governance layer demands for an archived record
 // (the entry and its archived history). A sweep names no entry and acknowledges none.
 function acknowledgedArchivedIds(
-  selector: ForgetSelector,
+  acknowledged: boolean,
   targets: readonly MemoryRecord[],
 ): MemoryId[] {
-  if (selector.kind !== "by-id") return [];
+  if (!acknowledged) return [];
   return targets.filter((record) => record.status === "archived").map((record) => record.id);
+}
+
+function deleteSelectedMemories(
+  vault: MemoryVaultStore,
+  targets: readonly MemoryRecord[],
+  operations: ReturnType<typeof buildForgetOperations>,
+  forgetterSurface: string,
+  assertSelection?: () => void,
+): void {
+  // The vault keeps the chain whole: a forgotten history row's earlier values stay linked to the
+  // newer ones, whichever selector removed it.
+  const versions = new Map(
+    targets.map(({ id, scope, status, updatedAt }) => [
+      id,
+      { expected: { scope, status, updatedAt } },
+    ]),
+  );
+  vault.deleteMemories(
+    operations.map((operation) => ({
+      id: operation.memoryId,
+      ...versions.get(operation.memoryId),
+      options: {
+        tombstone: true,
+        reviewerId: operation.reviewerId,
+        reason: operation.reason,
+        forgetterSurface: forgetterSurface,
+        nowMs: operation.forgottenAt,
+      },
+    })),
+    assertSelection,
+  );
 }
 
 function executeForgetSelection(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
-  selector: ForgetSelector,
+  selector: MemoryWindowForgetSelector,
   reason: MemoryForgetReason,
   caller: ForgetCaller,
 ): ForgetDone | ForgetRefusal {
   const nowMs = Date.now();
+  const assertClear =
+    selector.kind === "all-in-window"
+      ? (): void => {
+          assertWindowClearRevision(deps, vault, selector.expectedRevision);
+        }
+      : undefined;
+  assertClear?.();
   const selected = selectForgetTargets(deps, vault, selector, caller, nowMs);
   if (isForgetRefusal(selected)) return selected;
   const { records: targets, crossScopeSkipped } = selected;
-  const scopeKind = targets[0]?.scope.kind;
+  const scopeKind = selector.kind === "all-in-window" ? undefined : targets[0]?.scope.kind;
   let operations: ReturnType<typeof buildForgetOperations>;
   try {
     operations = buildForgetOperations(
@@ -1658,27 +1859,17 @@ function executeForgetSelection(
       {
         reason,
         writeTombstone: true,
-        acknowledgedArchivedMemoryIds: acknowledgedArchivedIds(selector, targets),
+        acknowledgedArchivedMemoryIds: acknowledgedArchivedIds(
+          selector.kind === "by-id" || selector.kind === "all-in-window",
+          targets,
+        ),
       },
     );
   } catch (error) {
     if (!(error instanceof GovernanceError)) throw error;
     return { route: { status: 400, body: governanceErrorBody(error) }, scopeKind };
   }
-  // The vault keeps the chain whole: a forgotten history row's earlier values stay linked to the
-  // newer ones, whichever selector removed it.
-  vault.deleteMemories(
-    operations.map((operation) => ({
-      id: operation.memoryId,
-      options: {
-        tombstone: true,
-        reviewerId: operation.reviewerId,
-        reason: operation.reason,
-        forgetterSurface: caller.forgetterSurface,
-        nowMs: operation.forgottenAt,
-      },
-    })),
-  );
+  deleteSelectedMemories(vault, targets, operations, caller.forgetterSurface, assertClear);
   return {
     memoryIds: operations.map((operation) => operation.memoryId),
     scopeKind,
@@ -1690,7 +1881,8 @@ function executeForgetSelection(
 // with 400 or 404 by the route, so it is `refused` or `not-found`; only a technical fault is
 // `failed` (#4223).
 function forgetFailureOutcome(error: unknown): "refused" | "not-found" | "failed" {
-  if (error instanceof GovernanceError) return "refused";
+  if (error instanceof GovernanceError || error instanceof MemoryStoragePreconditionError)
+    return "refused";
   if (error instanceof MemoryStorageError && error.code === "not-found") return "not-found";
   return "failed";
 }
@@ -1718,19 +1910,15 @@ const NOTHING_FORGOTTEN = {
 function forgetFromMemoryWindow(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
-  selector: ForgetSelector,
+  selector: MemoryWindowForgetSelector,
   reason: MemoryForgetReason,
   correlationId: string,
 ): { readonly memoryIds: readonly MemoryId[] } | RouteResult {
   const line = { surface: "memory-center", selectorKind: selector.kind } as const;
   try {
-    const result = executeForgetSelection(
-      deps,
-      vault,
-      selector,
-      reason,
-      MEMORY_WINDOW_FORGET_CALLER,
-    );
+    const result = executeForgetSelection(deps, vault, selector, reason, {
+      ...MEMORY_WINDOW_FORGET_CALLER,
+    });
     if (isForgetRefusal(result)) {
       const detail = { ...line, ...NOTHING_FORGOTTEN, scopeKind: result.scopeKind };
       logExplicitMemoryForget(forgetRouteOutcome(result.route), correlationId, detail);
@@ -1740,7 +1928,7 @@ function forgetFromMemoryWindow(
     logExplicitMemoryForget("forgotten", correlationId, {
       ...line,
       scopeKind: result.scopeKind,
-      tombstoneWritten: true,
+      tombstoneWritten: count > 0,
       forgottenCount: count,
       tombstoneCount: count,
       ...skippedField(result),
@@ -1773,6 +1961,13 @@ function formatForgetBody(memoryIds: readonly MemoryId[]): Record<string, unknow
   };
 }
 
+function changedMemoryResult(): RouteResult {
+  return {
+    status: 409,
+    body: errorBody("CONFLICT", "The selected memory changed. Refresh and try again."),
+  };
+}
+
 function memoryMutationErrorBody(
   deps: UiHandlerDeps,
   correlationId: string,
@@ -1780,6 +1975,7 @@ function memoryMutationErrorBody(
   err: unknown,
   fallbackMessage: string,
 ): RouteResult {
+  if (err instanceof MemoryStoragePreconditionError) return changedMemoryResult();
   if (err instanceof GovernanceError) {
     return { status: 400, body: governanceErrorBody(err) };
   }
@@ -1966,6 +2162,7 @@ export async function forgetStatementNotLearned(
 interface ForgetByIdRequest {
   readonly vault: MemoryVaultStore;
   readonly id: MemoryId;
+  readonly selector: RevisionedForgetSelector;
   readonly reason: MemoryForgetReason;
   readonly correlationId: string;
 }
@@ -1982,9 +2179,19 @@ async function readForgetByIdRequest(
   if (isRouteResult(request)) return logMemoryWindowForgetEarlyExit(request, correlationId);
   const input = parseDestructiveInput(request.body);
   if (isRouteResult(input)) return logMemoryWindowForgetEarlyExit(input, correlationId);
+  const expectedUpdatedAt = request.body.expectedUpdatedAt;
+  if (!isOptionalEditRevision(expectedUpdatedAt)) {
+    const body = errorBody("BAD_REQUEST", "Invalid memory revision.", correlationId);
+    return logMemoryWindowForgetEarlyExit({ status: 400, body }, correlationId);
+  }
   const auditReady = preflightPrivacyCriticalAudit(deps, correlationId);
   if (auditReady !== undefined) return logMemoryWindowForgetEarlyExit(auditReady, correlationId);
-  return { vault: request.vault, id: request.id, reason: input.reason, correlationId };
+  const selector: RevisionedForgetSelector = {
+    kind: "by-id",
+    memoryId: request.id,
+    ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+  };
+  return { vault: request.vault, id: request.id, selector, reason: input.reason, correlationId };
 }
 
 export async function handleForgetMemory(
@@ -1993,16 +2200,10 @@ export async function handleForgetMemory(
 ): Promise<RouteResult> {
   const request = await readForgetByIdRequest(ctx, deps);
   if (isRouteResult(request)) return request;
-  const { vault, id, reason, correlationId } = request;
+  const { vault, selector, reason, correlationId } = request;
 
   try {
-    const result = forgetFromMemoryWindow(
-      deps,
-      vault,
-      { kind: "by-id", memoryId: id },
-      reason,
-      correlationId,
-    );
+    const result = forgetFromMemoryWindow(deps, vault, selector, reason, correlationId);
     if (isRouteResult(result)) return result;
     return { status: 200, body: formatForgetBody(result.memoryIds) };
   } catch (err) {
@@ -2059,16 +2260,10 @@ export async function handleDeleteMemory(
 ): Promise<RouteResult> {
   const request = await readForgetByIdRequest(ctx, deps);
   if (isRouteResult(request)) return request;
-  const { vault, id, reason, correlationId } = request;
+  const { vault, id, selector, reason, correlationId } = request;
 
   try {
-    const result = forgetFromMemoryWindow(
-      deps,
-      vault,
-      { kind: "by-id", memoryId: id },
-      reason,
-      correlationId,
-    );
+    const result = forgetFromMemoryWindow(deps, vault, selector, reason, correlationId);
     if (isRouteResult(result)) return result;
     return {
       status: 200,
@@ -2090,68 +2285,6 @@ export async function handleDeleteMemory(
   }
 }
 
-// ─── Handler: POST /api/memory/conflicts/resolve ──────────────────────────────
-
-interface ConflictResolutionInput {
-  readonly winner: MemoryId;
-  readonly losers: readonly MemoryId[];
-  readonly reason: MemoryStatusMutationReason;
-}
-
-function uniqueIds(ids: readonly MemoryId[]): readonly MemoryId[] {
-  return ids.filter((id, index) => ids.indexOf(id) === index);
-}
-
-function parseConflictResolutionInput(
-  raw: Record<string, unknown>,
-): ConflictResolutionInput | RouteResult {
-  if (typeof raw.winner !== "string" || raw.winner.trim().length === 0) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "winner must be a non-empty string.") };
-  }
-  if (
-    !Array.isArray(raw.losers) ||
-    raw.losers.length === 0 ||
-    !raw.losers.every((id): id is string => typeof id === "string" && id.trim().length > 0)
-  ) {
-    return {
-      status: 400,
-      body: errorBody("BAD_REQUEST", "losers must be a non-empty string array."),
-    };
-  }
-  const reason = sanitizeMemoryStatusMutationReason(
-    typeof raw.reason === "string" ? raw.reason : undefined,
-    "conflict-resolved",
-  );
-  const winner = raw.winner as MemoryId;
-  const losers = raw.losers.map((id) => id as MemoryId);
-  if (uniqueIds([winner, ...losers]).length !== 1 + losers.length) {
-    return {
-      status: 400,
-      body: errorBody("BAD_REQUEST", "winner and losers must be unique memory ids."),
-    };
-  }
-  return {
-    winner,
-    losers,
-    reason,
-  };
-}
-
-function loadConflictMemories(
-  vault: MemoryVaultStore,
-  input: ConflictResolutionInput,
-): readonly MemoryRecord[] | RouteResult {
-  const records: MemoryRecord[] = [];
-  for (const id of uniqueIds([input.winner, ...input.losers])) {
-    const record = vault.getMemory(id);
-    if (record === undefined) {
-      return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-    }
-    records.push(record);
-  }
-  return records;
-}
-
 function scopeKey(scope: MemoryScope): string {
   switch (scope.kind) {
     case "user":
@@ -2164,873 +2297,6 @@ function scopeKey(scope: MemoryScope): string {
       return `workflow:${scope.workflowDefinitionId}`;
     case "global":
       return "global";
-  }
-}
-
-function validateConflictPairForResolution(winner: MemoryRecord, loser: MemoryRecord): void {
-  if (winner.type !== loser.type || scopeKey(winner.scope) !== scopeKey(loser.scope)) {
-    throw new GovernanceError(
-      "invalid-resolution",
-      "conflict resolution requires memories with the same scope and type",
-    );
-  }
-  const conflict = detectConflictPair(winner, loser);
-  if (!conflict.hasConflict) {
-    throw new GovernanceError(
-      "invalid-resolution",
-      "conflict resolution requires an actual detected conflict",
-    );
-  }
-}
-
-function validateConflictResolutionMemories(
-  memories: readonly MemoryRecord[],
-  input: ConflictResolutionInput,
-): void {
-  const winner = findMemoryById(memories, input.winner);
-  if (winner === undefined) {
-    throw new GovernanceError("invalid-resolution", "winner is not loaded");
-  }
-  for (const loserId of input.losers) {
-    const loser = findMemoryById(memories, loserId);
-    if (loser === undefined) {
-      throw new GovernanceError("invalid-resolution", "loser is not loaded");
-    }
-    validateConflictPairForResolution(winner, loser);
-  }
-}
-
-function buildEdgeFromSupersession(supersession: MemorySupersession): MemoryEdge {
-  return {
-    id: randomUUID() as MemoryEdgeId,
-    schemaVersion: "1",
-    fromMemoryId: supersession.oldMemoryId,
-    toMemoryId: supersession.newMemoryId,
-    kind: supersession.edgeKind,
-    createdAt: supersession.supersededAt,
-    provenanceSummary: supersession.reason,
-  };
-}
-
-function findMemoryById(memories: readonly MemoryRecord[], id: MemoryId): MemoryRecord | undefined {
-  return memories.find((memory) => memory.id === id);
-}
-
-function persistConflictTransitions(
-  vault: MemoryVaultStore,
-  resolution: ReturnType<typeof buildConflictTransitions>,
-  reason: string,
-): void {
-  // Bi-temporal-lite (#204, C1) deliberately does NOT apply here. `buildConflictTransitions` moves
-  // every loser to `conflicted`, and MEMORY_STATUS_TRANSITIONS lets `conflicted` return to
-  // `accepted` — closing the belief window would assert that the belief ended, which is false for a
-  // record still open to rehabilitation. The window is closed only where supersession is monotonic:
-  // the correction-acceptance path (`buildCorrectionAcceptanceUpdates`, which calls
-  // `supersededValidity`). If conflict resolution ever starts emitting a `superseded` transition,
-  // that transition must close the window here at the same time.
-  for (const transition of resolution.statusTransitions) {
-    vault.updateMemory(
-      transition.memoryId,
-      { status: transition.to, staleReason: reason },
-      transition.transitionedAt,
-    );
-  }
-}
-
-function persistConflictSupersessions(
-  vault: MemoryVaultStore,
-  deps: UiHandlerDeps,
-  memories: readonly MemoryRecord[],
-  supersessions: readonly MemorySupersession[],
-  nowMs: number,
-): readonly MemoryEdgeId[] {
-  const edgeIds: MemoryEdgeId[] = [];
-  for (const supersession of supersessions) {
-    const edge = vault.insertEdge(buildEdgeFromSupersession(supersession));
-    edgeIds.push(edge.id);
-    const loser = findMemoryById(memories, supersession.oldMemoryId);
-    const winner = findMemoryById(memories, supersession.newMemoryId);
-    if (loser === undefined || winner === undefined) continue;
-    recordSupersessionAudit(
-      deps,
-      loser,
-      winner,
-      nowMs,
-      "Conflict resolution linked losing memory to the selected winner.",
-    );
-  }
-  return edgeIds;
-}
-
-function executeConflictResolution(
-  vault: MemoryVaultStore,
-  deps: UiHandlerDeps,
-  input: ConflictResolutionInput,
-): Record<string, unknown> | RouteResult {
-  const memories = loadConflictMemories(vault, input);
-  if (isRouteResult(memories)) return memories;
-  validateConflictResolutionMemories(memories, input);
-  const nowMs = Date.now();
-  const resolution = buildConflictTransitions(
-    memories,
-    { winner: input.winner, losers: input.losers },
-    { reviewerId: reviewerIdForMemoryMutation(deps), nowMs },
-  );
-  persistConflictTransitions(vault, resolution, input.reason);
-  const edgeIds = persistConflictSupersessions(
-    vault,
-    deps,
-    memories,
-    resolution.supersessions,
-    nowMs,
-  );
-  // Outcome-driven forgetting (#204, O-V1): the winner proved more correct (utility 1), the losers
-  // proved wrong (utility 0). These bias the maintenance utility factor toward keeping the winner
-  // and forgetting the superseded losers.
-  vault.recordOutcome([input.winner], 1, nowMs);
-  vault.recordOutcome(input.losers, 0, nowMs);
-  return {
-    resolved: true,
-    winner: input.winner,
-    losers: input.losers,
-    supersessionEdgeIds: edgeIds,
-    transitions: resolution.statusTransitions,
-  };
-}
-
-export async function handleResolveMemoryConflict(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const vault = resolveVault(deps);
-  if (isRouteResult(vault)) return vault;
-
-  const outcome = await readJsonBody(ctx.req, ctx.correlationId);
-  if (outcome.kind === "rejected") return outcome.response;
-  const body = outcome.value;
-
-  const input = parseConflictResolutionInput(body);
-  if (isRouteResult(input)) return input;
-
-  try {
-    const result = executeConflictResolution(vault, deps, input);
-    if (isRouteResult(result)) return result;
-    return { status: 200, body: result };
-  } catch (err) {
-    return memoryMutationErrorBody(
-      deps,
-      handlerCorrelationId(ctx),
-      "memory.conflicts.resolve",
-      err,
-      "Failed to resolve conflict.",
-    );
-  }
-}
-
-// ─── Handler: POST /api/memory/:id/correct ────────────────────────────────────
-// A correction creates a new "proposed" correction-type memory and links it to the old one.
-
-function parseCorrectInput(raw: Record<string, unknown>): { correctedBody: string } | RouteResult {
-  const correctedBody = typeof raw.body === "string" ? raw.body.trim() : "";
-  if (correctedBody.length === 0) {
-    return {
-      status: 400,
-      body: errorBody("BAD_REQUEST", "body must be a non-empty string for the corrected memory."),
-    };
-  }
-  return { correctedBody };
-}
-
-function buildCorrectionRecord(
-  proposal: MemoryProposal,
-  id: MemoryId,
-  nowMs: number,
-): MemoryRecord {
-  // Note: exactOptionalPropertyTypes is on — omit staleReason rather than assigning undefined.
-  const base = {
-    id,
-    schemaVersion: "1",
-    scope: proposal.scope,
-    type: proposal.type,
-    body: proposal.body,
-    provenance: proposal.provenance,
-    validity: proposal.validity,
-    status: proposal.initialStatus,
-    pinned: false,
-    tags: proposal.tags,
-    createdAt: nowMs,
-    updatedAt: nowMs,
-  } satisfies Omit<MemoryRecord, "payload" | "retentionHint" | "staleReason">;
-  return {
-    ...base,
-    ...(proposal.payload === undefined ? {} : { payload: proposal.payload }),
-    ...(proposal.retentionHint === undefined ? {} : { retentionHint: proposal.retentionHint }),
-  };
-}
-
-function redactString(deps: UiHandlerDeps, value: string): string {
-  const redacted = deps.redactor(value);
-  return typeof redacted === "string" ? redacted : value;
-}
-
-function recordSupersessionAudit(
-  deps: UiHandlerDeps,
-  oldMemory: MemoryRecord,
-  newMemory: MemoryRecord,
-  nowMs: number,
-  summary: string,
-): void {
-  const event: MemoryAuditEvent = {
-    schemaVersion: "1",
-    kind: "memory:superseded",
-    eventId: randomUUID(),
-    occurredAt: nowMs,
-    initiatorSurface: "memory-center",
-    summary,
-    oldMemoryId: oldMemory.id,
-    newMemoryId: newMemory.id,
-    scope: oldMemory.scope,
-  };
-  recordMemoryAudit(
-    { evidenceStore: deps.evidenceStore, redactString: (value) => redactString(deps, value) },
-    event,
-  );
-}
-
-function auditEventCountForDay(deps: UiHandlerDeps, nowMs: number): number {
-  const json = deps.evidenceStore.get(auditRunIdFor(nowMs));
-  if (json === undefined) {
-    return 0;
-  }
-  try {
-    const parsed: unknown = JSON.parse(json);
-    return Array.isArray(parsed) ? parsed.length : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function recordCorrectionProposalAuditIfNeeded(
-  deps: UiHandlerDeps,
-  inserted: MemoryRecord,
-  nowMs: number,
-  countBeforeInsert: number,
-): void {
-  if (auditEventCountForDay(deps, nowMs) > countBeforeInsert) {
-    return;
-  }
-  const event: MemoryAuditEvent = {
-    schemaVersion: "1",
-    kind: "memory:proposed",
-    eventId: randomUUID(),
-    occurredAt: nowMs,
-    initiatorSurface: "memory-center",
-    summary: `memory ${inserted.id} correction proposed`,
-    memoryId: inserted.id,
-    scope: inserted.scope,
-  };
-  recordMemoryAudit(
-    { evidenceStore: deps.evidenceStore, redactString: (value) => redactString(deps, value) },
-    event,
-  );
-}
-
-// Split out of `handleCorrectMemory` (w4b, epic #3233) purely to keep the route handler under the
-// repository's 50-line function cap once its catch block gained `reportMemoryHandlerFailure` — no
-// behavior change, same statements in the same order.
-function executeCorrectMemory(
-  vault: MemoryVaultStore,
-  deps: UiHandlerDeps,
-  existing: MemoryRecord,
-  input: { readonly correctedBody: string },
-  id: string,
-): RouteResult {
-  const nowMs = Date.now();
-  const correctionId = randomUUID() as MemoryId;
-  const { proposal, supersession } = buildCorrection({
-    olderMemory: existing,
-    correctedBody: input.correctedBody,
-    context: { reviewerId: reviewerIdForMemoryMutation(deps), nowMs },
-    newProposalId: randomUUID() as MemoryProposalId,
-    newMemoryId: correctionId,
-  });
-  const auditCountBeforeInsert = auditEventCountForDay(deps, nowMs);
-  const inserted = vault.insertMemory(buildCorrectionRecord(proposal, correctionId, nowMs));
-  recordCorrectionProposalAuditIfNeeded(deps, inserted, nowMs, auditCountBeforeInsert);
-  // Bind the reviewer-selected predecessor while the correction is proposed, but do not claim a
-  // supersession before acceptance. The actual `supersedes` edge is committed atomically with the
-  // proposal/origin transition in acceptMemoryProposal.
-  vault.insertEdge({ ...buildEdgeFromSupersession(supersession), kind: "corrects" });
-  return {
-    status: 201,
-    body: { correction: redactMemory(deps, inserted), originalMemoryId: id },
-  };
-}
-
-export async function handleCorrectMemory(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const request = await readMemoryBodyRequest(ctx, deps);
-  if (isRouteResult(request)) return request;
-  const { vault, id, body } = request;
-
-  const input = parseCorrectInput(body);
-  if (isRouteResult(input)) return input;
-
-  try {
-    const existing = vault.getMemory(id);
-    if (existing === undefined) {
-      return { status: 404, body: errorBody("NOT_FOUND", "Memory not found.") };
-    }
-    return executeCorrectMemory(vault, deps, existing, input, id);
-  } catch (err) {
-    if (err instanceof GovernanceError) {
-      return { status: 400, body: governanceErrorBody(err) };
-    }
-    if (err instanceof MemoryStorageError) {
-      reportMemoryHandlerFailure(
-        deps,
-        handlerCorrelationId(ctx),
-        "memory.correct",
-        "memory-handlers.handleCorrectMemory",
-        err,
-      );
-      return { status: 500, body: errorBody("MEMORY_ERROR", "Failed to create correction.") };
-    }
-    throw err;
-  }
-}
-
-// ─── Handler: POST /api/memory/proposals/:id/accept ───────────────────────────
-
-function assertSupersedable(memory: MemoryRecord): void {
-  const check = checkStatusTransition(memory.status, "superseded");
-  if (!check.ok) {
-    throw new GovernanceError(
-      "illegal-status-transition",
-      check.reason ?? `illegal transition: ${memory.status} -> superseded`,
-    );
-  }
-}
-
-interface CorrectionSupersessionOrigin {
-  readonly original: MemoryRecord;
-  readonly binding?: MemoryEdge;
-}
-
-function loadBoundCorrectionOrigins(
-  vault: MemoryVaultStore,
-  proposal: MemoryRecord,
-): readonly CorrectionSupersessionOrigin[] {
-  if (proposal.type !== "correction") return [];
-  const bindings = vault
-    .listIncomingEdges(proposal.id)
-    .filter((edge) => edge.kind === "corrects" || edge.kind === "supersedes");
-  return bindings.map((binding) => {
-    const original = vault.getMemory(binding.fromMemoryId);
-    if (original === undefined) {
-      throw new GovernanceError("invalid-resolution", "correction origin memory is missing");
-    }
-    return { original, binding };
-  });
-}
-
-function acceptedCorrectionType(
-  origins: readonly CorrectionSupersessionOrigin[],
-): MemoryType | undefined {
-  if (origins.length === 0) return undefined;
-  const first = origins[0]?.original.type;
-  if (first === undefined) return undefined;
-  for (const origin of origins) {
-    if (origin.original.type !== first) {
-      throw new GovernanceError(
-        "invalid-resolution",
-        "correction origins must have the same memory type",
-      );
-    }
-    assertSupersedable(origin.original);
-  }
-  return first;
-}
-
-type CorrectionPredecessorFailureCode =
-  | "CORRECTION_PREDECESSOR_ALREADY_SUPERSEDED"
-  | "CORRECTION_PREDECESSOR_AMBIGUOUS"
-  | "CORRECTION_PREDECESSOR_FORBIDDEN"
-  | "CORRECTION_PREDECESSOR_MISSING"
-  | "CORRECTION_PREDECESSOR_STALE"
-  | "CORRECTION_PREDECESSOR_SELECTION_INVALID";
-
-function correctionPredecessorFailure(code: CorrectionPredecessorFailureCode): RouteResult {
-  const messages: Readonly<Record<CorrectionPredecessorFailureCode, string>> = {
-    CORRECTION_PREDECESSOR_ALREADY_SUPERSEDED:
-      "The selected predecessor has already been superseded. Reload and review the correction.",
-    CORRECTION_PREDECESSOR_AMBIGUOUS:
-      "Multiple predecessor memories match this correction. Select one predecessor before accepting.",
-    CORRECTION_PREDECESSOR_FORBIDDEN:
-      "The correction predecessor is outside the caller's authorized memory scope.",
-    CORRECTION_PREDECESSOR_MISSING:
-      "No eligible predecessor memory matches this correction. Reclassify or revise the proposal.",
-    CORRECTION_PREDECESSOR_STALE:
-      "The correction predecessor is no longer eligible. Reload and review the proposal.",
-    CORRECTION_PREDECESSOR_SELECTION_INVALID:
-      "The selected predecessor is not an eligible match for this correction.",
-  };
-  return {
-    status: code === "CORRECTION_PREDECESSOR_FORBIDDEN" ? 403 : 409,
-    body: errorBody(code, messages[code]),
-  };
-}
-
-function proposalStaleFailure(): RouteResult {
-  return {
-    status: 409,
-    body: errorBody(
-      "PROPOSAL_STALE",
-      "The proposal changed before it could be accepted. Reload it.",
-    ),
-  };
-}
-
-function correctionOriginFailure(origin: MemoryRecord): RouteResult | null {
-  if (origin.status === "superseded") {
-    return correctionPredecessorFailure("CORRECTION_PREDECESSOR_ALREADY_SUPERSEDED");
-  }
-  if (origin.status !== "accepted") {
-    return correctionPredecessorFailure("CORRECTION_PREDECESSOR_STALE");
-  }
-  return null;
-}
-
-function uniqueCorrectionOrigin(
-  matches: readonly MemoryRecord[],
-  selectedPredecessorId: MemoryId | undefined,
-): CorrectionSupersessionOrigin | RouteResult {
-  if (selectedPredecessorId !== undefined) {
-    const selected = matches.find((candidate) => candidate.id === selectedPredecessorId);
-    if (selected === undefined) {
-      return correctionPredecessorFailure("CORRECTION_PREDECESSOR_SELECTION_INVALID");
-    }
-    const failure = correctionOriginFailure(selected);
-    return failure ?? { original: selected };
-  }
-  const eligible = matches.filter((candidate) => candidate.status === "accepted");
-  const soleEligible = eligible[0];
-  if (eligible.length === 1 && soleEligible !== undefined) return { original: soleEligible };
-  if (eligible.length > 1) {
-    return correctionPredecessorFailure("CORRECTION_PREDECESSOR_AMBIGUOUS");
-  }
-  const superseded = matches.find((candidate) => candidate.status === "superseded");
-  return superseded === undefined
-    ? correctionPredecessorFailure("CORRECTION_PREDECESSOR_MISSING")
-    : correctionPredecessorFailure("CORRECTION_PREDECESSOR_ALREADY_SUPERSEDED");
-}
-
-function resolveCorrectionOrigins(
-  vault: MemoryVaultStore,
-  proposal: MemoryRecord,
-  selectedPredecessorId: MemoryId | undefined,
-): readonly CorrectionSupersessionOrigin[] | RouteResult {
-  if (proposal.type !== "correction") return [];
-  const bound = loadBoundCorrectionOrigins(vault, proposal);
-  if (bound.length > 1) {
-    return correctionPredecessorFailure("CORRECTION_PREDECESSOR_AMBIGUOUS");
-  }
-  if (bound.length === 1) {
-    const origin = bound[0];
-    if (origin === undefined) return correctionPredecessorFailure("CORRECTION_PREDECESSOR_MISSING");
-    if (selectedPredecessorId !== undefined && selectedPredecessorId !== origin.original.id) {
-      return correctionPredecessorFailure("CORRECTION_PREDECESSOR_SELECTION_INVALID");
-    }
-    const failure = correctionOriginFailure(origin.original);
-    return failure ?? [origin];
-  }
-  const resolved = uniqueCorrectionOrigin(
-    resolveMemoryTargetRecords(vault, proposal.body, proposal.scope),
-    selectedPredecessorId,
-  );
-  return isRouteResult(resolved) ? resolved : [resolved];
-}
-
-// An accepted correction takes its origins' place in the standing profile, or their removal from it.
-function correctionProfileSuccession(
-  proposal: MemoryRecord,
-  origins: readonly CorrectionSupersessionOrigin[],
-): Pick<MemoryBatchUpdate["patch"], "tags" | "retentionHint"> {
-  let successor: Pick<MemoryRecord, "tags" | "retentionHint"> = proposal;
-  for (const { original } of origins) {
-    successor = { ...successor, ...standingProfileSuccession(original, successor) };
-  }
-  const { tags, retentionHint } = successor;
-  return {
-    ...(tags === proposal.tags ? {} : { tags }),
-    ...(retentionHint === undefined || retentionHint === proposal.retentionHint
-      ? {}
-      : { retentionHint }),
-  };
-}
-
-function buildAcceptProposalPatch(
-  proposal: MemoryRecord,
-  origins: readonly CorrectionSupersessionOrigin[],
-  bodyOverride?: string,
-): MemoryBatchUpdate["patch"] {
-  const correctionType = acceptedCorrectionType(origins);
-  return {
-    status: "accepted",
-    ...(correctionType === undefined ? {} : { type: correctionType }),
-    ...(bodyOverride === undefined ? {} : { body: bodyOverride }),
-    ...correctionProfileSuccession(proposal, origins),
-  };
-}
-
-function buildCorrectionAcceptanceUpdates(
-  proposal: MemoryRecord,
-  acceptPatch: MemoryBatchUpdate["patch"],
-  origins: readonly CorrectionSupersessionOrigin[],
-  nowMs: number,
-): readonly MemoryBatchUpdate[] {
-  return [
-    {
-      id: proposal.id,
-      patch: acceptPatch,
-      nowMs,
-      expectedStatus: proposal.status,
-      expectedUpdatedAt: proposal.updatedAt,
-    },
-    ...origins.map(({ binding, original }) => {
-      // Bi-temporal-lite (#204, C1): close the superseded fact's belief window at acceptance time so
-      // it drops out of default retrieval and "as of date T" stays answerable. Additive — only when
-      // it forms a valid, non-extending interval.
-      const validity = supersededValidity(original, nowMs);
-      return {
-        id: original.id,
-        patch: {
-          status: "superseded" as const,
-          staleReason: binding?.provenanceSummary ?? "accepted correction",
-          ...(validity !== null ? { validity } : {}),
-        },
-        nowMs,
-        expectedStatus: original.status,
-        expectedUpdatedAt: original.updatedAt,
-      };
-    }),
-  ];
-}
-
-function correctionAcceptanceEdges(
-  proposal: MemoryRecord,
-  origins: readonly CorrectionSupersessionOrigin[],
-  nowMs: number,
-): readonly MemoryEdge[] {
-  return origins.flatMap(({ binding, original }) => {
-    if (binding?.kind === "supersedes") return [];
-    return [
-      {
-        id: randomUUID() as MemoryEdgeId,
-        schemaVersion: "1",
-        fromMemoryId: original.id,
-        toMemoryId: proposal.id,
-        kind: "supersedes" as const,
-        createdAt: nowMs,
-        provenanceSummary: binding?.provenanceSummary ?? "accepted correction",
-      },
-    ];
-  });
-}
-
-function recordCorrectionSupersessionAudits(
-  deps: UiHandlerDeps,
-  acceptedCorrection: MemoryRecord,
-  origins: readonly CorrectionSupersessionOrigin[],
-  nowMs: number,
-): void {
-  for (const { original } of origins) {
-    recordSupersessionAudit(
-      deps,
-      original,
-      acceptedCorrection,
-      nowMs,
-      "Accepted correction superseded the original memory.",
-    );
-  }
-}
-
-function ensureProposedMemory(existing: MemoryRecord | undefined): MemoryRecord | RouteResult {
-  if (existing === undefined) {
-    return { status: 404, body: errorBody("NOT_FOUND", "Memory proposal not found.") };
-  }
-  if (existing.status !== "proposed") {
-    return {
-      status: 409,
-      body: errorBody("CONFLICT", "Memory is not in proposed status."),
-    };
-  }
-  return existing;
-}
-
-interface CommittedCorrectionAcceptance {
-  readonly updated: MemoryRecord;
-  readonly nowMs: number;
-}
-
-function commitCorrectionAcceptance(
-  vault: MemoryVaultStore,
-  proposal: MemoryRecord,
-  origins: readonly CorrectionSupersessionOrigin[],
-  bodyOverride: string | undefined,
-): CommittedCorrectionAcceptance | RouteResult {
-  const nowMs = Date.now();
-  const acceptPatch = buildAcceptProposalPatch(proposal, origins, bodyOverride);
-  const updates = buildCorrectionAcceptanceUpdates(proposal, acceptPatch, origins, nowMs);
-  try {
-    const mutation = vault.applyGraphMutation({
-      preconditions: [
-        {
-          id: proposal.id,
-          expectedStatus: proposal.status,
-          expectedUpdatedAt: proposal.updatedAt,
-        },
-        ...origins.map((origin) => ({
-          id: origin.original.id,
-          expectedStatus: origin.original.status,
-          expectedUpdatedAt: origin.original.updatedAt,
-        })),
-      ],
-      updates,
-      edges: correctionAcceptanceEdges(proposal, origins, nowMs),
-    });
-    const updated = mutation.memories[0];
-    if (updated === undefined) {
-      throw new GovernanceError("invalid-resolution", "acceptance update produced no records");
-    }
-    return { updated, nowMs };
-  } catch (error) {
-    if (error instanceof MemoryStoragePreconditionError) {
-      if (error.memoryId === proposal.id) return proposalStaleFailure();
-      return correctionPredecessorFailure("CORRECTION_PREDECESSOR_STALE");
-    }
-    throw error;
-  }
-}
-
-function acceptMemoryProposal(
-  vault: MemoryVaultStore,
-  deps: UiHandlerDeps,
-  id: MemoryId,
-  input: AcceptMemoryProposalOptions,
-): RouteResult {
-  const existing = ensureProposedMemory(vault.getMemory(id));
-  if (isRouteResult(existing)) return existing;
-  const authorizedScopes = authorizedMemoryScopes(deps, vault);
-  if (!scopeAuthorized(existing.scope, authorizedScopes)) return forbiddenMemoryScopeResult();
-  const origins = resolveCorrectionOrigins(vault, existing, input.predecessorId);
-  if (isRouteResult(origins)) return origins;
-  if (origins.some((origin) => !scopeAuthorized(origin.original.scope, authorizedScopes))) {
-    return correctionPredecessorFailure("CORRECTION_PREDECESSOR_FORBIDDEN");
-  }
-  const committed = commitCorrectionAcceptance(vault, existing, origins, input.bodyOverride);
-  if (isRouteResult(committed)) return committed;
-  // Outcome-driven forgetting (#204, O-V1): acceptance is a positive retention outcome for the
-  // proposal; any origin it supersedes proved wrong (utility 0). Both feed the maintenance utility
-  // factor so the kept memory resists disuse decay and the corrected-away origin fades sooner.
-  vault.recordOutcome([id], 1, committed.nowMs);
-  const supersededOriginIds = origins.map((origin) => origin.original.id);
-  if (supersededOriginIds.length > 0) {
-    vault.recordOutcome(supersededOriginIds, 0, committed.nowMs);
-  }
-  recordCorrectionSupersessionAudits(deps, committed.updated, origins, committed.nowMs);
-  return {
-    status: 200,
-    body: {
-      memory: redactMemory(deps, committed.updated),
-      ...(supersededOriginIds.length > 0 && { supersededMemoryIds: supersededOriginIds }),
-    },
-  };
-}
-
-function parseAcceptBody(
-  raw: Record<string, unknown>,
-  id: MemoryId,
-  deps: UiHandlerDeps,
-): AcceptMemoryProposalOptions | RouteResult {
-  const bodyOverride = parseAcceptBodyOverride(raw, id, deps);
-  if (isRouteResult(bodyOverride)) return bodyOverride;
-  const predecessorId = parseCorrectionPredecessorId(raw.predecessorId);
-  if (isRouteResult(predecessorId)) return predecessorId;
-  return {
-    ...(bodyOverride === undefined ? {} : { bodyOverride }),
-    ...(predecessorId === undefined ? {} : { predecessorId }),
-  };
-}
-
-function parseAcceptBodyOverride(
-  raw: Record<string, unknown>,
-  id: MemoryId,
-  deps: UiHandlerDeps,
-): string | undefined | RouteResult {
-  if (raw.bodyOverride === undefined) return undefined;
-  const result = validateMemoryAcceptance({
-    schemaVersion: "1",
-    proposalId: id,
-    mintedMemoryId: id,
-    reviewerId: reviewerIdForMemoryMutation(deps),
-    acceptedAt: Date.now(),
-    bodyOverride: raw.bodyOverride,
-  });
-  return result.ok
-    ? result.value.bodyOverride
-    : {
-        status: 400,
-        body: errorBody("BAD_REQUEST", "bodyOverride must be a bounded safe memory body."),
-      };
-}
-
-function parseCorrectionPredecessorId(raw: unknown): MemoryId | RouteResult | undefined {
-  if (raw === undefined) return undefined;
-  if (typeof raw !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/u.test(raw)) {
-    return {
-      status: 400,
-      body: errorBody("BAD_REQUEST", "predecessorId must be a bounded safe memory id."),
-    };
-  }
-  return raw as MemoryId;
-}
-
-export async function handleAcceptMemoryProposal(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const request = await readMemoryBodyRequest(ctx, deps);
-  if (isRouteResult(request)) return request;
-  const { vault, id, body } = request;
-  const input = parseAcceptBody(body, id, deps);
-  if (isRouteResult(input)) return input;
-
-  try {
-    return acceptMemoryProposal(vault, deps, id, input);
-  } catch (err) {
-    return memoryMutationErrorBody(
-      deps,
-      handlerCorrelationId(ctx),
-      "memory.proposals.accept",
-      err,
-      "Failed to accept proposal.",
-    );
-  }
-}
-
-// ─── Handler: GET /api/memory/proposals/:id/correction-predecessors ──────────
-
-// A correction's predecessor remains local review evidence until acceptance. This endpoint lets
-// the review surface show every eligible candidate without leaking records from another scope.
-export function handleGetCorrectionPredecessors(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): RouteResult {
-  const vault = resolveVault(deps);
-  if (isRouteResult(vault)) return vault;
-  const { id } = ctx.params;
-  if (id === undefined || id.length === 0) {
-    return { status: 400, body: errorBody("BAD_REQUEST", "Memory id is required.") };
-  }
-  const proposal = ensureProposedMemory(vault.getMemory(id as MemoryId));
-  if (isRouteResult(proposal)) return proposal;
-  if (proposal.type !== "correction") {
-    return {
-      status: 400,
-      body: errorBody("BAD_REQUEST", "Memory proposal is not a correction."),
-    };
-  }
-  const authorizedScopes = authorizedMemoryScopes(deps, vault);
-  if (!scopeAuthorized(proposal.scope, authorizedScopes)) return forbiddenMemoryScopeResult();
-  const bound = loadBoundCorrectionOrigins(vault, proposal);
-  const candidates =
-    bound.length > 0
-      ? bound.map((origin) => origin.original)
-      : resolveMemoryTargetRecords(vault, proposal.body, proposal.scope);
-  if (candidates.some((candidate) => !scopeAuthorized(candidate.scope, authorizedScopes))) {
-    return forbiddenMemoryScopeResult();
-  }
-  const response: MemoryCorrectionPredecessorsResponse = {
-    candidates: candidates
-      .filter((candidate) => candidate.status === "accepted")
-      .map((candidate) => redactMemory(deps, candidate)),
-  };
-  return {
-    status: 200,
-    body: response,
-  };
-}
-
-// ─── Handler: POST /api/memory/proposals/:id/reject ───────────────────────────
-
-function parseRejectInput(raw: Record<string, unknown>): { reason: MemoryStatusMutationReason } {
-  const reason = sanitizeMemoryStatusMutationReason(
-    typeof raw.reason === "string" ? raw.reason : undefined,
-    "rejected-by-user",
-  );
-  return { reason };
-}
-
-// Rejection is a governed status mutation, so it answers to MEMORY_STATUS_TRANSITIONS like every
-// other one (buildArchiveOperation, buildConflictTransitions, assertSupersedable). The table gives
-// `rejected` exactly one inbound edge — from `proposed` — and it is terminal. A `conflicted` record
-// is therefore NOT rejectable: its legal exits are accepted, superseded, archived, and forgotten,
-// and the review queue offers Archive for it. Writing `rejected` from any other state produced a
-// record in a state the contract says cannot exist, silently, past the only check that would have
-// caught it.
-function ensureRejectableMemory(existing: MemoryRecord | undefined): RouteResult | MemoryRecord {
-  if (existing === undefined) {
-    return { status: 404, body: errorBody("NOT_FOUND", "Memory proposal not found.") };
-  }
-  // The contract table is the ONLY authority here — no hand-maintained second list of "rejectable"
-  // statuses to drift away from it. `check.error` is deliberately not forwarded: the response stays
-  // a fixed code-keyed string, matching governanceErrorBody / memoryMutationErrorBody.
-  if (!checkStatusTransition(existing.status, "rejected").ok) {
-    return {
-      status: 409,
-      body: errorBody("CONFLICT", "Memory cannot be rejected from its current status."),
-    };
-  }
-  return existing;
-}
-
-export async function handleRejectMemoryProposal(
-  ctx: RouteContext,
-  deps: UiHandlerDeps,
-): Promise<RouteResult> {
-  const request = await readMemoryBodyRequest(ctx, deps);
-  if (isRouteResult(request)) return request;
-  const { vault, id, body } = request;
-
-  const { reason } = parseRejectInput(body);
-
-  try {
-    const existing = ensureRejectableMemory(vault.getMemory(id));
-    if (isRouteResult(existing)) return existing;
-    const nowMs = Date.now();
-    const updated = vault.updateMemory(id, { status: "rejected", staleReason: reason }, nowMs);
-    // Outcome-driven forgetting (#204, O-V1): a user rejection is a negative retention outcome
-    // (utility 0), so the rejected memory fades faster under maintenance instead of lingering.
-    vault.recordOutcome([id], 0, nowMs);
-    return { status: 200, body: { memory: redactMemory(deps, updated) } };
-  } catch (err) {
-    if (err instanceof MemoryStorageError) {
-      reportMemoryHandlerFailure(
-        deps,
-        handlerCorrelationId(ctx),
-        "memory.proposals.reject",
-        "memory-handlers.handleRejectMemoryProposal",
-        err,
-      );
-      return {
-        status: err.code === "not-found" ? 404 : 500,
-        body: errorBody("MEMORY_ERROR", "Failed to reject proposal."),
-      };
-    }
-    throw err;
   }
 }
 

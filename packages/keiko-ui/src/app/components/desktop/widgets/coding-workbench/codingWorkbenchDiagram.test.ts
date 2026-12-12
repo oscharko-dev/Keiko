@@ -13,7 +13,7 @@ import {
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><g><rect width="1" height="1"/></g></svg>';
 const here = dirname(fileURLToPath(import.meta.url));
 // What Mermaid really draws with this surface's configuration (see mermaid-fixtures/README.md).
-const MERMAID_VERSION = "12.3.0";
+const MERMAID_VERSION = "12.4.1";
 const FIXTURES = join(here, "mermaid-fixtures", MERMAID_VERSION);
 
 function realDrawing(name: string): string {

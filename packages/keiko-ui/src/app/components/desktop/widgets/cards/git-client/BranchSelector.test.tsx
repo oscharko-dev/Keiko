@@ -1,7 +1,10 @@
+import { axe } from "jest-axe";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { GitBranchListEntry } from "@/lib/api";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 
 import { BranchSelector } from "./BranchSelector";
 
@@ -63,5 +66,125 @@ describe("BranchSelector", () => {
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetryBranches).toHaveBeenCalledTimes(1);
+  });
+  it("disables both switching and New branch while an operation is unfinished, naming why", async () => {
+    const user = userEvent.setup();
+    const onSwitchBranch = vi.fn();
+    const onCreateBranch = vi.fn();
+    const reason = "A merge is in progress. Finish it or abort it in a terminal.";
+    render(
+      <BranchSelector
+        branches={[...BRANCHES, { name: "main", headRefHash: "def456", current: false }]}
+        currentBranch="codex/fix-model-readiness-startup"
+        loading={false}
+        disabled={false}
+        busy={false}
+        branchesError={null}
+        onSwitchBranch={onSwitchBranch}
+        onCreateBranch={onCreateBranch}
+        createBlockedReason={reason}
+        switchBlockedReason={reason}
+        onRetryBranches={vi.fn()}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: "Branch: codex/fix-model-readiness-startup",
+    });
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveAttribute("title", reason);
+    expect(screen.getByRole("button", { name: "New branch" })).toBeDisabled();
+    await user.click(trigger);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(onSwitchBranch).not.toHaveBeenCalled();
+    expect(onCreateBranch).not.toHaveBeenCalled();
+  });
+
+  it("keeps switching available when no operation is unfinished", async () => {
+    const user = userEvent.setup();
+    const onSwitchBranch = vi.fn();
+    render(
+      <BranchSelector
+        branches={[...BRANCHES, { name: "main", headRefHash: "def456", current: false }]}
+        currentBranch="codex/fix-model-readiness-startup"
+        loading={false}
+        disabled={false}
+        busy={false}
+        branchesError={null}
+        onSwitchBranch={onSwitchBranch}
+        onCreateBranch={vi.fn()}
+        onRetryBranches={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /^Branch:/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: "main" }));
+    expect(onSwitchBranch).toHaveBeenCalledWith("main", expect.any(HTMLButtonElement));
+  });
+
+  // #4659: a `clone --branch <tag>` checkout is detached with no local branch; the banner tells the
+  // person to create a branch here, so New branch must stay available.
+  it("keeps New branch enabled on a detached HEAD with a commit and no local branch", async () => {
+    const user = userEvent.setup();
+    const onCreateBranch = vi.fn();
+    const props = {
+      branches: [],
+      currentBranch: "",
+      loading: false,
+      disabled: false,
+      busy: false,
+      branchesError: null,
+      onSwitchBranch: vi.fn(),
+      onCreateBranch,
+      onRetryBranches: vi.fn(),
+    } as const;
+    const { container, rerender } = render(<BranchSelector {...props} />);
+    expect(screen.getByRole("button", { name: "New branch" })).toBeDisabled();
+    rerender(<BranchSelector {...props} detachedWithCommit />);
+    await user.click(screen.getByRole("button", { name: "New branch" }));
+    expect(onCreateBranch).toHaveBeenCalledTimes(1);
+    expect(await axe(container)).toHaveNoViolations();
+  });
+  // #4659 walk: the German Git window showed "Branch: No branch" and "Loading branches" in English.
+  it("names the branch control in the person's language when no branch is checked out", () => {
+    const props = {
+      branches: [],
+      loading: false,
+      disabled: false,
+      busy: false,
+      branchesError: null,
+      onSwitchBranch: vi.fn(),
+      onCreateBranch: vi.fn(),
+      onRetryBranches: vi.fn(),
+    } as const;
+    return Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]).then(() => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      try {
+        const { rerender } = render(
+          <I18nProvider>
+            <BranchSelector {...props} currentBranch="" />
+          </I18nProvider>,
+        );
+        expect(screen.getByRole("button", { name: "Branch: Kein Branch" })).toHaveTextContent(
+          "Kein Branch",
+        );
+        rerender(
+          <I18nProvider>
+            <BranchSelector {...props} currentBranch="" loading />
+          </I18nProvider>,
+        );
+        expect(
+          screen.getByRole("button", { name: "Branch: Branches werden geladen" }),
+        ).toHaveTextContent("Branches werden geladen");
+        rerender(
+          <I18nProvider>
+            <BranchSelector {...props} currentBranch="main" />
+          </I18nProvider>,
+        );
+        expect(screen.getByRole("button", { name: "Branch: main" })).toBeInTheDocument();
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+      }
+    });
   });
 });

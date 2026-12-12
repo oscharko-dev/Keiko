@@ -74,6 +74,7 @@ export const GITHUB_ROTATION_PROOF_LIFETIME_MS = 60 * 60 * 1000;
 const PAUSING: ReadonlySet<string> = new Set([
   "primary-rate-limit",
   "secondary-rate-limit",
+  "github-unavailable",
   "unreachable",
 ]);
 /** The generation a connection has when it is first stored. */

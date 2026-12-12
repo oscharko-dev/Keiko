@@ -32,6 +32,16 @@ export const SSE_HEADERS: Readonly<Record<string, string>> = {
   "X-Accel-Buffering": "no",
 };
 
+/** Whether a request's Accept header asks for an event stream, as a progress route may offer. */
+export function acceptsEventStream(accept: string | readonly string[] | undefined): boolean {
+  const values = typeof accept === "string" ? [accept] : (accept ?? []);
+  return values.some((value) =>
+    value
+      .split(",")
+      .some((entry) => entry.split(";")[0]?.trim().toLowerCase() === "text/event-stream"),
+  );
+}
+
 /**
  * The SSE comment frame every stream opens with. EventSource ignores `:` lines, so it carries no
  * payload and never trips an event allowlist; its job is to put bytes on the wire at once.

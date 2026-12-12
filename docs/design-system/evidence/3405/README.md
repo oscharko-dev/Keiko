@@ -243,8 +243,8 @@ npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
   (including style/token/translation dependencies), and four harness provenance hashes.
 - [Fidelity proof](update-experience-fidelity-proof.json): seven canonical modes, responsive/manual,
   progress, critical notice, portable eligibility, reconnect and remediation captures.
-- [Accessibility proof](a11y-proof.json): axe-core 4.12.1 reported no violations in its 12 recorded
-  captures; the suite also asserts English/German control, focus and polite-live-region parity.
+- [Accessibility proof](a11y-proof.json): axe-core reported no violations in its 12 recorded
+  captures, run and labelled by the locked axe-core 4.14.0; the suite also asserts English/German control, focus and polite-live-region parity.
 - The ready-marker selector lives in `UpdateWindow.module.css` because it bridges the existing
   desktop-window and startup-notice contracts in compact viewports (≤720px), with 320px browser
   proof. Its scoped `:global()` references are registered in the Design System exception inventory;
@@ -1054,3 +1054,250 @@ clean export of `e984b9daa` on 2026-12-04: all nine updater Chromium cases passe
 the three producer records were refreshed and pass `npm run check:update-ui-evidence`, the
 fourteen captures were kept, and the editor bundle evidence recorded there passes
 `npm run check:editor-release-evidence`.
+
+## GitHub review workflow labels — 2026-12-04 (#4629)
+
+The original nine Chromium cases passed in 1.7 minutes in an isolated Linux arm64 checkout of
+`43bbeac9d` with Node 26.13.1 and Liberation fonts. The three updater records bind the English and
+German catalogs from that run, and the freshness check passed. The same build passed Editor B1,
+B2 and B3 with a byte-identical committed editor bundle record.
+
+The next review changes to the English and German notices were measured from `771b840fc`. The same
+Linux arm64 image passed the nine Chromium cases in 1.7 minutes and the updater freshness check. The
+editor bundle passed B1, B2 and B3 with 424 files and the same measurement fingerprint.
+
+The localized review receipts changed again during review of #4629. The original nine Chromium
+cases passed in 1.6 minutes in Linux arm64 with Node 26.13.1. The three updater records bind the
+revised catalogs and pass the freshness gate. The Editor bundle record remained byte-identical.
+
+The English and German verified-reply labels were added during the review. The original nine
+Chromium cases passed in 1.3 minutes on macOS arm64 with the approved Node 26.13.1 release,
+including real BFF outage recovery. The three updater records bind the revised catalogs. The
+committed captures remain from the earlier Linux run.
+
+The audit follow-up added English and German wording for the publication decision and the review
+receipt. The complete nine-case producer passed in 1.6 minutes on Linux arm64 with Node 26.13.1,
+including real BFF outage recovery. The updater freshness and editor release checks passed. The
+three producer records bind the revised catalogs, and the published captures retain their renderer.
+
+The final label pass renamed the GitHub review details summary in English and German. The complete
+nine-case producer passed on Linux arm64 with Node 26.13.1, including real BFF outage recovery.
+The three producer records bind the revised catalogs and pass the freshness gate; the published
+captures are kept from the earlier run.
+
+The Release 2 gate repair (#4613) changed the German optional catalog and the GitHub result view.
+The complete nine-case producer passed in 2.3 minutes on Linux arm64 with Node 26.13.1, including
+real BFF outage recovery. The three producer records bind the revised sources and pass the
+freshness gate; the published captures are kept from the earlier run. The same Linux build recorded
+the editor bundle evidence (423 static export files), which passes
+`npm run check:editor-release-evidence`.
+
+## MemoriaViva after the GitHub Chat merge — 2026-12-05
+
+The original producer ran against signed source `5f94133d1436f45add73772aa30d8c2b8bbc0c08` on
+Linux arm64 with Node 26.13.1, Playwright 1.64.1 and the OS keychain off. All nine Chromium cases
+passed, including real BFF outage recovery. The three generated records bind the combined
+MemoriaViva and GitHub Chat sources. The updater evidence freshness gate passed.
+
+The final #4214 audit named the evidence button of each unused memory entry in English and German
+and removed two unused autonomy-mode messages from the base catalogs. The complete nine-case
+producer passed in 1.4 minutes on macOS arm64 with Node 26.13.1 and the OS keychain off, including
+real BFF outage recovery. The three producer records bind the revised catalogs and pass the
+freshness gate; the published captures are kept from the earlier Linux run.
+
+## GitHub merge confirmation — 2026-12-06 (#4614)
+
+The original producer passed all nine Chromium cases in 1.9 minutes, including real BFF outage
+recovery. The isolated Linux arm64 gates image used Node 26.13.1, npm 11.20.0 and Playwright
+1.64.1 with the OS keychain off. The three generated records bind the API change and the English
+and German merge confirmation labels to the existing capture set and pass the updater freshness
+gate. The static export passed the Editor B1, B2 and B3 bundle gates with a byte-identical
+editor evidence record.
+
+The follow-up review added recovery wording for an unknown GitHub merge result and guidance for a
+missing GitHub connection. The same Linux arm64 toolchain passed all nine Chromium cases in 2.5
+minutes, including real BFF outage recovery. The three refreshed records bind the updated API and
+language sources to the existing capture set and pass the updater freshness gate. The Editor bundle
+record matches the committed measurement.
+
+## Chat Git index approval labels — 2026-12-06 (#4615)
+
+The original nine Chromium cases passed in 2.0 minutes on Linux arm64 with Node 26.13.1,
+including real BFF outage recovery. The three updater records bind the revised Chat message
+catalogs and pass the freshness gate. The same static export passed the Editor B1, B2 and B3
+budgets and supplied the updated bundle measurement.
+
+## Composer repository admission — 2026-12-06 (#4616)
+
+The composer's Clone repository… and Open folder… entries and the plain-language refusals of the
+Add repository dialog changed both optional catalogs, after the `dev` merge had already changed the
+German one. The original nine Chromium cases passed in 1.8 minutes in the Linux gates image with an
+init process, Node 26.13.1 and the OS keychain off, including real BFF outage recovery. Only the
+three records were kept; they bind the revised catalogs and pass the freshness gate. The 14
+committed screenshots keep their values. The same static export passed the Editor B1, B2 and B3
+budgets with a byte-identical bundle record.
+
+The same day, the Chat Git confirmation card title (#4615) changed both optional catalogs again.
+The nine Chromium cases passed again in 1.7 minutes in the same image, and only the three records
+were renewed. The Editor budgets and bundle record stayed unchanged.
+
+The Chat Git refusal sentences for a push address that cannot be shown unambiguously (#4615)
+changed both optional catalogs once more. The nine Chromium cases passed in 1.6 minutes in the same
+image, only the three records were renewed, and the Editor budgets passed with the committed bundle
+record.
+
+## Chat Git review round — 2026-12-07 (#4614, #4615, #4616)
+
+The refusal sentences for an unknown Git outcome, a local branch race, a refused Git step, a
+destination Keiko may not push to and a missing remote repository, and the localized
+Add repository dialog sentences, changed both optional catalogs. The nine Chromium cases passed in
+1.6 minutes in the Linux gates image with Node 26.13.1 and the OS keychain off, including real BFF
+outage recovery. Only the three records were renewed; they bind the revised catalogs and pass the
+freshness gate. The Editor B1, B2 and B3 budgets passed with the committed, byte-identical bundle
+record.
+
+## Chat Git and GitHub decline review round — 2026-12-07, second pass (#4614, #4615, #4616)
+
+The sentences for a Git change that did not run and for Git output that was cut off, and the formal
+German Git client hint, changed both optional catalogs. The nine Chromium cases passed in 1.6 minutes
+in the Linux gates image with Node 26.13.1, including real BFF outage recovery. Only the three
+records were renewed; they bind the revised catalogs and pass the freshness gate. The Editor B1, B2
+and B3 budgets passed with the committed, byte-identical bundle record.
+
+## Chat Git review round — 2026-12-07, third pass (#4614, #4615)
+
+The sentences for a change list too long to show for review and for a repository with a file name
+Keiko cannot show changed both optional catalogs. The nine Chromium cases passed in the Linux gates
+image with Node 26.13.1, including real BFF outage recovery. Only the three records were renewed;
+they bind the revised catalogs and pass the freshness gate. The Editor B1, B2 and B3 budgets passed
+with the committed, byte-identical bundle record.
+
+## Chat Git review round — 2026-12-07, fourth pass (#4615)
+
+The commit card's change marks (new, changed, deleted), its total line and the label of its
+scrollable file list changed both optional catalogs. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1, including real BFF outage recovery. Only the three records were
+renewed; they bind the revised catalogs and pass the freshness gate. The Editor B1, B2 and B3
+budgets passed with the committed, byte-identical bundle record.
+
+## GitHub Release 3 review round — 2026-12-08 (#4617)
+
+The release publication card's fact labels and values (attached files, whether the release becomes
+the latest one, yes and no in place of true and false, the release ID) and the failed-checks and
+audit result texts changed both optional catalogs. The nine Chromium cases passed in the Linux gates
+image with Node 26.13.1, including real BFF outage recovery. Only the three records were renewed;
+they bind the revised catalogs and pass the freshness gate. The Editor B1, B2 and B3 budgets passed
+with the committed, byte-identical bundle record.
+
+## GitHub Release 3 second review round — 2026-12-08 (#4617)
+
+The release publication card now writes its file sizes in the person's language, and the result
+card's audit and failed-checks texts name unjudged reviews and incomplete check details. The nine
+Chromium cases passed in the Linux gates image with Node 26.13.1, including real BFF outage
+recovery. Only the three records were renewed; they bind the revised sources and pass the freshness
+gate. The Editor B1, B2 and B3 budgets passed with the committed, byte-identical bundle record.
+
+## GitHub connector story completion — 2026-12-08 (#4612, #4615)
+
+The Git window keeps the changed files below an operation or detached-HEAD notice, its New branch
+dialog offers a detached HEAD's commit, the commit gate names a missing branch, and the result card
+views and the token guide changed with the story's gaps. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1, including real BFF outage recovery. The three records and the Editor
+bundle record were renewed from a clean export of `2fdd72a28`; the B1, B2 and B3 budgets passed and
+`check:package-surface:assembled` passed in the same container.
+
+## Failed job log excerpts — 2026-12-08 (#4617)
+
+The failed checks card shows the end of a failed job's log. The nine Chromium cases passed in the
+Linux gates image with Node 26.13.1, including real BFF outage recovery. Only the three records were
+renewed, from a clean export of `c5d7a9537`; the Editor B1, B2 and B3 budgets passed with the
+committed, byte-identical bundle record.
+
+## Review rounds 2 and 3 on the story — 2026-12-08 (#4659)
+
+The review cards show dismissed reviews and a rewritten or uncountable moved head, the pull card
+names the upstream branch, and the Git window disables branch switching and creation during an
+unfinished operation, with German strings in du-form. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1, including real BFF outage recovery. The three records and the Editor
+bundle record were renewed from a clean export of `10b0c63ae`; the B1, B2 and B3 budgets passed.
+After the German operation notices and the remaining formal Git window strings were corrected in
+`85c740bf7`, the three records were renewed again from a clean export of that commit; the nine cases
+and the three budgets passed again and the Editor bundle record did not change.
+
+## Review round 4 on the story — 2026-12-08 (#4659)
+
+The re-run hint table names a re-run of an older commit (`run-not-current`). The nine Chromium cases
+passed in the Linux gates image with Node 26.13.1. The three records were renewed from a clean export
+of `95a5d91cb`; the B1, B2 and B3 budgets passed and the Editor bundle record did not change.
+
+After the German name of a window's connection ports changed in `3d15d1fef` ("über die obere
+Kante"), the three records were renewed again from a clean export of that commit; the nine cases and
+the B1, B2 and B3 budgets passed, and the Editor bundle record did not change.
+
+## Review round 6 on the story — 2026-12-09 (#4659)
+
+The UI client (`packages/keiko-ui/src/lib/api.ts`) and the i18n catalogs changed with the clone and
+review-audit fixes. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The
+three records were renewed from a clean export of `6fe1ee6aa`; the B1, B2 and B3 budgets passed and
+the Editor bundle record did not change.
+
+## Review round 8 on the story — 2026-12-09 (#4659)
+
+The i18n catalogs changed with the clone refusal for a destination that already holds the
+requested repository, the review decisions by non-writers and the translated branch control of the
+Git window. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three
+records were renewed from a clean export of `4428e1747`; the B1, B2 and B3 budgets passed and the
+Editor bundle record did not change.
+
+## External MCP server confirmation — 2026-12-10 (#4663)
+
+The i18n catalogs changed with the Chat card that shows an external MCP server's own confirmation
+question and the "Not confirmed" outcome when the person declines it. The nine Chromium cases passed
+in the Linux gates image with Node 26.13.1. The three records were renewed from a clean export of
+`f10e3d03f`; the B1, B2 and B3 budgets passed and the Editor bundle record did not change.
+
+The window focus restoration changed with the fix that keeps focus a person placed on a surviving
+control after a close. The nine Chromium cases passed again in the Linux gates image; the records
+were renewed from a clean export of `6ce0b0589`, the B1, B2 and B3 budgets passed and the Editor
+bundle record did not change.
+
+## Repository removal client — 2026-12-10 (#4666)
+
+`packages/keiko-ui/src/lib/api.ts` changed with the repository removal request that carries the
+explicit Coding History confirmation. The nine Chromium cases passed in the Linux gates image with
+Node 26.13.1. The records were renewed from a clean export of `72e9cb3bf` (this branch merged with
+`dev` after #4663); the B1, B2 and B3 budgets passed and the Editor bundle record did not change.
+
+## Workspace refusal catalogs and lazy bind sequence — 2026-12-10 (#4666)
+
+The optional widget catalogs gained the run-active refusal the task workspace manager shows, and the
+first-load catalogs returned to their earlier entries. The nine Chromium cases passed in the Linux
+gates image with Node 26.13.1. The records were renewed from a clean export of `e3bb36a90`; the B1,
+B2 and B3 budgets passed. The Editor bundle record counts one more static-export file, the lazily
+loaded task-workspace bind sequence; its Monaco measurements did not change.
+
+## Repository removal review catalogs — 2026-12-10 (#4667)
+
+The optional widget catalogs gained the unavailable-repository label and note of the Git window.
+The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The records were renewed
+from a clean export of `93ca8da2e`; the B1, B2 and B3 budgets passed and the Editor bundle record
+did not change.
+
+## First-load catalog reclaim — 2026-12-10 (#4667)
+
+`globals.css` gained the wrap rule for long picker option descriptions. The first-load message
+catalogs lost 23 dead copies of Settings strings, and the `workspaceTrust.*` strings moved to the
+optional widget catalogs, so the first-load JavaScript stays under its unchanged ceiling. The German
+catalog names the Workspace Trust window "Arbeitsbereichsvertrauen". The nine Chromium cases passed
+in the Linux gates image with Node 26.13.1. The records were renewed from a clean export of
+`afd18b372`; the B1, B2 and B3 budgets passed and the Editor bundle record did not
+change.
+
+## Repository list read after a removal — 2026-12-12
+
+`packages/keiko-ui/src/lib/api.ts` changed: a repository list read that was on its way during a
+removal no longer refills the list cache, and a removal in another tab ends the list this tab
+holds. The nine Chromium cases passed in the Linux gates image
+with Node 26.13.1, from a clean clone of this branch. `11-progress-state.png` and
+`13-reconnecting-state-mocked.png` changed bytes and were inspected; the Editor bundle record did
+not change.

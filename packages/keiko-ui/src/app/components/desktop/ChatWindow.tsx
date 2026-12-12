@@ -7,6 +7,8 @@ import {
   useConnectorWindows,
   useWorkspaceConnectorWindows,
 } from "./connector-windows-context";
+import { isGitHubToolExchange } from "./github-result-view";
+import { connectedGitTool } from "./connected-git-tool-presentation";
 import { JiraChatTools } from "./JiraChatTools";
 import {
   ClaimNoticeLine,
@@ -1133,6 +1135,28 @@ function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | un
   return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
 }
 
+function ChatTurnStatus({ state }: { readonly state: ChatMessage["turnState"] }): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  if (state !== "failed" && state !== "cancelled") return null;
+  const label = state === "failed" ? "chat.turn.failed" : "chat.turn.cancelled";
+  return (
+    <output className={styles.turnEndState} style={NATIVE_BLOCK_STYLE}>
+      {t(label)}
+    </output>
+  );
+}
+
+// A short request may carry a whole review and decision (a GitHub publication, a Git change): its
+// tools then take the conversation's width below the request, not the request's own short bubble.
+function showToolsBelowBubble(message: ChatMessage): boolean {
+  return (
+    message.role === "user" &&
+    message.toolTranscript?.exchanges.some(
+      (exchange) => isGitHubToolExchange(exchange) || connectedGitTool(exchange) !== undefined,
+    ) === true
+  );
+}
+
 function ChatBubbleImpl({
   message,
   onOpenRunResult,
@@ -1174,7 +1198,6 @@ function ChatBubbleImpl({
   readonly layout?: "stack" | "turn";
 }): ReactNode {
   const t = useTranslate();
-  const optionalT = useOptionalWidgetTranslate();
   // GEN-PERF-CHAT-002 — settled bubbles only need activeChat (a low-frequency field). Reading it
   // from the catalog context (whose useMemo excludes draft/streamingAssistantMessage/sendStatus)
   // instead of the full-state context stops every settled bubble from re-rendering on each
@@ -1218,12 +1241,6 @@ function ChatBubbleImpl({
     isRunSummary,
     displayedMessage.content,
   );
-  let terminalTurnLabel: string | undefined;
-  if (message.turnState === "failed") terminalTurnLabel = optionalT("chat.turn.failed");
-  else if (message.turnState === "cancelled") {
-    terminalTurnLabel = optionalT("chat.turn.cancelled");
-  }
-
   useRegisterPdfCitationPreviewTarget(displayedMessage, activeChat?.id, windowId, bubbleRef);
 
   // Issue #153 — system messages carrying a workflow runId render as a structural run-summary
@@ -1233,11 +1250,24 @@ function ChatBubbleImpl({
   if (isRunSummary) {
     return <RunSummaryCard message={message} onOpenResult={onOpenRunResult} />;
   }
+  const separateTools = showToolsBelowBubble(message);
+  const tools = (
+    <JiraChatTools
+      transcript={message.toolTranscript}
+      messageId={message.id}
+      turnState={message.turnState}
+      chatId={message.chatId}
+      currentGitHubPodId={currentGitHubPodId(activeChat, message.chatId)}
+      showPending={isUser && message.turnState === "pending"}
+      waitingForDecision={waitingForDecision}
+    />
+  );
   return (
     <article
       ref={bubbleRef}
       className={isUser ? `chat-msg ${styles.cmpUserMessage}` : "chat-msg"}
       data-role={message.role}
+      data-separate-tools={separateTools ? "true" : undefined}
       data-layout={layout}
       tabIndex={isUser ? undefined : -1}
     >
@@ -1245,11 +1275,7 @@ function ChatBubbleImpl({
         className={isUser ? `chat-msg-bubble ${styles.cmpUserMessageBubble}` : "chat-msg-bubble"}
       >
         {isUser ? <div className="chat-msg-role">{t("chat.role.user")}</div> : <KeikoMessageMark />}
-        {terminalTurnLabel === undefined ? null : (
-          <output className={styles.turnEndState} style={NATIVE_BLOCK_STYLE}>
-            {terminalTurnLabel}
-          </output>
-        )}
+        <ChatTurnStatus state={message.turnState} />
         <ChatBubbleContentArea
           repositoryEvidence={evidence.evidence}
           message={displayedMessage}
@@ -1264,15 +1290,7 @@ function ChatBubbleImpl({
         />
         <ClaimNoticeLine text={claimNoticeText} />
         <ContextElisionLine text={contextElisionText} />
-        <JiraChatTools
-          transcript={message.toolTranscript}
-          messageId={message.id}
-          turnState={message.turnState}
-          chatId={message.chatId}
-          currentGitHubPodId={currentGitHubPodId(activeChat, message.chatId)}
-          showPending={isUser && message.turnState === "pending"}
-          waitingForDecision={waitingForDecision}
-        />
+        {separateTools ? null : tools}
         <ResponseVersionSelector
           message={message}
           selectedVersion={selectedResponseVersion}
@@ -1321,6 +1339,7 @@ function ChatBubbleImpl({
           citationPreview={citationPreview}
         />
       </div>
+      {separateTools ? <div className={styles.cmpSeparateTools}>{tools}</div> : null}
     </article>
   );
 }
@@ -5024,83 +5043,25 @@ type MemoryActionRunner = (
   errorMessage: string,
 ) => void;
 
-function memoryCandidateStatusLabel(
-  action: Extract<ConversationMemoryActionWire, { readonly kind: "candidate" }>,
-  t: I18nTranslate,
-): string {
-  if (action.status === "accepted") return t("chat.memory.accepted");
-  return action.requiresApproval
-    ? t("chat.memory.approvalRequired")
-    : t("chat.memory.proposedMemory");
-}
-
-// Extracted from MemoryActionCard (SonarCloud S3776) — the "candidate" kind's card.
 function MemoryActionCandidateCard({
   action,
-  busy,
-  error,
-  runAction,
-  acceptCandidate,
-  rejectCandidate,
-  onDismissError,
 }: {
   readonly action: Extract<ConversationMemoryActionWire, { readonly kind: "candidate" }>;
-  readonly busy: boolean;
-  readonly error: string | undefined;
-  readonly runAction: MemoryActionRunner;
-  readonly acceptCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectCandidate: (proposalId: string) => Promise<void>;
-  readonly onDismissError: () => void;
 }): ReactNode {
   const t = useTranslate();
   return (
     <article className="chat-memory-action">
       <div className="chat-memory-action-head">
         <strong>{action.scopeLabel}</strong>
-        <span>{memoryCandidateStatusLabel(action, t)}</span>
+        <span>
+          {t(
+            action.status === "accepted"
+              ? "chat.memory.rememberedStatement"
+              : "chat.memory.notUsed",
+          )}
+        </span>
       </div>
       <p>{action.body}</p>
-      {action.status === "proposed" ? (
-        <>
-          <div className="chat-memory-action-buttons">
-            <button
-              type="button"
-              aria-disabled={busy}
-              aria-busy={busy}
-              onClick={() => {
-                runAction(
-                  () => acceptCandidate(action.proposalId),
-                  t("chat.memory.accepted"),
-                  t("chat.memory.acceptError"),
-                );
-              }}
-            >
-              {t("chat.memory.accept")}
-            </button>
-            <button
-              type="button"
-              aria-disabled={busy}
-              aria-busy={busy}
-              onClick={() => {
-                runAction(
-                  () => rejectCandidate(action.proposalId),
-                  t("chat.memory.rejected"),
-                  t("chat.memory.rejectError"),
-                );
-              }}
-            >
-              {t("chat.memory.reject")}
-            </button>
-          </div>
-          {error !== undefined ? (
-            <ErrorNoticeFromError
-              error={error}
-              fallback={t("chat.error.memoryUpdate")}
-              onDismiss={onDismissError}
-            />
-          ) : null}
-        </>
-      ) : null}
     </article>
   );
 }
@@ -5368,14 +5329,10 @@ function MemoryStatementResults({
 
 function MemoryActionCard({
   action,
-  acceptCandidate,
-  rejectCandidate,
   forgetMemoryAction,
   onActionSettled,
 }: {
   readonly action: ConversationMemoryActionWire;
-  readonly acceptCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectCandidate: (proposalId: string) => Promise<void>;
   readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
   readonly onActionSettled: (message: string) => void;
 }): ReactNode {
@@ -5400,17 +5357,7 @@ function MemoryActionCard({
     [busy, onActionSettled],
   );
   if (action.kind === "candidate") {
-    return (
-      <MemoryActionCandidateCard
-        action={action}
-        busy={busy}
-        error={error}
-        runAction={runAction}
-        acceptCandidate={acceptCandidate}
-        rejectCandidate={rejectCandidate}
-        onDismissError={clearError}
-      />
-    );
+    return <MemoryActionCandidateCard action={action} />;
   }
   if (action.kind === "update") {
     return <MemoryActionUpdateCard action={action} />;
@@ -5782,16 +5729,12 @@ function MemoryPanelImpl({
   latestMemory,
   memoryBudgetTokens,
   setMemoryBudgetTokens,
-  acceptCandidate,
-  rejectCandidate,
   forgetMemoryAction,
   disclosure,
 }: {
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly acceptCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectCandidate: (proposalId: string) => Promise<void>;
   readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
   readonly disclosure: MemoryDisclosureState;
 }): ReactNode {
@@ -5813,8 +5756,6 @@ function MemoryPanelImpl({
           <MemoryActionCard
             key={memoryActionKey(action)}
             action={action}
-            acceptCandidate={acceptCandidate}
-            rejectCandidate={rejectCandidate}
             forgetMemoryAction={forgetMemoryAction}
             onActionSettled={disclosure.handleActionSettled}
           />
@@ -5914,8 +5855,6 @@ function ChatWindowStatusHeader({
   latestMemory,
   memoryBudgetTokens,
   setMemoryBudgetTokens,
-  acceptMemoryCandidate,
-  rejectMemoryCandidate,
   forgetMemoryAction,
   memoryDisclosure,
   noEligibleModels,
@@ -5928,8 +5867,6 @@ function ChatWindowStatusHeader({
   readonly latestMemory: ConversationMemoryResultWire | undefined;
   readonly memoryBudgetTokens: number;
   readonly setMemoryBudgetTokens: (next: number) => void;
-  readonly acceptMemoryCandidate: (proposalId: string) => Promise<void>;
-  readonly rejectMemoryCandidate: (proposalId: string) => Promise<void>;
   readonly forgetMemoryAction: (memoryId: string) => Promise<void>;
   readonly memoryDisclosure: MemoryDisclosureState;
   readonly noEligibleModels: boolean;
@@ -5950,8 +5887,6 @@ function ChatWindowStatusHeader({
           latestMemory={latestMemory}
           memoryBudgetTokens={memoryBudgetTokens}
           setMemoryBudgetTokens={setMemoryBudgetTokens}
-          acceptCandidate={acceptMemoryCandidate}
-          rejectCandidate={rejectMemoryCandidate}
           forgetMemoryAction={forgetMemoryAction}
           disclosure={memoryDisclosure}
         />
@@ -6341,8 +6276,6 @@ export function ChatWindow({
     latestMemory,
     lastSentDocuments,
     lastSentImages = [],
-    acceptMemoryCandidate,
-    rejectMemoryCandidate,
     forgetMemoryAction,
   } = session;
   const submitComposer = (): void => {
@@ -6495,8 +6428,6 @@ export function ChatWindow({
           latestMemory={latestMemory}
           memoryBudgetTokens={memoryBudgetTokens}
           setMemoryBudgetTokens={setMemoryBudgetTokens}
-          acceptMemoryCandidate={acceptMemoryCandidate}
-          rejectMemoryCandidate={rejectMemoryCandidate}
           forgetMemoryAction={forgetMemoryAction}
           memoryDisclosure={memoryDisclosure}
           noEligibleModels={noEligibleModels}

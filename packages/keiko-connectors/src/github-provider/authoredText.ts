@@ -21,6 +21,12 @@ const INVISIBLE_FORMATTING =
   /[\u00AD\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\u{E0000}-\u{E007F}]|\u034F|\u17B4|\u17B5|\p{Variation_Selector}/gu;
 const PRESENTATION_BASE = /[\p{Extended_Pictographic}0-9#*]/u;
 
+/** Uses the same deterministic UTF-16 order as canonical review text and digests. */
+export function compareGitHubText(left: string, right: string): number {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 interface GitHubAuthoredText {
   readonly text: string;
   readonly authorAssociation: Association;
@@ -50,10 +56,15 @@ export function boundedGitHubText(
   return { text: bytes.toString("utf8", 0, end), trimmed: true };
 }
 
+/**
+ * `markdown: false` is for plain text such as a job log, where `<!--` is ordinary text and an
+ * unterminated one must not cut off everything after it. Invisible formatting is hidden either way.
+ */
 export function projectGitHubAuthoredText(
   value: unknown,
   authorAssociation: unknown,
   maxBytes: number,
+  { markdown = true }: { readonly markdown?: boolean } = {},
 ): GitHubAuthoredText {
   const raw = typeof value === "string" ? value : "";
   let hiddenContentCount = 0;
@@ -61,11 +72,11 @@ export function projectGitHubAuthoredText(
     hiddenContentCount += 1;
     return "";
   };
-  const cleaned = raw
-    .replace(HTML_COMMENTS, removeHidden)
-    .replace(INVISIBLE_FORMATTING, (character: string, offset: number, source: string) =>
+  const cleaned = (markdown ? raw.replace(HTML_COMMENTS, removeHidden) : raw).replace(
+    INVISIBLE_FORMATTING,
+    (character: string, offset: number, source: string) =>
       isEmojiPresentation(character, offset, source) ? character : removeHidden(),
-    );
+  );
   const visible = redactCredentialShapes(cleaned, [], true);
   return {
     ...boundedGitHubText(visible, maxBytes),

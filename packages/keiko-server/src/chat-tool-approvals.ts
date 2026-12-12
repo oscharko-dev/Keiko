@@ -13,7 +13,10 @@ import type {
 import { randomUUID } from "node:crypto";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import { validateChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
-import { ATLASSIAN_ACTION_APPROVAL_TTL_MS } from "./atlassian/actionApprovals.js";
+import {
+  ATLASSIAN_ACTION_APPROVAL_TTL_MS,
+  chatWriteApprovalSlot,
+} from "./atlassian/actionApprovals.js";
 import {
   type ChatReadGrantEntry,
   projectChatReadGrant,
@@ -231,6 +234,13 @@ function currentChatWriteFacts<Envelope extends ChatToolAuthorityEnvelope>(
   correlationId: string,
 ): ChatWriteFacts<Envelope> | undefined {
   if (!current.ok || registry === undefined) return undefined;
+  if (
+    (current.envelope.subject.kind === "github-pod" ||
+      current.envelope.subject.kind === "connected-repository") &&
+    current.envelope.connectorScopes.includes("source-control.write")
+  ) {
+    return { envelope: current.envelope, readExpiresAt: Date.parse(current.envelope.expiresAt) };
+  }
   const grant = registry.findGrantedChatReadGrant(current.envelope.subject, correlationId);
   const entry =
     grant === undefined ? undefined : registry.getChatReadGrant(grant.grantId, correlationId);
@@ -351,6 +361,7 @@ function requestRetainedChatWriteApproval(
     entry.authority,
     action.invocationId,
     correlationId,
+    chatWriteApprovalSlot(entry.approval),
   );
   if (retained === undefined) {
     const created = registry.createChatWriteApproval(entry, correlationId);

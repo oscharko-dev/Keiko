@@ -1,5 +1,6 @@
 import type {
   GitPublishExecResult,
+  GitPublishLifecycleResult,
   GitPrExecResult,
   GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
@@ -164,10 +165,7 @@ async function push(effect: EffectContext): Promise<DraftDeliveryRecord> {
     },
     context.correlationId,
   );
-  if (result.lifecycle.outcome.status !== "succeeded")
-    throw new DraftDeliveryFailure(
-      result.lifecycle.outcome.status === "blocked" ? "preflight-failed" : "provider-failed",
-    );
+  assertDraftPushSucceeded(result);
   // The pinned non-force push exiting 0 is the only remote evidence an issue-free push has, on a
   // foreign remote and on a github.com origin alike.
   if (!isDraftDeliveryIssueBinding(record.binding))
@@ -194,6 +192,16 @@ async function push(effect: EffectContext): Promise<DraftDeliveryRecord> {
     });
   return pushed;
 }
+
+function assertDraftPushSucceeded(result: GitPublishLifecycleResult): void {
+  if (result.rejection?.reason === "github-connection-required")
+    throw new DraftDeliveryFailure("github-connection-required");
+  if (result.lifecycle.outcome.status !== "succeeded")
+    throw new DraftDeliveryFailure(
+      result.lifecycle.outcome.status === "blocked" ? "preflight-failed" : "provider-failed",
+    );
+}
+
 async function createPullRequest(effect: EffectContext): Promise<DraftDeliveryRecord> {
   const { options, context, record, proposal } = effect;
   if (proposal.command.kind !== "pr-create" || !isPullRequestDraftDeliveryRecord(record))

@@ -71,6 +71,19 @@ ghost text, agent prompts) is proven by
   it proves; the `Issue #1300` vitest block pins the proofs against the product CSS and independently rejects
   a browser manifest whose LF-normalized capture-source digest differs from the checked-in harness.
 
+## Review template parser dependency refresh
+
+The four producers were rerun on 2026-12-04 after the root dependency manifest changed for the
+review template parser's independent Markdown tests. Component and editor fidelity retained 427
+and 160 passing probes respectively. All 108 running-app captures and 14 editor reference captures
+were produced. The seven accessibility modes reported zero serious or critical findings and zero
+unresolved incomplete findings.
+
+The four producers ran again on 2026-12-04 from `771b840fc` after `marked` became a production
+dependency. Component and editor fidelity passed with zero gated differences. All 108 running-app
+and 14 editor reference captures completed. The seven accessibility modes reported zero violations
+and zero unresolved incomplete findings.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |
@@ -658,6 +671,21 @@ the Linux gates container (Node 26.13.1) on a copy that carries the real commit,
 equivalence harness, browser capture, editor capture and the accessibility proof (0 serious or
 critical violations).
 
+## Release 1.5.15 input metadata — 2026-12-04
+
+The release changes the version fields of `package.json`, `package-lock.json` and
+`packages/keiko-ui/package.json`. No stylesheet or capture reads them. The diff of the three files
+against `dev` was checked: every changed line is a `version` field or an internal
+`@oscharko-dev/*` version specifier, so the version-only exception above applies. Only those three
+input digests were updated in the four proofs; the other digests, captures, the rendered CSS digest,
+the measurements, the tolerances and the accessibility records are unchanged, and no producer was
+rerun.
+
+PR #4629 uses the same exception when merging this release into the GitHub connector integration.
+The three declared manifests differ from its measured Linux run only in internal version fields and
+specifiers. The shared source hash generator updated those three input digests in all four proofs.
+The proofs retain the captures and verification results from that Linux run.
+
 ## Release 1.5.14 input metadata — 2026-12-01
 
 The release changes the version fields of `package.json`, `package-lock.json` and
@@ -719,3 +747,61 @@ on a copy that carries the real commit `e984b9daa`, and each passed: equivalence
 probes, 0 gated differences), browser capture (108 scenarios, zero page errors and unexpected API
 requests), editor capture (14 of 14 reference captures) and the accessibility proof (0 serious or
 critical violations, 0 unresolved incomplete findings).
+
+## Standalone connector package rerun — 2026-12-05
+
+The root manifest and lockfile register the standalone MCP composition and its bundler.
+All four original producers passed in the isolated Linux gates container (Node 26.13.1,
+npm 11.20.0) at `4d8c068ea`. Component and editor fidelity passed 427 and 160 probes
+respectively. The browser replay captured all 108 scenarios without page errors, unexpected API
+requests, missing selectors, crashes, visible error notices or unavailable workspace trust.
+The editor captured all 14 reference pages, and the seven accessibility modes reported zero
+serious or critical violations and zero unresolved incomplete findings. The checked-in PNGs
+retain their original capture provenance. The generated JSON records the new run.
+
+## minimatch 11.0.10 lockfile rerun — 2026-12-05
+
+PR #4638 raises the root minimatch override to 11.0.10 (GHSA-3924-r96c-gp9w), a non-version change
+of `package.json` and `package-lock.json`. All four original producers passed in the Linux gates
+container (Node 26.13.1, npm 11.20.0) on a copy that carries the real commit `6a77482a4`.
+Component and editor fidelity passed 427 and 160 probes with zero gated differences. The browser
+replay captured all 108 scenarios, the editor all 14 reference pages, and the seven accessibility
+modes reported zero serious or critical violations and zero unresolved incomplete findings. The
+checked-in PNGs retain their original capture provenance. The generated JSON records the new run.
+
+## MemoriaViva after the GitHub Chat merge — 2026-12-05
+
+The four original producers ran against signed source `5f94133d1436f45add73772aa30d8c2b8bbc0c08` on
+Linux arm64 with Node 26.13.1 and Playwright 1.64.1. The source produced all 108 workspace
+captures and 14 editor reference captures. The 427 component and 160 editor probes recorded zero
+gated differences. The seven Axe modes recorded zero serious or critical findings and zero
+unresolved incomplete findings. The browser manifest binds the CSS and capture inputs of the same
+source tree.
+
+## Dependabot #4668 lockfile rerun — 2026-12-10
+
+PR #4667 integrates the Dependabot group #4668 (Monaco 0.58.0, Mermaid 12.4.1, Vite 8.4.1 and the
+other updates recorded in `docs/release/2296-dependency-security-closeout.md`), a change of
+`package.json`, `package-lock.json` and `packages/keiko-ui/package.json`. All four original producers
+passed in the Linux gates image (Node 26.13.1) on a copy of the branch's pre-rebase head (a local commit that was never pushed). The sources that
+the records hash are the ones pushed in `3b3ce60d7` of PR #4667, whose tree is the one to check out.
+Component and editor fidelity passed with zero gated differences, the browser replay captured all 108
+scenarios without page errors, unexpected API requests, missing selectors, crashes, visible error
+notices or unavailable workspace trust, the editor captured all 14 reference pages, and the seven
+accessibility modes reported zero serious or critical violations and zero unresolved incomplete
+findings. The checked-in PNGs retain their original capture provenance. The generated JSON records
+the new run.
+
+## Repository removal review rounds — 2026-12-10 (#4667)
+
+`packages/keiko-ui/src/app/globals.css` gained `overflow-wrap: anywhere` on `.ksel-option-desc`, so a
+long repository path in the Coding Workbench picker wraps inside its option. The first-load message
+catalogs lost 23 dead copies of Settings strings, and the `workspaceTrust.*` strings moved to the
+optional widget catalogs, which keeps the first-load JavaScript under its unchanged ceiling. The
+German catalog names the Workspace Trust window "Arbeitsbereichsvertrauen". All four original
+producers passed in the Linux gates image (Node 26.13.1) on a clean export of `afd18b372`.
+Component fidelity recorded zero gated differences and no missing selectors, the browser replay
+captured all 108 scenarios, the editor recorded zero gated differences over 160 probes and captured
+all 14 reference pages, and the seven accessibility modes reported zero serious or critical
+violations and zero unresolved incomplete findings. The checked-in PNGs retain their original capture
+provenance. The generated JSON records the new run.

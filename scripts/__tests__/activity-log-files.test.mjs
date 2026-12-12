@@ -9,6 +9,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Buffer } from "node:buffer";
+import { TextEncoder } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   activityLogPinFileName,
@@ -20,6 +22,10 @@ import {
   activityLogDirectory,
   activityLogFiles,
   activityLogSnapshot,
+  activityLogRecordSnapshot,
+  activityLogSegmentTextsSince,
+  readActivityLogSegmentSample,
+  readActivityLogSegmentsSince,
   readActivityLogSince,
   readActivityLogText,
 } from "../lib/activity-log-files.mjs";
@@ -111,6 +117,65 @@ describe("activity-log-files (repository tooling reader)", () => {
 
     expect(readActivityLogSince(dir, snapshot)).toBe(`${line("appended")}${line("next-segment")}`);
     expect(readActivityLogText(dir)).toBe(`${prefix}${line("appended")}${line("next-segment")}`);
+  });
+
+  it("counts a listed segment sealed between the listing and its read as missing", () => {
+    writeFileSync(join(dir, segment({}, "sealed")), line("pair"));
+    const active = join(dir, segment({ index: 2 }, "active"));
+    writeFileSync(active, line("marker"));
+
+    const sample = readActivityLogSegmentSample(dir, {
+      afterList: () => renameSync(active, join(dir, segment({ index: 2 }, "sealed"))),
+    });
+
+    expect(sample.missing).toBe(1);
+    expect(sample.segments).toHaveLength(1);
+    const again = readActivityLogSegmentSample(dir);
+    expect(again.missing).toBe(0);
+    expect(activityLogSegmentTextsSince(again.segments, new Map())).toEqual([
+      line("pair"),
+      line("marker"),
+    ]);
+  });
+
+  it("does not count a non-regular entry as missing", () => {
+    writeFileSync(join(dir, "target"), line("elsewhere"));
+    symlinkSync(join(dir, "target"), join(dir, segment({}, "active")));
+
+    expect(readActivityLogSegmentSample(dir)).toEqual({ segments: [], missing: 0 });
+  });
+
+  it("keeps each segment's own termination when read as segments", () => {
+    writeFileSync(join(dir, segment({}, "sealed")), `${line("first")}{"op":"unfinished`);
+    writeFileSync(join(dir, segment({ index: 2 }, "active")), line("second"));
+
+    expect(readActivityLogSegmentsSince(dir, new Map())).toEqual([
+      `${line("first")}{"op":"unfinished`,
+      line("second"),
+    ]);
+  });
+
+  it("decodes segment bytes from any Uint8Array as UTF-8 text", () => {
+    const bytes = new TextEncoder().encode(line("é"));
+    expect(activityLogSegmentTextsSince([{ key: "k", bytes }], new Map())).toEqual([line("é")]);
+  });
+
+  it("keeps a leading byte-order mark in a decoded segment, as the Buffer reader did", () => {
+    const text = `\uFEFF${line("bom")}`;
+    expect(
+      activityLogSegmentTextsSince([{ key: "k", bytes: Buffer.from(text) }], new Map()),
+    ).toEqual([text]);
+  });
+
+  it("takes a record snapshot before a record still being written", () => {
+    const active = join(dir, segment({}, "active"));
+    writeFileSync(active, `${line("prior")}{"op":"unfin`);
+    const snapshot = activityLogRecordSnapshot(dir);
+    appendFileSync(active, `ished"}\n${line("next")}`);
+
+    expect(readActivityLogSegmentsSince(dir, snapshot)).toEqual([
+      `{"op":"unfinished"}\n${line("next")}`,
+    ]);
   });
 
   it("reads a file smaller than its snapshot whole, as a replaced file", () => {

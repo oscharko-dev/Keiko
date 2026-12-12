@@ -926,7 +926,7 @@ interface PreparedStream {
 interface StreamAttemptState extends CorrectionAdmission {
   count: number;
   request: GatewayCallRequest;
-  schemaRepair?: GatewayToolCatalogError["repair"] | undefined;
+  schemaRepair?: GatewayToolCatalogError["repair"];
   // Whether a forwarded reasoning chunk already reached the caller in this call.
   reasoningDelivered: boolean;
   readonly discarded: DiscardedUsageTally;

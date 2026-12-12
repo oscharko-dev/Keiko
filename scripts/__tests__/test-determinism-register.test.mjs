@@ -20,8 +20,8 @@ const RULES = Object.keys(testDeterminismPlugin.rules).map((rule) => `${PREFIX}$
 // The ceilings recorded when the rules were enabled, after six digest-prone assertions were
 // repaired instead of registered. Lower a ceiling when the register is pruned; never raise it.
 const CEILINGS = {
-  "keiko-test-determinism/no-fixed-sleep": 75,
-  "keiko-test-determinism/no-unguarded-wall-clock-assertion": 204,
+  "keiko-test-determinism/no-fixed-sleep": 73,
+  "keiko-test-determinism/no-unguarded-wall-clock-assertion": 195,
   "keiko-test-determinism/no-short-hex-negative-substring": 13,
 };
 

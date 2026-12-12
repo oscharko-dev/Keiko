@@ -540,6 +540,8 @@ function activeWorkspaceWithBinding(
     switching: false,
     error: null,
     inventoryUnavailable: false,
+    errorCode: null,
+    readFailed: false,
     refresh: vi.fn(() => Promise.resolve(true)),
     switchTo: vi.fn(() => Promise.resolve(true)),
     clearActive: vi.fn(() => Promise.resolve(true)),
@@ -1810,6 +1812,72 @@ describe("CodingWorkbenchWindow", () => {
     expect(dialog).not.toHaveTextContent("Selected elsewhere");
   });
 
+  // #4667: the panel showed the protocol values ("idle", "awaiting-approval", "verified") in either
+  // language instead of the catalog's words for them.
+  it("names the run state and the model readiness in the catalog's words", () => {
+    renderWorkbench(liveState());
+
+    const dialog = openWorkbenchInformation();
+    expect(within(dialog).getByText("Run state").nextElementSibling).toHaveTextContent(
+      "Ready to start",
+    );
+    expect(within(dialog).getByText("Model readiness").nextElementSibling).toHaveTextContent(
+      "Verified",
+    );
+    expect(within(dialog).queryByText("idle")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("verified")).not.toBeInTheDocument();
+  });
+
+  // #4667: "Ready to start" stood in the panel while the status line said Keiko could not start.
+  it("says not ready, never ready to start, when the Workbench cannot start", () => {
+    renderWorkbench(liveState({ canStart: false }));
+
+    const dialog = openWorkbenchInformation();
+    expect(within(dialog).getByText("Run state").nextElementSibling).toHaveTextContent(
+      "Not ready to start",
+    );
+    expect(dialog).not.toHaveTextContent("Ready to start");
+  });
+
+  it("says the run status is still being read instead of ready to start", () => {
+    renderWorkbench(liveState({ run: { status: "loading", value: null, error: null } }));
+
+    const dialog = openWorkbenchInformation();
+    expect(within(dialog).getByText("Run state").nextElementSibling).not.toHaveTextContent(
+      "Ready to start",
+    );
+  });
+
+  // #4667: the workspace health and the run failure stood there as protocol values.
+  it("names the workspace health and the run failure in the catalog's words", () => {
+    const base = liveState();
+    renderWorkbench(
+      liveState({
+        workspace: {
+          status: "ready",
+          value: {
+            ...(base.workspace.value as NonNullable<typeof base.workspace.value>),
+            health: "drifted",
+          },
+          error: null,
+        },
+        run: {
+          status: "ready",
+          value: snapshot({ state: "failed", failureCode: "runtime-failed" }),
+          error: null,
+        },
+      }),
+    );
+
+    const dialog = openWorkbenchInformation();
+    expect(dialog).toHaveTextContent("task-1 · issue/2257 · changed outside Keiko");
+    expect(dialog).not.toHaveTextContent("drifted");
+    expect(within(dialog).getByText("Run failure").nextElementSibling).toHaveTextContent(
+      "because of an internal error",
+    );
+    expect(dialog).not.toHaveTextContent("runtime-failed");
+  });
+
   it("names an unlisted bound repository by its folder instead of the header's project", () => {
     chatCatalogMock.activeProject = {
       path: "/repos/selected-elsewhere",
@@ -2912,7 +2980,7 @@ describe("CodingWorkbenchWindow", () => {
       "Workspace unavailable",
     );
     openWorkbenchInformation();
-    expect(screen.getByText("task-1 · issue/2257 · drifted")).toBeInTheDocument();
+    expect(screen.getByText("task-1 · issue/2257 · changed outside Keiko")).toBeInTheDocument();
   });
 
   it("binds one-time approval controls to live pending permission truth", async () => {
@@ -5493,7 +5561,7 @@ describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
   it.each<Partial<ActiveWorkspaceApi>>([
     { loading: true },
     { switching: true },
-    { error: "workspace unavailable" },
+    { error: "workspace unavailable", readFailed: true },
     { activeInstance: null },
     { activeBinding: null },
   ])("withholds trust while the workspace binding is unsettled: %j", (unsettled) => {
@@ -5503,6 +5571,21 @@ describe("CodingWorkbenchWindow #3390 verification trust affordance", () => {
     });
     expect(trustStatusMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId("coding-workbench-trust-affordance")).not.toBeInTheDocument();
+  });
+
+  // #4666: a mutation another surface had refused (Clear active during a run) left the binding
+  // standing; reading its reason as an unreadable binding withheld everything bound to it.
+  it("reads trust for a binding a refused mutation left standing", async () => {
+    trustStatusMock.mockResolvedValue(trustStatus("/repos/keiko", "restricted"));
+    renderWorkbench(scriptTrustPausedState(), actions(), undefined, {
+      ...activeWorkspaceWithBinding("/repos/keiko", "/repos/keiko"),
+      error: "A Coding run is still active.",
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Trust this repository's build files" }),
+    ).toBeEnabled();
+    expect(trustStatusMock).toHaveBeenCalledWith("/repos/keiko");
   });
 
   it("shows the allow action once the bound workspace resolves as restricted", async () => {
@@ -8766,7 +8849,7 @@ describe("newTaskReferenceRoot", () => {
   it.each([
     ["loading", { loading: true }],
     ["switching", { switching: true }],
-    ["unreadable", { error: "binding read failed" }],
+    ["unreadable", { error: "binding read failed", readFailed: true }],
   ] as const)("is the selected repository while the live binding is %s", (_name, unsettled) => {
     const workspace = {
       ...activeWorkspaceWithBinding(REPOSITORY, "/worktrees/task-1"),

@@ -4,9 +4,12 @@
 // summary read route and the fetch/pull sync preview consume identical logic.
 
 import type { GitUpstreamSummary } from "@oscharko-dev/keiko-contracts";
+import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 
 export interface PorcelainV2Status {
   readonly branch?: string | undefined;
+  /** The commit HEAD names (`# branch.oid`); absent on an unborn branch or an unreadable value. */
+  readonly headCommit?: string | undefined;
   readonly detached: boolean;
   readonly upstream?: GitUpstreamSummary | undefined;
   readonly ahead: number;
@@ -32,6 +35,7 @@ interface PorcelainCounts {
 
 interface PorcelainHeaders {
   branch?: string | undefined;
+  headCommit?: string | undefined;
   detached: boolean;
   upstream?: GitUpstreamSummary | undefined;
   ahead: number;
@@ -61,6 +65,12 @@ function parseAheadBehind(value: string): { readonly ahead: number; readonly beh
 
 function applyHeader(record: string, headers: PorcelainHeaders): void {
   const body = record.slice(2).trim();
+  if (body.startsWith("branch.oid ")) {
+    // `(initial)` names an unborn branch; only a complete object id is a head commit.
+    const oid = body.slice("branch.oid ".length).trim();
+    if (isGitObjectId(oid)) headers.headCommit = oid;
+    return;
+  }
   if (body.startsWith("branch.head ")) {
     const name = body.slice("branch.head ".length).trim();
     if (name === "(detached)") headers.detached = true;
@@ -122,6 +132,7 @@ export function parsePorcelainV2Branch(stdout: string): PorcelainV2Status {
   }
   return {
     branch: headers.branch,
+    ...(headers.headCommit === undefined ? {} : { headCommit: headers.headCommit }),
     detached: headers.detached,
     upstream: headers.upstream,
     ahead: headers.ahead,

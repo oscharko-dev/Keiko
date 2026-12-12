@@ -3,6 +3,7 @@
 // Reuses GitRepositoryState / GitUnavailableReason / GitRepositoryValidation from git-repository.
 
 import type {
+  GitOperationInProgress,
   GitRepositoryState,
   GitUnavailableReason,
   GitRepositoryValidation,
@@ -11,6 +12,7 @@ import {
   GIT_REPOSITORY_STATES,
   isBoundedGitMessage,
   isGitWireUnavailableReason,
+  validateHeadState,
 } from "./git-repository.js";
 
 export const GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION = "1" as const;
@@ -45,6 +47,10 @@ export interface GitRepositorySummary {
   readonly message?: string | undefined;
   readonly branch?: string | undefined;
   readonly detached: boolean;
+  /** The commit HEAD names; absent on an unborn branch. A detached HEAD is named by it. */
+  readonly headCommit?: string | undefined;
+  /** The merge, rebase, cherry-pick or revert the repository is in the middle of, if any. */
+  readonly operationInProgress?: GitOperationInProgress | undefined;
   readonly upstream?: GitUpstreamSummary | undefined;
   readonly ahead: number;
   readonly behind: number;
@@ -249,13 +255,15 @@ function validateSummaryCounters(
   ] as const) {
     if (!isNonNegativeInteger(input[key])) reasons.push(`${key} must be a non-negative integer`);
   }
+  validateHeadState(input, reasons);
 }
 
-// The summary is a compact wire envelope with required counters, ahead/behind, and a remotes
-// array; keeping the validator in one place makes failure messages predictable for callers.
-export function validateGitRepositorySummary(input: unknown): GitRepositoryValidation {
-  const reasons: string[] = [];
-  if (!isRecord(input)) return { ok: false, reasons: ["response must be an object"] };
+// The schema version, root and state every summary-family response carries, then its optionals.
+function validateRepositoryEnvelope(
+  input: Readonly<Record<string, unknown>>,
+  reasons: string[],
+  checkMessage: boolean,
+): void {
   if (input.schemaVersion !== GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION) {
     reasons.push("schemaVersion invalid");
   }
@@ -263,7 +271,15 @@ export function validateGitRepositorySummary(input: unknown): GitRepositoryValid
   if (!GIT_REPOSITORY_STATES.includes(input.state as GitRepositoryState)) {
     reasons.push("state invalid");
   }
-  validateWireEnvelopeOptionals(input, reasons, { checkMessage: true });
+  validateWireEnvelopeOptionals(input, reasons, { checkMessage });
+}
+
+// The summary is a compact wire envelope with required counters, ahead/behind, and a remotes
+// array; keeping the validator in one place makes failure messages predictable for callers.
+export function validateGitRepositorySummary(input: unknown): GitRepositoryValidation {
+  const reasons: string[] = [];
+  if (!isRecord(input)) return { ok: false, reasons: ["response must be an object"] };
+  validateRepositoryEnvelope(input, reasons, true);
   validateSummaryBranchFields(input, reasons);
   validateSummaryCounters(input, reasons);
   validateRemotesArray(input.remotes, reasons, { allowUrls: false });
@@ -273,14 +289,7 @@ export function validateGitRepositorySummary(input: unknown): GitRepositoryValid
 export function validateGitRemotesResponse(input: unknown): GitRepositoryValidation {
   const reasons: string[] = [];
   if (!isRecord(input)) return { ok: false, reasons: ["response must be an object"] };
-  if (input.schemaVersion !== GIT_REPOSITORY_SUMMARY_SCHEMA_VERSION) {
-    reasons.push("schemaVersion invalid");
-  }
-  if (!isString(input.root)) reasons.push("root must be a string");
-  if (!GIT_REPOSITORY_STATES.includes(input.state as GitRepositoryState)) {
-    reasons.push("state invalid");
-  }
-  validateWireEnvelopeOptionals(input, reasons, { checkMessage: false });
+  validateRepositoryEnvelope(input, reasons, false);
   if (!isBoolean(input.available)) reasons.push("available must be a boolean");
   if (!isBoolean(input.truncated)) reasons.push("truncated must be a boolean");
   validateRemotesArray(input.remotes, reasons, { allowUrls: true });

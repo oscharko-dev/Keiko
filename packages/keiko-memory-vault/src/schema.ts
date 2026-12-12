@@ -69,7 +69,8 @@ import {
 // the newest rows, so an exact repeat of an older fact was stored a second time. The column holds the
 // same vault-keyed fingerprint as a forget tombstone; the vault fills it for older rows once it opens
 // with its key.
-export const MEMORY_VAULT_SCHEMA_VERSION = 17;
+// v18 preserves the surface on which a fact was learned. Historical rows keep their existing metadata.
+export const MEMORY_VAULT_SCHEMA_VERSION = 18;
 
 const ENCRYPTION_VERSION = 2;
 
@@ -357,6 +358,10 @@ const MIGRATION_SQL: Readonly<Record<number, string>> = {
   15: V15_SQL,
   16: V16_SQL,
   17: V17_SQL,
+  18: `ALTER TABLE memories ADD COLUMN source_surface TEXT CHECK (source_surface IN (
+    'plain', 'knowledge-pod', 'connected-folder', 'hybrid', 'tool', 'attachment',
+    'voice', 'coding', 'editor-context', 'git-description', 'workflow'
+  ));`,
 };
 
 // KEIKO-0573: exported so a co-located test can assert strict ascending version order across the

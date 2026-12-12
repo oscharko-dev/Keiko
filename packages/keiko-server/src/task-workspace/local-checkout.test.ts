@@ -80,6 +80,8 @@ function fixture(
     list: (): readonly [] => [],
     listAll: (): readonly [] => [],
     getActive: (): undefined => undefined,
+    // The managed service holds no worktree pointer in this fixture.
+    activeRepositoryRoot: (): undefined => undefined,
     clearActive: (): void => {
       pointer.clear();
     },
@@ -367,6 +369,24 @@ describe("local checkout selection", () => {
       correlationId: "corr-local-drift",
       extra: { operation: "activate", failureKind: "POINTER_DRIFT" },
     });
+  });
+
+  // #4667: a clear or a removal decides from the stored pointer. A drifted Local binding re-proves as
+  // nothing active, yet it is still stored and comes back when the branch does, so it must be seen.
+  it("still names a drifted Local binding and its repository from the stored pointer", () => {
+    const service = fixture();
+    const selected = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    git("switch", "feature");
+
+    expect(service.getActive()).toBeUndefined();
+    expect(service.activeWorkspaceId()).toBe(selected.binding.workspaceId);
+    expect(service.activeRepositoryRoot()).toBe(root);
+
+    service.clearActive();
+    git("switch", "main");
+    expect(service.getActive()).toBeUndefined();
+    expect(service.activeWorkspaceId()).toBeUndefined();
+    expect(service.activeRepositoryRoot()).toBeUndefined();
   });
 
   it("deduplicates a missing checkout while retaining the first correlated failure", () => {

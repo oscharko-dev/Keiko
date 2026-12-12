@@ -105,8 +105,8 @@ npm run test:e2e:coding-workbench-1994
   future explicit policy decision.
 - Confluence coding context remains intentionally deferred; #1989 closes GitHub and Jira context only.
 - The GitHub/Jira coding-context connector layer is wired into production through
-  `POST /api/coding-workbench/context/packs`: GitHub reads execute read-only `gh api` calls
-  through the governed keiko-tools exec boundary, Jira reads use a host-pinned HTTPS GET port,
+  `POST /api/coding-workbench/context/packs`: GitHub reads go read-only through the GitHub
+  connection the repository's Pod admits, Jira reads use a host-pinned HTTPS GET port,
   and both stay behind default-false connector authorization, the server deployment ceiling, and
   connector-scope grants. GitHub activation (#3385) is a server-persisted authorization row scoped
   to one **local checkout**, keyed by the content-free identity the task workspace derives from the

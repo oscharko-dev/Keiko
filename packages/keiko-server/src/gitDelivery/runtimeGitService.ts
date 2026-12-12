@@ -258,10 +258,14 @@ const RUNTIME_GIT_OPERATION = defineActivityLogOperation({
         "no-upstream",
         "detached-head",
         "dirty-worktree",
+        "ignored-file-overwrite",
         "not-fast-forward",
+        "upstream-branch-missing",
         "authority-denied",
         "auth-failed",
+        "github-connection-required",
         "untrusted-host-key",
+        "certificate-not-trusted",
         "remote-unavailable",
         "timeout",
         "output-truncated",
@@ -394,8 +398,11 @@ const MAX_OPEN_PROPOSALS = 64;
 interface RuntimeGitOptions extends VerifiedCommitServiceOptions {
   readonly mode: () => CodingWorkbenchMode | undefined;
   readonly invalidateVerification: () => void;
-  /** Test seams of the Git sync owner's executor (its runner, clock, bounds). */
-  readonly sync?: Pick<GitDeliverySyncSeams, "runner" | "now" | "maxBytes" | "timeoutMs">;
+  /** Git sync's server-owned credential metadata and deterministic execution seams. */
+  readonly sync?: Pick<
+    GitDeliverySyncSeams,
+    "runner" | "now" | "maxBytes" | "timeoutMs" | "githubCredentialWebUrls" | "githubNativeSync"
+  >;
   /** Records the head a governed fast-forward wrote (governedSyncHeads.ts). */
   readonly recordGovernedSyncHead?: ((head: GovernedSyncHead) => void) | undefined;
   /** The run's workspace for a governed task branch (runtimeGitBranch.ts, #3907). */
@@ -495,7 +502,10 @@ const SYNC_BLOCKS: ReadonlySet<GitSyncOutcome> = new Set([
   "no-upstream",
   "detached-head",
   "dirty-worktree",
+  "ignored-file-overwrite",
   "not-fast-forward",
+  "upstream-branch-missing",
+  "github-connection-required",
   "git-missing",
   "unsafe-repository",
 ]);
@@ -884,6 +894,7 @@ export class RuntimeGitService {
     const root = context.workspace.root;
     const seams: GitDeliverySyncSeams = {
       ...this.options.sync,
+      abortSignal: context.signal,
       correlationId: context.correlationId,
       activityLog: this.options.execution?.activityLog,
       beforeRemoteDispatch: () => context.stillAuthorized(),

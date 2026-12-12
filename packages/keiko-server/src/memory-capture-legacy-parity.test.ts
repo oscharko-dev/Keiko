@@ -2,7 +2,7 @@
 // codingRuntimeDeploymentCeiling the effective mode still resolves to governed-assist, but a routine
 // private fact needs no approval any more: it is accepted at once. A deployment that configured a
 // governed-assist ceiling (an operator restriction) keeps the pre-#2546 wire-action vector, every
-// candidate "proposed", and a disabled/absent memory request writes nothing in either case.
+// candidate "accepted", and a disabled/absent memory request writes nothing in either case.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
@@ -120,7 +120,7 @@ function legacyDeps(
   };
 }
 
-// #4206: only a configured governed-assist ceiling still holds a private fact for review.
+// #4206: only a configured governed-assist ceiling refuses routine capture.
 const OPERATOR_RESTRICTION: Partial<UiHandlerDeps> = {
   memoryDeploymentCeiling: "governed-assist",
   memoryDeploymentCeilingConfigured: true,
@@ -159,7 +159,7 @@ function readMemories(
 describe("legacy fail-closed parity for mode-aware capture", () => {
   it.each([
     ["accepts", {}, "accepted"],
-    ["keeps proposed under an operator restriction", OPERATOR_RESTRICTION, "proposed"],
+    ["refuses under an operator restriction", OPERATOR_RESTRICTION, "refused"],
   ] as const)(
     "%s two public facts with the pinned wire-action vector",
     async (_name, deps, status) => {
@@ -172,6 +172,14 @@ describe("legacy fail-closed parity for mode-aware capture", () => {
         "gpt-test",
         "ok",
       );
+      if (status === "refused") {
+        expect(actions).toEqual([
+          { kind: "rejected", reason: "operator-restriction" },
+          { kind: "rejected", reason: "operator-restriction" },
+        ]);
+        expect(readMemories(vault, ctx)).toEqual([]);
+        return;
+      }
       expect(actions.map((action) => normalizeAction(action))).toEqual([
         {
           kind: "candidate",

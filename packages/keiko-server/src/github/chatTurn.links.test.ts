@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
-import { explicitPull } from "./chatTurn.js";
+import {
+  explicitPull,
+  foreignLinkBesideOwnGuidance,
+  foreignLinkOfTurn,
+  foreignPullLink,
+  foreignPullLinkBesideOwn,
+} from "./chatTurn.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
 
 const endpoints = githubConnectionEndpoints("https://github.com");
@@ -145,5 +151,145 @@ describe("what a message with one pull request link says about other targets", (
   it("looks up the repositories of a bounded number of further pull numbers", () => {
     const many = Array.from({ length: 40 }, (_, index) => `PR #${String(100 + index)}`).join(", ");
     expect(read(`and ${many}`)?.numbers).toHaveLength(16);
+  });
+});
+
+describe("a pull request link that belongs to another GitHub than the Pod's", () => {
+  const pod = podOf([UPSTREAM]);
+
+  it.each([
+    [
+      "a GitHub Enterprise Cloud tenant",
+      "https://octo.ghe.com/upstream-organization/primary/pull/7",
+    ],
+    [
+      "a self-hosted server",
+      "https://forge.example.test:8443/upstream-organization/primary/pull/7",
+    ],
+    ["a files tab", "https://octo.ghe.com/upstream-organization/primary/pull/7/files"],
+  ])("is recognised for %s and names only the Pod's host", (_label, link) => {
+    expect(foreignPullLink(`Please review ${link} today`, pod)).toEqual({
+      podHost: "github.com",
+      linkHost: new URL(link).host,
+    });
+    // It is never resolved as a pull request of the Pod's own repositories.
+    expect(explicitPull(`Please review ${link} today`, pod)).toBeUndefined();
+  });
+
+  it("finds a foreign link behind trailing punctuation", () => {
+    const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7).";
+    expect(foreignPullLink(`Compare ${foreign}`, pod)).toEqual({
+      podHost: "github.com",
+      linkHost: "octo.ghe.com",
+    });
+  });
+
+  it("does not block a turn that also links a pull request of the Pod's own GitHub", () => {
+    const own = "https://github.com/upstream-organization/primary/pull/7";
+    const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7";
+    expect(foreignPullLink(`${own} and ${foreign}`, pod)).toBeUndefined();
+    expect(foreignPullLink(`${foreign} and ${own}`, pod)).toBeUndefined();
+  });
+
+  it("still names the foreign link beside the Pod's own one so it is explained as not covered", () => {
+    const own = "https://github.com/upstream-organization/primary/pull/7";
+    const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7";
+    const expected = { podHost: "github.com", linkHost: "octo.ghe.com" };
+    expect(foreignPullLinkBesideOwn(`${own} and ${foreign}`, pod)).toEqual(expected);
+    expect(foreignPullLinkBesideOwn(`${foreign} and ${own}`, pod)).toEqual(expected);
+    expect(foreignPullLinkBesideOwn(`Only ${foreign}`, pod)).toBeUndefined();
+    expect(foreignPullLinkBesideOwn(`Only ${own}`, pod)).toBeUndefined();
+  });
+
+  it("tells the model the foreign link is not covered, only when the Pod's own link is beside it", () => {
+    const own = "https://github.com/upstream-organization/primary/pull/7";
+    const foreign = "https://octo.ghe.com/upstream-organization/primary/pull/7";
+    const context = { pod } as unknown as Parameters<typeof foreignLinkBesideOwnGuidance>[0];
+    const said = (content: string): string | undefined =>
+      foreignLinkBesideOwnGuidance(context, { content } as Parameters<
+        typeof foreignLinkBesideOwnGuidance
+      >[1]);
+    expect(said(`${own} and ${foreign}`)).toMatch(/octo\.ghe\.com.*not covered/u);
+    expect(said(`Only ${foreign}`)).toBeUndefined();
+    expect(said(`Only ${own}`)).toBeUndefined();
+  });
+
+  it.each(["https://www.github.com", "https://redirect.github.com"])(
+    "counts %s as the Pod's own GitHub, not as another one",
+    (origin) => {
+      const own = `${origin}/upstream-organization/primary/pull/7`;
+      expect(foreignPullLink(`Review ${own}`, pod)).toBeUndefined();
+      expect(explicitPull(`Review ${own}`, pod)).toBeDefined();
+    },
+  );
+
+  it.each([
+    "Review https://github.com/upstream-organization/primary/pull/7 now",
+    "Read https://octo.ghe.com/upstream-organization/primary/issues/7",
+    "Read https://example.test/docs/page and PR #7",
+    "No link, only PR #7",
+    "",
+  ])("is absent from %j", (message) => {
+    expect(foreignPullLink(message, pod)).toBeUndefined();
+  });
+
+  it("finds a foreign link after many other links", () => {
+    const filler = Array.from(
+      { length: 40 },
+      (_, index) => `https://example.test/page/${String(index)}`,
+    ).join(" ");
+    expect(
+      foreignPullLink(`${filler} https://octo.ghe.com/upstream-organization/primary/pull/7`, pod),
+    ).toEqual({ podHost: "github.com", linkHost: "octo.ghe.com" });
+  });
+});
+
+describe("a link inside the text of a comment command", () => {
+  const hosted = githubConnectionEndpoints("https://ghe.example.test");
+  if (hosted === undefined) throw new TypeError("Invalid fixture URL");
+  const pod = {
+    pod: { repositories: [UPSTREAM] },
+    binding: { endpoints: hosted },
+  } as unknown as ResolvedGitHubPod;
+  const COMMENT = "Comment on PR #7: fixed upstream in https://github.com/org/lib/pull/42";
+
+  it("does not refuse the turn: only the write target decides", () => {
+    // The Pod's own #7 is the target; the link to another GitHub is part of the comment text.
+    expect(foreignPullLink(COMMENT, pod)).toEqual({
+      podHost: "ghe.example.test",
+      linkHost: "github.com",
+    });
+    expect(foreignLinkOfTurn(COMMENT, pod)).toBeUndefined();
+  });
+
+  it("still names a foreign link in the target of the command and in an ordinary request", () => {
+    const foreign = "https://github.com/org/lib/pull/42";
+    expect(foreignLinkOfTurn(`Please review ${foreign}`, pod)).toEqual({
+      podHost: "ghe.example.test",
+      linkHost: "github.com",
+    });
+    expect(foreignLinkOfTurn(`Comment on PR #7: fine. Also see ${foreign}`, pod)).toBeUndefined();
+  });
+
+  const FOREIGN = "https://github.com/org/lib/pull/42";
+  const said = (content: string): string | undefined =>
+    foreignLinkBesideOwnGuidance(
+      { pod } as unknown as Parameters<typeof foreignLinkBesideOwnGuidance>[0],
+      {
+        content,
+      } as Parameters<typeof foreignLinkBesideOwnGuidance>[1],
+    );
+
+  it.each([
+    `Comment on PR #7: done.\n\nThen summarize ${FOREIGN} for me`,
+    `Kommentiere PR #7: erledigt.\n\nFasse dann ${FOREIGN} zusammen`,
+    `Kommentiere PR #7 in team/lib: erledigt. Siehe ${FOREIGN}`,
+  ])("does not refuse the turn but names the uncovered link in %j", (content) => {
+    expect(foreignLinkOfTurn(content, pod)).toBeUndefined();
+    expect(said(content)).toMatch(/github\.com.*not covered/u);
+  });
+
+  it("still refuses a foreign link in the German command's target", () => {
+    expect(foreignLinkOfTurn(`Kommentiere ${FOREIGN}: erledigt`, pod)).toBeDefined();
   });
 });

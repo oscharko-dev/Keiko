@@ -1,6 +1,22 @@
 export { createManagedMcpHost } from "./host.js";
+export {
+  CONNECTOR_MCP_PROTOCOL_VERSIONS,
+  ConnectorDrainDeadlineError,
+  serveConnectorStdio,
+  executeConnectorMcpOperation,
+  type ConnectorStdioTool,
+} from "./connector-stdio.js";
+export { CONNECTOR_TEMPLATE_REFRESH_MAX_MS } from "./connector-templates.js";
+export type { ConnectorConfirmation, ConnectorMcpInvocation } from "./connector-confirmation.js";
+export type {
+  ConnectorTemplate,
+  ConnectorTemplateFailure,
+  ConnectorTemplates,
+} from "./connector-templates.js";
 export { ManagedMcpError, MANAGED_MCP_TOOLS_MAX, noEffectError } from "./definitions.js";
 export { connectExternalMcp, MCP_EXTERNAL_CALL_MAX_MS } from "./external-client.js";
+// The tool-list admission Keiko applies to an external server; standalone servers test against it.
+export { admitExternalToolList, admitExternalToolsLikeHost } from "./external-metadata.js";
 export { supportsOwnedMcpStdio, assertMcpNativeStdioOwner } from "./owned-stdio.js";
 export type { McpNativeStdioOwner } from "./owned-stdio.js";
 export { createMcpOAuthClient } from "./oauth-client.js";

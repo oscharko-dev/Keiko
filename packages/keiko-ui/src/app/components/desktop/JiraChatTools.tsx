@@ -1,7 +1,14 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import { GitHubResultCard } from "./GitHubResultCard";
-import { gitHubResultTitle, gitHubResultView, isGitHubToolExchange } from "./github-result-view";
+import { GitHubReviewCard } from "./GitHubReviewCard";
+import {
+  gitHubResultTitle,
+  gitHubResultView,
+  isGitHubToolExchange,
+  annotatedGitHubSummaryCards,
+  type GitHubResultView,
+} from "./github-result-view";
 import { JiraHumanInput } from "./JiraHumanInput";
 import { JiraWriteApproval } from "./JiraWriteApproval";
 import type {
@@ -40,6 +47,10 @@ import type { JiraDraftProblemCode } from "@oscharko-dev/keiko-contracts/runtime
 import { useJiraResultEvidence } from "./jira-result-evidence";
 import { knowledgeToolFailureView } from "./knowledge-tool-failure";
 import { connectedFolderToolOutcomeView } from "./connected-folder-tool-presentation";
+import {
+  connectedGitToolOutcomeView,
+  connectedGitToolState,
+} from "./connected-git-tool-presentation";
 import {
   jiraToolOutcomeView,
   knowledgeToolOutcomeView,
@@ -612,7 +623,8 @@ function readableResult(exchange: ChatToolExchange): boolean {
   return (
     isKnownJiraToolAlias(exchange.call.name) ||
     knowledgeToolOutcomeView(exchange) !== undefined ||
-    connectedFolderToolOutcomeView(exchange) !== undefined
+    connectedFolderToolOutcomeView(exchange) !== undefined ||
+    connectedGitToolOutcomeView(exchange) !== undefined
   );
 }
 /** States the progress beside the cards already shows; a card that says only this says nothing. */
@@ -658,6 +670,9 @@ function toolCardHasContent(
   turnState: ChatTurnState | undefined,
 ): boolean {
   if (isGitHubToolExchange(exchange)) return gitHubResultTitle(exchange) !== undefined;
+  // A declined Git change: its decision card already says that nothing changed.
+  if (connectedGitToolState(exchange) === "chat.git.state.notApproved")
+    return exchange.approval === undefined;
   if (batchProgressOf(exchange) !== undefined) return true;
   if (requirementsReadGroups([exchange]).cards.has(exchange.call.id)) return true;
   if (!PROGRESS_ONLY_STATES.has(jiraToolState(exchange, turnState))) return true;
@@ -680,9 +695,11 @@ function visibleToolCards(
 ): { readonly exchanges: readonly ChatToolExchange[]; readonly cards: boolean } {
   const all = transcript?.exchanges ?? [];
   const reads = requirementsReadGroups(all);
+  const folded = annotatedGitHubSummaryCards(all);
   const exchanges = all.filter(
     (exchange) =>
       !reads.folded.has(exchange.call.id) &&
+      !folded.has(exchange.call.id) &&
       (exchange.approval !== undefined ||
         exchange.humanInput !== undefined ||
         reads.cards.has(exchange.call.id) ||
@@ -754,7 +771,7 @@ function ToolExchangeCards({
   const t = useTranslate();
   const github = gitHubResultView(exchange);
   if (github !== undefined)
-    return <GitHubResultCard view={github} currentGitHubPodId={currentGitHubPodId} />;
+    return <GitHubExchangeCard view={github} currentGitHubPodId={currentGitHubPodId} />;
   const read = reads.cards.get(exchange.call.id);
   // A single page keeps its readable Knowledge card; several pages read as one counted card.
   const singleReadable = read?.pageCount === 1 && knowledgeToolOutcomeView(exchange) !== undefined;
@@ -783,4 +800,18 @@ function ToolExchangeCards({
       )}
     </div>
   );
+}
+
+function GitHubExchangeCard({
+  view,
+  currentGitHubPodId,
+}: {
+  readonly view: GitHubResultView;
+  readonly currentGitHubPodId: string | undefined;
+}): ReactNode {
+  if (view.review !== undefined)
+    return (
+      <GitHubReviewCard view={view} review={view.review} currentGitHubPodId={currentGitHubPodId} />
+    );
+  return <GitHubResultCard view={view} currentGitHubPodId={currentGitHubPodId} />;
 }

@@ -13,7 +13,7 @@
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 
 /** Opaque, non-reversible reference to a connected Figma scope. Hex SHA-256, safe as a store key. */
-export type FigmaScopeRef = string;
+export type FigmaScopeRef = string; // NOSONAR typescript:S6564 -- the name is the contract
 
 /**
  * Derive the opaque scope reference for a `(fileKey, nodeId)` pair. Pure and deterministic. The

@@ -202,13 +202,39 @@ function tryInlineCode(
   raw: string,
   pos: number,
   textStart: number,
+  spans: ReadonlyMap<number, CodeSpanEnd>,
+  includeSourceOffset = false,
 ): number {
   if (raw[pos] !== "`") return -1;
-  const closeIdx = raw.indexOf("`", pos + 1);
-  if (closeIdx === -1) return -1;
+  const close = spans.get(pos);
+  if (close === undefined) return -1;
   flushText(nodes, raw, textStart, pos);
-  nodes.push({ kind: "inline-code", text: raw.slice(pos + 1, closeIdx) });
-  return closeIdx + 1;
+  const text = raw.slice(pos + close.length, close.start).replaceAll(/\r\n?|\n/gu, " ");
+  const padded = text.startsWith(" ") && text.endsWith(" ") && /[^ ]/u.test(text);
+  nodes.push({
+    kind: "inline-code",
+    text: padded ? text.slice(1, -1) : text,
+    ...(includeSourceOffset ? { start: pos } : {}),
+  });
+  return close.start + close.length;
+}
+
+interface CodeSpanEnd {
+  readonly start: number;
+  readonly length: number;
+}
+
+/** Index the next complete delimiter run of each length in one pass. */
+function indexCodeSpanEnds(raw: string): ReadonlyMap<number, CodeSpanEnd> {
+  const ends = new Map<number, CodeSpanEnd>();
+  const last = new Map<number, number>();
+  for (const match of raw.matchAll(/`+/gu)) {
+    const length = match[0].length;
+    const previous = last.get(length);
+    if (previous !== undefined) ends.set(previous, { start: match.index, length });
+    last.set(length, match.index);
+  }
+  return ends;
 }
 
 /**
@@ -293,21 +319,28 @@ function tryItalic(
   return closeIdx + 1;
 }
 
-interface LinkDelimiterIndex {
+interface InlineDelimiterIndex {
   readonly bracketCloses: readonly number[];
   readonly parenCloses: readonly number[];
+  readonly codeSpans: ReadonlyMap<number, CodeSpanEnd>;
   bracketCursor: number;
   parenCursor: number;
 }
 
-function buildLinkDelimiterIndex(raw: string): LinkDelimiterIndex {
+function buildInlineDelimiterIndex(raw: string): InlineDelimiterIndex {
   const bracketCloses: number[] = [];
   const parenCloses: number[] = [];
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === "]") bracketCloses.push(i);
     if (raw[i] === ")") parenCloses.push(i);
   }
-  return { bracketCloses, parenCloses, bracketCursor: 0, parenCursor: 0 };
+  return {
+    bracketCloses,
+    parenCloses,
+    codeSpans: indexCodeSpanEnds(raw),
+    bracketCursor: 0,
+    parenCursor: 0,
+  };
 }
 
 function nextDelimiter(
@@ -320,13 +353,28 @@ function nextDelimiter(
   return { position: positions[nextCursor] ?? -1, cursor: nextCursor };
 }
 
+function linkCodeSpans(text: string): readonly SafeMarkdownNode[] | undefined {
+  const spans = indexCodeSpanEnds(text);
+  if (spans.size === 0) return undefined;
+  const nodes: SafeMarkdownNode[] = [];
+  let start = 0;
+  let pos = 0;
+  while (pos < text.length) {
+    const end = tryInlineCode(nodes, text, pos, start, spans, true);
+    if (end !== -1) start = end;
+    pos = end === -1 ? pos + 1 : end;
+  }
+  flushText(nodes, text, start, text.length);
+  return nodes;
+}
+
 /** Try to parse [text](href) link starting at pos. Returns new pos or -1. */
 function tryLink(
   nodes: SafeMarkdownNode[],
   raw: string,
   pos: number,
   textStart: number,
-  delimiters: LinkDelimiterIndex,
+  delimiters: InlineDelimiterIndex,
 ): number {
   if (raw[pos] !== "[") return -1;
   const bracket = nextDelimiter(delimiters.bracketCloses, delimiters.bracketCursor, pos + 1);
@@ -341,7 +389,13 @@ function tryLink(
   const href = raw.slice(bracketClose + 2, parenClose);
   flushText(nodes, raw, textStart, pos);
   if (isSafeHref(href) && !containsDangerousHtml(linkText) && !containsDangerousHtml(href)) {
-    nodes.push({ kind: "link", text: linkText, href });
+    const children = linkCodeSpans(linkText);
+    nodes.push({
+      kind: "link",
+      text: linkText,
+      href,
+      ...(children === undefined ? {} : { children }),
+    });
   } else {
     nodes.push({ kind: "text", text: `[${linkText}](${href})` });
   }
@@ -396,9 +450,9 @@ function tryInlineAt(
   textStart: number,
   depth: number,
   math: boolean,
-  linkDelimiters: LinkDelimiterIndex,
+  delimiters: InlineDelimiterIndex,
 ): number {
-  const code = tryInlineCode(nodes, raw, pos, textStart);
+  const code = tryInlineCode(nodes, raw, pos, textStart, delimiters.codeSpans);
   if (code !== -1) return code;
   const mathEnd = math ? tryMath(nodes, raw, pos, textStart) : -1;
   if (mathEnd !== -1) return mathEnd;
@@ -406,7 +460,7 @@ function tryInlineAt(
   if (bold !== -1) return bold;
   const italic = tryItalic(nodes, raw, pos, textStart, depth, math);
   if (italic !== -1) return italic;
-  const link = tryLink(nodes, raw, pos, textStart, linkDelimiters);
+  const link = tryLink(nodes, raw, pos, textStart, delimiters);
   if (link !== -1) return link;
   return tryAutoLink(nodes, raw, pos, textStart);
 }
@@ -418,12 +472,12 @@ function parseInline(raw: string, depth = 0, math = false): readonly SafeMarkdow
     return raw.length > 0 ? [{ kind: "text", text: raw }] : [];
   }
   const nodes: SafeMarkdownNode[] = [];
-  const linkDelimiters = buildLinkDelimiterIndex(raw);
+  const delimiters = buildInlineDelimiterIndex(raw);
   let pos = 0;
   let textStart = 0;
 
   while (pos < raw.length) {
-    const newPos = tryInlineAt(nodes, raw, pos, textStart, depth, math, linkDelimiters);
+    const newPos = tryInlineAt(nodes, raw, pos, textStart, depth, math, delimiters);
     if (newPos === -1) {
       pos++;
     } else {

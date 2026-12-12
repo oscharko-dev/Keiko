@@ -22,7 +22,7 @@ import { defaultResolveExecutable } from "./exec.js";
 import {
   gitCredentialHelperCommand,
   prepareGitHubPushAuthentication,
-} from "./git-push-authentication.js";
+} from "./git-push-cli-regression/_support.js";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

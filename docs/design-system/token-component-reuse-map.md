@@ -198,7 +198,7 @@ MemoriaViva `memoriaviva/components/*.tsx`; Relationships `relationships/Relatio
 `widgets/panels/Relationship*.tsx`; Local Knowledge `local-knowledge/connector-graph.tsx` +
 `local-knowledge/[capsuleId]/capsule-detail.tsx` + `capsule-actions.tsx` + `capsule-rename.tsx`;
 Figma `widgets/figma/*.tsx`. Resolve Light Mode Table A `required` rows here (tokenise shadows/scrims) and the
-inline `borderRadius`/spacing literals in `MemoryConsolidation.tsx`, `RelationshipCreateDialog.tsx`,
+inline `borderRadius`/spacing literals in `RelationshipCreateDialog.tsx`,
 `RelationshipInspectorPanel.tsx`, `RelationshipListPanel.tsx`, `RelationshipImpactCard.tsx`.
 
 > **Status: shipped.** The #1295 product-surface migration routed ~330 rules / ~466+30 declarations from raw neutral
@@ -222,7 +222,7 @@ stop/regenerate), `widgets/cards/EditorRuntimeWidget.tsx`. Target tokens: `--ai-
 ### #1297 — Data display foundation (Table / Data Grid)
 
 No table component exists. Consolidate the ad-hoc list surfaces into a tokenised data grid:
-`memoriaviva/components/MemoryList.tsx` + `ReviewQueue.tsx`, `widgets/panels/RelationshipListPanel.tsx`,
+`memoriaviva/components/MemoryList.tsx`, `widgets/panels/RelationshipListPanel.tsx`,
 `widgets/panels/ChatHistoryPanel.tsx`, `widgets/quality-intelligence/CandidatesPane.tsx` + `QiHubPanel.tsx`
 run-list, `local-knowledge/connector-graph.tsx`. Target tokens: `--table-header-text`, `--table-row-border`,
 `--table-row-surface-hover`, `--table-row-surface-selected`.

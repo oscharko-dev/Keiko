@@ -12,6 +12,8 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type {
   ConversationId,
+  MemoryId,
+  MemoryRecord,
   MemoryReviewerId,
   ProjectId,
   UserId,
@@ -24,12 +26,10 @@ import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js
 import {
   createMemoryAuditDeleteCommitHandler,
   createMemoryAuditHandler,
+  recordMemoryAudit,
 } from "./memory-audit-handler.js";
-import {
-  handleAcceptMemoryProposal,
-  handleForgetMemory,
-  handleListMemories,
-} from "./memory-handlers.js";
+import { buildMemoryCaptureDecisionAuditEvent } from "./memory-capture-projection.js";
+import { handleForgetMemory, handleListMemories } from "./memory-handlers.js";
 import type { ConversationMemoryRuntimeContext } from "./memory-conversation-context.js";
 import { captureSalientFromTurn } from "./memory-salience.js";
 import type { RouteContext } from "./routes.js";
@@ -39,7 +39,7 @@ const SECRET_MARKER = "FAKE-JOURNAL-SECRET-PLACEHOLDER";
 const SECRET_TURN = `The deployment login uses password=${SECRET_MARKER}.`;
 
 interface RecentCaptureWire {
-  readonly outcome: "captured" | "proposed" | "auto-accepted" | "rejected";
+  readonly outcome: "captured" | "proposed" | "auto-accepted" | "rejected" | "forgotten";
   readonly scope: { readonly kind: string };
   readonly mode: CodingWorkbenchMode;
   readonly provenance: { readonly initiatorSurface: string; readonly sourceKind: string };
@@ -141,8 +141,7 @@ function makeVault(
   return vault;
 }
 
-// #4206: the governed-assist ceiling set here is an operator restriction, the only thing that still
-// holds a private fact as proposed.
+// The explicitly configured Ask for approval ceiling refuses routine private capture.
 function depsFor(
   vault: MemoryVaultStore,
   evidenceStore: ReturnType<typeof createInMemoryEvidenceStore>,
@@ -180,18 +179,57 @@ function recentCaptures(deps: UiHandlerDeps, since: number): readonly RecentCapt
   return (result.body as { readonly captures: readonly RecentCaptureWire[] }).captures;
 }
 
+function seedLegacyProposal(
+  vault: MemoryVaultStore,
+  evidenceStore: ReturnType<typeof createInMemoryEvidenceStore>,
+  body: string,
+  surface: "desktop" | "voice",
+): MemoryRecord {
+  const record = vault.insertMemory({
+    id: "legacy-proposal" as MemoryId,
+    schemaVersion: "1",
+    scope: { kind: "user", userId: context().userId },
+    type: "semantic-fact",
+    body,
+    status: "proposed",
+    pinned: false,
+    tags: [],
+    provenance: {
+      sourceKind: "system-default",
+      capturedAt: 1,
+      confidence: 0.85,
+      sensitivity: "public",
+    },
+    validity: { validFrom: 1 },
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  recordMemoryAudit(
+    { evidenceStore, redactString: (value) => value },
+    buildMemoryCaptureDecisionAuditEvent({
+      eventId: "legacy-proposal-decision",
+      occurredAt: 1,
+      outcome: "proposed",
+      scope: record.scope,
+      mode: "governed-assist",
+      initiatorSurface: surface === "voice" ? "voice" : "conversation-center",
+      sourceKind: "system-default",
+      memoryId: record.id,
+      reason: "operator-requires-approval",
+    }),
+  );
+  return record;
+}
+
 describe("recent memory capture journey", () => {
   it("projects mode decisions, refuses secrets, and never resurrects a forgotten capture", async () => {
     const evidenceStore = createInMemoryEvidenceStore();
     const vault = makeVault(evidenceStore);
     const ctx = context();
     const since = 0;
-    const governed = depsFor(
-      vault,
-      evidenceStore,
-      "governed-assist",
-      modelFact("I follow a two-week release cadence."),
-    );
+    const withheldText = "I follow a two-week release cadence.";
+    const acceptedText = "I use deterministic deployment windows.";
+    const governed = depsFor(vault, evidenceStore, "governed-assist", modelFact(withheldText));
     const supervised = depsFor(
       vault,
       evidenceStore,
@@ -202,30 +240,22 @@ describe("recent memory capture journey", () => {
       vault,
       evidenceStore,
       "autonomous-delivery",
-      modelFact("I use deterministic deployment windows."),
+      modelFact(acceptedText),
     );
-
-    await captureSalientFromTurn(
-      governed,
-      makeRequest("I follow a two-week release cadence."),
-      ctx,
-      "gpt-test",
-      "ok",
-    );
-    await captureSalientFromTurn(
-      autonomous,
-      makeRequest("I use deterministic deployment windows."),
-      ctx,
-      "gpt-test",
-      "ok",
-    );
-    await captureSalientFromTurn(supervised, makeRequest(SECRET_TURN), ctx, "gpt-test", "ok");
+    const capture = (
+      deps: UiHandlerDeps,
+      body: string,
+    ): ReturnType<typeof captureSalientFromTurn> =>
+      captureSalientFromTurn(deps, makeRequest(body), ctx, "gpt-test", "ok");
+    await capture(governed, withheldText);
+    await capture(autonomous, acceptedText);
+    await capture(supervised, SECRET_TURN);
 
     const initial = recentCaptures(autonomous, since);
     expect(initial.map(({ outcome, mode }) => [outcome, mode])).toEqual([
       ["rejected", "supervised-coding"],
       ["auto-accepted", "autonomous-delivery"],
-      ["proposed", "governed-assist"],
+      ["rejected", "governed-assist"],
     ]);
     expect(initial.map((capture) => capture.scope.kind)).toEqual(["user", "user", "user"]);
     expect(
@@ -236,76 +266,58 @@ describe("recent memory capture journey", () => {
           capture.reason.length > 0,
       ),
     ).toBe(true);
-    const rejected = initial[0];
-    expect(rejected).not.toHaveProperty("memoryId");
-    expect(rejected).not.toHaveProperty("bodyExcerpt");
+    for (const rejected of initial.filter((entry) => entry.outcome === "rejected")) {
+      expect(rejected).not.toHaveProperty("memoryId");
+      expect(rejected).not.toHaveProperty("bodyExcerpt");
+    }
     expect(JSON.stringify(initial)).not.toContain(SECRET_MARKER);
+    expect(initial[2]?.reason).toBe("operator-restriction");
 
-    const proposedId = initial.find((capture) => capture.outcome === "proposed")?.memoryId;
-    expect(proposedId).toBeDefined();
+    const acceptedId = initial.find((entry) => entry.outcome === "auto-accepted")?.memoryId;
+    if (acceptedId === undefined) throw new Error("expected an accepted record to forget");
     const forgotten = await handleForgetMemory(
-      makeRouteContext(
-        `/api/memory/${String(proposedId)}/forget`,
-        { acknowledged: true },
-        proposedId,
-      ),
+      makeRouteContext(`/api/memory/${acceptedId}/forget`, { acknowledged: true }, acceptedId),
       governed,
     );
     expect(forgotten.status).toBe(200);
 
     const afterForget = recentCaptures(autonomous, since);
-    // The forgotten capture never returns as a proposal; the person's forget is its own row (#4206).
-    expect(afterForget.map((capture) => capture.outcome)).toEqual([
+    expect(afterForget.map((entry) => entry.outcome)).toEqual([
       "forgotten",
       "rejected",
-      "auto-accepted",
+      "rejected",
     ]);
     expect(afterForget[0]).not.toHaveProperty("bodyExcerpt");
-    expect(recentCaptures(autonomous, since)).toEqual(afterForget);
+    expect(await capture(autonomous, acceptedText)).toContainEqual({
+      kind: "rejected",
+      reason: "suppressed-by-forget",
+    });
+    expect(vault.listMemoriesAcrossScopes(vault.listMemoryScopes())).toEqual([]);
   });
 
-  // End-to-end shape of the Journal defect: a governed-assist capture is proposed, the operator
-  // accepts it elsewhere (review queue / detail view / maintenance sweep), and the Journal row must
-  // then reflect `accepted`. Driving the real accept route rather than patching the vault keeps the
-  // expectation derived from the production transition.
-  it("reports the live status after a proposed capture is accepted elsewhere", async () => {
-    const evidenceStore = createInMemoryEvidenceStore();
-    const vault = makeVault(evidenceStore);
-    const ctx = context();
-    const governed = depsFor(
-      vault,
-      evidenceStore,
-      "governed-assist",
-      modelFact("I review release notes every Friday."),
-    );
-
-    await captureSalientFromTurn(
-      governed,
-      makeRequest("I review release notes every Friday."),
-      ctx,
-      "gpt-test",
-      "ok",
-    );
-
-    const proposed = recentCaptures(governed, 0);
-    expect(proposed.map(({ outcome, currentStatus }) => [outcome, currentStatus])).toEqual([
-      ["proposed", "proposed"],
-    ]);
-    const proposedId = proposed[0]?.memoryId;
-    expect(proposedId).toBeDefined();
-
-    const accepted = await handleAcceptMemoryProposal(
-      makeRouteContext(`/api/memory/proposals/${String(proposedId)}/accept`, {}, proposedId),
-      governed,
-    );
-    expect(accepted.status).toBe(200);
-
-    const afterAccept = recentCaptures(governed, 0);
-    // The capture-time audit outcome is history; only the live status moves.
-    expect(afterAccept.map(({ outcome, currentStatus }) => [outcome, currentStatus])).toEqual([
-      ["proposed", "accepted"],
-    ]);
-  });
+  it.each(["desktop", "voice"] as const)(
+    "keeps a legacy proposal when the same fact is learned in a new %s turn",
+    async (surface) => {
+      const evidence = createInMemoryEvidenceStore();
+      const vault = makeVault(evidence);
+      const ctx = context();
+      const body = "I review release notes every Friday.";
+      const original = seedLegacyProposal(vault, evidence, body, surface);
+      const autonomous = depsFor(vault, evidence, "autonomous-delivery", modelFact(body));
+      expect(recentCaptures(autonomous, 0)).toMatchObject([
+        { memoryId: original.id, outcome: "proposed", currentStatus: "proposed" },
+      ]);
+      await captureSalientFromTurn(autonomous, makeRequest(body), ctx, "gpt-test", "ok", surface);
+      const after = recentCaptures(autonomous, 0);
+      expect(after).toMatchObject([
+        { outcome: "auto-accepted", currentStatus: "accepted" },
+        { memoryId: original.id, outcome: "proposed", currentStatus: "proposed" },
+      ]);
+      expect(after[0]?.memoryId).toBeDefined();
+      expect(after[0]?.memoryId).not.toBe(original.id);
+      expect(vault.getMemory(original.id)).toEqual(original);
+    },
+  );
 });
 
 // #2550: the realtime-voice turn learns exactly as the desktop text turn does — same mode
@@ -365,12 +377,14 @@ describe("voice-passive-capture journey", () => {
     expect(captured.map(({ outcome, mode }) => [outcome, mode])).toEqual([
       ["rejected", "supervised-coding"],
       ["auto-accepted", "autonomous-delivery"],
-      ["proposed", "governed-assist"],
+      ["rejected", "governed-assist"],
     ]);
     // Every voice-originated decision (captured or refused) carries the "voice" surface tag —
     // never the desktop "conversation-center" tag — so the Journal can tell them apart.
     expect(captured.every((capture) => capture.provenance.initiatorSurface === "voice")).toBe(true);
     expect(JSON.stringify(captured)).not.toContain(SECRET_MARKER);
+    expect(captured[2]?.reason).toBe("operator-restriction");
+    expect(captured[2]).not.toHaveProperty("memoryId");
 
     // A second, identical voice turn is absorbed by the novelty gate: the Journal count for the
     // autonomous-delivery fact does not double.

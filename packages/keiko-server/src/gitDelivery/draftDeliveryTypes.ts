@@ -63,7 +63,12 @@ export type DraftDeliveryTargetResolution =
   | { readonly ok: true; readonly repository: string }
   | {
       readonly ok: false;
-      readonly reason: "issue-drift" | "remote-drift" | "provider-failed" | "authority-denied";
+      readonly reason:
+        | "issue-drift"
+        | "remote-drift"
+        | "provider-failed"
+        | "authority-denied"
+        | "github-access-required";
     };
 
 /** Production composition retains the existing GitHub credential and checkout authority owners. */
@@ -170,13 +175,19 @@ export interface DraftDeliveryService {
   invalidate(): void;
 }
 
+/** Which local fact a candidate failed on; the failure line carries it as its `code`. */
+export type DraftLocalCandidateDrift =
+  "local-worktree-not-clean" | "local-head-moved" | "local-tree-changed";
+
 export class DraftDeliveryFailure extends Error {
+  public readonly code: DraftLocalCandidateDrift | undefined;
   public constructor(
     public readonly reason: DraftDeliveryReason,
     public readonly pullRequest?: GitPullRequestIdentity,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { readonly code?: DraftLocalCandidateDrift },
   ) {
     super(reason, options);
     this.name = "DraftDeliveryFailure";
+    this.code = options?.code;
   }
 }

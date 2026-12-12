@@ -30,6 +30,7 @@ import {
   CommandTimeoutError,
   runCommand,
   type RunCommandDeps,
+  gitEndOfOptionsIndex,
   isTerminalCommandAllowed,
   TERMINAL_COMMAND_RULES,
   type SandboxPolicy,
@@ -661,6 +662,110 @@ function validateFindOperands(ctx: OperandValidationContext, args: readonly stri
   }
 }
 
+// A Git operand that names a filesystem location outside the working tree makes `git diff` compare
+// plain files (it then behaves as `--no-index`, in or outside a repository). Containment is decided
+// on the real path, never on the spelling: a symlink inside the project reaches outside under an
+// ordinary relative spelling. A candidate is therefore checked when it is absolute, carries a `..`
+// path segment, or exists on disk relative to the working directory (a dangling link counts). A
+// revision, range or `<rev>:<path>` that is no file is never a path and stays unchecked.
+function isFilesystemShapedGitOperand(operand: string): boolean {
+  return isAbsolute(operand) || operand.split(/[\\/]/u).includes("..");
+}
+
+// An operand whose existence cannot be determined is refused: read as "no file" it would skip the
+// containment check it is asked for.
+function gitOperandExistsOnDisk(ctx: OperandValidationContext, operand: string): boolean {
+  try {
+    return ctx.fs.exists(resolvePath(ctx.cwd, operand));
+  } catch {
+    throw new TerminalToolError(
+      "COMMAND_DENIED",
+      "Command operand could not be checked against the selected project.",
+    );
+  }
+}
+
+// Git options whose attached value is text Git matches or prints (a pattern, a format, a date, a
+// prefix), never a file it opens, by the subcommands in which that holds. `git log --grep=/api/`
+// searches commit messages; its value is no path. Only an exact name listed here is exempt: an
+// abbreviation, an option this list does not know and the same spelling under another subcommand
+// (blame reads `-S <file>`) stay path candidates, so an unknown option fails closed.
+const GIT_LOG_FAMILY: ReadonlySet<string> = new Set(["log", "show"]);
+const GIT_DIFF_FAMILY: ReadonlySet<string> = new Set(["diff", "log", "show"]);
+const GIT_REF_PATTERN_COMMANDS: ReadonlySet<string> = new Set(["log", "show", "rev-parse"]);
+const GIT_TEXT_VALUE_OPTIONS: ReadonlyMap<string, ReadonlySet<string> | "any"> = new Map<
+  string,
+  ReadonlySet<string> | "any"
+>([
+  ["--format", "any"],
+  ["--pretty", "any"],
+  ["--date", "any"],
+  ["--grep", GIT_LOG_FAMILY],
+  ["--grep-reflog", GIT_LOG_FAMILY],
+  ["--author", GIT_LOG_FAMILY],
+  ["--committer", GIT_LOG_FAMILY],
+  ["--decorate-refs", GIT_LOG_FAMILY],
+  ["--decorate-refs-exclude", GIT_LOG_FAMILY],
+  ["--glob", GIT_REF_PATTERN_COMMANDS],
+  ["--branches", GIT_REF_PATTERN_COMMANDS],
+  ["--tags", GIT_REF_PATTERN_COMMANDS],
+  ["--remotes", GIT_REF_PATTERN_COMMANDS],
+  ["--exclude", new Set(["log", "show", "rev-parse", "ls-files", "describe"])],
+  ["--match", new Set(["describe"])],
+  ["-x", new Set(["ls-files"])],
+  ["-S", GIT_DIFF_FAMILY],
+  ["-G", GIT_DIFF_FAMILY],
+  ["--word-diff-regex", GIT_DIFF_FAMILY],
+  ["--src-prefix", GIT_DIFF_FAMILY],
+  ["--dst-prefix", GIT_DIFF_FAMILY],
+  ["--line-prefix", GIT_DIFF_FAMILY],
+]);
+
+function isGitTextValueOption(option: string, subcommand: string | undefined): boolean {
+  const scope = GIT_TEXT_VALUE_OPTIONS.get(option);
+  if (scope === undefined || subcommand === undefined) return false;
+  return scope === "any" || scope.has(subcommand);
+}
+
+// The path-like values one argument can carry: an operand is its own value; `--opt=<path>` and
+// `-X<path>` / `-X=<path>` carry theirs in the same token, unless the option's value is text. A
+// separate value token is an operand.
+function gitPathCandidates(
+  arg: string,
+  afterTerminator: boolean,
+  subcommand: string | undefined,
+): readonly string[] {
+  if (!isFlag(arg, afterTerminator)) return [arg];
+  const equalsIndex = arg.indexOf("=");
+  const attached = equalsIndex === -1 ? [] : [arg.slice(equalsIndex + 1)];
+  if (arg.startsWith("--")) {
+    const name = equalsIndex === -1 ? arg : arg.slice(0, equalsIndex);
+    return isGitTextValueOption(name, subcommand) ? [] : attached;
+  }
+  return isGitTextValueOption(arg.slice(0, 2), subcommand) ? [] : [...attached, arg.slice(2)];
+}
+
+function validateGitOperands(ctx: OperandValidationContext, args: readonly string[]): void {
+  // The policy admits only value-less switches before the subcommand, so the first argument that
+  // is no option is the subcommand. It names a command, not a file, so it is not checked as an
+  // operand; an operand of the same name after it still is.
+  const subcommandIndex = args.findIndex((arg) => !arg.startsWith("-"));
+  const subcommand = subcommandIndex === -1 ? undefined : args[subcommandIndex];
+  // Only the marker git itself honours ends the options: a `--` that an option takes as its value
+  // leaves the tokens after it options, and their attached values stay checked.
+  const endOfOptions = gitEndOfOptionsIndex(args);
+  for (const [index, arg] of args.entries()) {
+    if (index === subcommandIndex || index === endOfOptions) continue;
+    const afterTerminator = endOfOptions !== -1 && index > endOfOptions;
+    for (const candidate of gitPathCandidates(arg, afterTerminator, subcommand)) {
+      if (candidate.length === 0) continue;
+      if (isFilesystemShapedGitOperand(candidate) || gitOperandExistsOnDisk(ctx, candidate)) {
+        assertOperandInsideProject(ctx, candidate);
+      }
+    }
+  }
+}
+
 function validateCommandOperands(
   projectRoot: string,
   cwd: string,
@@ -688,6 +793,9 @@ function validateCommandOperands(
       break;
     case "find":
       validateFindOperands(ctx, input.args);
+      break;
+    case "git":
+      validateGitOperands(ctx, input.args);
       break;
     default:
       break;

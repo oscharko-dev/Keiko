@@ -21,6 +21,13 @@ credential of that model (a configuration saved again keeps every unchanged mode
 A tool-calling proof is never inferred from the record. Activation stays the person's act: Keiko
 never activates a model by itself. Amends ADR-0171 D2.
 
+## Standalone connector distribution (2026-12-02)
+
+The standalone Jira and GitHub MCP servers ship as one shared npm package beside the Keiko product
+bundle. Keiko itself contains both connectors and requires only its own installation. The
+standalone package contains two stdio entry points and uses the same connector implementations.
+The release owner decides how to bootstrap the first npm publication. See [ADR-0186](adr/ADR-0186-standalone-connector-mcp-servers.md).
+
 ## Repository credential relay (2026-11-22)
 
 In every mode a native Coding run reads dependencies from the Maven and npm repositories the person
@@ -37,7 +44,7 @@ The selected mode defaults to **Ask for approval**, and a saved human mode selec
 selection, not an installation side effect. Explicitly configured narrower ceilings still apply;
 invalid explicit values fail closed. This availability default is scoped to Coding: Memory retains
 its explicit deployment ceiling or `governed-assist` for its mode and standing maintenance; only an
-explicitly configured `governed-assist` ceiling holds routine facts for review (#4206). See ADR-0124 D2 and ADR-0163 D7. A person's own clear "Merke dir" or "Vergiss das" in a Chat is
+explicitly configured `governed-assist` ceiling refuses routine capture (#4206, #4214). See ADR-0124 D2 and ADR-0163 D7. A person's own clear "Merke dir" or "Vergiss das" in a Chat is
 their decision, not unattended learning: it acts at once in every mode, after the hard denials
 (ADR-0146 D4b). Routine private facts learned from natural conversation are used without approval in every mode
 (team and project facts keep the mode rule until project memory), and a correction replaces the old
@@ -156,6 +163,15 @@ belongs to the central gateway configuration. Local pod storage does not imply l
 providers. Preserve existing model-use policy, containment and audit guards; see
 [Knowledge Pods](local-knowledge/knowledge-pods.md).
 
+## Second `dev` integrator (2026-12-04)
+
+The GitHub account `HendrikD2005` may merge pull requests into `dev` and arm native auto-merge, under
+the same preconditions as the owner account `oscharko`: every required check green on the exact
+current head and every review conversation resolved. No other account integrates into `dev`.
+Branch protection on `dev` allows pushes only from these two accounts; it grants no bypass of a
+required check or review rule. Publishing a release and dismissing a review stay with `oscharko`
+(ADR-0135).
+
 ## Pods are configured in one place (2026-12-03)
 
 A Jira Pod and a GitHub Pod are created, checked, renewed and removed in the Knowledge Pods hub
@@ -165,6 +181,15 @@ foreign servers and not Pods. A GitHub Pod is created like a Jira Pod: label, ba
 in one form, then the repositories. The connection behind a GitHub Pod has no page of its own, so
 its token is checked and replaced from the Pod's card and is removed with the last Pod that uses
 it (ADR-0128 D2).
+
+## GitHub review publication requires confirmation (2026-12-04)
+
+Chat and Workbench ask the person to approve the exact review in every autonomy mode. The same
+rule covers publishing a review comment, approving a pull request, and requesting changes.
+Confirmation shows the target, head commit, base branch and commit, review kind, full body and inline comments. Staging is
+local. Replies to existing review comments follow the ordinary connector policy. A published review
+includes a visible “Prepared with Keiko” disclosure. A template can omit its own provenance details.
+See [ADR-0128 D4](adr/ADR-0128-atlassian-connector-authority-and-security-design.md#d4--action-class-mapping-table).
 
 ## Linux desktop is a community tier (2026-11-12)
 
@@ -311,3 +336,51 @@ where windows open: New chat, then Files (which asks for its folder in the New W
 then Chat History and Coding History below a gap, then the tool groups. Editor and Knowledge Pod
 open from their rail entries. Do not bring back a launcher button, a launcher palette or a control
 row under the canvas.
+
+## Failed-check logs follow GitHub's one redirect (2026-12-08)
+
+Keiko explains a failed check from the end of its job's own log. GitHub serves that log by
+redirecting the API request to its log storage, a different host. From 2026-12-08 on, Keiko follows
+that one redirect, and only for a failed job's log route, under these rules (ADR-0128 D3):
+
+- HTTPS only, no user information, a bounded address that does not spell the credential; for
+  GitHub.com and Enterprise Cloud only GitHub's own storage hosts, for an Enterprise Server any host
+  its egress policy admits.
+- No `Authorization` header and no GitHub header go to the storage host; the signed address carries
+  the access.
+- Through the connector's governed egress for the connection's own address class; a second redirect
+  is refused.
+- Only the log's end is read into memory (64 KiB of at most 16 MiB) and only the lines up to the last
+  error mark reach the model (at most 40 lines, 2 KiB, two jobs per read), as untrusted text with the
+  credential floor and redaction applied.
+- The Activity Log records the outcome, the storage class and byte counts, never the address or the
+  log.
+
+A run's log archive (a ZIP of every job's logs) is not read: Keiko does not unpack untrusted
+archives, and the job logs answer the same question.
+
+## Memory logic stays out of the chat path (2026-12-05)
+
+From 2026-12-05 on, new memory logic is written in the memory packages (`keiko-memory-capture`,
+`-vault`, `-retrieval`, `-governance`, `-consolidation`) or in the server's memory modules
+(`packages/keiko-server/src/memory-*.ts`), behind ports. The chat path (`chat-handlers.ts`,
+`grounded-qa.ts`) calls these modules and decides nothing about memory itself: no new extraction,
+admission, ranking, budget or storage rule is added there.
+
+The reason is the possible separation of MemoriaViva from Keiko as a service of its own (#4637).
+The domain packages already depend only on the contracts and the security layer; the composition in
+the server is what a separation would have to move, and every rule added to the chat path makes that
+move more expensive.
+
+The rule governs new work. It does not order the existing memory code in the chat path to be moved;
+a change that touches such code may move it, and should when that is cheap.
+
+## Existing memory proposals remain deletable (2026-12-05)
+
+Existing proposals in private, project, workspace, workflow and global scopes keep their
+original records and status on upgrade. The MemoriaViva window groups them as “Not used,” labels
+each scope in plain words and offers deletion as their only action. Confirming “Delete everything”
+includes the whole group. The recall path uses accepted records. The review queue and proposal
+acceptance routes are retired. Saying a fact again can create a separate private memory through
+normal capture. Accepted non-private records belong to the project-memory work in #4217–#4219.
+See the [disposition on #4214](https://github.com/oscharko-dev/Keiko/issues/4214#issuecomment-7440854320).

@@ -264,6 +264,9 @@ Primary docs:
 - [local-knowledge/atlassian-connector-lifecycle-ledger.md](local-knowledge/atlassian-connector-lifecycle-ledger.md) — Atlassian connector lifecycle ledger (governed by ADR-0128).
 - [troubleshooting/atlassian-connector.md](troubleshooting/atlassian-connector.md) — operator troubleshooting for Atlassian connector failures.
 - [local-runtime-state-contract.md](local-runtime-state-contract.md)
+- [memory/README.md](memory/README.md) — how MemoriaViva works today, end to end.
+- [memory/memoria-viva-learning-passes.md](memory/memoria-viva-learning-passes.md)
+- [memory/memoria-viva-standing-profile.md](memory/memoria-viva-standing-profile.md)
 - [memory-verification-matrix.md](memory-verification-matrix.md)
 - [conversation-center-privacy.md](conversation-center-privacy.md)
 
@@ -343,6 +346,7 @@ Primary docs:
 - [command-runner/security-notes.md](command-runner/security-notes.md)
 - [container-runtime/security-notes.md](container-runtime/security-notes.md)
 - [troubleshooting/README.md](troubleshooting/README.md)
+- [guides/connecting-github.md](guides/connecting-github.md) — user guide: which GitHub token to create, its permissions and what each connection failure means.
 - [pwa-installability-contract.md](pwa-installability-contract.md)
 - [pwa-verification-runbook.md](pwa-verification-runbook.md)
 

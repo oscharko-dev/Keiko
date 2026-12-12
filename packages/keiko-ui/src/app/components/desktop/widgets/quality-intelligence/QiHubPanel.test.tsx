@@ -46,8 +46,12 @@ describe("QiHubPanel", () => {
   it("lists fetched runs", async () => {
     const runs = [makeRun("qi-run-aaaa1111", "succeeded"), makeRun("qi-run-bbbb2222", "failed")];
     render(<QiHubPanel openRun={vi.fn()} fetchRunsImpl={fakeFetch(runs)} />);
-    expect(await screen.findByText(/qi-run-aaaa1111/)).toBeInTheDocument();
-    expect(screen.getByText(/qi-run-bbbb2222/)).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /^open run qi-run-aaaa1111, /i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^open run qi-run-bbbb2222, /i }),
+    ).toBeInTheDocument();
   });
 
   it("labels a persisted stage-failure run as Degraded in visible and announced list status", async () => {
@@ -58,8 +62,10 @@ describe("QiHubPanel", () => {
       />,
     );
 
+    // The announced name is the visible row content behind the sr-only "Open run <id>" verb, so the
+    // degraded status is both announced and visible (WCAG 2.5.3 Label in Name).
     const row = await screen.findByRole("button", {
-      name: /open run qi-run-degraded — Degraded,/i,
+      name: /^open run qi-run-degraded, .*\bDegraded\b.*\bReview:\s?Open\b.*\d+ test cases$/i,
     });
     expect(within(row).getByText("Degraded")).toBeInTheDocument();
     expect(within(row).queryByText("Succeeded")).not.toBeInTheDocument();
@@ -90,12 +96,12 @@ describe("QiHubPanel", () => {
         fetchRunsImpl={fakeFetch([makeRun("qi-run-aaaa1111", "failed")])}
       />,
     );
-    // aria-label replaces the computed name — it must carry status + date + case count, not
-    // just the id, so failed and succeeded runs are distinguishable while list-navigating.
+    // The computed name must carry status + date + case count, not just the id, so failed and
+    // succeeded runs are distinguishable while list-navigating.
     // "test cases" is the suite-wide object name (uiux-fix F047 C388).
     expect(
       await screen.findByRole("button", {
-        name: /open run qi-run-aaaa1111 — Failed, .*3 test cases/i,
+        name: /^open run qi-run-aaaa1111, .*\bFailed\b.*\b3 test cases$/i,
       }),
     ).toBeInTheDocument();
   });
@@ -360,17 +366,17 @@ describe("QiHubPanel", () => {
     expect(screen.getByText(/^Approved$/i)).toBeInTheDocument();
   });
 
-  it("includes the review state in the run-row aria-label (AC1 — Issue #282 A11y-2)", async () => {
+  it("includes the review state in the run-row accessible name (AC1 — Issue #282 A11y-2)", async () => {
     render(
       <QiHubPanel
         openRun={vi.fn()}
         fetchRunsImpl={fakeFetch([makeRun("qi-run-aria-rev", "succeeded", "rejected")])}
       />,
     );
-    // The aria-label must include "review Rejected" so SR list-navigation announces lifecycle.
+    // The name must include "Review: Rejected" so SR list-navigation announces lifecycle.
     expect(
       await screen.findByRole("button", {
-        name: /open run qi-run-aria-rev.*review Rejected/i,
+        name: /^open run qi-run-aria-rev, .*\bReview:\s?Rejected\b/i,
       }),
     ).toBeInTheDocument();
   });

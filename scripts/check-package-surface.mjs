@@ -13,23 +13,13 @@ import ts from "typescript";
 import { extractInlineScriptHashes } from "@oscharko-dev/keiko-server";
 import { findForbiddenPaths } from "./package-surface-rules.mjs";
 // Keiko Editor bundle-size budget (Issue #1207; ADR-0042 D3.6). The editor package is bundle-excluded
-// from this published tarball (see EXPECTED_BUNDLE_EXCLUSIONS below), so its footprint is enforced
+// from this published tarball by the shared release policy, so its footprint is enforced
 // against its built `dist/` directly here — the prepack chain has already run `npm run build`.
 import { runEditorBundleSizeCheck } from "./editor-bundle-size.mjs";
 import { packFiles } from "./package-surface-pack.mjs";
 import { createStagedPublishPackage } from "./stage-publish-package.mjs";
+import { explicitPrivateWorkspaceExclusions } from "./release-workspace-policy.mjs";
 
-const EXPECTED_BUNDLE_EXCLUSIONS = new Map([
-  [
-    "@oscharko-dev/keiko-ui",
-    "build-time-only workspace whose runtime artifact is copied into dist/ui/static",
-  ],
-  [
-    "@oscharko-dev/keiko-editor",
-    "browser-tier editor package developed independently of the published product bundle; not yet " +
-      "consumed by keiko-ui or the CLI product (Issue #1191; integration tracked under Epic #1189)",
-  ],
-]);
 const WRITE_CONTRACT = process.argv.includes("--write");
 
 function fail(message) {
@@ -357,7 +347,7 @@ function assertRootWorkspaceContract() {
     Array.isArray(manifest.bundleDependencies) ? manifest.bundleDependencies : [],
   );
   for (const workspaceName of listPrivateWorkspacePackages()) {
-    const excludedBecause = EXPECTED_BUNDLE_EXCLUSIONS.get(workspaceName);
+    const excludedBecause = explicitPrivateWorkspaceExclusions.get(workspaceName);
     const inDependencies = Object.hasOwn(dependencies, workspaceName);
     const inBundle = bundled.has(workspaceName);
     if (excludedBecause !== undefined) {

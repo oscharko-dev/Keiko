@@ -236,7 +236,7 @@ export function refreshReplacedProjectRoot(
   if (row === undefined || replacedRootDescriptor(snapshot, row, correlationId) === undefined)
     return undefined;
   try {
-    store.reconnectProject(snapshot.workspaceRoot);
+    store.reconnectProject(snapshot.workspaceRoot, correlationId);
   } catch (error) {
     recordContainmentPortFailure(error, correlationId, "identity-refresh");
     return undefined;

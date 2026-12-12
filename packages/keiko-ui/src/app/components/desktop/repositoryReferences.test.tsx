@@ -520,6 +520,41 @@ describe("sanitizeRepositoryEvidenceText (S8786 regression)", () => {
     expect(sanitizeRepositoryEvidenceText("value [source: api] end")).toBe("value end");
   });
 
+  // Seen in the #4615 lab: a local model cited Keiko's own tools by name after a Git result.
+  it.each([
+    ["I have staged notes.md [git_write].", "I have staged notes.md."],
+    ["On the main branch [[git-read:summary]].", "On the main branch."],
+    ["Unstaged [git-write:git.unstage]. [notes.md:1-5]", "Unstaged. notes.md:1-5"],
+    ["Nothing to stage [git-write-tool:1].", "Nothing to stage."],
+    ["Two commits [git_read:history] [README.md:1-4]", "Two commits README.md:1-4"],
+    ["Read two files [folder_files].", "Read two files."],
+  ])("drops the tool label in %j", (source, shown) => {
+    expect(sanitizeRepositoryEvidenceText(source)).toBe(shown);
+  });
+
+  it.each([
+    ["See [1] and [2].", "See [1] and [2]."],
+    ["The [git] client and the [gitignore] rules.", "The [git] client and the [gitignore] rules."],
+    ["Read [docs/git_write.md:3].", "Read docs/git_write.md:3."],
+    ["Code `[git_write]` stays.", "Code `[git_write]` stays."],
+    ["Use [git-flow] or [git-hooks].", "Use [git-flow] or [git-hooks]."],
+    ["Replace [jira-key] and [folder_name].", "Replace [jira-key] and [folder_name]."],
+    [
+      "See [github-actions](https://example.invalid/a).",
+      "See [github-actions](https://example.invalid/a).",
+    ],
+    [
+      "Open [git_write](https://example.invalid/w).",
+      "Open [git_write](https://example.invalid/w).",
+    ],
+    [
+      "Open [[git_read]](https://example.invalid/r).",
+      "Open [[git_read]](https://example.invalid/r).",
+    ],
+  ])("keeps a bracket that names no tool in %j", (source, shown) => {
+    expect(sanitizeRepositoryEvidenceText(source)).toBe(shown);
+  });
+
   it("still collapses a bracketed-then-repeated duplicate reference", () => {
     expect(
       sanitizeRepositoryEvidenceText("[src/app/file.ts:1-4] [source: api] src/app/file.ts:1-4"),

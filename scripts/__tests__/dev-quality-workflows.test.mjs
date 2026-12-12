@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -51,6 +51,7 @@ function runCiAggregate(overrides = {}) {
       PROTECTED_BRANCH_RESULT: "success",
       SECRET_SCAN_RESULT: "success",
       SEMANTIC_DUPLICATION_RESULT: "success",
+      SONAR_RULES_ENGINE_RESULT: "success",
       UI_RESULT: "success",
       VERIFIED_TREE_RESULT: "success",
       ...overrides,
@@ -128,29 +129,93 @@ describe("dev quality workflows", () => {
 
   // ADR-0131 amendment (2026-11-21): the whole-project SonarCloud scan needs most of a hosted
   // runner's memory and was the one gate whose verdict depended on the runner. It runs after
-  // integration only; a pull request is held by the SonarJS rules on its changed files in Core
-  // quality and by the pre-push hook.
-  it("runs the full SonarCloud analysis after integration only and the SonarJS rules on every PR", () => {
+  // integration only. Amendment 2026-12-05: a pull request targeting dev runs the same scanner
+  // bounded to the files it changed, because 11 of 18 red dev runs failed on something only that
+  // scanner reports. Every condition is pinned exactly: a pull request reaches the scanner only
+  // through the scope step's verdict, and the full-analysis proof stays with dev.
+  it("runs the full SonarCloud analysis after integration only and a changed-file analysis on every PR to dev", () => {
     const steps = ciWorkflow.jobs["coverage-sonar"].steps;
     const sonarSteps = steps.filter(
       (step) =>
         /Sonar/u.test(step.name ?? "") && !/Verify governed Sonar analysis scope/u.test(step.name),
     );
-    expect(sonarSteps.map((step) => step.name)).toEqual([
-      "Resolve project version for SonarCloud",
-      "Restore the pinned Sonar Scanner CLI archive",
-      "Download Sonar Scanner CLI",
-      "SonarCloud CI-based analysis (ADR-0131 / ADR-0134)",
-      "Verify Sonar full-analysis evidence",
-      "Verify SonarCloud Banking Grade dev evidence",
+    const afterIntegration =
+      "github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')";
+    const scopedPullRequest =
+      "(github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true')";
+    const scans = `\${{ ${afterIntegration} || ${scopedPullRequest} }}`;
+    expect(sonarSteps.map((step) => [step.name, step.if])).toEqual([
+      [
+        "Scope the SonarCloud pull-request analysis to the changed files",
+        "${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}",
+      ],
+      ["Resolve project version for SonarCloud", scans],
+      ["Restore the pinned Sonar Scanner CLI archive", scans],
+      ["Download Sonar Scanner CLI", scans],
+      ["SonarCloud CI-based analysis (ADR-0131 / ADR-0134)", scans],
+      [
+        "Verify Sonar full-analysis evidence",
+        "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name != 'pull_request' }}",
+      ],
+      [
+        "Verify Sonar changed-file analysis log",
+        "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}",
+      ],
+      [
+        "Verify SonarCloud Banking Grade pull-request evidence",
+        "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}",
+      ],
+      ["Verify SonarCloud Banking Grade dev evidence", `\${{ always() && (${afterIntegration}) }}`],
     ]);
-    for (const step of sonarSteps) {
-      expect(step.if ?? "").not.toContain("pull_request");
-    }
-    expect(steps.find((step) => step.id === "sonar-scan").if).toBe(
-      "${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}",
+    expect(steps.find((step) => step.id === "sonar-scan").name).toBe(
+      "SonarCloud CI-based analysis (ADR-0131 / ADR-0134)",
     );
-    expect(ci).not.toContain("check-sonar-pr-quality-gate.mjs");
+
+    const stepNamed = (name) => steps.find((step) => step.name === name);
+    expect(stepNamed("Scope the SonarCloud pull-request analysis to the changed files")).toEqual({
+      name: "Scope the SonarCloud pull-request analysis to the changed files",
+      if: "${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}",
+      id: "sonar-pull-request-scope",
+      env: {
+        BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+        HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+        SONAR_TOKEN_AVAILABLE: "${{ secrets.SONAR_TOKEN != '' }}",
+        // Only Dependabot and fork pull requests may lack the credential and skip.
+        SONAR_TOKEN_EXPECTED:
+          "${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}",
+      },
+      run:
+        'node scripts/sonar-pull-request-scope.mjs --base "$BASE_SHA" --head "$HEAD_SHA" ' +
+        '--directory "$RUNNER_TEMP/sonar-pull-request-scope"',
+    });
+    // The scope reduces the merged LCOV reports, so it runs after the merges and after the check
+    // that every changed production source is mapped into them, and before the scanner.
+    const order = (predicate) => steps.findIndex(predicate);
+    const scopeAt = order((step) => step.id === "sonar-pull-request-scope");
+    expect(scopeAt).toBeGreaterThan(
+      order((step) => step.run === "npm run test:coverage:packages:merge"),
+    );
+    expect(scopeAt).toBeGreaterThan(
+      order((step) => step.run === "npm run test:coverage:scripts:merge"),
+    );
+    expect(scopeAt).toBeGreaterThan(
+      order((step) => step.name === "Verify changed production sources are mapped into LCOV"),
+    );
+    expect(scopeAt).toBeLessThan(order((step) => step.id === "sonar-scan"));
+    // The pull-request log is held to the warning rule only: it is deliberately not a full
+    // analysis, so it must never be presented to the full-analysis proof.
+    expect(stepNamed("Verify Sonar changed-file analysis log").run).toBe(
+      'node scripts/check-sonar-analysis-log.mjs --log "$RUNNER_TEMP/sonar-scanner.log"',
+    );
+    expect(stepNamed("Verify SonarCloud Banking Grade pull-request evidence")).toMatchObject({
+      env: {
+        SONAR_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+        SONAR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+        SONAR_PULL_REQUEST: "${{ github.event.pull_request.number }}",
+        SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}",
+      },
+      run: "node scripts/check-sonar-pr-quality-gate.mjs",
+    });
 
     // The Banking Grade dev evidence is the compensating gate once PRs no longer run the full
     // analysis: it verifies every dev push at the pushed SHA and a dispatch at the verified
@@ -173,8 +238,27 @@ describe("dev quality workflows", () => {
       name: "SonarJS rules on the changed files",
       if: "${{ github.event_name == 'pull_request' }}",
       env: { KEIKO_NEW_CODE_BASE_REF: "${{ github.event.pull_request.base.sha }}" },
-      run: "npm run check:sonar-rules",
+      run: "npm run check:sonar-rules -- --scope=changed",
     });
+
+    // A rule engine change is checked over every source file in its own job, beside Core quality,
+    // whose bound the whole-tree analysis outlasted (#4667); the aggregate requires its success.
+    const engine = ciWorkflow.jobs["sonar-rules-engine"];
+    expect(engine.needs).toBe("verified-tree");
+    expect(engine["timeout-minutes"]).toBe(75);
+    // The type-aware rules read keiko-ui's imports of the shared packages through their built
+    // declarations, so the packages are built first, as Core quality's typecheck builds them.
+    expect(engine.steps.at(-2)).toEqual({
+      run: "npm run build:packages",
+      if: "${{ github.event_name == 'pull_request' }}",
+    });
+    expect(engine.steps.at(-1)).toEqual({
+      name: "SonarJS rules over every source file after a rule engine change",
+      if: "${{ github.event_name == 'pull_request' }}",
+      env: { KEIKO_NEW_CODE_BASE_REF: "${{ github.event.pull_request.base.sha }}" },
+      run: "npm run check:sonar-rules -- --scope=engine",
+    });
+    expect(ciWorkflow.jobs.ci.needs).toContain("sonar-rules-engine");
   });
 
   it("runs full mutation on a daily or explicit bounded lane, never on the PR critical path", () => {
@@ -340,7 +424,10 @@ describe("dev quality workflows", () => {
     const mainVerifier = ci.indexOf("Verify SonarCloud Banking Grade dev evidence");
     expect(scanner).toBeGreaterThan(-1);
     expect(mainVerifier).toBeGreaterThan(scanner);
-    expect(ci).not.toContain("Verify SonarCloud Banking Grade PR evidence");
+    // Amendment 2026-12-05: the pull-request evidence is read after the scan that produced it.
+    expect(ci.indexOf("Verify SonarCloud Banking Grade pull-request evidence")).toBeGreaterThan(
+      scanner,
+    );
     expect(ci).toContain("github.base_ref == 'dev'");
     expect(ci).toContain("Verify changed production sources are mapped into LCOV");
     expect(ci).toContain(
@@ -408,14 +495,17 @@ describe("dev quality workflows", () => {
       (step) => step.name === "Verify Sonar full-analysis evidence",
     );
     expect(sonarEvidence).toMatchObject({
-      if: "${{ always() && steps.sonar-scan.outcome != 'skipped' }}",
+      if: "${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name != 'pull_request' }}",
       run:
         'node scripts/check-sonar-analysis-log.mjs --log "$RUNNER_TEMP/sonar-scanner.log" ' +
         "--require-full-analysis --require-runner-memory-budget " +
         `--runner-swap-mb "$(awk '/^SwapTotal:/ { print int($2 / 1024) }' /proc/meminfo)"`,
     });
     expect(ci).not.toContain("oscharko-dev/Keiko/.github/actions/verify-");
-    expect(ciWorkflow.jobs["coverage-sonar"]["timeout-minutes"]).toBe(50);
+    // Strengthened 2026-12-11: three 45-minute attempts plus backoff and setup must fit the job.
+    expect(ciWorkflow.jobs["coverage-sonar"]["timeout-minutes"]).toBe(150);
+    expect(ci).toContain('timeout --kill-after=60s 45m "$SONAR_SCANNER_HOME/bin/sonar-scanner"');
+    expect(ci).toContain('if [ "$scanner_status" -eq 124 ]; then');
   });
 
   it("isolates local rule analysis from mutable coverage while retaining CI coverage inputs", () => {
@@ -516,6 +606,74 @@ describe("dev quality workflows", () => {
     );
   });
 
+  // ADR-0131 amendment 2026-12-05: the changed-file scope is the only thing that keeps a
+  // pull-request analysis from being the whole-project scan the 2026-11-21 amendment removed. The
+  // guard is executed, not read: a missing, empty or foreign scope file must stop the step.
+  describe("the pull-request scan refuses to run without its changed-file scope", () => {
+    const scanRun = ciWorkflow.jobs["coverage-sonar"].steps.find(
+      (step) => step.id === "sonar-scan",
+    ).run;
+    const guard = scanRun.slice(scanRun.indexOf("scope_args=()"), scanRun.indexOf("# ADR-0139 D6"));
+    const runGuard = (eventName, scopeLines) => {
+      const temp = mkdtempSync(join(tmpdir(), "keiko-sonar-scope-guard-"));
+      try {
+        if (scopeLines !== undefined) {
+          mkdirSync(join(temp, "sonar-pull-request-scope"));
+          writeFileSync(
+            join(temp, "sonar-pull-request-scope", "scanner.args"),
+            scopeLines.map((line) => `${line}\n`).join(""),
+          );
+        }
+        return spawnSync(
+          "bash",
+          ["-eo", "pipefail", "-c", `${guard}\nprintf '<%s>' "\${scope_args[@]:-none}"`],
+          {
+            encoding: "utf8",
+            env: { ...process.env, GITHUB_EVENT_NAME: eventName, RUNNER_TEMP: temp },
+          },
+        );
+      } finally {
+        rmSync(temp, { force: true, recursive: true });
+      }
+    };
+
+    it("cuts the guard out of the scan step before the scanner starts", () => {
+      expect(guard).toContain('if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then');
+      expect(scanRun.indexOf("scope_args=()")).toBeLessThan(scanRun.indexOf('sonar-scanner"'));
+      expect(scanRun).toContain('${scope_args[@]+"${scope_args[@]}"} \\\n');
+    });
+
+    it.each([
+      ["no scope file", undefined],
+      ["an empty scope file", []],
+      ["a scope without changed-file inclusions", ["-Dsonar.typescript.tsconfigPaths=a.json"]],
+      ["an empty inclusion list", ["-Dsonar.inclusions="]],
+    ])("stops a pull-request scan with %s", (_label, scopeLines) => {
+      const result = runGuard("pull_request", scopeLines);
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("refusing a whole-project scan");
+      expect(result.stdout).not.toContain("<");
+    });
+
+    it("hands the scanner every scope argument unsplit on a pull request", () => {
+      const result = runGuard("pull_request", [
+        "-Dsonar.inclusions=src/a file.ts,src/b.ts",
+        "-Dsonar.test.inclusions=.keiko/sonar-pull-request-empty-test-0123456789ab",
+      ]);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe(
+        "<-Dsonar.inclusions=src/a file.ts,src/b.ts>" +
+          "<-Dsonar.test.inclusions=.keiko/sonar-pull-request-empty-test-0123456789ab>",
+      );
+    });
+
+    it("adds no scope to the full analysis of dev, even when a scope file is present", () => {
+      const result = runGuard("push", ["-Dsonar.inclusions=src/a.ts"]);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe("<none>");
+    });
+  });
+
   it("keeps scanner files, logs, and working data outside the repository", () => {
     expect(ci).toContain('scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"');
     expect(ci).toContain("SONAR_SCANNER_HOME=$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64");
@@ -559,10 +717,25 @@ describe("dev quality workflows", () => {
     ).toBe(true);
     expect(retryable.test("503 Service Unavailable")).toBe(true);
     expect(retryable.test("ERROR: Quality Gate check timeout exceeded")).toBe(true);
+    // The two lines that failed dev closed on 2026-11-27 and 2026-12-04 with a clean analysis.
+    expect(
+      retryable.test(
+        "WARN  Failed to send the architecture analysis report: POST https://api.sonarcloud.io/architecture/analysis failed with HTTP 500: Internal Server error",
+      ),
+    ).toBe(true);
+    expect(retryable.test("Caused by: java.net.http.HttpTimeoutException: request timed out")).toBe(
+      true,
+    );
 
     // A genuine verdict must never be retried into a green run.
     expect(retryable.test("QUALITY GATE STATUS: FAILED")).toBe(false);
     expect(retryable.test("You are not authorized to run analysis")).toBe(false);
+    // Running out of heap repeats on every attempt; it is a sizing defect, not a vendor outage.
+    expect(
+      retryable.test(
+        "ERROR The analysis will stop due to the Node.js process running out of memory (heap size limit 10432 MB)",
+      ),
+    ).toBe(false);
   });
 
   // Issue #2704 / ADR-0157 moved the three coverage suites into their own jobs, so `coverage-sonar`
@@ -819,6 +992,61 @@ describe("dev quality workflows", () => {
     );
     expect(compositeAction).toContain("sudo apt-get install -y bubblewrap");
     expect(compositeAction).toContain("kernel.apparmor_restrict_unprivileged_userns=0");
+  });
+
+  it("removes only dedicated one-line Google and Microsoft apt files before any Linux apt refresh", () => {
+    const action = parse(
+      readFileSync(resolve(root, ".github/actions/setup-sandbox-isolation/action.yml"), "utf8"),
+    );
+    const removal = action.runs.steps[0];
+    expect(removal.name).toBe("Remove unused third-party apt sources");
+    const sources = mkdtempSync(join(tmpdir(), "keiko-apt-sources-"));
+    try {
+      const files = {
+        "google-chrome.list":
+          "deb [arch=amd64] https://dl.google.com/linux/chrome/deb/ stable main\n",
+        "microsoft-prod.list":
+          "deb [arch=amd64] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "microsoft-prod.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "ubuntu.sources": "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSigned-By: x.gpg\n",
+        "ppa.list": "deb https://ppa.launchpadcontent.net/git-core/ppa/ubuntu resolute main\n",
+        "mixed.sources":
+          "Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\n\nTypes: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "commented.list":
+          "# mirrors once pointed at https://packages.microsoft.com\ndeb http://archive.ubuntu.com/ubuntu resolute main\n",
+        "comment-only.list":
+          "# deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "folded.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n http://archive.ubuntu.com/ubuntu/\nSuites: resolute\n",
+        "lowercase-field.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod\n\nTypes: deb\nUris: http://archive.ubuntu.com/ubuntu/\n",
+        "file-mirror.list":
+          "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\ndeb file:/srv/mirror resolute main\n",
+        "uppercase-scheme.list":
+          "deb HTTPS://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        "vendor-unspaced.sources":
+          "Types: deb\nURIs:https://packages.microsoft.com/ubuntu/26.04/prod\n",
+        "vendor-inline-comment.list":
+          "deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main # see https://learn.microsoft.com/linux\n",
+        "fragment-mixed.sources":
+          "Types: deb\nURIs: https://packages.microsoft.com/ubuntu/26.04/prod#x http://archive.ubuntu.com/ubuntu/\n",
+        "cdrom.list":
+          "deb cdrom:[Ubuntu 26.04 LTS]/ resolute main\ndeb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+        // The official entry first and enough vendor entries to outgrow a pipe buffer.
+        "large-mixed.list": `deb http://archive.ubuntu.com/ubuntu resolute main\n${"deb https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n".repeat(4000)}`,
+      };
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(sources, name), body);
+      const script = removal.run
+        .replaceAll("/etc/apt/sources.list.d", sources)
+        .replaceAll("sudo ", "");
+      const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], { encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      const removed = Object.keys(files).filter((name) => !existsSync(join(sources, name)));
+      expect(removed).toEqual(["google-chrome.list", "microsoft-prod.list"]);
+    } finally {
+      rmSync(sources, { recursive: true, force: true });
+    }
   });
 
   it("reuses the successful prepack only for the immediately following optional install smoke", () => {

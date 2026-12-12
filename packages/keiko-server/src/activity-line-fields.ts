@@ -1,4 +1,4 @@
-import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
+import { causeChain, errorKindOf, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 
 /**
  * The shared shape of a body-free state line: the closed outcome decides its level, the optional
@@ -56,6 +56,22 @@ export function activityErrorFields(line: ActivityStateLine): {
   return line.error === undefined
     ? {}
     : { frames: keikoStackFrames(line.error), causeChain: causeChain(line.error) };
+}
+
+/** A throw's class, Keiko frames and cause chain for a failure line, never its message. */
+export function thrownActivityFields(error: unknown): {
+  readonly failureKind?: string;
+  readonly frames?: readonly string[];
+  readonly causeChain?: readonly string[];
+} {
+  if (error === undefined) return {};
+  const frames = keikoStackFrames(error);
+  const chain = causeChain(error);
+  return {
+    failureKind: errorKindOf(error),
+    ...(frames.length > 0 ? { frames } : {}),
+    ...(chain.length > 0 ? { causeChain: chain } : {}),
+  };
 }
 
 type ActionFields<

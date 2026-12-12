@@ -243,7 +243,7 @@ as:
 export function classifyTaskWorkspaceError(code: TaskWorkspaceErrorCode): WorkspaceFailureClass;
 ```
 
-The deterministic, total mapping of all 17 current codes:
+The deterministic, total mapping of all 19 current codes:
 
 | Code | Class | Rationale (one line) |
 |---|---|---|
@@ -254,6 +254,7 @@ The deterministic, total mapping of all 17 current codes:
 | `BRANCH_CONFLICT` | `blocked` | task branch already exists; caller must rename/resolve |
 | `EXISTING_UNMANAGED_PATH` | `blocked` | target exists and is not Keiko-managed; caller must clear it |
 | `LOCK_CONTENTION` | `retryable` | another actor holds a live lock; safe to retry after it releases/expires |
+| `RUN_ACTIVE` | `blocked` | a Coding run still holds the runtime slot (live, or recovery-required until acknowledged), so a workspace selection — clearing the active pointer included — is refused (409); stop the run or confirm its recovery, a bare retry hits the same state (#4666, #4667) |
 | `POINTER_DRIFT` | `repairable` | persisted worktree pointer is stale/missing → #447 repair re-materializes |
 | `PROVISIONING_FAILED` | `terminal` | a worktree mutation errored; non-transient, needs investigation |
 | `WORKSPACE_NOT_FOUND` | `blocked` | no such instance; caller must change the id |
@@ -263,9 +264,14 @@ The deterministic, total mapping of all 17 current codes:
 | `REPAIR_FAILED` | `terminal` | an authorized repair mutation errored |
 | `CLEANUP_NOT_ELIGIBLE` | `blocked` | lifecycle is not cleanup-eligible; caller must archive/abandon first |
 | `CLEANUP_FAILED` | `terminal` | a governed removal errored after the safety gate passed |
+| `IDENTITY_PROOF_FAILED` | `retryable` | the managed-identity proof itself could not run (EIO, EACCES, a vanished path); never a verdict on the worktree (#3376) |
+| `REPOSITORY_UNREACHABLE` | `retryable` | a reconciliation or health pass could not consult one repository at all; the others are still reported |
 
 Notes on the two non-obvious choices, defended explicitly:
 
+- `RUN_ACTIVE` is **blocked**, not retryable: it is not an advisory lock that expires but a Coding run (or an
+  unconfirmed recovery) that owns the runtime slot, so a selection stays refused until the person stops the
+  run or confirms the recovery. It is distinct from `LOCK_CONTENTION`, which names only a workspace lock.
 - `LOCK_CONTENTION` is **retryable**, not blocked: the contended lock is
   time-bounded by TTL, so retry is the correct caller behavior. (Its evidence
   `outcome` was already `retry-required` — the new class agrees, intentionally.)

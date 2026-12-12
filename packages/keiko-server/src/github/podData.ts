@@ -4,6 +4,8 @@ import {
   parseGitHubRepositoryIdentity as gitHubRepositoryIdentity,
 } from "@oscharko-dev/keiko-connectors/github-provider";
 import {
+  GITHUB_REVIEW_TEMPLATE_DIRECTORY,
+  isGitHubReviewTemplateDirectory,
   MAX_GITHUB_POD_REPOSITORIES,
   type GitHubConnectionIdentity,
   type GitHubPodRepository,
@@ -82,11 +84,27 @@ export function isVerifiedGitHubRepository(value: unknown): value is GitHubPodRe
 
 export function gitHubTemplateSource(value: unknown): GitHubPodTemplateSource | undefined {
   const record = podRecord(value);
-  if (record?.kind === "repository" && Object.keys(record).length === 1)
-    return DEFAULT_GITHUB_TEMPLATE_SOURCE;
+  if (record === undefined) return undefined;
+  const { directory } = record;
+  if (directory !== undefined && !isGitHubReviewTemplateDirectory(directory)) return undefined;
+  const source = templateSourceKind(
+    record,
+    Object.keys(record).length - Number(directory !== undefined),
+  );
+  if (source === undefined) return undefined;
+  return directory === undefined || directory === GITHUB_REVIEW_TEMPLATE_DIRECTORY
+    ? source
+    : { ...source, directory };
+}
+
+function templateSourceKind(
+  record: Readonly<Record<string, unknown>>,
+  keys: number,
+): GitHubPodTemplateSource | undefined {
+  if (record.kind === "repository" && keys === 1) return DEFAULT_GITHUB_TEMPLATE_SOURCE;
   if (
-    record?.kind === "organization-repository" &&
-    Object.keys(record).length === 2 &&
+    record.kind === "organization-repository" &&
+    keys === 2 &&
     positivePodInteger(record.repositoryId)
   )
     return { kind: "organization-repository", repositoryId: record.repositoryId };

@@ -73,6 +73,7 @@ function snapshotFields(
   const binding = draft.binding;
   if (draft.pullRequest === undefined)
     throw new TypeError("CI snapshot requires a confirmed pull request");
+  const retryAfterMs = summary.reason === "rate-limited" ? retryAfterHint(result) : undefined;
   return {
     schemaVersion: "1",
     runId: binding.runId,
@@ -91,11 +92,27 @@ function snapshotFields(
     complete: summary.complete,
     state: GIT_CI_READINESS_REASON_STATES[summary.reason],
     reason: summary.reason,
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     requiredChecks: summary.requiredChecks,
     advisoryChecks: summary.advisoryChecks,
     pullRequest: summary.pullRequest,
     humanReview: summary.humanReview,
   };
+}
+
+function retryAfterHint(result: GitCiFactsResult): number | undefined {
+  if (result.status === "unavailable") return result.failure.retryAfterMs;
+  const failures = Object.values(result.lists).flatMap(({ completeness }) =>
+    completeness.complete ? [] : [completeness.failure],
+  );
+  if (result.requirements.status === "unknown") failures.push(result.requirements.failure);
+  if (result.workflowDefinitions.status === "unknown")
+    failures.push(result.workflowDefinitions.failure);
+  if (result.protection.outcome === "unknown") failures.push(result.protection.failure);
+  const delays = failures.flatMap(({ retryAfterMs }) =>
+    retryAfterMs === undefined ? [] : [retryAfterMs],
+  );
+  return delays.length === 0 ? undefined : Math.max(...delays);
 }
 /** Overrides an otherwise not-yet-passing summary with the raw exhaustion fact from the CI repair
  * budget owner (#3384 B5-1). This is the one place a raw fact becomes an emitted reason -- the

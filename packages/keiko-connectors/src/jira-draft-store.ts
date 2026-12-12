@@ -14,7 +14,7 @@ export interface JiraDraftSourceBinding {
 }
 
 /**
- * A backlog draft being assembled in pages (#4178). It lives in memory only: the model appends
+ * A backlog draft being assembled in pages (#4178). The model appends
  * validated pages, then asks for one approval of the whole draft by naming it and the digest of
  * its exact item list. Idle drafts expire, one owner holds a bounded number (its oldest go first)
  * and beyond the shared byte budget the owner holding the most is trimmed first.
@@ -22,7 +22,7 @@ export interface JiraDraftSourceBinding {
 export interface StagedJiraDraft {
   readonly id: string;
   readonly owner: string;
-  /** The Jira instance and credential the draft was started with; never the credential. */
+  /** The starting connection's identity and credential generation; never the credential. */
   readonly fingerprint: string;
   readonly items: readonly StagedJiraDraftItem[];
   /** Private source revisions; never accepted from model arguments or emitted as tool data. */
@@ -43,7 +43,7 @@ export type JiraDraftAppend =
         "draft-not-found" | "connection-changed" | "duplicate-ref" | "too-large" | "invalid-input";
     };
 
-export interface JiraDraftStore {
+export interface ConnectorDraftStore {
   /** Appends one validated page; a refused page changes nothing. */
   readonly append: (
     owner: string,
@@ -62,11 +62,15 @@ export interface JiraDraftStore {
    */
   readonly latest: (owner: string) => StagedJiraDraft | undefined;
   /**
-   * Records that every item of this exact draft revision is settled in Jira. The draft stays
+   * Records that every item of this exact draft revision is settled at its provider. The draft stays
    * readable, so a retry still reconciles it, but it is no longer the owner's open draft; a page
    * appended later makes a new revision that is open again.
    */
   readonly complete: (id: string, owner: string, digest: string) => void;
+  /** Every draft of the owner that is still open (not completed), oldest first, without renewing it. */
+  readonly open: (owner: string) => readonly StagedJiraDraft[];
+  /** Removes one draft of this owner for good, so its digest can never be read again. */
+  readonly discard: (id: string, owner: string) => boolean;
   readonly size: () => number;
   /**
    * The fingerprint of the connection this owner is on now, or undefined when it has none. A draft
@@ -86,6 +90,7 @@ export interface JiraDraftStoreOptions {
   readonly idleTtlMs?: number;
   readonly maxTotalBytes?: number;
   readonly maxDraftsPerOwner?: number;
+  readonly records?: ConnectorDraftRecords;
 }
 
 export const JIRA_DRAFT_IDLE_TTL_MS = 4 * 60 * 60 * 1000;
@@ -93,7 +98,22 @@ export const JIRA_DRAFT_IDLE_TTL_MS = 4 * 60 * 60 * 1000;
 export const JIRA_DRAFT_STORE_MAX_BYTES = 96 * 1024 * 1024;
 export const JIRA_DRAFT_OWNER_DRAFTS_MAX = 8;
 
-type Drafts = Map<string, StagedJiraDraft>;
+/** Storage port for the same draft owners, expiry, bounds and digest checks in either host. */
+export type ConnectorDraftMetadata = Pick<
+  StagedJiraDraft,
+  "id" | "owner" | "bytes" | "lastUsedAt" | "digest"
+>;
+
+export interface ConnectorDraftRecords {
+  readonly size: number;
+  readonly get: (id: string, owner: string) => StagedJiraDraft | undefined;
+  readonly set: (id: string, value: StagedJiraDraft) => void;
+  readonly delete: (id: string) => boolean;
+  readonly metadata: () => Iterable<ConnectorDraftMetadata>;
+  readonly completedDigest: (id: string) => string | undefined;
+  readonly settle: (id: string, digest: string) => void;
+}
+type Drafts = ConnectorDraftRecords;
 
 /** The exact staged payload and private revisions the approval commits to. */
 export function jiraDraftDigest(
@@ -133,8 +153,8 @@ export function validJiraDraftSourceBindings(
 function itemBytes(item: StagedJiraDraftItem): number {
   return Buffer.byteLength(canonicalise(item));
 }
-function oldestFirst(drafts: Drafts, owner?: string): StagedJiraDraft[] {
-  return [...drafts.values()]
+function oldestFirst(drafts: Drafts, owner?: string): ConnectorDraftMetadata[] {
+  return [...drafts.metadata()]
     .filter((draft) => owner === undefined || draft.owner === owner)
     .sort((left, right) => left.lastUsedAt - right.lastUsedAt);
 }
@@ -143,7 +163,11 @@ function trimOwner(drafts: Drafts, owner: string, limit: number): void {
   for (const draft of held.slice(0, Math.max(0, held.length - limit))) drafts.delete(draft.id);
 }
 function trimBytes(drafts: Drafts, limit: number): void {
-  trimOwnedBytes(drafts, limit, (owner) => oldestFirst(drafts, owner)[0]);
+  trimOwnedBytes(
+    { values: drafts.metadata, delete: drafts.delete },
+    limit,
+    (owner) => oldestFirst(drafts, owner)[0],
+  );
 }
 function refsOf(items: readonly StagedJiraDraftItem[]): ReadonlySet<string> {
   return new Set(items.map((item) => item.ref).filter((ref) => typeof ref === "string"));
@@ -220,11 +244,20 @@ function retainDraft(
  * none: an older draft the person moved on from must not be offered for "create them again".
  */
 function newestOpen(
-  held: readonly StagedJiraDraft[],
-  isOpen: (draft: StagedJiraDraft) => boolean,
+  held: readonly ConnectorDraftMetadata[],
+  records: Drafts,
 ): StagedJiraDraft | undefined {
   const newest = held.at(-1);
-  return newest !== undefined && isOpen(newest) ? newest : undefined;
+  return newest !== undefined && records.completedDigest(newest.id) !== newest.digest
+    ? records.get(newest.id, newest.owner)
+    : undefined;
+}
+
+/** The owner's drafts that are not completed, oldest first. */
+function openDrafts(drafts: Drafts, owner: string): readonly StagedJiraDraft[] {
+  return oldestFirst(drafts, owner)
+    .filter(({ id, digest }) => drafts.completedDigest(id) !== digest)
+    .flatMap(({ id }) => drafts.get(id, owner) ?? []);
 }
 
 /** The drafts still held: idle ones expired and the shared byte bound kept. */
@@ -238,23 +271,34 @@ function sweeper(
 ): () => Drafts {
   return (): Drafts => {
     const cutoff = bounds.now() - bounds.idleTtlMs;
-    for (const [id, draft] of drafts) if (draft.lastUsedAt < cutoff) drafts.delete(id);
+    for (const draft of drafts.metadata()) if (draft.lastUsedAt < cutoff) drafts.delete(draft.id);
     trimBytes(drafts, bounds.maxTotalBytes);
     return drafts;
   };
 }
 
-/** Revisions by draft id whose items are all settled; a draft whose digest moved on is open again. */
-function settledRevisions(drafts: Drafts): {
-  readonly isOpen: (draft: StagedJiraDraft) => boolean;
-  readonly settle: (id: string, digest: string) => void;
-} {
+function memoryRecords(): ConnectorDraftRecords {
+  const drafts = new Map<string, StagedJiraDraft>();
   const completed = new Map<string, string>();
   return {
-    isOpen: (draft): boolean => completed.get(draft.id) !== draft.digest,
+    get size(): number {
+      return drafts.size;
+    },
+    get: (id, owner): StagedJiraDraft | undefined => {
+      const draft = drafts.get(id);
+      return draft?.owner === owner ? draft : undefined;
+    },
+    set: (id, draft): void => {
+      drafts.set(id, draft);
+    },
+    delete: (id): boolean => {
+      completed.delete(id);
+      return drafts.delete(id);
+    },
+    metadata: () => drafts.values(),
+    completedDigest: (id) => completed.get(id),
     settle: (id, digest): void => {
       completed.set(id, digest);
-      for (const known of completed.keys()) if (!drafts.has(known)) completed.delete(known);
     },
   };
 }
@@ -270,20 +314,24 @@ function connectionBinding(): Pick<JiraDraftStore, "connectionOf" | "bindConnect
   };
 }
 
-export function createJiraDraftStore(options: JiraDraftStoreOptions = {}): JiraDraftStore {
+function renewDraft(drafts: Drafts, draft: StagedJiraDraft, now: number): StagedJiraDraft {
+  const renewed = Object.freeze({ ...draft, lastUsedAt: now });
+  drafts.set(draft.id, renewed);
+  return renewed;
+}
+
+export function createConnectorDraftStore(
+  options: JiraDraftStoreOptions = {},
+): ConnectorDraftStore {
   const now = options.now ?? Date.now;
   const newId = options.newId ?? randomUUID;
   const idleTtlMs = options.idleTtlMs ?? JIRA_DRAFT_IDLE_TTL_MS;
   const maxTotalBytes = options.maxTotalBytes ?? JIRA_DRAFT_STORE_MAX_BYTES;
   const maxDraftBytes = options.maxDraftBytes ?? JIRA_DRAFT_STAGE_BYTES_MAX;
   const perOwner = options.maxDraftsPerOwner ?? JIRA_DRAFT_OWNER_DRAFTS_MAX;
-  const drafts: Drafts = new Map();
+  const drafts: Drafts = options.records ?? memoryRecords();
   const swept = sweeper(drafts, { now, idleTtlMs, maxTotalBytes });
-  const peek = (id: string, owner: string): StagedJiraDraft | undefined => {
-    const draft = swept().get(id);
-    return draft?.owner === owner ? draft : undefined;
-  };
-  const settled = settledRevisions(drafts);
+  const peek = (id: string, owner: string): StagedJiraDraft | undefined => swept().get(id, owner);
   return {
     append: (owner, draftId, fingerprint, page, sourceBindings = []): JiraDraftAppend => {
       const current = draftId === undefined ? undefined : peek(draftId, owner);
@@ -305,18 +353,19 @@ export function createJiraDraftStore(options: JiraDraftStoreOptions = {}): JiraD
     },
     get: (id, owner): StagedJiraDraft | undefined => {
       const draft = peek(id, owner);
-      if (draft === undefined) return undefined;
-      const renewed: StagedJiraDraft = Object.freeze({ ...draft, lastUsedAt: now() });
-      drafts.set(id, renewed);
-      return renewed;
+      return draft === undefined ? undefined : renewDraft(drafts, draft, now());
     },
     peek,
-    latest: (owner): StagedJiraDraft | undefined =>
-      newestOpen(oldestFirst(swept(), owner), settled.isOpen),
+    latest: (owner): StagedJiraDraft | undefined => newestOpen(oldestFirst(swept(), owner), drafts),
     complete: (id, owner, digest): void => {
-      if (peek(id, owner)?.digest === digest) settled.settle(id, digest);
+      if (peek(id, owner)?.digest === digest) drafts.settle(id, digest);
     },
+    open: (owner): readonly StagedJiraDraft[] => openDrafts(swept(), owner),
+    discard: (id, owner): boolean => peek(id, owner) !== undefined && drafts.delete(id),
     size: () => drafts.size,
     ...connectionBinding(),
   };
 }
+
+export { createConnectorDraftStore as createJiraDraftStore };
+export type JiraDraftStore = ConnectorDraftStore;

@@ -88,11 +88,13 @@ async function waitFor<T>(
  */
 function readRunnerState(stateFile: string): {
   readonly children?: readonly unknown[];
+  readonly nextBundler?: unknown;
   readonly nextPort?: unknown;
 } {
   try {
     return JSON.parse(readFileSync(stateFile, "utf8")) as {
       readonly children?: readonly unknown[];
+      readonly nextBundler?: unknown;
       readonly nextPort?: unknown;
     };
   } catch {
@@ -280,6 +282,11 @@ describe("scripts/dev-runner.mjs readiness gate", () => {
           // SIGSTOP/SIGCONT freezes the POSIX runner while the old port is occupied. Windows
           // cannot suspend the process this way, so retain a long deterministic delay there.
           KEIKO_DEV_RESTART_DELAY_MS: "5000",
+          // With the default "auto" preference the runner reads the killed Turbopack child as a
+          // crash and respawns on webpack, which compiles the whole UI cold. That compile is not
+          // what this test proves, and on a loaded coverage shard it outlasted the recovery
+          // deadline (measured: 31 s on webpack against 3 s on Turbopack, locally).
+          KEIKO_DEV_NEXT_BUNDLER: "turbopack",
           KEIKO_DEV_TEST_SKIP_PACKAGE_WATCH: "1",
           KEIKO_STATE_DIR: stateDir,
           NODE_ENV: "test",
@@ -329,6 +336,7 @@ describe("scripts/dev-runner.mjs readiness gate", () => {
         "Next.js did not select a replacement child port",
       );
       expect(recoveredState.nextPort).not.toBe(nextPort);
+      expect(recoveredState.nextBundler).toBe("turbopack");
       await waitFor(
         async () => statusOf(publicPort),
         (status) => status === 200,

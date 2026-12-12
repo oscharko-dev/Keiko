@@ -413,8 +413,20 @@ describe("CI test/gate wiring guard", () => {
     );
     expect(windowsRfc3161QualityProject).not.toContain("<TargetFramework>net8.0</TargetFramework>");
     expect(windowsRfc3161QualityProject).toContain(
-      '<PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />',
+      '<PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />',
     );
+    // GHSA-jhxf-6qff-p2jg: the lock must resolve the same PKCS version the project requests, so
+    // its transitive Microsoft.Bcl.Cryptography never stays on a release the advisory names.
+    const lock = JSON.parse(
+      readFileSync(resolve(repoRoot, "scripts/native-quality/packages.lock.json"), "utf8"),
+    );
+    const graph = lock.dependencies["net8.0-windows7.0"];
+    expect(graph["System.Security.Cryptography.Pkcs"]).toMatchObject({
+      type: "Direct",
+      requested: "[10.0.16, )",
+      resolved: "10.0.16",
+    });
+    expect(graph["Microsoft.Bcl.Cryptography"].resolved).toBe("10.0.16");
   });
 
   it("commits the RFC3161 NuGet lock the analyzer restore is required to honor", () => {
@@ -494,7 +506,9 @@ describe("CI test/gate wiring guard", () => {
     // Firefox's isolated smoke matrix retains its own pinned setup and verification.
     // WebKit's isolated smoke matrix, split out of the ui job (quality-gate plan P5), adds one more.
     // The Node 26-only baseline retires the duplicate compatibility matrix.
-    expect(nodeSetupCount).toBe(34);
+    // `sonar-rules-engine` (#4667) adds one lane for the whole-tree SonarJS check after a rule
+    // engine change, with the same pinned setup and verification.
+    expect(nodeSetupCount).toBe(35);
     expect(verificationCount).toBe(nodeSetupCount);
     expect(runtimeWorkflows).not.toMatch(/node-version: "(?:22|24)\./u);
     expect(ci).not.toContain("RUNTIME_QUALIFICATION_RESULT");

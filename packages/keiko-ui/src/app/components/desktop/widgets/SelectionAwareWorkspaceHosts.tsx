@@ -1759,6 +1759,16 @@ function useBoundChatTitleSync(
   });
 }
 
+// Removing a repository deletes its chats with it (#4667): a bound chat that its project's removal
+// took is missing, as a chat deleted in Chat History is, and never a failure to open it. An
+// unregistered project stays a failure for a window whose chat is not known to be gone.
+function boundChatLookupFailed(
+  routing: BoundChatRouting,
+  controls: ReturnType<typeof useBoundChatControls>,
+): boolean {
+  return routing.lookupFailed || (controls.configuredProjectMissing && !routing.targetMissing);
+}
+
 function BoundChatWindowSessionHost(props: BoundChatWindowSessionHostProps): ReactNode {
   const { cfg, ctx, session } = props;
   const configuration = boundChatConfig(cfg);
@@ -1779,7 +1789,7 @@ function BoundChatWindowSessionHost(props: BoundChatWindowSessionHostProps): Rea
     updateCfg: ctx.updateCfg,
   });
   const controls = useBoundChatControls(configuration, ctx, session);
-  const targetLookupFailed = routing.lookupFailed || controls.configuredProjectMissing;
+  const targetLookupFailed = boundChatLookupFailed(routing, controls);
   useBoundChatTitleSync(configuration, routing, session, ctx);
   const waitingForTarget = boundChatWaiting({
     chatId: configuration.chatId,

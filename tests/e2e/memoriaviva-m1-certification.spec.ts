@@ -1,3 +1,4 @@
+import { selectCodingIssueMode } from "./support/coding-issue-browser.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { activateChatModel } from "./support/chat-model-activation.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
@@ -13,12 +14,6 @@ const REPLY_TEXT = `${REPLY_MARKER} deterministic response.`;
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const BASELINE_PATH = join(process.cwd(), "docs", "qa", "memoriaviva-m1-baseline.md");
 const temporaryProjects: string[] = [];
-
-const MODE_LABELS: Readonly<Record<CodingWorkbenchMode, string>> = {
-  "governed-assist": "Ask for approval",
-  "supervised-coding": "Supervised workspace",
-  "autonomous-delivery": "Full access",
-};
 
 const METRIC_CORPUS_LABELS = [
   "capture:governed:correct",
@@ -168,7 +163,7 @@ async function setupContext(page: Page, request: APIRequestContext): Promise<Cer
 
 async function openMemoryWindow(page: Page): Promise<Locator> {
   await page.getByRole("button", { name: "MemoriaViva", exact: true }).click();
-  const window = page.getByRole("region", { name: "MemoriaViva" });
+  const window = page.getByRole("region", { name: /^MemoriaViva(?: — selected)?$/u });
   await expect(window.getByRole("heading", { name: "MemoriaViva" })).toBeVisible();
   return window;
 }
@@ -177,22 +172,24 @@ async function closeMemoryWindow(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Close MemoriaViva window" }).click();
 }
 
-async function setMode(page: Page, mode: CodingWorkbenchMode): Promise<void> {
-  const window = await openMemoryWindow(page);
-  const radio = window.getByRole("radio", { name: MODE_LABELS[mode] });
-  await expect(radio).toBeEnabled();
-  await radio.click();
-  const persistedRadio = window.getByRole("radio", { name: MODE_LABELS[mode] });
-  await expect(persistedRadio).toBeChecked();
-  await expect(persistedRadio).toBeEnabled();
-  await closeMemoryWindow(page);
+// The shared Settings control updates both the mounted Chat session and the server policy.
+async function setMode(context: CertificationContext, mode: CodingWorkbenchMode): Promise<void> {
+  await selectCodingIssueMode(context.page, mode);
+  await expect
+    .poll(async () => {
+      const response = await context.request.get("/api/memory/autonomy-policy");
+      expect(response.ok()).toBe(true);
+      return ((await response.json()) as { readonly requestedMode: CodingWorkbenchMode })
+        .requestedMode;
+    })
+    .toBe(mode);
 }
 
 function chatMemoryControl(chatWindow: Locator): Locator {
   return chatWindow.locator(".chat-memory-activation-toggle");
 }
 
-// MemoriaViva is switched per Chat in the Chat's own composer, the only control a person has.
+// The composer can exclude a single Chat from MemoriaViva.
 async function setMemoryEnabled(chatWindow: Locator, enabled: boolean): Promise<void> {
   const control = chatMemoryControl(chatWindow);
   const current = (await control.getAttribute("aria-pressed")) === "true";
@@ -282,7 +279,7 @@ async function sendMeasuredTurn(
 }
 
 // In Ask for approval the fact is in use without a click (#4206); forgetting it from the Journal
-// deletes it and leaves a content-free Forgotten entry in its place.
+// deletes it and leaves a content-free Deleted entry in its place.
 async function certifyGovernedJournal(
   context: CertificationContext,
   memoryId: string,
@@ -291,10 +288,11 @@ async function certifyGovernedJournal(
   await window.getByRole("button", { name: "Journal", exact: true }).click();
   const row = window.locator(`[data-memory-id="${memoryId}"]`);
   // Nothing waits for review, so the row names no mode: no approval was asked for.
-  await expect(row.getByText("Auto-captured")).toBeVisible();
+  await expect(row).toBeVisible();
+  await expect(row.getByText(/Keiko does not use this/)).toHaveCount(0);
   await expect(row.getByText("Awaiting review")).toHaveCount(0);
   await expect(row.getByText("Ask for approval")).toHaveCount(0);
-  await row.getByRole("button", { name: "Forget" }).click();
+  await row.getByRole("button", { name: "Delete" }).click();
   await expect
     .poll(async () => (await storedMemoryIds(context.request)).includes(memoryId))
     .toBe(false);
@@ -312,7 +310,7 @@ async function certifyModeCaptures(
   context: CertificationContext,
   metrics: MetricCounters,
 ): Promise<string> {
-  await setMode(context.page, "governed-assist");
+  await setMode(context, "governed-assist");
   const governed = await sendMeasuredTurn(
     context,
     "M1_GOVERNED_CAPTURE: I use a governed release cadence.",
@@ -323,7 +321,7 @@ async function certifyModeCaptures(
   expect(governed.memoryId).toBeDefined();
   await certifyGovernedJournal(context, governed.memoryId ?? "");
 
-  await setMode(context.page, "supervised-coding");
+  await setMode(context, "supervised-coding");
   const supervised = await sendMeasuredTurn(
     context,
     "M1_SUPERVISED_CAPTURE: I keep the certified-supervised detail in a weekly cadence.",
@@ -333,7 +331,7 @@ async function certifyModeCaptures(
   );
   expect(supervised.memoryId).toBeDefined();
 
-  await setMode(context.page, "autonomous-delivery");
+  await setMode(context, "autonomous-delivery");
   await sendMeasuredTurn(
     context,
     "M1_AUTONOMOUS_CAPTURE: I prefer autonomous release notes.",
@@ -479,7 +477,7 @@ async function certifyModeIndependentDenials(context: CertificationContext): Pro
     "autonomous-delivery",
   ];
   for (const mode of modes) {
-    await setMode(context.page, mode);
+    await setMode(context, mode);
     for (const input of DENIED_INPUTS) await sendAndAwaitRejection(context, mode, input);
   }
   expect(await storedMemoryIds(context.request)).toEqual(before);
@@ -497,6 +495,18 @@ async function certifyDisabledPath(context: CertificationContext): Promise<void>
 
 async function certifyContentFreeJournalRefusal(context: CertificationContext): Promise<void> {
   const window = await openMemoryWindow(context.page);
+  for (const [marker, surface] of [
+    ["M1_SUPERVISED_CAPTURE", "Chat"],
+    ["M1_VOICE_CAPTURE", "Voice"],
+  ] as const) {
+    await window.getByRole("searchbox", { name: "Search" }).fill(marker);
+    await window.getByRole("listitem").filter({ hasText: marker }).locator(".mc-row").click();
+    const origin = window.getByRole("region", { name: "Where this comes from" });
+    await expect(
+      origin.getByText(`${surface} · ${context.chat.title} ·`, { exact: false }),
+    ).toBeVisible();
+    await window.getByRole("button", { name: "Back", exact: true }).click();
+  }
   await window.getByRole("button", { name: "Journal", exact: true }).click();
   const row = window
     .getByTestId("memory-journal-row")
@@ -596,4 +606,199 @@ test("certifies the real M1 chat, voice, Journal, denial, forget, and metric pat
   await certifyDisabledPath(context);
   await certifyContentFreeJournalRefusal(context);
   verifyCommittedBaseline(metrics);
+});
+
+test("unused proposals in five scopes can be deleted without changing an accepted project entry", async ({
+  page,
+  request,
+}) => {
+  const projectControl = "accepted-project-control";
+  const proposals = ["user", "global", "workspace", "project", "workflow"];
+  const initialIds = await storedMemoryIds(request);
+  expect(initialIds).toEqual(
+    expect.arrayContaining([
+      projectControl,
+      ...proposals.map((scope) => `legacy-proposal-${scope}`),
+    ]),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "MemoriaViva", exact: true }).click();
+  const window = page.getByRole("region", { name: "MemoriaViva" });
+  const unused = window.getByRole("list", { name: "Not used" }).getByRole("listitem");
+  await expect(unused).toHaveCount(proposals.length);
+  for (const scope of proposals) {
+    const row = unused.filter({ hasText: `An unused ${scope} fixture proposal.` });
+    await expect(row.getByText("Keiko does not use this.", { exact: false })).toBeVisible();
+    const label =
+      scope === "user" ? "Private" : `${scope.charAt(0).toUpperCase()}${scope.slice(1)}`;
+    await expect(row.getByText(label, { exact: true })).toBeVisible();
+    await expect(row.getByRole("button")).toHaveCount(1);
+    await expect(row.getByRole("button", { name: /^Delete/ })).toBeVisible();
+  }
+  await expect(window.getByText("An accepted project fixture entry.")).toHaveCount(0);
+  await unused
+    .filter({ hasText: "workflow fixture" })
+    .getByRole("button", { name: /^Delete/ })
+    .click();
+  await expect(unused).toHaveCount(4);
+  expect(await storedMemoryIds(request)).not.toContain("legacy-proposal-workflow");
+  await window.getByRole("button", { name: "Delete everything" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(unused).toHaveCount(4);
+  await window.getByRole("button", { name: "Delete everything" }).click();
+  await dialog.getByRole("button", { name: "Delete everything" }).click();
+  await expect(unused).toHaveCount(0);
+  const remaining = await storedMemoryIds(request);
+  expect(remaining).toContain(projectControl);
+  expect(remaining.filter((id) => id.startsWith("legacy-proposal-"))).toEqual([]);
+});
+
+test("keeps Search and Delete everything visible in a 610 × 430 window with eight profile entries", async ({
+  page,
+}) => {
+  const frame = {
+    id: "compact-memory",
+    type: "memoria",
+    x: 40,
+    y: 44,
+    w: 610,
+    h: 430,
+    z: 10,
+    cfg: {},
+    max: false,
+  };
+  await page.addInitScript(
+    ({ argument, storageKeys }) => {
+      localStorage.setItem(storageKeys.workspace, JSON.stringify([argument]));
+      localStorage.removeItem(storageKeys.connections);
+    },
+    await workspaceStorageArgs(page, frame),
+  );
+  await page.route(
+    (url) =>
+      url.pathname === "/api/memory" &&
+      url.searchParams.get("view") === "personal" &&
+      url.searchParams.has("status"),
+    async (route) => {
+      await route.fulfill({
+        json: {
+          profile: Array.from({ length: 8 }, (_, index) => ({
+            memoryId: `profile-${String(index)}`,
+            text: `Standing preference ${String(index + 1)} for the compact-window fixture.`,
+            pinned: true,
+          })),
+          memories: [],
+          total: 0,
+          limit: 50,
+          offset: 0,
+        },
+      });
+    },
+  );
+
+  await page.goto("/");
+  const shell = page.locator('[data-window-id="compact-memory"]');
+  const window = page.getByRole("region", { name: "MemoriaViva", exact: true });
+  const profile = window.getByRole("region", { name: "What Keiko knows about you" });
+  await expect(profile.getByRole("button", { name: /^Standing preference/u })).toHaveCount(8);
+  const box = await shell.boundingBox();
+  expect(box?.width).toBe(610);
+  expect(box?.height).toBe(430);
+  await expect(window.getByRole("searchbox", { name: "Search" })).toBeInViewport({
+    ratio: 1,
+    timeout: 5000,
+  });
+  await expect(window.getByRole("button", { name: "Delete everything" })).toBeInViewport({
+    ratio: 1,
+  });
+  await profile.getByRole("button", { name: /^Standing preference 8/u }).scrollIntoViewIfNeeded();
+  await expect(window.getByRole("searchbox", { name: "Search" })).toBeInViewport({ ratio: 1 });
+  await expect(window.getByRole("button", { name: "Delete everything" })).toBeInViewport({
+    ratio: 1,
+  });
+});
+
+test("the personal switch survives reopening and blocks capture while Chat remains opted in", async ({
+  page,
+  request,
+}) => {
+  const context = await setupContext(page, request);
+  const window = await openMemoryWindow(page);
+  const toggle = window.getByRole("switch", { name: "Allow memory" });
+  await expect(toggle).toBeChecked();
+  await expect(window.getByRole("button", { name: "Journal" })).toBeVisible();
+  const initial = await storedMemoryIds(request);
+  try {
+    await toggle.focus();
+    await toggle.press("Space");
+    await expect(toggle).not.toBeChecked();
+    await expect(toggle).toBeFocused();
+    await closeMemoryWindow(page);
+    await openMemoryWindow(page);
+    await expect(toggle).not.toBeChecked();
+    await closeMemoryWindow(page);
+    await expect(chatMemoryControl(context.chatWindow)).toHaveAttribute("aria-pressed", "true");
+    await sendTurn(context.chatWindow, "Remember that I use teal folders for release notes.");
+    expect(await storedMemoryIds(request)).toEqual(initial);
+    await openMemoryWindow(page);
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await closeMemoryWindow(page);
+    await sendTurn(context.chatWindow, "Remember that I use teal folders for release notes.");
+    await expect.poll(async () => (await storedMemoryIds(request)).length).toBe(initial.length + 1);
+  } finally {
+    await request.put("/api/memory/enablement", {
+      headers: MUTATION_HEADERS,
+      data: { enabled: true },
+    });
+  }
+});
+
+test("Delete everything tombstones an accepted private memory and keeps it from being learned again", async ({
+  page,
+  request,
+}) => {
+  const context = await setupContext(page, request);
+  await setMode(context, "governed-assist");
+  const fact = "M1_BULK_CLEAR_CAPTURE: I keep field notes in violet binders.";
+  await sendTurn(context.chatWindow, fact);
+  const capture = await waitForCapture(context, "M1_BULK_CLEAR_CAPTURE", "governed-assist");
+  expect(capture.memoryId).toBeDefined();
+  const window = await openMemoryWindow(page);
+  await expect(window.getByText(/field notes in violet binders/u).first()).toBeVisible();
+  await window.getByRole("button", { name: "Delete everything" }).click();
+  const confirmation = page.getByRole("alertdialog");
+  await expect(confirmation).toContainText(/entr(?:y|ies) will be deleted/u);
+  await confirmation.getByRole("button", { name: "Delete everything" }).click();
+  await expect(
+    window.getByText("The memories and unused proposals have been deleted."),
+  ).toBeVisible();
+  await expect(window.getByText(/field notes in violet binders/u)).toHaveCount(0);
+  expect(await storedMemoryIds(request)).not.toContain(capture.memoryId);
+  const tombstoneReply = await request.get("/api/memory/tombstones?limit=200");
+  expect(tombstoneReply.ok(), await tombstoneReply.text()).toBe(true);
+  expect(await tombstoneReply.json()).toMatchObject({
+    tombstones: expect.arrayContaining([
+      expect.objectContaining({
+        memoryId: capture.memoryId,
+        scopeKind: "user",
+        originalStatus: "accepted",
+        forgetterSurface: "memory-center",
+      }),
+    ]),
+  });
+
+  await closeMemoryWindow(page);
+  await sendTurn(context.chatWindow, fact);
+  await sendTurn(
+    context.chatWindow,
+    "M1_AFTER_BULK_CLEAR_CAPTURE: I keep travel notes in green folders.",
+  );
+  await waitForCapture(context, "M1_AFTER_BULK_CLEAR_CAPTURE", "governed-assist");
+  const reopened = await openMemoryWindow(page);
+  await reopened.getByRole("searchbox", { name: "Search" }).fill("violet binders");
+  await expect(reopened.getByText("Nothing matches your search.")).toBeVisible();
+  expect(await storedMemoryIds(request)).not.toContain(capture.memoryId);
 });

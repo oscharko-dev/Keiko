@@ -11,6 +11,7 @@ import type { MemoryId, MemoryRecord, ProjectId } from "@oscharko-dev/keiko-cont
 import type { MemoryRetrievalRequest } from "@oscharko-dev/keiko-memory-retrieval";
 
 import type { UiHandlerDeps } from "../index.js";
+import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import type { ProviderContext } from "./codingContextProviders.js";
 
 const { requests, signalsMock } = vi.hoisted(() => ({
@@ -41,10 +42,12 @@ const { runMemoryProvider } = await import("./codingContextProviders.js");
 const NOW_MS = 1_700_000_000_000;
 const tmpDirs: string[] = [];
 const vaults: MemoryVaultStore[] = [];
+const stores: UiStore[] = [];
 
 afterEach(() => {
   requests.length = 0;
   signalsMock.mockReset();
+  for (const store of stores.splice(0)) store.close();
   for (const vault of vaults.splice(0)) vault.close();
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -54,6 +57,8 @@ function providerContext(): ProviderContext {
   tmpDirs.push(root);
   const vault = createMemoryVault({ memoryDir: join(root, "vault"), redactString: (s) => s });
   vaults.push(vault);
+  const store = createInMemoryUiStore();
+  stores.push(store);
   vault.insertMemory({
     id: "floor-memory" as unknown as MemoryId,
     schemaVersion: "1",
@@ -74,7 +79,7 @@ function providerContext(): ProviderContext {
     updatedAt: NOW_MS,
   } as unknown as MemoryRecord);
   return {
-    deps: { env: {}, config: undefined, memoryVault: vault } as unknown as UiHandlerDeps,
+    deps: { env: {}, config: undefined, memoryVault: vault, store } as unknown as UiHandlerDeps,
     realRoot: root,
     fs: nodeWorkspaceFs,
     signal: new AbortController().signal,

@@ -66,9 +66,6 @@
       "more open documents",
       "this file"
     ],
-    "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/BranchSelector.tsx": [
-      "Branch:"
-    ],
     "packages/keiko-ui/src/app/components/desktop/widgets/cards/git-client/ChangesPane.tsx": [
       "changes; the list is truncated.",
       "Showing the first"

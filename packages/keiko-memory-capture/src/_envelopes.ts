@@ -57,6 +57,9 @@ export function buildProposal(input: ProposalBuildInput, confidence: number): Me
     tags: [],
     provenance: {
       sourceKind: input.sourceKind,
+      ...(input.context.sourceSurface === undefined
+        ? {}
+        : { sourceSurface: input.context.sourceSurface }),
       capturedAt,
       confidence,
       sensitivity: input.sensitivity,

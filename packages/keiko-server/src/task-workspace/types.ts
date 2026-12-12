@@ -163,8 +163,18 @@ export interface WorkspaceProvisioningServiceDeps extends WorkspaceActivityLogSe
   // none, so the registration line landed under UNKNOWN_CORRELATION_ID while the lifecycle line 4 ms
   // later carried the real id (run 9 setup, 2026-09-10). Optional so every existing test double
   // keeps compiling.
+  //
+  // `registerRepository` is false for an existing instance that is only being activated or
+  // re-verified: that path may repair the worktree's own identity, but it must never register the
+  // repository it was bound from, or a repository the person removed would come back through a
+  // leftover worktree, a "Switch", or a second window. Only an explicit provision registers it.
   readonly ensureManagedWorkspaceIdentity?:
-    ((instance: WorkspaceInstance, correlationId?: string) => void) | undefined;
+    | ((
+        instance: WorkspaceInstance,
+        correlationId?: string,
+        options?: { readonly registerRepository?: boolean },
+      ) => void)
+    | undefined;
   // Optional: how long a provisioning/activation lock stays valid before it is treated as stale.
   readonly lockTtlMs?: number | undefined;
   // In-process serializer shared across all mutating workspace services (#449, ADR-0093 D1): provision
@@ -265,6 +275,13 @@ export interface WorkspaceLifecycleService {
   readonly getActive: (correlationId?: string) => ActiveWorkspaceView | undefined;
   // ATOMIC SWITCH: activate/resume the target via the #445 service, then persist it as the pointer.
   readonly setActive: (request: SetActiveWorkspaceRequest) => Promise<ActiveWorkspaceView>;
+  // The workspace id the stored pointer names, proven or not: a pointer whose binding cannot be
+  // proven right now (a renamed checkout, an unreadable repository) reads as no active workspace yet
+  // still points at one. Clearing, pausing or handing off that workspace is admitted by it (#4667).
+  readonly activeWorkspaceId: () => string | undefined;
+  // The repository root of the workspace the stored pointer names, proven or not: undefined without
+  // a pointer or when its instance is gone. A repository's removal detaches by it (#4667).
+  readonly activeRepositoryRoot: () => string | undefined;
   // Clear the pointer → unbound mode. Does not change any instance lifecycle state. Idempotent.
   readonly clearActive: () => void;
   // active → paused. Clears the pointer iff the paused workspace was the active one.

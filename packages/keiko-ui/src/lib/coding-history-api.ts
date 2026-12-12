@@ -13,10 +13,9 @@ import { ApiError } from "./api";
 import { bffFetchJson } from "./http";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import { saveTextDownload } from "./browser-download";
+import { CODING_HISTORY_CHANGED } from "./coding-history-events";
 
 const ROOT = "/api/coding-workbench/history";
-/** An update's event carries the server's task record, so an open session shows it at once. */
-export const CODING_HISTORY_CHANGED = "keiko:coding-history-changed";
 
 export async function fetchCodingHistory(): Promise<readonly CodingHistoryTask[]> {
   await codingAppSessionPairingSettled();

@@ -114,4 +114,18 @@ describe("pickWithNativeDialog", () => {
 
     expect(outcome).toMatchObject({ kind: "picked", rejectedCount: 0 });
   });
+
+  // #4616: a selection Keiko may not use is told apart from an invalid one, so the caller can say
+  // so in plain words.
+  it.each([
+    ["NATIVE_DIALOG_SELECTION_DENIED", { denied: true }],
+    ["NATIVE_DIALOG_INVALID_SELECTION", {}],
+  ] as const)("folds %s into an error outcome", async (code, extra) => {
+    const { ApiError } = await import("./api");
+    mockOpenDialog.mockRejectedValueOnce(new ApiError(code, "server sentence", 422));
+
+    const outcome = await pickWithNativeDialog({ mode: "open-directory" });
+
+    expect(outcome).toEqual({ kind: "error", message: "server sentence", ...extra });
+  });
 });

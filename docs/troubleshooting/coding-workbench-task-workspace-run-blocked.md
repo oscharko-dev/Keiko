@@ -74,9 +74,71 @@ tree exit, the honest result remains `recovery-required` rather than a reusable 
 
 After acknowledging a retained recovery entry in the Workbench, repository selection is available
 again only when the runtime manager reports `stopped`. The recovery entry stays visible until its
-successor starts. If selection still reports `LOCK_CONTENTION`, the acknowledgement is absent or
+successor starts. If selection still reports `RUN_ACTIVE` (`LOCK_CONTENTION` before #4666), the
+acknowledgement is absent or
 the host remains active / unreaped; deleting history or repeatedly restarting does not establish
 process containment.
+
+---
+
+## After a restart, every repository is refused in the Coding Workbench
+
+| Field             | Value                                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Severity          | High                                                                                                                     |
+| Surface           | Local server / Coding Workbench                                                                                          |
+| Stable identifier | `RUN_ACTIVE`, `coding-runtime.run.recovery-pending`, `coding-runtime.workspace-selection.refused`, `ACTIVE_RUN_CONFLICT` |
+
+**Symptom**
+
+Choosing another repository in the Coding Workbench fails, for every repository and on every retry
+(choosing the repository that is already selected answers `200` `unchanged` and is not refused).
+Releases before #4666 showed the generic "The selected checkout could not be opened. Choose a branch
+in Git, then try again." Since #4666 the notice says that a Coding run is still active or waits for its
+recovery to be confirmed. Confirmed removal of a repository with Coding tasks (the request
+carrying `removeCodingHistory=true`) is refused with `ACTIVE_RUN_CONFLICT` when the run that holds
+the slot is a run of that repository, or a run whose repository Keiko cannot tell; a run of another
+repository never refuses it. The unconfirmed request is answered with `PROJECT_HAS_CODING_TASKS`
+first.
+
+**Root Cause**
+
+A run was live when the previous Keiko process ended without settling it: the machine restarted (an
+operating system update, for one), the process crashed, or a quit could not end the run cleanly. An
+ordinary quit that stops the run records it as cancelled and leaves nothing behind. At the next start
+a run left unsettled is `recovery-required` and keeps the runtime slot, because Keiko cannot know
+whether its last action went through. Until a person acknowledges the recovery, every task-workspace selection is refused
+with `RUN_ACTIVE` (`409` on `POST /api/task-workspaces/local`; releases before #4666 answered
+`LOCK_CONTENTION`), whichever repository is chosen.
+The "Reconcile before retrying" card at the top of the Workbench is the way out. The older generic
+text pointed at the branch instead.
+
+**Diagnostic Steps**
+
+1. Look for `op: "coding-runtime.run.recovery-pending"` after the latest `store.opened`. It names
+   the `runId` that holds the slot, whether this start interrupted it (`origin: "interrupted"`) or an
+   earlier one did (`carried-over`), and whether it was `acknowledged`.
+2. Each refused selection writes `op: "coding-runtime.workspace-selection.refused"` under the
+   request's correlation id. Its `blockedBy` is `recovery-unacknowledged`, `run-executing` or
+   `runtime-slot-held`. The same correlation carries the `task-workspace.lifecycle` line with
+   `operation: "activate"` and `failureKind: "RUN_ACTIVE"`, and the `request` line with
+   `status: 409`.
+3. `blockedBy: "runtime-slot-held"` means the runtime manager has not proven the process tree of the
+   run named by `runId` gone. Read that run's `coding-runtime.reap.stage` lines.
+
+**Resolution**
+
+In the Coding Workbench, check the interrupted run's result where it acted (files, Jira, Git), then
+press "Acknowledge recovery" on the "Reconcile before retrying" card and choose "Retry" on the
+repository notice.
+
+If the selection is still refused after the acknowledgement and the refusal's `blockedBy` is
+`runtime-slot-held`, Keiko could not prove that the run's processes ended. Neither "Acknowledge
+recovery" nor "Stop run" frees that slot, because Keiko will not hand a repository to a new run while
+an old process might still write into it. Quit Keiko and start it again, then acknowledge the
+recovery as above if the card shows it once more. Do not delete Keiko's state folder or reinstall to get past this. It clears the
+block only because it discards the run's record together with every repository registration, Coding
+History and chat.
 
 ---
 

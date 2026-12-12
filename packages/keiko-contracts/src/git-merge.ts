@@ -40,6 +40,9 @@ import type {
 // Pinned schema version. A breaking change adds a NEW literal member; this one is never mutated.
 export const GIT_MERGE_SCHEMA_VERSION = "1" as const;
 
+/** Whether a dispatched merge was acknowledged before its final state could be verified. */
+export type GitMergeConfirmation = "unconfirmed" | "unknown";
+
 // ─── Merge-readiness blocker taxonomy (AC3) ──────────────────────────────────────────────────────────
 // The canonical merge-prerequisite vocabulary is the existing GitDeliveryMergeBlockReason (the #471
 // seam): checks-failing / approvals-missing / conflicts / branch-protection / merge-queue-position /

@@ -4,6 +4,7 @@
 // unavailable rows for known non-secret runtime directories from an authorized
 // parent listing; secrets and their directory names remain excluded.
 
+import type { ProjectReadDenial } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
 import {
   recordWorkspaceRootDenied,
@@ -63,11 +64,19 @@ export async function pathDeniedAsyncRecorded(
   path: string,
   correlationId: string | undefined,
 ): Promise<boolean> {
+  return (await pathDenialCauseAsyncRecorded(path, correlationId)) !== undefined;
+}
+
+/** `pathDeniedAsyncRecorded` that also answers why, for a listing that names the cause (#4667). */
+export async function pathDenialCauseAsyncRecorded(
+  path: string,
+  correlationId: string | undefined,
+): Promise<ProjectReadDenial | undefined> {
   const cause = await pathDenialCauseAsync(path);
-  if (cause === undefined) return false;
+  if (cause === undefined) return undefined;
   recordWorkspaceRootDenied(
     { reason: pathDenialReason(cause), failureKind: "DENIED", errorKind: "authority-denied" },
     { correlationId },
   );
-  return true;
+  return cause;
 }

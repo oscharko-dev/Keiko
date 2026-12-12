@@ -4599,6 +4599,9 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
       { mode: "autonomous-delivery", toolProfile, overlay, plugins: REGISTRY_PROBE },
       async (run) => {
         await scriptedTurn(run, read(FIXTURE_FILE));
+        // The turn's answer lands after its second model request. A baseline taken before the
+        // session is idle would count that answer as a wake.
+        await settledIdle(run);
         await body(run);
       },
     );
@@ -4634,13 +4637,23 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
         for (let check = 0; check < UNFIRED_CHECKS; check += 1) {
           await new Promise((resolve) => setTimeout(resolve, 500));
           const [row] = automations(run);
+          const observed = {
+            status: row?.status,
+            runs: row?.run_count,
+            prompts: run.gateway.requests.length - prompts,
+            foreign: foreignPromptsDelivered(run),
+            messages: (await run.client.messages(run.sessionId)).length - messages,
+          };
           const unfired =
-            row?.status === "active" &&
-            row.run_count === 0 &&
-            run.gateway.requests.length === prompts &&
-            foreignPromptsDelivered(run) === 0 &&
-            (await run.client.messages(run.sessionId)).length === messages;
-          if (!unfired) throw new Error(`the runtime fired the row (check ${String(check)})`);
+            observed.status === "active" &&
+            observed.runs === 0 &&
+            observed.prompts === 0 &&
+            observed.foreign === 0 &&
+            observed.messages === 0;
+          if (!unfired)
+            throw new Error(
+              `the runtime fired the row (check ${String(check)}: ${JSON.stringify(observed)})`,
+            );
         }
       });
     },

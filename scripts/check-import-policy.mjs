@@ -445,10 +445,24 @@ const IMPORT_POLICY_RULES = [
         ? path.startsWith(`${FIXTURE_ROOT}/server-connector-runtime/`)
         : path.startsWith("packages/keiko-server/src/"),
     matchesSpecifier: (specifier, path) =>
+      specifier !== "@oscharko-dev/keiko-connector-runtime/journal" &&
       candidateImportPaths(specifier, path).some((candidate) =>
         /^(?:packages\/keiko-connector-runtime\/(?:src|dist)\/|(?:node_modules\/)?@oscharko-dev\/keiko-connector-runtime\/)/u.test(
           candidate,
         ),
+      ),
+  },
+  {
+    name: "adr-0186-standalone-connector-governed-egress",
+    matchesFile: (path, mode) =>
+      mode === "fixtures"
+        ? path.startsWith(`${FIXTURE_ROOT}/connector-mcp/`)
+        : path.startsWith("packages/keiko-connector-mcp/src/"),
+    matchesSpecifier: (specifier, path) =>
+      isConnectorProviderHostImport(specifier, path) ||
+      CONNECTORS_FORBIDDEN_EXACT.has(specifier) ||
+      CONNECTORS_FORBIDDEN_PREFIXES.slice(2).some((prefix) =>
+        matchesSpecifierPrefix(specifier, prefix),
       ),
   },
   {

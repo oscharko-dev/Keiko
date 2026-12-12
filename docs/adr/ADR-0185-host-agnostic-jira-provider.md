@@ -39,9 +39,8 @@ identity so historical diagnostics remain readable across the relocation.
 ### D3 — Distribution and follow-up
 
 The product bundle includes both packages. The Jira provider's host-independent entry point
-constructs the same catalog that Keiko uses. The standalone composition, its stdio protocol
-surface and packaging, and the GitHub connector are planned under #4610 Part B and the remaining
-children of Epic #4601.
+constructs the same catalog that Keiko uses. [ADR-0186](ADR-0186-standalone-connector-mcp-servers.md)
+records the standalone Jira and GitHub composition, stdio surface, and second distribution.
 
 ## Verification
 

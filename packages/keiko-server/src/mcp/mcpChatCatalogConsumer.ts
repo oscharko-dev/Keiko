@@ -10,6 +10,7 @@ import type {
   ToolEffectGuard,
 } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-bridge";
 import type { McpToolRisk } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import type { ManagedMcpInvocationContext } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type {
   CatalogConsumer,
@@ -41,6 +42,8 @@ export interface McpChatCatalogConsumer extends CatalogConsumer {
     readonly write?: {
       readonly action: McpChatCatalogAction;
       readonly beforeMutation: () => boolean;
+      /** Answers the server's own confirmation request (an MCP elicitation) during this write. */
+      readonly confirmServerRequest?: ManagedMcpInvocationContext["confirmServerRequest"];
     };
   };
 }

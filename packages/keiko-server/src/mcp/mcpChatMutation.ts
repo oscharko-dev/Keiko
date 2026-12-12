@@ -2,7 +2,10 @@ import type { McpChatToolAuthoritySubject } from "@oscharko-dev/keiko-contracts/
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
 import type { ChatMessage } from "../store/index.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import type { ManagedMcpToolResult } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
+import type {
+  ManagedMcpToolResult,
+  ManagedMcpUnconfirmedOutcome,
+} from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
 import type { CatalogHandlerContext } from "../tool-catalog/catalogToolPorts.js";
@@ -101,6 +104,26 @@ function denied(
     isError: true,
   };
 }
+/** Why the server's question got no yes, as the model hears it: only a person's own no is a no. */
+const UNCONFIRMED_REASON: Readonly<Record<ManagedMcpUnconfirmedOutcome, string>> = {
+  declined: "The person declined the server's confirmation question",
+  cancelled: "The server's confirmation question ended without an answer",
+  unsupported: "The server asked a confirmation question that Keiko cannot show",
+};
+/**
+ * The server asked for confirmation and did not get a yes. The model hears that, never the server's
+ * reply, so it neither reports a provider failure nor repeats a call that was not confirmed.
+ */
+function unconfirmedWrite(outcome: ManagedMcpUnconfirmedOutcome): ManagedMcpToolResult {
+  return {
+    data: {
+      outcome: "not-confirmed",
+      confirmation: outcome,
+      message: `${UNCONFIRMED_REASON[outcome]}, so this write is not confirmed and its effect is unknown. Do not repeat this call; tell the person the action was not confirmed.`,
+    },
+    isError: true,
+  };
+}
 function reportFailure(correlationId: string, error: unknown): void {
   emitServerDiagnostic(
     undefined,
@@ -118,6 +141,7 @@ async function dispatch(
   intent: McpChatToolMutationIntent,
   context: Context,
   execute: () => Promise<CatalogJsonObject>,
+  unconfirmed: () => ManagedMcpUnconfirmedOutcome | undefined,
 ): Promise<ManagedMcpToolResult> {
   if (
     !journal.beginDispatch(
@@ -130,18 +154,31 @@ async function dispatch(
   }
   try {
     const data = await execute();
-    const success = data.isError !== true;
+    // A server's question ended without a yes: the server's answer is never recorded as a success,
+    // and a response cannot prove that nothing was written.
+    const question = unconfirmed();
+    const success = data.isError !== true && question === undefined;
     journal.acknowledgeMcp(intent.invocationId, success);
     journal.settle(intent.invocationId, success ? "succeeded" : "unknown");
+    if (question !== undefined) return unconfirmedWrite(question);
     return { data, ...(success ? {} : { isError: true }) };
   } catch (error) {
     reportFailure(context.correlationId, error);
-    const record = journal.find(intent.invocationId);
-    const outcome =
-      record === undefined ? "unknown" : (observedChatToolMutationOutcome(record) ?? "unknown");
-    if (record !== undefined) journal.settle(intent.invocationId, outcome);
-    return denied(outcome);
+    return failedDispatch(journal, intent.invocationId, unconfirmed);
   }
+}
+/** The call threw; a question that got no yes still tells the model why, not a bare failure. */
+function failedDispatch(
+  journal: ChatToolMutationStore,
+  invocationId: string,
+  unconfirmed: () => ManagedMcpUnconfirmedOutcome | undefined,
+): ManagedMcpToolResult {
+  const record = journal.find(invocationId);
+  const outcome =
+    record === undefined ? "unknown" : (observedChatToolMutationOutcome(record) ?? "unknown");
+  if (record !== undefined) journal.settle(invocationId, outcome);
+  const question = unconfirmed();
+  return question === undefined ? denied(outcome) : unconfirmedWrite(question);
 }
 /** The existing SQLite journal commits before tools/call; a protocol error never proves no effect. */
 export async function executeMcpChatMutation(
@@ -150,6 +187,7 @@ export async function executeMcpChatMutation(
   args: CatalogJsonObject,
   context: Context,
   execute: () => Promise<CatalogJsonObject>,
+  unconfirmed: () => ManagedMcpUnconfirmedOutcome | undefined = () => undefined,
 ): Promise<ManagedMcpToolResult> {
   try {
     const journal = deps.store.chatToolMutations;
@@ -159,7 +197,7 @@ export async function executeMcpChatMutation(
     if (prepared.kind === "blocked") return denied("not-dispatched");
     if (prepared.kind === "replayed")
       return denied(observedChatToolMutationOutcome(prepared.record), true);
-    return await dispatch(journal, intent, context, execute);
+    return await dispatch(journal, intent, context, execute, unconfirmed);
   } catch (error) {
     reportFailure(context.correlationId, error);
     return denied("unknown");

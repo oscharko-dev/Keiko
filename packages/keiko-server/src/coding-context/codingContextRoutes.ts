@@ -304,14 +304,8 @@ export function composeCodingContextConnectors(
   // reading a git remote is a subprocess and this composition is synchronous.
   allowedOwnerAndRepo?: string,
 ): ComposedConnectors {
-  // The port follows the repository the caller is working in, not the launch snapshot: evaluating
-  // the grant for B while `gh` is confined to A would authorize one repository and read another.
-  // `deps.env`, not `process.env`: the composed environment is what carries the reviewed `PATH`,
-  // `GH_TOKEN` and `HOME`, and reading the ambient one here let a stray `gh` on the host — or the
-  // host's own credentials — serve a read the deployment thought it had pinned. The editor twin
-  // already passed `deps.env`; this is the route catching up.
-  const githubPort =
-    deps.codingContextGitHubPort ?? gitHubCodeContextPortFor(repositoryRoot, deps.env);
+  // The grant and the connector binding both follow the caller's checkout.
+  const githubPort = deps.codingContextGitHubPort ?? gitHubCodeContextPortFor(repositoryRoot, deps);
   const jiraPort = deps.codingContextJiraPort;
   const jiraConfigured =
     jiraPort !== undefined &&

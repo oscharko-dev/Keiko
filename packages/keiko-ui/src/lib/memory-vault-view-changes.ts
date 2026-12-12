@@ -4,7 +4,7 @@ import { newClientCorrelationId } from "./bff-correlation";
 import { reportClientDiagnostic } from "./client-diagnostics";
 
 interface MemoryVaultViewChange {
-  readonly kind: "updated" | "edited" | "removed";
+  readonly kind: "updated" | "edited" | "removed" | "cleared" | "invalidated";
   readonly ids: readonly string[];
 }
 
@@ -37,7 +37,8 @@ export function notifyCompletedChatMemoryChanges(
 }
 
 export function notifyMemoryVaultViewChange(change: MemoryVaultViewChange): void {
-  if (listeners.size === 0 || change.ids.length === 0) return;
+  const wholeView = change.kind === "cleared" || change.kind === "invalidated";
+  if (listeners.size === 0 || (change.ids.length === 0 && !wholeView)) return;
   const correlationId = newClientCorrelationId();
   const stage = "memory vault view change";
   reportClientDiagnostic("Memory vault view change started.", {

@@ -69,7 +69,7 @@ module.exports = {
     {
       name: "adr-0179-domain-not-activity-log",
       comment:
-        "ADR-0179: only server and CLI compose keiko-activity-log; domain packages retain " +
+        "ADR-0179: only server, CLI and standalone connectors compose keiko-activity-log; domain packages retain " +
         "injected log ports and may not import its implementation.",
       severity: "error",
       from: {
@@ -230,6 +230,31 @@ module.exports = {
         pathNot: PRODUCTION_SOURCE_PATH_NOT,
       },
       to: { path: "^(\\.\\./)*packages/keiko-connector-runtime/src/" },
+    },
+    {
+      name: "adr-0186-standalone-connector-dependencies",
+      comment:
+        "The standalone composition receives connectors, governed transport and the shared MCP host through their package exports.",
+      severity: "error",
+      from: {
+        path: "^(packages/keiko-connector-mcp/src/|tests/architecture/fixtures/connector-mcp/)",
+        pathNot: PRODUCTION_SOURCE_PATH_NOT,
+      },
+      to: {
+        path:
+          "^((\\.\\./)*packages/keiko-(?!(connector-mcp|connectors|connector-runtime|activity-log|contracts|mcp|security|tool-catalog)(/|$))|" +
+          "(node_modules/)?@oscharko-dev/keiko-(?!(connector-mcp|connectors|connector-runtime|activity-log|contracts|mcp|security|tool-catalog)(/|$))|" +
+          siblingPackageSourcePattern([
+            "connectors",
+            "connector-runtime",
+            "activity-log",
+            "contracts",
+            "mcp",
+            "security",
+            "tool-catalog",
+          ]) +
+          ")",
+      },
     },
     {
       name: "adr-0019-direction-3d-evidence-only-contracts-security-workspace",

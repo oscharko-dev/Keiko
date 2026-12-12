@@ -22,3 +22,31 @@ export function readActivityLogSince(
   logsDir: string,
   snapshot: ReadonlyMap<string, number>,
 ): string;
+
+export interface ActivityLogSegmentBytes {
+  readonly key: string;
+  readonly bytes: Uint8Array;
+}
+
+export interface ActivityLogSegmentSample {
+  readonly segments: readonly ActivityLogSegmentBytes[];
+  /** Listed files that vanished before they were read; a sample with any is incomplete. */
+  readonly missing: number;
+}
+
+export function readActivityLogSegmentSample(
+  logsDir: string,
+  hooks?: { readonly afterList?: () => void },
+): ActivityLogSegmentSample;
+
+export function activityLogSegmentTextsSince(
+  segments: readonly ActivityLogSegmentBytes[],
+  snapshot: ReadonlyMap<string, number>,
+): readonly string[];
+
+export function activityLogRecordSnapshot(logsDir: string): ReadonlyMap<string, number>;
+
+export function readActivityLogSegmentsSince(
+  logsDir: string,
+  snapshot: ReadonlyMap<string, number>,
+): readonly string[];

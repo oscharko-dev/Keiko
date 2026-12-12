@@ -349,6 +349,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.toolProfile.mapped":
     "Von Keiko abgebildete Tools, keine vollständige native Parität",
   "codingWorkbench.info.modelReadiness": "Modellbereitschaft",
+  "codingWorkbench.info.modelReadiness.verified": "Geprüft",
+  "codingWorkbench.info.modelReadiness.partial": "Teilweise geprüft",
+  "codingWorkbench.info.modelReadiness.failed": "Prüfung fehlgeschlagen",
+  "codingWorkbench.info.modelReadiness.unverified": "Nicht geprüft",
   "codingWorkbench.info.runtime": "Runtime-Verifikation",
   "codingWorkbench.info.runtimeVersion": "OpenCode-Runtime",
   "codingWorkbench.info.runtimeVersion.value": "{version} · {origin}",
@@ -378,6 +382,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.info.context.runBudget": "Run-Input-Budget",
   "codingWorkbench.info.context.compactions": "Gemeldete Kompaktierungen",
   "codingWorkbench.info.notReported": "Von der Runtime nicht gemeldet",
+  "codingWorkbench.info.health.healthy": "in Ordnung",
+  "codingWorkbench.info.health.degraded": "eingeschränkt",
+  "codingWorkbench.info.health.drifted": "außerhalb von Keiko geändert",
+  "codingWorkbench.info.health.locked-out": "gesperrt",
+  "codingWorkbench.info.health.missing": "fehlt",
+  "codingWorkbench.info.health.unknown": "nicht geprüft",
   "codingWorkbench.info.none": "Keine",
   "codingWorkbench.mode.eyebrow": "Autonomie",
   "codingWorkbench.mode.unconfirmed": "Warten auf Serverbestätigung",
@@ -526,6 +536,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.blocked.workspace": "Keiko prüft noch den Task-Workspace.",
   "codingWorkbench.composer.blocked.runtime": "Keiko prüft noch die Coding-Runtime.",
   "codingWorkbench.composer.blocked.run": "Keiko prüft noch den aktuellen Laufstatus.",
+  "codingWorkbench.composer.blocked.modelSelection":
+    "Es ist noch kein Coding-Modell ausgewählt. Keiko wählt eines aus, sobald ein Modell bereit ist. Erscheint keines, wähle eines über Coding-Modell auswählen oder aktiviere zuerst ein Modell unter Einstellungen > Modelle.",
   "codingWorkbench.editorBridge.reconnecting":
     "Bearbeitungen sind pausiert: Die Editor-Bridge wird neu verbunden.",
   "codingWorkbench.questions.sectionLabel": "Laufzeitfragen",
@@ -570,10 +582,40 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der gewählte Checkout konnte nicht geöffnet werden. Wähle den Branch in Git und versuche es erneut.",
   "codingWorkbench.repository.locationUnregistered":
     "Keiko findet diesen Ordner nicht mehr unter den hinzugefügten Ordnern. Füge ihn erneut hinzu und versuche es dann noch einmal.",
+  "codingWorkbench.repository.locationRunActive":
+    "Ein Coding-Lauf ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst, in diesem oder in einem anderen Repository. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“, dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationUnbound":
     "Verbinde dieses Repository in Git erneut und wähle dann „Erneut versuchen“.",
   "codingWorkbench.repository.locationGitUnreadable":
     "Git konnte diesen Checkout nicht öffnen. Prüfe, ob Git installiert ist und ob du den obersten Ordner des Repositorys gewählt hast, und versuche es dann erneut.",
+  "codingWorkbench.repository.cloneAction": "Repository klonen…",
+  "codingWorkbench.repository.openFolderAction": "Ordner öffnen…",
+  "codingWorkbench.repository.removeAction": "Repository entfernen…",
+  "codingWorkbench.repository.removeTitle": "{name} aus Keiko entfernen?",
+  "codingWorkbench.repository.removeBody":
+    "Keiko vergisst dieses Repository und löscht seine Chats endgültig. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+  "codingWorkbench.repository.removeWithTasksBody":
+    "Dieses Repository hat noch Coding-Aufgaben. Beim Entfernen werden sie zusammen mit seinen Chats endgültig aus der Coding History gelöscht. Das lässt sich nicht rückgängig machen. Der Ordner und seine Dateien bleiben auf deiner Festplatte.",
+  "codingWorkbench.repository.removeUnavailableNote":
+    "Keiko findet diesen Ordner gerade nicht. Liegt er auf einem Laufwerk, das nicht verbunden ist, verbinde es zuerst. Hast du den Ordner verschoben, füge ihn mit „Ordner öffnen…“ an seinem neuen Ort hinzu: Seine Chats bleiben bei diesem Eintrag, und beim Entfernen des Eintrags werden sie endgültig gelöscht.",
+  "codingWorkbench.repository.removeConfirm": "Entfernen",
+  "codingWorkbench.repository.removeWithTasksConfirm": "Mit Coding-Aufgaben entfernen",
+  "codingWorkbench.repository.removeWithTasksCheck": "Auch seine Coding-Aufgaben endgültig löschen",
+  "codingWorkbench.repository.removeCancel": "Abbrechen",
+  "codingWorkbench.repository.removeClose": "Schließen",
+  "codingWorkbench.repository.removed": "{name} wurde aus Keiko entfernt.",
+  "codingWorkbench.repository.removing": "Wird entfernt…",
+  "codingWorkbench.repository.removeFailed":
+    "Keiko konnte dieses Repository nicht entfernen. Versuche es erneut.",
+  "codingWorkbench.repository.removeTimeout":
+    "Keiko hat nicht rechtzeitig eine Antwort bekommen. Das Repository kann im Hintergrund noch entfernt werden; prüfe die Repository-Liste oder versuche es erneut.",
+  "codingWorkbench.repository.removeMultiRoot":
+    "Dieses Repository ist ein Ordner eines Arbeitsbereichs mit mehreren Ordnern und lässt sich hier nicht entfernen. Entferne es zuerst in Dateien aus diesem Arbeitsbereich.",
+  "codingWorkbench.repository.removeNotPaired":
+    "Zum Löschen der Coding History muss dieses Fenster mit Keiko gekoppelt sein, daher wurde nichts entfernt. Öffne Keiko über den Launcher und entferne das Repository dort.",
+  "codingWorkbench.repository.removeRunActive":
+    "Ein Coding-Lauf dieses Repositorys ist noch aktiv oder wartet darauf, dass du seine Wiederherstellung bestätigst. Öffne diesen Lauf in der Coding Workbench und wähle „Wiederherstellung bestätigen“ oder „Lauf anhalten“ und entferne das Repository dann. Wird kein Lauf angezeigt, starte Keiko neu.",
+  "codingWorkbench.repository.removeOptionHint": "{path} · wähle es, um es aus Keiko zu entfernen",
   "codingWorkbench.repository.search": "Repositories suchen",
   "codingWorkbench.repository.searchBranch": "Branches suchen",
   "codingWorkbench.repository.noMatches": "Keine passenden Repositories.",
@@ -585,7 +627,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.chooseFolder": "Ordner wählen",
   "codingWorkbench.repository.unavailable": "nicht verfügbar",
   "codingWorkbench.repository.unavailableHelp":
-    "Dieses Repository ist in Git nicht mehr verfügbar. Wähle ein anderes Repository oder verbinde es in Git erneut.",
+    "Keiko findet den Ordner dieses Repositorys nicht. Wurde er verschoben, wähle „Ordner öffnen…“ und dann den neuen Ort. Um dieses Repository zu vergessen, wähle es in der Repository-Liste und bestätige.",
+  "codingWorkbench.repository.changedHelp":
+    "Der Ordner hinter diesem Repository hat sich verändert, seit Keiko ihn verbunden hat, zum Beispiel weil er gelöscht und neu geklont wurde. Wähle „Repository erneut verbinden“, um ihn wieder zu nutzen.",
+  "codingWorkbench.repository.unregisteredHelp":
+    "Dieser Ordner gehört nicht mehr zu den Repositories von Keiko. Wähle ein anderes Repository oder „Ordner öffnen…“, um ihn erneut hinzuzufügen.",
   "codingWorkbench.repository.reconnect": "Repository erneut verbinden",
   "codingWorkbench.repository.reconnectFailed":
     "Keiko konnte dieses Repository nicht erneut verbinden. Öffne Git, verbinde es dort erneut und wähle es dann noch einmal.",
@@ -1070,6 +1116,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die akzeptierte Issue-Bindung hat sich geändert. Die Übermittlung muss geprüft werden.",
   "codingWorkbench.draftDelivery.reason.provider-failed":
     "Der Anbieter hat den Vorgang nicht bestätigt. Vor einem erneuten Versuch muss der Zustand auf dem Server geprüft werden.",
+  "codingWorkbench.draftDelivery.reason.github-connection-required":
+    "Vor einem erneuten Push die GitHub-Verbindung in den Knowledge Pods hinzufügen oder prüfen.",
+  "codingWorkbench.draftDelivery.reason.github-access-required":
+    "Für einen Pull Request braucht Keiko den GitHub-Issue-Zugriff. Schalte ihn in den Einstellungen für dieses Repository ein, bevor du es erneut versuchst.",
   "codingWorkbench.draftDelivery.reason.ambiguous-remote":
     "Das Ergebnis auf dem Server konnte dieser Aufgabe nicht eindeutig zugeordnet werden.",
   "codingWorkbench.draftDelivery.reason.approval-invalid":
@@ -1298,6 +1348,17 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.help.worktree":
     "Legt einen neuen Aufgaben-Workspace auf eigenem Branch an; dieser Lauf bleibt hier.",
   "codingWorkbench.approval.native.help.jira": "Nimmt genau diese Änderung in Jira vor, einmalig.",
+  "codingWorkbench.approval.native.help.githubThread":
+    "Markiert genau diese Review-Diskussion auf GitHub einmal als erledigt. Sonst ändert sich nichts, und die Diskussion lässt sich auf GitHub wieder öffnen.",
+  "codingWorkbench.approval.native.githubThread.repository": "Repository",
+  "codingWorkbench.approval.native.githubThread.pullRequest": "Pull Request",
+  "codingWorkbench.approval.native.githubThread.thread": "Review-Diskussion",
+  "codingWorkbench.approval.native.githubThread.file": "Datei",
+  "codingWorkbench.approval.native.githubThread.line": "Zeile",
+  "codingWorkbench.approval.native.githubThread.author": "Autor",
+  "codingWorkbench.approval.native.githubThread.excerpt": "Anfang des ersten Kommentars",
+  "codingWorkbench.approval.native.githubThread.excerptShortened":
+    "Der Kommentar ist hier gekürzt.",
   "codingWorkbench.approval.native.help.schedule":
     "Ändert, wann Keiko diese Aufgabe selbst fortsetzt, im Modus, den du dafür gewählt hast.",
   "codingWorkbench.approval.native.resources": "Angeforderter Befehl, Pfade oder Adressen",
@@ -1318,6 +1379,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.approval.native.permission.execute": "Code-Mode-Skript",
   "codingWorkbench.approval.native.permission.worktree": "Neuer Task-Workspace",
   "codingWorkbench.approval.native.permission.jira": "Jira-Änderung",
+  "codingWorkbench.approval.native.permission.githubReview": "Review veröffentlichen?",
+  "codingWorkbench.approval.native.permission.githubReply": "Antwort veröffentlichen?",
+  "codingWorkbench.approval.native.permission.githubThread": "Review-Diskussion erledigen",
   "codingWorkbench.approval.native.permission.schedule": "Geplante Fortsetzung",
   "codingWorkbench.approval.native.permission.other": "Native Aktion",
   "codingWorkbench.approval.native.label.native-shell": "Nativer Shell-Befehl",
@@ -1800,7 +1864,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedActiveRun":
     "In dieser Aufgabe läuft noch ein anderer Lauf, deshalb hat Keiko keinen zweiten gestartet ({code}). Warte, bis er beendet ist, oder stoppe ihn, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedRecoveryRequired":
-    "Ein Lauf dieser Aufgabe wurde unterbrochen und braucht noch deine Entscheidung, bevor etwas Neues starten kann ({code}). Öffne diesen Lauf und wähle „Wiederherstellung bestätigen“ oder starte eine neue Aufgabe, und starte dann erneut.",
+    "Ein Lauf dieser Aufgabe wurde unterbrochen und braucht noch deine Entscheidung, bevor etwas Neues starten kann ({code}). Öffne diesen Lauf und wähle „Wiederherstellung bestätigen“, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedIssueContext":
     "Keiko konnte das Issue, an das diese Aufgabe gebunden ist, nicht lesen ({code}). Prüfe, ob du noch im Issue-Tracker angemeldet bist und das Issue noch existiert, und starte dann erneut.",
   "codingWorkbench.alert.startRefusedDrift":
@@ -1869,7 +1933,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.issue.supportId": "Support-ID: {correlationId}.",
   "codingWorkbench.githubAccess.title": "GitHub-Issue-Zugriff",
   "codingWorkbench.githubAccess.description":
-    "Erlaubt der Coding Workbench, GitHub-Issues und Kommentare des ausgewählten Repositorys über die lokale gh-CLI zu lesen. Die Freigabe wird pro lokalem Checkout gespeichert; Zugangsdaten gelangen nie in Keiko.",
+    "Erlaubt Keiko, die GitHub-Issues, Pull Requests und CI-Prüfungen dieses Repositorys zu lesen und Pull Requests dafür zu öffnen, über die GitHub-Verbindung in den Knowledge Pods. Die Einstellung gilt für diesen lokalen Checkout.",
   "codingWorkbench.githubAccess.toggle": "Lesen von GitHub-Issues für dieses Repository erlauben",
   "codingWorkbench.githubAccess.repositoryId": "Repository-ID",
   "codingWorkbench.githubAccess.noRepository":

@@ -680,10 +680,10 @@ export function EditorWidget({
     const message =
       id === undefined
         ? t("editor.projectRestricted")
-        : `${t("editor.projectRestricted")} ${t("workspaceTrust.supportId", { correlationId: id })}`;
+        : `${t("editor.projectRestricted")} ${tUi("workspaceTrust.supportId", { correlationId: id })}`;
     setWorkspaceRegistrationNotice({ root: workspaceRoot, message });
     onWorkspaceNoticeConsumed?.();
-  }, [initialWorkspaceNotice, onWorkspaceNoticeConsumed, workspaceRoot, t]);
+  }, [initialWorkspaceNotice, onWorkspaceNoticeConsumed, workspaceRoot, t, tUi]);
   const editorSettings = useEditorSettings(nonEmptyRoot(workspaceRoot));
   const editorShortcutRegistry = useMemo(
     () => resolveEffectiveKeyboardShortcuts(editorSettings.applied.keybindingOverrides),

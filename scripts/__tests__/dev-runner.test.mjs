@@ -41,6 +41,7 @@ import {
   proxyHttp,
   probeApiReadiness,
   publicBrowserUrl,
+  publicRequestUrl,
   readNextLockInfo,
   createRestartBudget,
   restartNextChildWithRetry,
@@ -1329,6 +1330,18 @@ describe("canonical localhost browser URL", () => {
 
   it("does not redirect state-changing requests", () => {
     expect(canonicalLocalhostRedirectLocation(req({ method: "POST" }), 1983)).toBeUndefined();
+  });
+
+  it("reads a request target as a path on the public origin, never as another host", () => {
+    // A browser that opened "http://localhost:1983//" sent "//": it ended the whole lane.
+    expect(() => canonicalLocalhostRedirectLocation(req({ url: "//" }), 1983)).not.toThrow();
+    expect(publicRequestUrl("//", 1983)?.pathname).toBe("//");
+    const scheme = publicRequestUrl("//synthetic.example.test/api/health", 1983);
+    expect(scheme?.host).toBe("127.0.0.1:1983");
+    expect(scheme?.pathname).toBe("//synthetic.example.test/api/health");
+    expect(publicRequestUrl(undefined, 1983)?.pathname).toBe("/");
+    for (const target of ["*", "http://synthetic.example.test/", ""])
+      expect(publicRequestUrl(target, 1983)).toBeUndefined();
   });
 });
 

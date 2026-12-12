@@ -1,22 +1,7 @@
-// AC: test-time learning. A memory captured during a run becomes retrievable only after
-// the governed proposal is explicitly accepted.
-//
-// Pipeline path: extractCandidatesFromUserText → take the resulting "candidate" proposal →
-// transform it into a proposed MemoryRecord (caller's role per #207 docs) → insert into vault →
-// retrieval suppresses it → explicit acceptance transition → retrieval surfaces it.
-//
-// Mutation-robustness controls:
-//  1. POSITIVE: after explicit acceptance, retrieval includes the newly-captured memory AND
-//     preserves the seeded workflow lesson from the explicitly requested workflow scope.
-//  2. NEGATIVE/CONTROL: retrieval BEFORE the insert MUST include the seeded workflow lesson
-//     but MUST NOT include the new memory id — proves the second retrieval is honouring
-//     fresh storage state rather than caching anywhere upstream.
-//  3. GOVERNANCE CONTROL: retrieval AFTER inserting the proposed record but BEFORE acceptance
-//     MUST still suppress the new memory as `proposed`.
-//
-// Composition: real SQLite vault (mkdtemp), capture module, retrieval module. Cleaned up
-// in afterEach.
-
+// A fresh statement can supply a future answer while an older proposal remains unused.
+// The baseline workflow lesson stays retrievable throughout the real capture/vault/retrieval run.
+import { persistCapturedMemory } from "../../../packages/keiko-server/src/memory-capture-persistence.js";
+import { acceptFreshMemoryCapture } from "@oscharko-dev/keiko-memory-governance";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,8 +14,6 @@ import {
   type MemoryRetrievalRequest,
 } from "@oscharko-dev/keiko-memory-retrieval";
 import {
-  checkStatusTransition,
-  validateMemoryAcceptance,
   type MemoryId,
   type MemoryProposal,
   type MemoryProposalId,
@@ -44,7 +27,6 @@ import {
   loadFixture,
   makeRecord,
   memoryId,
-  reviewerId,
   userId,
   userScope,
   vaultPort,
@@ -87,12 +69,16 @@ function seedBaselineLessons(vault: MemoryVaultStore): void {
 
 function captureProposal(): MemoryProposal {
   const text = "remember that the deploy step is gated on the green pipeline status";
-  const outcomes = extractCandidatesFromUserText(text, {
-    userId: userId("user-alice"),
-    nowMs: FIXED_NOW_MS,
-    newMemoryId: () => memoryId(NEW_ID),
-    newProposalId: () => "prop-1" as MemoryProposalId,
-  });
+  const outcomes = extractCandidatesFromUserText(
+    text,
+    {
+      userId: userId("user-alice"),
+      nowMs: FIXED_NOW_MS,
+      newMemoryId: () => memoryId(NEW_ID),
+      newProposalId: () => "prop-1" as MemoryProposalId,
+    },
+    { rememberScopeKind: "user" },
+  );
   const first = outcomes[0];
   if (first?.kind !== "candidate") {
     throw new Error(`expected candidate outcome, got ${String(first?.kind)}`);
@@ -129,28 +115,17 @@ function includedIds(ids: readonly { readonly memoryId: MemoryId }[]): readonly 
   return ids.map((m) => String(m.memoryId));
 }
 
-function acceptProposedMemory(vault: MemoryVaultStore, proposal: MemoryProposal): void {
-  const id = memoryId(NEW_ID);
-  const existing = vault.getMemory(id);
-  if (existing === undefined) {
-    throw new Error("expected proposed memory to exist before acceptance");
-  }
-  const transition = checkStatusTransition(existing.status, "accepted");
-  if (!transition.ok) {
-    throw new Error(transition.reason ?? "proposed memory cannot be accepted");
-  }
-  const acceptance = {
-    schemaVersion: "1" as const,
-    proposalId: proposal.proposalId,
-    mintedMemoryId: id,
-    reviewerId: reviewerId("eval-reviewer"),
-    acceptedAt: FIXED_NOW_MS,
-  };
-  const validation = validateMemoryAcceptance(acceptance);
-  if (!validation.ok) {
-    throw new Error(`acceptance envelope invalid: ${validation.errors.join(", ")}`);
-  }
-  vault.updateMemory(id, { status: "accepted" }, FIXED_NOW_MS + 1);
+function containsOnlyFreshStatement(
+  vault: MemoryVaultStore,
+  afterIds: readonly string[],
+  freshId: MemoryId,
+): boolean {
+  return (
+    afterIds.includes(freshId) &&
+    !afterIds.includes(NEW_ID) &&
+    vault.getMemory(memoryId(NEW_ID))?.status === "proposed" &&
+    afterIds.includes("lesson-investigate-read-first")
+  );
 }
 
 function runTestTimeLearning(): { passed: boolean; evidence: string } {
@@ -166,14 +141,19 @@ function runTestTimeLearning(): { passed: boolean; evidence: string } {
     const proposedOmission = proposedResult.omitted.find(
       (entry) => String(entry.memoryId) === NEW_ID,
     );
-    acceptProposedMemory(vault, proposal);
+    const freshId = memoryId("fresh-statement");
+    const fresh = acceptFreshMemoryCapture({
+      ...recordFromProposal(captureProposal()),
+      id: freshId,
+    });
+    if (fresh === null) throw new Error("Expected an admitted fresh capture");
+    persistCapturedMemory(vault, fresh, true);
     const afterIds = includedIds(retrieveMemoryContext(retrievalRequest(), port).included);
     const proposedSuppressed =
       !proposedIds.includes(NEW_ID) &&
       proposedOmission?.reason === "suppressed-by-status" &&
       proposedOmission.suppressionDetail === "proposed";
-    const positivePass =
-      afterIds.includes(NEW_ID) && afterIds.includes("lesson-investigate-read-first");
+    const positivePass = containsOnlyFreshStatement(vault, afterIds, freshId);
     const controlPass =
       beforeIds.includes("lesson-investigate-read-first") && !beforeIds.includes(NEW_ID);
     const proposedDetail = proposedOmission?.suppressionDetail ?? "none";
@@ -193,7 +173,7 @@ export async function run(scorecard: Scorecard): Promise<void> {
 }
 
 describe(SCENARIO_NAME, () => {
-  it("suppresses the proposed capture until explicit acceptance, then retrieves it", () => {
+  it("keeps the original proposal suppressed and retrieves the fresh statement", () => {
     const { passed, evidence } = runTestTimeLearning();
     expect(passed, evidence).toBe(true);
   });

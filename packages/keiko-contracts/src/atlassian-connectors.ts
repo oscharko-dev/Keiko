@@ -2102,7 +2102,7 @@ export {
   JIRA_MUTATION_OUTCOMES,
   JIRA_MUTATION_RESULT_STATES,
   type JiraMutationOperation,
-  type JiraMutationOutcome,
+  type ConnectorMutationOutcome as JiraMutationOutcome,
   type JiraMutationResultState,
   type JiraMutationReceipt,
   type JiraMutationAttempt,

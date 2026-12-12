@@ -103,6 +103,10 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   // capture surface and autonomy mode. No text, provider or credential metadata.
   "memory_learning",
   "memory_learning_mode",
+  // V93 adds only a closed source category for a pending learning mark.
+  "memory_learning_source",
+  // V94 keeps a single bit for whether the pending mark may still be learned.
+  "memory_learning_suppressed",
 ]);
 
 // V44 retains private per-chat composer text and its CAS revision, without provider metadata.
@@ -226,6 +230,7 @@ const EXPECTED_TABLES = new Set([
   "chat_history_fragments_docsize",
   "chat_history_fragments_config",
   "chat_tool_mutations",
+  "chat_tool_github_receipts",
   "chat_tool_read_grants",
   "chat_drafts",
   "coding_workbench_drafts",
@@ -243,6 +248,7 @@ const EXPECTED_TABLES = new Set([
   "github_issue_reader_authorization",
   "jira_report_exports",
   "memory_autonomy_policy",
+  "memory_person_setting",
   "markdown_skills",
   "markdown_skill_revisions",
   "markdown_skill_selections",
@@ -251,6 +257,7 @@ const EXPECTED_TABLES = new Set([
   "relationship_audit_entries",
   "relationship_lifecycle_history",
   "relationships",
+  "store_pending_scrubs",
   "task_workspace_active_pointer",
   "task_workspace_instances",
   "workspace_manifest_roots",
@@ -260,6 +267,7 @@ const EXPECTED_TABLES = new Set([
 
 describe("forbidden-fields — browser public identity approval (#4043)", () => {
   it.each([
+    ["memory_person_setting", ["id", "enabled"]],
     ["browser_approval_installation", ["singleton", "installation_id", "observed_at"]],
     [
       "browser_approvals",
@@ -841,6 +849,22 @@ describe("forbidden-fields — durable chat mutation metadata", () => {
           "native_mcp_action_digest",
           "batch_digest",
         ]),
+      );
+      expect(columnNames(inspector, "chat_tool_github_receipts")).toEqual([
+        "invocation_id",
+        "native_effect_id",
+        "native_resource_number",
+      ]);
+      expect(inspector.prepare("PRAGMA foreign_key_list(chat_tool_github_receipts)").all()).toEqual(
+        [
+          expect.objectContaining({
+            table: "chat_tool_mutations",
+            from: "invocation_id",
+            to: "invocation_id",
+            on_delete: "CASCADE",
+            on_update: "CASCADE",
+          }),
+        ],
       );
       // Authentication generation is an integer invalidation counter, never a credential value.
       const generation = inspector

@@ -569,6 +569,30 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
         "git-error",
       ],
     },
+    // Only ever alongside a failed repository addition: the closed refusal it met (#4616).
+    gitClientOperationRefusal: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [
+        "repository-url-invalid",
+        "repository-host-unverified",
+        "repository-host-key-untrusted",
+        "repository-access-refused",
+        "repository-unreachable",
+        "repository-clone-failed",
+        "destination-exists",
+        "destination-holds-clone",
+        "destination-invalid",
+        "destination-denied",
+        "folder-not-found",
+        "folder-not-a-directory",
+        "folder-invalid",
+        "folder-denied",
+        "git-unavailable",
+        "other",
+      ],
+    },
     historyScopeReason: {
       type: "string",
       dataClass: "closed-enum",
@@ -624,6 +648,20 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "window-palette",
   "chat-history-deletion",
   "chat-memory-profile-disclosure",
+  "memory-window-opened",
+  "memory-search-changed",
+  "memory-entry-corrected",
+  "memory-entry-deleted",
+  "memory-entries-cleared",
+  "memory-evidence-shown",
+  "memory-entry-pinned",
+  "memory-entry-unpinned",
+  "memory-earlier-entries-opened",
+  "memory-page-extended",
+  "memory-journal-opened",
+  "memory-entry-opened",
+  "memory-clear-requested",
+  "memory-clear-cancelled",
   "memory-vault-view-change",
   "files-directory-load",
   "files-source-preview",
@@ -659,6 +697,20 @@ const CLIENT_STAGE_ACTIVITY_LOG_ID_BY_WIRE_ID = {
   "window palette": "window-palette",
   "chat history deletion": "chat-history-deletion",
   "chat memory profile disclosure": "chat-memory-profile-disclosure",
+  "memory window opened": "memory-window-opened",
+  "memory search changed": "memory-search-changed",
+  "memory entry corrected": "memory-entry-corrected",
+  "memory entry deleted": "memory-entry-deleted",
+  "memory entries cleared": "memory-entries-cleared",
+  "memory evidence shown": "memory-evidence-shown",
+  "memory entry pinned": "memory-entry-pinned",
+  "memory entry unpinned": "memory-entry-unpinned",
+  "memory earlier entries opened": "memory-earlier-entries-opened",
+  "memory page extended": "memory-page-extended",
+  "memory journal opened": "memory-journal-opened",
+  "memory entry opened": "memory-entry-opened",
+  "memory clear requested": "memory-clear-requested",
+  "memory clear cancelled": "memory-clear-cancelled",
   "memory vault view change": "memory-vault-view-change",
   "files directory load": "files-directory-load",
   "files source preview": "files-source-preview",
@@ -2282,6 +2334,9 @@ function projectGitContext(
     extra.gitClientOperationOutcome = request.gitClientOperation.outcome;
     if (request.gitClientOperation.reason !== undefined) {
       extra.gitClientOperationReason = request.gitClientOperation.reason;
+    }
+    if (request.gitClientOperation.refusal !== undefined) {
+      extra.gitClientOperationRefusal = request.gitClientOperation.refusal;
     }
   }
 }

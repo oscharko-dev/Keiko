@@ -178,7 +178,7 @@ describe("runMemoryCli maintain", () => {
     // An expired non-accepted memory is forgotten; accepted memories require explicit review.
     insert(vault, {
       id: "m",
-      status: "proposed",
+      status: "expired",
       createdAt: Date.now() - 864e5,
       validUntil: Date.now() - 1,
     });
@@ -195,7 +195,7 @@ describe("runMemoryCli maintain", () => {
     const evidenceStore = createInMemoryEvidenceStore();
     insert(vault, {
       id: "m",
-      status: "proposed",
+      status: "expired",
       createdAt: Date.now() - 864e5,
       validUntil: Date.now() - 1,
     });

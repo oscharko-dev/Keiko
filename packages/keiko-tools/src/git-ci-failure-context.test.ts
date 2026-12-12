@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { readGitCiFailureContext } from "./git-ci-failure-context.js";
+import { readLegacyGitCiFailureContext as readGitCiFailureContext } from "../../../tests/support/github-cli-regression/test-support/observation-argv.test-support.js";
 import {
   ANNOTATION,
   BASE,
@@ -10,7 +10,7 @@ import {
   failureRunner,
   page,
   response,
-} from "./git-ci-failure-context-test-support.js";
+} from "../../../tests/support/github-cli-regression/test-support/git-ci-failure-context-test-support.js";
 import { collectGitCiRequirements } from "./git-ci-requirements.js";
 import type { GitCiProviderFacts } from "./git-ci-facts.js";
 import type { CommandResult } from "./types.js";

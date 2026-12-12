@@ -28,6 +28,17 @@ import { UNVERIFIED_GATEWAY } from "@oscharko-dev/keiko-contracts/runtime/gatewa
 import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { RuntimeGatewayConfig, VerifiedModelCapabilityObservation } from "./deps.js";
 
+export function deferred<T>(): {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+} {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
+
 /**
  * An onboarded gateway whose last readiness probe succeeded (F-01).
  *

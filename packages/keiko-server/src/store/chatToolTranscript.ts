@@ -4,17 +4,23 @@ import {
   type JiraOperationBinding,
 } from "@oscharko-dev/keiko-connectors/jira-operation-registry";
 import { jiraMutationToolId } from "@oscharko-dev/keiko-connectors/jira-mutation-tool-id";
-import type { DatabaseSync } from "node:sqlite";
-import type {
-  ChatClaimNotice,
-  ChatToolBatchProgress,
-  ChatToolContextElision,
-  ChatToolExchange,
-  ChatToolTranscript,
-  ChatToolTurnEnd,
-  ChatToolTurnEndReason,
-} from "@oscharko-dev/keiko-contracts/bff-wire";
+import { mcpServerConfirmationApprovalDigest } from "../mcp/mcpServerConfirmationDigest.js";
 import {
+  gitHubMutationApprovalDigest,
+  gitHubReviewApprovalDigest,
+} from "../github/reviewApprovalDigest.js";
+import { chatGitWriteApprovalDigest } from "../gitDelivery/chatGitWriteApprovalDigest.js";
+import { CONNECTED_FOLDER_GIT_WRITE_TOOL } from "../connectedFolderToolName.js";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  type ChatClaimNotice,
+  type ChatToolBatchProgress,
+  type ChatToolContextElision,
+  type ChatToolExchange,
+  type ChatToolTranscript,
+  type ChatToolTurnEnd,
+  type ChatToolTurnEndReason,
+  type ConnectorMutationOutcome,
   CHAT_TOOL_BATCH_TOOL_NAME,
   isChatClaimNotice,
   isChatToolBatchProgress,
@@ -23,6 +29,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
   isChatToolReadGrantView,
+  matchesGitHubMutationApprovalCall,
   isChatToolWriteApprovalView,
 } from "@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire";
 import type {
@@ -35,7 +42,6 @@ import {
   JIRA_MUTATION_OUTCOMES,
   JIRA_MUTATION_OPERATIONS,
   JIRA_MANAGED_READ_TOOLS,
-  type JiraMutationOutcome,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type {
   ToolDescriptor,
@@ -69,7 +75,7 @@ export type ChatToolTranscriptUpdate =
       readonly nativeArgumentsDigest?: string;
       readonly result: ToolResultEnvelope;
       readonly binding: ToolResultValidationBinding;
-      readonly mutationOutcome?: JiraMutationOutcome;
+      readonly mutationOutcome?: ConnectorMutationOutcome;
     }
   | {
       readonly kind: "started";
@@ -84,7 +90,7 @@ export type ChatToolTranscriptUpdate =
       readonly callId: string;
       readonly result: ToolResultEnvelope;
       readonly binding?: ToolResultValidationBinding;
-      readonly mutationOutcome?: JiraMutationOutcome;
+      readonly mutationOutcome?: ConnectorMutationOutcome;
       readonly draftProgress?: Readonly<Record<string, unknown>>;
     }
   | {
@@ -344,6 +350,18 @@ function approvalActionDigest(
   sourceDigest?: string,
   humanInputRevision?: string,
 ): string {
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return gitHubMutationApprovalDigest(argumentsDigest, approval.githubMutation);
+  if (approval.kind === "mcp-chat-write" && approval.githubReview !== undefined)
+    return gitHubReviewApprovalDigest(approval.operation, argumentsDigest, approval.githubReview);
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return chatGitWriteApprovalDigest(argumentsDigest, approval.gitWrite);
+  if (approval.kind === "mcp-chat-write" && approval.serverConfirmation !== undefined)
+    return mcpServerConfirmationApprovalDigest(
+      approval.operation,
+      argumentsDigest,
+      approval.serverConfirmation.message,
+    );
   return approval.kind === "jira-chat-write"
     ? jiraOperationActionDigest(
         approval.operation,
@@ -354,6 +372,20 @@ function approvalActionDigest(
       )
     : sha256Hex(canonicalise({ operation: approval.operation, argumentsDigest }));
 }
+function matchesApprovalOperation(
+  call: ChatToolExchange["call"],
+  approval: ChatToolWriteApprovalView,
+): boolean {
+  if (approval.kind === "mcp-chat-write" && approval.githubMutation !== undefined)
+    return matchesGitHubMutationApprovalCall(call, approval);
+  if (approval.kind === "mcp-chat-write" && approval.gitWrite !== undefined)
+    return (
+      call.name === CONNECTED_FOLDER_GIT_WRITE_TOOL.replaceAll(".", "_") &&
+      call.arguments.operation === approval.operation
+    );
+  return call.name === approval.operation.replace(/[.-]/gu, "_");
+}
+
 function matchesApprovalCall(
   approval: ChatToolWriteApprovalView,
   call: ChatToolExchange["call"],
@@ -368,7 +400,7 @@ function matchesApprovalCall(
     approval.chatId === identity.chatId &&
     approval.invocationId ===
       sha256Hex(canonicalise({ messageId: identity.messageId, callId: call.id })) &&
-    call.name === approval.operation.replace(/[.-]/gu, "_") &&
+    matchesApprovalOperation(call, approval) &&
     approval.actionDigest ===
       approvalActionDigest(
         approval,

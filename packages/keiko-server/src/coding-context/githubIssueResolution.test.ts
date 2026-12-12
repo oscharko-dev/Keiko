@@ -276,7 +276,7 @@ describe("server-resolved issue intake", () => {
 
   it("reports a rate-limited or 5xx gh read as transient, not the closed/PR/transferred diagnosis (B5-13)", async () => {
     const f = fixture();
-    f.readJson.mockRejectedValue(new GitHubCodeContextPortError("gh-transient-failure"));
+    f.readJson.mockRejectedValue(new GitHubCodeContextPortError("connector-transient-failure"));
     const result = await f.resolve(f.deps, f.input);
     expect(result).toEqual({
       ok: false,

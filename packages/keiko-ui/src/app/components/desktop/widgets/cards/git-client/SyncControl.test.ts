@@ -57,3 +57,16 @@ describe("deriveSyncView (Issue #1576)", () => {
     expect(deriveSyncView(summary({ remotes: [] }), false).disabled).toBe(true);
   });
 });
+
+describe("deriveSyncView with an unfinished operation (#4659)", () => {
+  it.each(["merge", "rebase", "cherry-pick", "revert"] as const)(
+    "offers no push or pull while a %s is in progress",
+    (operationInProgress) => {
+      const view = deriveSyncView(summary({ ahead: 2, operationInProgress }), false);
+      expect(view.action).toBe("blocked");
+      expect(view.disabled).toBe(true);
+      expect(view.description).toContain("terminal");
+      expect(view.description).not.toContain("create a branch");
+    },
+  );
+});

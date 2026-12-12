@@ -416,14 +416,24 @@ describe("a staged draft names its projects through its own reference", () => {
     if (!appended.ok) throw new TypeError("Expected the draft to stage");
     const reference = { draftId: appended.draft.id, draftDigest: appended.draft.digest };
     expect(
-      jiraApprovalProjectReferences({ jiraDraftStore: store }, "chat-1", "jira.draft", reference),
+      jiraApprovalProjectReferences(
+        { connectorDraftStore: store },
+        "chat-1",
+        "jira.draft",
+        reference,
+      ),
     ).toEqual(["10002", "10000"]);
     // Another Chat's draft, or a changed digest, names nothing.
     expect(
-      jiraApprovalProjectReferences({ jiraDraftStore: store }, "chat-2", "jira.draft", reference),
+      jiraApprovalProjectReferences(
+        { connectorDraftStore: store },
+        "chat-2",
+        "jira.draft",
+        reference,
+      ),
     ).toEqual([]);
     expect(
-      jiraApprovalProjectReferences({ jiraDraftStore: store }, "chat-1", "jira.draft", {
+      jiraApprovalProjectReferences({ connectorDraftStore: store }, "chat-1", "jira.draft", {
         ...reference,
         draftDigest: "0".repeat(64),
       }),

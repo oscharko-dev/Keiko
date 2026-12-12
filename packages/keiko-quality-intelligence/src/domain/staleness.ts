@@ -273,13 +273,12 @@ function alignReplacementEntries(
     const pair = matrixValue(costs, oldIndex - 1, currentIndex - 1) + pairCost;
     const deletion = matrixValue(costs, oldIndex - 1, currentIndex) + ALIGN_INSERT_DELETE_COST;
     const insertion = matrixValue(costs, oldIndex, currentIndex - 1) + ALIGN_INSERT_DELETE_COST;
-    if (pairCost === 0 && currentCost === pair) {
-      mapping.set(oldEntry.atomId, currentEntry.atomId);
-      oldIndex -= 1;
+    // An exact pair wins every tie; otherwise an insertion or a deletion that explains the cost
+    // comes first, and the pair is what remains.
+    const exactPair = pairCost === 0 && currentCost === pair;
+    if (!exactPair && currentCost === insertion) {
       currentIndex -= 1;
-    } else if (currentCost === insertion) {
-      currentIndex -= 1;
-    } else if (currentCost === deletion) {
+    } else if (!exactPair && currentCost === deletion) {
       oldIndex -= 1;
     } else {
       mapping.set(oldEntry.atomId, currentEntry.atomId);

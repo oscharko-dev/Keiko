@@ -1,12 +1,14 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
-import { translate } from "@/lib/i18n";
-import { HELP_CONTENT } from "./helpTopics";
+import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
+import { HELP_CONTENT } from "./helpContent";
 import { WindowHelpButton } from "./WindowHelpButton";
 
-const en = (key: Parameters<typeof translate>[1], values?: Record<string, string>): string =>
-  translate("en", key, values);
+const en = (
+  key: Parameters<typeof translateOptionalWidget>[1],
+  values?: Record<string, string>,
+): string => translateOptionalWidget("en", key, values);
 
 function renderButton(onOpen = vi.fn()): HTMLElement {
   render(<WindowHelpButton topic="localKnowledge" windowTitle="Local Knowledge" onOpen={onOpen} />);
@@ -18,6 +20,8 @@ describe("WindowHelpButton", () => {
     const button = renderButton();
     const tooltip = screen.getByRole("tooltip", { hidden: true });
     expect(button).toHaveAttribute("aria-describedby", tooltip.id);
+    // The window frame hides its ports while this wrapper is hovered (WindowFrameHelp.module.css).
+    expect(button.closest("[data-window-help]")).toContainElement(tooltip);
     expect(tooltip).toHaveTextContent(en("help.tooltip.eyebrow", { label: "Local Knowledge" }));
     expect(tooltip).toHaveTextContent(en("help.tooltip.heading"));
     expect(tooltip).toHaveTextContent(en(HELP_CONTENT.localKnowledge.summaryKey));

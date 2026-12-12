@@ -10,6 +10,17 @@ It is retained as release evidence for the memory product area. It does not
 replace the current modular-baseline verification index or the current local
 runtime state contract for the live `0.2.0` product.
 
+> **Correction note (2026-12-05).** This is a dated record. The statements below are left as
+> written, except for the pointer to the runtime state contract. Today:
+>
+> - `arch:check:negative` no longer pins `EXPECTED_RULES=19`. `scripts/arch-check-negative.mjs`
+>   holds `EXPECTED_DEPCRUISER_RULE_COUNTS` and `EXPECTED_IMPORT_POLICY_RULE_COUNTS`.
+> - `.github/workflows/release.yml` has no `smoke:install:memory` step. `.github/workflows/ci.yml`
+>   runs it in the job `build-scan-sbom-smoke`, which is skipped when the tree is already verified.
+> - `tests/memory-eval/eval-runner.test.ts` runs 14 scenarios, not 10. The four scenarios added
+>   after this record are `graded-retrieval-quality`, `abstention`, `forgetting-accuracy` and
+>   `reinforcement-ranking`.
+
 ## Target outcomes (from epic #204)
 
 | #   | Target outcome                                                                                                                                                                                                                                | Where satisfied                                                                                    |
@@ -24,19 +35,19 @@ runtime state contract for the live `0.2.0` product.
 
 ## Architecture invariants
 
-| Invariant                                                                                      | Enforcement                                                                                                                                                                                           |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Existing architecture, quality gates, security, evidence, deterministic verification preserved | ADR-0019 direction rules `3f`–`3j` at `error` severity; `arch:check:negative` pins `EXPECTED_RULES=19`                                                                                                |
-| Productive model calls behind the Model Gateway                                                | Memory packages do not import `keiko-model-gateway` directly; consolidation `summaryGenerator` is a port (no default wiring); see `packages/keiko-memory-consolidation/src/types.ts`                  |
-| Workflow authority explicit                                                                    | `MemoryWorkflowPort` is optional on workflow factory options (#213); memory does not grant write or execution authority                                                                               |
-| Memory local to user runtime state                                                             | SQLite file at `KEIKO_MEMORY_DIR/keiko-memory.db`; documented in [`docs/local-runtime-state-contract.md`](local-runtime-state-contract.md) §category 9                                                |
-| Memory scoped by namespace                                                                     | `MemoryScope` discriminated union (user/workspace/project/workflow/global); two-column SQL filter (`scope_kind`, `scope_coordinate`) in `packages/keiko-memory-vault/src/memories.ts`                 |
-| Memory provenance with source / timestamp / model / confidence / sensitivity / validity        | `MemoryProvenance` in `packages/keiko-contracts/src/memory-records.ts`                                                                                                                                |
-| Memory writes through policy gate, inspectable before/after acceptance                         | Capture (#207) → governance (#209) → vault (#206) with revalidation at every boundary                                                                                                                 |
-| Memory retrieval bounded, explainable, visible                                                 | `retrieveMemoryContext` returns `included` + `omitted` with typed reasons (#210); Conv Center BFF (#212) and MemoriaViva UI (#211) expose to user                                                     |
-| Memory supports update, correction, supersession, deletion, selective forgetting               | `keiko-memory-governance` (#209): `buildCorrection`, `buildConflictTransitions`, `selectMemoriesForForget`, `buildForgetOperations`, `buildPin/Unpin/ArchiveOperation`, `buildExpirationUpdate`       |
-| No silent cross-trust-boundary leakage                                                         | Scope isolation enforced at SQL level (vault), at retrieval port (`isScopeReachable`), and at governance selection (`protectPinned` is on for every selector except one entry the person names by id) |
-| Audit evidence excludes secrets / customer content                                             | Persist-time `redactString` in `createMemoryAuditHandler` (#214); body-free `exportMemoryDiagnostics`                                                                                                 |
+| Invariant                                                                                      | Enforcement                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Existing architecture, quality gates, security, evidence, deterministic verification preserved | ADR-0019 direction rules `3f`–`3j` at `error` severity; `arch:check:negative` pins `EXPECTED_RULES=19`                                                                                                                  |
+| Productive model calls behind the Model Gateway                                                | Memory packages do not import `keiko-model-gateway` directly; consolidation `summaryGenerator` is a port (no default wiring); see `packages/keiko-memory-consolidation/src/types.ts`                                    |
+| Workflow authority explicit                                                                    | `MemoryWorkflowPort` is optional on workflow factory options (#213); memory does not grant write or execution authority                                                                                                 |
+| Memory local to user runtime state                                                             | SQLite file at `KEIKO_MEMORY_DIR/keiko-memory.db`; documented in [`docs/local-runtime-state-contract.md`](local-runtime-state-contract.md) (the memory vault row; ladder in `packages/keiko-memory-vault/src/paths.ts`) |
+| Memory scoped by namespace                                                                     | `MemoryScope` discriminated union (user/workspace/project/workflow/global); two-column SQL filter (`scope_kind`, `scope_coordinate`) in `packages/keiko-memory-vault/src/memories.ts`                                   |
+| Memory provenance with source / timestamp / model / confidence / sensitivity / validity        | `MemoryProvenance` in `packages/keiko-contracts/src/memory-records.ts`                                                                                                                                                  |
+| Memory writes through policy gate, inspectable before/after acceptance                         | Capture (#207) → governance (#209) → vault (#206) with revalidation at every boundary                                                                                                                                   |
+| Memory retrieval bounded, explainable, visible                                                 | `retrieveMemoryContext` returns `included` + `omitted` with typed reasons (#210); Conv Center BFF (#212) and MemoriaViva UI (#211) expose to user                                                                       |
+| Memory supports update, correction, supersession, deletion, selective forgetting               | `keiko-memory-governance` (#209): `buildCorrection`, `buildConflictTransitions`, `selectMemoriesForForget`, `buildForgetOperations`, `buildPin/Unpin/ArchiveOperation`, `buildExpirationUpdate`                         |
+| No silent cross-trust-boundary leakage                                                         | Scope isolation enforced at SQL level (vault), at retrieval port (`isScopeReachable`), and at governance selection (`protectPinned` is on for every selector except one entry the person names by id)                   |
+| Audit evidence excludes secrets / customer content                                             | Persist-time `redactString` in `createMemoryAuditHandler` (#214); body-free `exportMemoryDiagnostics`                                                                                                                   |
 
 ## Eval scorecard
 

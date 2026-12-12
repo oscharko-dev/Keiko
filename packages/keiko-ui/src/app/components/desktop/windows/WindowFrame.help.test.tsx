@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { translate } from "@/lib/i18n";
+import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
 import { workspaceApiFixture } from "../../../../test-utils/workspace-api-fixture";
 import { helpTopicForWindow } from "../help/helpTopics";
 import { WindowFrame } from "./WindowFrame";
@@ -58,7 +59,7 @@ function renderFrame(type: WindowType, add = vi.fn(() => "help")): HTMLElement {
 }
 
 function helpLabel(type: WindowType): string {
-  return translate("en", "help.button.aria", {
+  return translateOptionalWidget("en", "help.button.aria", {
     label: localizedWindowTitle((key, values) => translate("en", key, values), type),
   });
 }
@@ -68,17 +69,20 @@ const windowsWithHelp = windowTypes.filter((type) => helpTopicForWindow(type) !=
 const windowsWithoutHelp = windowTypes.filter((type) => helpTopicForWindow(type) === null);
 
 describe("WindowFrame help button", () => {
-  it.each(windowsWithHelp)("shows the help button inside the %s window", (type) => {
+  it.each(windowsWithHelp)("shows the help button inside the %s window", async (type) => {
     renderFrame(type);
-    expect(screen.getByRole("button", { name: helpLabel(type) })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: helpLabel(type) })).toBeInTheDocument();
   });
 
-  it.each(windowsWithoutHelp)("has no help button in the %s window", (type) => {
+  it.each(windowsWithoutHelp)("has no help button in the %s window", async (type) => {
     renderFrame(type);
+    // The button loads after the first paint, so a window with a guide proves it had time to appear.
+    renderFrame("files");
+    await screen.findByRole("button", { name: helpLabel("files") });
     expect(screen.queryByRole("button", { name: helpLabel(type) })).not.toBeInTheDocument();
   });
 
-  it("names each open guide after the window it explains", () => {
+  it("names each open guide after the window it explains", async () => {
     const { container } = render(
       <WindowFrame
         win={{ ...appWindow("help"), cfg: { topic: "localKnowledge" } }}
@@ -91,13 +95,15 @@ describe("WindowFrame help button", () => {
     );
     const section = container.querySelector<HTMLElement>("section.window");
     expect(section?.getAttribute("aria-label")).toMatch(/^Help · Local Knowledge/);
-    expect(screen.queryByRole("button", { name: /^Help for / })).not.toBeInTheDocument();
+    renderFrame("files");
+    await screen.findByRole("button", { name: helpLabel("files") });
+    expect(screen.getAllByRole("button", { name: /^Help for / })).toHaveLength(1);
   });
 
-  it("opens the Help window on the clicked window's guide", () => {
+  it("opens the Help window on the clicked window's guide", async () => {
     const add = vi.fn(() => "help");
     renderFrame("localKnowledge", add);
-    fireEvent.click(screen.getByRole("button", { name: helpLabel("localKnowledge") }));
+    fireEvent.click(await screen.findByRole("button", { name: helpLabel("localKnowledge") }));
     expect(add).toHaveBeenCalledWith("help", { topic: "localKnowledge" });
   });
 

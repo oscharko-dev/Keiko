@@ -50,6 +50,7 @@ interface Walk {
   readonly deleting: ReadonlySet<MemoryId>;
   /** Scope coordinate of each record read, so a lineage is checked once per record. */
   readonly scopes: Map<MemoryId, string | undefined>;
+  readonly later: Map<MemoryId, readonly MemoryId[]>;
 }
 
 function scopeOf(walk: Walk, id: MemoryId): string | undefined {
@@ -63,18 +64,44 @@ function scopeOf(walk: Walk, id: MemoryId): string | undefined {
   return walk.scopes.get(id);
 }
 
-// The records that stay, reached from `start` in one direction through records being deleted, all
-// in the scope of `start`: a record of another scope ends the walk on that path.
-function survivors(walk: Walk, start: MemoryId, direction: Direction): ReadonlySet<MemoryId> {
-  const home = scopeOf(walk, start);
+// A bridge begins at a surviving predecessor adjacent to a removed row. A fully deleted chain
+// has no such boundary, so it only needs one incoming-edge read per row.
+function survivingStarts(walk: Walk): ReadonlyMap<MemoryId, MemoryId[]> {
+  const starts = new Map<MemoryId, MemoryId[]>();
+  for (const id of walk.deleting) {
+    for (const before of neighbours(walk.db, id, "earlier")) {
+      if (walk.deleting.has(before) || scopeOf(walk, before) !== scopeOf(walk, id)) continue;
+      const adjacent = starts.get(before);
+      if (adjacent === undefined) starts.set(before, [id]);
+      else adjacent.push(id);
+    }
+  }
+  return starts;
+}
+
+function laterNeighbours(walk: Walk, id: MemoryId): readonly MemoryId[] {
+  const cached = walk.later.get(id);
+  if (cached !== undefined) return cached;
+  const next = neighbours(walk.db, id, "later");
+  walk.later.set(id, next);
+  return next;
+}
+
+function survivingEnds(
+  walk: Walk,
+  from: MemoryId,
+  starts: readonly MemoryId[],
+): ReadonlySet<MemoryId> {
+  const home = scopeOf(walk, from);
   const found = new Set<MemoryId>();
-  const seen = new Set<MemoryId>([start]);
-  const queue: MemoryId[] = [start];
-  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-    for (const id of neighbours(walk.db, next, direction)) {
+  if (home === undefined) return found;
+  const seen = new Set(starts);
+  const queue = [...starts];
+  for (const next of queue) {
+    for (const id of laterNeighbours(walk, next)) {
       if (seen.has(id)) continue;
       seen.add(id);
-      if (home === undefined || scopeOf(walk, id) !== home) continue;
+      if (scopeOf(walk, id) !== home) continue;
       if (walk.deleting.has(id)) queue.push(id);
       else found.add(id);
     }
@@ -90,32 +117,25 @@ export function bridgeSupersessionAcrossDeletes(
   cipher: MemoryContentCipher,
 ): number {
   let inserted = 0;
-  const linked = new Set<string>();
-  const walk: Walk = { db, deleting, scopes: new Map() };
-  for (const id of deleting) {
-    const later = survivors(walk, id, "later");
-    if (later.size === 0) continue;
-    for (const fromMemoryId of survivors(walk, id, "earlier")) {
-      const existing = new Set(neighbours(db, fromMemoryId, "later"));
-      for (const toMemoryId of later) {
-        const key = `${fromMemoryId}\u0000${toMemoryId}`;
-        if (fromMemoryId === toMemoryId || existing.has(toMemoryId) || linked.has(key)) continue;
-        linked.add(key);
-        insertEdgeRow(
-          db,
-          {
-            id: randomUUID() as MemoryEdgeId,
-            schemaVersion: "1",
-            fromMemoryId,
-            toMemoryId,
-            kind: "supersedes",
-            createdAt: nowMs,
-            provenanceSummary: BRIDGE_PROVENANCE,
-          },
-          cipher,
-        );
-        inserted += 1;
-      }
+  const walk: Walk = { db, deleting, scopes: new Map(), later: new Map() };
+  for (const [fromMemoryId, starts] of survivingStarts(walk)) {
+    const existing = new Set(laterNeighbours(walk, fromMemoryId));
+    for (const toMemoryId of survivingEnds(walk, fromMemoryId, starts)) {
+      if (fromMemoryId === toMemoryId || existing.has(toMemoryId)) continue;
+      insertEdgeRow(
+        db,
+        {
+          id: randomUUID() as MemoryEdgeId,
+          schemaVersion: "1",
+          fromMemoryId,
+          toMemoryId,
+          kind: "supersedes",
+          createdAt: nowMs,
+          provenanceSummary: BRIDGE_PROVENANCE,
+        },
+        cipher,
+      );
+      inserted += 1;
     }
   }
   return inserted;

@@ -1,19 +1,6 @@
 /* Window help button — sits inside the window, directly under the close button (same column, same
    Lift ring-halo language as the window controls), and its hover/focus explanation. */
 
-/* A window that carries the help button keeps a narrow right column free so the button never
-   covers the window's own controls. */
-.cmpBody {
-  padding-right: 36px;
-}
-
-/* While the pointer rests on the help button or its explanation, the window's connection ports step
-   back so they do not sit on top of the tooltip. A window in a connect flow keeps them. */
-.cmpWithHelp:not([data-conn]):has(.cmpButton:hover, .cmpTooltip:hover) .cmpPort {
-  opacity: 0;
-  pointer-events: none;
-}
-
 .cmpAnchor {
   position: absolute;
   top: 44px;

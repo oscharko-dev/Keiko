@@ -292,6 +292,47 @@ describe("gatewayFetch", () => {
     }
   });
 
+  it.each(["pinned", "proxy"] as const)(
+    "delivers the exact reviewer removal body via the %s Node transport",
+    async (transport) => {
+      const body = JSON.stringify({ reviewers: ["synthetic"], team_reviewers: ["équipe"] });
+      let received = "";
+      let calls = 0;
+      const server = createHttpServer((req, res) => {
+        calls += 1;
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          received = Buffer.concat(chunks).toString("utf8");
+          res.writeHead(200).end();
+        });
+      });
+      const port = await listenOnAllInterfaces(server);
+      try {
+        const proxy =
+          transport === "proxy" ? { httpProxy: `http://127.0.0.1:${String(port)}` } : {};
+        const response = await gatewayFetch(
+          `http://localhost:${String(port)}/requested_reviewers`,
+          {
+            method: "DELETE",
+            prepareHeaders: () => new Headers({ "content-type": "application/json" }),
+            body,
+            egress: proxy,
+            singleAttempt: true,
+          },
+        );
+        await response.arrayBuffer();
+        expect({ received, status: response.status, calls }).toEqual({
+          received: body,
+          status: 200,
+          calls: 1,
+        });
+      } finally {
+        await close(server);
+      }
+    },
+  );
+
   it("forwards a binary request body through a forward proxy without corruption (#494 STT multipart)", async () => {
     // High bytes (>127) and embedded CRLF prove the body is written as raw bytes, not UTF-8 text.
     const payload = new Uint8Array([0, 1, 2, 250, 251, 252, 253, 254, 255, 13, 10, 65, 66, 67]);

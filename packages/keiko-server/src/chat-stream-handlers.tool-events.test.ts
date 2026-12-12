@@ -124,3 +124,45 @@ it.each(["jira.sprint-create", "jira.sprint-move-issues"] as const)(
     ).toBe(false);
   },
 );
+
+it.each([
+  ["github.submit-review", "github_submit_review", undefined],
+  [
+    "github.reply-to-review-comment",
+    "github_reply_to_review_comment",
+    { id: 2, author: "reviewer", path: "a.txt", line: 1, excerpt: "Parent comment" },
+  ],
+] as const)("streams the offered %s alias and exact preview", (operation, name, replyTo) => {
+  const approval = {
+    kind: "mcp-chat-write",
+    approvalId: "approval-1",
+    chatId: "chat-1",
+    configurationDigest: "a".repeat(64),
+    invocationId: "invocation-1",
+    operation,
+    actionDigest: "b".repeat(64),
+    requestedAt: 1000,
+    expiresAt: 2000,
+    state: "pending",
+    githubReview: {
+      repository: "owner/repo",
+      repositoryId: 7,
+      number: 12,
+      head: "c".repeat(40),
+      event: "COMMENT",
+      body: "Synthetic review",
+      comments: [],
+      digest: "d".repeat(64),
+      ...(replyTo === undefined ? {} : { replyTo }),
+    },
+  };
+  const call = { id: "call-1", name, arguments: {} };
+  const event = { event: "tool-write-approval", data: { messageId: "message-1", call, approval } };
+  expect(isDesktopChatStreamEvent(event)).toBe(true);
+  expect(
+    isDesktopChatStreamEvent({
+      ...event,
+      data: { ...event.data, call: { ...call, name: "github_stage_review" } },
+    }),
+  ).toBe(false);
+});

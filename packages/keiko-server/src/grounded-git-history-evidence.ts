@@ -343,6 +343,8 @@ function gitHistoryArgs(repositoryRoot: string, selectedRootPrefix: string): rea
     "core.quotepath=false",
     "log",
     "--no-color",
+    // A repository's `log.showSignature` would print verification lines the parser reads as paths.
+    "--no-show-signature",
     "--no-renames",
     `--max-count=${String(GIT_HISTORY_COMMIT_LIMIT)}`,
     `--format=${GIT_HISTORY_RECORD_SEP}%ct`,

@@ -8,9 +8,14 @@ import type {
   ChatTurnState,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
+import { createToolRef } from "@oscharko-dev/keiko-tool-catalog";
 import { ChatProcessingPipeline } from "./ChatProcessingPipeline";
 import { chatProcessingSteps, type ChatProcessingStep } from "./chat-processing-pipeline";
-import { jiraToolState } from "./jira-tool-presentation";
+import { jiraToolOutcomeHelp, jiraToolState } from "./jira-tool-presentation";
+import {
+  CONNECTED_GIT_TOOL_CONTRACT_VERSION,
+  CONNECTED_GIT_WRITE_TOOL_ID,
+} from "./connected-git-tool-presentation";
 import { JiraChatTools } from "./JiraChatTools";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
@@ -55,6 +60,115 @@ const approval: ChatToolWriteApprovalView = {
 function transcript(...exchanges: readonly ChatToolExchange[]): ChatToolTranscript {
   return { schemaVersion: 1, exchanges };
 }
+
+function githubConfirmation(
+  operation: "github.submit-review" | "github.reply-to-review-comment",
+): ChatToolWriteApprovalView {
+  return {
+    kind: "mcp-chat-write",
+    approvalId: "github-approval",
+    chatId: "chat-1",
+    configurationDigest: "b".repeat(64),
+    invocationId: "github-invocation",
+    operation,
+    actionDigest: "a".repeat(64),
+    requestedAt: 1,
+    expiresAt: 2,
+    state: "revoked",
+    revokedBeforeClaim: true,
+    githubReview: {
+      repository: "fixture/sample",
+      repositoryId: 7,
+      number: 12,
+      head: "c".repeat(40),
+      event: "COMMENT",
+      body: "Synthetic review",
+      comments: [],
+      digest: "d".repeat(64),
+    },
+  };
+}
+
+it.each([
+  ["github.submit-review", "githubReview.publishReview"],
+  ["github.reply-to-review-comment", "githubReview.publishReply"],
+] as const)("shows a withdrawn %s as a neutral publication step", (operation, label) => {
+  const exchange = { ...call("github_read"), approval: githubConfirmation(operation) };
+  expect(chatProcessingSteps(transcript(exchange), "cancelled", false)[1]).toMatchObject({
+    label,
+    state: "not-published",
+  });
+});
+
+it("keeps a GitHub publication uncertain without a no-write receipt", () => {
+  const previous = githubConfirmation("github.submit-review");
+  if (previous.kind !== "mcp-chat-write") throw new Error("Missing GitHub confirmation");
+  const { revokedBeforeClaim: _receipt, ...approval } = previous;
+  const exchange = {
+    ...call("github_submit_review"),
+    approval: { ...approval, state: "expired" as const },
+  };
+  expect(chatProcessingSteps(transcript(exchange), "cancelled", false)[1]).toMatchObject({
+    label: "githubReview.publishReview",
+    state: "attention",
+  });
+});
+
+it("uses the expiry refusal to present a GitHub publication that was never sent", () => {
+  const prior = githubConfirmation("github.submit-review");
+  if (prior.kind !== "mcp-chat-write") throw new Error("Missing GitHub confirmation");
+  const { revokedBeforeClaim: _receipt, ...approval } = prior;
+  const exchange = completed(call("github_submit_review"));
+  if (exchange.result?.status !== "completed") throw new Error("Missing completed tool result");
+  const refused = {
+    ...exchange,
+    approval: { ...approval, state: "expired" as const },
+    result: { ...exchange.result, data: { outcome: "refused", reason: "approval-expired" } },
+  };
+  expect(chatProcessingSteps(transcript(refused), "completed", false)[1]).toMatchObject({
+    label: "githubReview.publishReview",
+    state: "not-published",
+  });
+});
+
+it("folds a corrected GitHub read in the progress list and retains unrelated failures", () => {
+  const failed = completed(call("github_read", "bad-args"));
+  if (failed.result?.status !== "completed") throw new Error("Missing completed tool result");
+  const bad = {
+    ...failed,
+    result: {
+      ...failed.result,
+      status: "failed" as const,
+      reason: "provider-reported-error" as const,
+      page: null,
+      data: { reason: "unknown-operation" },
+    },
+  };
+  const denied = {
+    ...bad,
+    call: { ...bad.call, id: "denied" },
+    result: { ...bad.result, data: { reason: "access-forbidden" } },
+  };
+  const invalid = {
+    ...bad,
+    call: { ...bad.call, id: "invalid" },
+    result: {
+      ...bad.result,
+      status: "invalid" as const,
+      reason: "invalid-arguments" as const,
+      data: null,
+    },
+  };
+  const retry = completed(call("github_read", "retry"));
+  expect(chatProcessingSteps(transcript(bad), "completed", false).map(({ id }) => id)).toContain(
+    "tool:bad-args",
+  );
+  const steps = chatProcessingSteps(transcript(bad, invalid, denied, retry), "completed", false);
+  expect(steps.map(({ id }) => id)).not.toContain("tool:bad-args");
+  expect(steps.map(({ id }) => id)).not.toContain("tool:invalid");
+  expect(steps.find(({ id }) => id === "tool:denied")?.state).toBe("failed");
+  expect(steps.find(({ id }) => id === "tool:retry")?.state).toBe("done");
+});
 
 function humanInputCall(
   state: NonNullable<ChatToolExchange["humanInput"]>["state"],
@@ -252,6 +366,48 @@ describe("observed Chat processing steps", () => {
       "attention",
     );
   });
+
+  function serverQuestionExchange(state: "rejected" | "expired" | "revoked"): ChatToolExchange {
+    return {
+      ...completed(call("mcp_fixture_save")),
+      mutationOutcome: "unknown",
+      approval: {
+        kind: "mcp-chat-write",
+        approvalId: "mcp-approval",
+        chatId: "chat-1",
+        operation: "mcp_fixture_save",
+        configurationDigest: "a".repeat(64),
+        invocationId: "mcp-invocation",
+        actionDigest: "b".repeat(64),
+        requestedAt: 1,
+        expiresAt: 2,
+        state,
+        serverConfirmation: { message: "Save it?" },
+      },
+    };
+  }
+  it("keeps a revoked server question's effect unknown: a claimed yes can be revoked mid-write", () => {
+    const exchange = serverQuestionExchange("revoked");
+    expect(jiraToolState(exchange, "completed")).not.toBe("chat.mcp.write.serverDeclined");
+    expect(jiraToolState(exchange, "completed")).toBe(
+      jiraToolState({ ...exchange, approval: undefined }, "completed"),
+    );
+  });
+
+  it.each(["rejected", "expired"] as const)(
+    "names a %s server question as not confirmed and keeps its effect unconfirmed, never as not performed",
+    (state) => {
+      const exchange = serverQuestionExchange(state);
+      expect(jiraToolState(exchange, "completed")).toBe("chat.mcp.write.serverDeclined");
+      // A no to the server's question cannot prove that the server wrote nothing.
+      expect(chatProcessingSteps(transcript(exchange), "completed", false)[1]?.state).toBe(
+        "attention",
+      );
+      expect(jiraToolOutcomeHelp("chat.mcp.write.serverDeclined")).toBe(
+        "chat.mcp.write.unknownHelp",
+      );
+    },
+  );
 
   it("keeps a failed tool visible when the final response completed", () => {
     const original = completed();
@@ -574,4 +730,50 @@ it("keeps different tools separate even when they share the same presentation la
   render(<ChatProcessingPipeline steps={steps} />);
   expect(screen.getAllByRole("listitem")).toHaveLength(4);
   expect(screen.queryByText(/2 calls/u)).toBeNull();
+});
+
+// #4615: a connected-folder Git change is stepped as its own card states it, never as an
+// unconfirmed outcome beside a card that says Done, nor as Done beside one that says nothing changed.
+describe("connected Git write steps", () => {
+  function gitWrite(outcome: string, decision?: "claimed" | "rejected"): ChatToolExchange {
+    const settled = completed({
+      call: { id: `git-${outcome}`, name: "git_write", arguments: { operation: "git.stage" } },
+    });
+    const result = settled.result;
+    if (result === undefined) throw new Error("Expected a settled fixture");
+    return {
+      ...settled,
+      result: {
+        ...result,
+        toolRef: createToolRef(CONNECTED_GIT_WRITE_TOOL_ID, CONNECTED_GIT_TOOL_CONTRACT_VERSION),
+        ...(outcome === "failed"
+          ? { status: "failed", reason: "provider-reported-error", page: null }
+          : {}),
+        data: { operation: "git.stage", outcome, pathCount: 1 },
+      },
+      ...(decision === undefined
+        ? {}
+        : {
+            approval: {
+              ...githubConfirmation("github.submit-review"),
+              githubReview: undefined,
+              revokedBeforeClaim: undefined,
+              operation: "git.stage",
+              state: decision,
+            } as unknown as ChatToolWriteApprovalView,
+          }),
+    } as ChatToolExchange;
+  }
+
+  it.each([
+    ["completed", "claimed", "done"],
+    ["completed", undefined, "done"],
+    ["blocked", undefined, "blocked"],
+    ["refused", undefined, "blocked"],
+    ["approval-refused", "rejected", "blocked"],
+    ["failed", "claimed", "failed"],
+  ] as const)("steps a %s write (decision %s) as %s", (outcome, decision, state) => {
+    const steps = chatProcessingSteps(transcript(gitWrite(outcome, decision)), "completed", false);
+    expect(steps.find((step) => step.id === `tool:git-${outcome}`)?.state).toBe(state);
+  });
 });

@@ -45,7 +45,7 @@ export async function assertWorkbenchTrustLayout(
     "repository trust notice",
   );
   const button = workbench.getByRole("button", {
-    name: "Allow package scripts for verification",
+    name: "Trust this repository's build files",
     exact: true,
   });
   await visibleBox(button, "repository trust action");

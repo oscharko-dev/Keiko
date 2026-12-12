@@ -469,3 +469,18 @@
   color: var(--text-secondary);
   font-weight: 400;
 }
+.cmpRefused {
+  border-top: 1px solid var(--border-subtle);
+  padding: 10px 16px 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.cmpRefused ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
+.cmpRefusedName {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}

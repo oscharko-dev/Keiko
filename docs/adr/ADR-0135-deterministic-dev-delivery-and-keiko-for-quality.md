@@ -12,7 +12,8 @@ Quality as an external SHA-pinned reviewer and adds the bounded auto-merge armin
 to this decision's delivery rules; and amended 2026-09-03 so the PR Sonar check must analyze the
 full candidate tree with the same cache posture as the `dev` push. The protected set is unchanged
 by those amendments. Amended by owner decision on 2026-10-10: only the `oscharko` account may
-authorize and execute `dev` integration, including native auto-merge; owner-authored PRs remain
+authorize and execute `dev` integration, including native auto-merge (amended on 2026-12-04: the
+`HendrikD2005` account may also integrate); owner-authored PRs remain
 possible without an additional approving review. Amended by owner decision on 2026-11-21 with the
 ADR-0131 amendment of that date: SonarCloud leaves the protected set and the pull-request path, and
 the full analysis runs on `dev` after integration.
@@ -26,7 +27,8 @@ workspace containment, sensitive-path, secret-exfiltration, evidence-redaction, 
 deployment-ceiling, and authority-widening decisions remain unchanged.
 
 For Keiko repository work targeting `dev`, this record requires integration authority to remain
-with the repository owner account `oscharko`. Agents acting under that account operate within the
+with the repository owner account `oscharko` and, since 2026-12-04, the integrator account
+`HendrikD2005`. Agents acting under that account operate within the
 owner's explicit authorization. Contributor task acceptance grants implementation and PR maintenance
 authority, not authority to merge into `dev` or enable its native auto-merge. No additional approving
 review is required, so the owner can integrate owner-authored PRs through the same protected path.
@@ -69,7 +71,7 @@ commits, push its non-`dev` branch, create or update its pull request, and repai
 or CI findings without a separate per-action approval. The authority is limited to the accepted
 issue scope, its branch and pull request, repository budgets, and the current delivery attempt.
 
-For the `dev` target, only `oscharko` may execute a merge or enable native auto-merge. An agent
+For the `dev` target, only `oscharko` and `HendrikD2005` may execute a merge or enable native auto-merge. An agent
 acting under that account requires the owner's explicit authorization. Contributors retain their
 accepted implementation scope but cannot grant themselves integration authority. This restriction
 does not change delivery authority for other target branches.
@@ -125,6 +127,11 @@ files inside the required `ci`; the local pre-push scan supplements it, can be s
 pull-request check. Neither is represented as full-project merge evidence: the full analysis and its Banking Grade validator run on every push to
 `dev`, a finding there turns the `dev` run red, and the next pull request repairs it. The #3377
 sequence is therefore possible again and is accepted by the owner; the red `dev` run is its signal.
+
+The ADR-0131 amendment of 2026-12-05 narrows that gap: inside the required `ci`, `coverage-sonar`
+runs the SonarCloud scanner over the files a pull request targeting `dev` changed, with the
+scanner-warning check and the Banking Grade pull-request validator. It is changed-file evidence,
+not full-project merge evidence; a finding in an unchanged file still surfaces on `dev` first.
 
 The required `ci` aggregate also owns native secure-read qualification on Linux x64, Windows x64,
 macOS arm64, and macOS x64. Each leg freshly compiles the product helper and executes the same
@@ -195,8 +202,8 @@ to obtain green status.
 
 ### D6 — The owner controls protected `dev` integration
 
-Only the repository owner account `oscharko` may merge into `dev` or enable GitHub native auto-merge
-for that target. Agents acting under that account operate within the owner's explicit authorization.
+Only the repository owner account `oscharko` and the integrator account `HendrikD2005` may merge into
+`dev` or enable GitHub native auto-merge for that target. Agents acting under that account operate within the owner's explicit authorization.
 The branch restriction admits that user alone, with no team, App, or pull-request bypass allowance;
 the existing required checks, administrator enforcement, signature, linear-history and resolved
 conversation requirements remain enforced. No additional approving review or required code-owner

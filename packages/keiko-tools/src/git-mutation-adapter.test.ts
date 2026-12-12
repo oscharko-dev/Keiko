@@ -26,7 +26,9 @@ describe("argv builders — fixed, governed argument vectors", () => {
   });
 
   it("branch-switch builds `git switch <name>` (branch-only, no path checkout)", () => {
-    expect(buildBranchSwitchArgv({ branchName: "feature/x" })).toEqual([["switch", "feature/x"]]);
+    expect(buildBranchSwitchArgv({ branchName: "feature/x" })).toEqual([
+      ["switch", "--no-overwrite-ignore", "feature/x"],
+    ]);
     expect(
       buildUnbornBranchArgv({ branchName: "feature/x", startPointRefHash: "0".repeat(40) }),
     ).toEqual([["symbolic-ref", "HEAD", "refs/heads/feature/x"]]);

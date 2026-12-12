@@ -1,7 +1,9 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GitSyncPreview } from "@oscharko-dev/keiko-contracts";
 import "../routes.js";
+import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import {
   defaultGitNetworkProcessRunner,
   classifyGitRemoteFailure,
@@ -62,6 +64,95 @@ function syncRunner(network: GitProcessResult): GitProcessRunner {
     return Promise.resolve(network);
   };
 }
+
+const FETCH_PREVIEW: GitSyncPreview = {
+  schemaVersion: "1",
+  operation: "fetch",
+  available: true,
+  state: "available",
+  branch: "main",
+  detached: false,
+  remote: "origin",
+  ahead: 0,
+  behind: 0,
+  hasRemote: true,
+  hasUpstream: false,
+  dirty: false,
+  executable: true,
+};
+
+describe("Git Delivery fetch credential reset", () => {
+  it("appends hosted and configured GitHub resets after replaying trusted host helpers", async () => {
+    const accountHelper = "credential.helper=!'/fixture/gh.exe' auth git-credential";
+    listing = { stdout: `global\0${accountHelper.replace("=", "\n")}\0`, exitCode: 0 };
+    await runSyncExecute(
+      "fetch",
+      process.cwd(),
+      "origin",
+      {
+        correlationId: "fixture-sync",
+        githubCredentialWebUrls: (correlation) => {
+          expect(correlation).toBe("fixture-sync");
+          return ["https://forge.invalid:8443/github"];
+        },
+      },
+      FETCH_PREVIEW,
+    );
+    const dispatch = spawned.find((args) => args.includes("fetch"));
+    expect(dispatch).toBeDefined();
+    if (dispatch === undefined) throw new Error("fixture expected fetch to start");
+    const helperIndex = dispatch.indexOf(accountHelper);
+    expect(helperIndex).toBeGreaterThanOrEqual(0);
+    for (const reset of [
+      "credential.https://github.com.helper=",
+      "credential.https://*.ghe.com.helper=",
+      "credential.https://forge.invalid:8443.helper=",
+    ]) {
+      expect(dispatch.indexOf(reset)).toBeGreaterThan(helperIndex);
+    }
+  });
+
+  it("does not run fetch when configured origin metadata was unavailable", async () => {
+    const activity = captureActivityLog();
+    const sync = await runSyncExecute(
+      "fetch",
+      process.cwd(),
+      "origin",
+      {
+        activityLog: activity.sink,
+        correlationId: "fixture-sync-no-origin-metadata",
+        githubCredentialWebUrls: () => undefined,
+      },
+      FETCH_PREVIEW,
+    );
+    expect(sync.outcome).toBe("git-error");
+    expect(spawned).toEqual([]);
+    const refusal = activity.events.find((event) => event.op === "git.process.refused");
+    expect(refusal).toMatchObject({
+      correlationId: "fixture-sync-no-origin-metadata",
+      extra: { refusal: "credential-discovery-unavailable" },
+    });
+  });
+
+  it("refuses the network process when authority changes during helper discovery", async () => {
+    let current = true;
+    listing = { stdout: "", exitCode: 0 };
+    beforeListing = (): void => {
+      current = false;
+    };
+    const sync = await runSyncExecute(
+      "fetch",
+      process.cwd(),
+      "origin",
+      { beforeRemoteDispatch: () => current },
+      FETCH_PREVIEW,
+    );
+    expect(sync.outcome).toBe("authority-denied");
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]).toContain("config");
+    expect(spawned[0]).not.toContain("fetch");
+  });
+});
 
 describe("credential admission cannot masquerade as remote success (#4411 review)", () => {
   it("uses only the remaining operation deadline for the remote command", async () => {

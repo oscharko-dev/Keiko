@@ -412,13 +412,19 @@ function WorkspacePanel(props: {
       <WorkspacePanelHeader api={props.api} headingRef={headingRef} refresh={refresh} t={props.t} />
       {props.api.error === null ? null : (
         <p role="alert" className={styles["cmp-e"]}>
-          {props.api.error}
+          {errorMessage(props.api, props.t)}
         </p>
       )}
       <WorkspaceInventory api={props.api} t={props.t} />
       <ClearActiveButton api={props.api} t={props.t} />
     </dialog>
   );
+}
+
+// The server refuses a workspace change during a Coding run with English text; its code names the
+// case, so the person reads it here, where the refusal is shown, in their own language (#4667).
+function errorMessage(api: ActiveWorkspaceApi, t: I18nTranslate): string | null {
+  return api.errorCode === "RUN_ACTIVE" ? t("taskWorkspace.error.runActive") : api.error;
 }
 
 function statusText(api: ActiveWorkspaceApi, t: I18nTranslate): string {

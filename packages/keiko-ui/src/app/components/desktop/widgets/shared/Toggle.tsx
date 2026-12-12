@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 interface ToggleBaseProps {
   on: boolean;
   onChange: (next: boolean) => void;
+  disabled?: boolean;
+  "aria-describedby"?: string;
 }
 
 // GEN-UI-A11Y-020 — a role="switch" MUST have an accessible name. The props are a discriminated
@@ -15,7 +17,7 @@ type ToggleProps =
   | (ToggleBaseProps & { "aria-labelledby": string; label?: never });
 
 export function Toggle(props: ToggleProps): ReactNode {
-  const { on, onChange } = props;
+  const { on, onChange, disabled } = props;
   const label = "label" in props ? props.label : undefined;
   const labelledBy = "aria-labelledby" in props ? props["aria-labelledby"] : undefined;
   return (
@@ -25,9 +27,11 @@ export function Toggle(props: ToggleProps): ReactNode {
       aria-checked={on}
       aria-label={label}
       aria-labelledby={labelledBy}
+      aria-describedby={props["aria-describedby"]}
+      aria-disabled={disabled}
       className={`auto-toggle${on ? " on" : ""}`}
       onClick={() => {
-        onChange(!on);
+        if (disabled !== true) onChange(!on);
       }}
     >
       <span />

@@ -10,7 +10,7 @@
 // Matching control whitespace (CR, LF, tab, vertical tab, form feed) and the Unicode line
 // separators is the entire purpose of this helper, so the control characters are intentional.
 // eslint-disable-next-line no-control-regex
-const LINE_BREAKING_RUN = /[\r\n\t\u000b\f\u0085\u2028\u2029]+/gu;
+const LINE_BREAKING_RUN = /[\r\n\t\u000b\f\u0085\u2028\u2029]+/gu; // NOSONAR typescript:S6324
 
 /**
  * Collapse embedded line-breaking / tab whitespace in a single field value to one space. Leaves all

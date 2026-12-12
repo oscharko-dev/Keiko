@@ -174,6 +174,12 @@ is:
    ADR-0128's connector-scope gate, envelope admission, credential custody, egress, bounds,
    evidence, and risk tiers (D1–D3, D5–D8, and the D4 risk assignments) are unchanged; only the
    disposition derivation at the shared-matrix layer moves.
+
+   Submitting a staged GitHub pull request review is `review-required` in every mode under
+   ADR-0128 D4. The invariant applies to comments submitted as reviews, approvals, and requests
+   for changes. Chat and Workbench require the human's one-use confirmation of the exact staged
+   content, target, head, and review kind. Replies to existing review comments use the ordinary
+   connector write disposition.
 3. **Coding-runtime supervised action-kind admissions (consistent, no behavior change).** The
    supervised action kinds `file-edit` and `verification-command` map to `workspace-contained`
    effects at low/medium risk and therefore remain approval-free in `supervised-coding`. Before

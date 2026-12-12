@@ -7,11 +7,13 @@ import sonarjs from "eslint-plugin-sonarjs";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  analysedBySonar,
   changedLintableFiles,
   createEngine,
   evaluate,
   existsInTree,
   groupLintFiles,
+  ignoredBySonarProperties,
   isUiTypeScriptFile,
   lintChangedFiles,
   lintGroupInChild,
@@ -22,12 +24,22 @@ import {
   rerunWithLargerHeap,
   serialiseResults,
   SONAR_RULES_GROUP_ENV,
+  SONAR_RULES_GROUP_MAX_FILES,
   SONAR_RULES_HEAP_RERUN_ENV,
   shouldRerunWithLargerHeap,
   resolveBaseRef,
+  resolveScope,
+  SONAR_RULES_SCOPES,
+  RULE_ENGINE_FILES,
+  ruleEngineChanged,
+  ruleEngineVersions,
   SONAR_RULES_HEAP_MB,
+  sonarIssueIgnores,
+  sonarLanguageOf,
   sonarRuleKey,
   summarise,
+  TEST_FILE_RULE,
+  testFileRules,
 } from "../check-sonar-rules.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -74,11 +86,22 @@ describe("changedLintableFiles", () => {
     expect(changedLintableFiles(names.join("\n"), all)).toEqual([]);
   });
 
-  // Sonar puts tests in its test scope, not its main scope, so a rule violation there does not move
-  // the ratings the quality gate blocks on.
-  it("drops test files, matching Sonar's main scope", () => {
-    const names = ["src/a.test.ts", "scripts/__tests__/b.test.mjs", "src/keep.ts"].join("\n");
-    expect(changedLintableFiles(names, all)).toEqual(["src/keep.ts"]);
+  // Sonar puts tests in its test scope, not its main scope, so a main rule violation there does not
+  // move the ratings the quality gate blocks on. A file named as a test still reaches the engine,
+  // which checks it with the test-file rules only (#4667).
+  it("drops test-scope files except those named as tests", () => {
+    const names = [
+      "src/a.test.ts",
+      "scripts/__tests__/b.spec.mjs",
+      "scripts/__tests__/helper.mjs",
+      "src/test-support/fixture.ts",
+      "src/keep.ts",
+    ].join("\n");
+    expect(changedLintableFiles(names, all)).toEqual([
+      "src/a.test.ts",
+      "scripts/__tests__/b.spec.mjs",
+      "src/keep.ts",
+    ]);
   });
 
   // A file the diff deleted still appears in --name-only; linting it would crash the run.
@@ -308,6 +331,24 @@ describe("evaluate", () => {
     expect(verdict.failures[1]).toContain("1 violation(s)");
   });
 
+  // #4667: the diff filter used to drop every test, so a changed test file without a test passed
+  // without ever reaching the test-file rule.
+  it("fails a changed test file that holds no test", async () => {
+    const path = "scripts/__tests__/probe.test.mjs";
+    const verdict = await evaluate({
+      exists: anyFile,
+      lint: (files) => {
+        expect(files).toEqual([path]);
+        return createEngine().lintText("export const value = 1;\n", {
+          filePath: resolve(repoRoot, path),
+        });
+      },
+      run: (args) => (args[0] === "merge-base" ? "base\n" : `${path}\n`),
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures[0]).toContain(TEST_FILE_RULE);
+  }, 120_000);
+
   it("honours an explicit --base over the environment", async () => {
     const seen = [];
     await evaluate({
@@ -324,6 +365,179 @@ describe("evaluate", () => {
   });
 });
 
+// #4667: a rule engine change reported findings only in the next pull request that touched an old
+// file, after the change had reached `dev`; it is checked against the whole tree instead.
+describe("a rule engine change", () => {
+  const lock = (versions) =>
+    JSON.stringify({
+      packages: Object.fromEntries(
+        Object.entries(versions).map(([name, version]) => [`node_modules/${name}`, { version }]),
+      ),
+    });
+  const engine = {
+    eslint: "9.0.0",
+    "eslint-plugin-sonarjs": "4.2.2",
+    "typescript-eslint": "8.0.0",
+  };
+  const readLocks = (before, after) => (ref) => (ref === "HEAD" ? lock(after) : lock(before));
+
+  it("reads each engine package's locked version, and null for one that is not locked", () => {
+    expect(ruleEngineVersions(lock({ "eslint-plugin-sonarjs": "4.2.3" }))).toEqual([
+      null,
+      "4.2.3",
+      null,
+    ]);
+  });
+
+  it("is a change when the diff touches an engine file", () => {
+    for (const file of RULE_ENGINE_FILES) {
+      expect(
+        ruleEngineChanged(
+          `src/a.ts\n${file}\n`,
+          () => {
+            throw new Error("no lockfile read for an engine file");
+          },
+          "base",
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("is a change when the lockfile moves an engine package to another version", () => {
+    const after = { ...engine, "eslint-plugin-sonarjs": "4.2.3" };
+    expect(ruleEngineChanged("package-lock.json\n", readLocks(engine, after), "base")).toBe(true);
+  });
+
+  it("is no change when the lockfile moves only other packages", () => {
+    expect(ruleEngineChanged("package-lock.json\n", readLocks(engine, engine), "base")).toBe(false);
+  });
+
+  it("is no change, without reading the lockfile, when the diff leaves it alone", () => {
+    const readAt = () => {
+      throw new Error("the lockfile must not be read");
+    };
+    expect(ruleEngineChanged("src/a.ts\nREADME.md\n", readAt, "base")).toBe(false);
+  });
+
+  it("checks every source file in HEAD and says so when the engine changed", async () => {
+    const seen = [];
+    const verdict = await evaluate({
+      exists: () => {
+        throw new Error("a tracked file needs no existence check");
+      },
+      lint: async (files) => {
+        seen.push(...files);
+        return files.map((filePath) => ({ filePath, messages: [] }));
+      },
+      run: (args) => {
+        if (args[0] === "merge-base") return "base\n";
+        if (args[0] === "ls-tree") return "src/untouched.ts\nscripts/x.mjs\nREADME.md\n";
+        return "scripts/sonar-quality-profile.json\n";
+      },
+    });
+    expect(seen).toEqual(["src/untouched.ts", "scripts/x.mjs"]);
+    expect(verdict.ok).toBe(true);
+    expect(verdict.summary).toContain("the rule engine changed, so all 2 source file(s)");
+  });
+
+  it("names a finding in untouched code as this change's to repair", async () => {
+    const verdict = await evaluate({
+      exists: () => true,
+      lint: async () => [
+        {
+          filePath: "src/untouched.ts",
+          messages: [{ line: 2, message: "redundant", ruleId: "sonarjs/no-redundant-optional" }],
+          source: "a\nb\n",
+        },
+      ],
+      run: (args) => {
+        if (args[0] === "merge-base") return "base\n";
+        if (args[0] === "ls-tree") return "src/untouched.ts\n";
+        return "scripts/check-sonar-rules.mjs\n";
+      },
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures[0]).toContain("src/untouched.ts:2 sonarjs/no-redundant-optional");
+    expect(verdict.failures[1]).toContain("repair them in this change");
+  });
+});
+
+describe("the scope a run answers for (#4667)", () => {
+  // Core quality answers for the diff, its own job for the whole tree after an engine change: the
+  // whole-tree analysis outlasted Core quality's 60-minute bound behind lint.
+  const engineChange = (args) => {
+    if (args[0] === "merge-base") return "base\n";
+    if (args[0] === "ls-tree") return "src/untouched.ts\nsrc/changed.ts\n";
+    return "src/changed.ts\nscripts/sonar-quality-profile.json\n";
+  };
+  const plainChange = (args) => {
+    if (args[0] === "merge-base") return "base\n";
+    if (args[0] === "ls-tree") throw new Error("the tree must not be listed");
+    return "src/changed.ts\n";
+  };
+  const recordingLint = (seen) => async (files) => {
+    seen.push(...files);
+    return files.map((filePath) => ({ filePath, messages: [] }));
+  };
+
+  it("reads full by default, each named scope, and nothing for an unknown name", () => {
+    expect(resolveScope([])).toBe("full");
+    for (const scope of SONAR_RULES_SCOPES) expect(resolveScope([`--scope=${scope}`])).toBe(scope);
+    expect(resolveScope(["--scope=tree"])).toBeUndefined();
+  });
+
+  it("fails closed on an unknown scope before it reads the diff", async () => {
+    const verdict = await evaluate({
+      argv: ["--scope=tree"],
+      run: () => {
+        throw new Error("git must not run");
+      },
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.failures[0]).toContain("unknown scope");
+  });
+
+  it("keeps the changed scope to the diff even when the rule engine changed", async () => {
+    const seen = [];
+    const verdict = await evaluate({
+      argv: ["--scope=changed"],
+      exists: () => true,
+      lint: recordingLint(seen),
+      run: (args) => {
+        if (args[0] === "show") throw new Error("the lockfile must not be read");
+        return engineChange(args);
+      },
+    });
+    expect(seen).toEqual(["src/changed.ts"]);
+    expect(verdict.summary).toContain("1 changed file(s)");
+  });
+
+  it("checks every source file in the engine scope when the rule engine changed", async () => {
+    const seen = [];
+    const verdict = await evaluate({
+      argv: ["--scope=engine"],
+      exists: () => true,
+      lint: recordingLint(seen),
+      run: engineChange,
+    });
+    expect(seen).toEqual(["src/untouched.ts", "src/changed.ts"]);
+    expect(verdict.summary).toContain("the rule engine changed, so all 2 source file(s)");
+  });
+
+  it("lints nothing in the engine scope while the rule engine stands", async () => {
+    const verdict = await evaluate({
+      argv: ["--scope=engine"],
+      exists: () => true,
+      lint: async () => {
+        throw new Error("nothing may be linted");
+      },
+      run: plainChange,
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.summary).toContain("the rule engine did not change");
+  });
+});
+
 // Real-git checks in the documentation-only entry point's style: HEAD's own tree is deterministic.
 describe("existsInTree", () => {
   it("sees a file HEAD tracks", () => {
@@ -335,9 +549,172 @@ describe("existsInTree", () => {
   });
 });
 
+// #4667: the whole-tree run reported findings SonarCloud never raises, because the gate did not read
+// the project file SonarCloud reads: an issue it ignores there, and a file it excludes.
+describe("sonar-project.properties", () => {
+  const properties = [
+    "sonar.exclusions=docs/**,**/*.test.*",
+    "sonar.test.exclusions=scripts/__tests__/excluded.test.mjs",
+    "sonar.issue.ignore.multicriteria=fingerprint,anyrule",
+    "sonar.issue.ignore.multicriteria.fingerprint.ruleKey=typescript:S4790",
+    "sonar.issue.ignore.multicriteria.fingerprint.resourceKey=packages/a/src/fingerprint.ts",
+    "sonar.issue.ignore.multicriteria.anyrule.ruleKey=javascript:*",
+    "sonar.issue.ignore.multicriteria.anyrule.resourceKey=design-system/**",
+  ].join("\n");
+  const ignores = sonarIssueIgnores(properties);
+  const finding = (rule, path) => ({ line: 1, message: "m", path, rule });
+
+  it("drops exactly the findings an ignore entry names, by Sonar key, language and file", () => {
+    expect(
+      ignoredBySonarProperties(
+        finding("sonarjs/hashing", "packages/a/src/fingerprint.ts"),
+        ignores,
+      ),
+    ).toBe(true);
+    expect(
+      ignoredBySonarProperties(finding("sonarjs/hashing", "packages/a/src/other.ts"), ignores),
+    ).toBe(false);
+    // The same rule in JavaScript is a different Sonar key.
+    expect(
+      ignoredBySonarProperties(
+        finding("sonarjs/hashing", "packages/a/src/fingerprint.js"),
+        ignores,
+      ),
+    ).toBe(false);
+    expect(
+      ignoredBySonarProperties(finding("sonarjs/no-control-regex", "design-system/x.js"), ignores),
+    ).toBe(true);
+    // A file the engine could not parse was not analysed; no ignore hides it.
+    expect(ignoredBySonarProperties(finding("parse-error", "design-system/x.js"), ignores)).toBe(
+      false,
+    );
+  });
+
+  it("refuses an ignore entry that names no rule or no file", () => {
+    expect(() =>
+      sonarIssueIgnores(
+        "sonar.issue.ignore.multicriteria=half\nsonar.issue.ignore.multicriteria.half.ruleKey=typescript:S1",
+      ),
+    ).toThrow('"half" names no ruleKey or no resourceKey');
+    expect(sonarIssueIgnores("")).toEqual([]);
+  });
+
+  it("analyses a file only where SonarCloud does, by its main or its test exclusions", () => {
+    const exclusions = {
+      sources: [(path) => path.startsWith("docs/")],
+      tests: [(path) => path === "scripts/__tests__/excluded.test.mjs"],
+    };
+    expect(analysedBySonar("packages/a/src/x.ts", exclusions)).toBe(true);
+    expect(analysedBySonar("docs/x.mjs", exclusions)).toBe(false);
+    expect(analysedBySonar("scripts/__tests__/excluded.test.mjs", exclusions)).toBe(false);
+    expect(analysedBySonar("scripts/__tests__/kept.test.mjs", exclusions)).toBe(true);
+  });
+
+  it("names the language Sonar analyses a file in", () => {
+    expect(
+      ["a.ts", "a.tsx", "a.mts", "a.cts", "a.js", "a.jsx", "a.mjs"].map(sonarLanguageOf),
+    ).toEqual([
+      "typescript",
+      "typescript",
+      "typescript",
+      "typescript",
+      "javascript",
+      "javascript",
+      "javascript",
+    ]);
+  });
+
+  it("reads the repository's own file: the ignores it declares and the exclusions it names", () => {
+    expect(sonarIssueIgnores().length).toBeGreaterThan(0);
+    expect(
+      ignoredBySonarProperties(
+        finding("sonarjs/redundant-type-aliases", "packages/keiko-contracts/src/harness.ts"),
+      ),
+    ).toBe(true);
+    expect(analysedBySonar("docs/design-system/evidence/3405/probe.mjs")).toBe(false);
+  });
+
+  it("leaves an excluded file unlinted and an ignored finding unreported", async () => {
+    const linted = [];
+    const verdict = await evaluate({
+      exists: () => true,
+      run: (args) =>
+        args[0] === "merge-base" ? "base\n" : "packages/a/src/kept.ts\ndocs/excluded.mjs\n",
+      analysed: (path) => !path.startsWith("docs/"),
+      ignored: (entry) => entry.rule === "sonarjs/hashing",
+      lint: (files) => {
+        linted.push(...files);
+        return Promise.resolve([
+          {
+            filePath: resolve(repoRoot, "packages/a/src/kept.ts"),
+            messages: [{ line: 3, message: "weak hash", ruleId: "sonarjs/hashing" }],
+            source: "export const a = 1;\n",
+          },
+        ]);
+      },
+    });
+    expect(linted).toEqual(["packages/a/src/kept.ts"]);
+    expect(verdict.ok).toBe(true);
+  });
+});
+
 describe("createEngine", () => {
   it("builds the engine the entry point lints with", () => {
     expect(createEngine()).toBeInstanceOf(ESLint);
+  });
+
+  // #4667: no tsconfig includes the design-system icon specification, so the project service failed
+  // it as unparseable; SonarCloud analyses it as JavaScript.
+  it("parses a JSX file that no tsconfig includes, and still applies the rules to it", async () => {
+    const path = resolve(repoRoot, "design-system/probe-icon.jsx");
+    const parsed = await createEngine().lintText("export const icon = () => <svg />;\n", {
+      filePath: path,
+    });
+    expect(parsed[0]?.messages.filter((message) => message.fatal === true)).toEqual([]);
+    const reported = summarise(
+      await createEngine().lintText("export const pattern = /[\\u0000\\n]/;\n", { filePath: path }),
+      () => "",
+    );
+    expect(reported.map((entry) => entry.rule)).toEqual(["sonarjs/no-control-regex"]);
+  });
+
+  // #4667: eslint-plugin-sonarjs 4.2.3 switched S2187 off in `recommended`, which silently dropped
+  // it from this gate while SonarCloud's profile still activates it for test sources.
+  it("reports a test file without a test, and only a test file", async () => {
+    const lint = async (name, code) =>
+      summarise(await createEngine().lintText(code, { filePath: resolve(repoRoot, name) })).map(
+        (finding) => finding.rule,
+      );
+    const empty = "export const value = 1;\n";
+    expect(await lint("scripts/__tests__/probe.test.mjs", empty)).toEqual([
+      "sonarjs/no-empty-test-file",
+    ]);
+    expect(await lint("scripts/__tests__/probe.spec.mjs", empty)).toEqual([
+      "sonarjs/no-empty-test-file",
+    ]);
+    expect(
+      await lint(
+        "scripts/__tests__/probe.test.mjs",
+        'it("runs", () => { expect(compute()).toBe(2); });\n',
+      ),
+    ).toEqual([]);
+    expect(await lint("scripts/probe.mjs", empty)).toEqual([]);
+    // A main-profile rule (S1481, an unused local) stays out of a test file, as in SonarCloud.
+    const unusedLocal = 'it("runs", () => { const unused = 1; expect(2).toBe(2); });\n';
+    expect(await lint("scripts/__tests__/probe.test.mjs", unusedLocal)).toEqual([]);
+    expect(await lint("scripts/probe.mjs", "export function f() { const unused = 1; }\n")).toEqual([
+      "sonarjs/no-unused-vars",
+    ]);
+  }, 120_000);
+
+  it("scopes the rule to test files and the profile's languages", () => {
+    expect(testFileRules("typescript")).toEqual({ [TEST_FILE_RULE]: "error" });
+    expect(testFileRules("javascript")).toEqual({ [TEST_FILE_RULE]: "error" });
+    expect(testFileRules("typescript", sonarjs, { typescript: [] })).toEqual({});
+  });
+
+  it("fails closed when the plugin no longer ships the test-file rule", () => {
+    expect(() => testFileRules("typescript", { rules: {} })).toThrow(/is not shipped/u);
   });
 
   // #4525: the UI's own ESLint config is untyped, so S4782 could not see exactOptionalPropertyTypes
@@ -413,7 +790,7 @@ describe("rerunWithLargerHeap", () => {
 });
 
 // #4573: one engine kept every type-aware program of a wide diff resident and ran out of the hosted
-// runner's 8 GB heap, so each analysis group runs in a process of its own.
+// runner's heap, so each analysis group runs in a process of its own.
 describe("analysis groups", () => {
   it("groups a file by its workspace package, else by its top-level folder", () => {
     expect(lintGroupOf("packages/keiko-server/src/a.ts")).toBe("packages/keiko-server");
@@ -422,6 +799,23 @@ describe("analysis groups", () => {
     expect(lintGroupOf("eslint.config.mjs")).toBe(".");
     expect(lintGroupOf("vitest.config.ts")).toBe(".");
     expect(lintGroupOf("packages/x.mjs")).toBe("packages");
+  });
+
+  // #4667: the four files beside tests/e2e/servers' own project opened it beside the root program,
+  // and with the rest of tests/ in one process they needed 10 GB on Linux, past the 8 GB heap.
+  it("gives the files of a nested TypeScript project their own group", () => {
+    expect(lintGroupOf("tests/e2e/servers/coding-runtime-server-shared.test.ts")).toBe(
+      "tests/e2e/servers",
+    );
+    expect(lintGroupOf("tests/e2e/support/a.ts")).toBe("tests");
+    const nested = (dir) => dir === "packages/keiko-a/fixtures/app";
+    expect(lintGroupOf("packages/keiko-a/fixtures/app/src/x.ts", nested)).toBe(
+      "packages/keiko-a/fixtures/app",
+    );
+    expect(lintGroupOf("packages/keiko-a/src/x.ts", nested)).toBe("packages/keiko-a");
+    expect(lintGroupOf("packages/keiko-a/src/x.ts", () => true)).toBe("packages/keiko-a/src");
+    // The package's own tsconfig is the package group, never a group of its own.
+    expect(lintGroupOf("packages/keiko-a/x.ts", () => true)).toBe("packages/keiko-a");
   });
 
   it("keeps every file exactly once, grouped in first-seen order", () => {
@@ -436,6 +830,40 @@ describe("analysis groups", () => {
       ["scripts/b.mjs"],
       ["packages/keiko-ui/src/d.tsx"],
     ]);
+  });
+
+  // #4667: a whole-tree run gave one process a package's 2,700 files and exhausted its heap.
+  it("splits a group larger than the bound into consecutive parts, each file once", () => {
+    const files = Array.from(
+      { length: 5 },
+      (_, index) => `packages/keiko-a/src/f${String(index)}.ts`,
+    );
+    expect(groupLintFiles([...files, "scripts/y.mjs"], 2)).toEqual([
+      [files[0], files[1]],
+      [files[2], files[3]],
+      [files[4]],
+      ["scripts/y.mjs"],
+    ]);
+    expect(groupLintFiles(files).flat()).toEqual(files);
+    expect(SONAR_RULES_GROUP_MAX_FILES).toBeGreaterThan(0);
+  });
+
+  // #4667: a part of 400 beside one of 10 keeps nearly the whole package's memory in one process.
+  it("splits a group into even parts, none above the bound", () => {
+    const tests = Array.from({ length: 220 }, (_, index) => `tests/t${String(index)}.test.ts`);
+    expect(groupLintFiles(tests, 200).map((part) => part.length)).toEqual([110, 110]);
+    const many = Array.from(
+      { length: 2746 },
+      (_, index) => `packages/keiko-b/src/f${String(index)}.ts`,
+    );
+    const parts = groupLintFiles(many);
+    expect(parts.flat()).toEqual(many);
+    expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(
+      SONAR_RULES_GROUP_MAX_FILES,
+    );
+    expect(
+      Math.max(...parts.map((part) => part.length)) - Math.min(...parts.map((part) => part.length)),
+    ).toBeLessThanOrEqual(1);
   });
 
   it("lints each group separately and returns every group's results", async () => {

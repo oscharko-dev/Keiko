@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "66f1792d96befd272c070d0a40a65e73b709e11c706c5386e37153ac48107a0c"
+    "catalogDigest": "dd73b033566ae984104042eb6d172db4cf52ba09c029af9c6c19afdb5fc0f234"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 752,
-    "proofCount": 778,
-    "resolvedProofCount": 778,
-    "failureClassCount": 425,
+    "operationCount": 809,
+    "proofCount": 835,
+    "resolvedProofCount": 835,
+    "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -134,6 +134,7 @@
         "chat.creation.intent",
         "chat.creation.opened",
         "chat.creation.rejected",
+        "chat.deletion",
         "chat.draft.operation",
         "chat.grounded-tool-round.completed",
         "chat.messages.projected",
@@ -158,10 +159,45 @@
         "files.search.completed",
         "git-change.chat.apply",
         "git-change.chat.description-target.denied",
+        "github.branches",
+        "github.check-failures",
+        "github.check-log.read",
+        "github.comment-issue",
+        "github.commits",
         "github.connection.activity",
+        "github.create-branch",
+        "github.create-issue",
+        "github.create-pull-request",
+        "github.create-release",
+        "github.delete-branch",
+        "github.issue",
+        "github.mark-ready",
+        "github.merge-pull-request",
         "github.operation.read",
         "github.pod.activity",
+        "github.publish-release",
+        "github.pull-request-template",
+        "github.release",
+        "github.release-assets",
+        "github.release-by-tag",
+        "github.release-notes",
+        "github.releases",
+        "github.remove-reviewers",
+        "github.reopen-thread",
+        "github.request-reviewers",
+        "github.rerun-failed-jobs",
+        "github.resolve-thread",
+        "github.review-audit",
+        "github.review.facts",
+        "github.review.template",
+        "github.review.workflow",
+        "github.search-code",
+        "github.search-issues",
+        "github.search-pulls",
         "github.transport.failed",
+        "github.transport.write",
+        "github.update-issue",
+        "github.update-pull-request",
         "http.request.body.cancelled",
         "http.request.body.failed",
         "http.request.body.received",
@@ -190,6 +226,7 @@
         "jira.template.metadata",
         "pr-description.chat.turn.admitted",
         "pr-description.chat.turn.denied",
+        "project.removal",
         "project.workspace.reconnect",
         "reference-id.exhausted",
         "reference-id.issued",
@@ -202,8 +239,10 @@
         "skills.workflow.attached",
         "sse.run-events.resume",
         "sse.stream.closed",
+        "store.grounded-memory.purged",
         "store.journey-outcomes.migration",
         "store.opened",
+        "store.workspace-manifest.repaired",
         "support.report.ui.completed",
         "support.report.ui.delivered",
         "support.report.ui.delivery-released",
@@ -373,7 +412,8 @@
         "voice.live-dictation.initial-frame-timeout",
         "voice.realtime.policy-decision",
         "voice.realtime.session-ended",
-        "voice.realtime.session-started"
+        "voice.realtime.session-started",
+        "voice.transport.opening-refused"
       ],
       "scenarios": [
         "model-gateway.crash",
@@ -384,7 +424,7 @@
     },
     {
       "surface": "tools-workflows",
-      "owners": ["keiko-mcp", "keiko-server"],
+      "owners": ["keiko-connector-mcp", "keiko-mcp", "keiko-server"],
       "ports": ["ManagedMcpLogPort", "ServerLogSink"],
       "operations": [
         "chat.approval-continuation.state",
@@ -495,6 +535,7 @@
         "coding-runtime.run.issue-context-attached",
         "coding-runtime.run.operator-decision",
         "coding-runtime.run.recovery-acknowledged",
+        "coding-runtime.run.recovery-pending",
         "coding-runtime.run.refusal-escalated",
         "coding-runtime.run.settled",
         "coding-runtime.run.shutdown",
@@ -520,6 +561,7 @@
         "coding-runtime.websearch.performed",
         "coding-runtime.workspace-discovery",
         "coding-runtime.workspace-read",
+        "coding-runtime.workspace-selection.refused",
         "coding-sidecar.gateway.outcome",
         "coding-sidecar.gateway.readiness-insufficient",
         "coding-sidecar.gateway.rejected",
@@ -533,6 +575,7 @@
         "coding-workbench.issue.previewed",
         "coding-workbench.issue.resolved",
         "command.terminated",
+        "connector.standalone.lifecycle",
         "git.ci-repair.budget",
         "git.verified-commit.authority",
         "harness.context.compacted",
@@ -664,6 +707,9 @@
         "memory.learn.pass.started",
         "memory.learn.relation",
         "memory.maintenance.candidates.selected",
+        "memory.recall.withdrawn",
+        "memory.switch.operator.resolved",
+        "memory.switch.person.changed",
         "memory.vault.records.selected",
         "repository.fingerprint-diff.completed",
         "search.answer.assessed",
@@ -700,6 +746,8 @@
       "owners": ["keiko-model-gateway", "keiko-server"],
       "ports": ["ModelGatewayLogSink", "ServerLogSink"],
       "operations": [
+        "chat.git.read",
+        "chat.git.write",
         "chat.tool-authority.operation",
         "dap.debug-runtime.selected",
         "dap.debug-session.start-refused",
@@ -729,6 +777,7 @@
         "git-change.chat.refreshed",
         "git-change.chat.stale",
         "git.ci-observation",
+        "git.clone.outcome",
         "git.commit.draft.attempt.completed",
         "git.commit.draft.completed",
         "git.commit.preview.completed",
@@ -741,6 +790,7 @@
         "git.delivery.dispatch.no-spawn",
         "git.delivery.mutation.completed",
         "git.delivery.mutation.failed",
+        "git.delivery.pr-checkout.switched",
         "git.delivery.pr-mark-ready.approval.minted",
         "git.delivery.pr-mark-ready.approval.required",
         "git.delivery.pr-mark-ready.drift",
@@ -789,7 +839,13 @@
         "git.snapshot.reserve-denied",
         "git.snapshot.reserved",
         "git.status.bounded",
+        "git.sync.destination-pin.stopped",
         "git.verified-commit",
+        "github.fetch.stage-failed",
+        "github.merge.dispatch-refused",
+        "github.observation.refused",
+        "github.push.preflight",
+        "github.sync.preflight",
         "lsp.java.version-probe.completed",
         "lsp.process.ownership.changed",
         "lsp.process.runtime-error",
@@ -853,7 +909,8 @@
         "support.incident.rejected",
         "support.incident.retirement-failed",
         "support.incident.retirement-started",
-        "task-workspace.manifest.reconnected"
+        "task-workspace.manifest.reconnected",
+        "task-workspace.repository.identity-released"
       ],
       "scenarios": [
         "lifecycle-crash.crash",
@@ -946,6 +1003,8 @@
     }
   ],
   "failureClassScenarios": {
+    "github-everyday-operation": ["bff.dependency-failure"],
+    "standalone-connector": ["tools-workflows.dependency-failure"],
     "knowledge-citation-editor-target": ["memory-knowledge.dependency-failure"],
     "knowledge-citation-manual-check": ["memory-knowledge.dependency-failure"],
     "mcp-authorization": ["tools-workflows.dependency-failure"],
@@ -979,8 +1038,10 @@
     "activity-log-sink": ["memory-knowledge.loss", "runtime-packages.loss"],
     "activity-log-sink-failure": ["model-gateway.loss"],
     "github-operation-read": ["bff.dependency-failure"],
+    "github-review-template": ["bff.dependency-failure"],
+    "github-review-workflow": ["bff.dependency-failure"],
     "github-pod-lifecycle": ["bff.dependency-failure"],
-    "github-connection-custody": ["bff.dependency-failure"],
+    "github-connection-custody": ["bff.rejection", "editor-delivery.rejection"],
     "github-transport": ["bff.dependency-failure"],
     "atlassian-credential-custody": ["bff.rejection"],
     "chat-admission": ["bff.rejection"],
@@ -1062,6 +1123,8 @@
     "coding-runtime-question-revision-rebound": ["tools-workflows.dependency-failure"],
     "coding-runtime-readiness": ["tools-workflows.dependency-failure"],
     "coding-runtime-recovery-acknowledgement": ["tools-workflows.dependency-failure"],
+    "coding-runtime-startup-recovery": ["tools-workflows.dependency-failure"],
+    "coding-runtime-workspace-selection": ["tools-workflows.rejection"],
     "coding-runtime-repository-rerank": ["tools-workflows.dependency-failure"],
     "coding-runtime-revert": ["tools-workflows.rejection"],
     "coding-runtime-revert-dispatch": ["tools-workflows.dependency-failure"],
@@ -1213,6 +1276,7 @@
     "git-process-failure": ["editor-delivery.dependency-failure"],
     "git-process-refusal": ["editor-delivery.rejection"],
     "git-repository-initialization": ["editor-delivery.dependency-failure"],
+    "git-clone-outcome": ["editor-delivery.dependency-failure"],
     "git-runtime-action": ["editor-delivery.dependency-failure"],
     "git-snapshot-access": ["editor-delivery.dependency-failure"],
     "git-snapshot-capacity": ["editor-delivery.rejection"],
@@ -1240,7 +1304,10 @@
     "knowledge-citation-reconciliation": ["memory-knowledge.dependency-failure"],
     "grounded-entailment-verdict": ["memory-knowledge.dependency-failure"],
     "requirement-inventory": ["memory-knowledge.dependency-failure"],
-    "connected-folder-tool": ["memory-knowledge.dependency-failure"],
+    "connected-folder-tool": [
+      "editor-delivery.dependency-failure",
+      "memory-knowledge.dependency-failure"
+    ],
     "knowledge-store-corruption": ["memory-knowledge.dependency-failure"],
     "knowledge-store-encryption": ["memory-knowledge.rejection"],
     "knowledge-store-reopen": ["memory-knowledge.dependency-failure"],
@@ -1255,6 +1322,7 @@
     "memory-vault-selection": ["memory-knowledge.dependency-failure"],
     "memory-edit-conflict": ["memory-knowledge.dependency-failure"],
     "memory-audit-state-cache": ["lifecycle-crash.dependency-failure"],
+    "memory-switch": ["memory-knowledge.dependency-failure"],
     "memory-capture-novelty": ["memory-knowledge.dependency-failure"],
     "memory-explicit-statement": ["memory-knowledge.dependency-failure"],
     "memory-capture-decision": ["memory-knowledge.dependency-failure"],
@@ -1330,6 +1398,7 @@
     "task-workspace-lifecycle": ["tools-workflows.dependency-failure"],
     "task-workspace-manifest-reconnect": ["lifecycle-crash.dependency-failure"],
     "task-workspace-repository-registration": ["tools-workflows.rejection"],
+    "task-workspace-root-identity-released": ["lifecycle-crash.dependency-failure"],
     "tool-catalog-binding": ["tools-workflows.dependency-failure"],
     "tool-catalog-binding-unavailable": ["tools-workflows.dependency-failure"],
     "tool-catalog-dispatch-unbound": ["tools-workflows.dependency-failure"],
@@ -1365,6 +1434,8 @@
     "windows-system-binary-unavailable": ["runtime-packages.dependency-failure"],
     "windows-system-root-refused": ["runtime-packages.rejection"],
     "workspace-identity-capability": ["tools-workflows.dependency-failure"],
+    "project-removal": ["bff.dependency-failure"],
+    "chat-deletion": ["bff.dependency-failure"],
     "workspace-reconnect": ["bff.dependency-failure"],
     "workspace-root-denial": ["tools-workflows.rejection"],
     "workspace-script-trust": ["tools-workflows.rejection"],
@@ -1507,7 +1578,10 @@
     ],
     "chat.creation.opened.line": ["packages/keiko-server/src/chat-handlers.test.ts"],
     "chat.creation.rejected.reason": ["packages/keiko-server/src/chat-activity.test.ts"],
+    "chat.deletion.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "chat.draft.operation.lifecycle": ["packages/keiko-server/src/chat-draft-routes.test.ts"],
+    "chat.git.read.observed": ["packages/keiko-server/src/gitDelivery/chatGitRead.test.ts"],
+    "chat.git.write.body-free": ["packages/keiko-server/src/connected-folder-chat-turn.test.ts"],
     "chat.grounded-tool-round.completed.schedule": [
       "packages/keiko-server/src/chat-activity.test.ts"
     ],
@@ -2100,6 +2174,9 @@
     "coding-runtime.run.recovery-acknowledged.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
     ],
+    "coding-runtime.run.recovery-pending.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
+    ],
     "coding-runtime.run.refusal-escalated.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
       "packages/keiko-server/src/coding-runtime/codingRuntimeRefusalEscalation.test.ts"
@@ -2188,6 +2265,9 @@
       "packages/keiko-server/src/coding-runtime/productionManagedWorktreeTools.test.ts",
       "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.test.ts"
     ],
+    "coding-runtime.workspace-selection.refused.emitted-line": [
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
+    ],
     "coding-sidecar.gateway.outcome.line": [
       "packages/keiko-server/src/coding-sidecar-gateway.test.ts"
     ],
@@ -2226,6 +2306,11 @@
     ],
     "command.terminated.line": [
       "packages/keiko-server/src/process-log-sink.activity-log-proof.test.ts"
+    ],
+    "connector.standalone.lifecycle.line": [
+      "packages/keiko-connector-mcp/src/application.test.ts",
+      "packages/keiko-connector-mcp/src/jira-provider.test.ts",
+      "packages/keiko-connector-mcp/src/provider-http.test.ts"
     ],
     "consolidation.log.sink-failed.body-free": [
       "packages/keiko-memory-consolidation/src/log-port.test.ts"
@@ -2654,6 +2739,9 @@
       "packages/keiko-server/src/coding-runtime/codingRuntimeCiRepairBudgetStore.test.ts",
       "packages/keiko-server/src/coding-runtime/productionCiRepairRuntime.test.ts"
     ],
+    "git.clone.outcome.emitted-line": [
+      "packages/keiko-server/src/gitRepositoryRoutes.clone-safety.test.ts"
+    ],
     "git.commit.draft.attempt.completed.emitted-line": [
       "packages/keiko-server/src/gitDelivery/commitRoutes.test.ts"
     ],
@@ -2689,6 +2777,9 @@
     ],
     "git.delivery.mutation.failed.emitted-line": [
       "packages/keiko-server/src/gitDelivery/execution.test.ts"
+    ],
+    "git.delivery.pr-checkout.switched.emitted-line": [
+      "packages/keiko-server/src/gitDelivery/pullRequestSwitch.test.ts"
     ],
     "git.delivery.pr-mark-ready.approval.minted.emitted-line": [
       "packages/keiko-server/src/gitDelivery/approvalEvents.test.ts"
@@ -2819,14 +2910,65 @@
     ],
     "git.snapshot.reserved.line": ["packages/keiko-server/src/gitChangeSnapshotRegistry.test.ts"],
     "git.status.bounded.emitted-line": ["packages/keiko-server/src/gitRoutes.test.ts"],
+    "git.sync.destination-pin.stopped.emitted-line": [
+      "packages/keiko-server/src/gitDelivery/chatGitWritePlans.pin.test.ts"
+    ],
     "git.verified-commit.emitted-line": [
       "packages/keiko-server/src/gitDelivery/verifiedCommitService.test.ts"
     ],
     "git.verified-commit.authority.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingRuntimeVerifiedCommitAuthorityStore.test.ts"
     ],
+    "github.branches.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.check-failures.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.check-log.read.body-free": [
+      "packages/keiko-connector-runtime/src/githubJobLog.test.ts"
+    ],
+    "github.comment-issue.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.commits.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
     "github.connection.activity.body-free": [
       "packages/keiko-server/src/github/connectionRoutes.test.ts"
+    ],
+    "github.create-branch.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.create-issue.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.create-pull-request.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.create-release.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.delete-branch.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.fetch.stage-failed.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubNativeFetch.test.ts"
+    ],
+    "github.issue.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.mark-ready.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.merge-pull-request.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.merge.dispatch-refused.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubMergeProvider.test.ts"
+    ],
+    "github.observation.refused.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubObservationProvider.test.ts"
     ],
     "github.operation.read.body-free": [
       "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
@@ -2838,8 +2980,82 @@
       "packages/keiko-server/src/github/podRoutes.test.ts",
       "packages/keiko-server/src/github/podSupportAnalysis.test.ts"
     ],
+    "github.publish-release.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.pull-request-template.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.push.preflight.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubPushPreparation.test.ts"
+    ],
+    "github.release.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.release-assets.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.release-by-tag.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.release-notes.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.releases.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.remove-reviewers.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.reopen-thread.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.request-reviewers.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.rerun-failed-jobs.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.resolve-thread.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.review-audit.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.review.facts.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
+      "packages/keiko-server/src/github/chatTurn.test.ts"
+    ],
+    "github.review.template.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts"
+    ],
+    "github.review.workflow.body-free": [
+      "packages/keiko-server/src/github/chatCatalogRuntime.test.ts",
+      "packages/keiko-server/src/github/chatReviews.approval.test.ts"
+    ],
+    "github.search-code.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.search-issues.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.search-pulls.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.sync.preflight.body-free": [
+      "packages/keiko-server/src/gitDelivery/githubNativeSync.test.ts"
+    ],
     "github.transport.failed.body-free": [
       "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"
+    ],
+    "github.transport.write.body-free": [
+      "packages/keiko-connector-runtime/src/githubHttpProbe.test.ts"
+    ],
+    "github.update-issue.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
+    ],
+    "github.update-pull-request.body-free": [
+      "packages/keiko-connector-runtime/src/githubEverydayActivity.test.ts"
     ],
     "harness.context.compacted.line": [
       "packages/keiko-server/src/harness-context-compactor.test.ts"
@@ -3109,6 +3325,9 @@
     "memory.maintenance.candidates.selected.line": [
       "packages/keiko-server/src/memory-maintenance-handlers.test.ts"
     ],
+    "memory.recall.withdrawn.line": ["packages/keiko-server/src/chat-stream-handlers.test.ts"],
+    "memory.switch.operator.resolved.line": ["packages/keiko-server/src/memory-enablement.test.ts"],
+    "memory.switch.person.changed.line": ["packages/keiko-server/src/memory-enablement.test.ts"],
     "memory.vault.records.selected.line": ["packages/keiko-server/src/memory-handlers.test.ts"],
     "native-file-dialog.selection.projected.counts": [
       "packages/keiko-server/src/native-file-dialog/route.test.ts"
@@ -3195,6 +3414,7 @@
     "process.heartbeat.event-loop": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.runtime": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
     "process.started.configuration": ["packages/keiko-cli/src/ui.activity-log-proof.test.ts"],
+    "project.removal.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "project.workspace.reconnect.outcome": ["packages/keiko-server/src/store-handlers.test.ts"],
     "reference-id.exhausted.line": ["packages/keiko-server/src/reference-id.test.ts"],
     "reference-id.issued.line": ["packages/keiko-server/src/reference-id.test.ts"],
@@ -3482,10 +3702,17 @@
     "store.encryption-migrated.scope": [
       "packages/keiko-local-knowledge/src/store-content-encryption.test.ts"
     ],
+    "store.grounded-memory.purged.count": [
+      "packages/keiko-server/src/store/groundedMemoryPurge.test.ts",
+      "packages/keiko-server/src/store/messages.test.ts"
+    ],
     "store.journey-outcomes.migration.count": [
       "packages/keiko-server/src/store/journeyOutcomeMigration.test.ts"
     ],
     "store.opened.identity": ["packages/keiko-server/src/store/db.test.ts"],
+    "store.workspace-manifest.repaired.count": [
+      "packages/keiko-server/src/store/workspaceManifests.test.ts"
+    ],
     "support.incident.created.emitted-line": [
       "packages/keiko-activity-log/src/support-incident-retention.test.ts",
       "packages/keiko-activity-log/src/support-incident.test.ts"
@@ -3571,6 +3798,9 @@
     "task-workspace.manifest.reconnected.trust-revoked": [
       "packages/keiko-server/src/deps-activity.test.ts"
     ],
+    "task-workspace.repository.identity-released.moved-folder": [
+      "packages/keiko-server/src/deps-activity.test.ts"
+    ],
     "task-workspace.repository.registered.restricted": [
       "packages/keiko-server/src/deps-activity.test.ts"
     ],
@@ -3643,14 +3873,20 @@
     "update.session.lifecycle.transition": ["packages/keiko-server/src/update-session.test.ts"],
     "voice.dialogue.stage.line": ["packages/keiko-server/src/client-diagnostics-loss.test.ts"],
     "voice.live-dictation.capacity-rejected.count": [
-      "packages/keiko-server/src/voice-live-dictation.test.ts"
+      "packages/keiko-server/src/voice-live-dictation.test.ts",
+      "packages/keiko-server/src/voice-realtime.admission.test.ts"
     ],
     "voice.live-dictation.initial-frame-timeout.deadline": [
-      "packages/keiko-server/src/voice-live-dictation.test.ts"
+      "packages/keiko-server/src/voice-live-dictation.test.ts",
+      "packages/keiko-server/src/voice-realtime.admission.test.ts"
     ],
     "voice.realtime.policy-decision.reason": ["packages/keiko-server/src/voice-realtime.test.ts"],
     "voice.realtime.session-ended.closed": ["packages/keiko-server/src/voice-realtime.test.ts"],
     "voice.realtime.session-started.profile": ["packages/keiko-server/src/voice-realtime.test.ts"],
+    "voice.transport.opening-refused.reason": [
+      "packages/keiko-server/src/voice-live-dictation.test.ts",
+      "packages/keiko-server/src/voice-realtime.admission.test.ts"
+    ],
     "workspace-script-trust.granted.line": [
       "packages/keiko-server/src/workspace-script-trust.test.ts"
     ],

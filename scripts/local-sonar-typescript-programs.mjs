@@ -26,19 +26,24 @@ function toPosix(path) {
   return path.replaceAll("\\", "/");
 }
 
-export function readTsconfigPaths(properties) {
+/** Reads a comma-separated path list of sonar-project.properties; a missing or empty one fails. */
+export function readPathListProperty(properties, key) {
   const line = properties
     .split(/\r?\n/u)
     .map((entry) => entry.trim())
-    .find((entry) => entry.startsWith(`${TSCONFIG_PATHS_PROPERTY}=`));
-  if (line === undefined) throw new TypeError(`${TSCONFIG_PATHS_PROPERTY} is not configured`);
+    .find((entry) => entry.startsWith(`${key}=`));
+  if (line === undefined) throw new TypeError(`${key} is not configured`);
   const paths = line
-    .slice(TSCONFIG_PATHS_PROPERTY.length + 1)
+    .slice(key.length + 1)
     .split(",")
     .map((entry) => entry.trim())
     .filter(Boolean);
-  if (paths.length === 0) throw new TypeError(`${TSCONFIG_PATHS_PROPERTY} is empty`);
+  if (paths.length === 0) throw new TypeError(`${key} is empty`);
   return paths;
+}
+
+export function readTsconfigPaths(properties) {
+  return readPathListProperty(properties, TSCONFIG_PATHS_PROPERTY);
 }
 
 export function generatedTsconfigPath(configPath, checkoutId) {

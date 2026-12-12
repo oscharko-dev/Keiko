@@ -1,11 +1,11 @@
 // Mode-aware memory capture journey (issue #2546, Memory M1.1). Drives the REAL exported
 // collectMemoryActions / captureSalientFromTurn against an in-process vault and a fake ModelPort —
 // no network, no real model — and asserts ONLY content-free facts: statuses, counts, scopes,
-// review-queue membership (through the exported handleMemoryReviewQueue projection), next-turn
+// proposed-record visibility (through the exported handleListMemories projection), next-turn
 // retrieval visibility (through the real accepted-only gatherExistingBodies dedup read), and the
 // content-free secret-drop diagnostic. Requested modes are bounded by the validated, server-owned
 // deps.codingRuntimeDeploymentCeiling. #4206: a routine PRIVATE fact is accepted at once in every
-// mode; only a configured governed-assist ceiling (an operator restriction) holds it as proposed,
+// mode; only a configured governed-assist ceiling (an operator restriction) refuses storage,
 // and a team or project fact still follows the mode rule.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,8 +28,9 @@ import {
   collectMemoryActions,
   type SendDesktopChatRequest,
 } from "./chat-handlers.js";
+import { makeMemoryRecord } from "@oscharko-dev/keiko-contracts/memory-fixtures";
 import { captureSalientFromTurn } from "./memory-salience.js";
-import { handleMemoryReviewQueue } from "./memory-handlers.js";
+import { handleListMemories } from "./memory-handlers.js";
 import type { RouteContext } from "./routes.js";
 import {
   conversationMemoryScopes,
@@ -260,21 +261,20 @@ function readByStatus(
   return records;
 }
 
-// handleMemoryReviewQueue reads only deps (its ctx parameter is unused), so a minimal stub keeps
-// the projection call hermetic while still exercising the real exported server handler.
-function reviewQueueContext(): RouteContext {
+// The centrally filtered list is also the source of the unused rows in the memory window.
+function proposedListContext(): RouteContext {
   return {
     params: {},
-    url: new URL("http://127.0.0.1/api/memory/review-queue"),
+    url: new URL("http://127.0.0.1/api/memory?status=proposed"),
   } as unknown as RouteContext;
 }
 
-// Content-free view of the real review-queue projection: how many entries and their statuses only.
-function reviewQueueProjection(deps: UiHandlerDeps): {
+// Content-free view of the real filtered list projection: how many entries and their statuses only.
+function proposedProjection(deps: UiHandlerDeps): {
   readonly total: number;
   readonly statuses: readonly string[];
 } {
-  const result = handleMemoryReviewQueue(reviewQueueContext(), deps);
+  const result = handleListMemories(proposedListContext(), deps);
   expect(result.status).toBe(200);
   const body = result.body as {
     readonly total: number;
@@ -428,42 +428,42 @@ describe("mode-aware memory capture journey", () => {
       expect.objectContaining({ kind: "candidate", status: "accepted" }),
     );
     // Nothing is pending for the person to review.
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    expect(proposedProjection(deps).total).toBe(0);
   });
 
-  // #4206: only an operator restriction (a configured governed-assist ceiling) still holds a private
-  // fact for review.
-  it("keeps a routine public fact proposed under an operator restriction", async () => {
+  it("counts a refused routine fact under an operator restriction without storing it", async () => {
     const vault = makeVault();
-    const deps = makeDeps({ vault, model: PUBLIC_FACT, mode: "governed-assist" });
+    const evidence = capturingEvidenceStore();
+    const deps = makeDeps({
+      vault,
+      model: PUBLIC_FACT,
+      mode: "governed-assist",
+      evidenceStore: evidence.store,
+    });
     const ctx = context();
-    await runTurn(deps, ctx, USER_TEXT);
-    await waitForCount(vault, ctx, 1);
-    const [record] = readMemories(vault, ctx);
-    expect(record?.status).toBe("proposed");
-    expect(record?.provenance.sensitivity).toBe("public");
-    expect(readByStatus(vault, ctx, "proposed")).toHaveLength(1);
-    expect(readByStatus(vault, ctx, "accepted")).toHaveLength(0);
-    // AC: the restricted fact surfaces as a single proposal in the review-queue projection.
-    const queue = reviewQueueProjection(deps);
-    expect(queue.total).toBe(1);
-    expect(queue.statuses).toEqual(["proposed"]);
+
+    const actions = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
+
+    expect(actions).toEqual([{ kind: "rejected", reason: "operator-restriction" }]);
+    expect(readMemories(vault, ctx)).toEqual([]);
+    expect(proposedProjection(deps).total).toBe(0);
+    expect(evidence.serialized()).toContain("operator-restriction");
+    expect(evidence.serialized()).not.toContain("fortnightly cadence");
   });
 
-  it("keeps a team fact proposed in Ask for approval and accepts it above (project memory)", async () => {
+  it("refuses a team fact in Ask for approval and accepts it above (project memory)", async () => {
     const heldVault = makeVault();
     const heldDeps = makeDeps({ vault: heldVault, model: TEAM_FACT });
     const heldContext = context();
-    await captureSalientFromTurn(
+    const refused = await captureSalientFromTurn(
       heldDeps,
       salienceRequest(undefined, TEAM_SENTENCE),
       heldContext,
       "gpt-test",
       "ok",
     );
-    const [held] = readMemories(heldVault, heldContext);
-    expect(held?.scope.kind).toBe("project");
-    expect(held?.status).toBe("proposed");
+    expect(readMemories(heldVault, heldContext)).toEqual([]);
+    expect(refused).toEqual([{ kind: "rejected", reason: "mode-restriction" }]);
 
     const openVault = makeVault();
     const openDeps = makeDeps({ vault: openVault, model: TEAM_FACT, mode: "supervised-coding" });
@@ -478,7 +478,7 @@ describe("mode-aware memory capture journey", () => {
     expect(readMemories(openVault, openContext)[0]?.status).toBe("accepted");
   });
 
-  it("auto-accepts a routine public fact under supervised-coding (confidence >= promote floor)", async () => {
+  it("auto-accepts a routine public fact under supervised-coding", async () => {
     const vault = makeVault();
     const deps = makeDeps({ vault, model: PUBLIC_FACT, mode: "supervised-coding" });
     const ctx = context();
@@ -488,9 +488,8 @@ describe("mode-aware memory capture journey", () => {
     expect(record?.status).toBe("accepted");
     expect(readByStatus(vault, ctx, "accepted")).toHaveLength(1);
     expect(readByStatus(vault, ctx, "proposed")).toHaveLength(0);
-    // AC complement: an auto-accepted fact is NOT surfaced in the review queue (accepted is not a
-    // review-queue status), so the operator sees nothing pending for it.
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    // The unused entries exclude accepted facts.
+    expect(proposedProjection(deps).total).toBe(0);
     expect(actions).toContainEqual(
       expect.objectContaining({ kind: "candidate", status: "accepted" }),
     );
@@ -536,7 +535,7 @@ describe("mode-aware memory capture journey", () => {
       "gpt-test",
       "ok",
     );
-    expect(readMemories(cappedVault, cappedContext)[0]?.status).toBe("proposed");
+    expect(readMemories(cappedVault, cappedContext)).toEqual([]);
   });
 
   it("derives confidence from the person's words, never from what the model claims (#4212)", async () => {
@@ -564,7 +563,7 @@ describe("mode-aware memory capture journey", () => {
       reason: "sensitive-memory-requires-approval",
     });
     expect(readMemories(vault, ctx)).toHaveLength(0);
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    expect(proposedProjection(deps).total).toBe(0);
   });
 
   it.each(ALL_MODES)(
@@ -595,30 +594,21 @@ describe("mode-aware memory capture journey", () => {
     },
   );
 
-  it("holds a proposed fact out of retrieval AND does not re-propose it on the next turn", async () => {
+  it("keeps refusing a routine fact on later turns under an operator restriction", async () => {
     const vault = makeVault();
-    // #4206: only an operator restriction still holds a private fact for review.
     const deps = makeDeps({ vault, model: PUBLIC_FACT, mode: "governed-assist" });
     const ctx = context();
     const first = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
-    expect(first).toHaveLength(1);
-    expect(readByStatus(vault, ctx, "proposed")).toHaveLength(1);
-    // The record stays UNRETRIEVABLE: nothing is accepted under the restriction, and retrieval reads
-    // accepted-only (keiko-memory-retrieval suppression.ts pins that separately).
-    expect(readByStatus(vault, ctx, "accepted")).toHaveLength(0);
-    // ...but the capture dedup corpus DOES see the proposal, so re-emitting the same fact next turn
-    // reinforces the pending review item instead of queueing the operator a second copy of it.
     const second = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
-    expect(second).toEqual([]);
-    expect(readMemories(vault, ctx)).toHaveLength(1);
-    expect(readByStatus(vault, ctx, "accepted")).toHaveLength(0);
-    expect(reviewQueueProjection(deps).total).toBe(1);
+    expect(first).toEqual([{ kind: "rejected", reason: "operator-restriction" }]);
+    expect(second).toEqual(first);
+    expect(readMemories(vault, ctx)).toEqual([]);
+    expect(proposedProjection(deps).total).toBe(0);
   });
 
   it("does not re-propose a fact the operator rejected, and audits the refusal", async () => {
     const vault = makeVault();
     const evidence = capturingEvidenceStore();
-    // #4206: only an operator restriction still holds a private fact for review.
     const deps = makeDeps({
       vault,
       model: PUBLIC_FACT,
@@ -626,23 +616,23 @@ describe("mode-aware memory capture journey", () => {
       evidenceStore: evidence.store,
     });
     const ctx = context();
-    await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
-    const proposal = readMemories(vault, ctx)[0];
-    if (proposal === undefined) throw new Error("expected one captured proposal");
-    // The operator rejects it in the review queue.
-    vault.updateMemory(
-      proposal.id,
-      { status: "rejected", staleReason: "rejected from review queue" },
-      Date.now(),
+    // Existing installations can contain a record rejected by the former review queue.
+    vault.insertMemory(
+      makeMemoryRecord({
+        id: "historically-rejected" as MemoryRecord["id"],
+        scope: { kind: "user", userId: ctx.userId },
+        body: "I ship releases on a fortnightly cadence.",
+        status: "rejected",
+      }),
     );
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    expect(proposedProjection(deps).total).toBe(0);
 
     // The extractor re-derives the identical fact from ordinary conversation on a later turn.
     const second = await captureSalientFromTurn(deps, salienceRequest(), ctx, "gpt-test", "ok");
     expect(second).toEqual([{ kind: "rejected", reason: "suppressed-by-rejection" }]);
     expect(readByStatus(vault, ctx, "proposed")).toHaveLength(0);
     expect(readMemories(vault, ctx)).toHaveLength(1);
-    expect(reviewQueueProjection(deps).total).toBe(0);
+    expect(proposedProjection(deps).total).toBe(0);
     // The refusal is auditable, and the audit trail still carries no body.
     const ledger = evidence.serialized();
     expect(ledger).toContain("suppressed-by-rejection");
@@ -873,6 +863,29 @@ describe("explicit remember statement in chat", () => {
     expect(readMemories(vault, ctx)).toHaveLength(0);
   });
 
+  it("stores a new explicit statement without accepting its retired private proposal", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const deps = makeDeps({ vault, model: "[]", mode: "governed-assist" });
+    const body = "Ich bevorzuge Tabellen";
+    const original = vault.insertMemory(
+      makeMemoryRecord({
+        id: "legacy-unused" as MemoryRecord["id"],
+        scope: { kind: "user", userId: ctx.userId },
+        status: "proposed",
+        body,
+      }),
+    );
+    const actions = await collectMemoryActions(deps, turnRequest("Merke dir: " + body), ctx);
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: "candidate", status: "accepted" }),
+    );
+    expect(vault.getMemory(original.id)).toEqual(original);
+    const accepted = readByStatus(vault, ctx, "accepted");
+    expect(accepted.map((record) => record.body)).toEqual([body]);
+    expect(accepted[0]?.id).not.toBe(original.id);
+  });
+
   it("keeps an ordinary wish about how to answer", async () => {
     const vault = makeVault();
     const ctx = context();
@@ -1029,7 +1042,7 @@ describe("explicit forget statement in chat", () => {
         scope,
       },
     ]);
-    const deps = makeDeps({ vault, model: content, mode });
+    const deps = makeDeps({ vault, model: content, mode: "autonomous-delivery" });
     await captureSalientFromTurn(
       deps,
       { ...salienceRequest(mode), ...(sourceMessageId === undefined ? {} : { sourceMessageId }) },

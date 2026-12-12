@@ -2,7 +2,7 @@
 // the status/error surfaces, keyboard/focus handoff, the discoverable local-only privacy disclosure,
 // and zero axe violations across phases.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
@@ -174,9 +174,7 @@ describe("VoiceRealtimeStatus", () => {
     expect(screen.queryByText("Use pnpm")).toBeNull();
   });
 
-  it("surfaces pending memory candidates with approve and reject actions", async () => {
-    const onAccept = vi.fn().mockResolvedValue(undefined);
-    const onReject = vi.fn().mockResolvedValue(undefined);
+  it("shows legacy proposed memory in a Voice recap as unused with no approval controls", () => {
     render(
       <VoiceRealtimeStatus
         phase="connected"
@@ -193,21 +191,14 @@ describe("VoiceRealtimeStatus", () => {
             status: "proposed",
           },
         ]}
-        onAcceptMemoryCandidate={onAccept}
-        onRejectMemoryCandidate={onReject}
       />,
     );
 
     expect(screen.getByLabelText("MemoriaViva voice memory")).toHaveTextContent(
       "The user's preferred test runner is Vitest.",
     );
-    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
-    expect(onAccept).toHaveBeenCalledWith("proposal-1");
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Approve" })).toHaveAttribute("aria-busy", "false"),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Reject" }));
-    expect(onReject).toHaveBeenCalledWith("proposal-1");
+    expect(screen.queryByRole("button", { name: /approve|accept|reject/iu })).toBeNull();
+    expect(screen.getByText("Keiko does not use this.")).toBeVisible();
   });
 
   it("does not surface review actions for a server-reported auto-accepted candidate", () => {
@@ -227,8 +218,6 @@ describe("VoiceRealtimeStatus", () => {
             status: "accepted",
           },
         ]}
-        onAcceptMemoryCandidate={vi.fn()}
-        onRejectMemoryCandidate={vi.fn()}
       />,
     );
 

@@ -745,6 +745,176 @@ describe("useActiveWorkspaceState", () => {
     expect(result.current.switching).toBe(false);
   });
 
+  // #4667: the server refuses a workspace change during a Coding run with English text; its closed
+  // code travels beside it, so the surface showing the refusal can say it in the person's language.
+  // The refusal's code travels with it; the surface that shows it localizes it from that code
+  // (TaskWorkspaceManager.test.tsx), so the hook keeps the server's message as it came.
+  it("keeps a run-active refusal's code beside the server's message", async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.startsWith("/api/task-workspaces/active") && method === "GET") {
+        return Promise.resolve(json({ active: null }));
+      }
+      if (url.startsWith("/api/task-workspaces?")) {
+        return Promise.resolve(json({ instances: [] }));
+      }
+      return Promise.resolve(
+        json({ error: { code: "RUN_ACTIVE", message: "A coding run is still active." } }, 409),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() => useActiveWorkspaceState());
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    await act(async (): Promise<void> => {
+      await result.current.pause("ws-1");
+    });
+    await waitFor(() => {
+      expect(result.current.errorCode).toBe("RUN_ACTIVE");
+    });
+    expect(result.current.error).toBe("A coding run is still active.");
+    expect(result.current.readFailed).toBe(false);
+  });
+
+  // #4666: a refused Clear active during a Coding run said nothing about the binding, yet every
+  // Workbench surface read the refusal as an unreadable binding: "The selected checkout could not
+  // be opened" and "Workspace refresh failed" while the run went on in a healthy checkout.
+  it("keeps the binding confirmed when a mutation is refused, and unconfirmed only after a failed read", async () => {
+    const state: RouterState = {
+      active: {
+        instance: instance("ws-1", "/wt/1"),
+        binding: binding("ws-1", "/wt/1"),
+        pointer: {},
+      },
+      instances: [instance("ws-1", "/wt/1")],
+    };
+    let activeReadFails = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = requestMethod(init);
+        if (url === "/api/task-workspaces/active" && method === "DELETE") {
+          return Promise.resolve(
+            json({ error: { code: "RUN_ACTIVE", message: "A coding run is still active." } }, 409),
+          );
+        }
+        if (activeReadFails && url.startsWith("/api/task-workspaces/active")) {
+          return Promise.resolve(json({ error: { code: "INTERNAL", message: "redacted" } }, 503));
+        }
+        return workspaceReadResponse(state, url, method) ?? Promise.resolve(json({}, 404));
+      }),
+    );
+    const { result } = renderHook(() => useActiveWorkspaceState());
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    expect(result.current.activeRoot).toBe("/wt/1");
+    expect(result.current.readFailed).toBe(false);
+
+    let cleared = true;
+    await act(async (): Promise<void> => {
+      cleared = await result.current.clearActive();
+    });
+
+    expect(cleared).toBe(false);
+    expect(result.current.errorCode).toBe("RUN_ACTIVE");
+    expect(result.current.readFailed).toBe(false);
+    expect(result.current.activeRoot).toBe("/wt/1");
+
+    activeReadFails = true;
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    expect(result.current.readFailed).toBe(true);
+
+    activeReadFails = false;
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    expect(result.current.readFailed).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.errorCode).toBeNull();
+  });
+
+  // #4667: an activation whose response is lost may already have moved the pointer. Its failure is
+  // no proof that nothing changed, so the binding is read again instead of the old one standing.
+  it("reads the binding again when a mutation's outcome is uncertain", async () => {
+    const state: RouterState = {
+      active: {
+        instance: instance("ws-1", "/wt/1"),
+        binding: binding("ws-1", "/wt/1"),
+        pointer: {},
+      },
+      instances: [instance("ws-1", "/wt/1"), instance("ws-2", "/wt/2")],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = requestMethod(init);
+        if (url === "/api/task-workspaces/active" && method === "POST") {
+          activateWorkspace(state, requestedWorkspaceId(init));
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        return workspaceReadResponse(state, url, method) ?? Promise.resolve(json({}, 404));
+      }),
+    );
+    const { result } = renderHook(() => useActiveWorkspaceState());
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+    expect(result.current.activeRoot).toBe("/wt/1");
+
+    let switched = true;
+    await act(async (): Promise<void> => {
+      switched = await result.current.switchTo("ws-2");
+    });
+
+    expect(switched).toBe(false);
+    expect(result.current.error).not.toBeNull();
+    // The surface ends on the server's binding, confirmed by the read, not on the one it showed.
+    expect(result.current.activeRoot).toBe("/wt/2");
+    expect(result.current.readFailed).toBe(false);
+    expect(result.current.switching).toBe(false);
+  });
+
+  it("marks the binding unconfirmed when the read after an uncertain mutation fails too", async () => {
+    const state: RouterState = {
+      active: {
+        instance: instance("ws-1", "/wt/1"),
+        binding: binding("ws-1", "/wt/1"),
+        pointer: {},
+      },
+      instances: [instance("ws-1", "/wt/1"), instance("ws-2", "/wt/2")],
+    };
+    let readsFail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        const method = requestMethod(init);
+        if (url === "/api/task-workspaces/active" && method === "POST") {
+          readsFail = true;
+          return Promise.resolve(json({ error: { code: "INTERNAL", message: "redacted" } }, 500));
+        }
+        if (readsFail && url.startsWith("/api/task-workspaces/active")) {
+          return Promise.resolve(json({ error: { code: "INTERNAL", message: "redacted" } }, 503));
+        }
+        return workspaceReadResponse(state, url, method) ?? Promise.resolve(json({}, 404));
+      }),
+    );
+    const { result } = renderHook(() => useActiveWorkspaceState());
+    await act(async (): Promise<void> => {
+      await result.current.refresh();
+    });
+
+    await act(async (): Promise<void> => {
+      await result.current.switchTo("ws-2");
+    });
+
+    expect(result.current.readFailed).toBe(true);
+    expect(result.current.error).not.toBeNull();
+  });
+
   describe("repair", () => {
     // `applied` is mutated by the second half of the test below to flip the same route from a
     // completed repair to an operator-required refusal, on the same bound workspace.

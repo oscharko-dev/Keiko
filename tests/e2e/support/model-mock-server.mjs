@@ -23,6 +23,10 @@ import {
   GROUNDED_SYSTEM_PROMPT,
   GROUNDED_SYSTEM_PROMPT_PRESERVING,
 } from "../../../packages/keiko-server/dist/grounded-prompt.js";
+import {
+  CONVERSATION_PROFILE_FENCE_END,
+  CONVERSATION_PROFILE_FENCE_START,
+} from "../../../packages/keiko-server/dist/conversation-prompt.js";
 import { groundingAccountingWitness } from "./grounding-accounting-witness.mjs";
 import { isSalienceRequest, readBody, salienceReply } from "./salience-model-mock.mjs";
 
@@ -149,8 +153,29 @@ function completionContent(rawRequest) {
     return "The supplied files include src/read.ts and src/cited.ts [src/cited.ts:1]. src/excluded.ts was not supplied.";
   }
   const { messages = [] } = JSON.parse(rawRequest);
-  if (!isSalienceRequest(messages)) return REPLY_TEXT;
-  return salienceReply(messages, [JOURNAL_CAPTURE_MARKER]);
+  return isSalienceRequest(messages)
+    ? salienceReply(messages, [JOURNAL_CAPTURE_MARKER])
+    : profileDispatchWitness(messages);
+}
+
+// Only the profile in the current system message qualifies. The fact may also occur in history
+// or relevance-based recall after unpinning, neither of which describes the standing profile.
+function profileDispatchWitness(messages) {
+  const latest = messages.findLast(({ role }) => role === "user");
+  if (!latest?.content?.includes("Profile dispatch probe: calculate twelve squared.")) {
+    return REPLY_TEXT;
+  }
+  const systemText = messages
+    .filter(({ role, content }) => role === "system" && typeof content === "string")
+    .map(({ content }) => content)
+    .join("\n");
+  const start = systemText.indexOf(CONVERSATION_PROFILE_FENCE_START);
+  const end = systemText.indexOf(CONVERSATION_PROFILE_FENCE_END, start);
+  if (start === -1 && end === -1) return `${REPLY_MARKER} profile: empty`;
+  if (start === -1 || end === -1) throw new Error("Unbalanced standing profile fence");
+  const profile = systemText.slice(start + CONVERSATION_PROFILE_FENCE_START.length, end).trim();
+  const facts = profile.split("\n").map((line) => line.replace(/^- /u, ""));
+  return `${REPLY_MARKER} profile: ${facts.join(" | ")}`;
 }
 
 function markdownSkillWitness(rawRequest) {

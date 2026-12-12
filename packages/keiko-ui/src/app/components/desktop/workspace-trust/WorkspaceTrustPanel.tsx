@@ -4,7 +4,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { WorkspaceTrustStatus } from "@oscharko-dev/keiko-contracts";
 import type { ProjectWithAvailability } from "@/lib/types";
 import { fetchProjects } from "@/lib/api";
-import { useTranslate, type I18nTranslate } from "@/lib/i18n";
+// Only windows show trust, so its words load with them, not with the shell.
+import {
+  useOptionalWidgetTranslate as useTranslate,
+  type OptionalWidgetTranslate as I18nTranslate,
+} from "@/lib/optional-widget-i18n";
 import { useWorkspaceTrust } from "./useWorkspaceTrust";
 import {
   WorkspaceTrustDecisionDialog,

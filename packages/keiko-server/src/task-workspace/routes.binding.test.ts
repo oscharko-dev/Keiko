@@ -109,6 +109,13 @@ function buildServices(): void {
   });
 }
 
+// The repository a person selected is registered; only then may its workspace be selected (#4667).
+function registeredRepositoryStore(): UiHandlerDeps["store"] {
+  const store = createInMemoryUiStore();
+  store.createProject(repoRoot, "binding fixture");
+  return store;
+}
+
 function baseDeps(override: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
   return {
     config: undefined,
@@ -118,7 +125,7 @@ function baseDeps(override: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
     redactor: buildRedactor({}),
     registry: createRunRegistry(),
     modelPortFactory: (): undefined => undefined,
-    store: createInMemoryUiStore(),
+    store: registeredRepositoryStore(),
     workspaceProvisioning: provisioning,
     workspaceLifecycle: lifecycle,
     ...override,
@@ -253,6 +260,16 @@ describe("active binding lifecycle over HTTP", () => {
   it("getActive is null before any switch (unbound mode)", async () => {
     const body = await getActive();
     expect(body.active).toBeNull();
+  });
+
+  it("refuses to switch to a workspace whose repository is no longer registered", async () => {
+    const instance = await provision("t1");
+    deps.store.deleteProject(repoRoot);
+    const res = await setActive(instance.workspaceId);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { code: "MISSING_REPOSITORY" } });
+    expect((await getActive()).active).toBeNull();
+    expect(deps.store.listProjects()).toEqual([]);
   });
 
   it("switch sets the active binding; the literal `active` route wins over :workspaceId", async () => {

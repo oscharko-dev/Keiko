@@ -756,29 +756,6 @@
       "count": 2
     }
   },
-  "scripts/__tests__/memory-lab-anchor-redact.test.mjs": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 1
-    }
-  },
-  "scripts/__tests__/memory-lab-learning-wait.test.mjs": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 5
-    }
-  },
-  "scripts/__tests__/memory-lab-lifecycle.test.mjs": {
-    "keiko-test-determinism/no-fixed-sleep": {
-      "count": 1
-    }
-  },
-  "scripts/__tests__/memory-lab-run-options.test.mjs": {
-    "keiko-test-determinism/no-fixed-sleep": {
-      "count": 1
-    },
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 3
-    }
-  },
   "scripts/__tests__/portable-launch-setup-smoke.test.mjs": {
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 1

@@ -315,6 +315,82 @@ describe("native action review boundaries (#3897)", () => {
     );
   });
 
+  // #4612: a thread resolution the GitHub Pod previewed is shown as named facts, never as
+  // "Native action" with raw resources; the facts are exact and never ride beside another write.
+  it("accepts an exact GitHub thread alone and refuses malformed facts or pairings", () => {
+    const GITHUB_THREAD_ERROR =
+      "nativeAction.githubThread must be one exact GitHub thread of its own";
+    const thread = {
+      permission: "keiko-github_github_resolve-thread",
+      resources: ["github.resolve-thread", "octo-org/service#7", "PRRT_kwDOA1"],
+    };
+    const githubThread = { repository: "octo-org/service", number: 7, threadId: "PRRT_kwDOA1" };
+    expect(errorsFor(nativeReview({ ...thread, githubThread }))).toEqual([]);
+    expect(
+      errorsFor(
+        nativeReview({ ...thread, githubThread: { ...githubThread, number: 2_147_483_647 } }),
+      ),
+    ).toEqual([]);
+    // #4659: what lets the person recognise the thread, each field at its bound.
+    const described = {
+      ...githubThread,
+      path: "a".repeat(1_024),
+      line: null,
+      author: "a".repeat(128),
+      excerpt: "a".repeat(640),
+      excerptTruncated: true,
+    };
+    expect(errorsFor(nativeReview({ ...thread, githubThread: described }))).toEqual([]);
+    expect(
+      errorsFor(nativeReview({ ...thread, githubThread: { ...githubThread, line: 12 } })),
+    ).toEqual([]);
+    const malformed: readonly unknown[] = [
+      "resolve-thread",
+      null,
+      [],
+      { ...githubThread, extra: true },
+      { repository: "octo-org/service", number: 7 },
+      { ...githubThread, repository: "octo-org" },
+      { ...githubThread, repository: "octo-org/service.git" },
+      { ...githubThread, repository: "https://github.com/octo-org/service" },
+      { ...githubThread, number: 0 },
+      { ...githubThread, number: 1.5 },
+      { ...githubThread, number: 2_147_483_648 },
+      { ...githubThread, number: "7" },
+      { ...githubThread, threadId: "" },
+      { ...githubThread, threadId: "PRRT kwDOA1" },
+      { ...githubThread, threadId: "a".repeat(257) },
+      { ...githubThread, path: "" },
+      { ...githubThread, path: "a".repeat(1_025) },
+      { ...githubThread, path: "src/\u202Ea.ts" },
+      { ...githubThread, line: 0 },
+      { ...githubThread, line: "12" },
+      { ...githubThread, author: "" },
+      { ...githubThread, author: "a".repeat(129) },
+      { ...githubThread, author: "fixture\u200Breviewer" },
+      { ...githubThread, excerpt: "a".repeat(641) },
+      { ...githubThread, excerpt: "Fix\u202Eexe" },
+      { ...githubThread, excerpt: "Shortened", excerptTruncated: false },
+      { ...githubThread, excerptTruncated: true },
+    ];
+    for (const value of malformed) {
+      expect(errorsFor(nativeReview({ ...thread, githubThread: value }))).toContain(
+        GITHUB_THREAD_ERROR,
+      );
+    }
+    const jira = {
+      tool: "jira.create",
+      input: {},
+      names: { projects: [], issueTypes: [], fields: [] },
+    };
+    expect(errorsFor(nativeReview({ ...thread, githubThread, jira }))).toContain(
+      GITHUB_THREAD_ERROR,
+    );
+    expect(errorsFor(nativeReview({ ...thread, githubThread, githubReview: {} }))).toContain(
+      GITHUB_THREAD_ERROR,
+    );
+  });
+
   it("accepts a permission of 64 characters and rejects one of 65", () => {
     const atLimit = `p${"a".repeat(63)}`;
     expect(errorsFor(nativeReview(shellAction({ permission: atLimit })))).toEqual([]);

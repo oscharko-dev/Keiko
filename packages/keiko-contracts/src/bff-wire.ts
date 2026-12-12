@@ -1,8 +1,10 @@
+import type { GitHubReviewPublicationChoice } from "./github-connectors.js";
 import type { JiraHumanInputView } from "./jira-human-input.js";
 import type { ModelCapability, NormalizedToolCall } from "./gateway.js";
 import type { ToolResultEnvelope } from "./governed-tool-catalog.js";
 import type { ChatToolReadGrantView, ChatToolWriteApprovalView } from "./chat-tool-authority.js";
-import type { JiraMutationOutcome } from "./jira-tool-execution.js";
+import type { ConnectorMutationOutcome } from "./jira-tool-execution.js";
+export type { ConnectorMutationOutcome } from "./jira-tool-execution.js";
 // Wire-safe entity types for the BFF (Back-For-Frontend) layer (ADR-0013 D4). These types
 // travel over the HTTP wire between the BFF and the React UI. The DI port interfaces
 // (UiStore, UiStoreFactoryOptions) remain in src/ui/store/types.ts to avoid a contracts→ui
@@ -556,7 +558,7 @@ export interface ChatToolExchange {
   readonly batchProgress?: ChatToolBatchProgress | undefined;
   readonly approval?: ChatToolWriteApprovalView | undefined;
   /** Durable remote-effect knowledge is independent from transport cancellation or denial. */
-  readonly mutationOutcome?: JiraMutationOutcome | undefined;
+  readonly mutationOutcome?: ConnectorMutationOutcome | undefined;
 }
 /** The phases of a Keiko-driven draft batch: grouping requirements, then drafting them in pages. */
 export const CHAT_TOOL_BATCH_PHASES = ["outlining", "drafting", "complete"] as const;
@@ -933,6 +935,14 @@ export interface UpdateChatMessagePatch {
 // availability is DERIVED at read time by the server (issue #62 ADR-0013); the wire
 // shape carries it as a plain boolean.
 
+/**
+ * Why the read surface refuses a project folder, as a closed value that names no path: the deny list
+ * (a tool's own state area), Keiko's program folder or any installation's payload (ADR-0121 D9), or
+ * a name the operating system could not give (a parent that became inaccessible).
+ */
+export type ProjectReadDenial =
+  "deny-list" | "program-folder" | "installation-payload" | "unresolvable-name";
+
 export interface ProjectWithAvailability extends Project {
   readonly available: boolean;
   // A project row is not sufficient authority for workspace capabilities. Governed consumers
@@ -942,6 +952,9 @@ export interface ProjectWithAvailability extends Project {
   // stays listed and can be chosen, but the shell never offers it as the starting project (#4371).
   // Absent reads as readable.
   readonly readable?: boolean;
+  // Why `readable` is false; absent when the folder is readable. Only `unresolvable-name` may be a
+  // person's own repository, so repository lists keep that row listed and removable (#4667).
+  readonly readDenial?: ProjectReadDenial;
 }
 
 // ─── Chat status (BFF wire — mirror of UiStore Chat["status"]) ───────────────────
@@ -972,6 +985,11 @@ export interface ProjectResponseWarning {
 export interface ProjectResponse {
   readonly project: ProjectWithAvailability;
   readonly warning?: ProjectResponseWarning | undefined;
+  /**
+   * A clone through a Pod connection skipped configured checkout filters (Git LFS), so large files
+   * may be pointer files until the person fetches them.
+   */
+  readonly notice?: "filters-skipped" | undefined;
 }
 
 export interface ChatsResponse {
@@ -1192,9 +1210,6 @@ export interface MemoryAutonomyPolicyWire {
   readonly effectiveMode: CodingWorkbenchMode;
   readonly deploymentCeiling: CodingWorkbenchMode;
   readonly revision: number;
-  // True when an operator-configured ceiling holds new routine facts for review instead of using
-  // them right away (#4206). Absent from older servers, which never held them.
-  readonly routineFactsHeldForReview?: boolean | undefined;
 }
 
 export interface UpdateMemoryAutonomyPolicyWire {
@@ -1215,6 +1230,33 @@ export function parseUpdateMemoryAutonomyPolicyWire(
         expectedRevision: Number(candidate.expectedRevision),
       }
     : undefined;
+}
+
+export type MemoryOperatorSwitchState = "on" | "off" | "invalid";
+export type MemorySwitchDecider = "operator" | "person" | "chat" | "none";
+
+export interface MemoryEnablementWire {
+  readonly operator: MemoryOperatorSwitchState;
+  readonly person: boolean;
+  /** An unreadable preference fails closed. */
+  readonly personUnreadable?: true;
+  /** Present when the caller supplied the Chat's own opt-in. */
+  readonly chat?: boolean;
+  readonly effective: boolean;
+  readonly decidedBy: MemorySwitchDecider;
+}
+
+export interface UpdateMemoryEnablementWire {
+  readonly enabled: boolean;
+}
+
+export function parseUpdateMemoryEnablementWire(
+  value: unknown,
+): UpdateMemoryEnablementWire | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const candidate = value as Record<string, unknown>;
+  if (Object.keys(candidate).length !== 1) return undefined;
+  return typeof candidate.enabled === "boolean" ? { enabled: candidate.enabled } : undefined;
 }
 
 /**
@@ -1307,6 +1349,23 @@ export interface ConversationStandingProfileEntryWire {
   readonly text: string;
 }
 
+/** An entry as shown by the personal memory window before question-specific recall. */
+export interface PersonalMemoryProfileEntryWire extends ConversationStandingProfileEntryWire {
+  readonly pinned: boolean;
+}
+
+/** A memory in the personal window, enriched with its source chat's current display title. */
+export type MemoryWindowRecord = import("./memory-records.js").MemoryRecord & {
+  readonly sourceChatTitle?: string;
+};
+
+export interface MemoryWindowClearPreviewWire {
+  readonly count: number;
+  readonly revision: string;
+}
+
+export type MemoryJournalForgetterSurfaceWire = "memory-center" | "chat-statement";
+
 export interface ConversationStandingProfileWire {
   readonly entries: readonly ConversationStandingProfileEntryWire[];
   readonly tokens: number;
@@ -1340,8 +1399,7 @@ export type ConversationMemoryActionWire =
       readonly body: string;
       readonly scopeLabel: string;
       readonly requiresApproval: boolean;
-      // Server-owned persistence result. UI consumers must never infer reviewability from mode or
-      // requiresApproval: an accepted candidate has already passed the unattended promotion gate.
+      // Fresh capture returns accepted. A persisted older turn can still contain a proposed action.
       readonly status: Extract<MemoryStatus, "proposed" | "accepted">;
       // True for a person's own clear statement, which the chat answers. Anything learned stays
       // invisible, even when its status is the same.
@@ -1724,6 +1782,8 @@ export function isGroundingScopeIdentity(value: unknown): value is string {
 }
 
 export interface DesktopChatSendRequestWire {
+  readonly uiLanguage?: "en" | "de" | undefined;
+  readonly githubReviewPublication?: GitHubReviewPublicationChoice | undefined;
   readonly chatId: string;
   readonly projectPath: string;
   readonly content: string;
@@ -1877,6 +1937,8 @@ export interface AgentBugInvestigationInput {
 // underlying ConnectedContextPack — never the raw excerpts.
 
 export interface GroundedAskRequest {
+  readonly uiLanguage?: "en" | "de" | undefined;
+  readonly githubReviewPublication?: GitHubReviewPublicationChoice | undefined;
   readonly chatId: string;
   readonly content: string;
   // Same semantic-turn idempotency contract as DesktopChatSendRequestWire. Reusing an id with a
@@ -2465,6 +2527,41 @@ export type BffErrorCode =
 // (forwarded from underlying packages). Consumers narrow against BffErrorCode when needed.
 export interface BffError {
   readonly error: { readonly code: string; readonly message: string };
+}
+
+/**
+ * Why Keiko could not move a finished clone into the chosen folder: something held the folder
+ * (`busy`, a transient lock that outlasted the retries), or the move failed for another reason
+ * (a disk error, a name the system refuses).
+ */
+export type GitCloneKeptReason = "busy" | "other";
+
+/**
+ * Where Keiko kept a finished clone it could not move, sent as a field of the
+ * `GIT_CLONE_PUBLISH_FAILED` error so the browser never reads it out of the English message (#4659).
+ */
+export interface GitCloneKept {
+  readonly folder: string;
+  readonly reason: GitCloneKeptReason;
+}
+
+/** The longest kept-clone folder the browser shows; a longer value is not trusted as one. */
+export const GIT_CLONE_KEPT_FOLDER_MAX_CHARS = 4096;
+
+// eslint-disable-next-line no-control-regex -- the class IS the control range a folder never holds
+const CONTROL_CHARACTER_IN_FOLDER = /[\u0000-\u001F\u007F]/u;
+
+/** Whether a wire value is a kept clone: a bounded folder without control characters, and a reason. */
+export function isGitCloneKept(value: unknown): value is GitCloneKept {
+  if (typeof value !== "object" || value === null) return false;
+  const { folder, reason } = value as { folder?: unknown; reason?: unknown };
+  return (
+    typeof folder === "string" &&
+    folder.length > 0 &&
+    folder.length <= GIT_CLONE_KEPT_FOLDER_MAX_CHARS &&
+    !CONTROL_CHARACTER_IN_FOLDER.test(folder) &&
+    (reason === "busy" || reason === "other")
+  );
 }
 
 /**

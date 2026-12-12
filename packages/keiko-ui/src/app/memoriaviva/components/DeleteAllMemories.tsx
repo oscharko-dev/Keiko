@@ -1,0 +1,163 @@
+"use client";
+
+import { reportMemoryWindowAction } from "@/lib/memory-window-diagnostics";
+
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { MemoryWindowClearPreviewWire } from "@oscharko-dev/keiko-contracts/bff-wire";
+import { useDialogTabTrap } from "../../components/desktop/hooks/useDialogTabTrap";
+import { useModalInteractionLock } from "../../components/desktop/hooks/useModalInteractionLock";
+import { deleteAllWindowMemories, fetchMemoryClearPreview } from "@/lib/memory-api";
+import { notifyMemoryVaultViewChange } from "@/lib/memory-vault-view-changes";
+import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import { explainMemoryFailure, isChangedElsewhere } from "./memory-failure";
+
+interface ConfirmDeleteAllProps {
+  readonly count: number;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}
+
+function ConfirmDeleteAll({ count, onCancel, onConfirm }: ConfirmDeleteAllProps): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const dialog = useRef<HTMLDivElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const title = useId();
+  const description = useId();
+  useDialogTabTrap(dialog);
+  useModalInteractionLock({ initialFocusRef: cancel });
+  useEffect(() => {
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onCancel();
+      }
+    };
+    document.addEventListener("keydown", escape, true);
+    return (): void => document.removeEventListener("keydown", escape, true);
+  }, [onCancel]);
+  return createPortal(
+    <div className="mc-dialog-backdrop">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={title}
+        aria-describedby={description}
+        className="mc-dialog"
+        ref={dialog}
+        tabIndex={-1}
+      >
+        <h2 id={title} className="mc-dialog-title">
+          {t("memoria.confirmDeleteAll")}
+        </h2>
+        <p id={description} className="mc-dialog-body">
+          {count === 1 ? t("memoria.clearOneEntry") : t("memoria.clearEntryCount", { count })}
+        </p>
+        <div className="mc-dialog-actions">
+          <button ref={cancel} type="button" className="lk-btn lk-btn-ghost" onClick={onCancel}>
+            {t("memoria.cancel")}
+          </button>
+          <button type="button" className="lk-btn lk-btn-danger" onClick={onConfirm}>
+            {t("memoria.deleteAll")}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+type ClearState = "idle" | "loading" | "deleting" | "deleted" | "empty";
+
+interface ClearControls {
+  readonly state: ClearState;
+  readonly preview: MemoryWindowClearPreviewWire | null;
+  readonly error: string | null;
+  readonly busy: boolean;
+  readonly requestPreview: () => Promise<void>;
+  readonly clear: (revision: string) => Promise<void>;
+  readonly cancel: () => void;
+}
+
+function useClearMemoryWindow(t: ReturnType<typeof useOptionalWidgetTranslate>): ClearControls {
+  const [state, setState] = useState<ClearState>("idle");
+  const [preview, setPreview] = useState<MemoryWindowClearPreviewWire | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const busy = state === "loading" || state === "deleting";
+  async function requestPreview(): Promise<void> {
+    if (busy) return;
+    reportMemoryWindowAction("clear requested");
+    setState("loading");
+    setError(null);
+    try {
+      const shown = await fetchMemoryClearPreview();
+      if (shown.count === 0) {
+        notifyMemoryVaultViewChange({ kind: "cleared", ids: [] });
+      }
+      setPreview(shown.count === 0 ? null : shown);
+      setState(shown.count === 0 ? "empty" : "idle");
+    } catch (cause) {
+      setError(explainMemoryFailure(cause, "load", t));
+      setState("idle");
+    }
+  }
+  async function clear(revision: string): Promise<void> {
+    setPreview(null);
+    setState("deleting");
+    setError(null);
+    try {
+      await deleteAllWindowMemories(revision);
+      setState("deleted");
+    } catch (cause) {
+      setError(explainMemoryFailure(cause, "delete", t));
+      setState("idle");
+      if (isChangedElsewhere(cause)) {
+        notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+      }
+    }
+  }
+  return {
+    state,
+    preview,
+    error,
+    busy,
+    requestPreview,
+    clear,
+    cancel: (): void => {
+      reportMemoryWindowAction("clear cancelled");
+      setPreview(null);
+    },
+  };
+}
+
+export function DeleteAllMemories(): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  const { state, preview, error, busy, requestPreview, clear, cancel } = useClearMemoryWindow(t);
+  return (
+    <div className="mc-view-actions">
+      <button
+        type="button"
+        className="lk-btn lk-btn-danger"
+        aria-busy={busy}
+        aria-disabled={busy}
+        onClick={() => void requestPreview()}
+      >
+        {t("memoria.deleteAll")}
+      </button>
+      {preview !== null && (
+        <ConfirmDeleteAll
+          count={preview.count}
+          onCancel={cancel}
+          onConfirm={() => void clear(preview.revision)}
+        />
+      )}
+      {error !== null && (
+        <p role="alert" className="lk-alert">
+          {error}
+        </p>
+      )}
+      {state === "deleted" && <output>{t("memoria.deletedAll")}</output>}
+      {state === "empty" && <output>{t("memoria.nothingToDelete")}</output>}
+    </div>
+  );
+}

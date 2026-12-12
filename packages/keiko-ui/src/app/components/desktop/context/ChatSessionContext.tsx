@@ -29,8 +29,6 @@ type ChatSessionActionKeys =
   | "setMemoryEnabled"
   | "setMemoryBudgetTokens"
   | "clearLatestMemory"
-  | "acceptMemoryCandidate"
-  | "rejectMemoryCandidate"
   | "forgetMemoryAction";
 
 export type ChatSessionActions = Pick<ChatSessionApi, ChatSessionActionKeys>;
@@ -107,8 +105,6 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       setMemoryEnabled: value.setMemoryEnabled,
       setMemoryBudgetTokens: value.setMemoryBudgetTokens,
       clearLatestMemory: value.clearLatestMemory,
-      acceptMemoryCandidate: value.acceptMemoryCandidate,
-      rejectMemoryCandidate: value.rejectMemoryCandidate,
       forgetMemoryAction: value.forgetMemoryAction,
       ...(value.clearError === undefined ? {} : { clearError: value.clearError }),
       ...(value.clearNotice === undefined ? {} : { clearNotice: value.clearNotice }),
@@ -138,8 +134,6 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       value.setMemoryEnabled,
       value.setMemoryBudgetTokens,
       value.clearLatestMemory,
-      value.acceptMemoryCandidate,
-      value.rejectMemoryCandidate,
       value.forgetMemoryAction,
     ],
   );

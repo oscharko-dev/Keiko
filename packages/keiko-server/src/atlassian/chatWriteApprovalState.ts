@@ -21,6 +21,7 @@ export interface ChatToolWriteActionIdentity {
   readonly actionDigest: string;
 }
 export interface JiraChatWriteActionIdentity extends ChatToolWriteActionIdentity {
+  readonly reciprocalLink?: true;
   readonly operation: JiraMutationOperation;
   /** The reviewed file of a `jira.attach` approval; never part of the action's identity (#4176). */
   readonly attachment?: JiraAttachmentPreview;
@@ -36,6 +37,10 @@ export interface ChatWriteApprovalEntry {
   readonly subject: ChatToolAuthoritySubject;
   readonly authority: EditorAgentGovernedAuthorityReference;
   readonly approvalProofDigest: string | null;
+  /** Private marker binding the Jira leg of a cross-Pod link to mandatory confirmation. */
+  readonly reciprocalLink?: true;
+  /** Private marker for a GitHub proposal whose effect the request did not fully specify. */
+  readonly githubEffectAmbiguous?: true;
   /**
    * Item refs of the reviewed backlog draft. Server-side only: it is never projected to the
    * client and lets the registry validate a human deselection before any state changes (#4178).
@@ -69,14 +74,30 @@ export function sameWriteAction(
 
 function matchesApprovalSubject(entry: ChatWriteApprovalEntry): boolean {
   const { approval, subject } = entry;
-  if (subject.kind === "configured-mcp")
+  if (
+    subject.kind === "github-pod" ||
+    subject.kind === "configured-mcp" ||
+    subject.kind === "connected-repository"
+  )
     return (
       approval.kind === "mcp-chat-write" &&
+      matchesMcpApprovalProvider(approval, subject.kind) &&
       sameReadGrantSubject(entry, subject) &&
       approval.chatId === subject.chatId &&
       approval.configurationDigest === subject.configurationDigest
     );
   return subject.kind === undefined && matchesJiraApprovalSubject(entry);
+}
+
+function matchesMcpApprovalProvider(
+  approval: Extract<ChatToolWriteApprovalView, { readonly kind: "mcp-chat-write" }>,
+  subject: "configured-mcp" | "connected-repository" | "github-pod",
+): boolean {
+  const github = approval.githubReview !== undefined || approval.githubMutation !== undefined;
+  return (
+    github === (subject === "github-pod") &&
+    (approval.gitWrite !== undefined) === (subject === "connected-repository")
+  );
 }
 function matchesJiraApprovalSubject(entry: ChatWriteApprovalEntry): boolean {
   const { approval, subject } = entry;
@@ -125,6 +146,8 @@ export function snapshotWriteApproval(
         envelopeDigest: entry.authority.envelopeDigest,
       }),
       approvalProofDigest: entry.approvalProofDigest,
+      ...(entry.reciprocalLink === true ? { reciprocalLink: true as const } : {}),
+      ...(entry.githubEffectAmbiguous === true ? { githubEffectAmbiguous: true as const } : {}),
       ...(entry.draftItemRefs === undefined
         ? {}
         : { draftItemRefs: Object.freeze([...entry.draftItemRefs]) }),

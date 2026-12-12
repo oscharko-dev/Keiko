@@ -14,28 +14,30 @@ operation.
 ## Architecture
 
 The PR layer is a **parallel** execution authority to the publish gateway — never an extension of it. A
-pull request shells `gh api` REST calls, not `git push`; the two are structurally independent (different
-binary, output shape, failure taxonomy).
+pull request is a typed request over the configured GitHub connection, not `git push`; the two are
+structurally independent (different transport, output shape, failure taxonomy).
 
-| Layer        | Module                                                                      | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------ | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| contracts    | `keiko-contracts/src/git-pull-request.ts`                                   | Provider-neutral, content-free leaf: the readiness model (`GitPullRequestReadinessSummary` with `objectExists` / `reviewReady` and severity-ranked blockers), the deterministic metadata synthesizer (`synthesizePullRequestMetadata`), the draft-vs-ready recommendation, reviewer/label/linkage suggestions, and the neutral `GitPullRequestRejectionReason` taxonomy with exhaustive disposition/error-code tables. Pure: no IO, no clock, no provider field names.                                                                                           |
-| tools        | `keiko-tools/src/git-pr-gateway.ts`                                         | The pure PR gateway: `GitPullRequestCommand` (carries the actual title/body), the narrow two-method `GitPullRequestAdapter` port, the dedicated `gh api` allowlist (`GIT_PULL_REQUEST_COMMAND_RULES`, subcommand `api` only — no merge, no delete), pure argv builders (`buildPrCreateArgv` / `buildPrUpdateArgv` / the draft-toggle GraphQL builders), `classifyGitPullRequestRejection`, `evaluateGitPullRequestEffectivePolicy`, and `runGitPullRequest` returning a kernel-shaped `GitMutationLifecycleResult` the #474 evidence builder consumes unchanged. |
-| tools (Node) | `keiko-tools/src/git-pr-node.ts` (on the `./internal/git-mutation` subpath) | `createNodeGitPullRequestAdapter`: shells `gh api` through the shared no-shell spawn boundary. `gh` reads its own token from the keyring or `GH_TOKEN` / `GITHUB_TOKEN`; Keiko never reads the token value. Output is secret-redacted before classification.                                                                                                                                                                                                                                                                                                     |
-| server       | `keiko-server/src/gitDelivery/prExecution.ts` + `prRoutes.ts`               | `POST /api/git-delivery/pr/preview` (read-only metadata + readiness + recommendation + policy) and `POST /api/git-delivery/pr/execute` (governed create/update + evidence). Reuses the policy/evidence path. Default `KEIKO_DEFAULT_PR_POLICY_PACK`.                                                                                                                                                                                                                                                                                                             |
-| ui           | `keiko-ui/.../cards/GovernedPullRequestCard.tsx`                            | The PR command center: an editable metadata draft, the readiness panel, the recommendation, reviewer/label/linkage suggestions, and the open/update actions. Inline styles via CSS custom properties (globals.css untouched). Outcome conveyed by text + icon, never colour alone.                                                                                                                                                                                                                                                                               |
+| Layer        | Module                                                                      | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------ | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| contracts    | `keiko-contracts/src/git-pull-request.ts`                                   | Provider-neutral, content-free leaf: the readiness model (`GitPullRequestReadinessSummary` with `objectExists` / `reviewReady` and severity-ranked blockers), the deterministic metadata synthesizer (`synthesizePullRequestMetadata`), the draft-vs-ready recommendation, reviewer/label/linkage suggestions, and the neutral `GitPullRequestRejectionReason` taxonomy with exhaustive disposition/error-code tables. Pure: no IO, no clock, no provider field names. |
+| tools        | `keiko-tools/src/git-pr-gateway.ts`                                         | The pure PR gateway: `GitPullRequestCommand` (carries the actual title/body), the narrow `GitPullRequestAdapter` port, request validation (`assertPrCreateRequest` / `assertPrUpdateRequest`), `classifyGitPullRequestRejection`, `evaluateGitPullRequestEffectivePolicy`, and `runGitPullRequest` returning a kernel-shaped `GitMutationLifecycleResult` the #474 evidence builder consumes unchanged.                                                                |
+| tools (Node) | `keiko-tools/src/git-pr-node.ts` (on the `./internal/git-mutation` subpath) | `createNodeGitPullRequestAdapter`: keeps the approval, live-head and native-identity checks and reaches GitHub only through the typed pull-request provider.                                                                                                                                                                                                                                                                                                           |
+| server       | `keiko-server/src/gitDelivery/githubPullProvider.ts`                        | `createGitHubPullProvider`: the typed create, update and draft-state requests over the GitHub connection the repository's Pod admits. The credential stays in the connection's custody; output is credential-redacted before classification.                                                                                                                                                                                                                           |
+| server       | `keiko-server/src/gitDelivery/prExecution.ts` + `prRoutes.ts`               | `POST /api/git-delivery/pr/preview` (read-only metadata + readiness + recommendation + policy) and `POST /api/git-delivery/pr/execute` (governed create/update + evidence). Reuses the policy/evidence path. Default `KEIKO_DEFAULT_PR_POLICY_PACK`.                                                                                                                                                                                                                   |
+| ui           | `keiko-ui/.../cards/GovernedPullRequestCard.tsx`                            | The PR command center: an editable metadata draft, the readiness panel, the recommendation, reviewer/label/linkage suggestions, and the open/update actions. Inline styles via CSS custom properties (globals.css untouched). Outcome conveyed by text + icon, never colour alone.                                                                                                                                                                                     |
 
 ## Transport and the token boundary (ADR-0086 D2)
 
-The Node adapter shells `gh api` (no `@octokit` npm dependency). The endpoint allowlist permits only:
+The pull-request provider sends typed requests over the configured GitHub connection (no `@octokit`
+npm dependency and no `gh` process). It issues only:
 
 - `POST /repos/{owner}/{repo}/pulls` (create)
 - `PATCH /repos/{owner}/{repo}/pulls/{number}` (update title / body / base)
 - `graphql` `markPullRequestReadyForReview` / `convertPullRequestToDraft` (the REST update endpoint
   cannot toggle draft state)
 
-There is **no** merge, delete, or project-board endpoint in the allowlist (merge is the separate #478).
-`gh` authenticates itself; the Keiko process never reads or stores the GitHub token.
+There is **no** merge, delete, or project-board request in this provider (merge is the separate #478).
+The connection holds the credential; the pull-request layer never reads it.
 
 ## Content-free guarantee (ADR-0086 D3)
 
@@ -64,15 +66,15 @@ satisfied) belongs to the #478 merge-governance slice.
 integration target (`dev`, `main`, `release/*`, `feat/*`) within the `protected-or-merge` ceiling; a base
 outside the allow-list is blocked with `policy-pack-blocked`. Per-target approval escalation is a
 deployment override (`runGitPullRequest` fully supports the `approval-gated` → `approval-required` path).
-The PR surface is always registered. It becomes operational when the project worktree is known, `gh` can
-authenticate through its own credential sources, provider readiness is available, and policy allows or
-approval-gates the requested action.
+The PR surface is always registered. It becomes operational when the project worktree is known, a GitHub
+connection in the Knowledge Pods hub admits the repository, provider readiness is available, and policy
+allows or approval-gates the requested action.
 
 ## Mandatory commit pinning and the live-head re-read (ADR-0086 D12)
 
 `GitDeliveryPrCreateInputs` / `GitDeliveryPrUpdateInputs` carry a mandatory `verifiedCommitSha` (a
 complete Git object id, contract-validated) — a request shaped without it is a `400`, never a silent
-default. Immediately before dispatching the `gh api` create/update mutation, the Node adapter re-reads
+default. Immediately before dispatching the create/update request, the Node adapter re-reads
 the named branch's live head and refuses with `precondition-failed` (no mutation call at all) when it no
 longer matches; after a successful mutation it re-reads once more and reports drift rather than a false
 "succeeded" if the branch moved in that narrow window. This closes the same approval-vs-drift gap
@@ -94,7 +96,7 @@ resubmit as `verifiedCommitSha` on approve/execute — the user never types a co
   check refuses with `precondition-failed` and the create mutation is never spawned. The equivalent
   case is proven for `pr-update`.
 - server: `gitDelivery/prRoutes.test.ts` (route guards, policy block, content-free evidence,
-  normalized rejection, approval-gated hold — all with a fake adapter, no `gh`, no network).
+  normalized rejection, approval-gated hold — all with a fake adapter, no network).
 - ui: `GovernedPullRequestCard.test.tsx` + `.a11y.test.tsx` (metadata seeding, dispatch payloads,
   outcome banner, readable API failure alert, WCAG 2.2 AA).
 - browser evidence (non-gating, coordinator): `tests/e2e/config/playwright.issue-477-pr-command-center.config.ts` +

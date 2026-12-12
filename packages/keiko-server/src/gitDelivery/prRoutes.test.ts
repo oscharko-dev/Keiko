@@ -37,7 +37,6 @@ import {
   type GitCiFactsResult,
   type GitCiProviderFacts,
   type GitCiProviderReader,
-  type NodeGitPullRequestAdapterDeps,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
@@ -52,23 +51,21 @@ import { matchRoute, type RouteContext } from "../routes.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { ServerDiagnosticRecord, ServerDiagnosticSink } from "../diagnostics-log.js";
 
-// Spies on the default PR-adapter factory the F1 fix threads runCommand termination-evidence
-// through (executeGovernedPullRequest's `prAdapterFor`, exercised below via direct calls to
-// executeGovernedPullRequest itself). Delegates to the REAL implementation so the adapter this
-// test file's OTHER suites inject via `prAdapterFactory` seams stays entirely unaffected. Mirrors
-// the importOriginal-plus-delegating-wrapper pattern defaultPolicyPacks.test.ts and
-// execution.test.ts already use for this exact module graph.
-const createNodeGitPullRequestAdapterCalls: NodeGitPullRequestAdapterDeps[] = [];
-vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@oscharko-dev/keiko-tools/internal/git-mutation")>();
+// Spies on the local Git termination port bound to each default pull request provider.
+type PullProviderOptions = Parameters<
+  typeof import("./githubPullProvider.js").createGitHubPullProvider
+>[1];
+const createGitHubPullProviderCalls: PullProviderOptions[] = [];
+vi.mock("./githubPullProvider.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./githubPullProvider.js")>();
   return {
     ...actual,
-    createNodeGitPullRequestAdapter: (
-      deps: NodeGitPullRequestAdapterDeps,
-    ): GitPullRequestAdapter => {
-      createNodeGitPullRequestAdapterCalls.push(deps);
-      return actual.createNodeGitPullRequestAdapter(deps);
+    createGitHubPullProvider: (
+      deps: Parameters<typeof actual.createGitHubPullProvider>[0],
+      options: PullProviderOptions,
+    ): ReturnType<typeof actual.createGitHubPullProvider> => {
+      createGitHubPullProviderCalls.push(options);
+      return actual.createGitHubPullProvider(deps, options);
     },
   };
 });
@@ -1306,10 +1303,10 @@ const WIRING_COMMAND: GitPullRequestCommand = {
 
 describe("executeGovernedPullRequest — default PR-adapter termination wiring (F1)", () => {
   beforeEach(() => {
-    createNodeGitPullRequestAdapterCalls.length = 0;
+    createGitHubPullProviderCalls.length = 0;
   });
 
-  it("wires the caller's activityLog + correlationId into the default createNodeGitPullRequestAdapter call", async () => {
+  it("wires the caller's activityLog + correlationId into the default createGitHubPullProvider call", async () => {
     const activity: ServerLogEvent[] = [];
     await executeGovernedPullRequest(
       WIRING_COMMAND,
@@ -1335,8 +1332,8 @@ describe("executeGovernedPullRequest — default PR-adapter termination wiring (
       },
       "request-correlation-pr-wiring",
     );
-    expect(createNodeGitPullRequestAdapterCalls).toHaveLength(1);
-    const onTerminated = createNodeGitPullRequestAdapterCalls[0]?.onTerminated;
+    expect(createGitHubPullProviderCalls).toHaveLength(1);
+    const onTerminated = createGitHubPullProviderCalls[0]?.onTerminated;
     expect(onTerminated).toBeTypeOf("function");
     onTerminated?.({ reason: "abort", childPid: 5678, windowsTreeKill: "not-attempted" });
     const termination = activity.find((event) => event.op === "command.terminated");

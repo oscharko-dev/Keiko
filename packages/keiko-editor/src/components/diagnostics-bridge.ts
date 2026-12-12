@@ -99,7 +99,7 @@ export interface MonacoDiagnosticsEditor {
 }
 
 /** An opaque debounce timer handle (a `setTimeout` return value by default). */
-export type DiagnosticsTimerHandle = unknown;
+export type DiagnosticsTimerHandle = unknown; // NOSONAR typescript:S6564 -- an opaque handle, by name
 
 /** Injectable debounce scheduler so the lifecycle is deterministic under test. */
 export interface DiagnosticsScheduler {

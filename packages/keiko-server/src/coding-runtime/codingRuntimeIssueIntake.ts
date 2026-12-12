@@ -205,6 +205,26 @@ function failureCodeFor(
     : "invalid-intent";
 }
 
+// A prior binding guards the issue it names against a changed identity. A request that names
+// another issue is not the prior work, so the prior binding neither refuses nor shapes it (W8).
+function sameIssue(
+  prior: CodingWorkbenchIssueBinding,
+  binding: CodingWorkbenchIssueBinding,
+): boolean {
+  return prior.repositoryId === binding.repositoryId && prior.issueNumber === binding.issueNumber;
+}
+
+function changedSincePrior(
+  prior: CodingWorkbenchIssueBinding | undefined,
+  binding: CodingWorkbenchIssueBinding,
+): boolean {
+  return (
+    prior !== undefined &&
+    sameIssue(prior, binding) &&
+    canonicalise(prior) !== canonicalise(binding)
+  );
+}
+
 function bindingFailure(
   input: AdmissionInput,
   binding: CodingWorkbenchIssueBinding,
@@ -225,9 +245,8 @@ function bindingFailure(
   ) {
     return refused(input, "base-branch", "repository-mismatch");
   }
-  const priorBinding = input.priorBinding ?? input.priorContextBinding;
   if (
-    (priorBinding !== undefined && canonicalise(priorBinding) !== canonicalise(binding)) ||
+    changedSincePrior(input.priorBinding ?? input.priorContextBinding, binding) ||
     (input.request.expectedIssueBindingDigest !== undefined &&
       input.request.expectedIssueBindingDigest !== binding.bindingDigest)
   ) {

@@ -1,3 +1,7 @@
+import {
+  isEverydayGitHubRead,
+  recordEverydayGitHubRead,
+} from "@oscharko-dev/keiko-connector-runtime";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type {
   GitHubReadObservation,
@@ -59,7 +63,9 @@ const GITHUB_READ = defineActivityLogOperation({
         "github-diff-unavailable",
         "github-response-unavailable",
         "invalid-arguments",
+        "github-unavailable",
         "invalid-or-expired-token",
+        "ip-allow-list-blocked",
         "internal",
         "missing-permission",
         "not-github-api",
@@ -68,6 +74,8 @@ const GITHUB_READ = defineActivityLogOperation({
         "redirect-refused",
         "repository-outside-scope",
         "repository-unavailable",
+        "review-page-expired",
+        "search-window-limit",
         "secondary-rate-limit",
         "sso-authorization-required",
         "storage-unavailable",
@@ -75,10 +83,12 @@ const GITHUB_READ = defineActivityLogOperation({
         "tls-untrusted",
         "transport",
         "unknown-operation",
+        "operation-not-supported",
         "unreachable",
         "unsupported-enterprise-server",
       ],
     },
+    scopeMismatchCount: { type: "integer", dataClass: "count", required: false },
     hiddenContentCount: { type: "integer", dataClass: "count", required: true },
     trimmed: { type: "boolean", dataClass: "closed-enum", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -99,6 +109,10 @@ export function recordGitHubRead(
   operation: GitHubReadTool,
   observation: GitHubReadObservation,
 ): void {
+  if (isEverydayGitHubRead(operation)) {
+    recordEverydayGitHubRead(log, correlationId, operation, observation);
+    return;
+  }
   log?.write(
     activityLogEvent(
       GITHUB_READ,

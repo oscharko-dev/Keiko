@@ -1,0 +1,136 @@
+import { explicitStatementKind, isRememberRequest } from "@oscharko-dev/keiko-memory-capture";
+import type { CaptureOutcome } from "@oscharko-dev/keiko-memory-capture";
+import type {
+  ConversationMemoryActionWire,
+  ConversationMemoryResultWire,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { GatewayCallRequest } from "@oscharko-dev/keiko-model-gateway";
+import {
+  CONVERSATION_REMEMBER_MEMORY_OFF_NOTICE,
+  CONVERSATION_REMEMBER_MEMORY_UNAVAILABLE_NOTICE,
+} from "./conversation-prompt.js";
+import type { UiHandlerDeps } from "./deps.js";
+import {
+  memoryEffectivelyEnabled,
+  memoryCaptureDisabledReason,
+  memoryEnablement,
+  memoryTurnEnabled,
+} from "./memory-enablement.js";
+import { logWithdrawnRecall } from "./memory-enablement-log.js";
+import { logExplicitMemoryRemember } from "./memory-explicit-statement-log.js";
+import { guardedModelPort, withAttemptCheck } from "./gateway-attempt-check.js";
+import { UiStoreError } from "./store/errors.js";
+
+interface MemoryTurn {
+  readonly content: string;
+  readonly memory: { readonly enabled?: boolean | undefined } | undefined;
+}
+
+export const CONVERSATION_MEMORY_OFF_NOTICE =
+  "MemoriaViva is switched off. Keiko did not save the requested memory. Tell the person in one short sentence that it was not saved because memory is off.";
+
+export function emptyMemoryResult(enabled: boolean): ConversationMemoryResultWire {
+  return {
+    context: { enabled, text: "", memories: [], budget: { tokens: 0, used: 0 } },
+    actions: [],
+  };
+}
+
+export function memoryForPromptAssembly(
+  deps: UiHandlerDeps,
+  memory: ConversationMemoryResultWire,
+  correlationId: string | undefined,
+): ConversationMemoryResultWire {
+  if (!memory.context.enabled) return memory;
+  const reason = memoryCaptureDisabledReason(deps);
+  if (reason === undefined) return memory;
+  logWithdrawnRecall("assembly", reason, correlationId);
+  return emptyMemoryResult(false);
+}
+
+export function protectMemoryPromptRequest(
+  deps: UiHandlerDeps,
+  memory: ConversationMemoryResultWire,
+  request: GatewayCallRequest,
+): GatewayCallRequest {
+  if (memory.context.memories.length === 0 && !memory.context.profile?.entries.length)
+    return request;
+  const check = (): void => {
+    const reason = memoryCaptureDisabledReason(deps);
+    if (reason === undefined) return;
+    logWithdrawnRecall("provider", reason, request.logContext?.correlationId);
+    throw new UiStoreError(
+      "INVALID_REQUEST",
+      "Memory was switched off. Send your message again.",
+      409,
+    );
+  };
+  check();
+  return withAttemptCheck(request, check);
+}
+
+export function withMemoryPromptAdmission(
+  deps: UiHandlerDeps,
+  memory: ConversationMemoryResultWire | undefined,
+): UiHandlerDeps {
+  if (memory === undefined) return deps;
+  const factory: UiHandlerDeps["modelPortFactory"] = (modelId) => {
+    const model = deps.modelPortFactory(modelId);
+    return model === undefined
+      ? undefined
+      : guardedModelPort(model, (request) => protectMemoryPromptRequest(deps, memory, request));
+  };
+  return { ...deps, modelPortFactory: factory };
+}
+
+export function memoryRequestForRecall<T extends { readonly enabled: boolean }>(
+  deps: UiHandlerDeps,
+  memory: T | undefined,
+): T | undefined {
+  if (memory?.enabled !== true || memoryEffectivelyEnabled(deps)) return memory;
+  return undefined;
+}
+
+export function memoryOffRememberNoticeFor(
+  deps: UiHandlerDeps,
+  request: MemoryTurn,
+): string | undefined {
+  if (!isRememberRequest(request.content)) return undefined;
+  if (!memoryEffectivelyEnabled(deps)) return CONVERSATION_MEMORY_OFF_NOTICE;
+  if (request.memory?.enabled !== true) return CONVERSATION_REMEMBER_MEMORY_OFF_NOTICE;
+  return deps.memoryVault === undefined
+    ? CONVERSATION_REMEMBER_MEMORY_UNAVAILABLE_NOTICE
+    : undefined;
+}
+
+// Undefined admits the statement. A returned list contains the actions for a refusal.
+export function refusedMemoryStatement(
+  deps: UiHandlerDeps,
+  request: MemoryTurn,
+  correlationId: string,
+): ConversationMemoryActionWire[] | undefined {
+  if (memoryOffRememberNoticeFor(deps, request) !== undefined) {
+    logExplicitMemoryRemember("memory-off", correlationId);
+    const { decidedBy } = memoryEnablement(deps);
+    if (request.memory?.enabled === true && (decidedBy === "operator" || decidedBy === "person")) {
+      return [{ kind: "rejected", reason: `memory-off-${decidedBy}`, explicitStatement: true }];
+    }
+    return [];
+  }
+  // Explicit erasure does not use a record in an answer or learn from the request.
+  if (
+    explicitStatementKind(request.content) === "forget" ||
+    memoryTurnEnabled(deps, request.memory)
+  ) {
+    return undefined;
+  }
+  return [];
+}
+
+export function allowMemoryCaptureOutcome(deps: UiHandlerDeps, outcome: CaptureOutcome): boolean {
+  return (
+    outcome.kind === "forget" ||
+    (outcome.kind === "rejected" && outcome.statement === "forget") ||
+    memoryEffectivelyEnabled(deps)
+  );
+}

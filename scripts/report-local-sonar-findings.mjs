@@ -65,12 +65,39 @@ export function sanitizeField(value, fallback) {
   return stripped.length > MAX_FIELD_LENGTH ? `${stripped.slice(0, MAX_FIELD_LENGTH)}…` : stripped;
 }
 
-export function selectFindings(payload, { scope, changed }) {
+/**
+ * Rules the pinned image's built-in "Sonar way comprehensive" still activates and SonarCloud's
+ * profile of the same name does not. SonarCloud dropped `css:S9423` (`!important`) from its CSS
+ * profile on 2026-11-19 and closed that rule's issues on `dev` as removed, so a changed stylesheet
+ * showed findings SonarCloud never reports. Such a finding is left out and counted, never hidden.
+ * A rule is listed only on evidence from SonarCloud's profile API (docs/qa/local-sonar.md).
+ */
+export const RULES_SONARCLOUD_DOES_NOT_ACTIVATE = Object.freeze(["css:S9423"]);
+
+function scopedIssues(payload, { scope, changed }) {
   const touched = new Set(changed);
-  const selectedIssues =
-    scope === SCOPE_CHANGED
-      ? payload.issues.filter((issue) => touched.has(componentPath(issue.component)))
-      : payload.issues;
+  return scope === SCOPE_CHANGED
+    ? payload.issues.filter((issue) => touched.has(componentPath(issue.component)))
+    : payload.issues;
+}
+
+function isCloudInactive(issue, inactive) {
+  return typeof issue.rule === "string" && inactive.includes(issue.rule);
+}
+
+/** The scoped findings of rules SonarCloud does not activate, counted per rule. */
+export function leftOutRules(payload, options, inactive = RULES_SONARCLOUD_DOES_NOT_ACTIVATE) {
+  const counts = new Map();
+  for (const issue of scopedIssues(payload, options)) {
+    if (isCloudInactive(issue, inactive)) counts.set(issue.rule, (counts.get(issue.rule) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function selectFindings(payload, options, inactive = RULES_SONARCLOUD_DOES_NOT_ACTIVATE) {
+  const selectedIssues = scopedIssues(payload, options).filter(
+    (issue) => !isCloudInactive(issue, inactive),
+  );
   return selectedIssues.map((issue) => ({
     rule: sanitizeField(issue.rule, "unknown"),
     severity: sanitizeField(issue.severity, "UNKNOWN"),
@@ -84,7 +111,7 @@ export function selectFindings(payload, { scope, changed }) {
  * Truncation is reported, never silent: a reader who sees 500 findings must be told that the server
  * had more, or they will read a capped list as a complete one.
  */
-export function renderFindings(findings, payload, scope) {
+export function renderFindings(findings, payload, scope, leftOut = new Map()) {
   const lines = findings.map(
     (finding) =>
       `  ${finding.severity} ${finding.rule}  ${finding.path}:${String(finding.line)}\n    ${finding.message}`,
@@ -99,7 +126,11 @@ export function renderFindings(findings, payload, scope) {
   const note = capped
     ? `\nlocal-sonar: NOTE - the server holds ${String(total)} finding(s); only ${String(payload.issues.length)} were fetched.`
     : "";
-  return [header, ...lines].join("\n") + note;
+  const leftOutLines = [...leftOut].map(
+    ([rule, count]) =>
+      `local-sonar: left out ${String(count)} finding(s) of ${sanitizeField(rule, "unknown")}, a rule SonarCloud's profile does not activate.`,
+  );
+  return [header, ...lines, ...leftOutLines].join("\n") + note;
 }
 
 function changedFiles(raw) {
@@ -137,7 +168,8 @@ export function runLocalSonarReport(io = {}) {
       : changedFilesFromJson(changedJson);
   const payload = parseIssuePayload(io.input ?? "");
   const findings = selectFindings(payload, { scope, changed });
-  (io.log ?? writeOut)(renderFindings(findings, payload, scope));
+  const leftOut = leftOutRules(payload, { scope, changed });
+  (io.log ?? writeOut)(renderFindings(findings, payload, scope, leftOut));
   const truncated = isTruncated(payload);
   const indeterminate = truncatedVerdictIsIndeterminate(payload, scope, changed);
   return { findings, indeterminate, truncated };

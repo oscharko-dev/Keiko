@@ -212,7 +212,7 @@ not the predeclared repeated comparison or a campaign closeout.
 
 No fixed wall-clock push deadline overrides required checks. Avoid accumulating unrelated repairs
 in one increment. Product fixes declare their actual release impact. Required CI is the final full
-matrix; it is not the local test loop. Only `oscharko` may authorize and execute integration into
+matrix; it is not the local test loop. Only `oscharko` and `HendrikD2005` may authorize and execute integration into
 `dev`, including enabling native auto-merge. An agent acting under that account still requires the
 owner's explicit authorization. On 2026-10-17 the owner authorized bounded closeout of PR #4039,
 protected integration into `dev`, a post-merge smoke and release 1.2.4, conditional on green checks

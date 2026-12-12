@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildGitCiReadArgv, GIT_CI_READ_KINDS } from "./git-ci-read-argv.js";
+import {
+  buildGitCiReadArgv,
+  GIT_CI_READ_KINDS,
+} from "../../../tests/support/github-cli-regression/test-support/ci-argv.test-support.js";
 
 const TARGET = {
   ownerAndRepo: "owner/repo",

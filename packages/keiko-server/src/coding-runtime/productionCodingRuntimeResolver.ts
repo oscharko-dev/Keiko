@@ -254,7 +254,7 @@ export interface ProductionCodingRuntimeResolverInput {
   readonly editorAgentClient: ProductionManagedWorktreeToolInput["editorAgentClient"];
   readonly serverRuntimeChangeset?: ProductionManagedWorktreeToolInput["serverRuntimeChangeset"];
   readonly verificationRunner: ProductionManagedWorktreeToolInput["verificationRunner"];
-  readonly commandRunner?: ProductionManagedWorktreeToolInput["commandRunner"] | undefined;
+  readonly commandRunner?: ProductionManagedWorktreeToolInput["commandRunner"];
   readonly confirmationConsumer?: CodingRuntimeStartConfirmationConsumer | undefined;
   readonly authorityRegistry?: EditorAgentAuthorityRegistry | undefined;
   readonly runtimeMutationLeaseBroker?:
@@ -265,9 +265,8 @@ export interface ProductionCodingRuntimeResolverInput {
    * diff is read verbatim there and no other is (PR #3876 review).
    */
   readonly materializedPatches?: ProductionManagedWorktreeToolInput["materializedPatches"];
-  readonly gatewayEgress?: ProductionManagedWorktreeToolInput["gatewayEgress"] | undefined;
-  readonly childModelPortFactory?:
-    ProductionManagedWorktreeToolInput["childModelPortFactory"] | undefined;
+  readonly gatewayEgress?: ProductionManagedWorktreeToolInput["gatewayEgress"];
+  readonly childModelPortFactory?: ProductionManagedWorktreeToolInput["childModelPortFactory"];
   /**
    * The PROVIDER model id a read-only child agent runs on (#2387). Resolved per run because the
    * coding-safe gateway profile can change while the server is up. This is deliberately NOT the
@@ -278,7 +277,7 @@ export interface ProductionCodingRuntimeResolverInput {
    */
   readonly childModelId?: (() => string | undefined) | undefined;
   /** Explicit hermetic-test seam for the research transport. Production never supplies this. */
-  readonly researchFetchImpl?: ProductionManagedWorktreeToolInput["researchFetchImpl"] | undefined;
+  readonly researchFetchImpl?: ProductionManagedWorktreeToolInput["researchFetchImpl"];
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly resolveWorkspaceRootAccess: (requestedRoot: string) => WorkspaceRootAccess | undefined;
   /**

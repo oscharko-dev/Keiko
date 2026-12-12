@@ -6,20 +6,38 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
 import { migrateJourneyOutcomeProjection } from "./journeyOutcomeMigration.js";
 import {
+  GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+  PENDING_SCRUBS_TABLE_SQL,
+  beginGroundedMemoryPurge,
+  finishGroundedMemoryPurge,
+  resumeGroundedMemoryScrub,
+} from "./groundedMemoryPurge.js";
+import {
   CHAT_DOCUMENT_HISTORY_SEARCH_SCHEMA,
   CHAT_HISTORY_SEARCH_SCHEMA,
 } from "./chatHistorySearchSchema.js";
 import {
   migrateLegacyProjectManifests,
   migrateWorkspaceRootObjectIdentities,
+  repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 87;
+export const SCHEMA_VERSION = 94;
+
+// The schema that introduced workspace manifests; a store at or beyond it may hold the manifest
+// without roots that an upgrade from an older schema used to leave behind.
+const LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION = 15;
 
 interface Migration {
   readonly version: number;
   readonly sql: string;
   readonly apply?: (db: DatabaseSync, activityLog?: ServerLogSink) => void;
+  /**
+   * Runs inside the transaction like `apply` and returns what must happen only once the transaction
+   * has committed (a log line that states a finished fact, a WAL checkpoint). A failed migration
+   * runs none of it.
+   */
+  readonly applyDeferred?: (db: DatabaseSync, activityLog?: ServerLogSink) => () => void;
   /**
    * The migration rebuilds a table that other tables reference by foreign key. Under enforced
    * foreign keys its `DROP TABLE` would cascade-delete every child row, so the runner follows
@@ -3684,6 +3702,82 @@ export const MIGRATIONS: readonly Migration[] = [
       WHERE CASE WHEN json_valid(jira_state_json)
         THEN json_type(jira_state_json, '$.github') = 'object' ELSE FALSE END;`,
   },
+  {
+    version: 88,
+    // Historical fingerprint used by earlier GitHub review preview builds.
+    sql: `ALTER TABLE chat_tool_mutations ADD COLUMN github_review_history_fingerprint TEXT
+      CHECK (github_review_history_fingerprint IS NULL OR
+        (length(github_review_history_fingerprint) BETWEEN 66 AND 81 AND github_review_history_fingerprint NOT GLOB '*[^0-9a-f:]*'));`,
+  },
+  {
+    version: 89,
+    // A native creation acknowledgement binds the exact receipt to its dispatch. A history
+    // fingerprint cannot establish which client made a concurrent write.
+    sql: `ALTER TABLE chat_tool_mutations DROP COLUMN github_review_history_fingerprint;
+      ALTER TABLE chat_tool_mutations ADD COLUMN github_native_effect_id INTEGER
+        CHECK (github_native_effect_id IS NULL OR github_native_effect_id BETWEEN 1 AND 9007199254740991);`,
+  },
+  {
+    version: 90,
+    // Keep provider-specific receipt data with the owning invocation and preserve the shared
+    // journal shape. Retain acknowledgements already saved by V89 installations.
+    sql: `CREATE TABLE chat_tool_github_receipts (
+      invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE,
+      native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991)
+    ) STRICT;
+    INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
+      SELECT invocation_id, github_native_effect_id FROM chat_tool_mutations
+      WHERE github_native_effect_id IS NOT NULL AND source_kind = 'configured-mcp'
+        AND server_name = 'keiko-github' AND protocol_outcome = 'success';
+    ALTER TABLE chat_tool_mutations DROP COLUMN github_native_effect_id;`,
+  },
+  {
+    version: GROUNDED_MEMORY_PURGE_SCHEMA_VERSION,
+    // #4215: a grounded answer is no longer stored with the memory result of its turn. Remove what
+    // rows written before this version already hold. The one new table records a scrub of the
+    // store files that is still owed, so a later open can finish it.
+    sql: PENDING_SCRUBS_TABLE_SQL,
+    applyDeferred: (db, activityLog): (() => void) => {
+      const result = beginGroundedMemoryPurge(db);
+      return (): void => {
+        finishGroundedMemoryPurge(db, result, activityLog);
+      };
+    },
+  },
+  {
+    version: 92,
+    // Archive a completed attempt and its private receipt together when a later turn repeats it.
+    sql: `ALTER TABLE chat_tool_github_receipts RENAME TO chat_tool_github_receipts_v90;
+      CREATE TABLE chat_tool_github_receipts (
+        invocation_id TEXT PRIMARY KEY NOT NULL REFERENCES chat_tool_mutations(invocation_id) ON DELETE CASCADE ON UPDATE CASCADE,
+        native_effect_id INTEGER NOT NULL CHECK (native_effect_id BETWEEN 1 AND 9007199254740991),
+        native_resource_number INTEGER CHECK (native_resource_number IS NULL OR native_resource_number BETWEEN 1 AND 9007199254740991)
+      ) STRICT;
+      INSERT INTO chat_tool_github_receipts (invocation_id, native_effect_id)
+        SELECT invocation_id, native_effect_id FROM chat_tool_github_receipts_v90;
+      DROP TABLE chat_tool_github_receipts_v90;`,
+  },
+  {
+    version: 93,
+    // #4214: keep a closed origin on new learning marks. Earlier chat rows and vault records
+    // are preserved. A missing origin on a historical mark is allowed.
+    sql: `ALTER TABLE chat_messages ADD COLUMN memory_learning_source TEXT
+      CHECK (memory_learning_source IS NULL OR memory_learning_source IN (
+        'plain', 'knowledge-pod', 'connected-folder', 'hybrid', 'tool', 'attachment',
+        'voice', 'coding', 'editor-context', 'git-description', 'workflow'
+      ));`,
+  },
+  {
+    version: 94,
+    // #4214: the person's switch and a durable block on pending learning. Keep the mark so a
+    // pending forget can still be replayed. Existing rows and preferences keep their values.
+    sql: `CREATE TABLE memory_person_setting (
+      id TEXT PRIMARY KEY NOT NULL CHECK (id = 'person'),
+      enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    ) STRICT;
+    ALTER TABLE chat_messages ADD COLUMN memory_learning_suppressed INTEGER NOT NULL DEFAULT 0
+      CHECK (memory_learning_suppressed IN (0, 1));`,
+  },
 ];
 
 function currentUserVersion(db: DatabaseSync): number {
@@ -3703,7 +3797,6 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
     throw new UiStoreSchemaVersionError(start, SCHEMA_VERSION);
   }
   const pending = MIGRATIONS.filter((m) => m.version > start);
-  if (pending.length === 0) return;
   // Wrap the caller's sink so any migration write that throws is best-effort — a failing sink
   // must not roll back a schema migration that already ran. The `store.opened` event has this
   // same "fail-closed on database, best-effort on sink" contract in `emitUiStoreOpenedEvent`;
@@ -3723,6 +3816,18 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
             }
           },
         };
+  if (pending.length > 0) applyPending(db, pending, safeLog);
+  if (start >= LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION) repairOrphanWorkspaceManifests(db, safeLog);
+  // The open that migrates to the purge version scrubs the store files itself. Every later open
+  // finishes a scrub that one still owes.
+  if (start >= GROUNDED_MEMORY_PURGE_SCHEMA_VERSION) resumeGroundedMemoryScrub(db, safeLog);
+}
+
+function applyPending(
+  db: DatabaseSync,
+  pending: readonly Migration[],
+  safeLog: ServerLogSink | undefined,
+): void {
   const rebuilds = pending.some((m) => m.rebuildsReferencedTable === true);
   // What the store already violates before anything changes: a rebuild must not add to it.
   const violationsBefore = rebuilds ? foreignKeyViolationCounts(db) : undefined;
@@ -3746,10 +3851,13 @@ function applyInTransaction(
   violationsBefore: ForeignKeyViolationCounts | undefined,
 ): void {
   db.exec("BEGIN");
+  const afterCommit: (() => void)[] = [];
   try {
     for (const m of pending) {
       db.exec(m.sql);
       m.apply?.(db, safeLog);
+      const deferred = m.applyDeferred?.(db, safeLog);
+      if (deferred !== undefined) afterCommit.push(deferred);
       setUserVersion(db, m.version);
     }
     if (violationsBefore !== undefined) assertNoNewForeignKeyViolations(db, violationsBefore);
@@ -3758,6 +3866,7 @@ function applyInTransaction(
     db.exec("ROLLBACK");
     throw error;
   }
+  for (const run of afterCommit) run();
 }
 
 function foreignKeysEnabled(db: DatabaseSync): boolean {

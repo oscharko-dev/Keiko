@@ -1,4 +1,5 @@
 import type { ChatToolReadGrantView } from "@oscharko-dev/keiko-contracts";
+import { isServerQuestionAfterApprovedCall } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-server-question";
 import type {
   ChatMessage,
   ChatToolExchange,
@@ -8,13 +9,21 @@ import type {
   DesktopChatStreamWriteApprovalEvent,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 
+/** A pending card follows its own event; an approved call gives way only to the server's question. */
+function replacesApproval(
+  current: NonNullable<ChatToolExchange["approval"]>,
+  next: DesktopChatStreamWriteApprovalEvent["data"]["approval"],
+): boolean {
+  return current.state === "pending" || isServerQuestionAfterApprovedCall(current, next);
+}
 function mergeExchange(
   exchanges: readonly ChatToolExchange[],
   event: DesktopChatStreamWriteApprovalEvent["data"],
 ): readonly ChatToolExchange[] {
   const current = exchanges.find((entry) => entry.call.id === event.call.id);
   if (current?.result !== undefined || current?.mutationOutcome !== undefined) return exchanges;
-  if (current?.approval !== undefined && current.approval.state !== "pending") return exchanges;
+  if (current?.approval !== undefined && !replacesApproval(current.approval, event.approval))
+    return exchanges;
   const next = { ...current, call: event.call, approval: event.approval };
   return current === undefined
     ? [...exchanges, next]

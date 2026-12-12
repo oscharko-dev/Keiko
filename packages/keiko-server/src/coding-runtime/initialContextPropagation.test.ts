@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { deferred } from "../_support.js";
 import { createOpenCodeHttpClient } from "./opencodeHttpClient.js";
 import { normalizeOpenCodeSafeActivityHistory } from "./opencodeSafeActivity.js";
 import { createExplicitSkillInvocationTracker } from "./explicitSkillInvocation.js";
@@ -11,6 +12,7 @@ import {
 } from "./productionCodingRuntimePorts.js";
 import type { CodexRuntimeControl } from "./codexRuntimeComposition.js";
 import type { ProductionRuntimeTurnPort } from "./productionCodingRuntimePorts.js";
+import { resolveCodingRuntimeInitialContext } from "./productionCodingRuntimeHost.js";
 import type { OpenCodeRunPort } from "./opencodeRuntimeComposition.js";
 
 const SKILL = "skl_repo-structure-summary@1";
@@ -40,7 +42,9 @@ function fixture(): {
   });
   const runPort: OpenCodeRunPort = {
     submitTask: async (_runId, text, initialContext): Promise<boolean> => {
-      await client.promptAsync("ses_safe", text, { initialContext });
+      await client.promptAsync("ses_safe", text, {
+        initialContext: resolveCodingRuntimeInitialContext(initialContext),
+      });
       expect(tracker.consume(SKILL)).toBe(false);
       return true;
     },
@@ -80,6 +84,42 @@ function history(parts: readonly TextPart[]): readonly Record<string, unknown>[]
 }
 
 describe("initial context transport", () => {
+  it("resolves live context after the Codex thread starts", async () => {
+    const thread = deferred<Awaited<ReturnType<CodexRuntimeControl["startThread"]>>>();
+    const startThread = vi.fn<CodexRuntimeControl["startThread"]>(() => thread.promise);
+    const startTurn = vi.fn<CodexRuntimeControl["startTurn"]>(() =>
+      Promise.resolve({ ok: true, turnId: "turn-1" }),
+    );
+    const unavailable = (): Promise<{ readonly ok: false; readonly code: "unavailable" }> =>
+      Promise.resolve({ ok: false, code: "unavailable" });
+    const control: CodexRuntimeControl = {
+      startBrowserLogin: unavailable,
+      startDeviceLogin: unavailable,
+      cancelLogin: unavailable,
+      logout: unavailable,
+      consumeNavigation: () => undefined,
+      startThread,
+      startTurn,
+      interruptTurn: unavailable,
+      terminalStatus: () => undefined,
+    };
+    const port = createCodexRuntimeTurnPort(control);
+    let enabled = true;
+    const context = vi.fn(() => (enabled ? CONTEXT : "Repository instructions"));
+
+    const submitted = port.submitTurn("run-1", INTENT, context);
+    expect(startThread).toHaveBeenCalledOnce();
+    expect(context).not.toHaveBeenCalled();
+    enabled = false;
+    thread.resolve({ ok: true, threadId: "thread-1" });
+
+    await expect(submitted).resolves.toBe(true);
+    expect(startTurn.mock.calls.map((call) => call[2])).toEqual([
+      `${INTENT}\n\nRepository instructions`,
+    ]);
+    expect(context).toHaveBeenCalledOnce();
+  });
+
   it("tracks a real human skill mention once while the Codex text-only fallback receives context", async () => {
     const tracker = createExplicitSkillInvocationTracker({ has: (id) => id === SKILL });
     const recognized: boolean[] = [];

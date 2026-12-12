@@ -96,8 +96,6 @@ function makeSession(overrides: Partial<ChatSessionApi> = {}): ChatSessionApi {
     setMemoryBudgetTokens: vi.fn(),
     latestMemory: undefined,
     clearLatestMemory: vi.fn(),
-    acceptMemoryCandidate: vi.fn(),
-    rejectMemoryCandidate: vi.fn(),
     forgetMemoryAction: vi.fn(),
     lastSentDocuments: [],
     ...overrides,
@@ -1189,6 +1187,8 @@ describe("useChatSession sendStatus lifecycle (Issue #152)", () => {
         clientTurnId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
         content: "ground plural scope",
         modelId: "example-chat-model",
+        uiLanguage: "en",
+        githubReviewPublication: undefined,
         memory: {
           enabled: true,
           budgetTokens: 1200,

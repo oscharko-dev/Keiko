@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyGitRemoteFailure } from "./classify.js";
 import {
+  createGitConnectorFetchRunner,
   createGitProcessRunner,
   defaultGitNetworkProcessRunner,
   defaultGitProcessRunner,
@@ -72,6 +73,23 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
+});
+
+describe("connector credential fetch runner", () => {
+  it("refuses push before the credential-bearing spawn", async () => {
+    let dispatches = 0;
+    const fetch = createGitConnectorFetchRunner([], () => {
+      dispatches += 1;
+      throw new Error("unexpected credential-bearing spawn");
+    });
+    const result = await fetch([...GIT_BASE_ARGS, "-C", root, "push", "origin", "HEAD"], {
+      cwd: root,
+      maxBytes: 1024,
+      timeoutMs: 1000,
+    });
+    expect(result).toMatchObject({ exitCode: 128, refusal: "config-override" });
+    expect(dispatches).toBe(0);
+  });
 });
 
 describe("createGitProcessRunner", () => {

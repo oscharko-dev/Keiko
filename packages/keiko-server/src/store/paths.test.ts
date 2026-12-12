@@ -2,7 +2,12 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { assertUiDbOutsideProject, resolveUiDbPath, UiStoreError } from "./index.js";
+import {
+  assertUiDbOutsideProject,
+  resolveUiDbPath,
+  uiDbOverlapsProject,
+  UiStoreError,
+} from "./index.js";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -222,5 +227,38 @@ describe("UI DB runtime-state exception on darwin", () => {
     expectCode(() => {
       assertUiDbOutsideProject(join(project, ".KEIKO", "x.db"), project);
     }, "INVALID_REQUEST");
+  });
+});
+
+describe("uiDbOverlapsProject", () => {
+  it.each([
+    ["the database inside the project", "repo", join("repo", "state", "keiko-ui.db"), true],
+    [
+      "the project inside the database's folder",
+      join("app-data", "repo"),
+      join("app-data", "keiko-ui.db"),
+      true,
+    ],
+    [
+      "the database under the project's .keiko runtime root",
+      "repo",
+      join("repo", ".keiko", "ui", "keiko-ui.db"),
+      false,
+    ],
+    ["disjoint folders", "repo", join("app-data", "keiko-ui.db"), false],
+  ])("answers %s as the assertion does", (_name, project, database, overlaps) => {
+    const root = makeTempDir();
+    const projectPath = join(root, project);
+    const dbPath = join(root, database);
+    expect(uiDbOverlapsProject(dbPath, projectPath)).toBe(overlaps);
+    const asserted = (): void => {
+      assertUiDbOutsideProject(dbPath, projectPath);
+    };
+    if (overlaps) expectCode(asserted, "INVALID_REQUEST");
+    else expect(asserted).not.toThrow();
+  });
+
+  it.each([undefined, ""])("answers no overlap without a configured database (%j)", (dbPath) => {
+    expect(uiDbOverlapsProject(dbPath, makeTempDir())).toBe(false);
   });
 });

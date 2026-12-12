@@ -11,6 +11,8 @@
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   GitDeliveryApprovalRequirement,
+  GitDeliveryBlockReason,
+  GitPreflightFindingCode,
   GitDeliveryProtectedBranchConstraint,
   GitDeliveryPushInputs,
   GitDeliveryRepoPolicyPack,
@@ -32,26 +34,25 @@ import {
   type GitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools";
 import { createNodeGitPublishAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import { createGitHubPushPreparation } from "./githubPushPreparation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
 import type { GitDeliveryTrustedPolicyPacks } from "./actionSheetProjection.js";
+import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import type {
   GitDeliveryBranchProtectionReader,
   GitDeliverySignatureRequirement,
 } from "./branchProtectionPreflight.js";
 import {
-  defaultGitDeliveryActionId,
   gitDeliveryMutationResponse,
   gitDeliveryTerminationHandler,
+  logGitDeliveryMutationFailure,
   logGitDeliveryNoSpawnRefusal,
-  logGitDeliveryPreconditionFailure,
   logGitDeliveryUpstreamTrackingFailed,
-  recordGitDeliveryLifecycle,
-  readWorktreeSnapshotFor,
+  executeRemoteDelivery,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
-import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPreparation.js";
 
@@ -120,10 +121,14 @@ export interface GitDeliveryPublishSeams {
   readonly now?: (() => number) | undefined;
   readonly newActionId?: (() => string) | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
+  readonly beforeUpstreamTracking?: (() => boolean) | undefined;
   // Set by the route alongside `beforeRemoteDispatch` when that guard is the continuity re-check. A
   // denial replaces the adapter's synthetic failure with a typed blocked authority-denied ledger/log
   // outcome; it never suppresses the terminal audit record.
   readonly authorityDenialCapture?: GitDeliveryAuthorityContinuityDenialCapture | undefined;
+  // The push addresses the person approved; the push is refused as `destination-changed` when the
+  // read that decides where Git pushes finds others (#4615).
+  readonly reviewedPushUrls?: readonly string[] | undefined;
 }
 
 function authorityGuardedPublishAdapter(
@@ -146,6 +151,7 @@ function authorityGuardedPublishAdapter(
 
 function publishAdapterFor(
   workspace: WorkspaceInfo,
+  deps: Parameters<typeof createGitHubPushPreparation>[0],
   seams: GitDeliveryPublishSeams,
   now: () => number,
   correlationId: string | undefined,
@@ -156,7 +162,20 @@ function publishAdapterFor(
     workspace,
     processEnv: process.env,
     now,
+    ...(seams.beforeRemoteDispatch === undefined
+      ? {}
+      : { beforeRemoteDispatch: seams.beforeRemoteDispatch }),
+    beforeUpstreamTracking: seams.beforeUpstreamTracking,
+    prepareConnectedPush: createGitHubPushPreparation(deps, {
+      workspace,
+      correlationId,
+      current: seams.beforeRemoteDispatch,
+      reviewedPushUrls: seams.reviewedPushUrls,
+    }),
     onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
+    onPreparationFailure: (error): void => {
+      logGitDeliveryMutationFailure(activityLog, "push", "dispatch", error, correlationId);
+    },
     onUpstreamTrackingFailure: (): void => {
       logGitDeliveryUpstreamTrackingFailed(activityLog, correlationId);
     },
@@ -181,63 +200,32 @@ function pushInputsOf(command: GitPushCommand): GitDeliveryPushInputs {
  * HTTP body. Evidence is appended best-effort BEFORE the caller responds, for allowed AND blocked
  * attempts.
  */
-export async function executeGovernedPublish(
+export function executeGovernedPublish(
   command: GitPushCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor">,
+  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> &
+    Parameters<typeof createGitHubPushPreparation>[0],
   seams: GitDeliveryPublishSeams,
   correlationId: string | undefined,
 ): Promise<GitPublishLifecycleResult> {
-  const now = seams.now ?? Date.now;
-  const activityLog = seams.activityLog ?? processServerLogSink();
-  let snapshot: GitWorktreeSnapshot;
-  try {
-    snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
-  } catch (error) {
-    // Mirrors executeGovernedMutation's precondition line: the read-only snapshot step is the
-    // only thing that can throw here (the gateway never does), and it used to throw uncaught,
-    // leaving a failed push with NO activity-log evidence at all — the route's own `catch {}`
-    // (pushRoutes.ts) swallowed it into a content-free 409 with nothing in server.log to explain
-    // it. Reuses the local mutation path's logger rather than minting a second one; `actionKind`
-    // (`push`) is what tells the two apart in one vocabulary.
-    logGitDeliveryPreconditionFailure(activityLog, "push", error, correlationId);
-    throw error;
-  }
-  const adapter = authorityGuardedPublishAdapter(
-    publishAdapterFor(workspace, seams, now, correlationId),
-    seams.beforeRemoteDispatch,
-    activityLog,
+  return executeRemoteDelivery(
+    workspace,
+    deps,
+    seams,
     correlationId,
-  );
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK);
-  const newActionId =
-    seams.newActionId ?? ((): string => defaultGitDeliveryActionId(command, now()));
-  const result = await runGitPublish(
-    { command, approval },
-    {
-      adapter,
-      snapshot,
-      ...(packs.orgPack !== undefined ? { orgPolicyPack: packs.orgPack } : {}),
-      ...(packs.repoPack !== undefined ? { repoPolicyPack: packs.repoPack } : {}),
-      now,
-      newActionId,
+    command,
+    KEIKO_DEFAULT_PUBLISH_POLICY_PACK,
+    ({ snapshot, policy, activityLog }): Promise<GitPublishLifecycleResult> => {
+      const adapter = authorityGuardedPublishAdapter(
+        publishAdapterFor(workspace, deps, seams, policy.now, correlationId),
+        seams.beforeRemoteDispatch,
+        activityLog,
+        correlationId,
+      );
+      return runGitPublish({ command, approval }, { adapter, snapshot, ...policy });
     },
   );
-  // Replace the adapter's synthetic aborted result with the true terminal governance outcome when
-  // continuity refused dispatch. The client receives the captured 403; the ledger retains the matching
-  // blocked / authority-denied / policy-forbidden fact.
-  recordGitDeliveryLifecycle({
-    deps,
-    result: result.lifecycle,
-    snapshot,
-    repoId: workspace.root,
-    now,
-    activityLog,
-    correlationId,
-    authorityDenied: seams.authorityDenialCapture?.result !== undefined,
-  });
-  return result;
 }
 
 // ─── Read-only preview projection ────────────────────────────────────────────────────────────────
@@ -260,10 +248,10 @@ export interface GitDeliveryPushPreviewBody {
   // the user even submits.
   readonly forceBlocked: boolean;
   readonly signatureRequirement: GitDeliverySignatureRequirement;
-  readonly preflightBlockingCodes: readonly string[];
+  readonly preflightBlockingCodes: readonly GitPreflightFindingCode[];
   readonly preflightAdvisoryCodes: readonly string[];
   readonly policyOutcome: string;
-  readonly policyBlockReason?: string;
+  readonly policyBlockReason?: GitDeliveryBlockReason;
 }
 
 function signatureAdvisoryCodes(requirement: GitDeliverySignatureRequirement): readonly string[] {
@@ -314,6 +302,20 @@ export function buildGitDeliveryPushPreview(
     policyOutcome: effective.outcome,
     ...(effective.outcome === "blocked" ? { policyBlockReason: effective.blockReason } : {}),
   };
+}
+
+/**
+ * The refusal a governed push would meet before it dispatches — a blocking preflight finding, then
+ * a policy block — or undefined: the preview's verdict, against the same trusted packs.
+ */
+export function governedPublishRefusal(
+  command: GitPushCommand,
+  snapshot: GitWorktreeSnapshot,
+  seams: Pick<GitDeliveryPublishSeams, "policyPacks">,
+): GitPreflightFindingCode | GitDeliveryBlockReason | undefined {
+  const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PUBLISH_POLICY_PACK);
+  const preview = buildGitDeliveryPushPreview(command, snapshot, packs);
+  return preview.preflightBlockingCodes[0] ?? preview.policyBlockReason;
 }
 
 // ─── Execute response projection ─────────────────────────────────────────────────────────────────

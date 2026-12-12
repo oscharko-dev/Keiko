@@ -200,10 +200,10 @@ export interface DependencyBootstrapDeps {
    */
   readonly consumer?: VerificationDependencyConsumer | undefined;
   readonly signal?: AbortSignal | undefined;
-  readonly resolveExecutable?: RunCommandDeps["resolveExecutable"] | undefined;
-  readonly onTerminated?: RunCommandDeps["onTerminated"] | undefined;
-  readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"] | undefined;
-  readonly platform?: RunCommandDeps["platform"] | undefined;
+  readonly resolveExecutable?: RunCommandDeps["resolveExecutable"];
+  readonly onTerminated?: RunCommandDeps["onTerminated"];
+  readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"];
+  readonly platform?: RunCommandDeps["platform"];
   // Starts the registry egress proxy the install runs behind; tests inject their own.
   readonly startEgressProxy?: (() => Promise<RegistryEgressProxy>) | undefined;
   readonly onFailure?:

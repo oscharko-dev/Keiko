@@ -172,6 +172,7 @@ export interface ConsolidationOptions {
   // `state: "canceled"` and the partial results accumulated so far. Polled at most once per
   // cluster so the cancellation cost is bounded by the cluster count, not by cluster size.
   readonly cancellationSignal?: () => boolean;
+  // Stored proposals never enter clustering, relationship discovery or model summaries.
   readonly includeStatuses?: readonly MemoryStatus[];
   readonly embeddingFor?: (memoryId: MemoryId) => ConsolidationEmbedding | undefined;
   readonly accessStatsFor?: (memoryId: MemoryId) => ConsolidationAccessStat | undefined;

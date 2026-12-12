@@ -87,7 +87,7 @@ export interface SafeMarkdownProps {
   readonly openRepositoryReference?: OpenRepositoryReference | undefined;
   readonly citationPreview?: CitationPreviewController | undefined;
   readonly streaming?: boolean | undefined;
-  readonly trailing?: ReactNode | undefined;
+  readonly trailing?: ReactNode;
   readonly richContent?: SafeMarkdownRichContent | undefined;
 }
 
@@ -240,7 +240,7 @@ function HighlightedCodeBlock({
   readonly language: string | undefined;
   readonly codeClass: string | undefined;
   readonly long: boolean;
-  readonly trailing?: ReactNode | undefined;
+  readonly trailing?: ReactNode;
 }): ReactNode {
   // GEN-PERF-CHAT-010 — highlightLines tokenises the whole code block; keying the memo on the
   // immutable [text, language] source keeps it a once-per-block cost instead of re-running on every
@@ -293,7 +293,7 @@ function PlainCodeBlock({
   readonly language: string | undefined;
   readonly codeClass: string | undefined;
   readonly long: boolean;
-  readonly trailing?: ReactNode | undefined;
+  readonly trailing?: ReactNode;
 }): ReactNode {
   const t = useTranslate();
   return (
@@ -813,6 +813,20 @@ function renderInlineCode(
   );
 }
 
+function linkLabel(node: SafeMarkdownNode): ReactNode {
+  return (
+    node.children?.map((part) =>
+      part.kind === "inline-code" ? (
+        <code key={part.start ?? part.text} className="sm-inline-code">
+          {part.text}
+        </code>
+      ) : (
+        part.text
+      ),
+    ) ?? node.text
+  );
+}
+
 function renderInlineNode(
   node: SafeMarkdownNode,
   key: string,
@@ -844,7 +858,7 @@ function renderInlineNode(
     case "link":
       return (
         <a key={key} href={node.href} className="sm-link" rel="noopener noreferrer" target="_blank">
-          {node.text}
+          {linkLabel(node)}
           {/* target="_blank" is invisible to screen readers — announce the context
               switch in the accessible name without changing the visual layout (C316). */}
           <span className="sr-only"> (opens in new tab)</span>
@@ -1156,7 +1170,7 @@ export interface SafeMarkdownBoundaryProps {
   readonly openRepositoryReference?: OpenRepositoryReference | undefined;
   readonly citationPreview?: CitationPreviewController | undefined;
   readonly streaming?: boolean | undefined;
-  readonly trailing?: ReactNode | undefined;
+  readonly trailing?: ReactNode;
   readonly richContent?: SafeMarkdownRichContent | undefined;
 }
 

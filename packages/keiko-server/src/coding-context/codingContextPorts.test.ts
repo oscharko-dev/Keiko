@@ -1,13 +1,16 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 
-import {
-  createGitHubCodeContextApiPort,
-  GitHubCodeContextPortError,
-} from "./githubCodeContextPort.js";
+import { createGitHubCodeContextApiPort } from "./github-cli-regression/_support.js";
+import { GitHubCodeContextPortError } from "./githubCodeContextPort.js";
+import { contentFreeWorkspaceFor } from "./githubIssueReaderAuthorization.js";
 import { createGovernedJiraCodeContextHttpPort } from "./jiraCodeContextPort.js";
 import { GOVERNED_GIT_REMOTE_SANDBOX_POLICY, type SpawnFn } from "@oscharko-dev/keiko-tools";
+import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import type { AtlassianHttpBodyPort } from "@oscharko-dev/keiko-connectors";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-contracts";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
@@ -47,7 +50,38 @@ function githubPortWith(
 
 const READ_ARGV: readonly string[] = ["api", "repos/oscharko-dev/Keiko/issues/1"];
 
+function writeGhStub(root: string, directory: string, source: string): string {
+  const bin = join(root, directory);
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '{"source":"${source}"}'\n`, { mode: 0o700 });
+  return bin;
+}
+
 describe("github code context port", () => {
+  it("runs the historical GitHub CLI fixture with the composed environment", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "coding-context-env-")));
+    try {
+      const injectedBin = writeGhStub(root, "injected-bin", "injected");
+      vi.stubEnv("PATH", writeGhStub(root, "ambient-bin", "ambient"));
+      const repositoryRoot = join(root, "project");
+      const home = join(root, "home");
+      mkdirSync(repositoryRoot);
+      mkdirSync(home);
+      const port = createGitHubCodeContextApiPort({
+        workspace: contentFreeWorkspaceFor(repositoryRoot),
+        processEnv: { GH_TOKEN: "test-injected-token", HOME: home, PATH: injectedBin },
+        spawn: nodeSpawnFn,
+      });
+
+      await expect(port.readJson(["api", "repos/example/project/issues/1"])).resolves.toEqual({
+        source: "injected",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("threads read correlation to termination evidence and cancels before spawning", async () => {
     const events: ServerLogEvent[] = [];
     let spawned = 0;
@@ -67,7 +101,7 @@ describe("github code context port", () => {
     });
     await expect(
       port.readJson(READ_ARGV, { signal: AbortSignal.abort(), correlationId: "read-cancelled" }),
-    ).rejects.toMatchObject({ code: "gh-failed" });
+    ).rejects.toMatchObject({ code: "connector-unavailable" });
     expect(spawned).toBe(0);
     expect(events.find((event) => event.op === "coding-context.github.read")).toMatchObject({
       errorKind: "cancelled",
@@ -124,7 +158,7 @@ describe("github code context port", () => {
       [],
     ];
     for (const argv of denied) {
-      await expect(port.readJson(argv)).rejects.toMatchObject({ code: "gh-denied" });
+      await expect(port.readJson(argv)).rejects.toMatchObject({ code: "connector-denied" });
     }
     expect(spawned).toBe(0);
   });
@@ -138,7 +172,9 @@ describe("github code context port", () => {
 
     const badJson = githubPortWith(((..._args: readonly unknown[]) =>
       fakeChild(0, "not json {{{")) as unknown as SpawnFn);
-    await expect(badJson.readJson(READ_ARGV)).rejects.toMatchObject({ code: "gh-invalid-json" });
+    await expect(badJson.readJson(READ_ARGV)).rejects.toMatchObject({
+      code: "connector-invalid-json",
+    });
   });
 
   it.each([
@@ -150,8 +186,11 @@ describe("github code context port", () => {
       spawn: (() => fakeChild(0, "{}")) as SpawnFn,
     },
     {
+      // The retired `gh-failed` code and its `read-failed` kind are now the connector's generic
+      // `connector-unavailable` code (kind `unavailable`), the code the connector port's own
+      // tests pin for a non-success status.
       name: "failed read",
-      expected: "read-failed",
+      expected: "unavailable",
       read: (port: ReturnType<typeof createGitHubCodeContextApiPort>): Promise<unknown> =>
         port.readJson(READ_ARGV),
       spawn: ((..._args: readonly unknown[]) => fakeChild(1, "")) as unknown as SpawnFn,
@@ -186,8 +225,8 @@ describe("github code context port", () => {
   // replaces stdout with a marker, kills the child, and sets `truncated`. Both observable shapes of
   // that one stop (the child had already exited 0, or the kill landed and it died on the signal)
   // must be reported AS a truncation. Before this fix the port ignored `truncated` entirely, so the
-  // first shape surfaced as `gh-invalid-json` (the marker is not JSON) and the second as
-  // `gh-failed` (the kill) — two different wrong stories for the same cause.
+  // first shape surfaced as `connector-invalid-json` (the marker is not JSON) and the second as
+  // `connector-unavailable` (the kill) — two different wrong stories for the same cause.
   describe("output-cap classification", () => {
     // Derived from the policy the port actually runs under, never restated as a literal: if the cap
     // moves, these fixtures move with it instead of silently testing the wrong boundary.
@@ -213,7 +252,7 @@ describe("github code context port", () => {
 
       const failure = await port.readJson(READ_ARGV).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(GitHubCodeContextPortError);
-      expect(failure).toMatchObject({ code: "gh-output-truncated" });
+      expect(failure).toMatchObject({ code: "connector-output-truncated" });
       expect((failure as Error).message).not.toContain("xxx");
       expect(events.find((event) => event.op === "coding-context.github.read")?.errorKind).toBe(
         "read-failed",
@@ -229,7 +268,7 @@ describe("github code context port", () => {
         })) as unknown as SpawnFn);
 
       await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({
-        code: "gh-output-truncated",
+        code: "connector-output-truncated",
       });
     });
 
@@ -245,7 +284,7 @@ describe("github code context port", () => {
 
   // #3384 B5-13: a rate limit, a GitHub-side 5xx, or a wall-time timeout must not be reported as
   // the same diagnosis as an object that genuinely is not readable. Before this fix every one of
-  // these collapsed into "gh-failed", which `githubIssueResolution.ts` then reported to the
+  // these collapsed into "connector-unavailable", which `githubIssueResolution.ts` then reported to the
   // operator as "closed, transferred, a pull request, or not readable" — specific and false.
   describe("transient-failure classification", () => {
     it("classifies a rate-limited exit (HTTP 403) as transient", async () => {
@@ -256,7 +295,7 @@ describe("github code context port", () => {
         )) as unknown as SpawnFn);
 
       await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({
-        code: "gh-transient-failure",
+        code: "connector-transient-failure",
       });
     });
 
@@ -265,7 +304,7 @@ describe("github code context port", () => {
         fakeGhChildWithStderr(1, "gh: Too Many Requests (HTTP 429)")) as unknown as SpawnFn);
 
       await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({
-        code: "gh-transient-failure",
+        code: "connector-transient-failure",
       });
     });
 
@@ -274,7 +313,7 @@ describe("github code context port", () => {
         fakeGhChildWithStderr(1, "gh: Internal Server Error (HTTP 500)")) as unknown as SpawnFn);
 
       await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({
-        code: "gh-transient-failure",
+        code: "connector-transient-failure",
       });
     });
 
@@ -282,14 +321,18 @@ describe("github code context port", () => {
       const port = githubPortWith(((..._args: readonly unknown[]) =>
         fakeGhChildWithStderr(1, "gh: Not Found (HTTP 404)")) as unknown as SpawnFn);
 
-      await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({ code: "gh-failed" });
+      await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({
+        code: "connector-unavailable",
+      });
     });
 
     it("keeps a non-zero exit with no HTTP status as a genuine read failure", async () => {
       const port = githubPortWith(((..._args: readonly unknown[]) =>
         fakeChild(1, "")) as unknown as SpawnFn);
 
-      await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({ code: "gh-failed" });
+      await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({
+        code: "connector-unavailable",
+      });
     });
 
     it("classifies a wall-time timeout as transient, not a genuine read failure", async () => {
@@ -300,7 +343,7 @@ describe("github code context port", () => {
       );
 
       await expect(port.readJson(READ_ARGV)).rejects.toMatchObject({
-        code: "gh-transient-failure",
+        code: "connector-transient-failure",
       });
     });
   });

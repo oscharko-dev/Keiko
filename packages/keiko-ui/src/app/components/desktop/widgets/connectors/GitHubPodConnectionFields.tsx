@@ -14,6 +14,7 @@ import { removeGitHubConnection, saveGitHubConnection } from "@/lib/github-conne
 import { notifyGitHubConnectorsChanged } from "@/lib/github-pods-api";
 import { bffRequestErrorKind } from "@/lib/http";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
+import { GitHubTokenGuidance } from "./GitHubTokenGuidance";
 import { TextField } from "./TextField";
 
 const GITHUB_COM = "https://github.com";
@@ -143,6 +144,7 @@ export function NewGitHubConnectionFields({
         onChange={draft.setToken}
         disabled={disabled}
       />
+      <GitHubTokenGuidance baseUrl={draft.baseUrl} />
     </>
   );
 }

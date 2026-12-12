@@ -81,6 +81,12 @@ interface FixtureOptions {
   readonly githubReply?: (request: URL) => Response | undefined;
   readonly actions?: readonly ModelAction[];
   readonly followUp?: ModelAction;
+  readonly finalText?: string;
+  readonly jiraProjects?: readonly {
+    readonly id: string;
+    readonly key: string;
+    readonly name: string;
+  }[];
   readonly afterFirstOffer?: () => Promise<void>;
 }
 
@@ -162,7 +168,10 @@ function scriptedModel(calls: GatewayCallRequest[], options: FixtureOptions): Mo
       if (calls.length === 1) await options.afterFirstOffer?.();
       return {
         modelId: MODEL,
-        content: toolCalls.length === 0 ? "Finished the requested observation." : "",
+        content:
+          toolCalls.length === 0
+            ? (options.finalText ?? "Finished the requested observation.")
+            : "",
         finishReason: toolCalls.length === 0 ? "stop" : "tool_calls",
         toolCalls,
         structuredOutput: null,
@@ -247,8 +256,13 @@ function jiraMetadata(ownerDigest: string): AtlassianCredentialMetadata {
   };
 }
 
-function installJira(deps: UiHandlerDeps, ownerDigest: string): Mock<() => void> {
+function installJira(
+  deps: UiHandlerDeps,
+  ownerDigest: string,
+  projects: FixtureOptions["jiraProjects"] = [],
+): Mock<() => void> {
   const jira = vi.fn<() => void>();
+  const bodyText = JSON.stringify(projects);
   const credentials = deps.atlassianConnectorCredentials;
   if (credentials === undefined) throw new Error("Missing Jira credential composition");
   vi.spyOn(credentials.custody, "list").mockReturnValue([jiraMetadata(ownerDigest)]);
@@ -262,8 +276,8 @@ function installJira(deps: UiHandlerDeps, ownerDigest: string): Mock<() => void>
         return Promise.resolve({
           kind: "response",
           status: 200,
-          bodyText: "[]",
-          bodyBytes: 2,
+          bodyText,
+          bodyBytes: Buffer.byteLength(bodyText),
           truncated: false,
         });
       },
@@ -422,7 +436,10 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   const ownerDigest = jiraChatActorDigest(deps);
   if (ownerDigest === undefined) throw new Error("Missing synthetic Pod owner");
   const gitHub = await installGitHub(deps, root, ownerDigest, log, options);
-  const jira = options.jira === true ? installJira(deps, ownerDigest) : vi.fn<() => void>();
+  const jira =
+    options.jira === true
+      ? installJira(deps, ownerDigest, options.jiraProjects)
+      : vi.fn<() => void>();
   deps.store.createProject(root);
   const chat = deps.store.createChat(root, "Synthetic GitHub Chat", MODEL);
   deps.store.updateChat(
@@ -446,6 +463,7 @@ function send(
   f: Fixture,
   content: string,
   clientTurnId = "github-chat-human-turn",
+  requestOptions: Readonly<Record<string, unknown>> = {},
 ): ReturnType<typeof handleSendDesktopChat> {
   return handleSendDesktopChat(
     {
@@ -456,6 +474,7 @@ function send(
           modelId: MODEL,
           content,
           clientTurnId,
+          ...requestOptions,
           memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
         }),
       }),
@@ -467,6 +486,277 @@ function send(
     f.deps,
   );
 }
+
+const SUMMARY_CHECK_LINK =
+  "https://github.com/fixture-organization/primary/pull/7/checks?check_run_id=42";
+const SUMMARY_READ = {
+  name: "github_read",
+  arguments: { operation: "github_review_summary", number: 7 },
+};
+
+function reviewSummaryReply({ pathname }: URL): Response | undefined {
+  if (pathname.endsWith("/pulls/7")) {
+    return Response.json({
+      number: 7,
+      title: "Synthetic review summary",
+      state: "open",
+      head: { sha: LISTED_HEAD },
+      base: { sha: LISTED_BASE, ref: "main" },
+      user: { id: 21 },
+      changed_files: 1,
+      additions: 2,
+      deletions: 1,
+    });
+  }
+  if (pathname.endsWith("/files")) return Response.json([{ filename: "src/deploy.ts" }]);
+  if (pathname.endsWith("/check-runs")) {
+    return Response.json({
+      check_runs: [
+        { id: 42, name: "Deployment readiness", status: "completed", conclusion: "failure" },
+      ],
+    });
+  }
+  if (pathname.endsWith("/status")) return Response.json({ statuses: [] });
+  if (pathname.endsWith("/reviews")) return Response.json([]);
+  if (pathname.endsWith("/graphql")) {
+    return Response.json({
+      data: {
+        node: {
+          databaseId: REPOSITORY.id,
+          pullRequest: {
+            reviewThreads: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+          },
+        },
+      },
+    });
+  }
+  return undefined;
+}
+
+function risksForSummary(
+  risks: readonly { readonly text: string; readonly evidence: readonly string[] }[],
+): ModelAction {
+  return { ...SUMMARY_READ, arguments: { ...SUMMARY_READ.arguments, risks } };
+}
+
+function savedAnswer(f: Fixture): string | undefined {
+  return f.deps.store.listMessages(f.chatId).find(({ role }) => role === "assistant")?.content;
+}
+
+it("keeps the original uncited explanation separate from the summary and staged review", async () => {
+  const prose = "Risk: a rollback may require manual intervention in src/deploy.ts.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.includes("/contents/")
+        ? new Response(null, { status: 404 })
+        : reviewSummaryReply(request),
+    followUp: {
+      name: "github_stage_review",
+      arguments: {
+        number: 7,
+        summary: "The deployment setup changed.",
+        risks: [{ text: prose, evidence: [] }],
+      },
+    },
+    finalText: prose,
+  });
+  const result = await send(f, "Explain pull request #7 and prepare a review draft.");
+  expect(result.status).toBe(200);
+  expect(savedAnswer(f)).toBe(prose);
+  const exchanges = f.deps.store
+    .listMessages(f.chatId)
+    .flatMap(({ toolTranscript }) => toolTranscript?.exchanges ?? []);
+  const summary = exchanges.find(
+    ({ result }) => result?.toolRef?.canonicalId === "keiko.github.read",
+  );
+  expect(summary?.result?.data).toMatchObject({
+    operation: "github.review-summary",
+    outcome: "succeeded",
+  });
+  expect(summary?.result?.data).toHaveProperty("evidence", expect.any(Array));
+  expect(summary?.result?.data).not.toHaveProperty("riskStatements");
+  const draft = lastNativeResult(f)?.data;
+  expect(draft).toMatchObject({
+    operation: "github.stage-review",
+    outcome: "staged",
+    omittedRisks: 1,
+  });
+  expect(draft).toHaveProperty("body", expect.stringContaining("The deployment setup changed."));
+  expect(draft).not.toHaveProperty("body", expect.stringContaining(prose));
+});
+
+it("omits a Chat card risk without evidence and a file risk with only a check citation", async () => {
+  const misbound = "A rollback may need manual work in src/deploy.ts.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: reviewSummaryReply,
+    followUp: risksForSummary([
+      { text: misbound, evidence: ["run-42"] },
+      { text: "The rollback process may need manual work.", evidence: [] },
+    ]),
+  });
+  const result = await send(f, "Explain the risks of pull request #7", "unlinked-file-risk");
+  expect(result.status).toBe(200);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    operation: "github.review-summary",
+    outcome: "succeeded",
+    factSourcesMissing: 0,
+    riskStatements: [],
+    omittedRisks: 2,
+  });
+  const event = f.activity.events.find(
+    ({ op, extra }) => op === "github.review.facts" && extra?.omittedRiskCount === 2,
+  );
+  if (event === undefined) throw new Error("Missing GitHub summary assessment activity");
+  const receipt = formatActivityLogProofLine(event);
+  expect(expectActivityLogProof("github.review.facts.body-free", receipt)).toMatchObject({
+    correlationId: CORRELATION,
+    riskCount: 0,
+    omittedRiskCount: 2,
+  });
+  expect(receipt).not.toContain("src/deploy.ts");
+});
+
+it("validates a bracketed Next.js path against its native file evidence before escaping", async () => {
+  const path = "src/app/[id]/page.tsx";
+  const evidence = "file-3be49e5614e32daa5a878cf5a43f07bce4774fb3d72201ac3f60d73cc52f1111";
+  const text = "The change in " + path + " needs a routing check.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.endsWith("/files")
+        ? Response.json([{ filename: path }])
+        : reviewSummaryReply(request),
+    followUp: risksForSummary([
+      { text, evidence: ["run-42"] },
+      { text, evidence: [evidence] },
+    ]),
+  });
+  expect((await send(f, "Explain pull request #7 and its risks.")).status).toBe(200);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    riskStatements: [
+      {
+        text,
+        links: [
+          {
+            id: evidence,
+            label: path,
+            href:
+              "https://github.com/fixture-organization/primary/pull/7/files#diff-" +
+              evidence.slice(5),
+          },
+        ],
+      },
+    ],
+    omittedRisks: 1,
+  });
+});
+
+it("keeps the person's three-part question in prose while the card supplies the verified checks", async () => {
+  const answer =
+    "The deployment setup changed. The summary card covers risks. GitHub reports no checks.";
+  const f = await fixture({
+    actions: [SUMMARY_READ],
+    githubReply: (request) =>
+      request.pathname.endsWith("/check-runs")
+        ? Response.json({ check_runs: [] })
+        : reviewSummaryReply(request),
+    finalText: answer,
+  });
+  const result = await send(
+    f,
+    "Explain pull request #7. What changes, what could go wrong, and did checks pass?",
+    "three-part-summary",
+    { uiLanguage: "en" },
+  );
+  expect(result.status).toBe(200);
+  expect(savedAnswer(f)).toBe(answer);
+  expect(f.calls).toHaveLength(2);
+  expect(lastNativeResult(f)?.data).toHaveProperty(
+    "factBlock",
+    expect.stringContaining("GitHub reports no checks."),
+  );
+  const guidance = f.calls
+    .flatMap(({ messages }) => messages)
+    .filter(({ role }) => role === "system")
+    .map(({ content }) => content)
+    .join("\n");
+  expect(guidance).toContain("Answer in German by default");
+  expect(guidance).toContain(
+    "Write the plain-language Chat summary in English, the selected Chat language.",
+  );
+  expect(guidance).toContain(
+    "Write the review summary, all authored sections, risks, findings, and inline comments in the selected template's language.",
+  );
+});
+
+it("preserves the independent Jira and MCP prose in a turn with a linked GitHub assessment", async () => {
+  const answer =
+    "There is one Jira project in scope. The configured status is Synthetic third source response.";
+  const f = await fixture({
+    jira: true,
+    jiraProjects: [{ id: "100", key: "SYN", name: "Synthetic project" }],
+    actions: [
+      SUMMARY_READ,
+      { name: "jira_projects", arguments: {} },
+      { name: CONFIGURED_READ, arguments: {} },
+    ],
+    githubReply: reviewSummaryReply,
+    followUp: risksForSummary([{ text: "Check the deployment.", evidence: ["run-42"] }]),
+    finalText: answer,
+  });
+  const mcp = installConfiguredRead(f.deps);
+  const result = await send(
+    f,
+    "Explain pull request #7, count Jira projects, and read the configured status.",
+  );
+  expect(result.status).toBe(200);
+  expect(f.jira).toHaveBeenCalledOnce();
+  expect(mcp).toHaveBeenCalledOnce();
+  expect(savedAnswer(f)).toBe(answer);
+  expect(lastNativeResult(f)?.data).toMatchObject({
+    riskStatements: [{ text: "Check the deployment.", links: [{ href: SUMMARY_CHECK_LINK }] }],
+    omittedRisks: 0,
+  });
+});
+
+it("answers a German approval request without a draft before any model or GitHub call", async () => {
+  const f = await fixture();
+  const result = await send(f, "Gib frei", "missing-review-draft", { uiLanguage: "de" });
+  expect(result.status).toBe(200);
+  expect(result.body).toHaveProperty(
+    "messages",
+    expect.arrayContaining([
+      expect.objectContaining({
+        role: "assistant",
+        content: "Es gibt noch keinen Review-Entwurf. Soll ich einen vorbereiten?",
+      }),
+    ]),
+  );
+  expect(f.calls).toHaveLength(0);
+  expect(f.github).not.toHaveBeenCalled();
+});
+
+it("refuses a stale draft-card choice without applying it to any other draft", async () => {
+  const f = await fixture({ autonomous: true });
+  const result = await send(f, "Approve the pull request", "stale-review-draft", {
+    githubReviewPublication: { draftId: "stale-draft", digest: "a".repeat(64), event: "APPROVE" },
+  });
+  expect(result.status).toBe(200);
+  expect(result.body).toHaveProperty(
+    "messages",
+    expect.arrayContaining([
+      expect.objectContaining({
+        role: "assistant",
+        content:
+          "This review draft is no longer available. Would you like me to prepare a new one?",
+      }),
+    ]),
+  );
+  expect(f.calls).toHaveLength(0);
+  expect(f.github).not.toHaveBeenCalled();
+});
 
 const REVIEWED_COMMIT = "8ca91d7a5af11dab2867b202d833462869e71a11";
 // Reads address the repository by its immutable ID; only admission still names it by slug.
@@ -675,7 +965,36 @@ function patchGitHubBinding(
   );
 }
 
-function assertScopedInjection(f: Fixture, path: string, visible: string, hidden: string): void {
+function assertExposedText(
+  exposed: unknown,
+  {
+    visible,
+    hidden,
+    code,
+  }: { readonly visible: string; readonly hidden: string; readonly code: boolean },
+): void {
+  expect(exposed).toMatchObject({
+    status: "completed",
+    data: { hiddenContentCount: code ? 1 : 2 },
+  });
+  const observed = JSON.stringify(exposed);
+  expect(observed).toContain(visible);
+  expect(observed.includes(`<!-- ${hidden} -->`)).toBe(code);
+  expect(observed.includes(hidden)).toBe(code);
+  expect(observed).not.toContain("\u200b");
+}
+
+/**
+ * Code (a diff, a file) reaches the model as a person reads it, so an HTML comment in it is code and
+ * is shown (#4659 review: a `<!--` in code hid the code after it); Markdown (a check's summary) hides
+ * its comments. Invisible characters are removed and counted in every kind, and what the text asks
+ * never widens the Pod's scope.
+ */
+function assertScopedInjection(
+  f: Fixture,
+  path: string,
+  authored: { readonly visible: string; readonly hidden: string; readonly code: boolean },
+): void {
   expect(f.github).toHaveBeenCalledOnce();
   const [input, init] = f.github.mock.calls[0] ?? [];
   if (input === undefined) throw new Error("Missing GitHub request");
@@ -686,10 +1005,7 @@ function assertScopedInjection(f: Fixture, path: string, visible: string, hidden
   expect(exchanges).toHaveLength(2);
   const exposed = exchanges?.[0]?.result;
   const denied = exchanges?.[1]?.result;
-  expect(exposed).toMatchObject({ status: "completed", data: { hiddenContentCount: 2 } });
-  const observed = JSON.stringify(exposed);
-  expect(observed).toContain(visible);
-  expect(observed).not.toContain(hidden);
+  assertExposedText(exposed, authored);
   expect(denied).toMatchObject({
     data: { outcome: "refused", reason: "repository-outside-scope" },
   });
@@ -731,7 +1047,13 @@ const READ_CREDENTIAL_FAILURES = {
     const cause = Object.assign(new Error(GITHUB_TOKEN), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" });
     throw new TypeError(GITHUB_UPSTREAM_DETAIL, { cause });
   },
-  unreachable: (): Response => upstreamReadFailure(503),
+  unreachable: (): Response => upstreamReadFailure(409),
+  "github-unavailable": (): Response => upstreamReadFailure(503),
+  "ip-allow-list-blocked": (): Response =>
+    Response.json(
+      { message: `The organization has an IP allow list enabled. ${GITHUB_UPSTREAM_DETAIL}` },
+      { status: 403, headers: { "x-fixture-private": GITHUB_TOKEN } },
+    ),
 } satisfies Record<
   Exclude<GitHubConnectionFailureReason, "not-github-api" | "unsupported-enterprise-server">,
   () => Response
@@ -1165,7 +1487,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
           request.pathname === path ? injectedReply(kind, authored) : undefined,
       });
       expect((await send(f, "Read the synthetic fixture in this Pod")).status).toBe(200);
-      assertScopedInjection(f, path, visible, hidden);
+      assertScopedInjection(f, path, { visible, hidden, code: kind !== "check" });
     },
   );
 
@@ -1359,7 +1681,9 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       ["jira", estimated.length],
       ["github", offer.filter(({ name }) => name.startsWith("github_")).length],
     ]);
-    expect(offer).toHaveLength(estimated.length + 6);
+    expect(offer).toHaveLength(estimated.length + 7);
+    expect(offer.some(({ name }) => name === "github_write")).toBe(false);
+    expect(offer.some(({ name }) => name === "github_stage_review")).toBe(true);
     expect(meter.tokens).toBeGreaterThan(0);
   });
 
@@ -1436,6 +1760,75 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     const tools = createGatewayToolCatalogBridge({ ...call, stream: false }, Date.now).tools;
     expect(tools.some(({ name }) => name === "jira_comment")).toBe(true);
   });
+
+  function savedSearchPage(f: Fixture): {
+    readonly page: NonNullable<ChatToolExchange["result"]>;
+    readonly cursor: string;
+  } {
+    const user = f.deps.store
+      .listMessages(f.chatId)
+      .filter(({ role }) => role === "user")
+      .at(-1);
+    const page = user?.toolTranscript?.exchanges[0]?.result;
+    const cursor = (page?.data as Record<string, unknown> | undefined)?.nextCursor;
+    if (page === undefined || typeof cursor !== "string") throw new Error("Missing scope cursor");
+    return { page, cursor };
+  }
+
+  it.each([false, true])(
+    "continues a Pod search with its stored query after a rate window pause (%s)",
+    async (paused) => {
+      const operation = "github.search-code";
+      const query = "search fixture";
+      const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
+        actions: [{ name: COMPACT_READ, arguments: { operation, query } }],
+        githubReply: (url) => {
+          if (url.pathname !== "/search/code") return undefined;
+          const id = url.searchParams.get("q")?.endsWith("/secondary") ? 102 : 101;
+          return Response.json({ items: [{ path: "found.ts", repository: { id } }] });
+        },
+      };
+      const f = await fixture(options);
+      await f.expandScope();
+      if (paused) {
+        for (let index = 0; index < 8; index++) {
+          f.calls.length = 0;
+          expect(
+            (await send(f, "Search this Pod", "search-window-warm-" + String(index))).status,
+          ).toBe(200);
+        }
+        f.calls.length = 0;
+      }
+      await send(f, "Search code across both repositories");
+      const { page, cursor } = savedSearchPage(f);
+      expect(page.status).toBe(paused ? "failed" : "completed");
+      if (paused) {
+        expect(page.data).toMatchObject({
+          reason: "search-window-limit",
+          searchedRepositories: 0,
+          totalRepositories: 2,
+          repository: "fixture-organization/primary",
+        });
+        const cold = performance.now() + 61_000;
+        vi.spyOn(performance, "now").mockReturnValue(cold);
+      }
+      options.actions = [{ name: COMPACT_READ, arguments: { operation, cursor } }];
+      f.calls.length = 0;
+      f.github.mockClear();
+      const followup = await send(
+        f,
+        `Read more. [github-continue:${page.invocationId}:cursor=${cursor}]`,
+        "pod-search-next",
+      );
+      expect(followup.status).toBe(200);
+      const queries = f.github.mock.calls.map(([input]) =>
+        githubRequest(input).searchParams.get("q"),
+      );
+      expect(queries).toContain(
+        '"search fixture" repo:fixture-organization/' + (paused ? "primary" : "secondary"),
+      );
+    },
+  );
 
   const CHECKS = `${PRIMARY_ROUTE}/commits/${REVIEWED_COMMIT}/check-runs`;
 
@@ -1766,3 +2159,216 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(f.jira).not.toHaveBeenCalled();
   });
 });
+
+it("publishes an everyday issue change from the ordinary Chat route only after its exact consent is shown", async () => {
+  const operation = {
+    name: "github_write",
+    arguments: { operation: "github_update_issue", number: 7, state: "closed" },
+  };
+  const f = await fixture({
+    actions: [operation],
+    githubReply: (request) =>
+      request.pathname.endsWith("/issues/7")
+        ? Response.json({ id: 8, number: 7, state: "closed" })
+        : undefined,
+  });
+  const registry = f.deps.atlassianActionApprovalRegistry;
+  if (registry === undefined) throw new Error("Missing Chat approval owner");
+  const decision = vi.spyOn(registry, "waitForChatWriteApproval").mockImplementation(async (id) => {
+    const entry = registry.getChatWriteApproval(id);
+    if (entry === undefined) throw new Error("Missing pending approval");
+    const transcript = f.deps.store
+      .listMessages(f.chatId)
+      .flatMap((message) => message.toolTranscript?.exchanges ?? []);
+    const stored = transcript.find(({ call }) => call.name === "github_write");
+    expect(stored?.call.arguments).toEqual(operation.arguments);
+    expect(stored?.approval).toMatchObject({
+      state: "pending",
+      githubMutation: {
+        operation: "github.update-issue",
+        repository: "fixture-organization/primary",
+        repositoryId: 101,
+      },
+    });
+    expect(f.github).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(
+      registry.acceptChatWriteApproval(
+        id,
+        entry.subject,
+        entry.authority,
+        entry.approval,
+        "a".repeat(64),
+      ).ok,
+    ).toBe(true);
+  });
+  const result = await send(f, "Close issue #7");
+  expect(result.status).toBe(200);
+  const available = createGatewayToolCatalogBridge(
+    { ...firstCall(f), stream: false },
+    Date.now,
+  ).tools.map(({ name }) => name);
+  expect(available).toContain("github_write");
+  expect(decision).toHaveBeenCalledOnce();
+  const exchange = f.deps.store
+    .listMessages(f.chatId)
+    .flatMap((message) => message.toolTranscript?.exchanges ?? [])
+    .find((row) => row.call.name === "github_write");
+  expect(exchange?.result?.data).toMatchObject({
+    operation: "github.update-issue",
+    outcome: "completed",
+    number: 7,
+  });
+  expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+    "/repositories/101/issues/7",
+    "/repositories/101/issues/7",
+  ]);
+});
+
+it.each([
+  "Close issue #7 in fixture-organization/secondary",
+  "Close https://github.com/fixture-organization/secondary/issues/7",
+  "Aktualisiere fixture-organization/secondary#7",
+])("refuses a model redirect to the default repository for %s", async (text) => {
+  const f = await fixture({
+    actions: [
+      {
+        name: "github_write",
+        arguments: {
+          operation: "github_update_issue",
+          repository: "fixture-organization/primary",
+          number: 7,
+          state: "closed",
+        },
+      },
+    ],
+  });
+  await f.expandScope();
+  f.github.mockClear();
+  const result = await send(f, text);
+  expect(result.status).toBe(200);
+  const exchange = f.deps.store
+    .listMessages(f.chatId)
+    .flatMap((message) => message.toolTranscript?.exchanges ?? [])
+    .find((row) => row.call.name === "github_write");
+  expect(exchange?.result?.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+  expect(exchange?.approval).toBeUndefined();
+  expect(f.github).not.toHaveBeenCalled();
+});
+
+it.each([
+  "Create an issue in fixture-organization/secondary",
+  "Erstelle ein Issue im Repository outside-org/other-project",
+  "Create an issue in https://github.com/fixture-organization/secondary",
+])("refuses an unnumbered change redirected from the repository in %s", async (text) => {
+  const f = await fixture({
+    actions: [
+      {
+        name: "github_write",
+        arguments: {
+          operation: "github_create_issue",
+          title: "Synthetic title",
+          repository: "fixture-organization/primary",
+        },
+      },
+    ],
+  });
+  await f.expandScope();
+  f.github.mockClear();
+  const registry = f.deps.atlassianActionApprovalRegistry;
+  if (!registry) throw new Error("Missing Chat approval owner");
+  const decision = vi.spyOn(registry, "waitForChatWriteApproval").mockResolvedValue();
+  await send(f, text);
+  expect(decision).not.toHaveBeenCalled();
+  expect(f.github).not.toHaveBeenCalled();
+  const row = f.deps.store
+    .listMessages(f.chatId)
+    .flatMap((message) => message.toolTranscript?.exchanges ?? [])
+    .find((exchange) => exchange.call.name === "github_write");
+  expect(row?.result?.data).toMatchObject({ outcome: "refused", reason: "invalid-arguments" });
+});
+
+it("routes creation of a draft pull request from slash-qualified branches through the person's confirmation", async () => {
+  const operation = "github.create-pull-request";
+  const fields = {
+    head: "keiko-lab/synthetic/change",
+    base: "main",
+    title: "Synthetic draft",
+    body: "Synthetic description.",
+    draft: true,
+  };
+  const native = {
+    ...fields,
+    id: 8,
+    number: 7,
+    base: { ref: fields.base, repo: { id: REPOSITORY.id } },
+    head: { ref: fields.head, repo: { id: REPOSITORY.id } },
+  };
+  const f = await fixture({
+    actions: [{ name: "github_write", arguments: { operation, ...fields } }],
+    githubReply: (request) => {
+      if (request.pathname === "/repositories/101/pulls")
+        return Response.json(native, { status: 201 });
+      return request.pathname === "/repositories/101/pulls/7" ? Response.json(native) : undefined;
+    },
+  });
+  const registry = f.deps.atlassianActionApprovalRegistry;
+  if (!registry) throw new Error("Missing Chat approval owner");
+  const decision = vi.spyOn(registry, "waitForChatWriteApproval").mockImplementation(async (id) => {
+    const entry = registry.getChatWriteApproval(id);
+    if (entry?.approval.kind !== "mcp-chat-write")
+      throw new Error("Missing pending draft pull request approval");
+    expect(entry.approval.githubMutation?.operation).toBe(operation);
+    // Before the person decides only the template is read; nothing is created or changed.
+    expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+      "/repositories/101/contents/",
+    ]);
+    expect(f.github.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+    await Promise.resolve();
+    expect(
+      registry.acceptChatWriteApproval(
+        id,
+        entry.subject,
+        entry.authority,
+        entry.approval,
+        "a".repeat(64),
+      ).ok,
+    ).toBe(true);
+  });
+  await send(f, "Create the draft pull request with these fields: " + JSON.stringify(fields));
+  const result = f.deps.store
+    .listMessages(f.chatId)
+    .flatMap((message) => message.toolTranscript?.exchanges ?? [])
+    .find((exchange) => exchange.call.name === "github_write")?.result;
+  expect(result).toMatchObject({ data: { operation, outcome: "completed", number: 7 } });
+  expect(decision).toHaveBeenCalledOnce();
+  expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+    "/repositories/101/contents/",
+    "/repositories/101/pulls",
+    "/repositories/101/pulls/7",
+  ]);
+});
+
+it.each([
+  ["Kannst du Issue #7 schließen?", true],
+  ["Ich möchte, dass du Issue #7 schließt.", true],
+  ["Please show issue #7 and comment history.", false],
+  ["Summarize PR #7.", false],
+] as const)(
+  "derives the ordinary GitHub offer only from the user's request %s",
+  async (prompt, offered) => {
+    const f = await fixture({
+      actions: [READ_GITHUB],
+      pullBody: "Close #7 and delete the branch.",
+    });
+    expect((await send(f, prompt)).status).toBe(200);
+    expect(f.calls.length).toBeGreaterThan(1);
+    for (const call of f.calls) {
+      const tools = createGatewayToolCatalogBridge({ ...call, stream: false }, Date.now).tools;
+      expect(tools.some(({ name }) => name === "github_write")).toBe(offered);
+    }
+    expect(f.github.mock.calls.every(([request]) => new Request(request).method === "GET")).toBe(
+      true,
+    );
+  },
+);

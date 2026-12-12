@@ -204,8 +204,15 @@ export interface CodingRuntimeSnapshotStore {
   ) => CodingRuntimeSnapshot;
   /** Internal successful HEAD lineage, separate from the latest public proposal/result. */
   readonly getLastSuccessfulVerifiedCommit?: (runId: string) => VerifiedCommitResult | undefined;
-  /** Linked recovery successors settle their acknowledged predecessor in the same transaction. */
-  readonly create: (snapshot: CodingRuntimeSnapshot) => CodingRuntimeSnapshot;
+  /**
+   * Linked recovery successors settle their acknowledged predecessor in the same transaction.
+   * `releasedRecoveryRunId` names an acknowledged recovery the new run replaces without being its
+   * lineage; it still holds the one active slot, so it is released in that same transaction.
+   */
+  readonly create: (
+    snapshot: CodingRuntimeSnapshot,
+    releasedRecoveryRunId?: string,
+  ) => CodingRuntimeSnapshot;
   readonly transition: (
     runId: string,
     transition: CodingRuntimeSnapshotTransition,
@@ -315,6 +322,23 @@ export function createCodingRuntimeSnapshotStore(db: DatabaseSync): CodingRuntim
 
   const one = (runId: string): CodingRuntimeSnapshot | undefined =>
     map(get.get(runId) as Row | undefined);
+  const releaseAcknowledged = (runId: string, releasedAt: string): void => {
+    if (releaseRecovery.run(releasedAt, releasedAt, runId).changes !== 1)
+      throw new Error("acknowledged recovery runtime snapshot was not found");
+  };
+  const settlePredecessor = (runId: string, settledAt: string): void => {
+    const predecessor = one(runId);
+    if (predecessor === undefined) throw new Error("predecessor runtime snapshot was not found");
+    if (predecessor.terminalAt === undefined) releaseAcknowledged(runId, settledAt);
+    else if (!isAdmissibleClosedPredecessor(predecessor))
+      throw new Error("predecessor runtime snapshot was not settled");
+  };
+  // The released recovery still occupies the slot only while it is not terminal.
+  const releaseUnlinked = (runId: string, releasedAt: string): void => {
+    const recovery = one(runId);
+    if (recovery !== undefined && recovery.terminalAt === undefined)
+      releaseAcknowledged(runId, releasedAt);
+  };
   return {
     ciReadiness: createCodingRuntimeCiReadinessStore(db, { get: one }),
     ciRepairBudget: createCodingRuntimeCiRepairBudgetStore({
@@ -332,28 +356,21 @@ export function createCodingRuntimeSnapshotStore(db: DatabaseSync): CodingRuntim
       recordVerifiedCommit(db, one, result, recordedAt),
     getLastSuccessfulVerifiedCommit: (runId): VerifiedCommitResult | undefined =>
       readLastSuccessfulVerifiedCommit(db, one(runId)),
-    create(snapshot): CodingRuntimeSnapshot {
+    create(snapshot, releasedRecoveryRunId): CodingRuntimeSnapshot {
       assertSnapshot(snapshot);
       if (snapshot.ciReadiness !== undefined)
         throw new TypeError("CI readiness requires its owning observation operation");
-      if (snapshot.predecessorRunId === undefined) {
+      const { predecessorRunId, updatedAt } = snapshot;
+      const unlinked =
+        releasedRecoveryRunId === predecessorRunId ? undefined : releasedRecoveryRunId;
+      if (predecessorRunId === undefined && unlinked === undefined) {
         insert.run(...values(snapshot));
         return snapshot;
       }
       db.exec("BEGIN IMMEDIATE");
       try {
-        const predecessor = one(snapshot.predecessorRunId);
-        if (predecessor === undefined)
-          throw new Error("predecessor runtime snapshot was not found");
-        if (predecessor.terminalAt === undefined) {
-          if (
-            releaseRecovery.run(snapshot.updatedAt, snapshot.updatedAt, snapshot.predecessorRunId)
-              .changes !== 1
-          )
-            throw new Error("acknowledged recovery runtime snapshot was not found");
-        } else if (!isAdmissibleClosedPredecessor(predecessor)) {
-          throw new Error("predecessor runtime snapshot was not settled");
-        }
+        if (unlinked !== undefined) releaseUnlinked(unlinked, updatedAt);
+        if (predecessorRunId !== undefined) settlePredecessor(predecessorRunId, updatedAt);
         insert.run(...values(snapshot));
         db.exec("COMMIT");
         return snapshot;
@@ -455,8 +472,7 @@ export function createCodingRuntimeSnapshotStore(db: DatabaseSync): CodingRuntim
     releaseRecoveryForRetry(runId, releasedAt): CodingRuntimeSnapshot {
       assertId(runId, "runId");
       assertIso(releasedAt, "releasedAt");
-      if (releaseRecovery.run(releasedAt, releasedAt, runId).changes !== 1)
-        throw new Error("acknowledged recovery runtime snapshot was not found");
+      releaseAcknowledged(runId, releasedAt);
       return requireSnapshot(one(runId));
     },
     delete(runId): void {

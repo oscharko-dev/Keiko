@@ -4,10 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Every `git` the product runs inside the delivery journeys (#3387, #3388, #3389) is a fresh Node
-// process started from `coding-issue-delivery-transport.mts`: `installDeliveryTransport` writes a
-// `git` and a `gh` wrapper that import this module and nothing else. One stage or commit step makes
-// a few hundred of those calls, strictly one after the other, so the module's import graph is paid a
-// few hundred times per step.
+// process started from `coding-issue-delivery-transport.mts`. Both wrapper executables start there.
+// Only the historical `gh` fixture loads the retired GitHub argv helpers. One stage or commit step
+// makes hundreds of Git calls in order, so each import on that path is paid hundreds of times.
 //
 // The module used to import `buildPrBodyReadArgv` from the `@oscharko-dev/keiko-tools` package
 // barrel. Loading that barrel alone costs about 0.25 s per process, against about 0.03 s for a bare
@@ -25,6 +24,11 @@ const SOURCE = readFileSync(
   "utf8",
 );
 
+const LEGACY_SOURCE = readFileSync(
+  join(import.meta.dirname, "coding-issue-delivery-cli-regression.mts"),
+  "utf8",
+);
+
 /** The module specifier of every import that is not type-only (type imports are erased). */
 function valueImportSpecifiers(source: string): readonly string[] {
   return [...source.matchAll(/^import\s+(?!type\b)[^;]*?from\s+"([^"]+)";/gmu)].map(
@@ -34,18 +38,31 @@ function valueImportSpecifiers(source: string): readonly string[] {
 
 describe("delivery transport shim import graph", () => {
   it("imports no workspace package barrel, which every wrapped git call would load", () => {
-    const barrels = valueImportSpecifiers(SOURCE).filter((specifier) =>
-      /^@oscharko-dev\/[^/]+$/u.test(specifier),
-    );
+    const barrels = [
+      ...valueImportSpecifiers(SOURCE),
+      ...valueImportSpecifiers(LEGACY_SOURCE),
+    ].filter((specifier) => /^@oscharko-dev\/[^/]+$/u.test(specifier));
 
     expect(barrels).toEqual([]);
   });
 
-  it("still reads the argv builders it matches provider calls against", () => {
-    const specifiers = valueImportSpecifiers(SOURCE);
+  it("loads the retired GitHub argv fixtures only for the historical command tests", () => {
+    const nativeGitImports = valueImportSpecifiers(SOURCE);
+    expect(
+      nativeGitImports.filter((specifier) => specifier.includes("github-cli-regression")),
+    ).toEqual([]);
+    expect(SOURCE).toMatch(
+      /if\s*\(input\.tool === "git"\)[\s\S]*?return;[\s\S]*?await import\("\.\/coding-issue-delivery-cli-regression\.mjs"\)/u,
+    );
+  });
 
-    expect(specifiers).toContain("../../../packages/keiko-tools/src/git-pr-body.js");
-    expect(specifiers).toContain("../../../packages/keiko-tools/src/git-pr-gateway.js");
+  it("still reads the argv builders it matches provider calls against", () => {
+    const specifiers = valueImportSpecifiers(LEGACY_SOURCE);
+
+    expect(specifiers).toContain("../../support/github-cli-regression/pr/_support.js");
+    expect(LEGACY_SOURCE).toMatch(
+      /import\s*\{\s*buildPrBodyReadArgv,\s*GIT_PR_IDENTITY_JQ,?\s*\}/u,
+    );
   });
 
   it("recognises a barrel import written across several lines", () => {

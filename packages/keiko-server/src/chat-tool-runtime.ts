@@ -1,3 +1,4 @@
+import type { GitHubChatReviewRequest } from "./github/reviewIntent.js";
 import { chatKnowledgeScopes } from "./requirement-inventory.js";
 import { createKnowledgeChatToolTurn } from "./knowledge-chat-turn.js";
 import {
@@ -23,7 +24,7 @@ import {
 export type { ChatToolTurnPort } from "./chat-tool-turn.js";
 
 /** Sources only the calling route can admit; a route that names none keeps its behaviour. */
-export interface ChatToolTurnSources {
+export interface ChatToolTurnSources extends GitHubChatReviewRequest {
   /** The grounded route's admission of the Chat's one connected folder for the folder tool. */
   readonly connectedFolder?: ConnectedFolderToolSourceAdmission | undefined;
 }
@@ -53,7 +54,14 @@ export async function createChatToolTurn(
   sources?: ChatToolTurnSources,
 ): Promise<ChatToolTurnPort | undefined> {
   const chat = deps.store.findChatById(message.chatId);
-  const github = await prepareGitHubChatSource(deps, modelId, message, signal, correlationId);
+  const github = await prepareGitHubChatSource(
+    deps,
+    modelId,
+    message,
+    signal,
+    correlationId,
+    sources,
+  );
   const turnDeps = gitHubTurnDeps(deps, message, github);
   if (chat?.jiraPodBinding === undefined) {
     const turn = await createUnboundChatToolTurn(
@@ -64,17 +72,7 @@ export async function createChatToolTurn(
       correlationId,
       sources,
     );
-    if (turn !== undefined || github === undefined) return turn;
-    const active = github.activateStandalone({
-      chatId: message.chatId,
-      userMessageId: message.id,
-      startedAtMs: message.timestamp,
-      nowMs: Date.now(),
-      correlationId: correlationIdOrUnknown(correlationId),
-    });
-    return active === undefined
-      ? undefined
-      : new GitHubChatToolTurn(active, deps, message, github.managed);
+    return turn ?? standaloneGitHubTurn(github, deps, message, correlationId);
   }
   const mcp = await deps.mcpChatCatalog?.get(
     correlationIdOrUnknown(correlationId),
@@ -90,6 +88,25 @@ export async function createChatToolTurn(
       )
     : createChatSourcesToolTurn(turnDeps, modelId, message, signal, correlationId, mcp);
 }
+function standaloneGitHubTurn(
+  github: Awaited<ReturnType<typeof prepareGitHubChatSource>>,
+  deps: UiHandlerDeps,
+  message: ChatMessage,
+  correlationId: string | undefined,
+): ChatToolTurnPort | undefined {
+  if (github === undefined) return undefined;
+  const active = github.activateStandalone({
+    chatId: message.chatId,
+    userMessageId: message.id,
+    startedAtMs: message.timestamp,
+    nowMs: Date.now(),
+    correlationId: correlationIdOrUnknown(correlationId),
+  });
+  return active === undefined
+    ? undefined
+    : new GitHubChatToolTurn(active, deps, message, github.managed);
+}
+
 async function createUnboundChatToolTurn(
   deps: UiHandlerDeps,
   modelId: string,

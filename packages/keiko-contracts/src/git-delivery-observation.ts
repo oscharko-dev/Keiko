@@ -23,7 +23,12 @@ export type GitDeliveryObservationFailureReason =
 export interface GitDeliveryObservationFailure {
   readonly reason: GitDeliveryObservationFailureReason;
   readonly state: "pending" | "blocked" | "unknown";
+  readonly retryAfterMs?: number;
 }
+
+// A primary rate limit resets up to an hour after it is hit; a shorter cap would send the poller back
+// every few seconds for the whole window. The person's explicit refresh still bypasses the wait.
+export const GIT_DELIVERY_MAX_RETRY_AFTER_MS = 3_600_000;
 
 interface GitDeliveryReadCounts {
   readonly pages: number;
@@ -39,8 +44,15 @@ export type GitDeliveryReadCompleteness = GitDeliveryReadCounts &
 
 export function gitDeliveryObservationFailure(
   reason: GitDeliveryObservationFailureReason,
+  retryAfterMs?: number,
 ): GitDeliveryObservationFailure {
-  return { reason, state: GIT_DELIVERY_OBSERVATION_FAILURE_STATES[reason] };
+  return {
+    reason,
+    state: GIT_DELIVERY_OBSERVATION_FAILURE_STATES[reason],
+    ...(reason === "rate-limited" && count(retryAfterMs)
+      ? { retryAfterMs: Math.min(GIT_DELIVERY_MAX_RETRY_AFTER_MS, retryAfterMs) }
+      : {}),
+  };
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -56,12 +68,22 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
 export function isGitDeliveryObservationFailure(
   value: unknown,
 ): value is GitDeliveryObservationFailure {
-  if (!record(value) || !exactKeys(value, ["reason", "state"]) || typeof value.reason !== "string")
+  if (!record(value) || typeof value.reason !== "string" || !observationFailureKeys(value))
     return false;
   return (
     Object.hasOwn(GIT_DELIVERY_OBSERVATION_FAILURE_STATES, value.reason) &&
     value.state ===
       GIT_DELIVERY_OBSERVATION_FAILURE_STATES[value.reason as GitDeliveryObservationFailureReason]
+  );
+}
+
+function observationFailureKeys(value: Record<string, unknown>): boolean {
+  if (!Object.hasOwn(value, "retryAfterMs")) return exactKeys(value, ["reason", "state"]);
+  return (
+    value.reason === "rate-limited" &&
+    count(value.retryAfterMs) &&
+    value.retryAfterMs <= GIT_DELIVERY_MAX_RETRY_AFTER_MS &&
+    exactKeys(value, ["reason", "state", "retryAfterMs"])
   );
 }
 

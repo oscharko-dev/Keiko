@@ -12,10 +12,7 @@
 //   POST /api/memory/capture-from-conversation
 //     Body: { text, context: { projectPath, chatId } }
 //     Returns { outcomes: CaptureOutcome[] }. Calls keiko-memory-capture's
-//     `extractCandidatesFromUserText` and persists each `candidate` outcome as a `proposed`
-//     memory record via the shared `buildMemoryRecordFromProposal` builder so the existing
-//     /api/memory/proposals/:id/accept route from #211 can transition the proposal to accepted
-//     (issue #642).
+//     `extractCandidatesFromUserText` and persists admitted candidates under their final capture disposition.
 //
 // CSRF: enforced for POST methods by the server dispatch layer in server.ts. Handlers do
 // NOT re-check.
@@ -34,6 +31,7 @@ import {
   extractCandidatesFromUserText,
   type CaptureContext,
   type CaptureOutcome,
+  type RejectionReason,
 } from "@oscharko-dev/keiko-memory-capture";
 import type {
   CodingWorkbenchMode,
@@ -52,6 +50,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/memory";
 import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import { currentAuditRedactString, type UiHandlerDeps } from "./deps.js";
+import { memoryOffRefusal } from "./memory-enablement.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { errorBody } from "./routes.js";
 import { createMemoryTargetResolver } from "./memory-target-resolver.js";
@@ -61,21 +60,19 @@ import {
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
 import { recordMemoryAudit } from "./memory-audit-handler.js";
-import { recordAutoAcceptedMemoryCaptureDecision } from "./memory-capture-audit.js";
+import {
+  recordAutoAcceptedMemoryCaptureDecision,
+  recordRefusedCaptureDecision,
+} from "./memory-capture-audit.js";
 import { buildMemoryRecordFromProposal } from "./memory-record-builders.js";
 import { persistCapturedMemory } from "./memory-capture-persistence.js";
 import { embedAndStoreMemory } from "./memory-embedding.js";
 import { readJsonRequestBodyOutcome, type JsonRequestBodyOutcome } from "./bounded-request-body.js";
 import {
-  enforcePersistableMemoryOutcome,
+  admitFreshMemoryCapture,
   FORGOTTEN_MEMORY_SUPPRESSION_REASON,
-  isPersistableMemoryCandidate,
-  memoryCaptureAutoAcceptEligible,
   memoryCapturePolicyForDeps,
-  promoteEligibleMemoryRecord,
   resolvePersistedMemoryAutonomyMode,
-  SENSITIVE_MEMORY_ACTION_BODY,
-  SENSITIVE_MEMORY_REJECTION_REASON,
 } from "./memory-capture-policy.js";
 import { isSuppressedByForgetTombstone } from "./memory-suppression.js";
 import {
@@ -313,7 +310,7 @@ export async function handleMemoryRetrieveContext(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const vault = resolveVault(deps);
+  const vault = memoryOffRefusal(deps, ctx.correlationId) ?? resolveVault(deps);
   if (isRouteResult(vault)) return vault;
   const outcome = await readJsonBody(ctx.req, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
@@ -325,6 +322,8 @@ export async function handleMemoryRetrieveContext(
   if (isRouteResult(context)) return context;
   const scopes = conversationMemoryScopes(context);
   const result = await retrieveConversationMemory(deps, vault, scopes, input);
+  const settledOff = memoryOffRefusal(deps, ctx.correlationId);
+  if (settledOff !== undefined) return settledOff;
   if (result.included.length > 0) {
     const event: MemoryAuditEvent = {
       schemaVersion: "1",
@@ -417,6 +416,7 @@ function buildCaptureContext(input: ConversationMemoryRuntimeContext): CaptureCo
   // exactOptionalPropertyTypes — only set fields when present.
   return {
     userId: input.userId,
+    sourceSurface: input.sourceSurface,
     nowMs: Date.now(),
     newMemoryId: () => randomUUID() as MemoryId,
     newProposalId: () => randomUUID() as MemoryProposalId,
@@ -434,6 +434,8 @@ export async function handleMemoryCaptureFromConversation(
   if (isRouteResult(vault)) return vault;
   const outcome = await readJsonBody(ctx.req, ctx.correlationId);
   if (outcome.kind === "rejected") return outcome.response;
+  const memoryOff = memoryOffRefusal(deps, ctx.correlationId);
+  if (memoryOff !== undefined) return memoryOff;
   const body = outcome.value;
   const input = parseCaptureInput(body);
   if (isRouteResult(input)) return input;
@@ -449,14 +451,11 @@ export async function handleMemoryCaptureFromConversation(
     captureContext,
     memoryCapturePolicyForDeps(deps, { resolver: createMemoryTargetResolver(vault) }),
   );
-  // Issue #642: persist every candidate outcome as a `proposed` memory record so the
-  // /api/memory/proposals/:id/accept route can find it by the returned proposalId. Uses the
-  // shared `buildMemoryRecordFromProposal` builder for parity with chat-handlers.ts.
-  const persistableOutcomes = outcomes.map(enforcePersistableMemoryOutcome);
   const persisted = persistCandidateOutcomes(
     deps,
     vault,
-    persistableOutcomes,
+    outcomes,
+    conversationMemoryScopes(runtimeContext),
     ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
   );
   // Best-effort embed-on-capture, as on every other capture path: without its vector a stored fact
@@ -467,7 +466,7 @@ export async function handleMemoryCaptureFromConversation(
   // Redact every outcome (proposal bodies may carry user text that needs scrubbing).
   return {
     status: 200,
-    body: { outcomes: persisted.outcomes.map((outcome) => redactCaptureOutcome(deps, outcome)) },
+    body: { outcomes: persisted.outcomes.map((outcome) => deps.redactor(outcome)) },
   };
 }
 
@@ -481,51 +480,66 @@ function persistCandidateOutcomes(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   outcomes: readonly CaptureOutcome[],
+  scopes: readonly MemoryScope[],
   correlationId: string,
 ): PersistedCaptureOutcomes {
   const mode = resolvePersistedMemoryAutonomyMode(deps);
   const inserted: MemoryRecord[] = [];
   const persisted = outcomes.map((outcome) =>
-    persistCandidateOutcome(deps, vault, { mode, correlationId, inserted }, outcome),
+    persistCandidateOutcome(deps, vault, { mode, correlationId, inserted, scopes }, outcome),
   );
   return { outcomes: persisted, inserted };
 }
 
-function insertedMemory(
-  persisted: ReturnType<typeof persistCapturedMemory>,
-): readonly MemoryRecord[] {
-  return persisted.inserted ? [persisted.memory] : [];
+interface DirectCaptureDecision {
+  readonly mode: CodingWorkbenchMode;
+  readonly correlationId: string;
+  readonly inserted: MemoryRecord[];
+  readonly scopes: readonly MemoryScope[];
+}
+
+function refuseDirectCapture(
+  deps: UiHandlerDeps,
+  { mode, scopes, correlationId }: DirectCaptureDecision,
+  sourceKind: MemoryRecord["provenance"]["sourceKind"],
+  reason: RejectionReason,
+): PersistedCaptureOutcome {
+  recordRefusedCaptureDecision(
+    deps,
+    { mode, surface: "desktop", scopes, sourceKind, reason },
+    correlationId,
+  );
+  return { kind: "rejected", reason };
 }
 
 function persistCandidateOutcome(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
-  decision: {
-    readonly mode: CodingWorkbenchMode;
-    readonly correlationId: string;
-    readonly inserted: MemoryRecord[];
-  },
+  decision: DirectCaptureDecision,
   outcome: CaptureOutcome,
 ): PersistedCaptureOutcome {
   const { mode, correlationId } = decision;
-  if (outcome.kind === "rejected") return { kind: "rejected", reason: outcome.reason };
-  if (outcome.kind !== "candidate") return outcome;
-  if (!isPersistableMemoryCandidate(outcome)) {
-    return { kind: "rejected", reason: SENSITIVE_MEMORY_REJECTION_REASON };
+  if (outcome.kind === "rejected") {
+    const { reason, statement } = outcome;
+    const sourceKind = statement === "remember" ? "explicit-user-instruction" : "system-default";
+    return refuseDirectCapture(deps, decision, sourceKind, reason);
   }
-  const proposalId = outcome.proposal.proposalId as unknown as MemoryId;
-  const record = buildMemoryRecordFromProposal(proposalId, outcome);
-  const explicitStatement = outcome.proposal.provenance.sourceKind === "explicit-user-instruction";
+  if (outcome.kind !== "candidate") return outcome;
+  const { proposalId, provenance } = outcome.proposal;
+  const record = buildMemoryRecordFromProposal(proposalId as unknown as MemoryId, outcome);
+  const admission = admitFreshMemoryCapture(deps, mode, outcome, record, true);
+  if (admission.kind === "rejected") {
+    return refuseDirectCapture(deps, decision, provenance.sourceKind, admission.reason);
+  }
+  const explicitStatement = provenance.sourceKind === "explicit-user-instruction";
   if (isSuppressedByForgetTombstone(vault, record, { explicitStatement })) {
     return { kind: "rejected", reason: FORGOTTEN_MEMORY_SUPPRESSION_REASON };
   }
-  const candidate = memoryCaptureAutoAcceptEligible(deps, mode, outcome)
-    ? promoteEligibleMemoryRecord(record)
-    : record;
-  const persisted = persistCapturedMemory(vault, candidate, true);
-  decision.inserted.push(...insertedMemory(persisted));
-  const accepted = persisted.memory.status === "accepted";
-  if ((persisted.inserted || persisted.promoted) && accepted) {
+  const persisted = persistCapturedMemory(vault, admission.record, true);
+  if (persisted.memory.status !== "accepted")
+    return { kind: "rejected", reason: "capture-already-settled" };
+  if (persisted.inserted) {
+    decision.inserted.push(persisted.memory);
     recordAutoAcceptedMemoryCaptureDecision(deps, mode, "desktop", persisted.memory, correlationId);
   }
   return {
@@ -534,22 +548,9 @@ function persistCandidateOutcome(
       ...outcome.proposal,
       proposalId: persisted.memory.id as unknown as MemoryProposalId,
     },
-    requiresApproval: outcome.requiresApproval,
-    status: accepted ? "accepted" : "proposed",
+    requiresApproval: false,
+    status: "accepted",
   };
 }
 
 type PersistedCaptureOutcome = ConversationMemoryCaptureOutcomeWire;
-
-function redactCaptureOutcome(deps: UiHandlerDeps, outcome: PersistedCaptureOutcome): unknown {
-  if (
-    outcome.kind === "candidate" &&
-    (outcome.requiresApproval || outcome.proposal.provenance.sensitivity !== "public")
-  ) {
-    return deps.redactor({
-      ...outcome,
-      proposal: { ...outcome.proposal, body: SENSITIVE_MEMORY_ACTION_BODY },
-    });
-  }
-  return deps.redactor(outcome);
-}

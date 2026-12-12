@@ -516,6 +516,19 @@ never bound to this fact, V17 revokes all legacy trust rows once in the migratio
 grant is inferred or resurrected. Settings and local history migrate lazily under their matching
 public-identity adoption rules above.
 
+### D9 amendment — object identity of a moved or removed root (#4666, #4667)
+
+At most one registered root holds a private object identity. Registering a folder that moved on disk
+releases the identity from the old registration only when that registration's recorded path
+provably no longer names the object (it is gone, a component is no longer a directory, or it became
+a link or a non-directory); a read that fails for any other reason (permission, an offline volume, an
+I/O error) proves nothing and the registration is refused as a conflict. The old registration keeps
+its project but falls to the explicit `NULL` unavailable binding above, which grants nothing, and
+the new root takes the identity in the same transaction. Roots whose identity was
+released are logged only after the outermost commit. Removing a repository deletes its single-root
+manifest in the same transaction as the project rows; a root of a multi-root manifest is never
+removed this way.
+
 ## Threat model and security invariants
 
 The model includes hostile workspaces and symlinks; browser requests that supply stale roots,

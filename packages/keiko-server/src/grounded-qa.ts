@@ -1,3 +1,4 @@
+import { githubChatReviewRequest, type GitHubChatReviewRequest } from "./github/reviewIntent.js";
 import { browserChatMessages } from "./chat-message-projection.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import {
@@ -9,12 +10,12 @@ import {
   parseClientTurnId,
   parseMemoryRequest,
   logChatRejection,
-  memoryOffRememberNoticeFor,
   rememberRequestRefusedIn,
   runPostCommitCanonicalTurnMemorySideEffects,
   type CanonicalTurnMemoryRequest,
   type ParsedConversationMemoryRequest,
 } from "./chat-handlers.js";
+import { memoryOffRememberNoticeFor, withMemoryPromptAdmission } from "./memory-turn-enablement.js";
 import {
   chatToolTurnCancellationSignal,
   createChatToolTurn,
@@ -512,7 +513,7 @@ export function groundedRetrievalContinuityFields(
   };
 }
 
-export interface AskInput extends GroundedRetrievalContinuityInput {
+export interface AskInput extends GroundedRetrievalContinuityInput, GitHubChatReviewRequest {
   readonly retrievalContent?: string | undefined;
   readonly chatId: string;
   readonly content: string;
@@ -557,9 +558,17 @@ function parseGroundedExtras(
 ): ParseResult<
   Pick<
     AskInput,
-    "clientTurnId" | "expectedGroundingScopeIdentity" | "expectedSkillSelectionRevision" | "memory"
+    | "clientTurnId"
+    | "expectedGroundingScopeIdentity"
+    | "expectedSkillSelectionRevision"
+    | "memory"
+    | "uiLanguage"
+    | "githubReviewPublication"
   >
 > {
+  const review = githubChatReviewRequest(obj);
+  if (review === undefined)
+    return { kind: "err", result: badRequest("Invalid GitHub review choice.") };
   const expectedSkillSelectionRevision = parseExpectedSkillSelectionRevision(
     obj.expectedSkillSelectionRevision,
   );
@@ -579,6 +588,7 @@ function parseGroundedExtras(
     kind: "ok",
     value: {
       ...(memory === undefined ? {} : { memory }),
+      ...review,
       ...(expectedSkillSelectionRevision === undefined ? {} : { expectedSkillSelectionRevision }),
       ...(clientTurnId === undefined ? {} : { clientTurnId }),
       ...(expectedGroundingScopeIdentity === undefined ? {} : { expectedGroundingScopeIdentity }),
@@ -2368,6 +2378,10 @@ function groundedTurnIdentityContent(
   }
   return canonicalChatTurnIdentityContent({
     routeKind: "grounded",
+    ...(input.uiLanguage === "de" ? { uiLanguage: "de" } : {}),
+    ...(input.githubReviewPublication === undefined
+      ? {}
+      : { githubReviewPublication: input.githubReviewPublication }),
     ...(input.expectedSkillSelectionRevision === undefined
       ? {}
       : { expectedSkillSelectionRevision: input.expectedSkillSelectionRevision }),
@@ -3604,9 +3618,10 @@ async function runAdmittedGroundedAsk(
     if (staleReadiness !== undefined) {
       return settleGroundedChatTurn(memoryPrepared, deps, staleReadiness);
     }
+    const guarded = withMemoryPromptAdmission(deps, memoryPrepared.memory?.result);
     const result = await dispatchPreparedGroundedAsk(
       memoryPrepared,
-      { ...deps, groundedMemoryContextAvailable: hasAnswerOnlyContext(memoryPrepared) },
+      { ...guarded, groundedMemoryContextAvailable: hasAnswerOnlyContext(memoryPrepared) },
       runner,
       multiSource,
       hybrid,
@@ -3643,6 +3658,8 @@ async function admitGroundedJiraTurn(
       admitted.signal,
       admitted.correlationId,
       {
+        uiLanguage: admitted.input.uiLanguage,
+        githubReviewPublication: admitted.input.githubReviewPublication,
         connectedFolder: () =>
           admitConnectedFolderToolSource(
             admitted.chat,
@@ -3838,7 +3855,7 @@ function runGroundedPostCommitMemorySideEffects(
   if (prepared.memoryContext === undefined) return;
   runPostCommitCanonicalTurnMemorySideEffects(
     deps,
-    groundedCanonicalMemoryRequest(prepared, answer.content),
+    groundedCanonicalMemoryRequest(prepared, answer),
     prepared.memoryContext,
     answer.memory,
     answer.content,
@@ -3896,6 +3913,8 @@ export async function runMixedGroundedChat(
       chatId: chat.id,
       content: request.content,
       modelId: request.modelId,
+      uiLanguage: request.uiLanguage,
+      githubReviewPublication: request.githubReviewPublication,
       clientTurnId: request.clientTurnId,
       memory: request.memory,
       expectedGroundingScopeIdentity: request.expectedGroundingScopeIdentity,
@@ -3950,17 +3969,18 @@ function recordGroundedMemoryFailure(
 
 function groundedCanonicalMemoryRequest(
   prepared: PreparedGroundedAsk,
-  assistantContent: string,
+  answer: GroundedAnswer,
 ): CanonicalTurnMemoryRequest {
   return {
     chatId: prepared.chat.id,
     projectPath: prepared.chat.projectPath,
     messages: [
       { role: "user", content: groundedSpokenContent(prepared) },
-      { role: "assistant", content: assistantContent },
+      { role: "assistant", content: answer.content },
     ],
     modelId: prepared.input.modelId,
     memory: prepared.input.memory,
+    groundingKind: answer.groundingKind,
     ...(prepared.userMessage === undefined ? {} : { sourceMessageId: prepared.userMessage.id }),
     ...(prepared.input.clientTurnId === undefined
       ? {}
@@ -3989,7 +4009,7 @@ async function attachGroundedMemory(
       deps,
       groundedCanonicalMemoryRequest(
         { ...prepared, chat, input: { ...prepared.input, memory: memoryRequest } },
-        result.body.content,
+        result.body,
       ),
       memoryPreparation.context,
       {
@@ -4028,7 +4048,7 @@ function finalGroundedMemoryActivity(
   ).length;
   const requestedDisposition = markerCount > 0 ? "included" : "excluded";
   return {
-    ...memorySelectionLogFields(prepared.memory?.result),
+    ...memorySelectionLogFields(body.memory),
     uncitedMemoryContextMarkerCount: markerCount,
     memoryContextDisposition:
       prepared.input.memory?.enabled !== true ? "not-requested" : requestedDisposition,

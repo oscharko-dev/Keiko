@@ -350,3 +350,33 @@ it("tells a grounded answer that a refused remember request was not stored (#421
     CONVERSATION_REMEMBER_REFUSED_NOTICE,
   );
 });
+
+it("keeps no memory text in the stored grounded answer, so a forgotten memory leaves no copy (#4215)", async () => {
+  const calls: GatewayCallRequest[] = [];
+  const { deps, root, chatId } = fixture(calls);
+  const result = await handleGroundedAsk(
+    memoryRoute(root, chatId, "Which package manager should I use for installs?"),
+    deps,
+  );
+  expect(result.status, JSON.stringify(result.body)).toBe(200);
+  const live = result.body as GroundedAnswer;
+  // The live response still carries the memory result for the disclosure of the latest answer.
+  expect(live.memory?.context.memories.map((memory) => memory.bodyExcerpt)).toContain(MEMORY);
+
+  const storedBefore = deps.store
+    .listMessages(chatId)
+    .find((message) => message.role === "assistant")?.groundedAnswer;
+  expect(storedBefore).toBeDefined();
+  expect(storedBefore).not.toHaveProperty("memory");
+
+  deps.memoryVault?.deleteMemory("memory-source-preference" as MemoryId, {
+    tombstone: true,
+    forgetterSurface: "memory-center",
+    nowMs: Date.now(),
+  });
+  expect(deps.memoryVault?.getMemory("memory-source-preference" as MemoryId)).toBeUndefined();
+  const storedAfter = deps.store
+    .listMessages(chatId)
+    .find((message) => message.role === "assistant")?.groundedAnswer;
+  expect(storedAfter).not.toHaveProperty("memory");
+});

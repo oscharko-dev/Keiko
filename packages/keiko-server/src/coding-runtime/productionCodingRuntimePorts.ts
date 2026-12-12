@@ -41,15 +41,17 @@ import {
 } from "../correlation.js";
 import { getServerLogger } from "../observability/index.js";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
-import type {
-  CodingRuntimeInboxActionRequest,
-  CodingRuntimeRevertRequest,
-  CodingRuntimeTaskDeliveryResult,
-  CodingRuntimeTaskDispatchResult,
-  CodingRuntimeTaskDispatchRequest,
-  CodingRuntimeTaskDispatcher,
-  CodingRuntimeTaskOutcome,
-  CodingRuntimeRunOperation,
+import {
+  resolveCodingRuntimeInitialContext,
+  type CodingRuntimeInitialContext,
+  type CodingRuntimeInboxActionRequest,
+  type CodingRuntimeRevertRequest,
+  type CodingRuntimeTaskDeliveryResult,
+  type CodingRuntimeTaskDispatchResult,
+  type CodingRuntimeTaskDispatchRequest,
+  type CodingRuntimeTaskDispatcher,
+  type CodingRuntimeTaskOutcome,
+  type CodingRuntimeRunOperation,
 } from "./productionCodingRuntimeHost.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
 import type { CodingRuntimeIssueAttachment } from "./codingRuntimeIssueIntake.js";
@@ -204,7 +206,7 @@ export interface ProductionRuntimeTurnPort {
   readonly submitTurn: (
     runId: string,
     text: string,
-    initialContext?: string,
+    initialContext?: CodingRuntimeInitialContext,
     agent?: CodingWorkbenchAgent,
     inputs?: AdmittedPromptInputs,
     origin?: CodingRuntimeTurnOrigin,
@@ -721,7 +723,7 @@ export function createCodexRuntimeTurnPort(
   const runs = new Map<string, CodexRunTurnState>();
   return {
     submitTurn: (runId, text, initialContext) =>
-      submitCodexTurn(control, runs, runId, composeInitialTurnText(text, initialContext)),
+      submitCodexTurn(control, runs, runId, text, initialContext),
     abortTurn: (runId) => abortCodexTurn(control, runs, runId),
     waitForTerminal: async (runId, signal): Promise<CodingRuntimeTaskOutcome> => {
       const state = runs.get(runId);
@@ -739,6 +741,7 @@ async function submitCodexTurn(
   runs: Map<string, CodexRunTurnState>,
   runId: string,
   text: string,
+  preparedContext: CodingRuntimeInitialContext | undefined,
 ): Promise<boolean> {
   const state = runs.get(runId) ?? {};
   if (state.turnId !== undefined) return false;
@@ -749,7 +752,8 @@ async function submitCodexTurn(
     state.threadId = thread.threadId;
     runs.set(runId, state);
   }
-  const turn = await control.startTurn(runId, state.threadId, text, options);
+  const prompt = composeInitialTurnText(text, resolveCodingRuntimeInitialContext(preparedContext));
+  const turn = await control.startTurn(runId, state.threadId, prompt, options);
   if (!turn.ok) return false;
   state.turnId = turn.turnId;
   return true;

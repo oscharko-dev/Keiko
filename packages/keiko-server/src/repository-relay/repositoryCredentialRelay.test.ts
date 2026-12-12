@@ -1065,6 +1065,38 @@ describe("credential echo (#4522)", () => {
     expect(lines(fx.records)).toMatchObject([{ reason: "credential-in-response-header" }]);
   });
 
+  describe.each([401, 403, 404, 304, 410, 500])("a %i answer", (status) => {
+    it.each([
+      ["the raw password", PASSWORD],
+      ["the Basic token", Buffer.from(`${USER}:${PASSWORD}`).toString("base64")],
+      ["the password in base64", Buffer.from(PASSWORD).toString("base64")],
+      ["the password as JSON unicode escapes", PASSWORD.replaceAll("-", "\\u002d")],
+      ["the password percent-encoded", PASSWORD.replaceAll("-", "%2d")],
+    ])("refuses an ETag or Last-Modified that holds %s", async (_name, leaked) => {
+      for (const header of ["etag", "last-modified"]) {
+        const { fx } = await echoing((_request, response) =>
+          response.writeHead(status, { [header]: `"${leaked}"` }).end(),
+        );
+        const reply = await send(fx.origin, fx.path(JAR), { headers: mavenAuth(fx.capability) });
+        expect(reply.status).toBe(502);
+        expect(reply.body.toString("latin1")).not.toContain(leaked);
+        expect(lines(fx.records)).toMatchObject([{ reason: "credential-in-response-header" }]);
+      }
+    });
+
+    it("still forwards validators that hold no credential", async () => {
+      const { fx } = await echoing((_request, response) =>
+        response
+          .writeHead(status, { etag: '"e1"', "last-modified": "Wed, 01 Jan 2025 00:00:00 GMT" })
+          .end(),
+      );
+      const reply = await send(fx.origin, fx.path(JAR), { headers: mavenAuth(fx.capability) });
+      expect(reply.status).toBe(status);
+      expect(reply.headers.etag).toBe('"e1"');
+      expect(reply.headers["last-modified"]).toBe("Wed, 01 Jan 2025 00:00:00 GMT");
+    });
+  });
+
   it("holds back the tail of every chunk until the next one proves it is no credential", async () => {
     const secret = Buffer.from(PASSWORD);
     const written: Buffer[] = [];

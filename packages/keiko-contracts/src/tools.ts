@@ -306,8 +306,10 @@ const GOVERNED_GIT_IDENTITY_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   ...GOVERNED_GIT_ACCOUNT_ENV,
 ]);
 
-// Lane 2 — governed REMOTE delivery (`git push`, `gh api` for pull request + merge). Adds gh's own
-// non-secret host/config selectors on top of the account state.
+// Lane 2 — governed REMOTE delivery (`git push` to a remote that is not hosted GitHub, with the
+// person's own credential helpers; pull requests and merges go through the GitHub connection and
+// spawn no `gh`). Adds gh's non-secret host/config selectors on top of the account state, because a
+// person's helper may be `gh auth git-credential`.
 export const GOVERNED_GIT_REMOTE_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   ...GOVERNED_GIT_IDENTITY_ENV_ALLOWLIST,
   "GH_HOST",
@@ -315,9 +317,9 @@ export const GOVERNED_GIT_REMOTE_ENV_ALLOWLIST: readonly string[] = Object.freez
 ]);
 
 // Credential-bearing names for lane 2 ONLY. Kept off `envAllowlist` on purpose so the spawn
-// boundary keeps their values in its output scrub set: `gh` may print a token back in an error, and
-// that string must never reach a classifier, an error, an evidence record or a diagnostic. Keiko
-// forwards the NAME and never reads, stores, or logs the value.
+// boundary keeps their values in its output scrub set: a credential helper may print a token back in
+// an error, and that string must never reach a classifier, an error, an evidence record or a
+// diagnostic. Keiko forwards the NAME and never reads, stores, or logs the value.
 export const GOVERNED_GIT_REMOTE_CREDENTIAL_ENV_ALLOWLIST: readonly string[] = Object.freeze([
   "GH_TOKEN",
   "GITHUB_TOKEN",

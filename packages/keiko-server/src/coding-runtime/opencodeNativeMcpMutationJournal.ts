@@ -65,7 +65,7 @@ export interface NativeMcpMutationJournal {
       readonly runId: string;
       readonly sessionId: string | undefined;
       readonly argumentsValue: CatalogJsonObject;
-      readonly localProvider?: "jira";
+      readonly localProvider?: "jira" | "github";
       readonly beforeEffect: (identity: NativeMcpCallIdentity) => boolean;
     },
   ) => ManagedMcpMutationInvocation | undefined;

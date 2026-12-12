@@ -18,6 +18,12 @@ import {
   type CommitFixtureOperation,
 } from "./coding-issue-commit.js";
 import { ciStateDir, type CiFixtureOperation } from "./coding-issue-ci.js";
+import {
+  commitDeliveryCandidate,
+  createDeliveryPullRequest,
+  pushDeliveryCandidate,
+  type DeliveryStepPort,
+} from "./coding-issue-delivery-steps.js";
 
 export const CI_WINDOW_ID = "ci-readiness-proof";
 const stateDir = ciStateDir();
@@ -57,23 +63,13 @@ export async function ciControl(
   return ciObservation().controlResults[String(id)];
 }
 export async function ciSnapshot(page: Page): Promise<CodingWorkbenchRuntimeSnapshot> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok(), await response.text()).toBe(true);
   return (await response.json()) as CodingWorkbenchRuntimeSnapshot;
-}
-function requireCommitProposalId(result: CodingToolResult | undefined): string {
-  if (result === undefined || !("verifiedCommit" in result))
-    throw new Error("Expected ready CI commit proposal");
-  return result.verifiedCommit.proposalId;
-}
-function requireDeliveryProposalId(result: CodingToolResult | undefined, intent: string): string {
-  if (
-    result === undefined ||
-    !("draftDelivery" in result) ||
-    result.draftDelivery.status !== "recorded"
-  )
-    throw new Error(`Expected ready CI ${intent} proposal`);
-  return result.draftDelivery.record.proposalId;
 }
 /**
  * PR #3625 retired the setup card's own "Issue URL or #number" field and its "Preview issue" /
@@ -118,27 +114,12 @@ async function provisionCiWorkspace(page: Page, taskId: string): Promise<void> {
   expect(activated.ok(), await activated.text()).toBe(true);
   await page.reload();
 }
+const ciSteps: DeliveryStepPort = { lane: "CI", control: ciControl, snapshot: ciSnapshot };
 export async function commitCiCandidate(page: Page): Promise<void> {
-  const proposal = await ciControl("propose");
-  expect(proposal).toHaveProperty("verifiedCommit.status", "approval-required");
-  expect(proposal).toHaveProperty("approvalDisposition", "ready");
-  expect(await ciSnapshot(page)).not.toHaveProperty("pendingPermission");
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  const proposalId = requireCommitProposalId(proposal);
-  expect(await ciControl("execute", proposalId)).toHaveProperty(
-    "verifiedCommit.status",
-    "succeeded",
-  );
+  await commitDeliveryCandidate(page, ciSteps);
 }
 export async function pushCiCandidate(page: Page): Promise<void> {
-  const proposal = await ciControl("push-propose");
-  expect(proposal).toHaveProperty("draftDelivery.record.phase", "push-proposed");
-  expect(proposal).toHaveProperty("approvalDisposition", "ready");
-  expect(await ciSnapshot(page)).not.toHaveProperty("pendingPermission");
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  const proposalId = requireDeliveryProposalId(proposal, "push");
-  const pushed = await ciControl("push-execute", proposalId);
-  expect(pushed).toHaveProperty("draftDelivery.status", "recorded");
+  await pushDeliveryCandidate(page, ciSteps);
   expect(await ciSnapshot(page)).not.toHaveProperty("ciReadiness");
 }
 export async function startCiDraft(page: Page, issue: number): Promise<void> {
@@ -163,16 +144,7 @@ export async function startCiDraft(page: Page, issue: number): Promise<void> {
   await expect.poll(() => ciObservation().phase, { timeout: 120_000 }).toBe("verified-turn-ready");
   await commitCiCandidate(page);
   await pushCiCandidate(page);
-  const proposal = await ciControl("pr-propose");
-  expect(proposal).toHaveProperty("draftDelivery.record.phase", "pr-proposed");
-  expect(proposal).toHaveProperty("approvalDisposition", "ready");
-  expect(await ciSnapshot(page)).not.toHaveProperty("pendingPermission");
-  await expect(page.getByRole("button", { name: "Approve once", exact: true })).toHaveCount(0);
-  const proposalId = requireDeliveryProposalId(proposal, "pull-request");
-  expect(await ciControl("pr-execute", proposalId)).toHaveProperty(
-    "draftDelivery.record.phase",
-    "draft-created",
-  );
+  await createDeliveryPullRequest(page, ciSteps);
   await expect(page.getByRole("region", { name: "CI readiness", exact: true })).toBeVisible();
 }
 export async function stopCiRun(page: Page): Promise<void> {

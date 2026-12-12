@@ -747,14 +747,14 @@ function refusalResult(
 }
 
 /** The draft a resumed batch continues, only for the Chat that started it. */
-function continuedDraft(
+async function continuedDraft(
   draft: JiraDraftToolDeps<JiraDraftBatchContext>,
   context: JiraDraftBatchContext,
   args: JiraDraftBatchArguments,
-): StagedJiraDraft | undefined {
+): Promise<StagedJiraDraft | undefined> {
   return args.draftId === undefined
     ? undefined
-    : draft.store.peek(args.draftId, draft.owner(context));
+    : draft.store.peek(args.draftId, await draft.owner(context));
 }
 
 /** Requirements a continued draft already holds, so a resumed batch drafts only the rest. */
@@ -861,7 +861,7 @@ async function runBatch(
   draft: JiraDraftToolDeps<JiraDraftBatchContext>,
 ): Promise<ManagedMcpToolResult> {
   const { deps, context, args } = run;
-  const current = continuedDraft(draft, context, args);
+  const current = await continuedDraft(draft, context, args);
   if (args.draftId !== undefined && current === undefined)
     return refusalResult(run, "draft-unavailable");
   requireDispatch(context.beforeEffect(), "denied", "effect-denied");

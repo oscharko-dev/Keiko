@@ -1387,6 +1387,39 @@ function shardedVaultAt(storeDir: string): ReturnType<typeof createShardedLocalS
 }
 
 describe("createShardedLocalSecretVault — CRUD parity with the single-file layout", () => {
+  // Write and search permission without read: a new shard could be written, only the listing fails.
+  // Root ignores the mode and Windows has none to drop.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "leaves the vault unchanged when replaceAll cannot list the stale entries",
+    () => {
+      const storeDir = join(dir, "sharded-replace-all");
+      const vault = shardedVaultAt(storeDir);
+      vault.set("cred:old", "secret-old");
+      chmodSync(storeDir, 0o300);
+      try {
+        expect(() => {
+          vault.replaceAll(new Map([["cred:new", "secret-new"]]));
+        }).toThrow(expect.objectContaining({ code: "EACCES" }));
+      } finally {
+        chmodSync(storeDir, 0o700);
+      }
+      expect(vault.list()).toEqual(["cred:old"]);
+      expect(vault.get("cred:new")).toBeUndefined();
+    },
+  );
+
+  it("lists a never-created directory as empty but refuses to read an unreadable one as empty", () => {
+    const storeDir = join(dir, "sharded-listing");
+    const vault = shardedVaultAt(storeDir);
+    expect(vault.list()).toEqual([]);
+    vault.set("cred:a", "secret-A");
+    rmSync(storeDir, { recursive: true });
+    writeFileSync(storeDir, "not a directory");
+    // The listing fails for a reason other than "absent"; a caller that purges by listing must see
+    // the failure, not an empty vault whose entries it would silently leave behind.
+    expect(() => vault.list()).toThrow();
+  });
+
   it("round-trips, reports membership, lists references, and deletes one entry", () => {
     const vault = shardedVaultAt(join(dir, "sharded"));
     vault.set("cred:a", "secret-A");
@@ -1636,6 +1669,23 @@ describe("createShardedLocalSecretVault — CRUD parity with the single-file lay
       events,
     };
   }
+
+  it("records a shard directory it cannot list, with no entry counted, and still raises", () => {
+    const storeDir = join(dir, "sharded-unlistable");
+    const { sink, events } = recordingSink();
+    const vault = createShardedLocalSecretVault({ key: KEY, storeDir, sink });
+    writeFileSync(storeDir, "not a directory");
+
+    expect(() => vault.list()).toThrow(expect.objectContaining({ code: "ENOTDIR" }));
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      level: "warn",
+      op: "security.vault.shard-unreadable",
+      errorKind: "read-failed",
+      extra: { count: 0, failureKind: "ENOTDIR" },
+    });
+  });
 
   it("emits one security.vault.shard-unreadable event, with only the documented fields, for an EISDIR shard", () => {
     const storeDir = join(dir, "sharded");

@@ -60,11 +60,14 @@ jobs whose verdict that evidence carries do not run: `semantic-duplication`, `co
 `cross-platform-smoke`, `portable-secure-read`, `firefox-smoke`, `webkit-smoke`, and `ui`.
 
 With Node 26 as the sole baseline (owner decision, 2026-11-15), the duplicate
-`node-26-compatibility` matrix is retired. The four package-coverage shards run the complete
-root test inventory; Editor fast-path PRs run those same four test shards without coverage
+`node-26-compatibility` matrix is retired. The six package-coverage shards run the complete
+root test inventory; Editor fast-path PRs run those same six test shards without coverage
 instrumentation. Existing cross-platform/package lanes retain typecheck, UI build and native
-optional install smokes. Reuse requires successful exact job names for all four package shards
+optional install smokes. Reuse requires successful exact job names for all six package shards
 and all three script shards; a partial matrix or a legacy compatibility result is insufficient.
+The package matrix grew from four to six shards on 2026-12-05: at four, the slowest shard took
+37-44 minutes on `dev` and crossed the job's 45-minute limit on a slower runner. When a shard
+nears that limit, add shards rather than raise the limit.
 
 Firefox and the other UI browser journeys execute in parallel. The required `ci` aggregate
 joins both job results and rejects a failed, cancelled, missing or unexpected skipped Firefox

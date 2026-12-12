@@ -306,7 +306,7 @@ describe("@oscharko-dev/keiko-editor dependency boundary (Issue #1191 acceptance
     const manifest = readManifest();
     const rootManifest = readRootManifest();
 
-    expect(manifest.dependencies?.["monaco-editor"]).toBe("0.57.0");
+    expect(manifest.dependencies?.["monaco-editor"]).toBe("0.58.0");
     expect(manifest.dependencies?.["@monaco-editor/react"]).toBe("4.7.0");
     expect(rootManifest.overrides?.["@monaco-editor/loader"]).toBe("1.7.0");
   });

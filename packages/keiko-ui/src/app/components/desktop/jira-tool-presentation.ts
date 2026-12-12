@@ -1,3 +1,5 @@
+import { GITHUB_WRITE_LABELS, isGitHubToolExchange } from "./github-result-view";
+import { gitHubReviewNotPublished } from "./jira-approval-dispatch";
 import {
   CHAT_TOOL_BATCH_TOOL_NAME,
   type ChatToolExchange,
@@ -108,6 +110,11 @@ import {
   connectedFolderToolLabels,
   isConnectedFolderToolCall,
 } from "./connected-folder-tool-presentation";
+import {
+  connectedGitTool,
+  connectedGitToolLabels,
+  connectedGitToolState,
+} from "./connected-git-tool-presentation";
 const LOCALLY_PAGED_TOOLS = new Set([
   ...JIRA_REMOTE_VERSION_LINK_TOOLS,
   ...JIRA_ACCOUNT_DIAGNOSTIC_TOOLS,
@@ -190,15 +197,58 @@ const KNOWLEDGE_TOOLS: Readonly<
     details: "chat.review.details",
   },
 };
+function gitHubChangeLabel(exchange: LabelledExchange): WidgetMessageKey | undefined {
+  if (
+    exchange.approval?.kind === "mcp-chat-write" &&
+    exchange.approval.githubMutation !== undefined
+  )
+    return GITHUB_WRITE_LABELS[exchange.approval.githubMutation.operation];
+  if (
+    exchange.call.name === "github_write" &&
+    (exchange.result === undefined || exchange.result.toolRef?.canonicalId === "keiko.github.write")
+  )
+    return "githubChange.change";
+  return undefined;
+}
+
+export function gitHubPublicationLabel(exchange: LabelledExchange): WidgetMessageKey | undefined {
+  return gitHubChangeLabel(exchange) ?? gitHubReviewLabel(exchange);
+}
+
+function gitHubReviewLabel(exchange: LabelledExchange): WidgetMessageKey | undefined {
+  const canonical = exchange.result?.toolRef?.canonicalId;
+  const approved =
+    exchange.approval?.kind === "mcp-chat-write" && exchange.approval.githubReview !== undefined
+      ? exchange.approval.operation
+      : undefined;
+  const identity = canonical ?? approved ?? exchange.call.name;
+  switch (identity.replaceAll(/[.-]/gu, "_").replace(/^keiko_/u, "")) {
+    case "github_submit_review":
+      return "githubReview.publishReview";
+    case "github_reply_to_review_comment":
+      return "githubReview.publishReply";
+    default:
+      return undefined;
+  }
+}
+
 interface LabelledExchange {
   readonly call: Pick<ChatToolExchange["call"], "name" | "arguments">;
   readonly result?: ChatToolExchange["result"];
+  readonly approval?: ChatToolExchange["approval"];
 }
 /** The labels of a source tool: a Knowledge alias, or the Chat's connected-folder tool. */
 function sourceToolLabels(
   exchange: LabelledExchange,
 ): (typeof KNOWLEDGE_TOOLS)[string] | undefined {
-  return KNOWLEDGE_TOOLS[exchange.call.name] ?? connectedFolderToolLabels(exchange);
+  const publication = gitHubPublicationLabel(exchange);
+  if (publication !== undefined || isGitHubToolExchange(exchange))
+    return { label: publication ?? "githubResults.read", details: "githubResults.viewResult" };
+  return (
+    KNOWLEDGE_TOOLS[exchange.call.name] ??
+    connectedFolderToolLabels(exchange) ??
+    connectedGitToolLabels(exchange)
+  );
 }
 /** A saved alias alone cannot turn an external payload into a Knowledge receipt. */
 export function isCanonicalKnowledgeExchange(exchange: ChatToolExchange): boolean {
@@ -349,6 +399,8 @@ export function jiraToolPartialNotice(exchange: ChatToolExchange): WidgetMessage
   if (exchange.call.name === REQUIREMENTS_TOOL_ALIAS) return requirementsPartialNotice(exchange);
   // A folder look-up names what it left out itself; it is never a partial Jira result.
   if (isConnectedFolderToolCall(exchange)) return connectedFolderPartialNotice(exchange);
+  // A Git look-up returns repository text for the model; it is never a partial Jira result.
+  if (connectedGitTool(exchange) !== undefined) return undefined;
   if (KNOWLEDGE_TOOLS[exchange.call.name] !== undefined)
     return knowledgeCut(exchange.result) ? "chat.knowledge.partial" : undefined;
   return jiraReadPartialNotice(exchange, exchange.result);
@@ -551,14 +603,39 @@ function managedMutationState(
     ? OUTCOME_KEYS.pending
     : OUTCOME_KEYS.unknown;
 }
+/**
+ * The server's own question provably got no yes: the person declined it, or it lapsed unanswered.
+ * A revoked card proves nothing, since a claimed yes can be revoked after the server began writing.
+ * Even a no leaves the server's effect unknown, so the label names the answer, not "not performed".
+ */
+function serverQuestionUnconfirmed(exchange: ChatToolExchange): boolean {
+  const approval = exchange.approval;
+  return (
+    approval?.kind === "mcp-chat-write" &&
+    approval.serverConfirmation !== undefined &&
+    (approval.state === "rejected" || approval.state === "expired")
+  );
+}
+/** The state of a write whose owner names it: an MCP write, a Jira mutation or a Git change. */
+function ownedWriteState(
+  exchange: ChatToolExchange,
+  turnState: ChatTurnState | undefined,
+): WidgetMessageKey | undefined {
+  if (exchange.call.name.startsWith("mcp_") && exchange.mutationOutcome !== undefined)
+    return serverQuestionUnconfirmed(exchange)
+      ? "chat.mcp.write.serverDeclined"
+      : MCP_OUTCOME_KEYS[exchange.mutationOutcome];
+  if (jiraToolIsMutation(exchange)) return managedMutationState(exchange, turnState);
+  return connectedGitToolState(exchange);
+}
 export function jiraToolState(
   exchange: ChatToolExchange,
   turnState: ChatTurnState | undefined,
 ): WidgetMessageKey {
+  if (gitHubReviewNotPublished(exchange, turnState)) return "githubReview.notPublished";
   if (awaitsHumanInput(exchange, turnState)) return "chat.jira.humanInput.waiting";
-  if (exchange.call.name.startsWith("mcp_") && exchange.mutationOutcome !== undefined)
-    return MCP_OUTCOME_KEYS[exchange.mutationOutcome];
-  if (jiraToolIsMutation(exchange)) return managedMutationState(exchange, turnState);
+  const owned = ownedWriteState(exchange, turnState);
+  if (owned !== undefined) return owned;
   if (exchange.result === undefined)
     return turnState === "pending" ? "chat.jira.running" : "chat.jira.resultUnavailable";
   const refusal = localToolRefusalState(exchange);
@@ -573,6 +650,7 @@ export function jiraToolOutcomeHelp(state: WidgetMessageKey): WidgetMessageKey |
     case "chat.mcp.write.unconfirmed":
       return "chat.mcp.write.unconfirmedHelp";
     case "chat.mcp.write.unknown":
+    case "chat.mcp.write.serverDeclined":
       return "chat.mcp.write.unknownHelp";
     case "chat.mcp.write.pending":
       return "chat.mcp.write.pendingHelp";

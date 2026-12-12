@@ -1,4 +1,12 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -413,6 +421,14 @@ describe("coverage baseline reality guard", () => {
     const realPackages = new Set(listPackages(process.cwd()));
     const stale = Object.keys(baseline.packages).filter((name) => !realPackages.has(name));
     expect(stale).toEqual([]);
+  });
+
+  it("keeps every governed file floor bound to an existing source file", () => {
+    const baseline = readCommittedBaseline();
+    const missing = Object.keys(baseline.fileFloors).filter(
+      (file) => !statSync(file, { throwIfNoEntry: false })?.isFile(),
+    );
+    expect(missing).toEqual([]);
   });
 
   it("covers every workspace package (no silent omissions)", () => {

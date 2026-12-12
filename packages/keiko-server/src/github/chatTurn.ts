@@ -1,6 +1,16 @@
 import type { EditorAgentGovernedAuthorityReference } from "@oscharko-dev/keiko-contracts";
+import {
+  isGitHubPausedSearchPage,
+  type GitHubReviewLanguage,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
-import { parseGitHubPullLink } from "@oscharko-dev/keiko-connectors/github-provider";
+import {
+  parseGitHubPullLink,
+  foreignGitHubPullLink,
+  isBoundGitHubWebOrigin,
+  githubRepositorySlug,
+  type GitHubEverydayWriteInput,
+} from "@oscharko-dev/keiko-connectors/github-provider";
 import type { ChatMessage } from "../store/index.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
@@ -13,7 +23,7 @@ import { correlationIdOrUnknown } from "../correlation.js";
 import type { ManagedProviderCatalog } from "../tool-catalog/managedProviderCatalog.js";
 import type { GitHubCatalogConsumer, GitHubCatalogContext } from "./chatCatalogRuntime.js";
 import {
-  GITHUB_CHAT_GUIDANCE,
+  gitHubChatGuidance,
   githubCatalogAdmission,
   githubCatalogConsumer,
 } from "./chatCatalogRuntime.js";
@@ -23,6 +33,11 @@ import {
   recordGitHubChatSourceError,
 } from "./chatAuthority.js";
 import type { ResolvedGitHubPod } from "./podRuntime.js";
+import { createGitHubChatReviews } from "./chatReviews.js";
+import { githubWriteTargetText } from "./chatWriteEffect.js";
+import type { GitHubWaitForConsent } from "./reviewApproval.js";
+
+import type { GitHubChatReviewRequest } from "./reviewIntent.js";
 
 type GitHubTurnDeps = Pick<
   UiHandlerDeps,
@@ -46,9 +61,11 @@ interface ActiveGitHubSource {
   readonly context: GitHubCatalogContext;
   readonly authority: Minted;
   readonly sourceAuthority: SourceAuthority;
+  readonly setReviewConsent: (wait: GitHubWaitForConsent) => void;
 }
 export interface GitHubChatSource {
   readonly managed: ManagedProviderCatalog<GitHubCatalogConsumer>;
+  readonly reviewLanguage: GitHubReviewLanguage;
   readonly prepare: (turn: AcceptedJiraChatTurn) => Prepared | undefined;
   readonly accept: (
     turn: AcceptedJiraChatTurn,
@@ -57,6 +74,7 @@ export interface GitHubChatSource {
   ) => void;
   readonly active: () => ActiveGitHubSource | undefined;
   readonly activateStandalone: (turn: AcceptedJiraChatTurn) => ActiveGitHubSource | undefined;
+  readonly setReviewConsent: (wait: GitHubWaitForConsent) => void;
   readonly hasRead: () => boolean;
   /**
    * The chat's stored history holds a GitHub read from an earlier turn. The conversation projection
@@ -242,6 +260,71 @@ function namedRepositories(content: string, pod: ResolvedGitHubPod): readonly st
 
 type PullLink = NonNullable<ReturnType<typeof parseGitHubPullLink>>;
 
+/**
+ * The first pull request link of a message that belongs to another GitHub than the Pod's. A
+ * message that also links a pull request of the Pod's own GitHub is answered from that one: the
+ * foreign link is never resolved, and it no longer blocks the turn.
+ */
+export function foreignPullLink(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  const { foreign, ownSeen } = scanPullLinkHosts(content, pod);
+  return ownSeen ? undefined : foreign;
+}
+
+/**
+ * The foreign link that blocks a turn. A comment command ("Comment on PR #7: ...") names its write
+ * target before the colon; what follows is the text to post, and a link to another GitHub inside
+ * it is only text, so only the target part is scanned.
+ */
+export function foreignLinkOfTurn(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  return foreignPullLink(githubWriteTargetText(content), pod);
+}
+
+/**
+ * A foreign link after a comment command's colon does not refuse the turn (only the write target
+ * decides), but it is still not covered by the Pod: the model is told so wherever it stands.
+ */
+function foreignLinkBeyondWriteTarget(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  return foreignLinkOfTurn(content, pod) === undefined
+    ? scanPullLinkHosts(content, pod).foreign
+    : undefined;
+}
+
+/**
+ * The first foreign pull request link of a message that also links one of the Pod's own GitHub.
+ * The turn is answered from the own link, so this link is never read; it is named to the model
+ * so Pod data is not presented as that other host's.
+ */
+export function foreignPullLinkBesideOwn(
+  content: string,
+  pod: ResolvedGitHubPod,
+): GitHubCatalogContext["foreignLink"] {
+  const { foreign, ownSeen } = scanPullLinkHosts(content, pod);
+  return ownSeen ? foreign : undefined;
+}
+
+function scanPullLinkHosts(
+  content: string,
+  pod: ResolvedGitHubPod,
+): { foreign: GitHubCatalogContext["foreignLink"]; ownSeen: boolean } {
+  let foreign: GitHubCatalogContext["foreignLink"];
+  let ownSeen = false;
+  for (const [link] of content.matchAll(URL_TEXT)) {
+    const text = withoutTrailingMarks(link);
+    if (parseGitHubPullLink(text, pod.binding.endpoints) !== undefined) ownSeen = true;
+    else foreign ??= foreignGitHubPullLink(text, pod.binding.endpoints);
+  }
+  return { foreign, ownSeen };
+}
+
 /** A message links at most this many distinct pull requests that are held as its targets. */
 const LINKED_PULLS_MAX = 16;
 
@@ -255,6 +338,79 @@ function linkedPulls(content: string, pod: ResolvedGitHubPod): readonly PullLink
       found.set(`${reference.repository}#${String(reference.number)}`, reference);
   }
   return [...found.values()];
+}
+
+const WRITE_REPOSITORY_LOCATION = /\b(?:in|im|on|of|from|aus|von|repository|repo)\s{1,8}/giu;
+const WRITE_REPOSITORY_TARGET =
+  /^(?:(?:the|dem|der)\s{1,8})?(?:(?:repository|repo)\s{1,8})?([a-z0-9][a-z0-9._/-]{0,163}\b)/iu;
+
+function writeRepositoryLinks(content: string, pod: ResolvedGitHubPod): ReadonlySet<string> {
+  const targets = new Set<string>();
+  const root = new URL(pod.binding.endpoints.webUrl);
+  const prefix = `${root.pathname.replace(/\/$/u, "")}/`;
+  for (const [raw] of content.matchAll(URL_TEXT)) {
+    const link = URL.parse(withoutTrailingMarks(raw));
+    if (link === null || !isBoundGitHubWebOrigin(link, root) || !link.pathname.startsWith(prefix))
+      continue;
+    const slug = githubRepositorySlug(link.pathname.slice(prefix.length).replace(/\/$/u, ""));
+    if (slug !== undefined) targets.add(slug);
+  }
+  return targets;
+}
+
+/** A branch name or label can contain a slash. Only a repository link or a location phrase names a write target. */
+function writeRepositories(
+  prose: string,
+  candidates: ReadonlyMap<string, ReadonlySet<string>>,
+  links: ReadonlySet<string>,
+): ReadonlySet<string> | undefined {
+  const targets = new Set(links);
+  for (const match of prose.matchAll(WRITE_REPOSITORY_LOCATION)) {
+    const target = WRITE_REPOSITORY_TARGET.exec(prose.slice(match.index + match[0].length));
+    const slugs = candidates.get(target?.[1]?.toLowerCase() ?? "");
+    if (slugs === undefined) continue;
+    if (slugs.size !== 1) return undefined;
+    for (const slug of slugs) targets.add(slug);
+  }
+  return targets;
+}
+
+function singleWriteTarget(targets: ReadonlySet<string>, slug: string): boolean {
+  return targets.size === 1 && targets.has(slug);
+}
+
+/**
+ * A numbered write can only address a repository the person paired with that number. This covers
+ * both GitHub issue/PR links and ordinary text such as "PR 7 in team/service".
+ */
+export function writeTargetFor(
+  content: string,
+  pod: ResolvedGitHubPod,
+): (input: GitHubEverydayWriteInput) => boolean {
+  const targetText = githubWriteTargetText(content);
+  const links = linkedPulls(targetText.replace(/\/issues\/(?=[1-9]\d*\b)/gu, "/pull/"), pod);
+  const prose = targetText.replaceAll(MARKDOWN_LINK, " ").replaceAll(URL_TEXT, " ");
+  const candidates = repositoryCandidates(prose, pod);
+  const named = new Set([...links.map(({ number }) => number), ...namedNumbers(prose, new Set())]);
+  const mentioned = writeRepositories(prose, candidates, writeRepositoryLinks(targetText, pod));
+  return (input) => {
+    const slug = `${input.repository.owner}/${input.repository.name}`.toLowerCase();
+    if (mentioned === undefined) return false;
+    const number = input.arguments.number;
+    if (typeof number !== "number")
+      return mentioned.size === 0 || singleWriteTarget(mentioned, slug);
+    if (named.size > 0 && !named.has(number)) return false;
+    const paired = repositoriesPairedWith(prose, candidates, number);
+    if (paired.ambiguous) return false;
+    const targets = new Set([
+      ...paired.repositories,
+      ...links.filter((link) => link.number === number).map(({ repository }) => repository),
+    ]);
+    if (targets.size > 0) return singleWriteTarget(targets, slug);
+    // One repository named in prose selects it explicitly when no number is paired.
+    if (mentioned.size > 0) return singleWriteTarget(mentioned, slug);
+    return named.size === 0 || input.repository.id === pod.pod.defaultRepositoryId;
+  };
 }
 
 // "PR #9 in owner/other": the repository a person wrote beside a further number is that number's
@@ -352,9 +508,12 @@ function storedArguments(call: StoredExchange["call"]): CatalogJsonObject {
 
 function resultRecord(exchange: StoredExchange): Readonly<Record<string, unknown>> | undefined {
   const result = exchange.result;
-  const github = result?.toolRef?.canonicalId.startsWith("keiko.github.") === true;
-  const data = result?.data;
-  if (result?.status !== "completed" || !github) return undefined;
+  if (result?.toolRef?.canonicalId.startsWith("keiko.github.") !== true) return undefined;
+  if (result.status !== "completed" && !isGitHubPausedSearchPage(result)) return undefined;
+  return plainRecord(result.data);
+}
+
+function plainRecord(data: unknown): Readonly<Record<string, unknown>> | undefined {
   if (typeof data !== "object" || data === null || Array.isArray(data)) return undefined;
   return data as Readonly<Record<string, unknown>>;
 }
@@ -367,6 +526,7 @@ interface ChainLink {
   readonly pointer: CatalogJsonObject;
   /** The head and base a changed-file page was listed at; the continued page must match. */
   readonly snapshot?: { readonly head: string; readonly base: string };
+  readonly reviewPageReference?: string;
   /** The message that asked for this read, and everything stored before it. */
   readonly asked: string;
   readonly before: readonly ChatMessage[];
@@ -393,15 +553,23 @@ function offeredPage(
   exchange: StoredExchange,
   kind: string,
   value: string,
-): Pick<ChainLink, "operation" | "repository" | "pointer" | "snapshot"> | undefined {
+):
+  | Pick<ChainLink, "operation" | "repository" | "pointer" | "snapshot" | "reviewPageReference">
+  | undefined {
   const data = resultRecord(exchange);
   const pointer = data === undefined ? undefined : continuationPointer(data, kind, value);
   if (data === undefined || pointer === undefined) return undefined;
-  const { operation, repository, revision: head, baseRevision: base } = data;
+  const { operation, repository, revision: head, baseRevision: base, pageReference } = data;
   if (typeof operation !== "string" || typeof repository !== "string") return undefined;
   const snapshot =
     typeof head === "string" && typeof base === "string" ? { head, base } : undefined;
-  return { operation, repository, pointer, ...(snapshot === undefined ? {} : { snapshot }) };
+  return {
+    operation,
+    repository,
+    pointer,
+    ...(snapshot === undefined ? {} : { snapshot }),
+    ...(typeof pageReference === "string" ? { reviewPageReference: pageReference } : {}),
+  };
 }
 
 // The read a message continues: the one exchange of an earlier message with that invocation, which
@@ -444,11 +612,16 @@ function resolveContinuation(
     operation: target.operation,
     arguments: {
       ...storedArguments(root.exchange.call),
-      repository: target.repository,
+      ...(target.operation.startsWith("github.search-") && typeof target.pointer.cursor === "string"
+        ? {}
+        : { repository: target.repository }),
       ...target.pointer,
     },
     // The page the card shows belongs to this list; the provider refuses any other.
     ...(target.snapshot === undefined ? {} : { snapshot: target.snapshot }),
+    ...(target.reviewPageReference === undefined
+      ? {}
+      : { reviewPageReference: target.reviewPageReference }),
   };
 }
 
@@ -523,11 +696,12 @@ function textAllowance(deps: GitHubTurnDeps, modelId: string): number {
 
 /** Prepare the projection; register the GitHub scope only once the real source turn is accepted. */
 export async function prepareGitHubChatSource(
-  deps: GitHubTurnDeps,
+  deps: UiHandlerDeps,
   modelId: string,
   message: ChatMessage,
   signal: AbortSignal,
   correlationId: string | undefined,
+  reviewRequest?: GitHubChatReviewRequest,
 ): Promise<GitHubChatSource | undefined> {
   if (deps.githubChatCatalog === undefined || !chatModelSupportsTools(deps, modelId))
     return undefined;
@@ -542,6 +716,9 @@ export async function prepareGitHubChatSource(
     );
     const retained = chatRetainsGitHubObservations(deps.store, message);
     const targets = {
+      message,
+      reviewLanguage: reviewRequest?.uiLanguage ?? "en",
+      publicationChoice: reviewRequest?.githubReviewPublication,
       explicit: reference,
       continuation: continuationOf(deps, message),
       retainsObservations: retained,
@@ -587,12 +764,54 @@ function preparedAuthority(
 
 /** What one turn's message and the chat's history establish before the model is asked. */
 interface TurnFacts extends Pick<GitHubChatSource, "retainsObservations"> {
+  readonly reviewLanguage: GitHubReviewLanguage;
+  readonly publicationChoice: GitHubChatReviewRequest["githubReviewPublication"];
+  readonly message: ChatMessage;
   readonly explicit: GitHubCatalogContext["explicitPull"];
   readonly continuation: GitHubCatalogContext["continuation"];
 }
 
+type ActiveContext = ReturnType<typeof activeContext>;
+
+function reviewContext(
+  deps: UiHandlerDeps,
+  base: ActiveContext,
+  authority: Minted,
+  targets: TurnFacts,
+  consent: () => GitHubWaitForConsent | undefined,
+  observeRead: () => void,
+  maxTextBytes: number,
+): GitHubCatalogContext {
+  const { pod, correlationId, current } = base;
+  return {
+    ...base,
+    maxTextBytes,
+    reviewLanguage: targets.reviewLanguage,
+    observeRead,
+    personalReviewTemplates: deps.store.markdownSkills.githubReviewTemplates,
+    explicitPull: targets.explicit,
+    foreignLink: foreignLinkOfTurn(targets.message.content, pod),
+    writeTarget: writeTargetFor(targets.message.content, pod),
+    continuation: targets.continuation,
+    listSnapshots: new Map(),
+    reviews: createGitHubChatReviews({
+      deps,
+      message: targets.message,
+      effectiveMode: authority.envelope.effectiveMode,
+      subject: authority.envelope.subject,
+      authority: authority.reference,
+      pod,
+      correlationId,
+      current,
+      consent,
+      reviewLanguage: targets.reviewLanguage,
+      publicationChoice: targets.publicationChoice,
+    }),
+  };
+}
+
 function scopedGitHubSource(
-  deps: GitHubTurnDeps,
+  deps: UiHandlerDeps,
   modelId: string,
   signal: AbortSignal,
   pod: ResolvedGitHubPod,
@@ -602,6 +821,10 @@ function scopedGitHubSource(
 ): GitHubChatSource {
   let read = false;
   let active: ActiveGitHubSource | undefined;
+  let reviewConsent: GitHubWaitForConsent | undefined;
+  const setReviewConsent = (wait: GitHubWaitForConsent): void => {
+    reviewConsent = wait;
+  };
   const prepare = (turn: AcceptedJiraChatTurn): Prepared | undefined =>
     signal.aborted ? undefined : preparedAuthority(deps, turn, pod, sourceAuthority);
   function accept(
@@ -610,33 +833,65 @@ function scopedGitHubSource(
     reference: EditorAgentGovernedAuthorityReference,
   ): void {
     const authority: Minted = { ...prepared, reference };
-    const context: GitHubCatalogContext = {
-      ...activeContext(deps, turn, authority, signal, pod, sourceAuthority),
-      maxTextBytes: textAllowance(deps, modelId),
-      explicitPull: targets.explicit,
-      continuation: targets.continuation,
-      listSnapshots: new Map(),
-      observeRead: (): void => {
+    const base = activeContext(deps, turn, authority, signal, pod, sourceAuthority);
+    const context = reviewContext(
+      deps,
+      base,
+      authority,
+      targets,
+      () => reviewConsent,
+      (): void => {
         read = true;
       },
-    };
-    active = { context, authority, sourceAuthority };
+      textAllowance(deps, modelId),
+    );
+    active = { context, authority, sourceAuthority, setReviewConsent };
   }
   return {
     managed,
     prepare,
     accept,
     active: () => active,
-    activateStandalone: (turn): ActiveGitHubSource | undefined => {
-      const prepared = prepare(turn);
-      if (prepared === undefined) return undefined;
-      const reference = registerStandaloneGitHub(deps, turn, prepared);
-      if (reference !== undefined) accept(turn, prepared, reference);
-      return active;
-    },
+    setReviewConsent,
+    activateStandalone: standaloneActivation(deps, prepare, accept, () => active),
+    reviewLanguage: targets.reviewLanguage,
     hasRead: () => read,
     retainsObservations: targets.retainsObservations,
   };
+}
+
+function standaloneActivation(
+  deps: GitHubTurnDeps,
+  prepare: GitHubChatSource["prepare"],
+  accept: GitHubChatSource["accept"],
+  current: GitHubChatSource["active"],
+): GitHubChatSource["activateStandalone"] {
+  return (turn): ActiveGitHubSource | undefined => {
+    const prepared = prepare(turn);
+    if (prepared === undefined) return undefined;
+    const reference = registerStandaloneGitHub(deps, turn, prepared);
+    if (reference !== undefined) accept(turn, prepared, reference);
+    return current();
+  };
+}
+
+function foreignLinkGuidance(context: GitHubCatalogContext): string | undefined {
+  return context.foreignLink === undefined
+    ? undefined
+    : `The person linked a pull request that belongs to a different GitHub than the one this Pod is bound to (${context.foreignLink.podHost}); the link is on ${context.foreignLink.linkHost}. Every GitHub read and change is refused. Tell the person this in their language, name only the hosts ${context.foreignLink.linkHost} and ${context.foreignLink.podHost}, and do not read any pull request number in the Pod's repositories.`;
+}
+
+/** The message also links a pull request of another GitHub; that link is not covered by the Pod. */
+export function foreignLinkBesideOwnGuidance(
+  context: GitHubCatalogContext,
+  message: ChatMessage,
+): string | undefined {
+  const foreign =
+    foreignPullLinkBesideOwn(message.content, context.pod) ??
+    foreignLinkBeyondWriteTarget(message.content, context.pod);
+  return foreign === undefined
+    ? undefined
+    : `The person also linked a pull request on ${foreign.linkHost}, a different GitHub than the one this Pod is bound to (${foreign.podHost}). That link is not covered: it is never read, and nothing you read from this Pod describes it. Say so in the person's language and never present data of the Pod's repositories as belonging to ${foreign.linkHost}.`;
 }
 
 export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
@@ -654,7 +909,16 @@ export class GitHubChatToolTurn extends ChatToolTurn<GitHubCatalogContext> {
       context,
       correlationId: context.correlationId,
       budget: authority.envelope.budget,
-      guidance: GITHUB_CHAT_GUIDANCE,
+      guidance: [
+        gitHubChatGuidance(context.reviewLanguage ?? "en"),
+        foreignLinkGuidance(context),
+        foreignLinkBesideOwnGuidance(context, message),
+        context.reviews?.guidance(),
+      ]
+        .filter(Boolean)
+        .join(" "),
+      setGitHubReviewConsent: github.setReviewConsent,
+      githubPublication: () => context.reviews?.publication?.(),
       bind: (current, budgetPort, invocationRegistry) =>
         bindChatToolCatalog<GitHubCatalogConsumer>({
           deps,

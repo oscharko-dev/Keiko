@@ -112,6 +112,27 @@ describe("RepositoryToolbar — Connect to Chat", () => {
     expect(screen.queryByRole("option", { name: "Add repository" })).not.toBeInTheDocument();
   });
 
+  // #4667: a repository whose location Keiko cannot read stays listed but cannot be opened.
+  it("lists a repository whose location cannot be read as unavailable, never as a choice", async () => {
+    const user = userEvent.setup();
+    const locked: ProjectWithAvailability = {
+      ...REPO,
+      path: "/repos/locked",
+      name: "locked",
+      available: false,
+      readable: false,
+      readDenial: "unresolvable-name",
+    };
+    const props = { ...baseProps(), repositories: [REPO, locked] };
+    render(<RepositoryToolbar {...props} />);
+    await user.click(screen.getByRole("combobox", { name: "Repository" }));
+    const option = await screen.findByRole("option", { name: /locked/ });
+    expect(option).toBeDisabled();
+    expect(option).toHaveTextContent("Unavailable");
+    await user.click(option);
+    expect(props.onSelectRepository).not.toHaveBeenCalled();
+  });
+
   // A locked window keeps the Repository picker disabled so its bound task-workspace project cannot
   // be swapped out. The Add repository action must still reach the operator — otherwise a locked
   // window is the only surface and it hides that entry entirely (#3390 follow-up).
@@ -158,6 +179,38 @@ describe("RepositoryToolbar — Connect to Chat", () => {
 // the sync status crowded the repository block. Each cell is bounded by the toolbar, its text
 // columns may shrink, and the sync status wraps inside its own cell. jsdom has no layout, so the
 // pin is the inline style that produces it.
+describe("RepositoryToolbar — an unfinished Git operation", () => {
+  it.each(["merge", "rebase", "cherry-pick", "revert"] as const)(
+    "disables New branch and branch switching while a %s is in progress",
+    (operationInProgress) => {
+      render(
+        <RepositoryToolbar
+          {...baseProps()}
+          branches={[...BRANCHES, { name: "dev", headRefHash: "bbb", current: false }]}
+          status={{ ...STATUS, operationInProgress }}
+        />,
+      );
+      const newBranch = screen.getByRole("button", { name: "New branch" });
+      const switcher = screen.getByRole("button", { name: "Branch: main" });
+      expect(newBranch).toBeDisabled();
+      expect(switcher).toBeDisabled();
+      expect(newBranch).toHaveAttribute("title", expect.stringContaining("Finish it or abort it"));
+      expect(switcher).toHaveAttribute("title", expect.stringContaining("Finish it or abort it"));
+    },
+  );
+
+  it("keeps both enabled when no operation is in progress", () => {
+    render(
+      <RepositoryToolbar
+        {...baseProps()}
+        branches={[...BRANCHES, { name: "dev", headRefHash: "bbb", current: false }]}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "New branch" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Branch: main" })).toBeEnabled();
+  });
+});
+
 describe("RepositoryToolbar — narrow window layout (U-35)", () => {
   it("bounds every toolbar cell by the toolbar and lets its text shrink", () => {
     render(<RepositoryToolbar {...baseProps()} />);

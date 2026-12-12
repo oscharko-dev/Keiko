@@ -21,6 +21,9 @@ import { join } from "node:path";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
 
+import { functionalChatModelId } from "../../packages/keiko-server/src/test-support/functional-bff-server.js";
+import { activateChatModel } from "./support/chat-model-activation.js";
+
 import {
   TRACER_APP_SESSION_LAUNCHER_SECRET,
   TRACER_EDITED_CONTENT,
@@ -121,7 +124,11 @@ function findManagedTargetFiles(dir: string, depth: number): readonly string[] {
 
 // The live run id, read from the REAL status route (the same truth the workbench polls).
 async function currentRunId(page: Page): Promise<string> {
-  const response = await page.request.get("/api/coding-workbench/runtime/status");
+  const response = await page.request.get("/api/coding-workbench/runtime/status", {
+    // An idle keep-alive socket can close (Node keepAliveTimeout) as it is reused; the read is
+    // idempotent, so retry the reset instead of failing the journey on a transport race.
+    maxRetries: 2,
+  });
   expect(response.ok()).toBe(true);
   const body = (await response.json()) as { readonly runId?: string };
   expect(typeof body.runId).toBe("string");
@@ -166,6 +173,9 @@ test("#2385 tracer: bind, run, observe live SSE activity, and settle against the
   // Registered before the Workbench reads Git's catalog: the client serves that catalog from a
   // short-lived cache that only its own registration flow invalidates (#3625 registration).
   await registerFixtureRepositoryProject(page);
+  // The journey's model starts inactive, as every chat model of a fresh server does; a person
+  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
+  await activateChatModel(page.request, functionalChatModelId());
   await openWorkbench(page, launcherPairingFragment());
   await bindFixtureWorkspace(page);
 

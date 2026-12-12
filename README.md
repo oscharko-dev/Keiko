@@ -117,6 +117,9 @@ Then start Keiko with `keiko start`. New Terminal windows find `node`, `npm` and
 
 Connected folders do not need Git metadata or a `package.json`. Run `npx keiko init` only if you want to add optional commands to an existing Node.js project. `npx keiko start` and `npx keiko restart`, including the generated `keiko:start` project script, open an authenticated browser session at `http://127.0.0.1:1983` by default. Use `--no-open` for a headless start. `npx keiko stop` shuts it down, and `npx keiko start --port <n>` picks another port. Requires Node.js `>=26.13.1 <27`; the desktop packages bring their own runtime. On macOS (Apple Silicon or Intel) and on Windows x64, npm selects the optional coding-runtime package for the computer, and Keiko verifies its contents before use. A missing or unsupported runtime is reported as unavailable; installing Keiko does not bypass platform checks. Update an npm installation with `keiko update apply`, then `keiko restart`.
 
+Keiko includes the Jira and GitHub connectors. To use the connectors from another local MCP
+client, see the [standalone connector guide](https://github.com/oscharko-dev/Keiko/blob/dev/docs/standalone-connector-mcp.md).
+
 ## Honest limits
 
 - The Linux package is a community tier. It keeps what it does today, but new features that depend on the operating system are built and qualified for macOS and Windows first and may not reach Linux ([ADR-0183](https://github.com/oscharko-dev/Keiko/blob/dev/docs/adr/ADR-0183-linux-desktop-community-tier.md)).
@@ -127,6 +130,13 @@ Connected folders do not need Git metadata or a `package.json`. Run `npx keiko i
 - The CLI, the UI and the SDK share one product. Surface coverage is intentionally not identical. `keiko gen-tests` and `keiko investigate` print a reviewable report but do not persist an evidence manifest.
 - The UI can create a local runtime config during first-run setup. To list models, Keiko calls the gateway model list endpoint you configured — credentials stay in your local config.
 - Keiko serves loopback only: `npx keiko start` and the UI validate a loopback host value, and the server always binds `127.0.0.1`. `npx keiko start --port <n>` sets the Port to bind (default: 1983).
+
+## What's new in 1.5.15
+
+- **GitHub in Knowledge Pods.** Connect github.com, GitHub Enterprise Cloud or GitHub Enterprise Server with a token in the Knowledge Pods hub; Keiko checks the connection when you save it. A GitHub Pod names the repositories it may read. Bind it to a Chat or a Coding Workbench run and ask about pull requests: description, changed files, diffs, checks, reviews, comments and your review queue. Keiko only reads, stays inside the Pod's repositories, and says when GitHub trimmed or refused part of an answer.
+- **Windows: no console windows.** Server child processes start without opening a console window.
+- **Window layout kept.** Windows you placed keep their layout when the workspace is resized.
+- **Security update.** DOMPurify 3.5.1.
 
 ## What's new in 1.5.14
 

@@ -174,11 +174,11 @@ function scenarioPlan(fixtures) {
   };
 }
 
-async function setupChat(page, context, token, repository) {
+export async function setupChat(page, context, token, repository, modelId = BROWSER_MODEL_ID) {
   await redeemWorkflowBrowserSession(page, context);
   const ready = await page.request.post("/api/gateway/readiness", {
     headers: CSRF,
-    data: { modelId: BROWSER_MODEL_ID },
+    data: { modelId },
   });
   requireLab(ready.ok(), "browser-fixture-readiness-refused");
   const creation = await page.request.post("/api/chats", {
@@ -186,7 +186,7 @@ async function setupChat(page, context, token, repository) {
     data: {
       projectPath: context.projectPath,
       title: "GitHub browser reading",
-      selectedModel: BROWSER_MODEL_ID,
+      selectedModel: modelId,
     },
   });
   requireLab(creation.status() === 201, "read-chat-setup-refused");
@@ -202,7 +202,7 @@ async function setupChat(page, context, token, repository) {
   return { chat, podId, region };
 }
 
-async function chatMessages(page, context, id) {
+export async function chatMessages(page, context, id) {
   const params = new URLSearchParams({ projectPath: context.projectPath, chatId: id });
   const result = await page.request.get(`/api/chats/messages?${params.toString()}`);
   requireLab(result.ok(), "browser-readback-unauthorized");
@@ -323,9 +323,7 @@ async function checkHostileContent(page, context, selection, prompt) {
   await count.first().waitFor();
 }
 
-async function addOutsideFromCard(page, context, selection, fixture, prompt) {
-  const [denied] = await sendTurn(page, context, selection, prompt);
-  requireLab(denied?.reason === "repository-outside-scope", "outside-repository-was-not-refused");
+export async function addOutsideRepository(page, selection) {
   const add = selection.region.getByRole("button", { name: /^Add .* to the GitHub Pod$/u });
   const exactRoute = `${SCOPES_ENDPOINT}/${selection.podId}/repositories`;
   const [scope] = await Promise.all([
@@ -339,6 +337,13 @@ async function addOutsideFromCard(page, context, selection, fixture, prompt) {
     scope.ok() && result.status === "saved" && result.pod.repositories.length === 2,
     "outside-scope-change-failed",
   );
+  return result.pod.repositories;
+}
+
+async function addOutsideFromCard(page, context, selection, fixture, prompt) {
+  const [denied] = await sendTurn(page, context, selection, prompt);
+  requireLab(denied?.reason === "repository-outside-scope", "outside-repository-was-not-refused");
+  await addOutsideRepository(page, selection);
   const [allowed] = await sendTurn(page, context, selection, prompt);
   checkPull(allowed, fixture.pull);
 }

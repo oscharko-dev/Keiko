@@ -104,6 +104,7 @@ interface EngineContext {
   readonly evidence?: EvidencePersistContext | undefined;
   readonly toolArtifacts?: ToolResultArtifactWriter | undefined;
   readonly memoryVault?: MemoryVaultStore | undefined;
+  readonly memoryEnabled?: (() => boolean) | undefined;
   readonly memoryAuditRedactString?: ((input: string) => string) | undefined;
   readonly verificationExecutor?:
     | ((
@@ -343,12 +344,19 @@ function dispatchWorkflowMemoryDeps(
   ctx: EngineContext,
   runId: string,
 ): { readonly memoryPort?: ReturnType<typeof createWorkflowMemoryPort> } {
-  if (ctx.memoryVault === undefined || ctx.evidence === undefined) return {};
+  if (
+    ctx.memoryVault === undefined ||
+    ctx.evidence === undefined ||
+    ctx.memoryEnabled?.() === false
+  ) {
+    return {};
+  }
   return {
     memoryPort: createWorkflowMemoryPort({
       vault: ctx.memoryVault,
       evidenceStore: ctx.evidence.store,
       runId,
+      isEnabled: ctx.memoryEnabled,
       redactString: ctx.memoryAuditRedactString ?? ((input: string): string => input),
     }),
   };

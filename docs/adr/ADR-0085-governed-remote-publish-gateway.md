@@ -70,23 +70,24 @@ object id — `isGitObjectId`), and every push, from either dispatch path, pins 
 `<verifiedCommitSha>:refs/heads/<target>` refspec. There is no remaining code path that can build or
 execute an unpinned push argv.
 
-Two dispatch paths exist in the Node executor (`git-publish-node.ts`), selected by whether the
-request carries a canonical GitHub URL (`remoteUrl === undefined ? runPinnedPush(...) :
-runVerifiedPush(...)`), and both now share the mandatory-pinning invariant:
+The Node executor (`git-publish-node.ts`) selects the transport after the server inspects the
+effective push destinations. Both transports use the refspec
+`<verifiedCommitSha>:refs/heads/<literal feature branch>`. The owning surface binds the approved
+repository, remote, base and head, checks authority before dispatch and reconciles the remote head
+where its delivery lifecycle requires it.
 
-- **`runVerifiedPush`** — unchanged mechanism, issue-bound Workbench delivery only. The refspec is
-  `<verifiedCommitSha>:refs/heads/<literal feature branch>`; a moving local branch can never
-  substitute another commit after approval. This path still rejects upstream tracking setup, ref
-  expressions, forced updates and non-branch destinations. The run owner binds the approved
-  repository, remote, base and head, checks authority before dispatch and reconciles the actual
-  remote head afterwards; the argv builder alone does not grant delivery authority. A real
-  bare-remote test advances the local branch after approval and proves only the approved immutable
-  commit is published.
-- **`runPinnedPush`** — the interactive/manual governed-git-flow route, dispatching through the
-  user's own configured remote alias (never a literal URL) via `buildPushArgv`'s pinned refspec.
-  Unlike `runVerifiedPush` it now also honours `setUpstreamTracking`: a raw commit source cannot be
-  tracked by `push --set-upstream` itself (`-u` silently no-ops on a SHA source), so tracking is
-  established as a separate, local-only, no-network follow-up — `git branch
+- **Connected GitHub.** Git Delivery and Coding Workbench use the canonical repository HTTPS URL
+  and the GitHub Pod's connector-issued push credential. The server refuses hosted or configured
+  GitHub destinations when the connector credential is unavailable. An issue-bound Workbench run
+  reconciles its remote head after dispatch and performs its own local bookkeeping.
+- **Other Git remotes.** The server captures every effective push URL for the configured alias.
+  The executor installs those URLs on a private remote and pushes the approved SHA. Local path,
+  SSH and HTTP(S) transports use their native Git protocol. After Git reports success, the executor
+  re-reads the effective destinations and exact fetch mapping and updates a mapped local tracking
+  ref with compare-and-swap against the SHA it observed before dispatch. A concurrent fetch that
+  changed the ref keeps its update. The refresh is independent of branch upstream setup.
+- **Requested upstream setup.** A raw commit source needs a separate local follow-up to configure
+  its branch upstream. The interactive surface uses the mapped ref for `git branch
   --set-upstream-to=<remoteAlias>/<remoteBranchName> <sourceBranchName>` (`buildSetUpstreamToArgv`)
   — run through the SAME sandboxed publish executor immediately after a successful pinned push
   (`applyUpstreamTrackingIfRequested`). It sets tracking only where the branch has none, read
@@ -105,12 +106,11 @@ runVerifiedPush(...)`), and both now share the mandatory-pinning invariant:
   (`git.delivery.push.upstream-tracking-failed`, category `diagnostic`) — visibility for an operator,
   never a reason to change the push's own reported outcome (AGENTS.md §7/§8).
 
-Verified issue-bound pushes also capture an exact canonical GitHub transport URL. The workspace
-Git metadata owner creates a temporary minimal bare Git view in the existing executor-owned
-ephemeral directory facility, outside both the authorized checkout and its Git metadata. It shares
-only the authorized object store and bounded shallow identities. The dedicated push executor selects that view, suppresses
-global/system Git configuration, disables HTTP redirects and passes the approved URL literally.
-It never reopens the checkout's live remote, push-URL or URL-rewrite configuration for that effect.
+The workspace Git metadata owner creates a temporary minimal bare Git view in the existing
+executor-owned ephemeral directory facility, outside both the authorized checkout and its Git
+metadata. It shares only the authorized object store and bounded shallow identities. The dedicated
+push executor selects that view, suppresses global and system Git configuration and disables HTTP
+redirects. The remote effect uses the captured destinations and the private view's configuration.
 The temporary view carries no source index, branch refs, hooks or original config and is removed
 after the attempt. Pre-dispatch checks bind directory identities and the exact generated metadata
 contents. The workspace boundary denies access to that external effect directory; protection from
@@ -119,15 +119,11 @@ qualification (#2951), not a property of a temporary pathname or an inode check.
 Existing authority, cancellation, environment redaction and the push-only
 allowlist still apply. This is transient effect metadata, not another managed workspace or clone.
 
-For that verified HTTPS path, Git uses the standard `gh auth git-credential` protocol through one
-host-scoped helper after clearing inherited helpers. The helper executable is resolved by the
-existing trusted PATH owner and its absolute path is quoted for Git's credential shell. It targets
-only `https://github.com`, pins the gh host and noninteractive behavior, and refuses account/config
-selectors resolving inside the managed workspace. Keiko does not invoke the helper separately or
-read its credential bytes; Git and gh exchange them directly. SSH keeps its existing account/agent
-lane. Hermetic tests exercise the actual Git credential protocol using synthetic values and prove
-a hostile configured helper executes without the reset and is excluded with it; they do not qualify
-live authentication or native Windows credential execution.
+For GitHub HTTPS, the connector makes one scoped credential grant available through the existing
+process-local Git credential exchange. It binds the grant to the selected connection, repository
+and operation and clears inherited helpers. The GitHub CLI is absent from the shipped push path.
+Other SSH remotes use the existing account and agent lane. For other HTTP(S) remotes, the executor
+replays direct helper settings from Git's protected system and global scopes with includes disabled.
 
 Preparation failures use the production factory's existing activity-log and structured diagnostic
 ports with the run correlation. No remote URL, path or credential enters those events.
@@ -148,17 +144,15 @@ other modes ask the operator.
   pull request fact. The legacy issue-bound binding is persisted without a `kind` and stays valid
   unchanged. A branch-push record is admissible only in the push phases (`push-proposed`,
   `pushing`, `pushed`, `recovery-required`) and only for a run whose snapshot carries no issue.
-  When `origin` is a verified github.com repository the record instead carries a
+  When `origin` is a verified GitHub repository the record instead carries a
   `DraftDeliveryRepositoryBinding` (`kind: "github-repository"`, the same fields plus the
   `owner/repository`) from its first push, so the draft pull request that may follow shares it
-  (ADR-0086 D13); the push itself is identical and still reads nothing from GitHub.
+  (ADR-0086 D13).
 - **Same exact commit, same pinned path.** The effect is the unchanged non-force pinned push of the
-  record's `verifiedCommitSha`. When the checkout's single push URL is canonical GitHub and names
-  the repository the run was admitted with, the verified-URL path above applies. Every other
-  remote (and any GitHub URL that is not canonical) is dispatched as
-  `git push origin <sha>:refs/heads/<branch>` through the ordinary transport
-  (`runPinnedPush`), which carries the same pinned refspec, the dedicated push allowlist and the
-  sandboxed environment. Before the proposal and again immediately before the effect, the
+  record's `verifiedCommitSha`. A connected GitHub repository uses the connector transport above.
+  Other Git remotes use the private remote with the captured effective destinations, the same
+  pinned refspec, the dedicated push allowlist and the sandboxed environment. Before the proposal
+  and again immediately before the effect, the
   production composition re-reads `origin` and refuses (`remote-drift`) a remote that is no longer
   the identity digest the run was admitted with, an `origin` that disappeared, or a push URL it
   cannot read.

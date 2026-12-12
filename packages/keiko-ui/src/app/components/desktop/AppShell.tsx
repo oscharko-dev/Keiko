@@ -78,6 +78,7 @@ import {
   type ClientDiagnosticMeta,
 } from "@/lib/client-diagnostics";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
+import { unavailableModule } from "@/lib/unavailable-module";
 import { secureRandomId } from "@/lib/secure-random";
 import { isSecretShapedString } from "./hooks/isSecretShapedString";
 import {
@@ -338,14 +339,7 @@ function unavailableStartupNotice(
   error: unknown,
   moduleLoadFailure: "browser-approval" | "update-startup",
 ): () => null {
-  reportClientDiagnostic("Startup notice module could not load.", {
-    kind: "other",
-    errorKind: "unavailable",
-    correlationId: newClientCorrelationId(),
-    moduleLoadFailure,
-    errorEvidence: clientErrorEvidence(error),
-  });
-  return (): null => null;
+  return unavailableModule("Startup notice module could not load.", moduleLoadFailure, error);
 }
 
 // Optional startup notices retain their diagnostic without removing an already mounted desktop.

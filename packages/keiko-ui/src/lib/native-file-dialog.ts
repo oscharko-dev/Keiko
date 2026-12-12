@@ -51,7 +51,12 @@ export type NativeDialogPickOutcome =
   | { readonly kind: "cancelled" }
   | { readonly kind: "busy" }
   | { readonly kind: "unsupported" }
-  | { readonly kind: "error"; readonly message: string };
+  | {
+      readonly kind: "error";
+      readonly message: string;
+      // The server refused every selection because Keiko may not use that path (#4616).
+      readonly denied?: true | undefined;
+    };
 
 function lastSeparatorIndex(path: string): number {
   return Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
@@ -101,6 +106,8 @@ export async function pickWithNativeDialog(
     if (error instanceof ApiError) {
       if (error.code === "NATIVE_DIALOG_ALREADY_OPEN") return { kind: "busy" };
       if (error.code === "NATIVE_DIALOG_UNSUPPORTED") return { kind: "unsupported" };
+      if (error.code === "NATIVE_DIALOG_SELECTION_DENIED")
+        return { kind: "error", message: error.message, denied: true };
       return { kind: "error", message: error.message };
     }
     return { kind: "error", message: "The native dialog request failed." };

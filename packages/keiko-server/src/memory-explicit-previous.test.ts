@@ -18,6 +18,11 @@ const NO_RUN = {
   taskType: undefined,
 } as const;
 
+// Far beyond the two-row bound of the predecessor read, yet cheap enough to insert (about 0.23 ms
+// per row unloaded) that a loaded, coverage-instrumented runner does not starve the timers of the
+// test and its hooks. The pin is the spied-on reads below, not the size of the history.
+const HISTORY_SIZE = 1_000;
+
 const dispose: (() => void)[] = [];
 
 afterEach(() => {
@@ -122,7 +127,7 @@ describe("bounded foreground forget predecessor", () => {
       const fact = sourceFact(context, user.id);
       deps.memoryVault?.insertMemory(fact);
       deps.store.createMessages(
-        Array.from({ length: 10_000 }, () => ({
+        Array.from({ length: HISTORY_SIZE }, () => ({
           ...NO_RUN,
           chatId: context.conversationId,
           role: "assistant",

@@ -25,7 +25,10 @@ export const MEMORY_UNATTENDED_FORGETTER_SURFACES: readonly string[] = [
   MEMORY_RETENTION_FORGETTER_SURFACE,
 ];
 
-export function isPersonForgetterSurface(surface: string | undefined): boolean {
+export function isPersonForgetterSurface(
+  surface: string | undefined,
+): surface is
+  typeof MEMORY_CENTER_FORGETTER_SURFACE | typeof MEMORY_CHAT_STATEMENT_FORGETTER_SURFACE {
   return surface !== undefined && MEMORY_PERSON_FORGETTER_SURFACES.includes(surface);
 }
 

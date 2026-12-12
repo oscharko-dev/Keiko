@@ -81,6 +81,11 @@ export async function withResourceGuard(run, { sample = hostSampler(), pollMs = 
     const result = await run(controller.signal);
     if (controller.signal.aborted) throw controller.signal.reason;
     return result;
+  } catch (error) {
+    // A journey that stops on the guard's abort reports the crossed ceiling, not the abort itself.
+    if (controller.signal.aborted && controller.signal.reason instanceof Error)
+      throw controller.signal.reason;
+    throw error;
   } finally {
     controller.abort();
     await watchdog;

@@ -22,6 +22,7 @@ import {
 import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeLaunchProfile.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import {
+  beginOpenCodeTurnImages,
   createOpenCodeRevertRunPort,
   noteOpenCodeEditTargets,
   openCodeNativeCallKey,
@@ -490,14 +491,27 @@ function keikoRevertPort(run: Run): {
   return { port, state, aborts };
 }
 
-/** A turn that settles, followed by the image the composition records as it settles. */
+const NATIVE_EDIT = openCodeNativeCallKey("msg_native_edit", `call_${FIXTURE_FILE}`);
+
+/**
+ * What the composition records before a native edit writes: a new turn, and at the call's admission
+ * the content the edit finds. Undo and Restore are proven against that start.
+ */
+function admitEdit(state: OpenCodeRevertRun): void {
+  beginOpenCodeTurnImages(state);
+  noteOpenCodeEditTargets(state, NATIVE_EDIT, [FIXTURE_FILE]);
+}
+
+/** A turn whose one edit settles, followed by the image the composition records as it settles. */
 async function settledTurn(
   run: Run,
   state: OpenCodeRevertRun,
   call: ScriptedCall,
   prompt: string,
 ): Promise<void> {
+  admitEdit(state);
   await scriptedTurn(run, call, prompt);
+  await agentWrote(state);
   recordOpenCodeTurnImage(state, undefined);
   await state.turnImage;
 }
@@ -506,10 +520,8 @@ async function settledTurn(
  * What the composition records when the runtime reports a native edit call completed: the call's
  * admitted target, fingerprinted as the edit left it.
  */
-async function agentWrote(state: OpenCodeRevertRun, file = FIXTURE_FILE): Promise<void> {
-  const key = openCodeNativeCallKey("msg_native_edit", `call_${file}`);
-  noteOpenCodeEditTargets(state, key, [file]);
-  recordOpenCodeEditSettled(state, key, undefined);
+async function agentWrote(state: OpenCodeRevertRun): Promise<void> {
+  recordOpenCodeEditSettled(state, NATIVE_EDIT, undefined);
   await state.agentImages?.work;
 }
 
@@ -688,7 +700,6 @@ describe("pinned native OpenCode undo semantics", () => {
       await withRun(async (run) => {
         const { port, state } = keikoRevertPort(run);
         await settledTurn(run, state, editCall("original", "human"), "Edit the notes file.");
-        await agentWrote(state);
         const before = run.gateway.requests.length;
         run.gateway.call = { name: "read", arguments: { path: FIXTURE_FILE } };
         run.gateway.toolTurns = 1;
@@ -737,6 +748,8 @@ describe("pinned native OpenCode undo semantics", () => {
         run.gateway.call = editCall("revert fixture", "keiko fixture");
         run.gateway.toolTurns = 1;
         const before = run.gateway.requests.length;
+        // The continuation is no new human turn: its edit joins the images of the turn it continues.
+        noteOpenCodeEditTargets(state, NATIVE_EDIT, [FIXTURE_FILE]);
         await run.service.client.prompt(
           run.sessionId,
           "Fix the failing check.",
@@ -750,6 +763,7 @@ describe("pinned native OpenCode undo semantics", () => {
           .poll(() => run.gateway.requests.length, { timeout: 60_000 })
           .toBeGreaterThanOrEqual(before + 2);
         await expect.poll(() => sessionIsIdle(run), { timeout: 30_000 }).toBe(true);
+        await agentWrote(state);
         recordOpenCodeTurnImage(state, undefined);
         await state.turnImage;
         const [human] = await userMessageIds(run);
@@ -872,6 +886,7 @@ describe("pinned native OpenCode undo semantics", () => {
         run.gateway.holdAfterTool = true;
         run.gateway.call = editCall("original", "edited");
         run.gateway.toolTurns = 1;
+        admitEdit(state);
         await run.service.client.prompt(run.sessionId, "Edit the notes file.");
         await expect
           .poll(() => workspaceFile(run), { timeout: 30_000 })
@@ -897,6 +912,7 @@ describe("pinned native OpenCode undo semantics", () => {
         run.gateway.holdAfterTool = true;
         run.gateway.call = editCall("original", "edited");
         run.gateway.toolTurns = 1;
+        admitEdit(state);
         await run.service.client.prompt(run.sessionId, "Edit the notes file.");
         await expect
           .poll(() => workspaceFile(run), { timeout: 30_000 })
@@ -1002,6 +1018,7 @@ describe("pinned native OpenCode undo semantics", () => {
         run.gateway.failAfterTool = true;
         run.gateway.call = editCall("original", "edited");
         run.gateway.toolTurns = 1;
+        admitEdit(state);
         await run.service.client.prompt(run.sessionId, "Edit the notes file.");
         await expect
           .poll(() => workspaceFile(run), { timeout: 30_000 })

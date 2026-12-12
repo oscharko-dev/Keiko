@@ -10,7 +10,6 @@ import type {
   MemoryId,
   MemoryReviewerId,
   MemoryScope,
-  MemoryStatus,
   MemoryType,
 } from "@oscharko-dev/keiko-contracts/memory";
 
@@ -46,35 +45,6 @@ export type ForgetSelector =
 
 export type ForgetSelectorKind = ForgetSelector["kind"];
 
-// ─── Status transitions ───────────────────────────────────────────────────────
-// `buildConflictTransitions` returns one of these per loser. The contracts validator
-// `checkStatusTransition` is consulted at construction time; a transition that would be
-// illegal under MEMORY_STATUS_TRANSITIONS surfaces as a GovernanceError instead of being
-// silently emitted.
-export interface StatusTransition {
-  readonly memoryId: MemoryId;
-  readonly from: MemoryStatus;
-  readonly to: MemoryStatus;
-  readonly transitionedAt: number;
-}
-
-// ─── Conflict-detection result ────────────────────────────────────────────────
-export type ConflictReason = "negation-flip" | "polarity-mismatch" | "value-mismatch";
-
-export interface ConflictPair {
-  readonly hasConflict: boolean;
-  readonly reason?: ConflictReason;
-}
-
-// ─── Conflict resolution input ────────────────────────────────────────────────
-// `winner` is the surviving MemoryId; `losers` are demoted to `conflicted`. The losers
-// list MUST be non-empty and MUST NOT contain the winner. Construction throws a
-// GovernanceError otherwise.
-export interface ConflictResolution {
-  readonly winner: MemoryId;
-  readonly losers: readonly MemoryId[];
-}
-
 // ─── Forget option flags ──────────────────────────────────────────────────────
 // `protectPinned` defaults to TRUE at the call site of `selectMemoriesForForget` — pinned
 // memories are excluded unless the caller explicitly opts in. `protectArchived` defaults
@@ -93,24 +63,6 @@ export interface BuildForgetOperationsOptions {
   // The reason code alone is not proof because any caller can construct it.
   readonly acknowledgedArchivedMemoryIds?: readonly MemoryId[];
 }
-
-// ─── Correction options ───────────────────────────────────────────────────────
-// `buildCorrection` produces both a `correction`-type MemoryProposal AND a
-// MemorySupersession linking the old MemoryId to the new one. The caller persists the
-// proposal first (mint a new MemoryId at acceptance) and then applies the supersession
-// once it knows the freshly-minted id.
-//
-// We require the caller to supply `newMemoryIdHint`: the supersession envelope needs the
-// NEW memory id at construction time. The "correct" architecture would be a two-phase
-// commit — propose, accept-and-mint, supersede — but a single function returning both
-// envelopes is the operating contract #209 asks for. The hint is a placeholder that the
-// caller MUST replace with the real minted id before sending the supersession to the
-// audit ledger; the GovernanceError("supersession-needs-real-id") at the storage seam
-// catches a caller that forgets.
-//
-// The proposal carries a `proposalId` distinct from `newMemoryIdHint`; both flow through
-// the caller-supplied `newProposalId` and `newMemoryIdHint` factories so the builder
-// stays pure.
 
 // ─── Re-export the selector kind list at runtime ──────────────────────────────
 // Frozen at the value level so a downstream switch can iterate it without re-deriving the

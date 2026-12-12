@@ -28,7 +28,7 @@ import {
   MEMORY_STATUSES,
   MEMORY_STATUS_TRANSITIONS,
 } from "./memory-contracts.js";
-import { MEMORY_STRUCTURED_PAYLOAD_KINDS } from "./memory-records.js";
+import { MEMORY_STRUCTURED_PAYLOAD_KINDS, MEMORY_LEARNING_SURFACES } from "./memory-records.js";
 import {
   FORBIDDEN_CONTROL_RE,
   MEMORY_BODY_MAX_CHARS,
@@ -239,6 +239,12 @@ const MEMORY_SOURCE_MESSAGE_IDS_MAX = 16;
 const MEMORY_SOURCE_MESSAGE_ID_MAX_CHARS = 128;
 
 function validateLearnedEvidence(input: Record<string, unknown>, errors: string[]): void {
+  if (
+    input.sourceSurface !== undefined &&
+    !isMember(input.sourceSurface, MEMORY_LEARNING_SURFACES)
+  ) {
+    errors.push("provenance.sourceSurface must be a known learning surface");
+  }
   if (
     input.evidenceSpan !== undefined &&
     !isSafeText(input.evidenceSpan, MEMORY_RATIONALE_MAX_CHARS)

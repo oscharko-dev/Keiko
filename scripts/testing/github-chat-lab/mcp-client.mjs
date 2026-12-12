@@ -12,6 +12,8 @@ export const GITHUB_LAB_MCP_REVISIONS = Object.freeze([
   "2025-11-25",
   "2025-06-18",
   "2025-03-26",
+  "2024-11-05",
+  "2024-10-07",
 ]);
 const CLIENT = { name: "keiko-github-lab", version: "1" };
 const MAX_RPC_BYTES = 262_144;
@@ -139,7 +141,12 @@ async function probe(child, options) {
     arguments: options.arguments,
   });
   if (result.isError === true) throw new McpLabError("tool-refused");
-  return { revision: options.revision, toolCount: listed.tools.length, result };
+  return {
+    revision: options.revision,
+    toolCount: listed.tools.length,
+    toolCatalogBytes: Buffer.byteLength(JSON.stringify(listed.tools)),
+    result,
+  };
 }
 
 /** Drive one local, fixture-owned standalone server. Only the caller observes the result body. */
@@ -181,11 +188,11 @@ async function main(values) {
   if (separator !== "--" || command === undefined) throw new McpLabError("invalid-probe");
   const input = JSON.parse(await readFile(inputFile, "utf8"));
   const receipt = await runGitHubLabMcpProbe({ command, args, revision, tool, arguments: input });
-  const { revision: reported, toolCount } = receipt;
-  const facts = checkedLabEvidence({ revision: reported, toolCount, passed: true }, [
-    inputFile,
-    command,
-  ]);
+  const { revision: reported, toolCount, toolCatalogBytes } = receipt;
+  const facts = checkedLabEvidence(
+    { revision: reported, toolCount, toolCatalogBytes, passed: true },
+    [inputFile, command],
+  );
   console.log(JSON.stringify(facts));
 }
 

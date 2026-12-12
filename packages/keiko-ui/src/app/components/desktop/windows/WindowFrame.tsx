@@ -47,14 +47,14 @@ import {
   type WindowType,
 } from "./WindowsRegistry";
 import { WindowBodyBoundary } from "./WindowBodyBoundary";
-import { WindowHelpButton } from "../help/WindowHelpButton";
+import { LazyWindowHelpButton } from "../help/LazyWindowHelpButton";
 import {
   helpTopicForWindow,
   localizedWindowInstanceTitle,
   type HelpTopic,
 } from "../help/helpTopics";
 import { openWindowHelp, type WindowHelpTrigger } from "../help/openWindowHelp";
-import helpStyles from "../help/WindowHelp.module.css";
+import helpStyles from "../help/WindowFrameHelp.module.css";
 import { startingProjectRoot } from "./startingProjectRoot";
 import { useHeaderFocusContinuity } from "./useHeaderFocusContinuity";
 import type { AppWindow, ConnState, View } from "./types";
@@ -924,17 +924,6 @@ function windowFrameClassName(helpTopic: HelpTopic | null): string {
   return helpTopic === null ? base : `${base} ${helpStyles.cmpWithHelp}`;
 }
 
-// A window with a guide keeps a narrow right column in its body free for the help button.
-function windowBodyClassName(helpTopic: HelpTopic | null): string {
-  return helpTopic === null ? "win-body" : `win-body ${helpStyles.cmpBody}`;
-}
-
-// While the help button is hovered, a window with a guide hides its connection ports.
-function windowPortClassName(edge: Port, helpTopic: HelpTopic | null): string {
-  const base = `win-port wp-${edge}`;
-  return helpTopic === null ? base : `${base} ${helpStyles.cmpPort}`;
-}
-
 function FrameHelpButton({
   api,
   topic,
@@ -946,7 +935,7 @@ function FrameHelpButton({
 }): ReactNode {
   if (topic === null) return null;
   return (
-    <WindowHelpButton
+    <LazyWindowHelpButton
       topic={topic}
       windowTitle={windowTitle}
       onOpen={(chosen) => {
@@ -1034,6 +1023,14 @@ function windowBodyStyle(
       : {}),
     ...(overflow === undefined ? {} : { overflow }),
   };
+}
+
+// The restoration only rescues focus that the removal dropped to <body>. Focus that a person (or an
+// automation) placed on a surviving control before the next frame stays there: a click into the
+// Chat composer right after closing a window must not lose the text typed next.
+function focusMovedSince(origin: Element | null): boolean {
+  const current = document.activeElement;
+  return current !== null && current !== document.body && current !== origin && current.isConnected;
 }
 
 // `linkRevision` only feeds the React.memo comparison and the linked-context
@@ -1449,7 +1446,14 @@ function WindowFrameImpl({
   // closed), and finally to any surviving window, so focus never lands on <body>.
   const restoreFocusAfterRemoval = useCallback((): void => {
     const priorTop = top ? null : document.querySelector<HTMLElement>('.window[data-top="true"]');
+    const origin = document.activeElement;
     requestAnimationFrame(() => {
+      if (focusMovedSince(origin)) {
+        reportClientDiagnostic("workspace-window: close focus restoration superseded", {
+          kind: "other",
+        });
+        return;
+      }
       const target =
         (priorTop?.isConnected ? priorTop : null) ??
         document.querySelector<HTMLElement>('.window[data-top="true"]') ??
@@ -1743,7 +1747,7 @@ function WindowFrameImpl({
           </header>
           <div
             ref={bodyRef}
-            className={windowBodyClassName(helpTopic)}
+            className="win-body"
             data-window-body
             data-mode={bodyMode}
             style={bodyStyle}
@@ -1772,7 +1776,8 @@ function WindowFrameImpl({
             <button
               key={`p${d}`}
               type="button"
-              className={windowPortClassName(d, helpTopic)}
+              className={`win-port wp-${d}`}
+              data-window-port
               title={t("window.connectPort.title")}
               aria-label={t("window.connectPort.aria", {
                 title: windowTitle,

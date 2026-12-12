@@ -14,6 +14,10 @@ import {
   parseJiraIssueTemplate,
   type JiraIssueTemplate,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  GITHUB_REVIEW_TEMPLATE_MARKER,
+  isGitHubReviewTemplateDocument,
+} from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { UiStoreError, notFound } from "./errors.js";
 import { withImmediateTransaction } from "./transaction.js";
 import {
@@ -37,6 +41,7 @@ export interface JiraTemplateSkill {
 export interface MarkdownSkillStore {
   /** Current revisions that are Jira issue templates, newest first (#4177). */
   readonly jiraTemplates: () => readonly JiraTemplateSkill[];
+  readonly githubReviewTemplates: () => readonly MarkdownSkillDocument[];
   readonly selection: (chatId: string) => MarkdownSkillSelection;
   readonly select: (
     chatId: string,
@@ -98,23 +103,28 @@ function parsedTemplate(digest: string, body: string): JiraIssueTemplate | undef
   return template;
 }
 
-function readJiraTemplates(db: DatabaseSync): readonly JiraTemplateSkill[] {
+function readTemplateDocuments(db: DatabaseSync, marker: string): readonly MarkdownSkillDocument[] {
   const rows = db
     .prepare(
       `SELECT ${METADATA_COLUMNS}, r.body FROM ${LIVE_REVISIONS}
       WHERE r.revision = s.revision AND instr(r.body, ?) > 0
       ORDER BY r.created_at DESC, s.id`,
     )
-    .all(TEMPLATE_MARKER_SQL) as unknown as MarkdownSkillDocument[];
-  return rows.flatMap(({ body, ...skill }): readonly JiraTemplateSkill[] => {
-    if (markdownSkillDigest(body) !== skill.digest) {
+    .all(marker) as unknown as MarkdownSkillDocument[];
+  return rows.map((skill) => {
+    if (markdownSkillDigest(skill.body) !== skill.digest) {
       throw new UiStoreError("INTERNAL", "Stored skill integrity check failed.", 500);
     }
-    // The marker may sit in an ordinary skill's text; only a front matter declaration counts.
-    return isJiraIssueTemplateDocument(body)
-      ? [{ skill, template: parsedTemplate(skill.digest, body) }]
-      : [];
+    return skill;
   });
+}
+
+function readJiraTemplates(db: DatabaseSync): readonly JiraTemplateSkill[] {
+  return readTemplateDocuments(db, TEMPLATE_MARKER_SQL).flatMap(({ body, ...skill }) =>
+    isJiraIssueTemplateDocument(body)
+      ? [{ skill, template: parsedTemplate(skill.digest, body) }]
+      : [],
+  );
 }
 
 function assertCapacity(db: DatabaseSync, byteCount: number, creating: boolean): void {
@@ -221,6 +231,10 @@ export function createMarkdownSkillStore(db: DatabaseSync, now: () => number): M
   };
   return {
     jiraTemplates: () => readJiraTemplates(db),
+    githubReviewTemplates: () =>
+      readTemplateDocuments(db, GITHUB_REVIEW_TEMPLATE_MARKER).filter(({ body }) =>
+        isGitHubReviewTemplateDocument(body),
+      ),
     selection: (chatId) => readMarkdownSkillSelection(db, chatId),
     select: (chatId, skill, revision) => selectMarkdownSkill(db, resolve, chatId, skill, revision),
     resolve,

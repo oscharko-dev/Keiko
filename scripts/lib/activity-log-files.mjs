@@ -12,6 +12,7 @@
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { TextDecoder } from "node:util";
 import {
   ACTIVITY_LOG_DIRECTORY_NAME,
   orderActivityLogFileNames,
@@ -46,19 +47,38 @@ function regularFileSize(path) {
   }
 }
 
+// The listing plus how many listed names vanished before their lstat (a seal's rename, retention).
+function listActivityLogFiles(logsDir) {
+  const files = [];
+  let missing = 0;
+  for (const file of readableActivityLogFileNames(orderActivityLogFileNames(listNames(logsDir)))) {
+    const path = join(logsDir, file.name);
+    const sizeBytes = regularFileSize(path);
+    if (sizeBytes === undefined) {
+      if (!existsAsAnyEntry(path)) missing += 1;
+      continue;
+    }
+    files.push({ name: file.name, path, key: file.segmentId ?? file.name, sizeBytes });
+  }
+  return { files, missing };
+}
+
+function existsAsAnyEntry(path) {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
 /**
  * The regular Activity Log files in `logsDir`, oldest first, one name per segment. `key` is the
  * segment id for a segment (it survives the seal's rename) and the file name for a legacy file.
  */
 export function activityLogFiles(logsDir) {
-  const files = [];
-  for (const file of readableActivityLogFileNames(orderActivityLogFileNames(listNames(logsDir)))) {
-    const path = join(logsDir, file.name);
-    const sizeBytes = regularFileSize(path);
-    if (sizeBytes === undefined) continue;
-    files.push({ name: file.name, path, key: file.segmentId ?? file.name, sizeBytes });
-  }
-  return files;
+  return listActivityLogFiles(logsDir).files;
 }
 
 function readBytesOrUndefined(path) {
@@ -90,13 +110,60 @@ export function activityLogSnapshot(logsDir) {
  * smaller than its snapshot was replaced and is read whole.
  */
 export function readActivityLogSince(logsDir, snapshot) {
-  let text = "";
-  for (const file of activityLogFiles(logsDir)) {
+  return readActivityLogSegmentsSince(logsDir, snapshot).map(terminated).join("");
+}
+
+/**
+ * The same appended bytes as {@link readActivityLogSince}, one text per file and exactly as
+ * persisted, so a reader polling a live log can tell each file's unterminated tail (a write still
+ * in progress) from a complete record.
+ */
+export function readActivityLogSegmentsSince(logsDir, snapshot) {
+  return activityLogSegmentTextsSince(readActivityLogSegments(logsDir), snapshot);
+}
+
+/**
+ * One read of every file's bytes with its stable key, oldest first, and how many listed files
+ * vanished before they were read. A live reader that must not miss a record treats `missing > 0`
+ * as an incomplete sample and reads again. `hooks.afterList` is a test seam that runs between the
+ * listing and the reads.
+ */
+export function readActivityLogSegmentSample(logsDir, hooks = {}) {
+  const { files, missing } = listActivityLogFiles(logsDir);
+  hooks.afterList?.();
+  const segments = [];
+  let vanished = missing;
+  for (const file of files) {
     const bytes = readBytesOrUndefined(file.path);
-    if (bytes === undefined) continue;
-    const seen = snapshot.get(file.key) ?? 0;
-    const offset = seen <= bytes.length ? seen : 0;
-    text += terminated(bytes.subarray(offset).toString("utf8"));
+    if (bytes === undefined) vanished += 1;
+    else segments.push({ key: file.key, bytes });
   }
-  return text;
+  return { segments, missing: vanished };
+}
+
+/** One read of every file's bytes with its stable key, oldest first; vanished files are skipped. */
+function readActivityLogSegments(logsDir) {
+  return readActivityLogSegmentSample(logsDir).segments;
+}
+
+const UTF8 = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/** The texts of `segments` after `snapshot`, from bytes already read, one per file. */
+export function activityLogSegmentTextsSince(segments, snapshot) {
+  return segments.map(({ key, bytes }) => {
+    const seen = snapshot.get(key) ?? 0;
+    const offset = seen <= bytes.length ? seen : 0;
+    // Decoded explicitly, so any Uint8Array (not only a Buffer) yields the same text.
+    return UTF8.decode(bytes.subarray(offset));
+  });
+}
+
+/**
+ * A snapshot at each file's last record boundary: a record still being written when it is taken
+ * lies wholly after it, so a later read never starts in the middle of a record.
+ */
+export function activityLogRecordSnapshot(logsDir) {
+  return new Map(
+    readActivityLogSegments(logsDir).map(({ key, bytes }) => [key, bytes.lastIndexOf(0x0a) + 1]),
+  );
 }

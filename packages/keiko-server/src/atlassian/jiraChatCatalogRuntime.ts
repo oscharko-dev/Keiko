@@ -5,6 +5,7 @@ import { MANAGED_MCP_TOOLS_MAX } from "@oscharko-dev/keiko-mcp";
 import { ToolCatalogError } from "@oscharko-dev/keiko-tool-catalog";
 import { jiraChatEmailTemplateComposition } from "./jiraEmailTemplateComposition.js";
 import { jiraChatAvatarComposition } from "./jiraAvatarComposition.js";
+import { connectorDraftsForStore } from "../store/connectorDrafts.js";
 import {
   createJiraDraftStore,
   createJiraReportStore,
@@ -305,7 +306,7 @@ function executePreparedDraft(
   const { current, intent, shared, source } = input.prepared;
   // The draft runs on exactly the item list the approval covered: a draft that changed or
   // vanished since is refused here, before any item is journaled.
-  const draft = readableChatDraft(deps.jiraDraftStore, context.chatId, args);
+  const draft = readableChatDraft(deps.connectorDraftStore, context.chatId, args);
   if (!draft.ok) return Promise.resolve({ data: draftRefusalData(draft), isError: true });
   if (source === undefined && hasRequirementReferences(draft.arguments))
     return Promise.resolve(missingPreparedSource());
@@ -356,7 +357,7 @@ function settleDraft(
     typeof args.draftId === "string" &&
     typeof args.draftDigest === "string"
   )
-    deps.jiraDraftStore?.complete(args.draftId, chatId, args.draftDigest);
+    deps.connectorDraftStore?.complete(args.draftId, chatId, args.draftDigest);
   return result;
 }
 
@@ -868,13 +869,13 @@ export function installJiraChatCatalogRuntime(
   log: CatalogLifecycleLogPort,
 ): UiHandlerDeps {
   const store = createJiraReportStore();
-  const draftStore = createJiraDraftStore();
+  const draftStore = connectorDraftsForStore(deps.store);
   const runtime = createJiraChatCatalogRuntime(deps, log, store, draftStore);
   const previousDispose = deps.dispose;
   return Object.assign(deps, {
     jiraChatCatalog: runtime,
     jiraReportStore: store,
-    jiraDraftStore: draftStore,
+    connectorDraftStore: draftStore,
     dispose: async (): Promise<void> => {
       try {
         await runtime.close();

@@ -105,7 +105,7 @@ const TOOL_INVOCATIONS = [
   {
     tool: "zizmor",
     fingerprints: [
-      "zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd",
+      "zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1",
       'version: "1.26.1"',
       "config: .github/zizmor.yml",
       "advanced-security: false",

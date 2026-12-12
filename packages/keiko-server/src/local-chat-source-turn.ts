@@ -53,7 +53,10 @@ export interface LocalChatSourceTurnBinding {
   readonly owner: LocalChatSourceOwner;
   /** Server-private fields the source's tools read from the invocation context. */
   readonly context?: Partial<JiraChatCatalogContext>;
-  readonly turn?: Pick<ChatToolTurnOptions<JiraChatCatalogContext>, "guidance" | "finalizeTurn">;
+  readonly turn?: Pick<
+    ChatToolTurnOptions<JiraChatCatalogContext>,
+    "guidance" | "finalizeTurn" | "setLocalWriteConsent"
+  >;
 }
 
 /** One read-only tool turn over a local source's managed catalog. */

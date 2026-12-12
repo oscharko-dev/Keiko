@@ -193,6 +193,7 @@ export interface CodingRuntimeJourneyServerConfig {
   readonly commit?: boolean;
   /** Controlled provider boundary for the actual issue-bound delivery adapters. */
   readonly delivery?: boolean;
+  readonly bindDeliveryConnector?: (deps: UiHandlerDeps) => void;
   readonly ciReader?: DraftDeliveryDependencies["ciReader"];
   /**
    * #3401: a fake `WorkbenchDescriptionDispatcher` standing in for the real Model Gateway
@@ -731,6 +732,7 @@ function scriptedComposition(
     config.issue === undefined
       ? undefined
       : (request: GatewayRequest): void => config.issue?.observeGatewayRequest(request, stateDir);
+  config.bindDeliveryConnector?.(deps);
   holder.deps = deps;
   return {
     deps: scriptedJourneyModelDeps(config, deps, script, observe, commit),
