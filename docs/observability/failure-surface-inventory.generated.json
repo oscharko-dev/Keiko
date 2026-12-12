@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "4b8df42fd360f921e1c8c2b24ee9e2f0e0c7e99101aef7c9e5688a7a23946cec"
+    "catalogDigest": "201394cdaeeba1be0d7c7555e4e5c286df0125175143e11937dd6395ab5aded0"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 820,
-    "proofCount": 846,
-    "resolvedProofCount": 846,
-    "failureClassCount": 438,
+    "operationCount": 821,
+    "proofCount": 847,
+    "resolvedProofCount": 847,
+    "failureClassCount": 439,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -156,6 +156,7 @@
         "chat.tool-turn.ended",
         "chat.tool-turn.result-condensed",
         "chat.turn.started",
+        "coding-runtime.workbench-checkout.refused",
         "coding-runtime.workbench-slot.refused",
         "coding-workbench.stream-multiplex.opened",
         "desktop.attachment.text",
@@ -1331,6 +1332,7 @@
     "chat-content-policy": ["lifecycle-crash.dependency-failure"],
     "memory-maintenance-selection": ["memory-knowledge.dependency-failure"],
     "coding-runtime-workbench-slot-refused": ["bff.rejection"],
+    "coding-runtime-workbench-checkout-refused": ["bff.rejection"],
     "coding-workbench-stream-multiplex": ["bff.dependency-failure"],
     "memory-vault-selection": ["memory-knowledge.dependency-failure"],
     "memory-edit-conflict": ["memory-knowledge.dependency-failure"],
@@ -2282,6 +2284,9 @@
     ],
     "coding-runtime.websearch.performed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/nativeWebSearch.test.ts"
+    ],
+    "coding-runtime.workbench-checkout.refused.line": [
+      "packages/keiko-server/src/gitDelivery/localMutationRoutes.test.ts"
     ],
     "coding-runtime.workbench-slot.refused.line": [
       "packages/keiko-server/src/deps-workbench-slots.test.ts"

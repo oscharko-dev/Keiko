@@ -1321,7 +1321,13 @@ Coding Workbench to serve it is answered `409 WORKBENCH_SLOT_UNAVAILABLE` and re
 be read), `not-open` (it names a Workbench this server has not opened) or `run-owner-closed` (the
 run it is about lives in such a Workbench, for example after the limit was lowered); the slot number
 itself is never logged. A pause, handoff or Local branch switch of a workspace another Workbench's
-run executes in is refused as `RUN_ACTIVE` on the task-workspace route lines. A governed commit that
+run executes in, or is starting in, is refused as `RUN_ACTIVE` on the task-workspace route lines. A
+Git Client branch switch of such a checkout answers the closed local failure `conflict` and records
+`coding-runtime.workbench-checkout.refused` with the closed `reason` `workbench-run-active` (a
+Workbench runs or starts there) or `git-mutation-in-flight` (another switch still holds it); while a
+switch runs, a Workbench start in that checkout is refused as `active-run-conflict`, and a start that
+continues a task another Workbench holds is refused the same way (`stage=start-scope` diagnostic
+reasons `checkout-switching` and `task-held-elsewhere`). A governed commit that
 meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
 
 Known limits of the per-slot copies, tracked for the run-scoped follow-up (ADR-0187, #4682): scheduled wakes and

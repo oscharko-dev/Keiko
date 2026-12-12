@@ -192,6 +192,11 @@ export interface CodingRuntimeOrchestratorDeps {
    */
   readonly taskHeldElsewhere?: ((taskId: string) => boolean) | undefined;
   /**
+   * Whether a Git Client branch switch is rewriting this Local checkout right now: a start there is
+   * refused until it finished, so a run never dispatches on another branch than it recorded.
+   */
+  readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
+  /**
    * #3873: the run host's share of a run's effort (model calls, governed tool calls), read when the
    * run settles for the roll-up on its settlement line. Absent, those counts settle as zero for a
    * run this process started.

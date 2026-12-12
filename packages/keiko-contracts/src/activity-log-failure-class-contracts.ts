@@ -9062,6 +9062,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "coding-runtime-workbench-checkout-refused",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["coding-runtime.workbench-checkout.refused"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["coding-runtime.workbench-checkout.refused"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["coding-runtime.workbench-checkout.refused"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["coding-runtime.workbench-checkout.refused"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "coding-workbench-stream-multiplex",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

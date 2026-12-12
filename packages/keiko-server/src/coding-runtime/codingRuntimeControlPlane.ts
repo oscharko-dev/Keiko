@@ -46,6 +46,7 @@ import type { CodingSafeActivityProjection } from "./codingSafeActivityProjectio
 import type { CodingRuntimeIssueIntake } from "./codingRuntimeIssueIntake.js";
 import type { CodingRuntimeEditOutcomeObserver } from "./codingToolFacadePorts.js";
 import type { SemanticSearchProvider } from "@oscharko-dev/keiko-workspace";
+import { workbenchCheckoutHeld } from "../workbench-checkout.js";
 
 /**
  * One opened repository semantic index, and the handle that closes it again (#3416). Structurally
@@ -433,8 +434,21 @@ function createControlPlaneOrchestrator(
     ...hostRunFacts(input.runtimeHost),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
     ...(input.activityLog ? { activityLog: input.activityLog } : {}),
-    taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
+    ...parallelWorkbenchGuards(input),
   });
+}
+
+// What keeps parallel Workbenches apart: one task in one Workbench, no start during a branch switch.
+function parallelWorkbenchGuards(
+  input: CodingRuntimeControlPlaneInput,
+): Pick<
+  Parameters<typeof createCodingRuntimeOrchestrator>[0],
+  "taskHeldElsewhere" | "checkoutHeld"
+> {
+  return {
+    taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
+    checkoutHeld: workbenchCheckoutHeld,
+  };
 }
 
 function taskHeldElsewhereOf(

@@ -246,6 +246,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "run-patch-refusal-log", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "server", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "workbench-slots", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "workbench-checkout", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "workbench-stream-multiplex", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "sse-write", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "store", surface: "bff" },

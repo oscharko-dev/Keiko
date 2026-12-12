@@ -1499,6 +1499,8 @@ type StartScopeGap =
   | "prior-run-missing"
   // Another Workbench holds the continued task, live or still starting (#4681).
   | "task-held-elsewhere"
+  // A Git Client branch switch is rewriting the checkout right now (#4681).
+  | "checkout-switching"
   | "workspace-selection-mismatch"
   // The request states no repository (a stale window): the selection guard cannot run, so the start
   // stays refused.
@@ -1546,7 +1548,7 @@ function startScopeFailureCode(
   | "authority-resolution-failed"
   | "active-run-conflict" {
   if (gap === "expected-workspace-missing") return "expected-workspace-missing";
-  if (gap === "task-held-elsewhere") return "active-run-conflict";
+  if (gap === "task-held-elsewhere" || gap === "checkout-switching") return "active-run-conflict";
   if (gap === "workspace-selection-mismatch" || gap === "no-active-workspace")
     return "workspace-selection-mismatch";
   return "authority-resolution-failed";
@@ -5249,16 +5251,12 @@ export class CodingRuntimeOrchestrator {
     );
   }
 
-  private historyStartScope(
+  /** The workspace a start runs in, or why it cannot: the person's view and the checkout must agree. */
+  private startWorkspaceScope(
     request: CodingWorkbenchRuntimeStartRequest,
-    correlationId?: string,
+    correlationId: string | undefined,
   ):
-    | {
-        readonly active: ActiveWorkspaceView;
-        readonly principal: string;
-        readonly request: CodingWorkbenchRuntimeStartRequest;
-        readonly unverifiedPredecessor?: boolean;
-      }
+    | { readonly active: ActiveWorkspaceView }
     | { readonly gap: StartScopeGap; readonly detail?: string } {
     const found = this.startActiveWorkspace(correlationId);
     if ("gap" in found) return found;
@@ -5281,6 +5279,26 @@ export class CodingRuntimeOrchestrator {
         ),
       };
     }
+    if (this.deps.checkoutHeld?.(active.instance.repositoryRoot) === true) {
+      return { gap: "checkout-switching" };
+    }
+    return { active };
+  }
+
+  private historyStartScope(
+    request: CodingWorkbenchRuntimeStartRequest,
+    correlationId?: string,
+  ):
+    | {
+        readonly active: ActiveWorkspaceView;
+        readonly principal: string;
+        readonly request: CodingWorkbenchRuntimeStartRequest;
+        readonly unverifiedPredecessor?: boolean;
+      }
+    | { readonly gap: StartScopeGap; readonly detail?: string } {
+    const found = this.startWorkspaceScope(request, correlationId);
+    if ("gap" in found) return found;
+    const { active } = found;
     const principal = this.deps.serverPrincipal();
     if (!principal) return { gap: "no-principal" };
     if (request.conversationId === undefined) return { active, principal, request };
