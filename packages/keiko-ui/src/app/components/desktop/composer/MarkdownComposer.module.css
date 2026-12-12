@@ -39,6 +39,10 @@
 .cmpEditor p {
   margin: 6px 0;
 }
+/* The first line starts where the Workbench composer's first line starts. */
+.cmpEditor > p:first-child {
+  margin-top: 0;
+}
 .cmpEditor h1 {
   font-size: 24px;
 }

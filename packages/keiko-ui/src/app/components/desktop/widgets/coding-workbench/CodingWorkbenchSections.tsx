@@ -969,7 +969,12 @@ function SubmitBlockedFeedback({
 }): ReactNode {
   if (controller.submitFeedback === null) return null;
   return (
-    <p className={styles.composerSubmitNotice} id={controller.submitFeedbackId} role="alert">
+    <p
+      className={composerParts.cmpComposerNotice}
+      data-state="failed"
+      id={controller.submitFeedbackId}
+      role="alert"
+    >
       {controller.submitFeedback}
     </p>
   );
@@ -978,13 +983,18 @@ function SubmitBlockedFeedback({
 function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode {
   return (
     <div className="cmp-bar cmp-bar-compact">
-      <ComposerConfigurationControls input={input} t={t} />
+      <ComposerConfigurationControls
+        input={input}
+        t={t}
+        leading={
+          <WorkbenchAttachButton attachments={controller.attachments} model={controller.model} />
+        }
+      />
       <VoiceDictationWaveform
         controller={controller.dictation}
         visible={controller.dictationVisible}
       />
       <div className="cmp-bar-main">
-        <WorkbenchAttachButton attachments={controller.attachments} model={controller.model} />
         <DictationControl controller={controller} />
         <ComposerControls input={input} controller={controller} t={t} />
       </div>
@@ -1026,7 +1036,12 @@ function useCustomPrimaryAgents(
   return wanted ? listing.primaryAgents : NO_CUSTOM_AGENTS;
 }
 
-function ComposerConfigurationControls({ input, t }: ControlProps): ReactNode {
+// Attach leads the row in both composers, before the model chip (components.html#composer).
+function ComposerConfigurationControls({
+  input,
+  t,
+  leading,
+}: ControlProps & { readonly leading: ReactNode }): ReactNode {
   const customAgents = useCustomPrimaryAgents(input);
   const selected = input.models.find((model) => model.id === input.selectedModelId);
   const efforts = selected?.reasoningEfforts ?? [];
@@ -1036,6 +1051,7 @@ function ComposerConfigurationControls({ input, t }: ControlProps): ReactNode {
   // that decision lands (add `<SourceControl input={input} t={t} />` back into this row).
   return (
     <div className={`cmp-bar-model ${styles.composerConfiguration}`}>
+      {leading}
       <CodingModelControl input={input} t={t} />
       <ReasoningControl input={input} efforts={efforts} t={t} />
       <AuthorityControl input={input} t={t} />
@@ -1052,7 +1068,7 @@ function ComposerConfigurationControls({ input, t }: ControlProps): ReactNode {
 }
 
 // #3873 live review: the chip ellipsized "gemma-4-31b-it" to "gemma-4-…" and named itself only
-// "Coding model". It now grows with the identifier up to a bound (CodingWorkbenchWindow.module.css),
+// "Coding model". It now grows with the identifier up to a bound (composer/composerParts.module.css),
 // and its accessible name and tooltip always carry the full identifier of the selected model.
 function modelChipNaming(
   input: TaskStartSectionProps,

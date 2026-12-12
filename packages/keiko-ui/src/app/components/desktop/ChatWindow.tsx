@@ -2453,7 +2453,7 @@ function GitHubModelNotice({ session }: { readonly session: ChatSessionApi }): R
   if (model.toolCalling === true && isToolCallingVerificationFresh(model.toolCallingVerification))
     return null;
   return (
-    <output className={composerParts.cmpComposerNotice}>
+    <output className={composerParts.cmpComposerNotice} data-state="failed">
       {t("chat.connectors.githubModelUnavailable")}
     </output>
   );
@@ -4257,6 +4257,7 @@ function ComposerCoreImpl({
               {/* Inline rejection alert — role="alert" announces immediately (AC #2) */}
               <AttachRejectionAlert
                 {...shownRefusal(refusal, { chatId: activeChatId, userTurns })}
+                className={composerParts.cmpComposerNotice}
               />
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation

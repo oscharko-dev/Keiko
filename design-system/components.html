@@ -498,10 +498,11 @@
             <tr>
               <td>Bar</td>
               <td>
-                <b>One row, never wrapping.</b> Left: attach, the model chip, the context meter,
-                then context chips (mode, skills, connectors, reasoning). Right: dictation, then
-                send — which becomes Stop while work runs. Pause, where a surface has it, sits just
-                left of Stop as a quiet icon button with two upright bars.
+                <b>One row, never wrapping.</b> Left: attach, then the model chip, then the
+                surface's context controls — Chat: context meter, skills, connectors; Workbench:
+                reasoning, mode, connectors, agent. Right: dictation, then send — which becomes Stop
+                while work runs. Pause, where a surface has it, sits just left of Stop as a quiet
+                icon button with two upright bars.
               </td>
             </tr>
             <tr>
@@ -509,7 +510,7 @@
               <td>
                 One shared chip (<span class="cls">cmpModelChip</span>): cube icon in the text
                 colour, never the accent; between 9 rem and 22 rem wide, ellipsis with the full name
-                as tooltip; icon-only when the window is narrow.
+                as tooltip. In Chat it turns icon-only when the window is narrow.
               </td>
             </tr>
             <tr>
@@ -523,20 +524,19 @@
               <td>Notices</td>
               <td>
                 Hints, warnings and errors (a model check, a skill that needs a connection, a
-                rejected attachment) go <b>under the input as one caption line</b> (<span
-                  class="cls"
-                  >cmpComposerNotice</span
-                >), never inside the bar. Warning and danger use their feedback colours; an error is
-                announced with <span class="cls">role="alert"</span>.
+                rejected attachment) go <b>under the input as a caption</b>, one per notice (it may
+                wrap) (<span class="cls">cmpComposerNotice</span>), never inside the bar. Warning
+                and danger use their feedback colours; an error is announced with
+                <span class="cls">role="alert"</span>.
               </td>
             </tr>
             <tr>
               <td>Themes &amp; languages</td>
               <td>
                 Built from card, input and button tokens only, so light, dark and high contrast
-                follow. Labels are checked in English and German at the narrowest window width; when
-                the window is narrow the bar switches to its compact form (icon-only model chip,
-                name kept as tooltip and accessible name) instead of wrapping.
+                follow. Labels are checked in English and German at a narrow window width; the bar
+                stays one row (Chat drops the model chip to its icon, the name kept as tooltip and
+                accessible name).
               </td>
             </tr>
           </tbody>

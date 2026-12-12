@@ -22,13 +22,17 @@
   color: var(--feedback-danger);
 }
 
-/* The model chip grows with the model's identifier up to a bound, so a name is read, not guessed. */
-.cmpModelChip {
+/* #3873 live review: a fixed 9rem chip cut "gemma-4-31b-it" to "gemma-4-…". The chip grows with
+   the model identifier up to a readable bound and ellipsizes only beyond it; its title and
+   accessible name always carry the full identifier. The doubled class outranks the global
+   `.cmp-model { min-width: 0 }` and a surface's `.row > div { min-width: 0 }`, whatever the load
+   order. */
+.cmpModelChip.cmpModelChip {
   flex: 0 1 auto;
   min-width: min(9rem, 100%);
   max-width: min(22rem, 100%);
 }
 
-.cmpModelChip :global(.cmp-model-select) {
+.cmpModelChip.cmpModelChip :global(.cmp-model-select) {
   max-width: none;
 }
