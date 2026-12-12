@@ -2884,7 +2884,10 @@ export class Gateway {
   // re-dispatch of the same attempt follows a request the provider refused by name before any
   // output: under an outage window it is announced as a retry of that failed request (Codex review
   // #16), so a caller that counts logical attempts keeps it inside the same one; without the window
-  // every dispatch keeps counting against the caller's grant, as before.
+  // every dispatch keeps counting against the caller's grant, as before. Invariant this relies on:
+  // the adapter re-dispatches inside one attempt ONLY after a 400/422 that names the refused shape
+  // (never after output or a provider failure, which end the attempt); a new in-attempt re-dispatch
+  // must keep that invariant or announce itself differently.
   private transportBoundaryAttempt(
     request: GatewayCallRequest,
     capability: ModelCapability,

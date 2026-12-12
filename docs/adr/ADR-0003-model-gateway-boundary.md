@@ -131,9 +131,12 @@ probe, so a Workbench turn that faces an unreachable gateway waits up to the win
 (`codingOutageWindowMs`) before it fails. Since the owner decision of 2026-12-12 (slow gateways),
 streamed and buffered Chat turns, Chat regenerations and knowledge-grounded answers ride out the
 same window. While a call rides out the window, the caller attempt admission hears
-`retriesFailedAttempt` on each retry of an attempt that failed retryably before content, so a
-grounded answer's two-call synthesis ceiling counts logical attempts, not transport retries; a call
-without the window never announces one. Every other surface, the commit draft included, keeps its
+`retriesFailedAttempt` on each retry of an attempt that failed retryably before content, and on a
+compatibility re-dispatch of the same attempt after the provider refused the previous request's
+shape by name before any output, so a grounded answer's two-call synthesis ceiling counts logical
+attempts, not transport retries; a call without the window never announces one. A shape the
+provider refused by name (an output-token field, `stream_options`, streaming) stays corrected for
+the rest of the logical call, so an outage retry never sends it again. Every other surface, the commit draft included, keeps its
 configured attempt count and fail-fast breaker, and
 `codingOutageWindowMs: 0` restores that behaviour for Coding and Chat calls as well. Gateway Setup keeps the
 configured value, an explicit `0` included, through every rebuild of the configuration. The retry
@@ -143,8 +146,9 @@ Activity Log tells a deliberate outage window from a retry loop that ignored its
 
 A caller that surfaces an outage to its operator hears the call through the explicit, local
 `GatewayCallRequest.retryObserver` (#3873 review; never serialized into a provider request). The
-coding sidecar route sets it, and so do the Chat model calls that ride out the outage window, which
-turn it into the `model-status` SSE frame or the buffered model status (2026-12-12). The observer is told when a failure that says the provider is
+coding sidecar route sets it, and so do the Chat model calls that ride out the outage window
+(knowledge-grounded answers included), which turn it into the `model-status` SSE frame or the
+buffered model status the Chat window polls (2026-12-12). The observer is told when a failure that says the provider is
 unavailable (`isNonProviderFault` is false) is met with a scheduled retry — the failed provider
 attempt and the applied `retryPolicy` — and when the call's admission begins to wait for an open
 circuit breaker, a saturated half-open probe slot or a cooldown the provider announced
