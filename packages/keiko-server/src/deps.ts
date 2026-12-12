@@ -4753,7 +4753,8 @@ function composePersistenceTaskWorkspaceServices(
   codingRunAdmission: CodingRunAdmission,
 ): {
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
-  readonly services: TaskWorkspaceServices & Pick<PersistenceBundle, "workbenchSlot">;
+  readonly services: TaskWorkspaceServices &
+    Pick<PersistenceBundle, "workbenchSlot" | "managedTaskWorkspaceRoot">;
 } {
   const workspaceScriptTrust = composedWorkspaceScriptTrust(options, persistence, resolvedUiDbPath);
   const mutex = createWorkspaceMutexRegistry();
@@ -4776,6 +4777,11 @@ function composePersistenceTaskWorkspaceServices(
     workspaceScriptTrust,
     services: {
       ...services,
+      managedTaskWorkspaceRoot: composedManagedWorktreeRoot(
+        services.workspaceProvisioning,
+        resolvedUiDbPath,
+        options.diagnostics,
+      ),
       workspaceLifecycle: withOptionalLocalCheckout(
         persistence,
         persistence.activeWorkspacePointerStore,
@@ -4902,11 +4908,6 @@ function buildPersistenceBundle(
       codingRuntimeRunStore: persistence.codingRuntimeRunStore,
       codingRuntimeDescriptionJobStore: persistence.codingRuntimeDescriptionJobStore,
       ...services,
-      managedTaskWorkspaceRoot: composedManagedWorktreeRoot(
-        services.workspaceProvisioning,
-        resolvedUiDbPath,
-        options.diagnostics,
-      ),
       preferredProjectPath: seedInitialProject(
         persistence.store,
         resolvedUiDbPath,

@@ -177,14 +177,25 @@ function expectBranchCheckoutReserved(
 ): void {
   expect(admission.branchChangeInProgress(root)).toBe(true);
   expect(admission.reserveStartingWorkspace("run-same-checkout", workspace)).toBeUndefined();
-  for (const branch of ["main", "feature/x"])
-    expect(() => select(branch)).toThrowError(expect.objectContaining({ code: "RUN_ACTIVE" }));
-  const independent = admission.reserveStartingWorkspace("run-independent", {
+  for (const branch of ["main", "feature/x"]) {
+    expect(() => {
+      select(branch);
+    }).toThrow(expect.objectContaining({ code: "RUN_ACTIVE" }));
+  }
+  expectCheckoutAvailable(admission, "run-independent", {
     ...workspace,
     managedWorktreePath: join(base, "another-checkout"),
   });
-  expect(independent).toBeTypeOf("function");
-  independent?.();
+}
+
+function expectCheckoutAvailable(
+  admission: CodingRunAdmission,
+  runId: string,
+  workspace: WorkspaceInstance,
+): void {
+  const release = admission.reserveStartingWorkspace(runId, workspace);
+  expect(release).toBeTypeOf("function");
+  release?.();
 }
 
 const branchOwners = [
@@ -220,7 +231,7 @@ function rollbackAdapter(
   });
   return {
     ...adapter,
-    switchBranch: (request) => {
+    switchBranch: (request): ReturnType<GitLocalMutationAdapter["switchBranch"]> => {
       if (request.branchName === "main") {
         expect(git("rev-parse", "--abbrev-ref", "HEAD")).toBe("feature/x");
         assertHoldingCheckout();
@@ -359,7 +370,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       lifecycle,
       branches: records,
       authority: {
-        rebindGitDeliveryBranch: ((runId, rebound) => {
+        rebindGitDeliveryBranch: ((runId, rebound): (() => void) | undefined => {
           assertHoldingCheckout();
           if (refuseAdoption) return undefined;
           rebinds.push(`${runId}:${rebound.headRef}:${rebound.baseRef}`);
@@ -436,9 +447,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       return;
     }
     expect(checkPreflightLease).toHaveBeenCalledOnce();
-    const releaseAfterBranch = admission.reserveStartingWorkspace("run-next", selected.instance);
-    expect(releaseAfterBranch).toBeTypeOf("function");
-    releaseAfterBranch?.();
+    expectCheckoutAvailable(admission, "run-next", selected.instance);
     if (refuseAdoption) {
       expect(result).toEqual({
         kind: "branch",
