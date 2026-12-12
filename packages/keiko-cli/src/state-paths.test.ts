@@ -1,7 +1,10 @@
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
+import { writeLauncherSecretFile } from "./launcher-secret-file.js";
 import {
   ACTIVITY_LOG_STORE_POLICY_FILE_NAME,
   activityLogPinFileName,
@@ -434,6 +437,89 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     const scan = scanRuntimeState(stateDir);
     expect(categoryOf(scan, name)).toBe("lifecycle");
     expect(scan.retained).toEqual([]);
+  });
+
+  // #4673: an ungraceful exit leaves the UI's per-port operator capability behind; repair and
+  // uninstall own exactly that name and nothing that merely looks like it.
+  it("owns the operator capability file and only its exact name", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(stateDir, { recursive: true });
+    const stem = "4242.mj2k9x1a.0f3a6b2c-1d4e-4f5a-8b9c-0d1e2f3a4b5c";
+    const staging = `operator-capability-staging-${stem}`;
+    const lookAlike = "operator-capability-staging-4242.mj2k9x1a.not-a-uuid";
+    mkdirSync(join(stateDir, staging));
+    mkdirSync(join(stateDir, lookAlike));
+    const owned = [
+      "operator-capability-1983.json",
+      "operator-capability-65535.json",
+      // The staging file of a publication interrupted before its rename, in its own directory.
+      `${staging}/operator-capability-${stem}.json`,
+    ];
+    const foreign = [
+      `${staging}/operator-capability-4242.mj2k9x1a.not-a-uuid.json`,
+      // A valid staging name of another publication is not this directory's own file.
+      `${staging}/operator-capability-4243.mj2k9x1a.0f3a6b2c-1d4e-4f5a-8b9c-0d1e2f3a4b5c.json`,
+      `${staging}/operator-capability-${stem}.json.bak`,
+      // An unrecognized directory is retained whole, with whatever it holds.
+      lookAlike,
+      // A staging name outside a staging directory is not one Keiko writes.
+      `operator-capability-${stem}.json`,
+      "operator-capability-0.json",
+      "operator-capability-65536.json",
+      "operator-capability-01983.json",
+      "operator-capability-1983.json.bak",
+      "operator-capability-.json",
+    ];
+    touch(join(stateDir, lookAlike, `operator-capability-${stem}.json`));
+    for (const name of [...owned, ...foreign.filter((name) => name !== lookAlike)]) {
+      touch(join(stateDir, name));
+    }
+    const scan = scanRuntimeState(stateDir);
+    for (const name of owned) expect(categoryOf(scan, name)).toBe("lifecycle");
+    expect(scan.retained.map((node) => node.relPath).sort()).toEqual([...foreign].sort());
+  });
+
+  // #4673: an interrupted launch leaves its pairing-secret file and one-shot browser handoff pages
+  // behind, the pages below the state directory (CLI) and below the UI data directory (BFF). The
+  // manifest owns exactly the names the writers produce and keeps every other entry and link.
+  it("owns an interrupted launch's secret file and handoff pages in both state locations", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    mkdirSync(stateDir, { recursive: true });
+    const launchId = "ab".repeat(16);
+    writeLauncherSecretFile(stateDir, launchId, "s".repeat(32));
+    // Windows requires a sink for its owner-private directory protection.
+    const options = { securityLogSink: { write: (): void => undefined } };
+    const [cliPage, uiPage] = [
+      join(stateDir, "browser-handoff"),
+      join(stateDir, "ui", "browser-handoff"),
+    ].map((directory) =>
+      fileURLToPath(writeBrowserHandoffPage(directory, "http://127.0.0.1:1983/", options)),
+    );
+    if (cliPage === undefined || uiPage === undefined) throw new Error("missing handoff pages");
+    const owned = [
+      `launcher-secret-${launchId}`,
+      relative(stateDir, cliPage).split(sep).join("/"),
+      relative(stateDir, uiPage).split(sep).join("/"),
+    ];
+    const foreign = [
+      "launcher-secret-not-a-launch-id",
+      `launcher-secret-${launchId}.bak`,
+      // Uppercase hex is not a launch id; distinct from the owned id on case-insensitive volumes.
+      `launcher-secret-${"CD".repeat(16)}`,
+      "browser-handoff/notes.html",
+      `browser-handoff/handoff-${"0".repeat(31)}.html`,
+      "ui/browser-handoff/notes.txt",
+    ];
+    for (const name of foreign) touch(join(stateDir, name));
+    writeFileSync(join(stateDir, "outside-target"), "keep\n");
+    const link = `browser-handoff/handoff-${"1".repeat(32)}.html`;
+    symlinkSync(join(stateDir, "outside-target"), join(stateDir, link));
+    const scan = scanRuntimeState(stateDir);
+    for (const name of owned) expect(categoryOf(scan, name)).toBe("lifecycle");
+    expect(scan.retained.find((node) => node.relPath === link)?.reason).toBe("symlink");
+    expect(scan.retained.map((node) => node.relPath).sort()).toEqual(
+      [...foreign, "outside-target", link].sort(),
+    );
   });
 
   it("classifies every Keiko-owned artifact with the correct category", () => {

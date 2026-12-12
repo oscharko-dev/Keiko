@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 // #204 — semantic memory retrieval, end-to-end through the desktop chat route.
 //
 // Proves the live-verified gap is closed: a memory with ZERO lexical overlap with the query is
@@ -69,6 +70,7 @@ const IN_TENANT_EMBEDDING_BASE_URL = "http://127.0.0.1:11434/v1";
 
 let server: Server;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let staticRoot: string;
 let tmp: string;
 let projectDir: string;
@@ -254,7 +256,7 @@ async function restart(handlerDeps: UiHandlerDeps): Promise<void> {
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
   });
   server = started.server;
   port = started.port;
@@ -333,7 +335,7 @@ async function sendChat(
   content: string,
   memory: Record<string, unknown> = { enabled: true, context: {} },
 ): Promise<SendResult> {
-  const res = await fetch(`${base()}/api/desktop/chat`, {
+  const res = await browser.fetch(`${base()}/api/desktop/chat`, {
     method: "POST",
     headers: POST_JSON_HEADERS,
     body: JSON.stringify({
@@ -360,7 +362,7 @@ async function retrieveFromSurface(
       serialized: JSON.stringify(result.memory),
     };
   }
-  const response = await fetch(`${base()}/api/memory/context`, {
+  const response = await browser.fetch(`${base()}/api/memory/context`, {
     method: "POST",
     headers: POST_JSON_HEADERS,
     body: JSON.stringify({ chatId, projectPath: projectDir, queryText: query, budgetTokens: 1200 }),
@@ -376,7 +378,7 @@ async function retrieveFromSurface(
 }
 
 async function createChat(): Promise<string> {
-  const res = await fetch(`${base()}/api/desktop/chats`, {
+  const res = await browser.fetch(`${base()}/api/desktop/chats`, {
     method: "POST",
     headers: POST_JSON_HEADERS,
     body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
@@ -386,6 +388,7 @@ async function createChat(): Promise<string> {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   // Any earlier chat in this file would otherwise have spent the process-wide maintenance interval.
   resetChatAutoMaintenanceCursorForTests();
   staticRoot = mkdtempSync(join(realpathSync(tmpdir()), "keiko-sem-static-"));
@@ -394,7 +397,17 @@ beforeEach(async () => {
   mkdirSync(projectDir);
   store = createInMemoryUiStore();
   store.createProject(projectDir, "repo");
-  const started = await startUiTestServer({ staticRoot, csp: buildCspHeader([]) });
+  const started = await startUiTestServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    handlerDeps: {
+      ...deps({}, false),
+      config: undefined,
+      configPresent: false,
+      modelPortFactory: () => undefined,
+      codingAppSessionChannel: browser.channel,
+    },
+  });
   server = started.server;
   port = started.port;
 });
@@ -1122,7 +1135,7 @@ describe("semantic memory retrieval (#204)", () => {
             budget: { tokens: 0, used: 0 },
           });
         } else {
-          const response = await fetch(`${base()}/api/memory/context`, {
+          const response = await browser.fetch(`${base()}/api/memory/context`, {
             method: "POST",
             headers: POST_JSON_HEADERS,
             body: JSON.stringify({ chatId, projectPath: projectDir, queryText, budgetTokens: 0 }),

@@ -26,15 +26,17 @@ import type { AppSession } from "./sessionRegistry.js";
 export function resolveAppSessionReadAuthority(
   deps: Pick<UiHandlerDeps, "codingAppSessionChannel">,
   req: IncomingMessage,
+  options?: { readonly refreshInactivity: boolean },
 ): AppSession | undefined {
   // No composed channel grants nothing, so nothing about the request is read or observed.
   const channel = deps.codingAppSessionChannel;
   if (channel === undefined) return undefined;
   const { cookieToken, ...observation } = readSessionCookieObservation(req);
-  return channel.verifySession(cookieToken, {
-    ...observation,
-    correlationId: resolveCorrelationId(req),
-  });
+  return channel.verifySession(
+    cookieToken,
+    { ...observation, correlationId: resolveCorrelationId(req) },
+    options,
+  );
 }
 
 const SESSION_OPERATION = defineActivityLogOperation({

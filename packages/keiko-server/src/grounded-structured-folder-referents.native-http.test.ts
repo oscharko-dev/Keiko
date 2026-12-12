@@ -35,6 +35,10 @@ import { resetServerLogger } from "../../../tests/support/activity-log-test-supp
 import { assistantRetrievalReferents } from "./grounded-assistant-referents.js";
 import { buildEvalContextPack, evalEvidenceAtom } from "./grounded-eval-support.js";
 import { _readKeptExcerptsForTests, type ExcerptReadSummary } from "./grounded-orchestrator.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const MODEL = "structured-folder-referent-native-proof";
 const TARGET = "src/deep/Novel.ts";
@@ -304,7 +308,7 @@ async function fixture(twoRoots = false): Promise<Fixture> {
   const started = await startUiTestServer({
     staticRoot: directory,
     csp: buildCspHeader([]),
-    handlerDeps: active.deps,
+    handlerDeps: { ...active.deps, codingAppSessionChannel: pairedBrowser.channel },
   });
   servers.push(started.server);
   return {
@@ -325,7 +329,7 @@ async function jsonRequest(
   method: string,
   body: object,
 ): Promise<unknown> {
-  const response = await fetch(`${setup.base}${path}`, {
+  const response = await pairedBrowser.fetch(`${setup.base}${path}`, {
     method,
     headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
     body: JSON.stringify(body),

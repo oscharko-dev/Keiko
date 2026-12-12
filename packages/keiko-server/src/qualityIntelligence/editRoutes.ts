@@ -18,7 +18,7 @@ import {
 import type { QualityIntelligenceUiCandidate } from "@oscharko-dev/keiko-contracts";
 import * as QualityIntelligence from "@oscharko-dev/keiko-contracts/runtime/qualityIntelligence/index";
 import { normaliseCandidateText } from "@oscharko-dev/keiko-quality-intelligence";
-import type { RouteContext, RouteResult, RouteDefinition } from "../routes.js";
+import type { RouteContext, RouteResult, HumanRouteTableEntry } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { appendEditAudit, candidateReviewStateOf, loadRunReviewState } from "./reviewStore.js";
 import { resolveQualityIntelligenceReviewPrincipal } from "./reviewPrincipal.js";
@@ -377,7 +377,7 @@ export async function handleQiEditCandidate(
   }
 }
 
-export const QI_EDIT_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const QI_EDIT_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "POST",
     pattern: "/api/quality-intelligence/runs/:id/edit",

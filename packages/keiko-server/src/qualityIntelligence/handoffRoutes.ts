@@ -29,7 +29,7 @@
 
 import type { IncomingMessage } from "node:http";
 import * as QualityIntelligence from "@oscharko-dev/keiko-contracts/runtime/qualityIntelligence/index";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { currentGatewayConfig } from "../deps.js";
 import type { ChatMessage, NewChatMessage } from "../store/types.js";
@@ -480,7 +480,7 @@ export const handleQiHandoff = createHandleQiHandoff();
 // Mechanically-mergeable route group. Sibling QI epic work (e.g. #280) registers its
 // own group separately; the dispatcher in `routes.ts` spreads each group into the
 // route table, so the merge surface here is a single array literal.
-export const QI_HANDOFF_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const QI_HANDOFF_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "POST",
     pattern: "/api/quality-intelligence/handoff",

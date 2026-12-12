@@ -3,6 +3,7 @@ import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, sep } from "node:path";
+import { isSbplSafe } from "./seatbelt-string.js";
 
 // The read-only support roots of the project's toolchains for the native profile (#3897). The
 // launcher's `PATH` names where `node`, `npm`, `python`, `cargo` and friends live; their install
@@ -79,7 +80,7 @@ function installPrefix(directory: string): string {
 function admissible(root: string, home: string): boolean {
   return (
     depthBelowRoot(root) >= 2 &&
-    !/[\0\r\n]/u.test(root) &&
+    isSbplSafe(root) &&
     !insideOrEqual(root, home) &&
     !SYSTEM_PREFIXES.some((system) => insideOrEqual(system, root)) &&
     !nativeHomeDeniedReadRoots(home).some(

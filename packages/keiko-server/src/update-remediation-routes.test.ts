@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,6 +81,7 @@ class FakeUpdateRemediationManager implements UpdateRemediationManager {
 let server: Server;
 let staticRoot: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let updateRemediation: FakeUpdateRemediationManager;
 
 async function closeServer(srv: Server = server): Promise<void> {
@@ -110,10 +112,11 @@ function baseDeps(): UiHandlerDeps {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server; port: number }> {
+  const pairedDeps = { ...handlerDeps, codingAppSessionChannel: browser.channel };
   return startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
 }
 
@@ -126,6 +129,7 @@ function csrfHeaders(): Record<string, string> {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-update-remediation-routes-"));
   updateRemediation = new FakeUpdateRemediationManager();
   const built = await buildServer(baseDeps());
@@ -140,7 +144,7 @@ afterEach(async () => {
 
 describe("update remediation routes", () => {
   it("returns persisted remediation status", async () => {
-    const res = await fetch(`${baseUrl()}/api/update/remediation`);
+    const res = await browser.fetch(`${baseUrl()}/api/update/remediation`);
     const body = (await res.json()) as UpdateRemediationStatusReport;
 
     expect(res.status).toBe(200);
@@ -148,7 +152,7 @@ describe("update remediation routes", () => {
   });
 
   it("requires CSRF for remediation status preparation", async () => {
-    const res = await fetch(`${baseUrl()}/api/update/remediation/status`, {
+    const res = await browser.fetch(`${baseUrl()}/api/update/remediation/status`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ targetVersion: "0.2.12" }),
@@ -158,7 +162,7 @@ describe("update remediation routes", () => {
   });
 
   it("requires CSRF for remediation action execution", async () => {
-    const res = await fetch(`${baseUrl()}/api/update/remediation/actions`, {
+    const res = await browser.fetch(`${baseUrl()}/api/update/remediation/actions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ actionId: "local-knowledge-reindex:local-knowledge" }),
@@ -168,7 +172,7 @@ describe("update remediation routes", () => {
   });
 
   it("prepares status with release impact and runs actions", async () => {
-    const prepared = await fetch(`${baseUrl()}/api/update/remediation/status`, {
+    const prepared = await browser.fetch(`${baseUrl()}/api/update/remediation/status`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({
@@ -185,7 +189,7 @@ describe("update remediation routes", () => {
         },
       }),
     });
-    const action = await fetch(`${baseUrl()}/api/update/remediation/actions`, {
+    const action = await browser.fetch(`${baseUrl()}/api/update/remediation/actions`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify({
@@ -209,7 +213,7 @@ describe("update remediation routes", () => {
     // every diagnostic runAction's own implementation reports minted an id disconnected from this
     // request's trail.
     const requestCorrelationId = "req-update-remediation-thread-01";
-    const action = await fetch(`${baseUrl()}/api/update/remediation/actions`, {
+    const action = await browser.fetch(`${baseUrl()}/api/update/remediation/actions`, {
       method: "POST",
       headers: { ...csrfHeaders(), "X-Keiko-Correlation-Id": requestCorrelationId },
       body: JSON.stringify({ actionId: "local-knowledge-reindex:local-knowledge" }),

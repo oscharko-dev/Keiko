@@ -24,6 +24,7 @@ import {
   resolveRequestedTranscriptionLanguage,
   VOICE_LIVE_TRANSCRIBE_PATH,
 } from "./voice-live-dictation.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "./index.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { createInMemoryUiStore } from "./store/index.js";
@@ -71,6 +72,7 @@ describe("live dictation admission limits (#3190)", () => {
 // `WebSocketServer.handleUpgrade` performs a real handshake against it — no real network/port is
 // ever opened.
 describe("voice-live-dictation Activity Log proofs (#3532)", () => {
+  const pairedBrowser = createPairedBrowserFixture();
   const TEST_PORT = 41_999;
   // RFC 6455 §1.2's example Sec-WebSocket-Key: the base64 of its sample nonce, derived here so the
   // file carries no key-shaped literal for the secret scan to read as a credential.
@@ -115,6 +117,7 @@ describe("voice-live-dictation Activity Log proofs (#3532)", () => {
 
   function liveDictationDeps(): UiHandlerDeps {
     return {
+      codingAppSessionChannel: pairedBrowser.channel,
       config: REALTIME_CAPABLE_CONFIG,
       configPresent: true,
       evidenceStore: {
@@ -147,6 +150,7 @@ describe("voice-live-dictation Activity Log proofs (#3532)", () => {
       connection: "Upgrade",
       upgrade: "websocket",
       "sec-websocket-key": TEST_WS_KEY,
+      cookie: pairedBrowser.cookie,
       "sec-websocket-version": "13",
     };
     return { req, socket };

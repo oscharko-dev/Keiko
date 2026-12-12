@@ -19,7 +19,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { selectedSupportReportCorrelationId } from "./support-report-errors";
 import { ApiError } from "./api";
-import { bffFetchJson } from "./http";
+import { bffFetchJson, isBrowserSessionRequired } from "./http";
 import {
   ensureClientDiagnosticDelivery,
   CLIENT_DIAGNOSTIC_ACK_TIMEOUT_MS,
@@ -45,6 +45,7 @@ export class SupportReportResponseInvalid extends ApiError {
 export function supportReportAvailabilityReason(
   error: unknown,
 ): ClientOnlySupportReportInput["availabilityReason"] {
+  if (isBrowserSessionRequired(error)) return "session-unavailable";
   return error instanceof SupportReportEvidenceUnavailable ||
     (error instanceof ApiError && error.code === "SUPPORT_REPORT_SELECTION_UNAVAILABLE")
     ? "diagnostic-delivery-unavailable"
@@ -147,11 +148,15 @@ export interface SupportReportDownload {
 // projection. Weak ownership follows the response through the report cache without retaining it.
 const browserDownloadExpiries = new WeakMap<DesktopSupportReportResponse, number>();
 
-/** A stable download target until the report action is dismissed or its cache is evicted. */
+/**
+ * A stable download target until the report action is dismissed or its cache is evicted. A
+ * client-only report already carries its canonical JSON, so it stays a browser download and never
+ * depends on the session that the server attachment requires (#4673).
+ */
 export function createSupportReportDownload(
   report: DesktopSupportReportResponse,
 ): SupportReportDownload {
-  if (report.downloadPath !== undefined)
+  if (report.downloadPath !== undefined && report.evidenceScope !== "client-only")
     return {
       href: report.downloadPath,
       fileName: `${report.fileName}.gz`,

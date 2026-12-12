@@ -38,7 +38,7 @@ import {
   type HandlerOutcome,
   type RouteContext,
   type RouteResult,
-  type RouteDefinition,
+  type HumanRouteTableEntry,
 } from "../routes.js";
 import type { Redactor, UiHandlerDeps } from "../deps.js";
 import {
@@ -728,7 +728,7 @@ export function handleCancelQiRun(ctx: RouteContext, _deps: UiHandlerDeps): Rout
   return { status: 200, body: { cancelled, runId: id } };
 }
 
-export const QI_RUN_EXECUTION_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const QI_RUN_EXECUTION_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   { method: "POST", pattern: "/api/quality-intelligence/runs", handler: handleStartQiRun },
   {
     method: "POST",

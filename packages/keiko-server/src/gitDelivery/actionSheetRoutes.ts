@@ -36,7 +36,7 @@ import {
   parseGitDeliveryResolvedInputs,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
 import type { GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
-import type { RouteContext, RouteDefinition, RouteResult } from "../routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -471,7 +471,7 @@ export const handleGitDeliveryActionSheet = createHandleGitDeliveryActionSheet()
 
 // Mechanically-mergeable route group. routes.ts spreads this into API_ROUTES, mirroring
 // QI_HANDOFF_ROUTE_GROUP, so concurrent #470 epic merges stay merge-safe.
-export const GIT_DELIVERY_ACTION_SHEET_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const GIT_DELIVERY_ACTION_SHEET_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "POST",
     pattern: "/api/git-delivery/action-sheet",

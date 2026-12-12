@@ -17,7 +17,7 @@ import {
   EvidenceReadError,
   loadQualityIntelligenceRun,
 } from "@oscharko-dev/keiko-evidence";
-import type { RouteContext, RouteResult, RouteDefinition } from "../routes.js";
+import type { RouteContext, RouteResult, HumanRouteTableEntry } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 
 // Companion artifacts written alongside the run manifest under `qi/` that are owned by HIGHER layers
@@ -87,6 +87,6 @@ export function handleQiDeleteRun(ctx: RouteContext, deps: UiHandlerDeps): Route
   }
 }
 
-export const QI_RETENTION_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const QI_RETENTION_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   { method: "DELETE", pattern: "/api/quality-intelligence/runs/:id", handler: handleQiDeleteRun },
 ];

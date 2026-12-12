@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { DesktopSupportReportResponse } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { SUPPORT_REPORT_DELIVERY_TTL_MS } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { canonicalSupportReportFixture } from "@/test-utils/support-report-fixture";
+import { canonicalServerSupportReportFixture } from "@/test-utils/support-report-fixture";
 import { setClientDiagnosticWriter, resetClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import "@/lib/support-report-api";
 import { SupportReportButton, resetSupportReportOutcomesForTests } from "./SupportReportButton";
@@ -15,7 +15,7 @@ vi.mock("@/lib/coding-app-session-client", () => ({
 
 let fixture: DesktopSupportReportResponse;
 beforeAll(async () => {
-  fixture = await canonicalSupportReportFixture();
+  fixture = await canonicalServerSupportReportFixture();
 });
 
 afterEach(() => {
@@ -69,7 +69,7 @@ it("keeps the normal download action until its projected lifetime expires despit
     supportReportDelivery: {
       mode: "manual",
       source: "server",
-      evidenceScope: "client-only",
+      evidenceScope: "server",
       reportDigest: fixture.summary?.reportDigest,
     },
   });

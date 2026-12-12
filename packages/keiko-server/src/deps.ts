@@ -582,6 +582,7 @@ import {
   resolveLauncherBrowser,
   type LauncherBrowser,
 } from "./coding-app-session/launcherBrowser.js";
+import { resolveOperatorCapability, type OperatorCapability } from "./operator-capability.js";
 import { resolveLauncherSessionPairingPort } from "./coding-app-session/launcherSessionPairingPort.js";
 import { CodingAppSessionDenialWindows } from "./coding-app-session/denialWindows.js";
 import { abortCodingRunSessionLeases } from "./coding-app-session/codingRunSessionLease.js";
@@ -920,6 +921,11 @@ export interface UiHandlerDeps
   readonly mcpConnections?: ConfiguredMcpConnections;
   /** Server-only, request-scoped revalidation of the paired session using a private skill. */
   readonly markdownSkillAuthority?: (() => boolean) | undefined;
+  /**
+   * Server-only, request-scoped: whether the browser session ingress admitted this Chat request
+   * on has ended. Checked again at every provider dispatch (ADR-0141, #4673).
+   */
+  readonly chatTurnBrowserSessionEnded?: (() => boolean) | undefined;
   // The resolved gateway config, or undefined when no config file was provided / it failed to load.
   readonly config: GatewayConfig | undefined;
   /** Encrypted, bounded local custody for browser-uploaded conversation images. */
@@ -1139,6 +1145,8 @@ export interface UiHandlerDeps
   readonly knowledgeChatCatalog?: KnowledgeChatCatalogRuntime;
   /** Hosts the one read tool of a Chat that is connected to exactly one folder. */
   readonly connectedFolderChatCatalog?: ConnectedFolderChatCatalogRuntime;
+  /** The `keiko task-workspace` CLI's capability for the recovery routes (ADR-0141, #4673). */
+  readonly operatorCapability?: OperatorCapability | undefined;
   /** In-memory Jira reports (#4181): the tool resumes them and the export route reads them. */
   readonly jiraReportStore?: JiraReportStore;
   /** In-memory staged backlog drafts (#4178): the staging tool appends, approval and runs read. */
@@ -1522,6 +1530,7 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
    */
   readonly sessionPairingPort?: SessionPairingPort | undefined;
   readonly launcherBrowser?: LauncherBrowser | undefined;
+  readonly operatorCapability?: OperatorCapability | undefined;
   /**
    * Bounded content source the app-session channel projects to a paired session. Absent in this
    * wave's production composition (content routing is W1.5+); tests inject a deterministic payload.
@@ -5613,6 +5622,7 @@ function finishAssembledUiHandlerDeps(
   );
   installCodingJiraPods(deps, runtimeArgs.codingJiraPods);
   installCodingGitHubPods(deps, runtimeArgs.codingGitHubPods);
+  installLauncherBrowserClose(deps);
   return installConversationReadinessInitialization(
     installChatToolCatalogs(deps, runtimeArgs.options),
   );
@@ -5661,6 +5671,21 @@ function installCodingGitHubPods(deps: UiHandlerDeps, pods: CodingGitHubPods | u
       } finally {
         await previous?.();
       }
+    },
+  });
+}
+
+/** The handoff-page sweeper and the operator capability file end with the deps graph. */
+function installLauncherBrowserClose(deps: UiHandlerDeps): void {
+  const close = deps.launcherBrowser?.close;
+  const capability = deps.operatorCapability;
+  if (close === undefined && capability === undefined) return;
+  const previous = deps.dispose;
+  Object.assign(deps, {
+    dispose: async (): Promise<void> => {
+      close?.();
+      capability?.dispose();
+      await previous?.();
     },
   });
 }
@@ -6282,6 +6307,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     UiHandlerDeps,
     | "codingAppSessionChannel"
     | "launcherBrowser"
+    | "operatorCapability"
     | "registry"
     | "modelPortFactory"
     | "codingWorkbenchEvidenceStore"
@@ -6302,7 +6328,11 @@ function buildRuntimeUiHandlerDeps(
   );
   return {
     codingAppSessionChannel: services.codingAppSessionChannel,
-    launcherBrowser: args.options.launcherBrowser ?? resolveLauncherBrowser(args.options.env),
+    launcherBrowser:
+      args.options.launcherBrowser ??
+      resolveLauncherBrowser(args.options.env, dirname(args.resolvedUiDbPath)),
+    operatorCapability:
+      args.options.operatorCapability ?? resolveOperatorCapability(args.options.env),
     registry: args.options.registry ?? createRunRegistry(),
     modelPortFactory: args.options.modelPortFactory ?? defaultModelPortFactory(args.runtimeConfig),
     ...codingSidecarGatewayModelSourceFields(args),

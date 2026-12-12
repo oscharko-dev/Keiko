@@ -35,6 +35,10 @@ import { bffFetchJson, bffRequestErrorKind } from "./http";
 const PAIR_PATH = "/api/coding-workbench/app-session/pair";
 export const LOCAL_SESSION_TIMEOUT_MS = 15_000;
 const LOCAL_SESSION_PATH = "/api/coding-workbench/app-session/local-session";
+// A failed first pairing leaves no session for the protected diagnostic ingest, so its one closed
+// failure kind goes through this bounded public route under the pairing's own correlation id.
+const PAIRING_FAILURE_PATH = "/api/coding-workbench/app-session/pairing-failure";
+const PAIRING_FAILURE_TIMEOUT_MS = 5_000;
 // The pairing requests are the repair: their denial is final and never starts another repair.
 const WITHOUT_SESSION_REPAIR = { repairSession: false } as const;
 
@@ -49,6 +53,10 @@ export interface CodingAppSessionPairingSeams {
   // `correlationId` is the id the local-session request carries. The caller mints it, so a failure
   // that never reached the server still names its request.
   readonly postLocalSession?: (correlationId: string) => Promise<unknown>;
+  readonly postPairingFailure?: (
+    errorKind: ActivityLogErrorKind,
+    correlationId: string,
+  ) => Promise<unknown>;
 }
 
 function defaultSeams(): CodingAppSessionPairingSeams | undefined {
@@ -83,7 +91,36 @@ function defaultSeams(): CodingAppSessionPairingSeams | undefined {
       await restoreRememberedBrowserSession(correlationId, signal);
       return response;
     },
+    postPairingFailure: (errorKind, correlationId): Promise<unknown> =>
+      bffFetchJson<undefined>(
+        PAIRING_FAILURE_PATH,
+        {
+          method: "POST",
+          cache: "no-store",
+          body: JSON.stringify({ errorKind }),
+          signal: AbortSignal.timeout(PAIRING_FAILURE_TIMEOUT_MS),
+        },
+        { ...WITHOUT_SESSION_REPAIR, correlationId },
+      ),
   };
+}
+
+// Delivers the failed pairing's closed failure kind; a delivery that fails is itself reported.
+async function reportPairingFailure(
+  seams: CodingAppSessionPairingSeams,
+  errorKind: ActivityLogErrorKind,
+  correlationId: string,
+): Promise<void> {
+  if (seams.postPairingFailure === undefined) return;
+  try {
+    await seams.postPairingFailure(errorKind, correlationId);
+  } catch (deliveryError) {
+    // i18n-exempt: body-free diagnostic message for the activity log, never rendered
+    reportClientDiagnostic("[keiko] local app session pairing failure report not delivered", {
+      correlationId,
+      errorKind: bffRequestErrorKind(deliveryError),
+    });
+  }
 }
 
 async function restoreRememberedBrowserSession(
@@ -127,14 +164,14 @@ export async function redeemCodingAppSessionPairingFragment(
   } catch (error) {
     // The pair endpoint acknowledges without distinguishing outcomes; a transport failure leaves
     // the window unpaired, which the questions surface reports honestly (#2478).
+    const failedCorrelationId = correlationIdOf(error) ?? correlationId;
+    const errorKind = bffRequestErrorKind(error);
     reportClientDiagnostic(
       `[keiko] local app session pairing failed: ${clientErrorSummary(error)}`,
-      {
-        correlationId: correlationIdOf(error) ?? correlationId,
-        errorKind: bffRequestErrorKind(error),
-        errorEvidence: clientErrorEvidence(error),
-      },
+      { correlationId: failedCorrelationId, errorKind, errorEvidence: clientErrorEvidence(error) },
     );
+    // Best-effort and independently bounded: no reader of the boot attempt waits for the report.
+    void reportPairingFailure(seams, errorKind, failedCorrelationId);
     return false;
   }
 }

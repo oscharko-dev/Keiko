@@ -6,7 +6,11 @@ import {
   withActivityLogCorrelation,
   withActivityLogParentCorrelation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { defaultOpenExternal, performBrowserHandoff } from "./lifecycle.js";
+import {
+  browserHandoffDirectory,
+  defaultOpenExternal,
+  performBrowserHandoff,
+} from "./lifecycle.js";
 import { emitBrowserHandoff } from "./lifecycle-browser-activity.js";
 import type { CliIo } from "./runner.js";
 import {
@@ -22,7 +26,7 @@ interface BrowserHandoffPollInput {
   readonly baseUrl: string;
   readonly io: CliIo;
   readonly sink: SecurityLogSink | undefined;
-  readonly openExternal?: (url: string) => void | Promise<void>;
+  readonly openExternal?: (url: string, handoffDirectory?: string) => void | Promise<void>;
 }
 
 export function createBrowserHandoffPoll(input: BrowserHandoffPollInput): () => void {
@@ -100,10 +104,14 @@ async function openRequestedBrowser(
   try {
     const open =
       input.openExternal ??
-      ((url: string): Promise<void> => defaultOpenExternal(url, process.platform, input.env));
+      ((url: string, handoffDirectory?: string): Promise<void> =>
+        defaultOpenExternal(url, process.platform, input.env, handoffDirectory, sink));
     const baseUrl = new URL(input.baseUrl);
     if (request.host !== undefined) baseUrl.hostname = request.host;
-    await performBrowserHandoff(baseUrl.origin, input.io, open, sink, secret);
+    await performBrowserHandoff(baseUrl.origin, input.io, open, sink, {
+      secret,
+      handoffDirectory: browserHandoffDirectory(input.stateDir),
+    });
   } catch (error) {
     emitBrowserHandoff(sink, { outcome: "failed", attestationProvided: false, error });
   }

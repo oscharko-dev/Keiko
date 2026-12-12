@@ -124,6 +124,10 @@ import { resolvePrDescriptionApplicationServiceForContext } from "./gitDelivery/
 import { createUpdateRemediationManager } from "./update-remediation.js";
 import { createUpdateLocalStateManager } from "./update-local-state.js";
 import { strictRedactor } from "./content-redactor.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const tmpDirs: string[] = [];
 
@@ -1646,10 +1650,10 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     const started = await startUiTestServer({
       staticRoot: root,
       csp: buildCspHeader([]),
-      handlerDeps: deps,
+      handlerDeps: { ...deps, codingAppSessionChannel: pairedBrowser.channel },
     });
     const { port, server } = started;
-    const response = await fetch(
+    const response = await pairedBrowser.fetch(
       `http://${UI_HOST}:${String(port)}/api/editor/settings?root=${encodeURIComponent(root)}`,
     );
     const responseBody = (await response.json()) as {

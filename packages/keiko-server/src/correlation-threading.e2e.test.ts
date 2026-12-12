@@ -47,6 +47,10 @@ import { VOICE_LIVE_TRANSCRIBE_PATH } from "./voice-live-dictation.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { createServerLogger, setServerLogger, type ServerLogEvent } from "./observability/index.js";
 import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+
+// Every route here is a human route: the requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const OFFER_SDP =
   "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly\r\n";
@@ -149,6 +153,7 @@ function minimalDeps(overrides: Partial<UiHandlerDeps>): UiHandlerDeps {
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
     store: createInMemoryUiStore(),
+    codingAppSessionChannel: pairedBrowser.channel,
     ...overrides,
   };
 }
@@ -227,6 +232,7 @@ function jsonHeaders(correlationId: string): Record<string, string> {
   return {
     "Content-Type": "application/json",
     "X-Keiko-CSRF": "1",
+    Cookie: pairedBrowser.cookie,
     [CORRELATION_HEADER]: correlationId,
   };
 }
@@ -298,6 +304,7 @@ function connectWs(
 ): Promise<WsClient> {
   const headers: Record<string, string> = {
     Origin: `http://${UI_HOST}:${String(port)}`,
+    Cookie: pairedBrowser.cookie,
     ...(options.headers ?? {}),
   };
   return new Promise((resolve) => {

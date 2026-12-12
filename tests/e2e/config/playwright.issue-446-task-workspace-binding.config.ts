@@ -2,6 +2,11 @@ import { defineConfig, devices } from "@playwright/test";
 import { join } from "node:path";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "../support/paired-browser-config.js";
 
 // Issue #446 (Epic #443) — browser evidence that the active task-workspace binding retargets a bound
 // surface in the REAL packaged app, and that an operator switch re-targets it without leaving the
@@ -24,6 +29,7 @@ const prepareRuntimeConfig = [
 ].join(" ");
 
 export default defineConfig({
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e"),
   testMatch: "task-workspace-binding-446.spec.ts",
   fullyParallel: false,
@@ -34,6 +40,7 @@ export default defineConfig({
   },
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
+    storageState: pairedBrowserStorageState(),
     baseURL: `http://127.0.0.1:${String(publicPort)}`,
     trace: "off",
     video: "off",
@@ -57,6 +64,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 240_000,
     env: {
+      ...PAIRED_BROWSER_SERVER_ENV,
       ...HERMETIC_OUTBOUND_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_STATE_DIR: stateDir,

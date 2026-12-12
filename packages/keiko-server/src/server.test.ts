@@ -41,7 +41,10 @@ import {
   MAX_QUERY_PARAM_NAMES,
   UI_HOST,
   type RequestLogContext,
+  type UiServerDeps,
 } from "./server.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
+import { matchRoute } from "./routes.js";
 import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import { buildCspHeader } from "./csp.js";
 import { resetWorkspaceStateForTests } from "./workspace-state-handlers.js";
@@ -51,6 +54,42 @@ import { type ServerLogEvent } from "./observability/index.js";
 let server: Server;
 let staticRoot: string;
 let port: number;
+
+let browser: ReturnType<typeof createPairedBrowserFixture>;
+
+function createFixtureServer(options: UiServerDeps): Server {
+  const handlerDeps: UiHandlerDeps = options.handlerDeps ?? {
+    config: undefined,
+    configPresent: false,
+    evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
+    env: {},
+    redactor: buildRedactor({}),
+    registry: createRunRegistry(),
+    modelPortFactory: () => undefined,
+    store: createInMemoryUiStore(),
+  };
+  return createUiServer({
+    ...options,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: browser.channel },
+  });
+}
+
+function browserCookieHeaders(method: string, url: URL, init?: HeadersInit): Headers {
+  const headers = new Headers(init);
+  const match = matchRoute(method, url.pathname);
+  if (
+    match !== undefined &&
+    match !== "method-not-allowed" &&
+    match.definition.authority === "human"
+  )
+    headers.set("Cookie", browser.cookie);
+  return headers;
+}
+
+function fetchFromBrowser(input: string, init?: RequestInit): Promise<Response> {
+  const headers = browserCookieHeaders(init?.method ?? "GET", new URL(input), init?.headers);
+  return fetch(input, { ...init, headers });
+}
 
 async function listen(): Promise<number> {
   await new Promise<void>((res) => server.listen(0, UI_HOST, res));
@@ -68,7 +107,7 @@ function baseUrl(): string {
 }
 
 async function fetchRaw(path: string): Promise<RawResponse> {
-  const response = await fetch(`${baseUrl()}${path}`);
+  const response = await fetchFromBrowser(`${baseUrl()}${path}`);
   return { status: response.status, headers: response.headers, text: await response.text() };
 }
 
@@ -80,7 +119,7 @@ async function fetchRawWithInit(path: string, init: RequestInit): Promise<RawRes
     };
     headers.set("X-Keiko-Workspace-Storage", ownership.workspace.storageId);
   }
-  const response = await fetch(`${baseUrl()}${path}`, { ...init, headers });
+  const response = await fetchFromBrowser(`${baseUrl()}${path}`, { ...init, headers });
   return { status: response.status, headers: response.headers, text: await response.text() };
 }
 
@@ -113,19 +152,23 @@ async function rawRequest(
   headers: Record<string, string> = {},
 ): Promise<{ status: number; headers: Record<string, string | string[]>; body: Buffer }> {
   return new Promise((resolveResult, reject) => {
-    const req = request({ host: UI_HOST, port, path, method: "GET", headers }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer) => {
-        chunks.push(chunk);
-      });
-      res.on("end", () => {
-        resolveResult({
-          status: res.statusCode ?? 0,
-          headers: res.headers as Record<string, string | string[]>,
-          body: Buffer.concat(chunks),
+    const requestHeaders = browserCookieHeaders("GET", new URL(path, baseUrl()), headers);
+    const req = request(
+      { host: UI_HOST, port, path, method: "GET", headers: Object.fromEntries(requestHeaders) },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
         });
-      });
-    });
+        res.on("end", () => {
+          resolveResult({
+            status: res.statusCode ?? 0,
+            headers: res.headers as Record<string, string | string[]>,
+            body: Buffer.concat(chunks),
+          });
+        });
+      },
+    );
     req.on("error", reject);
     req.end();
   });
@@ -141,6 +184,7 @@ async function closeServer(): Promise<void> {
 
 beforeEach(async () => {
   resetWorkspaceStateForTests();
+  browser = createPairedBrowserFixture();
   staticRoot = await mkdtemp(join(tmpdir(), "keiko-ui-static-"));
   await writeFile(join(staticRoot, "index.html"), "<html><body>home</body></html>", "utf8");
   await writeFile(join(staticRoot, "launch.html"), "<html><body>launch</body></html>", "utf8");
@@ -148,10 +192,10 @@ beforeEach(async () => {
   await writeFile(join(staticRoot, "_next", "app.js"), "console.log(1)", "utf8");
   // Bind on an ephemeral port first, then rebuild the server with that port so the Host/Origin
   // allow-check validates against the actual listening port.
-  server = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0 });
+  server = createFixtureServer({ staticRoot, csp: buildCspHeader([]), port: 0 });
   port = await listen();
   await closeServer();
-  server = createUiServer({ staticRoot, csp: buildCspHeader([]), port });
+  server = createFixtureServer({ staticRoot, csp: buildCspHeader([]), port });
   await new Promise<void>((res) => server.listen(port, UI_HOST, res));
 });
 
@@ -184,7 +228,7 @@ describe("GET /api/health", () => {
   it("returns 503 for health, API, and static traffic until startup recovery opens readiness", async () => {
     await closeServer();
     let ready = false;
-    server = createUiServer({
+    server = createFixtureServer({
       staticRoot,
       csp: buildCspHeader([]),
       port,
@@ -435,7 +479,7 @@ describe("bodyless API responses", () => {
       editorHotExitStore,
     };
     await closeServer();
-    server = createUiServer({ staticRoot, csp: buildCspHeader([]), port, handlerDeps });
+    server = createFixtureServer({ staticRoot, csp: buildCspHeader([]), port, handlerDeps });
     await new Promise<void>((res) => server.listen(port, UI_HOST, res));
 
     try {
@@ -475,7 +519,7 @@ describe("security headers", () => {
   it("refreshes the CSP header from the provider between requests", async () => {
     let csp = buildCspHeader(["'sha256-before'"]);
     await closeServer();
-    server = createUiServer({
+    server = createFixtureServer({
       staticRoot,
       csp: buildCspHeader([]),
       cspProvider: () => csp,
@@ -556,7 +600,7 @@ describe("Permissions-Policy microphone scoping (Issue #495)", () => {
 
   async function permissionsPolicyFor(handlerDeps: UiHandlerDeps): Promise<string> {
     await closeServer();
-    server = createUiServer({ staticRoot, csp: buildCspHeader([]), port, handlerDeps });
+    server = createFixtureServer({ staticRoot, csp: buildCspHeader([]), port, handlerDeps });
     await new Promise<void>((res) => server.listen(port, UI_HOST, res));
     const response = await fetchRaw("/");
     return response.headers.get("permissions-policy") ?? "";
@@ -663,7 +707,7 @@ async function modelRefreshServer(refreshGatewayCatalog: () => void): Promise<vo
     refreshGatewayCatalog,
   };
   await closeServer();
-  server = createUiServer({ staticRoot, csp: buildCspHeader([]), port, handlerDeps });
+  server = createFixtureServer({ staticRoot, csp: buildCspHeader([]), port, handlerDeps });
   await new Promise<void>((resolve) => server.listen(port, UI_HOST, resolve));
 }
 
@@ -707,7 +751,7 @@ describe("unknown API routes", () => {
   });
 
   it("returns 405 for a known path with the wrong method", async () => {
-    const response = await fetch(`${baseUrl()}/api/health`, { method: "DELETE" });
+    const response = await fetchFromBrowser(`${baseUrl()}/api/health`, { method: "DELETE" });
     expect(response.status).toBe(405);
     expect(await response.json()).toMatchObject({ error: { code: "METHOD_NOT_ALLOWED" } });
   });
@@ -718,21 +762,29 @@ describe("unknown API routes", () => {
     expect(JSON.parse(res.text)).toMatchObject({ error: { code: "NOT_FOUND" } });
   });
 
-  it("serves the read endpoints from the default 3-arg server (no handler deps)", async () => {
+  it("serves empty model data to a paired browser when no gateway is configured", async () => {
     const res = await fetchRaw("/api/models");
     expect(res.status).toBe(200);
     const body = JSON.parse(res.text) as { models: unknown[] };
     expect(body.models).toEqual([]);
   });
 
+  it("serves health and refuses browser routes when no handler dependencies are composed", async () => {
+    await closeServer();
+    server = createUiServer({ staticRoot, csp: buildCspHeader([]), port });
+    await new Promise<void>((ready) => server.listen(port, UI_HOST, ready));
+    expect((await fetchRaw("/api/health")).status).toBe(200);
+    expect((await fetchRaw("/api/models")).status).toBe(401);
+  });
+
   it("rejects state-changing API requests without JSON content type", async () => {
-    const response = await fetch(`${baseUrl()}/api/runs`, { method: "POST", body: "x" });
+    const response = await fetchFromBrowser(`${baseUrl()}/api/runs`, { method: "POST", body: "x" });
     expect(response.status).toBe(415);
     expect(await response.json()).toMatchObject({ error: { code: "UNSUPPORTED_MEDIA_TYPE" } });
   });
 
   it("rejects state-changing API requests without the CSRF header", async () => {
-    const response = await fetch(`${baseUrl()}/api/runs`, {
+    const response = await fetchFromBrowser(`${baseUrl()}/api/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ input: {}, modelId: "m" }),
@@ -742,7 +794,7 @@ describe("unknown API routes", () => {
   });
 
   it("rejects POST /api/editor/language without the CSRF header (#1198)", async () => {
-    const response = await fetch(`${baseUrl()}/api/editor/language`, {
+    const response = await fetchFromBrowser(`${baseUrl()}/api/editor/language`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -776,7 +828,7 @@ describe("unknown API routes", () => {
     ];
 
     for (const path of candidates) {
-      const res = await fetch(`${baseUrl()}${path}`, {
+      const res = await fetchFromBrowser(`${baseUrl()}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
@@ -787,7 +839,7 @@ describe("unknown API routes", () => {
     // Every exempt route stays reachable without X-Keiko-CSRF; other checks (bad payload, auth
     // failure) may still reject it later, but not with FORBIDDEN_CSRF.
     for (const path of exemptRoutes) {
-      const exempt = await fetch(`${baseUrl()}${path}`, {
+      const exempt = await fetchFromBrowser(`${baseUrl()}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
@@ -804,20 +856,20 @@ describe("unknown API routes", () => {
   // and the relay authenticates its own capability before any request reaches a server.
   it("requires X-Keiko-CSRF and the run's relay capability on the MCP relay route", async () => {
     const path = "/api/coding-sidecar/mcp/AAAAAAAAAAAAAAAAAAAAAA";
-    const withoutGuard = await fetch(`${baseUrl()}${path}`, {
+    const withoutGuard = await fetchFromBrowser(`${baseUrl()}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
     expect(withoutGuard.status).toBe(403);
     expect(await withoutGuard.json()).toMatchObject({ error: { code: "FORBIDDEN_CSRF" } });
-    const withoutCapability = await fetch(`${baseUrl()}${path}`, {
+    const withoutCapability = await fetchFromBrowser(`${baseUrl()}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
       body: "{}",
     });
     expect(withoutCapability.status).toBe(401);
-    const stream = await fetch(`${baseUrl()}${path}`, {
+    const stream = await fetchFromBrowser(`${baseUrl()}${path}`, {
       headers: { Accept: "text/event-stream", "X-Keiko-Mcp-Relay": "x".repeat(43) },
     });
     expect(stream.status).toBe(401);
@@ -838,7 +890,8 @@ describe("unknown API routes", () => {
     expect(response.text).toContain("FORBIDDEN_HOST");
   });
 
-  it("allows POST /api/coding-sidecar/gateway/chat/completions without X-Keiko-CSRF when JSON is used", async () => {
+  it("admits a run capability on the JSON gateway route and refuses it on a browser route", async () => {
+    const capability = "runtime-gateway-capability";
     const store = createInMemoryUiStore();
     const handlerDeps: UiHandlerDeps = {
       config: {
@@ -916,8 +969,8 @@ describe("unknown API routes", () => {
         };
       },
       runtimeCapabilityAuthenticator: {
-        authenticate: (capability, audience) =>
-          capability === "runtime-gateway-capability" && audience === "model-gateway"
+        authenticate: (presented, audience) =>
+          presented === capability && audience === "model-gateway"
             ? { ok: true, binding: { runId: "run-server-test" } }
             : { ok: false },
         admitModelCall: () => ({ ok: true, runId: "run-server-test" }),
@@ -925,7 +978,7 @@ describe("unknown API routes", () => {
       store,
     };
     await closeServer();
-    server = createUiServer({
+    server = createFixtureServer({
       staticRoot,
       csp: buildCspHeader([]),
       port,
@@ -934,20 +987,30 @@ describe("unknown API routes", () => {
     await new Promise<void>((res) => server.listen(port, UI_HOST, res));
 
     try {
-      const response = await fetch(`${baseUrl()}/api/coding-sidecar/gateway/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer runtime-gateway-capability",
+      const response = await fetchFromBrowser(
+        `${baseUrl()}/api/coding-sidecar/gateway/chat/completions`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${capability}`,
+          },
+          body: JSON.stringify({
+            messages: [{ role: "user", content: "continue" }],
+          }),
         },
-        body: JSON.stringify({
-          messages: [{ role: "user", content: "continue" }],
-        }),
-      });
+      );
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
         model: "azure-coding-model",
         choices: [{ message: { role: "assistant", content: "assistant-content" } }],
+      });
+      const browserRoute = await fetch(`${baseUrl()}/api/chats`, {
+        headers: { Authorization: `Bearer ${capability}` },
+      });
+      expect(browserRoute.status).toBe(401);
+      expect(await browserRoute.json()).toMatchObject({
+        error: { code: "BROWSER_SESSION_REQUIRED" },
       });
     } finally {
       store.close();
@@ -1032,7 +1095,7 @@ describe("unknown API routes", () => {
       store,
     };
     await closeServer();
-    server = createUiServer({
+    server = createFixtureServer({
       staticRoot,
       csp: buildCspHeader([]),
       port,
@@ -1041,16 +1104,19 @@ describe("unknown API routes", () => {
     await new Promise<void>((res) => server.listen(port, UI_HOST, res));
 
     try {
-      const response = await fetch(`${baseUrl()}/api/coding-sidecar/gateway/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer runtime-gateway-capability",
+      const response = await fetchFromBrowser(
+        `${baseUrl()}/api/coding-sidecar/gateway/chat/completions`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer runtime-gateway-capability",
+          },
+          body: JSON.stringify({
+            messages: [{ role: "user", content: "continue" }],
+          }),
         },
-        body: JSON.stringify({
-          messages: [{ role: "user", content: "continue" }],
-        }),
-      });
+      );
       const responseText = await response.text();
       const headerBlob = Array.from(response.headers.entries())
         .map(([key, value]) => `${key}: ${value}`)
@@ -1110,7 +1176,7 @@ describe("unknown API routes", () => {
       editorLanguageRouteOptions: { now: () => 0 },
     };
     await closeServer();
-    server = createUiServer({
+    server = createFixtureServer({
       staticRoot,
       csp: buildCspHeader([]),
       port,
@@ -1119,7 +1185,7 @@ describe("unknown API routes", () => {
     await new Promise<void>((res) => server.listen(port, UI_HOST, res));
 
     try {
-      const response = await fetch(`${baseUrl()}/api/editor/language`, {
+      const response = await fetchFromBrowser(`${baseUrl()}/api/editor/language`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
         body: JSON.stringify({
@@ -1144,17 +1210,20 @@ describe("unknown API routes", () => {
 
 describe("CSRF guard — PATCH/DELETE methods (M1)", () => {
   it("rejects PATCH /api/projects without X-Keiko-CSRF: 1 (returns 403 FORBIDDEN_CSRF)", async () => {
-    const response = await fetch(`${baseUrl()}/api/projects?path=${encodeURIComponent("/tmp/x")}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "x" }),
-    });
+    const response = await fetchFromBrowser(
+      `${baseUrl()}/api/projects?path=${encodeURIComponent("/tmp/x")}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "x" }),
+      },
+    );
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: "FORBIDDEN_CSRF" } });
   });
 
   it("rejects DELETE /api/chats without X-Keiko-CSRF: 1 (returns 403 FORBIDDEN_CSRF)", async () => {
-    const response = await fetch(`${baseUrl()}/api/chats?id=some-id`, {
+    const response = await fetchFromBrowser(`${baseUrl()}/api/chats?id=some-id`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
     });
@@ -1163,11 +1232,14 @@ describe("CSRF guard — PATCH/DELETE methods (M1)", () => {
   });
 
   it("rejects PATCH /api/projects without Content-Type: application/json (returns 415)", async () => {
-    const response = await fetch(`${baseUrl()}/api/projects?path=${encodeURIComponent("/tmp/x")}`, {
-      method: "PATCH",
-      headers: { "X-Keiko-CSRF": "1" },
-      body: "x",
-    });
+    const response = await fetchFromBrowser(
+      `${baseUrl()}/api/projects?path=${encodeURIComponent("/tmp/x")}`,
+      {
+        method: "PATCH",
+        headers: { "X-Keiko-CSRF": "1" },
+        body: "x",
+      },
+    );
     expect(response.status).toBe(415);
     expect(await response.json()).toMatchObject({ error: { code: "UNSUPPORTED_MEDIA_TYPE" } });
   });
@@ -1214,7 +1286,7 @@ describe("top-level route-error catch (GEN-TEST-MISSING-008, RB-6)", () => {
 
   async function startWithThrowingDeps(diagnostics?: UiHandlerDeps["diagnostics"]): Promise<void> {
     await closeServer();
-    server = createUiServer({
+    server = createFixtureServer({
       staticRoot,
       csp: buildCspHeader([]),
       port,
@@ -1387,7 +1459,7 @@ describe("activity log: http-request line enrichment (Wave 5, w5-http-request-en
   async function startWithActivityLog(): Promise<AwaitableActivityLogSink> {
     const sink = createAwaitableActivityLogSink();
     await closeServer();
-    server = createUiServer({ staticRoot, csp: buildCspHeader([]), port, activityLog: sink });
+    server = createFixtureServer({ staticRoot, csp: buildCspHeader([]), port, activityLog: sink });
     await new Promise<void>((res) => server.listen(port, UI_HOST, res));
     return sink;
   }
@@ -1442,7 +1514,7 @@ describe("activity log: http-request line enrichment (Wave 5, w5-http-request-en
     );
     try {
       await closeServer();
-      server = createUiServer({ staticRoot, csp: buildCspHeader([]), port });
+      server = createFixtureServer({ staticRoot, csp: buildCspHeader([]), port });
       await new Promise<void>((res) => server.listen(port, UI_HOST, res));
       await fetchRaw("/api/this-route-does-not-exist");
 

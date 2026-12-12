@@ -29,6 +29,16 @@ const ALIASES = [
   ["fd12::1", "private"],
   ["::ffff:808:808", "public"],
   ["64:ff9b::8.8.8.8", "public"],
+  ["2002:7f00:1::", "loopback"],
+  ["2002:a9fe:a9fe::1", "metadata"],
+  ["2002:a00:1::", "private"],
+  ["2002:a9fe:1::", "link-local"],
+  ["2002:808:808::1", "public"],
+  ["::127.0.0.2", "loopback"],
+  ["::169.254.169.254", "metadata"],
+  ["::a9fe:a9fe", "metadata"],
+  ["::10.0.0.1", "private"],
+  ["::8.8.8.8", "public"],
 ] as const;
 
 function urlFor(host: string): URL {

@@ -23,6 +23,7 @@ import {
   startRegistryEgressProxy,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
+import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
 
 interface Lane {
   readonly root: string;
@@ -64,7 +65,7 @@ async function startLane(): Promise<Lane> {
     npm_config_update_notifier: "false",
     // A refused fetch is final; npm's default retries would only make this suite slow.
     npm_config_fetch_retries: "0",
-    ...registryEgressEnv(proxy.url, DEPENDENCY_APPROVED_REGISTRY),
+    ...registryEgressEnv(writeRegistryEgressUserconfig(root, proxy), DEPENDENCY_APPROVED_REGISTRY),
   };
   return {
     root,

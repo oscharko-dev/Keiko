@@ -2,6 +2,11 @@ import { defineConfig, devices } from "@playwright/test";
 import { join } from "node:path";
 import { e2eStateDir } from "../support/e2e-state-dir.js";
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "../support/paired-browser-config.js";
 
 // Issue #2253 - isolated unavailable-Codex browser evidence. The three ports deliberately do
 // not overlap the #1990/#1991/#1992/#1994 Coding Workbench plans.
@@ -21,6 +26,7 @@ const prepareRuntimeConfig = [
 ].join(" ");
 
 export default defineConfig({
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e"),
   testMatch: "coding-workbench-2253.spec.ts",
   fullyParallel: false,
@@ -31,6 +37,7 @@ export default defineConfig({
   },
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
+    storageState: pairedBrowserStorageState(),
     baseURL: `http://127.0.0.1:${String(publicPort)}`,
     trace: "retain-on-failure",
     video: "off",
@@ -51,6 +58,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 180_000,
     env: {
+      ...PAIRED_BROWSER_SERVER_ENV,
       ...HERMETIC_OUTBOUND_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_DEV_UI_PORT: String(publicPort),

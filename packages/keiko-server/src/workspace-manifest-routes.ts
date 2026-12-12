@@ -10,7 +10,7 @@ import {
   serverDiagnosticFromError,
 } from "./diagnostics-log.js";
 import { errorBody } from "./routes.js";
-import type { RouteContext, RouteDefinition, RouteResult } from "./routes.js";
+import type { RouteContext, HumanRouteTableEntry, RouteResult } from "./routes.js";
 // KEIKO-0622: errorStatus lives in ./workspace-manifest-error-status.js so unit tests can import
 // it without triggering the routes.ts <-> workspace-manifest-routes.ts import cycle.
 import { errorStatus } from "./workspace-manifest-error-status.js";
@@ -383,7 +383,7 @@ export function handleFocusWorkspaceRoot(
   );
 }
 
-export const WORKSPACE_MANIFEST_ROUTE_GROUP: readonly RouteDefinition[] = [
+export const WORKSPACE_MANIFEST_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   { method: "GET", pattern: "/api/workspaces", handler: handleListWorkspaceManifests },
   { method: "GET", pattern: "/api/workspaces/:workspaceId", handler: handleGetWorkspaceManifest },
   {

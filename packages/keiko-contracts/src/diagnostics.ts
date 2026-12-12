@@ -33,6 +33,7 @@
 
 import { MAX_RECURSIVE_TEXT_FILE_BYTES } from "./workspace-contract-primitives.js";
 import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "./coding-workbench-runtime.js";
+import type { CodingWorkbenchRuntimeReadiness } from "./coding-workbench-runtime-api.js";
 import {
   ACTIVITY_LOG_COMPLETENESS_STATES,
   ACTIVITY_LOG_LOSS_STATES,
@@ -3124,6 +3125,11 @@ export interface HealthResponse {
   readonly status: "ok";
   readonly version: string;
   readonly diagnostics: ActivityLogReadinessSnapshot;
+  /** Closed runtime availability for the headless development launcher. */
+  readonly codingRuntime?: Pick<
+    CodingWorkbenchRuntimeReadiness,
+    "runtimeAvailable" | "runtimeEvidenceClass" | "runtimeUnavailableReason"
+  >;
   readonly memory?: MemoryReadinessSnapshot;
   /** The server-owned instance identity, when this process was started by a modern launcher. */
   readonly launchId?: string;
