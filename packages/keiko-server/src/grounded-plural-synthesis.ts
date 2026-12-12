@@ -40,27 +40,22 @@ type PluralSynthesisMetadata = Pick<
   | "logicalSynthesisOutputTokens"
 >;
 
+const PLURAL_SYNTHESIS_FIELDS = [
+  "completedSynthesisCalls",
+  "remainingSynthesisCalls",
+  "pendingSynthesisUsage",
+  "takeFailedSynthesisUsage",
+  "reservedSynthesisOutputTokens",
+  "logicalSynthesisOutputTokens",
+] as const satisfies readonly (keyof PluralSynthesisMetadata)[];
+
+/** The plural synthesis fields `source` defines, and no key for one it leaves out. */
 export function pluralSynthesisMetadata(source: PluralSynthesisMetadata): PluralSynthesisMetadata {
-  return {
-    ...(source.completedSynthesisCalls === undefined
-      ? {}
-      : { completedSynthesisCalls: source.completedSynthesisCalls }),
-    ...(source.remainingSynthesisCalls === undefined
-      ? {}
-      : { remainingSynthesisCalls: source.remainingSynthesisCalls }),
-    ...(source.pendingSynthesisUsage === undefined
-      ? {}
-      : { pendingSynthesisUsage: source.pendingSynthesisUsage }),
-    ...(source.takeFailedSynthesisUsage === undefined
-      ? {}
-      : { takeFailedSynthesisUsage: source.takeFailedSynthesisUsage }),
-    ...(source.reservedSynthesisOutputTokens === undefined
-      ? {}
-      : { reservedSynthesisOutputTokens: source.reservedSynthesisOutputTokens }),
-    ...(source.logicalSynthesisOutputTokens === undefined
-      ? {}
-      : { logicalSynthesisOutputTokens: source.logicalSynthesisOutputTokens }),
-  };
+  const metadata: PluralSynthesisMetadata = {};
+  for (const field of PLURAL_SYNTHESIS_FIELDS) {
+    if (source[field] !== undefined) Object.assign(metadata, { [field]: source[field] });
+  }
+  return metadata;
 }
 
 export interface PluralSynthesisCounts {
