@@ -856,15 +856,11 @@ export class RuntimeGitService {
     // runs inside one fixed 30 s tool budget.
     if (isRedemption(request))
       return this.redeem(context, request.operation, request.proposalId, guard.stageApproval);
+    if (request.operation === "branch") return this.branch(context, request.branchName);
     // One scan serves the facts and the status answer: a second raw read per status action
     // doubled its Git process count (#4491, W-4).
     const read = await readVerifiedCommitRead(context, execution);
-    const { facts, raw } = read;
-    if (request.operation === "status") return runtimeGitStatusOfRaw(raw);
-    if (request.operation === "branch")
-      // An unborn head passes its all-zero object id: the branch step re-points HEAD instead of
-      // branching from a commit (#4491).
-      return this.branch(context, request.branchName, verifiedHeadObjectId(facts));
+    if (request.operation === "status") return runtimeGitStatusOfRaw(read.raw);
     if (request.operation === "fetch" || request.operation === "pull")
       return this.sync(context, request.operation);
     if (request.operation === "diff")
@@ -957,16 +953,18 @@ export class RuntimeGitService {
   private async branch(
     context: VerifiedCommitRunContext,
     branchName: string,
-    headSha: string,
   ): Promise<CodingRuntimeGitBranch> {
+    const execution = this.options.execution ?? {};
     let result: CodingRuntimeGitBranch;
     try {
       result = await runTaskBranch({
         context,
         mutationDeps: this.options.mutationDeps,
-        execution: this.options.execution ?? {},
+        execution,
         port: this.options.taskBranch,
-        headSha,
+        // An unborn head passes its all-zero object id: the branch step re-points HEAD (#4491).
+        headSha: async (): Promise<string> =>
+          verifiedHeadObjectId(await readVerifiedCommitFacts(context, execution)),
         branchName,
       });
     } catch (error) {

@@ -22,7 +22,10 @@ import type {
 import type { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
-import { createProductionTaskBranchPort } from "./productionTaskBranchPort.js";
+import {
+  createProductionTaskBranchPort,
+  type ProductionTaskBranchCheckoutGuard,
+} from "./productionTaskBranchPort.js";
 import type { GitDeliveryDescriptionAuthorityMintRequest } from "../gitDelivery/runBoundAuthority.js";
 import { createProductionCiObservationService } from "./productionCiObservationRuntime.js";
 import { createProductionCiRepairBudget } from "./productionCiRepairRuntime.js";
@@ -254,6 +257,7 @@ export interface ProductionCodingRuntimeResolverInput {
    * `verifiedCommit.governedTaskBranch`; absent, a run cannot be given a task branch.
    */
   readonly governedTaskBranches?: GovernedTaskBranches | undefined;
+  readonly taskBranchCheckoutGuard?: ProductionTaskBranchCheckoutGuard | undefined;
   /** Moves a run's Coding History task onto the task branch the run adopted (#4491). */
   readonly followTaskBranchInHistory?: ((runId: string, branch: string) => void) | undefined;
   readonly backend: ProductionRuntimeBackendResolver;
@@ -1120,7 +1124,7 @@ function runtimeGitServiceFor(
     () => authority.effectiveMode(),
     () => held.verifiedCommitService?.invalidate(),
     {
-      port: taskBranchPortFor(input, binding.context, authority),
+      port: taskBranchPortFor(input, binding, authority),
       invalidateDelivery: () => held.draftDeliveryService?.invalidate(),
     },
   );
@@ -1131,20 +1135,25 @@ function runtimeGitServiceFor(
 // `keiko_git_branch` refuses with `not-local-checkout`.
 function taskBranchPortFor(
   input: ProductionCodingRuntimeResolverInput,
-  context: CodingRuntimeTrustedContext,
+  binding: VerifiedCommitRuntimeBinding,
   authority: CodingRuntimeAuthorityService,
 ): RuntimeGitTaskBranchPort | undefined {
-  return input.governedTaskBranches === undefined
-    ? undefined
-    : createProductionTaskBranchPort({
-        workspaceId: context.workspaceId,
-        lifecycle: input.workspaceAuthority.workspaceLifecycle,
-        branches: input.governedTaskBranches,
-        authority,
-        ...(input.followTaskBranchInHistory === undefined
-          ? {}
-          : { followHistory: input.followTaskBranchInHistory }),
-      });
+  if (input.governedTaskBranches === undefined) return undefined;
+  const { runId, context } = binding;
+  const checkoutGuard = input.taskBranchCheckoutGuard;
+  return createProductionTaskBranchPort({
+    workspaceId: context.workspaceId,
+    lifecycle: input.workspaceAuthority.workspaceLifecycle,
+    branches: input.governedTaskBranches,
+    authority,
+    ...(input.followTaskBranchInHistory === undefined
+      ? {}
+      : { followHistory: input.followTaskBranchInHistory }),
+    checkout:
+      checkoutGuard === undefined
+        ? undefined
+        : { ...checkoutGuard, runId, workspaceRoot: context.workspaceRoot },
+  });
 }
 
 function runtimeCiServices(

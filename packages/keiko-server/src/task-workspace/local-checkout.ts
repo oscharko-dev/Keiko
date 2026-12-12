@@ -51,7 +51,9 @@ import type {
   WorkspaceLifecycleService,
 } from "./types.js";
 
-export type LocalCheckoutEvidenceDeps = WorkspaceSelectionEvidenceDeps;
+export interface LocalCheckoutEvidenceDeps extends WorkspaceSelectionEvidenceDeps {
+  readonly branchChangeInProgress?: ((workspaceRoot: string) => boolean) | undefined;
+}
 
 const LOCAL_PREFIX = LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX;
 const GIT_TIMEOUT_MS = 5_000;
@@ -488,6 +490,9 @@ function selectLocalCheckout(
     identity = validatedLocalIdentity(store, request.root);
     requireUnchangedWorkspaceIdentity(request.expectedWorkspaceId, `${LOCAL_PREFIX}${identity}`);
     fromState = instances.getById(`${LOCAL_PREFIX}${identity}`)?.lifecycleState;
+    // Selecting the new branch before adoption would also overwrite the Local workspace's base.
+    if (deps.branchChangeInProgress?.(request.root) === true)
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
     requireLocalBranch(request.root, request.branch);
     const active = activateLocalCheckout(request, identity, instances, pointerStore, getActive);
     recordLocalSelection(deps, request, identity, {

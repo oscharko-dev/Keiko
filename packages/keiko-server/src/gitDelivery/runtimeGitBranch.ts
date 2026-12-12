@@ -31,7 +31,7 @@ import type { VerifiedCommitRunContext } from "./verifiedCommitTypes.js";
 
 /** What the run's workspace says about a task branch being created in it. */
 export type RuntimeGitTaskBranchAdmission =
-  "admitted" | "not-local-checkout" | "not-on-base" | "executable-filters";
+  "admitted" | "not-local-checkout" | "not-on-base" | "executable-filters" | "preflight-block";
 
 export interface RuntimeGitTaskBranchAdoption {
   readonly runId: string;
@@ -51,6 +51,8 @@ export interface RuntimeGitTaskBranchAdoption {
 export interface RuntimeGitTaskBranchPort {
   /** Whether the run's workspace is a Local checkout standing on its own base branch. */
   readonly admit: () => RuntimeGitTaskBranchAdmission;
+  /** Keep a shared checkout stable through the Git work, adoption and any rollback. */
+  readonly reserve?: () => (() => void) | undefined;
   /**
    * Makes the branch the run's own: the workspace instance, the run's record and its Git delivery
    * authority all move together. False, or a throw naming the cause, when any of them could not;
@@ -330,13 +332,28 @@ async function adoptOrRestore(input: RuntimeGitBranchInput): Promise<CodingRunti
  * Runs the whole governed task-branch step. A refusal is a result; a Git fault throws, and so does
  * an adoption that threw (TaskBranchAdoptionFailure), after the checkout was put back.
  */
-export async function runTaskBranch(input: RuntimeGitBranchInput): Promise<CodingRuntimeGitBranch> {
+export async function runTaskBranch(
+  input: Omit<RuntimeGitBranchInput, "headSha"> & {
+    readonly headSha: string | (() => Promise<string>);
+  },
+): Promise<CodingRuntimeGitBranch> {
   const name = input.branchName;
   const refusal = taskBranchAskRefusal(input);
   if (refusal !== undefined) return branchResult("blocked", refusal, name);
-  const existing = await existingBranch(input);
-  if (existing === "elsewhere") return branchResult("blocked", "branch-exists", name);
-  const stepped = await createAndSwitch(input, existing);
-  if (!stepped.done) return stepped.result;
-  return adoptOrRestore(input);
+  const reserve = input.port?.reserve;
+  const release = reserve?.();
+  if (reserve !== undefined && release === undefined)
+    return branchResult("blocked", "preflight-block", name);
+  try {
+    // The verified head read and all resulting Git effects share one checkout reservation.
+    const headSha = typeof input.headSha === "string" ? input.headSha : await input.headSha();
+    const prepared = { ...input, headSha };
+    const existing = await existingBranch(prepared);
+    if (existing === "elsewhere") return branchResult("blocked", "branch-exists", name);
+    const stepped = await createAndSwitch(prepared, existing);
+    if (!stepped.done) return stepped.result;
+    return await adoptOrRestore(prepared);
+  } finally {
+    release?.();
+  }
 }

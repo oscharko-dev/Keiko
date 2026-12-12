@@ -1,7 +1,33 @@
+import { createHash } from "node:crypto";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
+import type { CodingRunAdmission, CodingRunBranchCheckout } from "./codingRunAdmission.js";
+
+export interface ProductionTaskBranchCheckoutGuard {
+  readonly admission: Pick<CodingRunAdmission, "branchChangeBlocked" | "reserveBranchChange">;
+  readonly hasBlockingRun: (workspaceDigest: string, exceptRunId: string) => boolean;
+}
+
+interface ProductionTaskBranchCheckout
+  extends CodingRunBranchCheckout, ProductionTaskBranchCheckoutGuard {}
+
+function checkoutReservation(checkout: ProductionTaskBranchCheckout): {
+  readonly blocked: () => boolean;
+  readonly reserve: NonNullable<RuntimeGitTaskBranchPort["reserve"]>;
+} {
+  const { admission, hasBlockingRun, runId, workspaceRoot } = checkout;
+  const owner = { runId, workspaceRoot };
+  const workspaceDigest = createHash("sha256").update(workspaceRoot, "utf8").digest("hex");
+  const blocked = (): boolean =>
+    admission.branchChangeBlocked(owner) || hasBlockingRun(workspaceDigest, runId);
+  return {
+    blocked,
+    reserve: (): (() => void) | undefined =>
+      blocked() ? undefined : admission.reserveBranchChange(owner),
+  };
+}
 
 /**
  * The workspace side of a governed task branch (`keiko_git_branch`, #3907), composed for one run.
@@ -26,6 +52,7 @@ export interface ProductionTaskBranchBinding {
   readonly branches: Pick<GovernedTaskBranches, "record" | "clear">;
   readonly authority: Pick<CodingRuntimeAuthorityService, "rebindGitDeliveryBranch">;
   readonly followHistory?: (runId: string, branch: string) => void;
+  readonly checkout?: ProductionTaskBranchCheckout | undefined;
 }
 
 export function createProductionTaskBranchPort(
@@ -33,8 +60,12 @@ export function createProductionTaskBranchPort(
 ): RuntimeGitTaskBranchPort | undefined {
   const { admitTaskBranch, adoptTaskBranch } = binding.lifecycle;
   if (admitTaskBranch === undefined || adoptTaskBranch === undefined) return undefined;
+  const reservation =
+    binding.checkout === undefined ? undefined : checkoutReservation(binding.checkout);
   return {
-    admit: () => admitTaskBranch(binding.workspaceId),
+    admit: () =>
+      reservation?.blocked() === true ? "preflight-block" : admitTaskBranch(binding.workspaceId),
+    ...(reservation === undefined ? {} : { reserve: reservation.reserve }),
     adopt: (adoption): boolean => {
       const undoAuthority = binding.authority.rebindGitDeliveryBranch(adoption.runId, {
         headRef: adoption.branch,

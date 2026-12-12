@@ -4642,6 +4642,7 @@ function resolveEvidenceDirAndEnforceRetention(options: BuildHandlerDepsOptions)
 
 interface PersistenceBundle {
   readonly uiStore: UiStore;
+  readonly codingRunAdmission: CodingRunAdmission;
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
   // Passthrough of ComposedPersistence.dispose (closes the shared sqlite handle).
   readonly dispose: (() => void) | undefined;
@@ -4749,6 +4750,7 @@ function composePersistenceTaskWorkspaceServices(
   resolvedUiDbPath: string,
   evidenceStore: EvidenceStore,
   redactString: (value: string) => string,
+  codingRunAdmission: CodingRunAdmission,
 ): {
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
   readonly services: TaskWorkspaceServices & Pick<PersistenceBundle, "workbenchSlot">;
@@ -4766,7 +4768,10 @@ function composePersistenceTaskWorkspaceServices(
     redactString,
     mutex,
   });
-  const evidence = localCheckoutEvidence(options, evidenceStore, redactString);
+  const evidence = {
+    ...localCheckoutEvidence(options, evidenceStore, redactString),
+    branchChangeInProgress: codingRunAdmission.branchChangeInProgress,
+  };
   return {
     workspaceScriptTrust,
     services: {
@@ -4877,6 +4882,7 @@ function buildPersistenceBundle(
     bootstrapCorrelationId,
     redactContentString,
   );
+  const codingRunAdmission = createCodingRunAdmission();
   try {
     const { workspaceScriptTrust, services } = composePersistenceTaskWorkspaceServices(
       options,
@@ -4884,9 +4890,11 @@ function buildPersistenceBundle(
       resolvedUiDbPath,
       evidenceStore,
       redactString,
+      codingRunAdmission,
     );
     return {
       uiStore: persistence.store,
+      codingRunAdmission,
       workspaceScriptTrust,
       dispose: persistence.dispose,
       relationship: persistence.relationship,
@@ -5905,7 +5913,7 @@ function sharedCodingRuntimeServices(
   return {
     ...services,
     runtimeHost: localHost,
-    admission: createCodingRunAdmission(),
+    admission: args.bundle.codingRunAdmission,
     runControls: createCodingRunControlDirectory<CodingWorkbenchRuntimeControl>(localHost?.forget),
     recoveryWindows: new Map(),
     wakeHosts: new Map(),
@@ -7983,10 +7991,18 @@ function taskBranchRecordInput(
   records: RuntimeGitRecords,
 ): Pick<
   Parameters<typeof createProductionCodingRuntimeResolver>[0],
-  "governedTaskBranches" | "followTaskBranchInHistory"
+  "governedTaskBranches" | "followTaskBranchInHistory" | "taskBranchCheckoutGuard"
 > {
+  const { codingRuntimeRunStore, codingRunAdmission } = args.bundle;
   return {
     governedTaskBranches: records.governedTaskBranches,
+    taskBranchCheckoutGuard:
+      codingRuntimeRunStore === undefined
+        ? undefined
+        : {
+            admission: codingRunAdmission,
+            hasBlockingRun: codingRuntimeRunStore.hasBlockingWorkspaceRun,
+          },
     followTaskBranchInHistory: createTaskBranchHistoryFollow(
       args.bundle.uiStore,
       processServerLogSink(),

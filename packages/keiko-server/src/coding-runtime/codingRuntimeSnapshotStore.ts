@@ -280,6 +280,8 @@ export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
     workbenchSlot?: number,
   ) => CodingRuntimeSnapshot;
   readonly workbenchSlotOf: (runId: string) => number | undefined;
+  /** Tests all nonterminal runs that still hold this physical checkout. */
+  readonly hasBlockingWorkspaceRun: (workspaceDigest: string, exceptRunId: string) => boolean;
   /** Retains the Workbench's status and admission semantics using the same ledger. */
   readonly forWorkbench: (workbenchSlot: number) => CodingRuntimeSnapshotStore;
 }
@@ -370,6 +372,12 @@ export function createCodingRuntimeRunStore(
   const listActive = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE terminal_at IS NULL AND (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
   );
+  const blockingWorkspaceRun = db.prepare(`
+    SELECT 1 FROM coding_runtime_snapshots
+    WHERE terminal_at IS NULL AND workspace_digest = ? AND run_id <> ?
+      AND (state <> 'recovery-required' OR recovery_acknowledged_at IS NULL)
+    LIMIT 1
+  `);
   const listAll = db.prepare(
     `SELECT ${readColumns} FROM coding_runtime_snapshots WHERE (? IS NULL OR workbench_slot = ?) ORDER BY updated_at DESC, run_id LIMIT ?`,
   );
@@ -544,6 +552,8 @@ export function createCodingRuntimeRunStore(
     get: one,
     workbenchSlotOf: (runId): number | undefined =>
       (slotOf.get(runId) as { workbench_slot: number } | undefined)?.workbench_slot,
+    hasBlockingWorkspaceRun: (workspaceDigest, exceptRunId): boolean =>
+      blockingWorkspaceRun.get(workspaceDigest, exceptRunId) !== undefined,
     listRecentActive: (limit = 100): readonly CodingRuntimeSnapshot[] =>
       rows(listActive.all(null, null, assertLimit(limit)) as unknown as Row[]),
     listAll: (limit = 100): readonly CodingRuntimeSnapshot[] =>

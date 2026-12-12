@@ -118,6 +118,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { TaskWorkspaceError } from "../task-workspace/errors.js";
 import type { BoundWorkspaceView } from "../task-workspace/types.js";
+import { createCodingRunAdmission } from "./codingRunAdmission.js";
 import { runtimeWorkspaceBindingFacts } from "./codingRuntimeWorkspaceBinding.js";
 import { CODING_WORKBENCH_RUNTIME_ORIGINS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { createFileServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -372,6 +373,7 @@ function fixtureActiveWorkspace(
       taskId: "task-1",
       repositoryId: ACTIVE_REPOSITORY_ID,
       repositoryRoot: ACTIVE_REPOSITORY_ROOT,
+      managedWorktreePath: root,
       baseBranch: "dev",
       ...(taskBranch === undefined ? {} : { taskBranch }),
     },
@@ -2133,6 +2135,36 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.manager.start).not.toHaveBeenCalled();
     expect(f.rows.size).toBe(0);
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("admits a start only after the checkout's governed branch step releases it", async () => {
+    const admission = createCodingRunAdmission();
+    const f = fixtureFrom({
+      activeRoot: () => ACTIVE_REPOSITORY_ROOT,
+      reserveStartingWorkspace: admission.reserveStartingWorkspace,
+    });
+    const release = admission.reserveBranchChange({
+      runId: "run-changing-branch",
+      workspaceRoot: ACTIVE_REPOSITORY_ROOT,
+    });
+    if (release === undefined) throw new Error("expected the branch reservation");
+    try {
+      expect(await f.orchestrator.start(start)).toMatchObject({
+        ok: false,
+        failureCode: "active-run-conflict",
+      });
+      expect(f.rows.size).toBe(0);
+      expect(f.launchResolver.resolve).not.toHaveBeenCalled();
+      expect(f.manager.start).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+
+    expect(await f.orchestrator.start(start)).toMatchObject({
+      ok: true,
+      snapshot: { state: "running" },
+    });
+    expect(f.manager.start).toHaveBeenCalledOnce();
   });
 
   it("keeps the starting workspace reserved when a failed insert leaves cleanup unproven", async () => {

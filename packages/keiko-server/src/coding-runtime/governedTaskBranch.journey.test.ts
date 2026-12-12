@@ -4,11 +4,12 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { GIT_DELIVERY_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
 import type { GitLocalMutationAdapter, GitMutationOutcome } from "@oscharko-dev/keiko-tools";
+import { createNodeGitMutationAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 
 import { createInMemoryUiStore } from "../store/index.js";
@@ -18,8 +19,14 @@ import { executeGovernedMutation } from "../gitDelivery/execution.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "../task-workspace/active-store.js";
 import { withLocalCheckout } from "../task-workspace/local-checkout.js";
 import { buildWorkspaceInstanceStoreOverDatabase } from "../task-workspace/store.js";
+import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
-import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
+import { createCodingRunAdmission, type CodingRunAdmission } from "./codingRunAdmission.js";
+import {
+  createCodingRuntimeRunStore,
+  type CodingRuntimeRunStore,
+  type CodingRuntimeSnapshot,
+} from "./codingRuntimeSnapshotStore.js";
 import { createGovernedTaskBranches } from "./governedTaskBranches.js";
 import { createProductionTaskBranchPort } from "./productionTaskBranchPort.js";
 import {
@@ -34,7 +41,10 @@ import {
   type VerifiedCommitRuntimeBinding,
   type VerifiedCommitRuntimeDependencies,
 } from "./productionVerifiedCommitRuntime.js";
-import type { CodingRuntimeTrustedContext } from "./runtimeAuthorityService.js";
+import type {
+  CodingRuntimeAuthorityService,
+  CodingRuntimeTrustedContext,
+} from "./runtimeAuthorityService.js";
 
 // #3907 (owner decision 2026-10-31): the journey the Coding Workbench lab asks of a model on a Local
 // checkout of `main`. A commit there is blocked as a protected branch; the model asks Keiko for a
@@ -149,9 +159,81 @@ function mutationDeps(): VerifiedCommitRuntimeDependencies["mutationDeps"] {
   };
 }
 
+function holdPendingPeer(
+  ownerState: string,
+  admission: CodingRunAdmission,
+  workspace: WorkspaceInstance,
+): () => void {
+  if (ownerState !== "a pending peer") return () => undefined;
+  const release = admission.reserveStartingWorkspace("run-preparing", workspace);
+  if (release === undefined) throw new Error("Expected peer admission to hold its checkout");
+  return release;
+}
+
+function expectBranchCheckoutReserved(
+  admission: CodingRunAdmission,
+  select: (branch: string) => void,
+  workspace: WorkspaceInstance,
+): void {
+  expect(admission.branchChangeInProgress(root)).toBe(true);
+  expect(admission.reserveStartingWorkspace("run-same-checkout", workspace)).toBeUndefined();
+  for (const branch of ["main", "feature/x"])
+    expect(() => select(branch)).toThrowError(expect.objectContaining({ code: "RUN_ACTIVE" }));
+  const independent = admission.reserveStartingWorkspace("run-independent", {
+    ...workspace,
+    managedWorktreePath: join(base, "another-checkout"),
+  });
+  expect(independent).toBeTypeOf("function");
+  independent?.();
+}
+
+const branchOwners = [
+  "the only run",
+  "a live peer",
+  "a pending peer",
+  "an acknowledged peer",
+  "a refused adoption",
+] as const;
+
+type BranchOwnerState = (typeof branchOwners)[number];
+
+function recordBranchPeers(
+  ownerState: BranchOwnerState,
+  ledger: CodingRuntimeRunStore,
+  owner: CodingRuntimeSnapshot,
+): void {
+  if (ownerState !== "a live peer" && ownerState !== "an acknowledged peer") return;
+  ledger.create({ ...owner, runId: "run-peer" }, undefined, 1);
+  if (ownerState === "an acknowledged peer") {
+    ledger.forWorkbench(1).markNonterminalRecoveryRequired(owner.updatedAt);
+    ledger.acknowledgeRecovery("run-peer", owner.updatedAt);
+  }
+}
+
+function rollbackAdapter(
+  workspace: WorkspaceInfo,
+  assertHoldingCheckout: () => void,
+): GitLocalMutationAdapter {
+  const adapter = createNodeGitMutationAdapter({
+    workspace,
+    processEnv: { PATH: process.env.PATH, HOME: base },
+  });
+  return {
+    ...adapter,
+    switchBranch: (request) => {
+      if (request.branchName === "main") {
+        expect(git("rev-parse", "--abbrev-ref", "HEAD")).toBe("feature/x");
+        assertHoldingCheckout();
+      }
+      return adapter.switchBranch(request);
+    },
+  };
+}
+
 describe("a model on a Local checkout of main gets a task branch of its own (#3907)", () => {
-  it("is blocked on main, creates feature/x through Keiko, and then stands on it with main as its base", async () => {
+  it.each(branchOwners)("governs the task branch with %s", async (ownerState) => {
     // The Local checkout, as the Workbench selects it, and the run's envelope on `main`.
+    const admission = createCodingRunAdmission();
     const uiStore = createInMemoryUiStore();
     uiStore.createProject(root, "journey");
     const instances = buildWorkspaceInstanceStoreOverDatabase(db);
@@ -177,6 +259,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
         },
         redactString: (value): string => value,
         now: Date.now,
+        branchChangeInProgress: admission.branchChangeInProgress,
       },
     );
     const selected = lifecycle.selectLocal({ root, branch: "main", requestedBy: "journey" });
@@ -189,9 +272,9 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       governedTaskBranch: records.latest,
     };
     const workspaceDigest = createHash("sha256").update(root, "utf8").digest("hex");
-    const trusted: CodingRuntimeTrustedContext = {
+    const trustedContext = (runId: string): CodingRuntimeTrustedContext => ({
       ...resolveProductionRuntimeContext(runtime, {
-        runId: "run-journey",
+        runId,
         requestId: "request-journey",
         taskIntent: "Change the value and deliver it",
         requestedMode: "autonomous-delivery",
@@ -200,11 +283,12 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
         serverPrincipal: "journey",
       }),
       repositoryIdentity: { kind: "local", digest: workspaceDigest },
-    };
+    });
+    const trusted = trustedContext("run-journey");
     expect(trusted.branch).toMatchObject({ baseRef: "main", headRef: "main" });
 
-    const snapshots = createCodingRuntimeSnapshotStore(db);
-    snapshots.create({
+    const snapshots = createCodingRuntimeRunStore(db);
+    const live = snapshots.create({
       schemaVersion: "1",
       runId: "run-journey",
       state: "running",
@@ -216,6 +300,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       updatedAt: "2026-10-31T00:00:00.000Z",
       taskDigest: workspaceDigest,
       workspaceDigest,
+      workspaceId: selected.instance.workspaceId,
       operatorDigest: workspaceDigest,
       authorityDigest: workspaceDigest,
       bindingDigest: workspaceDigest,
@@ -223,16 +308,39 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       patchByteCount: 0,
       modelRequestCount: 0,
     });
+    const peer = ownerState === "a live peer" ? trustedContext("run-peer") : undefined;
+    recordBranchPeers(ownerState, snapshots, live);
+    const releasePreparing = holdPendingPeer(ownerState, admission, selected.instance);
+    const assertHoldingCheckout = (): void => {
+      expectBranchCheckoutReserved(
+        admission,
+        (branch) => {
+          lifecycle.selectLocal({ root, branch, requestedBy: "journey-peer" });
+        },
+        selected.instance,
+      );
+    };
+    const refuseAdoption = ownerState === "a refused adoption";
+    const checkPreflightLease = vi.fn(() => {
+      assertHoldingCheckout();
+      return true;
+    });
     const deps: VerifiedCommitRuntimeDependencies = {
       snapshots,
       resolveWorkspace: workspaceInfo,
-      buffersClean: () => true,
+      buffersClean: checkPreflightLease,
       mutationDeps: mutationDeps(),
       messageAllowed: () => Promise.resolve(true),
       execution: {
         processEnv: { PATH: process.env.PATH, HOME: base },
         approvalStore: createInMemoryGitDeliveryApprovalStore(),
         activityLog: { write: (event): void => void events.push(event) },
+        ...(refuseAdoption
+          ? {
+              adapterFactory: (workspace): GitLocalMutationAdapter =>
+                rollbackAdapter(workspace, assertHoldingCheckout),
+            }
+          : {}),
       },
       governedTaskBranch: records.latest,
     };
@@ -240,11 +348,31 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       runId: "run-journey",
       envelopeDigest: "b".repeat(64),
       context: trusted,
-      stillAuthorized: () => productionWorkspaceMatches(runtime, trusted),
+      // Exercise compensation while the injected run authority still permits it.
+      stillAuthorized: () => refuseAdoption || productionWorkspaceMatches(runtime, trusted),
       signal: new AbortController().signal,
     };
     const rebinds: string[] = [];
     let invalidations = 0;
+    const branchBinding = {
+      workspaceId: selected.instance.workspaceId,
+      lifecycle,
+      branches: records,
+      authority: {
+        rebindGitDeliveryBranch: ((runId, rebound) => {
+          assertHoldingCheckout();
+          if (refuseAdoption) return undefined;
+          rebinds.push(`${runId}:${rebound.headRef}:${rebound.baseRef}`);
+          return (): void => undefined;
+        }) satisfies CodingRuntimeAuthorityService["rebindGitDeliveryBranch"],
+      },
+      checkout: {
+        runId: binding.runId,
+        workspaceRoot: root,
+        hasBlockingRun: snapshots.hasBlockingWorkspaceRun,
+        admission,
+      },
+    };
     const gitService = createProductionRuntimeGitService(
       deps,
       binding,
@@ -253,17 +381,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
         invalidations += 1;
       },
       {
-        port: createProductionTaskBranchPort({
-          workspaceId: selected.instance.workspaceId,
-          lifecycle,
-          branches: records,
-          authority: {
-            rebindGitDeliveryBranch: (runId, rebound) => {
-              rebinds.push(`${runId}:${rebound.headRef}:${rebound.baseRef}`);
-              return (): void => undefined;
-            },
-          },
-        }),
+        port: createProductionTaskBranchPort(branchBinding),
         invalidateDelivery: () => undefined,
       },
     );
@@ -288,18 +406,51 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
     expect(commits).toEqual([]);
 
     // 2. The model asks Keiko for a task branch.
-    await expect(
-      gitService.execute(
-        {
-          action: "git",
-          actionId: "branch-1",
-          idempotencyKey: "branch-1",
-          operation: "branch",
-          branchName: "feature/x",
-        },
-        { check: (): boolean => true },
-      ),
-    ).resolves.toEqual({
+    const result = await gitService.execute(
+      {
+        action: "git",
+        actionId: "branch-1",
+        idempotencyKey: "branch-1",
+        operation: "branch",
+        branchName: "feature/x",
+      },
+      { check: (): boolean => true },
+    );
+    if (ownerState === "a live peer" || ownerState === "a pending peer") {
+      expect(checkPreflightLease).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        kind: "branch",
+        status: "blocked",
+        reason: "preflight-block",
+        branch: "feature/x",
+      });
+      expect(gitService.branchAskRefusal("feature/x")).toBe("preflight-block");
+      expect(git("branch", "--list", "feature/x")).toBe("");
+      expect(git("rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+      if (peer !== undefined) {
+        expect(productionWorkspaceMatches(runtime, peer)).toBe(true);
+        expect(snapshots.get("run-peer")?.state).toBe("running");
+      }
+      expect(rebinds).toEqual([]);
+      releasePreparing();
+      return;
+    }
+    expect(checkPreflightLease).toHaveBeenCalledOnce();
+    const releaseAfterBranch = admission.reserveStartingWorkspace("run-next", selected.instance);
+    expect(releaseAfterBranch).toBeTypeOf("function");
+    releaseAfterBranch?.();
+    if (refuseAdoption) {
+      expect(result).toEqual({
+        kind: "branch",
+        status: "failed",
+        reason: "rebind-failed",
+        branch: "feature/x",
+      });
+      expect(git("rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+      expect(rebinds).toEqual([]);
+      return;
+    }
+    expect(result).toEqual({
       kind: "branch",
       status: "succeeded",
       reason: "none",
