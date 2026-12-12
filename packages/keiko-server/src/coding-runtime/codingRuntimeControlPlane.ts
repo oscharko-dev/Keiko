@@ -1,6 +1,6 @@
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
-import { CodingScheduledWakes } from "./codingScheduledWakes.js";
+import { CodingScheduledWakes, type ScheduledWakeHost } from "./codingScheduledWakes.js";
 import type { RetainedSessionStore } from "./opencodeSessionRetention.js";
 import type { UiStore } from "../store/types.js";
 import type {
@@ -238,6 +238,11 @@ export interface CodingRuntimeControlPlaneInput {
    * sessions -- belong to slot 0 alone, so they run once however many Workbenches are open.
    */
   readonly workbenchSlot?: number | undefined;
+  /**
+   * The tasks further Workbenches hold live (slot 0 only): a scheduled wake never starts one of
+   * them here, which would run one task in two Workbenches at once.
+   */
+  readonly liveTaskIdsElsewhere?: (() => readonly string[]) | undefined;
 }
 
 export interface CodingRuntimeControlPlane {
@@ -329,12 +334,24 @@ function scheduledWakesField(
   if (input.runtimeHost === undefined || store === undefined) return {};
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => store,
-    host: orchestrator.scheduledWakeHost(),
+    host: wakeHostBesideOtherWorkbenches(orchestrator.scheduledWakeHost(), input),
     activityLog: input.activityLog,
   });
   orchestrator.attachScheduledWakes(wakes);
   wakes.start();
   return { codingScheduledWakes: wakes };
+}
+
+export function wakeHostBesideOtherWorkbenches(
+  own: ScheduledWakeHost,
+  input: CodingRuntimeControlPlaneInput,
+): ScheduledWakeHost {
+  const elsewhere = input.liveTaskIdsElsewhere;
+  if (elsewhere === undefined) return own;
+  return {
+    ...own,
+    taskAdmitted: (taskId): boolean => own.taskAdmitted(taskId) && !elsewhere().includes(taskId),
+  };
 }
 
 function sweepOrphanedRunState(input: CodingRuntimeControlPlaneInput): void {

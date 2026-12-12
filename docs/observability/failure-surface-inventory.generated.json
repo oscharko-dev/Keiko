@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "a180cfa85bc92f2673ee3b915d3078aaea2c7f63a6b34ee383510c3a698dc51f"
+    "catalogDigest": "2e0084b4f449652603e572d6de941c63d4c90b3ee036c8bf86127f18f5b4aec0"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 818,
-    "proofCount": 844,
-    "resolvedProofCount": 844,
-    "failureClassCount": 436,
+    "operationCount": 819,
+    "proofCount": 845,
+    "resolvedProofCount": 845,
+    "failureClassCount": 437,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -156,6 +156,7 @@
         "chat.tool-turn.ended",
         "chat.tool-turn.result-condensed",
         "chat.turn.started",
+        "coding-runtime.workbench-slot.refused",
         "desktop.attachment.text",
         "figma.snapshot.capture-failed",
         "figma.snapshot.captured",
@@ -1328,6 +1329,7 @@
     "lsp-process-termination": ["editor-delivery.crash"],
     "chat-content-policy": ["lifecycle-crash.dependency-failure"],
     "memory-maintenance-selection": ["memory-knowledge.dependency-failure"],
+    "coding-runtime-workbench-slot-refused": ["bff.rejection"],
     "memory-vault-selection": ["memory-knowledge.dependency-failure"],
     "memory-edit-conflict": ["memory-knowledge.dependency-failure"],
     "memory-audit-state-cache": ["lifecycle-crash.dependency-failure"],
@@ -2278,6 +2280,9 @@
     ],
     "coding-runtime.websearch.performed.emitted-line": [
       "packages/keiko-server/src/coding-runtime/nativeWebSearch.test.ts"
+    ],
+    "coding-runtime.workbench-slot.refused.line": [
+      "packages/keiko-server/src/deps-workbench-slots.test.ts"
     ],
     "coding-runtime.workspace-discovery.emitted-line": [
       "packages/keiko-server/src/coding-runtime/codingToolDiscoveryLifecycle.test.ts",

@@ -28,7 +28,11 @@ import {
   type RouteContext,
 } from "./routes.js";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
-import { selectWorkbenchSlotDeps, workbenchRequestRunId } from "./workbench-slots.js";
+import {
+  logWorkbenchSlotRefused,
+  selectWorkbenchSlotDeps,
+  workbenchRequestRunId,
+} from "./workbench-slots.js";
 import {
   configureActivityLogRouteRedactor,
   MAX_LOG_STRING_LENGTH,
@@ -346,6 +350,7 @@ async function runRoute(
     workbenchRequestRunId(ctx.url, ctx.params),
   );
   if (selection.kind === "unavailable") {
+    logWorkbenchSlotRefused(selection.reason, ctx.correlationId);
     writeJson(
       req,
       res,

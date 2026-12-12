@@ -1151,6 +1151,69 @@ describe("lifecycle actions under a live run", () => {
     );
   });
 
+  // Parallel Coding Workbenches (owner decision 2026-12-12): another Workbench may work in the same
+  // workspace; a change that takes it from under that Workbench's live run is refused.
+  function anotherWorkbench(
+    activeWorkspaceId: string,
+    block: { readonly cause: string; readonly runId?: string } | undefined,
+    instance?: Partial<WorkspaceInstance>,
+  ): void {
+    const other = {
+      codingRuntimeOrchestrator: { workspaceSelectionBlock: (): typeof block => block },
+      workspaceLifecycle: { activeWorkspaceId: (): string => activeWorkspaceId },
+      workspaceProvisioning:
+        instance === undefined
+          ? service
+          : { getInstance: (): WorkspaceInstance => instance as WorkspaceInstance },
+    } as unknown as UiHandlerDeps;
+    Object.assign(deps, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => [deps, other] });
+  }
+
+  it.each(["pause", "handoff"])(
+    "refuses to %s a workspace another Workbench's run works in",
+    async (action) => {
+      const { other } = await liveRunFixture();
+      anotherWorkbench(other, { cause: "run-executing", runId: "run-other" });
+      const response = await act(other, action);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+      const read = await browser.fetch(`${baseUrl()}/api/task-workspaces/${other}`);
+      expect(((await read.json()) as { instance: WorkspaceInstance }).instance.lifecycleState).toBe(
+        "active",
+      );
+    },
+  );
+
+  it("pauses a workspace whose other Workbench only holds its settled runtime", async () => {
+    const { other } = await liveRunFixture();
+    anotherWorkbench(other, { cause: "runtime-slot-held", runId: "run-other" });
+    expect((await act(other, "pause")).status).toBe(200);
+  });
+
+  it("refuses to switch the branch of a checkout another Workbench's run works in", async () => {
+    const { fixture } = await liveRunFixture();
+    anotherWorkbench(
+      "ws-other-checkout",
+      { cause: "run-executing", runId: "run-other" },
+      { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "release" },
+    );
+    const response = await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: { code: "RUN_ACTIVE" } });
+    expect(fixture.selectLocal).not.toHaveBeenCalled();
+  });
+
+  it("opens the same checkout and branch another Workbench's run works in", async () => {
+    const { fixture } = await liveRunFixture();
+    anotherWorkbench(
+      "ws-other-checkout",
+      { cause: "run-executing", runId: "run-other" },
+      { executionLocation: "local", repositoryRoot: repoRoot, taskBranch: "main" },
+    );
+    await postLocal({ root: repoRoot, branch: "main", requestedBy: "u" });
+    expect(fixture.selectLocal).toHaveBeenCalledOnce();
+  });
+
   it("refuses to resume another workspace", async () => {
     const { fixture, active, other, setRunning } = await liveRunFixture();
     expect((await act(other, "pause")).status).toBe(200);

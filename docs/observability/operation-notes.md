@@ -1315,10 +1315,19 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 
 A refused further Chat or Coding Workbench window is recorded as the client stage `chat window
 limit` or `workbench window limit`: `started` when the notice opens, `settled` with how the person
-resolved it, under one correlation id, with no title, id or content. A request naming a Coding
-Workbench slot that is not open is answered `409 WORKBENCH_SLOT_UNAVAILABLE` on the ordinary route
-lines; the slot itself is never logged beyond that closed refusal. A governed commit that meets a
-held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
+resolved it, under one correlation id, with no title, id or content. A request that finds no
+Coding Workbench to serve it is answered `409 WORKBENCH_SLOT_UNAVAILABLE` and records
+`coding-runtime.workbench-slot.refused` with the closed `reason`: `malformed` (the named slot cannot
+be read), `not-open` (it names a Workbench this server has not opened) or `run-owner-closed` (the
+run it is about lives in such a Workbench, for example after the limit was lowered); the slot number
+itself is never logged. A pause, handoff or Local branch switch of a workspace another Workbench's
+run executes in is refused as `RUN_ACTIVE` on the task-workspace route lines. A governed commit that
+meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
+
+Known limits of the per-slot copies, tracked for the run-scoped follow-up: scheduled wakes and
+startup reconciliation run in the first Workbench only (a wake never starts a task another Workbench
+holds live), and a run left in a Workbench above a lowered limit stays unsettled until the limit is
+raised again.
 
 ## Coding Workbench request deadlines, Editor and window binding
 

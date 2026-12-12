@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 436,
-  "completeClassCount": 436,
+  "supportedClassCount": 437,
+  "completeClassCount": 437,
   "completeness": "complete",
   "classes": [
     {
@@ -20455,6 +20455,56 @@
             "causeChain": true
           },
           "proofIds": ["coding-runtime.websearch.performed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "coding-runtime-workbench-slot-refused",
+      "requirementContract": "coding-runtime-workbench-slot-refused",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["coding-runtime.workbench-slot.refused"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "coding-runtime.workbench-slot.refused",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["coding-runtime.workbench-slot.refused"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "coding-runtime.workbench-slot.refused",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.workbench-slot.refused.line"],
           "replayReferences": [],
           "missingObligations": []
         }

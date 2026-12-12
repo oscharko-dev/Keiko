@@ -1417,6 +1417,9 @@ export interface UiHandlerDeps
   // workspace lifecycle, runtime host, orchestrator and run authority in place; `workbench-slots.ts`
   // picks one per request. Absent where the composition holds only the one Workbench.
   readonly workbenchSlotDeps?: ReadonlyMap<number, UiHandlerDeps> | undefined;
+  // Every Workbench's view, slot 0 first, reachable from each of them: a change to a workspace that
+  // another Workbench's live run works in is refused (`task-workspace/routes.ts`).
+  readonly workbenchSlotRoster?: (() => readonly UiHandlerDeps[]) | undefined;
   // Issue #447 (Epic #443, ADR-0091) — startup reconciliation + controlled repair services. Optional
   // so legacy tests that do not exercise the reconciliation/repair routes keep their fixtures
   // unchanged; production composes them over the same store/pointer/adapter as #445/#446.
@@ -5739,7 +5742,10 @@ function installWorkbenchSlotDeps(
   for (const slot of services.workbenchSlots) {
     views.set(slot.slot, workbenchSlotView(services, slot, deps, prDescriptionGeneration));
   }
-  return Object.assign(deps, { workbenchSlotDeps: views });
+  const roster: readonly UiHandlerDeps[] = [deps, ...views.values()];
+  const workbenchSlotRoster = (): readonly UiHandlerDeps[] => roster;
+  for (const view of views.values()) Object.assign(view, { workbenchSlotRoster });
+  return Object.assign(deps, { workbenchSlotDeps: views, workbenchSlotRoster });
 }
 
 function workbenchSlotView(
@@ -5934,6 +5940,7 @@ function assembleUiHandlerRuntimeServices(
     codingRuntimeCeiling: resolveCodingRuntimeDeploymentCeiling(args.options),
     mutationPorts: createRuntimeMutationPorts(),
     channel: codingAppSessionChannelBase(args),
+    furtherWorkbenchLiveTasks: [],
   };
   const primary = buildWorkbenchSlotServices(args, shared, 0);
   return {
@@ -5962,6 +5969,8 @@ interface WorkbenchSlotSharedServices {
   readonly codingRuntimeCeiling: ReturnType<typeof resolveCodingRuntimeDeploymentCeiling>;
   readonly mutationPorts: RuntimeMutationPorts;
   readonly channel: CodingAppSessionChannelBase;
+  /** The task each further Workbench holds live, read by slot 0's scheduled wakes. */
+  readonly furtherWorkbenchLiveTasks: (() => string | undefined)[];
 }
 
 /** One Coding Workbench: today's Workbench services over the slot's own workspace and run stores. */
@@ -5997,8 +6006,13 @@ function buildWorkbenchSlotServices(
     codingRuntimeHost,
     peripherals.memoryVault,
     runtimeComposition.runtimeVersion,
-    slot,
+    { workbenchSlot: slot, liveTaskIdsElsewhere: liveTaskIdsElsewhere(shared, slot) },
   );
+  if (slot !== 0 && codingRuntimeControlPlane !== undefined) {
+    shared.furtherWorkbenchLiveTasks.push(
+      codingRuntimeControlPlane.orchestrator.scheduledWakeHost().liveTaskId,
+    );
+  }
   return {
     slot,
     args,
@@ -6107,13 +6121,32 @@ function resolveAssemblyCodingRuntimeHost(
   );
 }
 
+// Slot 0 wakes retained sessions for every Workbench; it never starts a task a further Workbench
+// holds live, which would run one task twice (owner decision 2026-12-12).
+function liveTaskIdsElsewhere(
+  shared: WorkbenchSlotSharedServices,
+  slot: number,
+): (() => readonly string[]) | undefined {
+  if (slot !== 0) return undefined;
+  return (): readonly string[] =>
+    shared.furtherWorkbenchLiveTasks.flatMap((read) => {
+      const taskId = read();
+      return taskId === undefined ? [] : [taskId];
+    });
+}
+
+interface ControlPlaneSlot {
+  readonly workbenchSlot: number;
+  readonly liveTaskIdsElsewhere?: (() => readonly string[]) | undefined;
+}
+
 function buildUiCodingRuntimeControlPlane(
   args: UiHandlerRuntimeAssemblyArgs,
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
   codingRuntimeHost: NonNullable<BuildHandlerDepsOptions["codingRuntimeHost"]> | undefined,
   memoryVault: MemoryVaultStore | undefined,
   runtimeVersion?: CodingWorkbenchRuntimeVersion,
-  workbenchSlot = 0,
+  slot: ControlPlaneSlot = { workbenchSlot: 0 },
 ): ReturnType<typeof createCodingRuntimeControlPlane> | undefined {
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
   const projectMemory =
@@ -6148,7 +6181,8 @@ function buildUiCodingRuntimeControlPlane(
     // failures instead of silently no-op'ing recordSseFailure().
     diagnostics: args.options.diagnostics ?? defaultServerDiagnosticSink,
     activityLog: processServerLogSink(),
-    workbenchSlot,
+    workbenchSlot: slot.workbenchSlot,
+    liveTaskIdsElsewhere: slot.liveTaskIdsElsewhere,
   });
 }
 

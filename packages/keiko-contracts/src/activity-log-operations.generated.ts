@@ -19967,6 +19967,38 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "coding-runtime.workbench-slot.refused",
+    category: "process",
+    owner: "keiko-server",
+    emitter: "workbench-slots.logWorkbenchSlotRefused",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      reason: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["malformed", "not-open", "run-owner-closed"],
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["coding-runtime-workbench-slot-refused"],
+    proofIds: ["coding-runtime.workbench-slot.refused.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "coding-runtime.workspace-discovery",
     category: "search",
     owner: "keiko-server",

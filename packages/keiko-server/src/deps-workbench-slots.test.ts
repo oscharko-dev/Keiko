@@ -8,6 +8,13 @@ import {
   WORKBENCH_SLOT_HEADER,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { buildCspHeader } from "./csp.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { UI_HOST } from "./server.js";
@@ -131,7 +138,8 @@ describe("parallel Coding Workbench slots", () => {
       selectWorkbenchSlotDeps(deps, request({ [WORKBENCH_SLOT_HEADER]: slot }));
     expect(named("2")).toEqual({ kind: "selected", deps: deps.workbenchSlotDeps?.get(2), slot: 2 });
     expect(named("0")).toEqual({ kind: "selected", deps, slot: 0 });
-    expect(named("3")).toEqual({ kind: "unavailable" });
+    expect(named("3")).toEqual({ kind: "unavailable", reason: "not-open" });
+    expect(named("two")).toEqual({ kind: "unavailable", reason: "malformed" });
     expect(selectWorkbenchSlotDeps(deps, request({}))).toEqual({ kind: "selected", deps, slot: 0 });
   });
 
@@ -158,10 +166,21 @@ describe("parallel Coding Workbench slots", () => {
           headers: { [WORKBENCH_SLOT_HEADER]: slot },
         });
       expect((await health("1")).status).toBe(200);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "debug" }));
       const refused = await health("2");
       expect(refused.status).toBe(409);
       expect(await refused.json()).toMatchObject({ error: { code: "WORKBENCH_SLOT_UNAVAILABLE" } });
+      const lines = sink.events
+        .filter((event) => event.op === "coding-runtime.workbench-slot.refused")
+        .map(formatActivityLogProofLine);
+      expect(
+        lines.map((line) =>
+          expectActivityLogProof("coding-runtime.workbench-slot.refused.line", line),
+        ),
+      ).toMatchObject([{ reason: "not-open" }]);
     } finally {
+      resetServerLogger();
       await new Promise<void>((resolve) => {
         server.close(() => {
           resolve();

@@ -9041,6 +9041,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "coding-runtime-workbench-slot-refused",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["coding-runtime.workbench-slot.refused"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["coding-runtime.workbench-slot.refused"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["coding-runtime.workbench-slot.refused"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["coding-runtime.workbench-slot.refused"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "memory-vault-selection",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

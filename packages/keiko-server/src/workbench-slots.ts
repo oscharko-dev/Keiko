@@ -9,12 +9,25 @@ import {
   WORKBENCH_SLOT_HEADER,
   WORKBENCH_SLOT_QUERY_PARAM,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import {
+  activityLogEvent,
+  defineActivityLogOperation,
+} from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { UiHandlerDeps } from "./deps.js";
+import { correlationIdOrUnknown } from "./correlation.js";
+import { getServerLogger } from "./observability/index.js";
 
 /** The outcome of matching a request to a Workbench slot. */
 export type WorkbenchSlotSelection =
   | { readonly kind: "selected"; readonly deps: UiHandlerDeps; readonly slot: number }
-  | { readonly kind: "unavailable" };
+  | { readonly kind: "unavailable"; readonly reason: WorkbenchSlotRefusal };
+
+/**
+ * Why a request found no Workbench: the slot it names cannot be read (`malformed`), names a
+ * Workbench this server has not opened (`not-open`), or the run it is about lives in such a
+ * Workbench (`run-owner-closed`), e.g. after the configured limit was lowered.
+ */
+export type WorkbenchSlotRefusal = "malformed" | "not-open" | "run-owner-closed";
 
 const RUNTIME_AUDIENCES = ["model-gateway", "tool-facade"] as const;
 
@@ -57,7 +70,9 @@ function runOwner(
   if (slot === undefined) return undefined;
   if (slot === 0) return { kind: "selected", deps: base, slot };
   const deps = slots.get(slot);
-  return deps === undefined ? { kind: "unavailable" } : { kind: "selected", deps, slot };
+  return deps === undefined
+    ? { kind: "unavailable", reason: "run-owner-closed" }
+    : { kind: "selected", deps, slot };
 }
 
 const RUN_SCOPED_PREFIX = "/api/coding-workbench/runtime/runs/";
@@ -107,10 +122,11 @@ export function selectWorkbenchSlotDeps(
   const named = namedSlot(req);
   if (named === undefined) return { kind: "selected", deps: base, slot: 0 };
   const slot = parseWorkbenchSlot(named);
+  if (slot === undefined) return { kind: "unavailable", reason: "malformed" };
   if (slot === 0) return { kind: "selected", deps: base, slot };
-  const deps = slot === undefined ? undefined : slots?.get(slot);
-  return deps === undefined || slot === undefined
-    ? { kind: "unavailable" }
+  const deps = slots?.get(slot);
+  return deps === undefined
+    ? { kind: "unavailable", reason: "not-open" }
     : { kind: "selected", deps, slot };
 }
 
@@ -125,4 +141,43 @@ export function withWorkbenchSlot(fetchFn: typeof fetch, slot: number): typeof f
     headers.set(WORKBENCH_SLOT_HEADER, String(slot));
     return fetchFn(input, { ...init, headers });
   };
+}
+
+const WORKBENCH_SLOT_REFUSED = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.workbench-slot.refused",
+  owner: "keiko-server",
+  category: "process",
+  emitter: "workbench-slots.logWorkbenchSlotRefused",
+  fields: {
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["malformed", "not-open", "run-owner-closed"],
+    },
+    completeness: { type: "string", dataClass: "completeness-state", required: true },
+    loss: { type: "string", dataClass: "loss-state", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-workbench-slot-refused"],
+  proofIds: ["coding-runtime.workbench-slot.refused.line"],
+  releaseImpact: "patch",
+});
+
+/** One body-free line for a request refused because it found no Workbench to serve it. */
+export function logWorkbenchSlotRefused(
+  reason: WorkbenchSlotRefusal,
+  correlationId: string | undefined,
+): void {
+  getServerLogger().info(
+    activityLogEvent(
+      WORKBENCH_SLOT_REFUSED,
+      { correlationId: correlationIdOrUnknown(correlationId) },
+      { reason, completeness: "complete", loss: "none" },
+    ),
+  );
 }
