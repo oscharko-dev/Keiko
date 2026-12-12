@@ -12,7 +12,7 @@
 // (`writeRegistryEgressUserconfig`), never from its environment or arguments, which every process
 // of the same OS user can read; a native run is denied every `.npmrc` by name.
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
@@ -134,13 +134,35 @@ export function writeRegistryEgressUserconfig(
         securityLogSink: options.securityLogSink ?? unwiredSecurityLogSink(),
       });
     }
+    assertPlainDirectory(directory);
     const url = authenticatedProxyUrl(proxy);
     writeFileSync(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, { mode: 0o600, flag: "wx" });
   } catch (error) {
-    rmSync(directory, { recursive: true, force: true });
+    removeUnwrittenUserconfig(directory, error);
     throw error;
   }
   return userconfig;
+}
+
+// The folder the credential goes into must still be the one `mkdtemp` made: a link or junction put
+// in its place would carry the credential (and, on Windows, the DACL change) somewhere else.
+function assertPlainDirectory(directory: string): void {
+  const entry = lstatSync(directory);
+  if (entry.isSymbolicLink() || !entry.isDirectory()) {
+    throw new Error("registry-egress-userconfig-folder-replaced");
+  }
+}
+
+// Removes the folder of a user configuration that could not be written; a removal that fails too is
+// thrown beside the write's failure, never in its place.
+function removeUnwrittenUserconfig(directory: string, error: unknown): void {
+  try {
+    rmSync(directory, { recursive: true, force: true });
+  } catch (cleanupError) {
+    throw new AggregateError([error, cleanupError], "registry-egress-userconfig-cleanup-failed", {
+      cause: cleanupError,
+    });
+  }
 }
 
 function proxyAuthorized(request: IncomingMessage, expected: Buffer): boolean {

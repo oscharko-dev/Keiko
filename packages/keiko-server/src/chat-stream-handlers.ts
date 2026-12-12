@@ -82,6 +82,7 @@ import {
   emptyMemoryResult,
   failDesktopChatTurn,
   settleRejectedDesktopChatTurn,
+  settleBrowserSessionEndedTurn,
   settlePromptPreparationRejection,
   settleFailedChatPromptPreparation,
   type AdmittedTurnHandle,
@@ -892,8 +893,11 @@ function writeStreamFailure(
 ): void {
   const authentication = authenticationStreamFailure(ctx, deps, controller.signal);
   const cancelled = requestIsAborted(controller.signal) && authentication === undefined;
-  if (!settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error))
+  if (sessionEndedStreams.has(controller)) {
+    settleBrowserSessionEndedTurn(deps, turn.prepared, turn.admitted);
+  } else if (!settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error)) {
     failDesktopChatTurn(deps, turn.prepared.request, cancelled ? "cancelled" : "failed");
+  }
   const event: DesktopChatStreamEvent =
     authentication ??
     (cancelled
@@ -1094,6 +1098,10 @@ async function prepareDesktopChatProviderStream(
 // #4673: every streamed provider call, tool rounds and context-window retries included, first
 // re-checks the admitted browser session without renewing it, on every physical attempt. An ended session cancels the turn
 // before the model is reached; the refusal is recorded on the request's correlation.
+// The streams the session guard refused: their turn settles like every ended-session turn, by
+// whether an attempt already reached the provider, not by the abort the refusal raised.
+const sessionEndedStreams = new WeakSet<AbortController>();
+
 function sessionGuardedStreamCall(
   call: StreamCall,
   deps: UiHandlerDeps,
@@ -1104,6 +1112,7 @@ function sessionGuardedStreamCall(
   if (ended === undefined) return call;
   const refuse = (): void => {
     chatTurnBrowserSessionRefusal(deps, correlationId, STREAM_OP);
+    sessionEndedStreams.add(controller);
     controller.abort();
     controller.signal.throwIfAborted();
   };

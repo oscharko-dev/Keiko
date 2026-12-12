@@ -1,5 +1,14 @@
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { request as httpRequest } from "node:http";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -323,6 +332,27 @@ describe("startRegistryEgressProxy", () => {
       }),
     ).toThrow(refusal);
     expect(readdirSync(parent)).toEqual([]);
+  });
+
+  it("refuses to write the credential into a folder replaced by a link", () => {
+    const parent = userconfigParent();
+    const elsewhere = join(parent, "elsewhere");
+    mkdirSync(elsewhere);
+    expect(() =>
+      writeRegistryEgressUserconfig(
+        parent,
+        { url: "http://127.0.0.1:4873", credential: "a".repeat(64) },
+        {
+          platform: "win32",
+          protectDirectory: (directory) => {
+            rmSync(directory, { recursive: true });
+            symlinkSync(elsewhere, directory, "dir");
+          },
+        },
+      ),
+    ).toThrow("registry-egress-userconfig-folder-replaced");
+    expect(readdirSync(elsewhere)).toEqual([]);
+    expect(readdirSync(parent)).toEqual(["elsewhere"]);
   });
 
   it("leaves a POSIX user configuration to its owner-only modes", () => {

@@ -3000,6 +3000,41 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  it.each([false, true])(
+    "leaves no state for a streamed turn refused before its first attempt (canonical=%s)",
+    async (canonical) => {
+      const chatId = seedChat();
+      let live = true;
+      const model: ModelPort = {
+        call: (): Promise<NormalizedResponse> => Promise.resolve(normalizedResponse("never")),
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          live = false; // the session ends before the answer's first attempt is admitted
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield await Promise.resolve({ type: "done", response: normalizedResponse("never") });
+        },
+      };
+      const failTurn = vi.spyOn(store, "failChatTurn");
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        modelId: CHAT_MODEL,
+        content: "short question",
+        ...(canonical ? { clientTurnId: "first-attempt-refused" } : {}),
+      });
+      bindRequestStreamAuthority(req, () => live);
+      await handleSendDesktopChatStream(routeContext(req, captureRes().res), deps(model));
+      await runSerializedChatTurn({ store }, chatId, new AbortController().signal, () => {
+        if (canonical) {
+          expect(failTurn).toHaveBeenCalledWith(chatId, "first-attempt-refused", "cancelled");
+          expect(failTurn).not.toHaveBeenCalledWith(chatId, "first-attempt-refused", "failed");
+        } else {
+          expect(store.listMessages(chatId)).toHaveLength(0);
+        }
+      });
+      failTurn.mockRestore();
+    },
+  );
+
   it("joins initialization before regenerating without exposing the original turn to its probe", async () => {
     const chatId = seedChat();
     seedMessage(chatId, "user", "private regeneration question");

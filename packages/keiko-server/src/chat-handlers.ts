@@ -1310,7 +1310,7 @@ export function settleRejectedDesktopChatTurn(
  * A turn that already dispatched a provider attempt, a compaction summary or its answer, keeps its
  * user row as the evidence of that send; one that never reached the provider leaves no state.
  */
-function settleBrowserSessionEndedTurn(
+export function settleBrowserSessionEndedTurn(
   deps: UiHandlerDeps,
   prepared: Pick<PreparedDesktopChatSend, "request" | "chat">,
   admitted: AdmittedTurnHandle,
@@ -2894,21 +2894,12 @@ async function callGuardedAssembly(
     );
     return { assembly, response };
   } catch (error) {
-    return settleSessionEndedAttempt(deps, prepared, admitted, error);
+    // A provider attempt refused for an ended browser session settles the turn through the session
+    // settlement; any other failure is rethrown to the turn's own failure path.
+    if (!(error instanceof ChatTurnSessionEndedRejection)) throw error;
+    settleBrowserSessionEndedTurn(deps, prepared, admitted);
+    return error.result;
   }
-}
-
-// A provider attempt refused for an ended browser session settles the turn through the session
-// settlement; any other failure is rethrown to the turn's own failure path.
-function settleSessionEndedAttempt(
-  deps: UiHandlerDeps,
-  prepared: PreparedDesktopChatSend,
-  admitted: AdmittedTurnHandle,
-  error: unknown,
-): RouteResult {
-  if (!(error instanceof ChatTurnSessionEndedRejection)) throw error;
-  settleBrowserSessionEndedTurn(deps, prepared, admitted);
-  return error.result;
 }
 
 async function prepareBufferedToolTurn(
