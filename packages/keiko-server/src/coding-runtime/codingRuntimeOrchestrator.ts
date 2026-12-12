@@ -5279,7 +5279,9 @@ export class CodingRuntimeOrchestrator {
         ),
       };
     }
-    if (this.deps.checkoutHeld?.(active.instance.repositoryRoot) === true) {
+    // The checkout the run executes in (the Local checkout, or a managed task's own worktree), not
+    // the repository it came from: a Git Client switch of the source leaves a worktree untouched.
+    if (this.deps.checkoutHeld?.(active.binding.activeRoot) === true) {
       return { gap: "checkout-switching" };
     }
     return { active };

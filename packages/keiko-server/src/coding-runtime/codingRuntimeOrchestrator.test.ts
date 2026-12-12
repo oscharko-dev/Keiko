@@ -11341,13 +11341,27 @@ describe("native session continuity requested by a start", () => {
     });
 
     it("refuses any start while a Git Client branch switch rewrites the checkout", async () => {
-      const f = fixtureFrom({ checkoutHeld: (root) => root === ACTIVE_REPOSITORY_ROOT });
+      const f = fixtureFrom({
+        activeRoot: () => ACTIVE_REPOSITORY_ROOT,
+        checkoutHeld: (root) => root === ACTIVE_REPOSITORY_ROOT,
+      });
 
       expect(await f.orchestrator.start(start)).toMatchObject({
         ok: false,
         failureCode: "active-run-conflict",
       });
       expect(f.manager.start).not.toHaveBeenCalled();
+    });
+
+    // Codex review of #4681: the lease was checked on the source repository, so a managed task in
+    // its own worktree could not start while the Git Client switched the source checkout.
+    it("starts in a task's own worktree while the Git Client switches its source checkout", async () => {
+      const f = fixtureFrom({
+        activeRoot: () => "/workspace",
+        checkoutHeld: (root) => root === ACTIVE_REPOSITORY_ROOT,
+      });
+
+      expect(await f.orchestrator.start(start)).toMatchObject({ ok: true });
     });
 
     it("gives the task and the checkout back when the start fails", async () => {
