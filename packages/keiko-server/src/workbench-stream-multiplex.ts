@@ -20,6 +20,7 @@ import {
 import { handleCodingAppSessionChannelStream } from "./coding-app-session/codingAppSessionRoutes.js";
 import { handleCodingRuntimeEvents } from "./coding-runtime/codingRuntimeRoutes.js";
 import { CORRELATION_RESPONSE_HEADER, correlationIdOrUnknown } from "./correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { getServerLogger } from "./observability/index.js";
 import { STREAMING } from "./route-outcome.js";
@@ -180,6 +181,13 @@ class MultiplexedStreamResponse extends EventEmitter {
     return this;
   }
 
+  /** Its handler threw while opening: it ends without a frame, the caller writes the refusal. */
+  public abandon(): void {
+    this.destroyed = true;
+    this.finished = true;
+    this.emit("close");
+  }
+
   /** The page's connection closed: the stream ends with it, as a dropped connection ends it. */
   public closeWithConnection(): void {
     this.destroyed = true;
@@ -265,10 +273,12 @@ function openOne(
     url: new URL(WORKBENCH_STREAM_MULTIPLEX_PATH, ctx.url.origin),
     correlationId: ctx.correlationId,
   };
-  const outcome: HandlerOutcome =
-    stream.kind === "run"
-      ? handleCodingRuntimeEvents(inner, selection.deps)
-      : handleCodingAppSessionChannelStream(inner, selection.deps);
+  const outcome = serveOne(ctx, inner, stream, selection.deps);
+  if (outcome === STREAM_FAILED) {
+    // Whatever the handler subscribed before it threw detaches with the stream it served.
+    res.abandon();
+    req.emit("aborted");
+  }
   if (outcome !== STREAMING) {
     counts.refused += 1;
     writeOuter(ctx.res, muxEndFrame(stream.key, refusal(outcome)), ctx.correlationId);
@@ -277,6 +287,38 @@ function openOne(
   counts[stream.kind] += 1;
   return { req, res };
 }
+
+// Codex review of #4681: a stream whose handler throws while it opens ends alone, with a redacted
+// diagnostic and a 500 refusal; its siblings on the same connection go on.
+function serveOne(
+  ctx: RouteContext,
+  inner: RouteContext,
+  stream: WorkbenchStreamRequest,
+  deps: UiHandlerDeps,
+): HandlerOutcome {
+  try {
+    return stream.kind === "run"
+      ? handleCodingRuntimeEvents(inner, deps)
+      : handleCodingAppSessionChannelStream(inner, deps);
+  } catch (error) {
+    emitServerDiagnostic(
+      deps.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: correlationIdOrUnknown(ctx.correlationId),
+        operation: "coding-workbench.stream-multiplex",
+        source: "workbench-stream-multiplex",
+        error,
+        redact: (): string => "[REDACTED]",
+      }),
+    );
+    return STREAM_FAILED;
+  }
+}
+
+const STREAM_FAILED: RouteResult = {
+  status: 500,
+  body: { error: { code: "WORKBENCH_STREAM_FAILED" } },
+};
 
 const WORKBENCH_STREAM_MULTIPLEX_OPENED = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -343,12 +385,8 @@ export function handleWorkbenchStreamMultiplex(
   if (!openSseResponse(ctx.res, { correlationId: ctx.correlationId })) return STREAMING;
   const counts: StreamCounts = { run: 0, activity: 0, refused: 0 };
   const open: OpenStream[] = [];
-  for (const stream of streams) {
-    const served = openOne(ctx, deps, stream, counts);
-    if (served !== undefined) open.push(served);
-  }
-  logStreamMultiplexOpened(counts, ctx.correlationId);
-  startSseHeartbeat(ctx.res);
+  // Installed before any stream opens, so a connection that closes while they open still releases
+  // every stream already subscribed.
   ctx.res.on("drain", () => {
     for (const { res } of open) res.outerDrained();
   });
@@ -359,5 +397,11 @@ export function handleWorkbenchStreamMultiplex(
       req.emit("aborted");
     }
   });
+  for (const stream of streams) {
+    const served = openOne(ctx, deps, stream, counts);
+    if (served !== undefined) open.push(served);
+  }
+  logStreamMultiplexOpened(counts, ctx.correlationId);
+  startSseHeartbeat(ctx.res);
   return STREAMING;
 }

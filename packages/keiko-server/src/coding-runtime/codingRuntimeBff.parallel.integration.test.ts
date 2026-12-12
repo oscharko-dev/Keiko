@@ -643,6 +643,56 @@ describe("parallel Coding Workbenches through the assembled BFF", () => {
     });
   });
 
+  // Codex review of #4681: a stream whose handler threw while opening closed the whole page
+  // connection and left its healthy siblings subscribed after the page saw the end.
+  it("ends only the stream whose handler fails to open and releases every subscription", async () => {
+    const { port, cookie, hubs } = await startTwoWorkbenches();
+    const attached = { count: 0 };
+    const [healthy, faulty] = hubs;
+    if (healthy === undefined || faulty === undefined) throw new Error("expected two Workbenches");
+    const subscribe = healthy.subscribe.bind(healthy);
+    vi.spyOn(healthy, "subscribe").mockImplementation((runId, cursor, subscriber) => {
+      const outcome = subscribe(runId, cursor, subscriber);
+      if (!outcome.ok) return outcome;
+      attached.count += 1;
+      return {
+        ...outcome,
+        detach: () => {
+          attached.count -= 1;
+          outcome.detach();
+        },
+      };
+    });
+    vi.spyOn(faulty, "subscribe").mockImplementation(() => {
+      throw new Error("controlled read fault");
+    });
+    const a = await start(port, cookie, "request-a", "/repository-a");
+    const b = await start(port, cookie, "request-b", "/repository-b", 1);
+    const keys = { a: `run:${a.runId}`, b: `run:${b.runId}` };
+    const mux = await openMux(port, cookie, [keys.a, keys.b]);
+    try {
+      await mux.until(
+        (frames) => ended(frames, keys.b) !== undefined && textOf(frames, keys.a).length > 0,
+      );
+      expect(ended(mux.frames, keys.b)).toMatchObject({ status: 500 });
+      expect(
+        mux.frames.filter((frame) => frame.key === keys.b && frame.event === "mux-end"),
+      ).toHaveLength(1);
+      expect(attached.count).toBe(1);
+
+      expect(
+        (await mutate(port, `/runs/${a.runId}/stop`, { requestId: a.runId }, cookie)).status,
+      ).toBe(200);
+      await mux.until((frames) => ended(frames, keys.a) !== undefined);
+      expect(textOf(mux.frames, keys.a)).toContain("cancelled");
+    } finally {
+      await mux.close();
+    }
+    await vi.waitFor(() => {
+      expect(attached.count).toBe(0);
+    });
+  });
+
   it("refuses a malformed, repeated or oversized stream list", async () => {
     const { port, cookie } = await startTwoWorkbenches();
     const read = (query: string): Promise<Response> =>
