@@ -29,13 +29,19 @@ function keyPair(type: "ed25519" | "ed448" = "ed25519"): {
 const APPROVAL = { schemaVersion: 1, upstream: { version: "2.5.2" }, target: "macos-arm64" };
 
 describe("OpenCode runtime approval trust", () => {
-  it("ships no trusted key until the owner adds one, so no signed approval is admitted", () => {
+  it("trusts exactly the owner's key, whose id is its own SPKI digest", () => {
+    expect(KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS).toHaveLength(1);
+    for (const key of KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS) {
+      expect(openCodeRuntimeApprovalKeyId(key.publicKeyPem)).toBe(key.keyId);
+    }
+  });
+
+  it("refuses an approval signed by any other key under the shipped trust", () => {
     const owner = keyPair();
     const signed = signOpenCodeRuntimeApproval(APPROVAL, {
       privateKeyPem: owner.privateKeyPem,
       signedAt: SIGNED_AT,
     });
-    expect(KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS).toEqual([]);
     expect(
       verifyOpenCodeRuntimeApproval(signed, KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS),
     ).toEqual({ ok: false, reason: "key-untrusted" });

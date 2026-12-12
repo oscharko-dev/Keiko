@@ -95,7 +95,7 @@ describe("opencode-runtime-approval", () => {
       keyId,
       version: NEWER,
     });
-    // Keiko ships no key yet, so the compiled trust admits nothing.
+    // The shipped trust holds only the owner key, so a stranger's signature is refused.
     expect(verify(packageDir, {}, owner)).toEqual({ ok: false, reason: "key-untrusted" });
     const document = JSON.parse(
       readFileSync(join(packageDir, "runtime", "opencode-runtime-approval.json"), "utf8"),

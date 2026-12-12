@@ -384,7 +384,7 @@ describe("owner-signed OpenCode runtime admission", () => {
     }
   });
 
-  it("ships no trusted key yet, so a production discovery admits nothing", () => {
+  it("refuses a stranger's signature under the shipped owner key", () => {
     const signer = owner();
     const target = install();
     placeApproval(target, signed(signer.privateKeyPem));

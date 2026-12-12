@@ -33,14 +33,21 @@ export const OPENCODE_RUNTIME_APPROVAL_MAX_BYTES = 16_384;
 
 export type OpenCodeRuntimeApprovalTrustedKey = PortableReleaseTrustedKey;
 
+// The owner's key, generated 2026-12-12 into the login keychain of the release machine
+// (service "keiko-opencode-runtime-approval"). Only its public half is here.
+const OWNER_KEY_ID = "8e15a3acf65b6b588239d7e2e7f3c85993ab8c613ec0a9d43d1224310cd7c231";
+const OWNER_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAA6xxlWYtFsmLGjMlICKgMvqnl/0bRc/y/4hS7JqEDcA=
+-----END PUBLIC KEY-----
+`;
+
 /**
- * Keys whose signature admits a runtime. Empty until the owner generates the key on the release
- * machine and a reviewed change adds its public half; with no key every signed approval is
- * refused, so the compiled-in runtime stays the only one. The private half never enters this
- * repository, a package or a log.
+ * Keys whose signature admits a runtime. Add a successor in a normal reviewed release before
+ * signing with it; removing a key withdraws every approval it signed. The private half never
+ * enters this repository, a package or a log.
  */
 export const KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS: readonly OpenCodeRuntimeApprovalTrustedKey[] =
-  Object.freeze([]);
+  Object.freeze([Object.freeze({ keyId: OWNER_KEY_ID, publicKeyPem: OWNER_PUBLIC_KEY })]);
 
 export type OpenCodeRuntimeApprovalTrustFailureReason =
   "document-malformed" | "key-untrusted" | "signature-invalid";
