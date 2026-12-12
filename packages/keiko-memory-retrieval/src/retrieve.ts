@@ -551,19 +551,29 @@ function applyStrictRelevanceFloor(
   const minShared = strictMinSharedWords(input.request);
   const profileIds = input.request.standingProfileIds;
   const kept: IncludedMemory[] = [];
-  const omitted: OmittedMemory[] = [];
   const below: IncludedMemory[] = [];
   for (const entry of ranked) {
     const semantic = entry.subscores.semantic > 0 && profileIds?.has(entry.memoryId) !== true;
     if (semantic || sharedWords(input, entry.memoryId) >= minShared) kept.push(entry);
     else below.push(entry);
   }
+  return withRequestedCompanions(kept, below, input);
+}
+
+// Below-threshold entries stay out unless the question asks for a companion decision of a kept one.
+function withRequestedCompanions(
+  kept: readonly IncludedMemory[],
+  below: readonly IncludedMemory[],
+  input: CompanionInput,
+): ThresholdStep {
   const companions = requestedCompanions(kept, below, input);
+  const omitted: OmittedMemory[] = [];
+  const ranked = [...kept];
   for (const entry of below) {
-    if (companions.has(entry.memoryId)) kept.push(entry);
+    if (companions.has(entry.memoryId)) ranked.push(entry);
     else omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
   }
-  return { ranked: kept, omitted };
+  return { ranked, omitted };
 }
 
 // "What else did I choose?" asks for the decisions the person stated together with the one the
@@ -595,10 +605,15 @@ function decisionSources(record: MemoryRecord | undefined): readonly string[] {
   return record.provenance.sourceMessageIds ?? [];
 }
 
+interface CompanionInput {
+  readonly request: MemoryRetrievalRequest;
+  readonly candidates: ReadonlyMap<MemoryId, MemoryRecord>;
+}
+
 function requestedCompanions(
   kept: readonly IncludedMemory[],
   below: readonly IncludedMemory[],
-  input: StrictFloorInput,
+  input: CompanionInput,
 ): ReadonlySet<MemoryId> {
   const companions = new Set<MemoryId>();
   if (below.length === 0 || !asksForCompanion(input.request.queryText)) {
@@ -639,7 +654,7 @@ function applyRelevanceFloor(
     return { ranked, omitted: [] };
   }
   const kept: IncludedMemory[] = [];
-  const omitted: OmittedMemory[] = [];
+  const below: IncludedMemory[] = [];
   for (const entry of ranked) {
     // relevance/semantic/graph are the query-derived subscores, so a zero across all three means
     // "this turn does not touch that memory". pinned and correction are NOT query-derived — the
@@ -657,12 +672,15 @@ function applyRelevanceFloor(
       entry.subscores.semantic === 0 &&
       entry.subscores.graph === 0
     ) {
-      omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
+      below.push(entry);
       continue;
     }
     kept.push(entry);
   }
-  return { ranked: kept, omitted };
+  return withRequestedCompanions(kept, below, {
+    request,
+    candidates: new Map(candidates.map((record) => [record.id, record])),
+  });
 }
 
 function requestWithSemanticFloor(

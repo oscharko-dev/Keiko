@@ -11,6 +11,7 @@ import {
   buildEdge,
   buildRecord,
   memoryId,
+  projectScope,
   userScope,
   type BuildRecordOptions,
 } from "./_support.js";
@@ -355,6 +356,29 @@ describe("retrieveMemoryContext with the strict relevance floor", () => {
       expect(ids(row.plain, [named, companion])).toEqual(["named"]);
       // A decision from another message is not a companion.
       expect(ids(row.ask, [named, decision("companion", row.companion, "message-2")])).toEqual([
+        "named",
+      ]);
+      // Neither a decision in another scope nor a non-decision from the same message is one.
+      const bothScopes = (records: readonly MemoryRecord[], strictFloor: boolean): string[] =>
+        included(
+          strict(row.ask, {
+            maxIncluded: 3,
+            scopes: [userScope(), projectScope()],
+            strictRelevanceFloor: strictFloor,
+          }),
+          records,
+        );
+      const elsewhere = { ...companion, scope: projectScope() };
+      const note = { ...companion, type: "preference" as const };
+      for (const strictFloor of [true, false]) {
+        expect(bothScopes([named, elsewhere], strictFloor)).toEqual(["named"]);
+        expect(bothScopes([named, note], strictFloor)).toEqual(["named"]);
+      }
+      // Lexical recall without the strict floor admits it the same way.
+      const lexical = (records: readonly MemoryRecord[]): string[] =>
+        included(strict(row.ask, { maxIncluded: 3, strictRelevanceFloor: false }), records);
+      expect(lexical([named, companion])).toEqual(["named", "companion"]);
+      expect(lexical([named, decision("companion", row.companion, "message-2")])).toEqual([
         "named",
       ]);
     },
