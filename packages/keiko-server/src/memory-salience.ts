@@ -79,7 +79,12 @@ import {
   SENSITIVE_MEMORY_REJECTION_REASON,
   type MemoryCaptureSuppressionReason,
 } from "./memory-capture-policy.js";
-import { applyLearnedSupersession, isReplaceable, type SeenFact } from "./memory-learned-facts.js";
+import {
+  applyLearnedSupersession,
+  isReplaceable,
+  type SeenFact,
+  type SharedSourceReader,
+} from "./memory-learned-facts.js";
 import {
   logLearnedDrop,
   logLearnedExtraction,
@@ -430,12 +435,20 @@ function duplicateReplacer(
   vault: MemoryVaultStore,
   trace: LearningTrace,
   onDecision: SettledDecision,
+  readShared: SharedSourceReader,
 ): (record: MemoryRecord, duplicateOf: MemoryId) => MemoryRecord | undefined {
   return (record, duplicateOf) => {
     const seenFact = trace.seen.get(duplicateOf);
     if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
     const change = "validity-changed";
-    const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact, change);
+    const applied = applyLearnedSupersession(
+      vault,
+      record,
+      duplicateOf,
+      seenFact,
+      change,
+      readShared,
+    );
     if (applied.superseded !== undefined) onDecision("superseded");
     return applied.record;
   };
@@ -446,12 +459,38 @@ type SettledDecision = (
   confirmingSource?: ConfirmingSourceOutcome,
 ) => void;
 
+// When the Vault cannot tell which messages link a decision to the companions stated with it, every
+// message counts as linked, so none gives way before the others. The failure is reported and the
+// turn's other facts still settle.
+function sharedSourceReader(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  trace: LearningTrace,
+): SharedSourceReader {
+  return (scope, sourceMessageIds, excludedIds) => {
+    try {
+      return new Set(vault.listSharedSourceMessageIds(scope, sourceMessageIds, excludedIds));
+    } catch (error: unknown) {
+      emitSalienceFailureDiagnostic(
+        deps,
+        trace.correlationId,
+        "memory.salience.capture",
+        "memory-salience.sharedSourceReader",
+        error,
+      );
+      return new Set(sourceMessageIds);
+    }
+  };
+}
+
 function noveltyOptions(
+  deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   relation: LearnedFactRelation,
   trace: LearningTrace,
   onDecision: SettledDecision,
 ): NoveltyInsertOptions {
+  const readShared = sharedSourceReader(deps, vault, trace);
   const { seen } = trace;
   // The person may forget the turn while its embedding is computed.
   const refusedSinceStart = (record: MemoryRecord): MemoryCaptureSuppressionReason | null =>
@@ -467,7 +506,7 @@ function noveltyOptions(
     onDecision(counted ? "confirmed" : "merged", recordConfirmingSource(vault, id, trace));
   };
   const common = { signal: trace.signal, refusedSinceStart, confirmDuplicate };
-  const replaceDuplicate = duplicateReplacer(vault, trace, onDecision);
+  const replaceDuplicate = duplicateReplacer(vault, trace, onDecision, readShared);
   if (relation.kind === "same-unconfirmed") {
     return { ...common, onlyConfirm: true, replaceDuplicate };
   }
@@ -482,6 +521,7 @@ function noveltyOptions(
         relation.memoryId,
         seen.get(relation.memoryId),
         relation.basis,
+        readShared,
       );
       if (applied.superseded !== undefined) onDecision("superseded");
       return applied.record;
@@ -662,7 +702,7 @@ async function persistCandidate(
     deps,
     vault,
     admission.record,
-    noveltyOptions(vault, outcome.relation, trace, (settled, source) => {
+    noveltyOptions(deps, vault, outcome.relation, trace, (settled, source) => {
       decision = settled;
       confirmingSource = source;
     }),
