@@ -312,17 +312,9 @@ export function createProductionOpenCodeBackend(
       : undefined;
   const safeActivityProjection = input.safeActivityProjection ?? directory?.projection;
   if (safeActivityProjection === undefined) throw new TypeError("safe-activity-projection-missing");
-  const startupMemoryAdmission =
-    input.portable.target === "linux-x64" || input.createSupervisor !== undefined
-      ? undefined
-      : new NativeRuntimeStartupMemoryAdmission({
-          physicalBytes: totalmem(),
-          availableBytes: process.availableMemory,
-          activityLog: input.activityLog ?? processServerLogSink(),
-        });
   return Object.freeze({
     toolProfile,
-    startupMemoryAdmission,
+    startupMemoryAdmission: nativeHostMemoryAdmission(input),
     safeActivityProjection,
     scopeSafeActivityProjection: directory?.forWorkbench,
     createRun: (run: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
@@ -334,6 +326,18 @@ export function createProductionOpenCodeBackend(
         diagnostics: input.diagnostics,
       });
     },
+  });
+}
+
+function nativeHostMemoryAdmission(
+  input: ProductionOpenCodeBackendInput,
+): NativeRuntimeStartupMemoryAdmission | undefined {
+  if (input.portable.target === "linux-x64" || input.createSupervisor !== undefined)
+    return undefined;
+  return new NativeRuntimeStartupMemoryAdmission({
+    physicalBytes: totalmem(),
+    availableBytes: () => process.availableMemory(),
+    activityLog: input.activityLog ?? processServerLogSink(),
   });
 }
 
