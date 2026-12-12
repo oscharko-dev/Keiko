@@ -2526,6 +2526,9 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // A person opened a file of a Workbench diff in the Editor from its header. The closed surface
   // and whether the Editor took it only, never the path.
   "file-opened-in-editor",
+  // Another window (a Chat answer) handed the Workbench a draft for a new task; the composer took
+  // it alone or after the person's own words. Whether it appended only, never the text.
+  "task-seeded",
   // An unpaired window held one of its secondary notices: the run status sentence names the
   // missing pairing once instead of every surface reporting its own failure. Closed notice only
   // (#3880).
@@ -2808,6 +2811,7 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly surface: ClientCodingWorkbenchDiffSurface;
       readonly opened: boolean;
     }
+  | { readonly interaction: "task-seeded"; readonly appended: boolean }
   | { readonly interaction: "notice-held"; readonly notice: ClientCodingWorkbenchHeldNotice }
   | {
       readonly interaction: "run-identity-observed";
@@ -2930,6 +2934,7 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
     surface: (value) => isSetMember(value, CODING_WORKBENCH_DIFF_SURFACE_SET),
     opened: (value) => typeof value === "boolean",
   },
+  "task-seeded": { appended: (value) => typeof value === "boolean" },
   "notice-held": { notice: (value) => isSetMember(value, CODING_WORKBENCH_HELD_NOTICE_SET) },
   "run-identity-observed": {
     modelReported: (value) => typeof value === "boolean",

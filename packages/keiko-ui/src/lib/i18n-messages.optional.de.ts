@@ -5582,6 +5582,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Zugriff auf die Zwischenablage fehlgeschlagen. Wähle die Antwort manuell aus und kopiere sie.",
   "chat.copy.copied": "Kopiert",
   "chat.copy.message": "Antwort kopieren",
+  "chat.answer.startCodingTask": "Coding-Aufgabe aus dieser Antwort starten",
   "chat.regenerate.cancelled": "Regenerierung abgebrochen",
   "chat.regenerate.running": "Antwort wird neu generiert",
   "chat.regenerate.cancel": "Regenerierung abbrechen",

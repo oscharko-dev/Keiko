@@ -32,6 +32,8 @@ interface WindowProps {
   readonly activationTrigger?: string | undefined;
   readonly leftRun?: string | undefined;
   readonly onLeftRun?: (runId: string | undefined) => void;
+  readonly taskSeed?: { readonly id: string; readonly text: string } | undefined;
+  readonly onTaskSeedHandled?: () => void;
 }
 
 const windowRendered = vi.hoisted(() => vi.fn<(props: WindowProps) => void>());
@@ -605,6 +607,23 @@ describe("CodingWorkbenchWindowHost", () => {
       targetBranch: undefined,
       targetBranchRoot: undefined,
     });
+  });
+
+  it("hands a Chat answer to the window as a task seed and clears it once taken", () => {
+    windowRendered.mockClear();
+    const context = renderHost({ taskSeed: "Rename the helper", taskSeedId: "seed:1" });
+    const props = windowRendered.mock.calls.at(-1)?.[0];
+    expect(props?.taskSeed).toEqual({ id: "seed:1", text: "Rename the helper" });
+    props?.onTaskSeedHandled?.();
+    expect(context.updateCfg).toHaveBeenCalledWith({ taskSeed: undefined, taskSeedId: undefined });
+  });
+
+  it("passes no task seed for a missing, empty or unidentified seed", () => {
+    for (const cfg of [{}, { taskSeed: "", taskSeedId: "seed:2" }, { taskSeed: "text" }]) {
+      windowRendered.mockClear();
+      renderHost(cfg);
+      expect(windowRendered.mock.calls.at(-1)?.[0]?.taskSeed).toBeUndefined();
+    }
   });
 
   it("routes onOpenGit through openWindow with the derived Git target", () => {

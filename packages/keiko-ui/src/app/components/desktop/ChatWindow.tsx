@@ -100,6 +100,7 @@ import { MarkdownSkillControl } from "./skills/MarkdownSkillControl";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
 import { AnswerCopyButton } from "./AnswerCopyButton";
+import { StartCodingTaskButton } from "./codingTaskHandoff";
 import KeikoSelect from "./KeikoSelect";
 import { requestGatewayModelCatalogRefresh } from "./widgets/shared/gatewaySetupBus";
 import {
@@ -1080,6 +1081,10 @@ function ChatBubbleFooterActions({
         }
         citationCeiling={groundedCitationCeiling(message.groundedAnswer)}
         grounded={message.groundedAnswer !== undefined}
+      />
+      <StartCodingTaskButton
+        text={answerReadingText(message)}
+        label={t("chat.answer.startCodingTask")}
       />
       {canCollapse ? (
         <button

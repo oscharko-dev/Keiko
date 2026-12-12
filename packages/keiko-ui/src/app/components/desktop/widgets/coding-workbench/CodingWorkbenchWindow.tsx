@@ -161,6 +161,12 @@ import {
 } from "../../hooks/useRepositoryBranchState";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
+import {
+  useCodingWorkbenchTaskSeed,
+  type CodingWorkbenchTaskSeed,
+} from "./codingWorkbenchTaskSeed";
+
+export type { CodingWorkbenchTaskSeed } from "./codingWorkbenchTaskSeed";
 import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import {
   PanelTitle,
@@ -1310,6 +1316,8 @@ export function CodingWorkbenchWindow({
   leftRun,
   onLeftRun,
   onOpenEditorFile,
+  taskSeed,
+  onTaskSeedHandled,
 }: {
   /** The Workbench window's own id, which keys its private composer draft. */
   readonly draftKey?: string | undefined;
@@ -1336,6 +1344,9 @@ export function CodingWorkbenchWindow({
   /** Opens a file of the run's workspace in the Editor; a diff's file header uses it. */
   readonly onOpenEditorFile?:
     ((request: OpenEditorFileRequest) => OpenEditorFileResult) | undefined;
+  /** A draft another window handed over (a Chat answer); it fills the composer once. */
+  readonly taskSeed?: CodingWorkbenchTaskSeed | undefined;
+  readonly onTaskSeedHandled?: (() => void) | undefined;
 }): ReactNode {
   const workspaceContext = useOptionalActiveWorkspace();
   const activeWorkspace = workspaceContext ?? EMPTY_WORKSPACE;
@@ -1345,6 +1356,7 @@ export function CodingWorkbenchWindow({
   });
   useCodingWorkbenchIdentityEvidence(runtimeState);
   const [draftIntent, setDraftIntent] = useWorkbenchComposerDraft(draftKey);
+  useCodingWorkbenchTaskSeed(taskSeed, draftIntent, setDraftIntent, onTaskSeedHandled);
   const activeRunConflict = useActiveRunConflictNotice({
     state: runtimeState,
     taskIntent: draftIntent,

@@ -5307,6 +5307,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.copy.failedStatus": "Clipboard access failed. Select the answer manually and copy it.",
   "chat.copy.copied": "Copied",
   "chat.copy.message": "Copy answer",
+  "chat.answer.startCodingTask": "Start a coding task from this answer",
   "chat.regenerate.cancelled": "Regeneration cancelled",
   "chat.regenerate.running": "Regenerating response",
   "chat.regenerate.cancel": "Cancel regeneration",

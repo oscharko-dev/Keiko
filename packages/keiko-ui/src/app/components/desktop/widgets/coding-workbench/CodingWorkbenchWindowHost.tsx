@@ -16,12 +16,35 @@ import {
   type ActiveWorkspaceApi,
 } from "../../context/ActiveWorkspaceContext";
 import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
-import { CodingWorkbenchWindow, type CodingWorkbenchGitTarget } from "./CodingWorkbenchWindow";
+import {
+  CodingWorkbenchWindow,
+  type CodingWorkbenchGitTarget,
+  type CodingWorkbenchTaskSeed,
+} from "./CodingWorkbenchWindow";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import {
   ConnectorWindowsProvider,
   useWorkspaceConnectorWindows,
 } from "../../connector-windows-context";
+
+/** A draft another window handed over (Chat), consumed once and never persisted. */
+function taskSeedOf(cfg: WindowCfgRecord): CodingWorkbenchTaskSeed | undefined {
+  const { taskSeed, taskSeedId } = cfg;
+  return typeof taskSeed === "string" && taskSeed.trim() !== "" && typeof taskSeedId === "string"
+    ? { id: taskSeedId, text: taskSeed }
+    : undefined;
+}
+
+/** A new repository choice resets everything chosen for the previous one. */
+function repositorySelectionPatch(repositoryPath: string): WindowCfgRecord {
+  return {
+    repositoryPath: repositoryPath === "" ? undefined : repositoryPath,
+    targetBranch: undefined,
+    targetBranchRoot: undefined,
+    executionLocation: undefined,
+    repositoryPinned: undefined,
+  };
+}
 
 /** Keeps the repository a run works in as this window's own. */
 function pinRepository(context: WindowRenderContext, repositoryPath: string): void {
@@ -264,13 +287,7 @@ export function CodingWorkbenchWindowHost({
           // An empty path is the removal of the window's repository: no repository at all, never a
           // repository named "" that later runs and branch picks would carry along.
           if (repositoryPath === "") forgetRepository();
-          context.updateCfg({
-            repositoryPath: repositoryPath === "" ? undefined : repositoryPath,
-            targetBranch: undefined,
-            targetBranchRoot: undefined,
-            executionLocation: undefined,
-            repositoryPinned: undefined,
-          });
+          context.updateCfg(repositorySelectionPatch(repositoryPath));
         }}
         onSelectBranch={(branch, shownRoot) => {
           context.updateCfg(branchSelectionPatch(branch, root, shownRoot));
@@ -279,6 +296,8 @@ export function CodingWorkbenchWindowHost({
         onSelectLocation={(executionLocation) => context.updateCfg({ executionLocation })}
         onOpenGit={(target) => openGit(context, target)}
         onOpenEditorFile={context.openEditorFile}
+        taskSeed={taskSeedOf(cfg)}
+        onTaskSeedHandled={() => context.updateCfg({ taskSeed: undefined, taskSeedId: undefined })}
       />
     </ConnectorWindowsProvider>
   );

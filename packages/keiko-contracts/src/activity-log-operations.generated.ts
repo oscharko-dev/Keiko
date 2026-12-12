@@ -6813,6 +6813,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "bridge-registration-refused",
           "diff-windowed",
           "file-opened-in-editor",
+          "task-seeded",
           "notice-held",
           "run-identity-observed",
           "delivery-step-shown",

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "468e54bf5daa35f255b2d146dbb08a648d6626a073dc8e391ac5cf08877736b2",
+    "catalogDigest": "cca6f024ed1b2b68c959a072beb0f327e4d9edef111f7b7c91398718765d107e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -7080,6 +7080,7 @@
               "bridge-registration-refused",
               "diff-windowed",
               "file-opened-in-editor",
+              "task-seeded",
               "notice-held",
               "run-identity-observed",
               "delivery-step-shown",
