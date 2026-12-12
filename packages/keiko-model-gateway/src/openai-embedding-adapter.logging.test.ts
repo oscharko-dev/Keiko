@@ -173,7 +173,8 @@ describe("scalar embedding — activity log", () => {
       "embedding.endpoint.strict-shape-memoized",
     ]);
     const retry = eventFor(log.events, "embedding.request.minimal-shape-retry");
-    expect(retry.level).toBe("warn");
+    // The retry below succeeds, so the ladder leaves no warning behind.
+    expect(retry.level).toBe("info");
     expect(retry.status).toBe(400);
     expect(retry.extra).toMatchObject({ reason: "strict-gateway-rejection" });
     expect(retry.extra?.endpointDigest).toMatch(/^[a-f0-9]{64}$/u);

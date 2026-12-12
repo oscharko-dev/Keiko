@@ -823,8 +823,9 @@ async function handleScalarErrorResponse(
   if (isStrictGatewayRejection(dispatched.status) && !strictShapeEndpoints.has(request.endpoint)) {
     log.write(
       activityLogEvent(
+        // A step of the compatibility ladder, not a failure: the rung that ends it reports its own outcome.
         EMBEDDING_REQUEST_MINIMAL_RETRY_OPERATION,
-        embeddingEnvelope(log, "warn", dispatched.status),
+        embeddingEnvelope(log, "info", dispatched.status),
         { endpointDigest, reason: "strict-gateway-rejection" },
       ),
     );
@@ -1296,8 +1297,9 @@ async function handleBatchErrorResponse(
   if (strictRejection && !strictShapeEndpoints.has(request.endpoint)) {
     log.write(
       activityLogEvent(
+        // A step of the compatibility ladder, not a failure: the rung that ends it reports its own outcome.
         EMBEDDING_BATCH_MINIMAL_RETRY_OPERATION,
-        embeddingEnvelope(log, "warn", dispatched.status),
+        embeddingEnvelope(log, "info", dispatched.status),
         { endpointDigest, inputCount, reason: "strict-gateway-rejection" },
       ),
     );
