@@ -87,6 +87,14 @@ describe("model speed trace", () => {
     expect(observeModelText(startModelSpeedTrace(0, 100), 100, 50).firstTokenAt).toBeUndefined();
   });
 
+  it("does not count text from before a long pause again when the answer resumes", () => {
+    let trace = observeModelText(startModelSpeedTrace(0), 4_000, 1_000);
+    trace = observeModelText(trace, 4_004, 12_000);
+    expect(trace.firstTokenAt).toBe(1_000);
+    // One token arrived after an eleven-second pause: a slow rate, not thousands per second.
+    expect(rawTokensPerSecond(trace, 13_000)).toBeLessThan(2);
+  });
+
   it("holds the shown rate still while the text pauses", () => {
     let trace = stream(startModelSpeedTrace(0), 30, 0, 6_000);
     trace = tickModelSpeed(trace, 6_000);

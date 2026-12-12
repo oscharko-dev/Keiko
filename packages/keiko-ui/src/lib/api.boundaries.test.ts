@@ -454,6 +454,29 @@ describe("API BFF boundary helpers", () => {
     expect(withoutListener.onError).not.toHaveBeenCalled();
   });
 
+  it("never passes a malformed model-status notice on", async () => {
+    const request = { chatId: "chat-1", projectPath: "/repo", content: "hi", modelId: "model-a" };
+    for (const data of ["null", "{}", '{"state":"waiting"}', '{"state":"retrying","attempt":2}']) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          Promise.resolve(streamResponse(["event: model-status", `data: ${data}`, ""].join("\n"))),
+        ),
+      );
+      const handlers = {
+        onToken: vi.fn(),
+        onDone: vi.fn(),
+        onError: vi.fn(),
+        onCancelled: vi.fn(),
+        onModelStatus: vi.fn(),
+      };
+      await expect(
+        sendDesktopChatStream(request, new AbortController().signal, handlers),
+      ).rejects.toThrow("invalid event");
+      expect(handlers.onModelStatus).not.toHaveBeenCalled();
+    }
+  });
+
   it("allows explicit capability fallback but preserves ambiguous null-body failures", async () => {
     vi.stubGlobal(
       "fetch",

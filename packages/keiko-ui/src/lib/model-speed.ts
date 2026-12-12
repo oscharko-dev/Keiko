@@ -62,8 +62,14 @@ export function observeModelText(
   const last = trace.samples.at(-1);
   if (!Number.isFinite(chars) || chars <= (last?.chars ?? trace.baselineChars)) return trace;
   const kept = trace.samples.filter((sample) => sample.at >= at - 2 * MODEL_SPEED_WINDOW_MS);
+  // Text from samples that left the window was counted already: the newest of them becomes the
+  // baseline, so an answer resuming after a long pause counts only what it adds.
+  const dropped = trace.samples.length - kept.length;
+  const baselineChars =
+    dropped > 0 ? (trace.samples[dropped - 1]?.chars ?? 0) : trace.baselineChars;
   return {
     ...trace,
+    baselineChars,
     firstTokenAt: trace.firstTokenAt ?? at,
     samples: [...kept, { at, chars }],
   };

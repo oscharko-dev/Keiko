@@ -12,7 +12,7 @@ import { MODEL_SPEED_CHARS_PER_TOKEN } from "@/lib/model-speed";
 import { ModelSpeedIndicator, ModelWaitNotice, ToolWaitNotice } from "./ModelSpeedIndicator";
 import { ModelSpeedThresholdsContext } from "./ModelSpeedThresholdsContext";
 import { useModelSpeed, type ModelSpeedView } from "./useModelSpeed";
-import { runningChatToolExchange } from "./useChatModelProgress";
+import { chatModelStepKey, runningChatToolExchange } from "./useChatModelProgress";
 
 function view(overrides: Partial<ModelSpeedView>): ModelSpeedView {
   return {
@@ -257,5 +257,33 @@ describe("runningChatToolExchange", () => {
     });
     expect(runningChatToolExchange([message([pending])])).toBeUndefined();
     expect(runningChatToolExchange([undefined, message([])])).toBeUndefined();
+  });
+});
+
+describe("chatModelStepKey", () => {
+  function settled(id: string): ChatToolExchange {
+    return {
+      call: { id, name: "mcp_docs_search", arguments: {} },
+      result: { status: "completed" } as ChatToolExchange["result"],
+    };
+  }
+  function message(exchanges: readonly ChatToolExchange[]): ChatMessage {
+    return { toolTranscript: { exchanges } } as unknown as ChatMessage;
+  }
+
+  // Each model step starts at the request or at the tool result before it, so a long tool call
+  // never reads as a slow first token.
+  it("starts a new model step once a tool call has its result", () => {
+    const running = { call: { id: "2", name: "mcp_docs_search", arguments: {} } };
+    const before = chatModelStepKey("chat-1", [message([settled("1"), running])]);
+    const after = chatModelStepKey("chat-1", [message([settled("1"), settled("2")])]);
+    expect(before).not.toBe(after);
+    expect(chatModelStepKey("chat-1", [undefined, message([settled("1"), running])])).toBe(before);
+  });
+
+  it("keeps one step for an answer without tool calls", () => {
+    expect(chatModelStepKey("chat-1", [undefined, undefined])).toBe(
+      chatModelStepKey("chat-1", [message([]), undefined]),
+    );
   });
 });

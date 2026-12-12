@@ -113,7 +113,7 @@ test("says at once that Keiko keeps trying while the gateway is overloaded", asy
   await send(
     chat,
     // A retried test gets its own id, so the provider answers its first calls busy again.
-    `KEIKO_E2E_BUSY id=busy${String(test.info().retry)} times=2 KEIKO_E2E_PACED delay=300 cps=80 chars=480 Check the build.`,
+    `KEIKO_E2E_BUSY id=busy${String(test.info().repeatEachIndex)}r${String(test.info().retry)} times=2 KEIKO_E2E_PACED delay=300 cps=80 chars=480 Check the build.`,
   );
   const notice = chat.getByText("The model service is busy right now. Keiko keeps trying.");
   await expect(notice).toBeVisible({ timeout: 8_000 });

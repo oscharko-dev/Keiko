@@ -398,7 +398,8 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   and non-retryable errors (for example 400) fail at once. The person can always cancel.
 - **Silence bounds protect, they do not ration.** A stream may stay silent for 15 minutes between
   tokens before Keiko calls it hung. MCP calls through Keiko's client wait 15 minutes of silence
-  (progress notifications reset it) up to 30 minutes in total; connecting waits 120 s, listing tools
+  (progress notifications reset it) up to 30 minutes in total (plus an hour for a person to confirm
+  a write the server asks about); connecting and the first tool listing wait 120 s, a later listing
   60 s. OpenCode's MCP start and tool-listing bounds are set to 120 s through its public `mcp.timeout`
   config, never by patching OpenCode. One slow MCP server never holds back another: a Chat turn
   admits the servers that connected within 30 s, and a slower one keeps connecting and joins a

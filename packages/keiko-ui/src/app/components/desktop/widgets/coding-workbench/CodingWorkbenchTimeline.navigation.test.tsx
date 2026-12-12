@@ -8,6 +8,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 
 import { I18nProvider, I18N_STORAGE_KEY, loadLocaleMessages } from "@/lib/i18n";
+import type { CodingWorkbenchAnswers } from "@/lib/codingWorkbenchModelTextReader";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { JumpToLatest, feedRowKeys } from "./CodingWorkbenchJumpToLatest";
@@ -69,16 +70,24 @@ function feedOf(
 function TimelineOf({
   feed,
   active = false,
+  reasoning,
 }: {
   readonly feed: AvailableCodingSafeActivityFeed;
   readonly active?: boolean;
+  readonly reasoning?: CodingWorkbenchAnswers;
 }): ReactNode {
   return (
     <I18nProvider>
       <Timeline
         active={active}
         events={[]}
-        activity={{ status: "live", feed, errorCode: null, retry: vi.fn() }}
+        activity={{
+          status: "live",
+          feed,
+          errorCode: null,
+          retry: vi.fn(),
+          ...(reasoning === undefined ? {} : { reasoning }),
+        }}
         questions={IDLE_QUESTIONS}
       />
     </I18nProvider>
@@ -296,6 +305,40 @@ describe("the model's speed in a run", () => {
     }
     const pill = screen.getByRole("img", { name: /model speed/iu });
     expect(pill.getAttribute("aria-label")).toMatch(/First text after 3 s/u);
+  });
+
+  it("does not read a long reasoning fetched on opening it as new model text", () => {
+    vi.useFakeTimers();
+    const thinking: CodingSafeActivityMessage = {
+      ...answer(""),
+      segments: [],
+      reasoning: { text: "r".repeat(200), truncated: false },
+      fullReasoning: { length: 40_000, truncated: false },
+    };
+    const feed = feedOf([], [userMessage("msg-1"), thinking]);
+    const { rerender } = render(<TimelineOf feed={feed} active />);
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    // The person opens the reasoning: its earlier pages arrive, but the model said nothing new.
+    for (const length of [10_000, 20_000, 40_000]) {
+      const read: CodingWorkbenchAnswers = new Map([
+        [
+          "msg-2",
+          {
+            text: "r".repeat(length),
+            complete: length === 40_000,
+            truncated: false,
+            failed: false,
+          },
+        ],
+      ]);
+      rerender(<TimelineOf feed={feed} active reasoning={read} />);
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+    }
+    expect(screen.queryByRole("img", { name: /model speed/iu })).toBeNull();
   });
 
   it("shows no speed for a run that no longer generates", () => {

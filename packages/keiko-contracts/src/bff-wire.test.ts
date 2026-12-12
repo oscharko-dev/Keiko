@@ -580,6 +580,24 @@ describe("desktop chat BFF wire contracts", () => {
     expect(isDesktopChatStreamEvent({ event: "token", data: { text: 1 } })).toBe(false);
   });
 
+  // Owner decision 2026-12-12: the model-status notice is a trust boundary like every frame; only
+  // its two closed states with no other data pass.
+  it("accepts only a well-formed model-status notice", () => {
+    for (const state of ["retrying", "recovered"]) {
+      expect(isDesktopChatStreamEvent({ event: "model-status", data: { state } })).toBe(true);
+    }
+    for (const data of [
+      null,
+      {},
+      "retrying",
+      { state: "waiting" },
+      { state: 1 },
+      { state: "retrying", attempt: 2 },
+    ]) {
+      expect(isDesktopChatStreamEvent({ event: "model-status", data })).toBe(false);
+    }
+  });
+
   it("pins terminal SSE events as an exhaustive subset", () => {
     const terminal: Record<DesktopChatStreamTerminalEvent["event"], true> = {
       done: true,

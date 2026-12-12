@@ -26,10 +26,27 @@ export function runningChatToolExchange(
 }
 
 /**
- * What the Chat's live turn shows: the model's speed for the whole answer, and while a tool call
+ * The model step a live Chat turn is in: each tool result starts a new one, so the first-text time
+ * and the wait notice count from the request or from the tool result before the step, never across
+ * a tool call's own wait.
+ */
+export function chatModelStepKey(
+  chatKey: string,
+  messages: readonly (ChatMessage | undefined)[],
+): string {
+  const transcript = messages.find(
+    (message) => message?.toolTranscript !== undefined,
+  )?.toolTranscript;
+  const settled =
+    transcript?.exchanges.filter((exchange) => exchange.result !== undefined).length ?? 0;
+  return `${chatKey}:step:${String(settled)}`;
+}
+
+/**
+ * What the Chat's live turn shows: the model's speed for its current step, and while a tool call
  * (an MCP server, a connector) runs, that call's name and how long it has taken. The call is measured
- * on its own trace, so the model's measurement goes on unbroken and a slow MCP server never reads as
- * a slow model.
+ * on its own trace and the model's next step starts at its result, so a slow MCP server never reads
+ * as a slow model.
  */
 export function useChatModelProgress(input: {
   readonly live: boolean;
@@ -44,12 +61,11 @@ export function useChatModelProgress(input: {
 } {
   const t = useOptionalWidgetTranslate();
   const { live, measuring, chatKey, messages, streamingAssistantMessage } = input;
-  const exchange = live
-    ? runningChatToolExchange([streamingAssistantMessage, messages.at(-1)])
-    : undefined;
+  const turn = [streamingAssistantMessage, messages.at(-1)];
+  const exchange = live ? runningChatToolExchange(turn) : undefined;
   const modelSpeed = useModelSpeed({
     active: measuring,
-    answerKey: chatKey,
+    answerKey: chatModelStepKey(chatKey, turn),
     chars: streamingAssistantMessage?.content.length ?? 0,
   });
   const toolWait = useModelSpeed({

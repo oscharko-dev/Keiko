@@ -4182,6 +4182,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     const wasInFlight = isInFlight(sendStatusRef.current);
     sendStatusRef.current = next;
     setSendStatus(next);
+    // A retry notice belongs to the request that saw it; no later request inherits it.
+    if (!isInFlight(next)) setModelServiceRetrying(false);
     if (!wasInFlight || isInFlight(next)) return;
     for (const release of sendSlotWaitersRef.current) release();
     sendSlotWaitersRef.current.clear();

@@ -40,6 +40,7 @@ import {
   resetModelRequestCache,
   sendDesktopChat,
   sendDesktopChatStream,
+  updateChat,
   uploadConversationAttachment,
 } from "@/lib/api";
 import {
@@ -1818,6 +1819,57 @@ describe("useChatSession bootstrap", () => {
     act(() => {
       result.current.cancelSend();
     });
+  });
+
+  // A retry notice belongs to the request that saw it: after a cancelled, retried stream, the next
+  // request (here a buffered one, which never builds stream handlers) starts without it.
+  it("forgets a cancelled request's retry notice before the next request", async () => {
+    vi.mocked(fetchModels).mockResolvedValue({
+      models: [model({ id: "chat-live" }), model({ id: "chat-buffered", streaming: false })],
+    });
+    vi.mocked(fetchProjects).mockResolvedValue({ projects: [project("/repo")] });
+    vi.mocked(fetchChats).mockResolvedValue({ chats: [chat({ id: "chat-live-id" })] });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+    let live: StreamHandlers | undefined;
+    vi.mocked(sendDesktopChatStream).mockImplementation((_input, signal, handlers) => {
+      live = handlers;
+      return new Promise((resolve) =>
+        signal.addEventListener(
+          "abort",
+          () => {
+            handlers.onCancelled();
+            resolve();
+          },
+          { once: true },
+        ),
+      );
+    });
+    vi.mocked(sendDesktopChat).mockImplementation(() => new Promise(() => undefined));
+    vi.mocked(updateChat).mockImplementation((id, patch) =>
+      Promise.resolve({ chat: chat({ id, selectedModel: patch.selectedModel ?? "chat-live" }) }),
+    );
+    const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+    await waitFor(() => expect(result.current.activeProject?.path).toBe("/repo"));
+    act(() => result.current.setSelectedModel("chat-live"));
+    act(() => {
+      void result.current.sendMessage({ text: "Summarize the repository." });
+    });
+    await waitFor(() => expect(live).toBeDefined());
+    act(() => {
+      live?.onModelStatus?.("retrying");
+    });
+    expect(result.current.modelServiceRetrying).toBe(true);
+    act(() => {
+      result.current.cancelSend();
+    });
+    await waitFor(() => expect(result.current.sendStatus).toBe("cancelled"));
+    act(() => result.current.setSelectedModel("chat-buffered"));
+    act(() => {
+      void result.current.sendMessage({ text: "And the tests?" });
+    });
+    await waitFor(() => expect(vi.mocked(sendDesktopChat)).toHaveBeenCalled());
+    expect(result.current.sendStatus).toBe("contacting");
+    expect(result.current.modelServiceRetrying).toBe(false);
   });
 
   // #4667: an answer still arriving for a removed project's chat is stopped by the session that
