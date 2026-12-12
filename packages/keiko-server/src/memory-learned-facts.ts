@@ -98,7 +98,7 @@ export function withRetainedFactState(
   record: MemoryRecord,
   predecessor: MemoryRecord,
   basis: "details-added" | "validity-changed",
-  linked: ReadonlySet<string> = new Set(),
+  linked: () => ReadonlySet<string> = () => new Set(),
 ): MemoryRecord {
   const validUntil =
     basis === "details-added"
@@ -169,13 +169,14 @@ function successorDetailSources(
 // The source messages that the provenance contract admits. The message the decision was first
 // learned from stays, the message this write rests on stays, and so does each message that
 // supplied a detail the record keeps, since it ties the decision to the others stated there
-// (#4684). Of the rest the oldest give way first, a message a live companion also rests on last.
-// Both lists come from records the Vault already validated and a decision names at most two
-// detail sources, so the combined list always fits.
+// (#4684). Of the rest the oldest give way first, a message a live companion also rests on last;
+// which messages those are is read only when one has to give way. Both lists come from records the
+// Vault already validated and a decision names at most two detail sources, so the combined list
+// always fits.
 function withCombinedSources(
   record: MemoryRecord,
   predecessor: MemoryRecord,
-  linked: ReadonlySet<string>,
+  linked: () => ReadonlySet<string>,
 ): MemoryRecord["provenance"] {
   const details = successorDetailSources(record, predecessor);
   const { detailSources: _own, ...base } = record.provenance;
@@ -191,14 +192,17 @@ function withCombinedSources(
   const rest = combined.filter(
     (id, index) => id !== original && combined.lastIndexOf(id) === index,
   );
+  const named = details.length === 0 ? {} : { detailSources: details };
+  const whole = { ...base, sourceMessageIds: [original, ...rest], ...named };
+  if (validateMemoryProvenance(whole).ok) return whole;
   const fixed = new Set([...reserved, ...own]);
   const unfixed = rest.filter((id) => !fixed.has(id));
+  const links = linked();
   const droppable = [
-    ...unfixed.filter((id) => !linked.has(id)),
-    ...unfixed.filter((id) => linked.has(id)),
+    ...unfixed.filter((id) => !links.has(id)),
+    ...unfixed.filter((id) => links.has(id)),
   ];
-  const named = details.length === 0 ? {} : { detailSources: details };
-  for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
+  for (let dropped = 1; dropped <= droppable.length; dropped += 1) {
     const gone = new Set(droppable.slice(0, dropped));
     const sourceMessageIds = [original, ...rest.filter((id) => !gone.has(id))];
     const provenance = { ...base, sourceMessageIds, ...named };
@@ -227,15 +231,33 @@ export function withKeptDetailSources(
   return validateMemoryProvenance(provenance).ok ? { ...record, provenance } : record;
 }
 
-// The messages the predecessor rests on that another live memory in the scope also rests on.
+/**
+ * Reads which of a scope's source messages another live decision also rests on, leaving out the
+ * excluded memories. A caller that cannot afford a failed read reports it and counts every message
+ * as linked, so none gives way before the others.
+ */
+export type SharedSourceReader = (
+  scope: MemoryRecord["scope"],
+  sourceMessageIds: readonly string[],
+  excludedIds: readonly MemoryId[],
+) => ReadonlySet<string>;
+
+function vaultSharedSources(vault: MemoryVaultStore): SharedSourceReader {
+  return (scope, sourceMessageIds, excludedIds) =>
+    new Set(vault.listSharedSourceMessageIds(scope, sourceMessageIds, excludedIds));
+}
+
+// The messages the predecessor rests on that another live decision in the scope also rests on.
 function linkedSources(
-  vault: MemoryVaultStore,
+  readShared: SharedSourceReader,
   record: MemoryRecord,
   predecessor: MemoryRecord,
-): ReadonlySet<string> {
-  const sources = predecessor.provenance.sourceMessageIds ?? [];
-  const excluded = [predecessor.id, record.id];
-  return new Set(vault.listSharedSourceMessageIds(predecessor.scope, sources, excluded));
+): () => ReadonlySet<string> {
+  return () =>
+    readShared(predecessor.scope, predecessor.provenance.sourceMessageIds ?? [], [
+      predecessor.id,
+      record.id,
+    ]);
 }
 
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
@@ -246,6 +268,7 @@ export function applyLearnedSupersession(
   predecessorId: MemoryId,
   seen: SeenFact | undefined,
   basis?: FactChangeBasis,
+  readShared: SharedSourceReader = vaultSharedSources(vault),
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
   if (seen === undefined || !isReplaceable(predecessor)) {
@@ -259,7 +282,12 @@ export function applyLearnedSupersession(
   }
   const successor =
     basis === "details-added" || basis === "validity-changed"
-      ? withRetainedFactState(record, predecessor, basis, linkedSources(vault, record, predecessor))
+      ? withRetainedFactState(
+          record,
+          predecessor,
+          basis,
+          linkedSources(readShared, record, predecessor),
+        )
       : withKeptDetailSources(record, predecessor);
   return supersedeMemoryFact(vault, successor, predecessor, seen);
 }

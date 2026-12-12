@@ -1627,10 +1627,10 @@ function buildStore(db: DatabaseSync, opts: ResolvedOptions): MemoryVaultStore {
     ...buildTombstoneAndAccessOps(db, opts),
     recordConfirmingSource: (id, sourceMessageId): MemoryConfirmingSourceOutcome =>
       withSidecarHardening(opts, () =>
-        appendConfirmingSourceRow(db, id, sourceMessageId, opts.cipher),
+        appendConfirmingSourceRow(db, id, sourceMessageId, opts.cipher, opts.now()),
       ),
     listSharedSourceMessageIds: (scope, sourceMessageIds, excludedIds): readonly string[] =>
-      listSharedSourceRows(db, scope, sourceMessageIds, excludedIds),
+      listSharedSourceRows(db, scope, sourceMessageIds, excludedIds, opts.now()),
     recordLearnedConfirmation: (id, conversationId, position, nowMs): boolean =>
       withSidecarHardening(opts, () =>
         recordLearnedConfirmationRows(db, id, conversationId, position, nowMs),

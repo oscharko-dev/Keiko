@@ -939,7 +939,7 @@ completed.
 In `memory.learn.relation`, `confirmingSource` says, for a decision said again in a new message and
 confirmed, what became of that message among the decision's sources (a `refused` relation for a
 decision changed while the turn was learned writes no source and carries none): `recorded`, `recorded-evicting` (the oldest source that is
-neither the first, a detail's, nor one a live companion memory also rests on gave way), or why it
+neither the first, a detail's, nor one a live, unexpired companion decision also rests on gave way), or why it
 stayed out (`missing`, `no-sources`,
 `already-present`, `changed`, `refused`).
 `memory.retrieval.decision-details` counts decisions whose comparison or reason fitted in the

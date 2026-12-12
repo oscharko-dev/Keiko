@@ -92,7 +92,21 @@ function endsNegation(words: readonly string[], index: number): boolean {
 }
 
 function wordsOf(clause: string): readonly string[] {
-  return (clause.match(WORD_RE) ?? []).map((word) => word.toLowerCase());
+  return lowerWords(clause.match(WORD_RE) ?? [], clause);
+}
+
+// In a text written all in capitals ("I CHOSE CORK OVER FELT AND IT WAS CHEAP") capitals mark no
+// name, so every word is read in lower case.
+function lowerWords(words: readonly string[], text: string): readonly string[] {
+  return /\p{Ll}/u.test(text) ? words.map(lowerWord) : words.map((word) => word.toLowerCase());
+}
+
+// An all-capital word that reads like a pronoun ("IT support") is a name: it keeps its capitals, so
+// it never opens a clause.
+function lowerWord(word: string): string {
+  const lower = word.toLowerCase();
+  const name = word.length > 1 && word !== lower && word === word.toUpperCase();
+  return name && CLAUSE_STARTS.has(lower) ? word : lower;
 }
 
 function negatedClause(words: readonly string[]): boolean {
@@ -124,7 +138,7 @@ const OPTION_TOKEN_RE = /[\p{L}\p{N}'’-]+|,/gu;
 const LIST_COMMA = ",";
 
 function optionTokensOf(segment: string): readonly string[] {
-  return (segment.match(OPTION_TOKEN_RE) ?? []).map((word) => word.toLowerCase());
+  return lowerWords(segment.match(OPTION_TOKEN_RE) ?? [], segment);
 }
 
 // A purpose ("over felt for the walls") belongs to the option before it, and a list of rejected
@@ -145,6 +159,7 @@ function nextSide(side: OptionSide, words: readonly string[], index: number): Op
   const word = words[index] ?? "";
   if (ALTERNATIVE_MARKERS.has(word)) return "rejected";
   if (side === "chosen") return side;
+  if (opensFrontedChoice(words, index)) return "chosen";
   if (side === "purpose" && continuesList(words, index)) return "rejected";
   if (!endsOption(words, index)) return side;
   return side === "rejected" && PURPOSE_WORDS.has(word) ? "purpose" : "chosen";
@@ -182,6 +197,24 @@ function opensClause(words: readonly string[], index: number): boolean {
   if (words[index] !== LIST_COMMA) return CLAUSE_STARTS.has(next);
   if (!ALTERNATIVE_MARKERS.has(words[0] ?? "") || RELATIVE_WORDS.has(next)) return false;
   return CLAUSE_STARTS.has(next) || INVERTED_SUBJECTS.has(words[index + 2] ?? "");
+}
+
+// After a fronted alternative the choice starts where a clause with its own subject does, after a
+// purpose too and with or without a comma ("Instead of felt for the walls, I chose wool", "Instead
+// of felt I chose wool", "Statt Filz für die Wände nehme ich Wolle"). Inside a relative clause about
+// the rejected option ("…, den ich im Keller habe") a subject starts nothing.
+function opensFrontedChoice(words: readonly string[], index: number): boolean {
+  if (!ALTERNATIVE_MARKERS.has(words[0] ?? "")) return false;
+  const word = words[index] ?? "";
+  if (word === LIST_COMMA || LIST_JOINS.has(word)) return opensClause(words, index);
+  const opens = CLAUSE_STARTS.has(word) || INVERTED_SUBJECTS.has(words[index + 1] ?? "");
+  // Read only where a subject is found, so a long rejected option stays linear.
+  return opens && !insideRelativeClause(words, index);
+}
+
+function insideRelativeClause(words: readonly string[], index: number): boolean {
+  const comma = words.lastIndexOf(LIST_COMMA, index - 1);
+  return comma >= 0 && RELATIVE_WORDS.has(words[comma + 1] ?? "");
 }
 
 function endsOption(words: readonly string[], index: number): boolean {

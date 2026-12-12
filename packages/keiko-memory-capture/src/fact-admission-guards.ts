@@ -194,8 +194,8 @@ export function ruleAnnouncementTopic(evidence: string): readonly string[] | und
 // stem's ending tells which (see NOUN_STEM_READINGS), only that nominative is accepted, so neither an
 // echoed dative ("Feiertagen") nor a singular ("Vorlage") passes. Where common nouns of both kinds
 // share the ending ("Berichte" and "Nachrichten", "Regeln" and "Mitteln"), the words cannot tell, so
-// the model's noun stands if it is one of the two. The topic names many things either way, so a rule
-// about it must speak of many (see isDativePluralTopic).
+// a rule keeps the person's own wording of the topic (see ruleTopicAsSaid). The topic names many
+// things either way, so a rule about it must speak of many (see isDativePluralTopic).
 const DATIVE_PLURAL_POSSESSIVES: Readonly<Record<string, string>> = { meinen: "meine" };
 const UNCHANGED_DATIVE_PLURAL_RE = /(?:ungen|heiten|keiten|schaften|ionen|täten|innen|s)$/u;
 
@@ -261,9 +261,38 @@ function nominativePluralNoun(dative: string, named: string | undefined): string
   if (named === undefined || !target.endsWith("n")) return undefined;
   const stem = target.slice(0, -1);
   const reading = nounStemReading(stem);
-  const nominatives =
-    reading === "either" ? [stem, target] : [reading === "plural" ? stem : target];
-  return nominatives.includes(named.normalize("NFC").toLowerCase()) ? named : undefined;
+  // Where the words cannot tell, no nominative is taken: see ruleTopicAsSaid.
+  if (reading === "either") return undefined;
+  const nominative = reading === "plural" ? stem : target;
+  return named.normalize("NFC").toLowerCase() === nominative ? named : undefined;
+}
+
+// Whether a dative plural may be the nominative plural itself or the dative of an "-e" plural.
+function leavesNominativeOpen(dative: string): boolean {
+  if (UNCHANGED_DATIVE_PLURAL_RE.test(dative) || !dative.endsWith("n")) return false;
+  return nounStemReading(dative.slice(0, -1)) === "either";
+}
+
+/**
+ * The announced dative plural topic as the person said it ("meinen Berichten") where its words
+ * cannot tell the nominative ("Berichte" or "Nachrichten") and the model named one of the two
+ * readings. A rule about it keeps that wording instead of inventing a nominative or echoing the
+ * dative ("Meine Berichten"). `named` are the words the model wrote for the subject.
+ */
+export function ruleTopicAsSaid(
+  evidence: string,
+  named: readonly string[],
+): readonly string[] | undefined {
+  const topic = ruleAnnouncementTopic(evidence);
+  if (topic === undefined || topic.length < 2 || !isDativePluralTopic(evidence)) return undefined;
+  const dative = (topic.at(-1) ?? "").normalize("NFC").toLowerCase();
+  if (!leavesNominativeOpen(dative)) return undefined;
+  const stem = dative.slice(0, -1);
+  const words = topic.slice(1).map((word) => word.normalize("NFC").toLowerCase());
+  const written = named.map((word) => word.normalize("NFC").toLowerCase());
+  const noun = written[words.length - 1];
+  const sameWords = words.slice(0, -1).every((word, index) => word === written[index]);
+  return sameWords && (noun === stem || noun === dative) ? topic : undefined;
 }
 
 /**

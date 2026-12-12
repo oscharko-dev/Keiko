@@ -700,6 +700,70 @@ const STANDS_ALONE_FOLLOWERS: ReadonlySet<string> = new Set([
   "noch",
 ]);
 
+// "cork over both of the choices", "Kork statt der anderen Entscheidungen": a comparison marker
+// before "other" or "both" names the alternatives the named decision was weighed against, never
+// further decisions. Articles, possessives and "of" may stand between them.
+const COMPARISON_MARKERS: ReadonlySet<string> = new Set([
+  "over",
+  "than",
+  "instead",
+  "versus",
+  "vs",
+  "against",
+  "statt",
+  "anstatt",
+  "anstelle",
+  "gegenüber",
+  "gegenueber",
+]);
+const MARKER_GAP_WORDS: ReadonlySet<string> = new Set([
+  "of",
+  "the",
+  "those",
+  "my",
+  "der",
+  "den",
+  "die",
+  "dem",
+  "meinen",
+  "meiner",
+]);
+
+// "over" after a verb it belongs to ("go over the other decisions", "look over both choices")
+// compares nothing: it asks to review them.
+const OVER_VERBS: ReadonlySet<string> = new Set([
+  "go",
+  "goes",
+  "going",
+  "went",
+  "gone",
+  "look",
+  "looks",
+  "looking",
+  "looked",
+  "read",
+  "reading",
+  "talk",
+  "talking",
+  "talked",
+  "think",
+  "thinking",
+  "check",
+  "checking",
+  "pass",
+  "run",
+  "running",
+  "ran",
+]);
+
+function comparedAgainst(words: readonly string[], index: number): boolean {
+  let at = index - 1;
+  while (at >= 0 && MARKER_GAP_WORDS.has(words[at] ?? "")) at -= 1;
+  const marker = words[at] ?? "";
+  if (marker === "over" && OVER_VERBS.has(words[at - 1] ?? "")) return false;
+  return COMPARISON_MARKERS.has(marker);
+}
+
 function standsForDecision(words: readonly string[], index: number): boolean {
   return STANDS_ALONE_FOLLOWERS.has(words[index + 1] ?? "");
 }
@@ -711,6 +775,7 @@ function asksForCompanion(text = ""): boolean {
     (word, index) =>
       COMPANION_REQUEST_WORDS.has(word) ||
       (OTHER_WORDS.has(word) &&
+        !comparedAgainst(words, index) &&
         (namesFurtherDecision(words, index) || (sameMessage && standsForDecision(words, index)))),
   );
 }

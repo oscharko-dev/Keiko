@@ -7,6 +7,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type {
   ConversationId,
@@ -1764,6 +1765,64 @@ describe("learning leaves body-free evidence", () => {
       expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
     },
   );
+  it(
+    "reads which messages link a decision only when one must give way, and survives a failed read",
+    {
+      timeout: 120_000,
+    },
+    async () => {
+      const vault = makeVault();
+      const ctx = context();
+      let reads = 0;
+      let broken = false;
+      const store: MemoryVaultStore = {
+        ...vault,
+        listSharedSourceMessageIds: (scope, sources, excluded) => {
+          reads += 1;
+          if (broken) throw new Error("unreadable source index");
+          return vault.listSharedSourceMessageIds(scope, sources, excluded);
+        },
+      };
+      const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        const deps = { ...makeDeps(store, []), diagnostics };
+        return captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+      };
+      const choice = "I chose cork for the walls";
+      await sayIn(`${choice}.`);
+      await sayIn(`${choice}. I chose slate for the floor.`);
+      for (let index = 0; index < 14; index += 1) {
+        await sayIn(`${choice} because of quote ${String(index)}.`);
+      }
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      const sources = (): readonly string[] =>
+        live().find((record) => record.body === choice)?.provenance.sourceMessageIds ?? [];
+      // Sixteen sources fit, so no message had to give way and nothing was read.
+      expect(sources()).toHaveLength(16);
+      expect(reads).toBe(0);
+      broken = true;
+      await sayIn(`${choice} because of quote 99. I chose wool for the roof.`);
+      expect(reads).toBeGreaterThan(0);
+      expect(sources()).toHaveLength(16);
+      expect(sources()[0]).toBe("turn-1");
+      expect(sources().at(-1)).toBe(`turn-${String(turn)}`);
+      expect(live().map((record) => record.body)).toContain("I chose wool for the roof");
+      expect(diagnostics.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: "memory.salience.capture",
+          source: "memory-salience.sharedSourceReader",
+        }),
+      );
+    },
+  );
+
   it.each([
     {
       first: "I chose cork for the walls.",
@@ -2802,6 +2861,31 @@ describe("what a forget covers (#4223)", () => {
       choice: "Ich wähle Kork statt Filz",
       rejected: "Vergiss, dass ich Filz wähle",
       named: "Vergiss, dass ich Kork statt Filz wähle",
+    },
+    {
+      choice: "I chose cork over felt and IT support",
+      rejected: "Forget that I chose IT support",
+      named: "Forget that I chose cork over felt and IT support",
+    },
+    {
+      choice: "Ich wähle Kork statt Filz und ES Leisten",
+      rejected: "Vergiss, dass ich ES Leisten wähle",
+      named: "Vergiss, dass ich Kork statt Filz und ES Leisten wähle",
+    },
+    {
+      choice: "Instead of felt for the walls, I chose wool",
+      rejected: "Forget that I chose felt for the walls",
+      named: "Forget that instead of felt for the walls, I chose wool",
+    },
+    {
+      choice: "Instead of felt I chose wool",
+      rejected: "Forget that I chose felt",
+      named: "Forget that instead of felt I chose wool",
+    },
+    {
+      choice: "Statt Filz für die Wände nehme ich Wolle",
+      rejected: "Vergiss, dass ich Filz für die Wände nehme",
+      named: "Vergiss, dass ich statt Filz für die Wände Wolle nehme",
     },
     {
       choice: "I prefer spaces over tabs",

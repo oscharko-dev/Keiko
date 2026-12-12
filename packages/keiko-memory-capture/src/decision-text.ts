@@ -295,13 +295,25 @@ const LOWERCASE_DAY_RE = /\b(?:today|tonight)\b(?!['’]s)/u;
 const GERMAN_DAY_RE = /(?:^[Hh]|(?<=\s)h)eute(?=$|[\s.,;:!?])/u;
 
 // A word keeps its hyphenated parts and its possessive ending, so "this week's format" names no week.
+// A non-breaking or typographic hyphen ("just‑this‑once") joins words as "-" does. An all-capital
+// word that reads like a pronoun ("the IT demonstration") is a name, so it keeps its capitals and
+// never counts as a subject.
 function phraseWords(text: string): readonly string[] {
-  return (
+  const words =
     text
       .normalize("NFC")
-      .toLowerCase()
-      .match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) ?? []
-  );
+      .replaceAll(/[\u2010\u2011]/gu, "-")
+      .match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu) ?? [];
+  // In a text written all in capitals ("I CHOSE WOOL, IT IS CHEAP") capitals mark no name.
+  const names = /\p{Ll}/u.test(text);
+  return words.map((word) => {
+    const lower = word.toLowerCase();
+    return names && isCapitalName(word, lower) && CLAUSE_SUBJECTS.has(lower) ? word : lower;
+  });
+}
+
+function isCapitalName(word: string, lower: string): boolean {
+  return word.length > 1 && word !== lower && word === word.toUpperCase();
 }
 
 // What may follow a time limit: the occasion it holds for (", just this once for the demonstration
@@ -440,6 +452,17 @@ export function isOneOffOpening(opening: string): boolean {
   );
 }
 
+// A verb that makes a choice, wherever it stands ("Diesmal wähle ich …", "This time I chose …").
+const ENGLISH_CHOICE_VERB_RE =
+  /(?<![\p{L}\p{N}])(?:chose|choose|chosen|decided|opted|picked|selected|went with|settled on)(?![\p{L}\p{N}])/iu;
+const GERMAN_CHOICE_VERB_RE =
+  /(?<![\p{L}\p{N}])(?:wähle|wählte|gewählt|entscheide|entschied|entschieden|beschlossen|beschließe|beschloss)(?![\p{L}\p{N}])/iu;
+
+/** Whether a clause makes a choice, whatever type a model gave the fact it carries. */
+export function statesChoice(clause: string): boolean {
+  return ENGLISH_CHOICE_VERB_RE.test(clause) || GERMAN_CHOICE_VERB_RE.test(clause);
+}
+
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */
 export function isOneOffChoice(claim: string): boolean {
   const words = limitWords(claim);
@@ -457,10 +480,32 @@ function comparisonOptions(comparison: string): readonly string[] | undefined {
   return comparedOptions(comparison.slice(opening.length)).map(optionKey);
 }
 
-/** Whether a choice could mean more than one option of a comparison ("the course" of two courses). */
-export function choiceAmbiguousIn(comparison: string, option: string): boolean {
-  const options = comparisonOptions(comparison) ?? [];
-  return options.filter((available) => namesOption(option, available)).length > 1;
+/** The options a claim weighs against each other, or undefined for a claim that compares nothing. */
+export function comparisonOptionsOf(claim: string): readonly string[] | undefined {
+  return comparisonOptions(claim);
+}
+
+/** A comparison stated in the turn: where it stands and the options it weighs. */
+export interface StatedComparison {
+  readonly at: number;
+  readonly options: readonly string[];
+}
+
+/**
+ * Whether a choice could mean more than one option of a comparison stated before it ("the course"
+ * of two courses), however many other choices stand between them. A comparison after the choice is
+ * about something chosen later.
+ */
+export function choiceAmbiguousAfter(
+  comparisons: readonly StatedComparison[],
+  at: number,
+  option: string,
+): boolean {
+  return comparisons.some(
+    (comparison) =>
+      comparison.at < at &&
+      comparison.options.filter((available) => namesOption(option, available)).length > 1,
+  );
 }
 
 export function comparisonIncludesOption(comparison: string, option: string): boolean {
