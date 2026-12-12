@@ -317,13 +317,14 @@ describe("a chat stream at peak hours (simulated slow, stalling and overloaded g
     expect(provider.requests()).toBe(1);
   });
 
-  it("rides out bad gateways and server errors too", async () => {
+  it("rides out bad gateways, gateway timeouts and server errors too", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const provider = simulatedProvider([
       { kind: "status", status: 502 },
+      { kind: "status", status: 504 },
       { kind: "status", status: 500 },
       { kind: "status", status: 529 },
-      { kind: "status", status: 502 },
+      { kind: "status", status: 504 },
       { kind: "answer" },
     ]);
     const answer = await readWhileTimePasses(
@@ -331,7 +332,7 @@ describe("a chat stream at peak hours (simulated slow, stalling and overloaded g
       5_000,
     );
     expect(answer.text).toBe("Keiko waited.");
-    expect(provider.requests()).toBe(5);
+    expect(provider.requests()).toBe(6);
   });
 
   it("lets the person cancel while Keiko waits out a Retry-After", async () => {

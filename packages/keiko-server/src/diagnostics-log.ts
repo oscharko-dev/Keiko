@@ -315,7 +315,7 @@ export interface ServerDiagnosticRecord {
   // through the SAME `providerErrorDetail` helper `resilience.ts`'s retry lines already use — one
   // implementation of "what HTTP status did the provider report", not a second one bolted on here.
   // Removes the reconstruction ambiguity a bare `GATEWAY_PROVIDER_ERROR`/`GATEWAY_RATE_LIMIT`
-  // `errorClass` leaves behind (which of 429/500/502/503/529 actually happened).
+  // `errorClass` leaves behind (which of 429/500/502/503/504/529 actually happened).
   readonly httpStatus?: number | undefined;
   // The deadline a request was admitted under, when that deadline (not a fault) ended it: the tool
   // bridge's own request deadline (PR #3452, F44). A duration only, never content.

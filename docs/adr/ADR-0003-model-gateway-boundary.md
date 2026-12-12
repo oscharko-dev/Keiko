@@ -600,7 +600,7 @@ export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
 | `TimeoutError` | `GATEWAY_TIMEOUT` | — | Yes |
 | `CancelledError` | `GATEWAY_CANCELLED` | — | No |
 | `CircuitOpenError` | `GATEWAY_CIRCUIT_OPEN` | — | No |
-| `ProviderError` | `GATEWAY_PROVIDER_ERROR` | `httpStatus: number`, `retryAfterMs: number \| null` | HTTP 500/502/503/529 before delivered output |
+| `ProviderError` | `GATEWAY_PROVIDER_ERROR` | `httpStatus: number`, `retryAfterMs: number \| null` | HTTP 500/502/503/504/529 before delivered output |
 | `ConfigInvalidError` | `GATEWAY_CONFIG_INVALID` | — | No |
 | `UnknownModelError` | `GATEWAY_UNKNOWN_MODEL` | — | No |
 

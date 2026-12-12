@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExternalMcpConnection } from "@oscharko-dev/keiko-mcp";
+import type { ExternalMcpConnection } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
