@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
   "supportedClassCount": 436,
-  "completeClassCount": 436,
-  "completeness": "complete",
+  "completeClassCount": 435,
+  "completeness": "incomplete",
   "classes": [
     {
       "failureClass": "activity-log-contract",
@@ -47757,7 +47757,6 @@
         "state": [
           "memory.learn.dropped",
           "memory.learn.extraction",
-          "memory.learn.relation",
           "memory.retrieval.decision-details"
         ],
         "end": [],
@@ -47774,10 +47773,6 @@
           "mode": "none"
         },
         {
-          "op": "memory.learn.relation",
-          "mode": "none"
-        },
-        {
           "op": "memory.retrieval.decision-details",
           "mode": "none"
         }
@@ -47786,7 +47781,6 @@
       "resourceSignals": [
         "memory.learn.dropped",
         "memory.learn.extraction",
-        "memory.learn.relation",
         "memory.retrieval.decision-details"
       ],
       "replayReferences": [],
@@ -47888,48 +47882,6 @@
           "missingObligations": []
         },
         {
-          "op": "memory.learn.relation",
-          "owner": "keiko-server",
-          "category": "memory",
-          "lifecycle": "state",
-          "causal": "none",
-          "analyzerProjection": "timeline",
-          "safeContextFields": [
-            {
-              "name": "basis",
-              "type": "string",
-              "dataClass": "closed-enum",
-              "required": false
-            },
-            {
-              "name": "decision",
-              "type": "string",
-              "dataClass": "closed-enum",
-              "required": true
-            },
-            {
-              "name": "label",
-              "type": "string",
-              "dataClass": "closed-enum",
-              "required": true
-            },
-            {
-              "name": "sourceMessageCount",
-              "type": "integer",
-              "dataClass": "count",
-              "required": true
-            }
-          ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
-          "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
-          },
-          "proofIds": ["memory.learn.relation.line"],
-          "replayReferences": [],
-          "missingObligations": []
-        },
-        {
           "op": "memory.retrieval.decision-details",
           "owner": "keiko-server",
           "category": "memory",
@@ -47954,8 +47906,8 @@
           "missingObligations": []
         }
       ],
-      "missingObligations": [],
-      "completeness": "complete"
+      "missingObligations": ["executable-proof", "lifecycle-state", "resource-signals"],
+      "completeness": "incomplete"
     },
     {
       "failureClass": "memory-learning-pass",

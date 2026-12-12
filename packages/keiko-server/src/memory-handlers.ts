@@ -1277,7 +1277,9 @@ function correctedRecord(existing: MemoryRecord, input: EditInput, nowMs: number
   };
   delete successor.payload;
   delete successor.staleReason;
-  return successor;
+  // Without its details the correction names no message they came from.
+  const { detailSources: _detailSources, ...provenance } = successor.provenance;
+  return { ...successor, provenance };
 }
 
 async function commitMemoryCorrection(

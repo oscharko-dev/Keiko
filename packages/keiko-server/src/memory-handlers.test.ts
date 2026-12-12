@@ -836,6 +836,47 @@ describe("memory handlers", () => {
     );
   });
 
+  it("drops the detail sources of a learned decision the person corrects", async () => {
+    const vault = makeVault();
+    const learned = makeMemory("memory-edit-decision", "I chose cork", {
+      type: "decision",
+      payload: {
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: "I chose cork" },
+          { key: "reason", value: "it is quiet" },
+        ],
+      },
+      provenance: {
+        sourceKind: "system-default",
+        capturedAt: Date.now(),
+        confidence: 0.85,
+        sensitivity: "public",
+        evidenceSpan: "I chose cork because it is quiet",
+        sourceMessageIds: ["message-1"],
+        detailSources: [{ detail: "reason", sourceMessageId: "message-1" }],
+      },
+    });
+    vault.insertMemory(learned);
+
+    const corrected = await handleCorrectMemory(
+      makeCtx(
+        "/api/memory/memory-edit-decision/correct",
+        { body: "I chose felt" },
+        { id: "memory-edit-decision" },
+      ),
+      makeDeps({ memoryVault: vault }),
+    );
+
+    expect(corrected.status).toBe(201);
+    const rewritten = vault
+      .listMemoriesByScope(learned.scope, { status: ["accepted"] })
+      .find((record) => record.body === "I chose felt");
+    expect(rewritten?.payload).toBeUndefined();
+    expect(rewritten?.provenance.detailSources).toBeUndefined();
+    expect(rewritten?.provenance.sourceMessageIds).toEqual(["message-1"]);
+  });
+
   it("makes a learned memory the person's own statement once they rewrite it", async () => {
     const vault = makeVault();
     const learned = makeMemory("memory-edit-learned", "Ich nutze PostgreSQL 14", {

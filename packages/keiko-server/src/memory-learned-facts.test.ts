@@ -1654,7 +1654,7 @@ describe("learning leaves body-free evidence", () => {
       companion: "Ich wähle Schiefer für den Boden",
     },
   ])(
-    "learns the other decisions when an old record of the lineage cannot be read ($companion)",
+    "learns a detail update without reading the decision's history ($companion)",
     { timeout: 30_000 },
     async (row) => {
       const vault = makeVault();
@@ -1672,11 +1672,16 @@ describe("learning leaves body-free evidence", () => {
       await sayIn(vault, row.reason, "turn-2");
       const [withReason] = recordsWith(vault, ctx, "accepted");
       expect(withReason?.id).not.toBe(original?.id);
+      // The history is unreadable, record and edge alike: the write reads neither.
       const broken: MemoryVaultStore = {
         ...vault,
         getMemory: (id, scopes) => {
           if (id === original?.id) throw new Error("unreadable record");
           return vault.getMemory(id, scopes);
+        },
+        listIncomingEdges: (id) => {
+          if (id === withReason?.id) throw new Error("unreadable edge");
+          return vault.listIncomingEdges(id);
         },
       };
       await sayIn(broken, row.next, "turn-3");
@@ -1686,8 +1691,12 @@ describe("learning leaves body-free evidence", () => {
         (record) => record.type === "decision" && record.body !== row.companion,
       );
       expect(JSON.stringify(decision?.payload)).toContain('"comparison"');
-      // Where the reason came from cannot be read, so every earlier source stays.
+      // Each detail names the message it came from, so no earlier record has to tell.
       expect(decision?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2", "turn-3"]);
+      expect(decision?.provenance.detailSources).toEqual([
+        { detail: "comparison", sourceMessageId: "turn-3" },
+        { detail: "reason", sourceMessageId: "turn-2" },
+      ]);
     },
   );
 
@@ -1723,7 +1732,14 @@ describe("learning leaves body-free evidence", () => {
       for (let index = 0; index < 16; index += 1) await sayIn(row.choice);
       const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
       expect(live()[0]?.provenance.sourceMessageIds).toHaveLength(16);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
       await sayIn(row.repeated);
+      // The relation says that the message joined only after the oldest source gave way.
+      const relations = sink.events.filter((event) => event.op === "memory.learn.relation");
+      expect(relations.map((event) => event.extra?.confirmingSource)).toContain(
+        "recorded-evicting",
+      );
       const named = live().find((record) => record.body !== row.companion);
       const companion = live().find((record) => record.body === row.companion);
       const sources = named?.provenance.sourceMessageIds ?? [];
@@ -1910,6 +1926,67 @@ describe("learning leaves body-free evidence", () => {
     const changed = withRetainedFactState(record, predecessor, "validity-changed");
     expect(changed.validity.validUntil).toBeUndefined();
   });
+
+  it.each([
+    { reason: "because it is quiet", source: "old-3" },
+    { reason: "weil er leise ist", source: "old-3" },
+  ])(
+    "keeps the new message at the source cap beside a decision stored before detail sources ($reason)",
+    async ({ reason, source }) => {
+      const vault = makeVault();
+      const ctx = context();
+      await say(vault, ctx, "I chose ash.", [{ ...stated("I chose ash"), type: "decision" }]);
+      const [base] = recordsWith(vault, ctx, "accepted");
+      if (base === undefined) throw new Error("expected a learned decision");
+      const old = Array.from({ length: 16 }, (_, index) => `old-${String(index)}`);
+      const payload = (
+        details: Readonly<Record<string, string>>,
+      ): NonNullable<MemoryRecord["payload"]> => ({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: base.body },
+          ...Object.entries(details).map(([key, value]) => ({ key, value })),
+        ],
+      });
+      // A record stored before detail sources learned its reason from its first message.
+      const predecessor = {
+        ...base,
+        payload: payload({ reason }),
+        provenance: { ...base.provenance, sourceMessageIds: old },
+      };
+      const record = {
+        ...base,
+        payload: payload({ comparison: "ash or oak", reason }),
+        provenance: {
+          ...base.provenance,
+          sourceMessageIds: ["new-1"],
+          detailSources: [
+            { detail: "comparison", sourceMessageId: "new-1" },
+            { detail: "reason", sourceMessageId: "new-1" },
+          ],
+        },
+      };
+      const kept = withRetainedFactState(record, predecessor, "details-added");
+      const sources = kept.provenance.sourceMessageIds ?? [];
+      expect(sources).toHaveLength(16);
+      expect(sources[0]).toBe("old-0");
+      expect(sources.at(-1)).toBe("new-1");
+      expect(sources).toContain(source);
+      expect(kept.provenance.detailSources).toEqual([
+        { detail: "comparison", sourceMessageId: "new-1" },
+        { detail: "reason", sourceMessageId: "old-0" },
+      ]);
+      // A restatement that keeps every detail names their messages, never the one it rests on.
+      const restated = withRetainedFactState(
+        { ...record, payload: payload({ reason }) },
+        predecessor,
+        "validity-changed",
+      );
+      expect(restated.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: "old-0" },
+      ]);
+    },
+  );
 
   it("counts the person's message the fact came from", async () => {
     const sink = createBufferedServerLogSink();

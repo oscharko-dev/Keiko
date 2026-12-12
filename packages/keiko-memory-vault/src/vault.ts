@@ -130,6 +130,7 @@ import type {
   MemoryEmbeddingInput,
   MemoryEmbeddingRow,
   MemoryEvent,
+  MemoryConfirmingSourceOutcome,
   MemoryMetadata,
   MemoryForgottenStatement,
   MemoryUpdatePreImage,
@@ -1623,9 +1624,9 @@ function buildStore(db: DatabaseSync, opts: ResolvedOptions): MemoryVaultStore {
     ...buildMemoryMutators(db, opts),
     ...buildEdgeAndEmbeddingOps(db, opts),
     ...buildTombstoneAndAccessOps(db, opts),
-    recordConfirmingSource: (id, sourceMessageId, kept): boolean =>
+    recordConfirmingSource: (id, sourceMessageId): MemoryConfirmingSourceOutcome =>
       withSidecarHardening(opts, () =>
-        appendConfirmingSourceRow(db, id, { sourceMessageId, kept }, opts.cipher),
+        appendConfirmingSourceRow(db, id, sourceMessageId, opts.cipher),
       ),
     recordLearnedConfirmation: (id, conversationId, position, nowMs): boolean =>
       withSidecarHardening(opts, () =>

@@ -1189,7 +1189,7 @@ describe("extractSalientMemories", () => {
     const known = {
       id: "known-choice",
       body: "I chose cork",
-      decisionDetails: [{ key: "reason", value: "I compared cork and felt" }],
+      decisionDetails: [{ key: "reason" as const, value: "I compared cork and felt" }],
     };
     const outcomes = await learn("I compared cork and felt. I chose cork.", [], {
       knownFacts: [known],

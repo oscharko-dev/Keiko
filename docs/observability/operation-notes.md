@@ -930,6 +930,10 @@ In `memory.learn.extraction`, `decisionReasonCount` counts decisions with a reta
 `statedFactCount` counts directly evidenced related decisions and completed multi-turn rules that no
 model item proposed; `admittedCount` includes the model's items whose evidence that reading
 completed.
+In `memory.learn.relation`, `confirmingSource` says, for a decision said again, what became of that
+message among the decision's sources: `recorded`, `recorded-evicting` (the oldest source that is
+neither the first nor a detail's gave way), or why it stayed out (`missing`, `no-sources`,
+`already-present`, `changed`, `refused`).
 `memory.retrieval.decision-details` counts decisions whose comparison or reason fitted in the
 context block. `consolidation.decisions.preserved` counts pairs that were similar enough to cluster
 but differed in decision text or structured details. These events carry only counts.

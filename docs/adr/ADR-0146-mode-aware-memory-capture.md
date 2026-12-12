@@ -272,7 +272,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   dropped, and a resolved leading pronoun is replaced by what it stood for. Provenance keeps the exact
   span of the person's message it rests on (`evidenceSpan`, sealed at rest like the body) and the
   person's turns it came from (`sourceMessageIds`). A decision keeps its reason in the key-value
-  payload, and a stated end in the future closes validity. Keiko derives both directly from the
+  payload, and a stated end in the future closes validity. A learned decision also names the
+  message each of its details was first stated in (`detailSources`, schema v19); a later write keeps
+  that message among its sources for as long as it keeps the detail, without reading the decision's
+  history, and the message it rests on now is never the one to give way. Keiko derives both directly from the
   person's words in the clause for that fact. A stated end that has passed means the fact is over,
   so nothing is stored.
   A settled comparison keeps both options in the decision's words or in its key-value payload
@@ -437,7 +440,8 @@ doubt Keiko learns too little rather than too much, because nobody approves what
 - **Evidence.** `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation`
   record counts, including decision candidates with their stated reasons, directly evidenced related
   facts, and the source message count
-  and closed reason, label, decision and basis values; no
+  and closed reason, label, decision and basis values, and for a decision said again what became of
+  that message among its sources (`confirmingSource`); no
   words of the person or of a fact enter the Activity Log.
 
 ### D4d — Learning runs later, in passes, and loses against Chat work

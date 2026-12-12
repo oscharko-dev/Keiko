@@ -21,7 +21,12 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 import { memoryRecordToRow, rowToMemoryRecord, type MemoryRow } from "./serialize.js";
 import { scopeCoordinateOf, scopeKindOf } from "./scope-key.js";
-import type { ListMemoriesOptions, MemoryMetadata, MemoryVaultStore } from "./types.js";
+import type {
+  ListMemoriesOptions,
+  MemoryConfirmingSourceOutcome,
+  MemoryMetadata,
+  MemoryVaultStore,
+} from "./types.js";
 import type { MemoryContentCipher } from "./cipher.js";
 import { MemoryStorageError } from "./errors.js";
 import { cachedPrepare } from "./statements.js";
@@ -33,8 +38,9 @@ INSERT INTO memories (
   tags_json, source_kind, source_surface, source_conversation_id, source_workflow_run_id,
   source_evidence_manifest_id, captured_at, capture_rationale, model_provider,
   model_id, model_revision, retention_policy_key, retention_retain_until,
-  retention_notes, evidence_span, source_message_ids_json, created_at, updated_at, body_hash
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  retention_notes, evidence_span, source_message_ids_json, detail_sources_json, created_at,
+  updated_at, body_hash
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 `;
 
 const SELECT_BY_ID_SQL = "SELECT * FROM memories WHERE id = ?";
@@ -95,6 +101,7 @@ UPDATE memories SET
   retention_notes = ?,
   evidence_span = ?,
   source_message_ids_json = ?,
+  detail_sources_json = ?,
   updated_at = ?,
   body_hash = ?
 WHERE id = ?
@@ -144,6 +151,7 @@ function bindValues(
     r.retention_notes,
     r.evidence_span,
     r.source_message_ids_json,
+    r.detail_sources_json,
     r.created_at,
     r.updated_at,
     sealing.bodyHash(record.body),
@@ -232,6 +240,7 @@ export function updateMemoryRow(
     r.retention_notes,
     r.evidence_span,
     r.source_message_ids_json,
+    r.detail_sources_json,
     r.updated_at,
     sealing.bodyHash(record.body),
     r.id,
@@ -471,21 +480,23 @@ const UPDATE_SOURCES_SQL =
 // so facts stated together there stay together (#4684). Only the source list changes; the content,
 // revision and timestamps stay. A fact without recorded sources gains none, since the message it was
 // first learned from is unknown. When the list is full, the oldest source that is neither the first
-// nor one the caller keeps gives way; with none to give, the list stays as it is.
+// nor the source of a detail the fact keeps gives way; with none to give, the list stays as it is.
 export function appendConfirmingSourceRow(
   db: DatabaseSync,
   id: MemoryId,
-  confirming: { readonly sourceMessageId: string; readonly kept: readonly string[] },
+  sourceMessageId: string,
   cipher: MemoryContentCipher,
-): boolean {
+): MemoryConfirmingSourceOutcome {
   const record = getMemoryRow(db, id, cipher);
-  const sources = record?.provenance.sourceMessageIds;
-  const { sourceMessageId, kept } = confirming;
-  if (record === undefined || sources === undefined || sources.length === 0) return false;
-  if (sources.includes(sourceMessageId)) return false;
+  if (record === undefined) return "missing";
+  const sources = record.provenance.sourceMessageIds ?? [];
   const [first, ...rest] = sources;
-  if (first === undefined) return false;
-  const droppable = rest.filter((source) => !kept.includes(source));
+  if (first === undefined) return "no-sources";
+  if (sources.includes(sourceMessageId)) return "already-present";
+  const kept = new Set(
+    (record.provenance.detailSources ?? []).map((entry) => entry.sourceMessageId),
+  );
+  const droppable = rest.filter((source) => !kept.has(source));
   for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
     const gone = new Set(droppable.slice(0, dropped));
     const sourceMessageIds = [
@@ -499,10 +510,11 @@ export function appendConfirmingSourceRow(
         id,
         JSON.stringify(sources),
       );
-      return Number(result.changes) > 0;
+      if (Number(result.changes) === 0) return "changed";
+      return dropped === 0 ? "recorded" : "recorded-evicting";
     }
   }
-  return false;
+  return "refused";
 }
 
 const SELECT_SCOPE_BY_ID_SQL = "SELECT scope_kind, scope_coordinate FROM memories WHERE id = ?";

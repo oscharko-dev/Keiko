@@ -79,16 +79,12 @@ import {
   SENSITIVE_MEMORY_REJECTION_REASON,
   type MemoryCaptureSuppressionReason,
 } from "./memory-capture-policy.js";
-import {
-  applyLearnedSupersession,
-  detailSourcesOf,
-  isReplaceable,
-  type SeenFact,
-} from "./memory-learned-facts.js";
+import { applyLearnedSupersession, isReplaceable, type SeenFact } from "./memory-learned-facts.js";
 import {
   logLearnedDrop,
   logLearnedExtraction,
   logLearnedRelation,
+  type ConfirmingSourceOutcome,
   type LearnedRelationDecision,
 } from "./memory-learned-facts-log.js";
 import { exactCaptureSuppressionReason } from "./memory-suppression.js";
@@ -438,14 +434,7 @@ function duplicateReplacer(
     const seenFact = trace.seen.get(duplicateOf);
     if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
     const change = "validity-changed";
-    const applied = applyLearnedSupersession(
-      vault,
-      record,
-      duplicateOf,
-      seenFact,
-      change,
-      trace.correlationId,
-    );
+    const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact, change);
     if (applied.superseded !== undefined) onDecision("superseded");
     return applied.record;
   };
@@ -483,7 +472,6 @@ function noveltyOptions(
         relation.memoryId,
         seen.get(relation.memoryId),
         relation.basis,
-        trace.correlationId,
       );
       if (applied.superseded !== undefined) onDecision("superseded");
       return applied.record;
@@ -526,6 +514,7 @@ function recordRelation(
   outcome: SalienceOutcome,
   decision: LearnedRelationDecision,
   trace: LearningTrace,
+  confirmingSource?: ConfirmingSourceOutcome,
 ): void {
   const basis =
     outcome.kind === "candidate" && outcome.relation.kind === "supersede"
@@ -537,6 +526,7 @@ function recordRelation(
       decision,
       ...(basis === undefined ? {} : { basis }),
       sourceMessageCount: trace.sourceMessageCount,
+      ...(confirmingSource === undefined ? {} : { confirmingSource }),
     },
     trace.correlationId,
   );
@@ -562,27 +552,24 @@ function confirmKnownFact(
     return { action: null, disposition: "none" };
   }
   const counted = recordLearningConfirmation(vault, outcome.memoryId, trace);
-  recordConfirmingSource(vault, outcome.memoryId, trace);
-  recordRelation(outcome, counted ? "confirmed" : "merged", trace);
+  const confirmingSource = recordConfirmingSource(vault, outcome.memoryId, trace);
+  recordRelation(outcome, counted ? "confirmed" : "merged", trace, confirmingSource);
   return { action: null, disposition: "merged" };
 }
 
 // A decision said again rests on this message too, so a decision first stated here sits beside it
-// when the person asks what else they chose in that message (#4684).
-// The provenance contract holds at most 16 source messages.
-const MEMORY_SOURCE_MESSAGE_IDS_FREE_BELOW = 16;
-
-function recordConfirmingSource(vault: MemoryVaultStore, id: MemoryId, trace: LearningTrace): void {
-  const record = vault.getMemory(id);
-  if (trace.sourceMessageId === undefined || record?.type !== "decision") return;
-  const sources = record.provenance.sourceMessageIds ?? [];
-  if (sources.includes(trace.sourceMessageId)) return;
-  // Only a full list lets a source give way, so only then is the lineage read.
-  const kept =
-    sources.length < MEMORY_SOURCE_MESSAGE_IDS_FREE_BELOW
-      ? []
-      : detailSourcesOf(vault, record, trace.correlationId);
-  vault.recordConfirmingSource(id, trace.sourceMessageId, kept);
+// when the person asks what else they chose in that message (#4684). The Vault keeps the message
+// the decision was learned from and the message of each detail it keeps; what became of this one
+// is logged with the relation.
+function recordConfirmingSource(
+  vault: MemoryVaultStore,
+  id: MemoryId,
+  trace: LearningTrace,
+): ConfirmingSourceOutcome | undefined {
+  if (trace.sourceMessageId === undefined || vault.getMemory(id)?.type !== "decision") {
+    return undefined;
+  }
+  return vault.recordConfirmingSource(id, trace.sourceMessageId);
 }
 
 function restsOn(record: MemoryRecord | undefined, sourceMessageId: string | undefined): boolean {

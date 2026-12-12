@@ -228,6 +228,20 @@ export interface MemoryForgottenStatement {
   readonly bodyEmbedding?: MemoryEmbeddingInput | Float32Array;
 }
 
+/**
+ * What became of a confirming source: added, added after the oldest source gave way, or not added
+ * because the fact is gone, records no sources, already rests on the message, changed meanwhile, or
+ * no source could give way.
+ */
+export type MemoryConfirmingSourceOutcome =
+  | "recorded"
+  | "recorded-evicting"
+  | "missing"
+  | "no-sources"
+  | "already-present"
+  | "changed"
+  | "refused";
+
 export interface MemoryVaultStore {
   readonly insertMemory: (record: MemoryRecord) => MemoryRecord;
   readonly updateMemory: (id: MemoryId, patch: MemoryUpdatePatch, nowMs: number) => MemoryRecord;
@@ -385,13 +399,12 @@ export interface MemoryVaultStore {
   readonly recordAccess: (ids: readonly MemoryId[], nowMs: number, conversationId?: string) => void;
   /**
    * Adds the message a stored fact was said again in to its sources. A full list lets its oldest
-   * source give way, never the first one nor one in `kept`. Returns true when the message was added.
+   * source give way, never the first one nor the source of a detail the fact keeps.
    */
   readonly recordConfirmingSource: (
     id: MemoryId,
     sourceMessageId: string,
-    kept: readonly string[],
-  ) => boolean;
+  ) => MemoryConfirmingSourceOutcome;
   /** Reinforces a fact once for an ordered learning turn. Returns true when counted. */
   readonly recordLearnedConfirmation: (
     id: MemoryId,

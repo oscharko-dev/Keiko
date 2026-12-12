@@ -10,6 +10,7 @@ import type {
   FactRelationLabel,
   SalienceDropReason,
 } from "@oscharko-dev/keiko-memory-capture";
+import type { MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
 import { getServerLogger } from "./observability/index.js";
 
@@ -167,6 +168,27 @@ export const MEMORY_LEARN_CHANGE_BASES = [
   "details-added",
 ] as const satisfies readonly FactChangeBasis[];
 
+export type ConfirmingSourceOutcome = ReturnType<MemoryVaultStore["recordConfirmingSource"]>;
+
+// What became of the message a decision was said again in: joined its sources, joined after the
+// oldest gave way, or stayed out, and why (#4684).
+// Takes the list only when it names every outcome the Vault reports, so a new one fails the build.
+function everyConfirmingSourceOutcome<const L extends readonly ConfirmingSourceOutcome[]>(
+  list: L & ([Exclude<ConfirmingSourceOutcome, L[number]>] extends [never] ? unknown : never),
+): L {
+  return list;
+}
+
+export const MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES = everyConfirmingSourceOutcome([
+  "recorded",
+  "recorded-evicting",
+  "missing",
+  "no-sources",
+  "already-present",
+  "changed",
+  "refused",
+]);
+
 const MEMORY_LEARN_RELATION_OPERATION = defineActivityLogOperation({
   ...MEMORY_LEARN_OPERATION_BASE,
   op: "memory.learn.relation",
@@ -191,6 +213,12 @@ const MEMORY_LEARN_RELATION_OPERATION = defineActivityLogOperation({
       values: MEMORY_LEARN_CHANGE_BASES,
     },
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
+    confirmingSource: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES,
+    },
   },
   proofIds: ["memory.learn.relation.line"],
 });
@@ -201,6 +229,7 @@ export function logLearnedRelation(
     readonly decision: LearnedRelationDecision;
     readonly basis?: FactChangeBasis;
     readonly sourceMessageCount: number;
+    readonly confirmingSource?: ConfirmingSourceOutcome;
   },
   correlationId: string,
 ): void {

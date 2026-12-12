@@ -2,7 +2,6 @@
 // the `superseded` status and the closed validity of the human correction path (memory-handlers.ts).
 
 import { randomUUID } from "node:crypto";
-import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 
 import {
   UNCONFIRMED_MEMORY_UPDATE_REASON,
@@ -98,7 +97,6 @@ export function withRetainedFactState(
   record: MemoryRecord,
   predecessor: MemoryRecord,
   basis: "details-added" | "validity-changed",
-  reserved: readonly string[] = [],
 ): MemoryRecord {
   const validUntil =
     basis === "details-added"
@@ -112,39 +110,11 @@ export function withRetainedFactState(
     pinned: record.pinned || predecessor.pinned,
     tags,
     ...(keepsEnd ? { validity: { ...record.validity, validUntil } } : {}),
-    provenance: withCombinedSources(record, predecessor, reserved),
+    provenance: withCombinedSources(record, predecessor),
   };
 }
 
-// The source messages that the provenance contract admits. The message the decision was first
-// learned from stays, and so does each message that supplied a detail the record keeps, since it
-// ties the decision to the others stated there (#4684); of the rest the oldest give way first. Both
-// lists come from records the Vault already validated, so only their combined count can fail.
-function withCombinedSources(
-  record: MemoryRecord,
-  predecessor: MemoryRecord,
-  reserved: readonly string[],
-): MemoryRecord["provenance"] {
-  const inherited = predecessor.provenance.sourceMessageIds ?? [];
-  // A reserved message an earlier write already let go of comes back.
-  const restored = reserved.filter((id) => !inherited.includes(id));
-  const combined = [...inherited, ...restored, ...(record.provenance.sourceMessageIds ?? [])];
-  const original = combined[0];
-  // A message cited again counts at its newest place, so it is not the first to give way.
-  const rest = combined.filter(
-    (id, index) => id !== original && combined.lastIndexOf(id) === index,
-  );
-  if (original === undefined) return record.provenance;
-  const kept = new Set(reserved);
-  const droppable = rest.filter((id) => !kept.has(id));
-  for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
-    const gone = new Set(droppable.slice(0, dropped));
-    const sourceMessageIds = [original, ...rest.filter((id) => !gone.has(id))];
-    const provenance = { ...record.provenance, sourceMessageIds };
-    if (validateMemoryProvenance(provenance).ok) return provenance;
-  }
-  return record.provenance;
-}
+type DetailSource = NonNullable<MemoryRecord["provenance"]["detailSources"]>[number];
 
 const DETAIL_KEYS = ["comparison", "reason"] as const;
 
@@ -154,104 +124,79 @@ function detailValue(record: MemoryRecord, key: string): string {
   return payload.entries.find((entry) => entry.key === key)?.value ?? "";
 }
 
-// A record's lineage, newest first: the records it replaced, in its own scope. The walk ends at the
-// first record without a predecessor or at one already seen, so a damaged graph cannot loop and a
-// long healthy history is read whole. `complete` is false when a predecessor could not be read.
-interface Lineage {
-  readonly records: readonly MemoryRecord[];
-  readonly complete: boolean;
-}
-
-function lineageOf(
-  vault: MemoryVaultStore,
-  start: MemoryRecord,
-  correlationId: string | undefined,
-): Lineage {
-  const records = [start];
-  const seen = new Set<string>([start.id]);
-  for (let record = start; ;) {
-    const edge = vault
-      .listIncomingEdges(record.id)
-      .find((candidate) => candidate.kind === "supersedes");
-    if (edge === undefined || seen.has(edge.fromMemoryId)) return { records, complete: true };
-    let parent: MemoryRecord | undefined;
-    try {
-      // A lineage never crosses scopes, so a predecessor elsewhere is not read at all.
-      parent = vault.getMemory(edge.fromMemoryId, [record.scope]);
-    } catch (error) {
-      // Without a learning turn to report it to, the caller decides.
-      if (correlationId === undefined) throw error;
-      emitServerDiagnostic(
-        undefined,
-        serverDiagnosticFromError({
-          correlationId,
-          operation: "memory.learn.lineage",
-          source: "memory-learned-facts.lineageOf",
-          error,
-          redact: () => "[REDACTED]",
-        }),
-      );
-      return { records, complete: false };
-    }
-    if (parent === undefined) return { records, complete: true };
-    seen.add(parent.id);
-    records.push(parent);
-    record = parent;
-  }
-}
-
-// The message that first stated a detail the lineage still carries: the message the oldest record
-// in an unbroken run with that value was created from. That is the first of its sources no earlier
-// record carries, since a write keeps its predecessors' sources ahead of its own and a message the
-// decision was later said again in only joins at the end (#4684). Undefined when the run reaches a
-// record that could not be read.
-function introducingSource(lineage: Lineage, key: string, value: string): string | undefined {
-  const { records } = lineage;
-  const firstOther = records.findIndex((record) => detailValue(record, key) !== value);
-  const oldest = (firstOther < 0 ? records.length : firstOther) - 1;
-  if (!lineage.complete && oldest === records.length - 1) return undefined;
-  const earlier = new Set(
-    records.slice(oldest + 1).flatMap((record) => record.provenance.sourceMessageIds ?? []),
-  );
-  return records[oldest]?.provenance.sourceMessageIds?.find((id) => !earlier.has(id));
-}
-
-// The sources of the details a successor keeps unchanged from its predecessor. When the lineage
-// cannot tell where a kept detail came from, every source the predecessor has stays.
-function retainedDetailSources(
-  vault: MemoryVaultStore,
-  record: MemoryRecord,
-  predecessor: MemoryRecord,
-  correlationId: string | undefined,
-): readonly string[] {
-  const kept = DETAIL_KEYS.filter((key) => {
-    const value = detailValue(record, key);
-    return value !== "" && value === detailValue(predecessor, key);
-  });
-  if (kept.length === 0) return [];
-  const lineage = lineageOf(vault, predecessor, correlationId);
-  const sources = kept.map((key) => introducingSource(lineage, key, detailValue(record, key)));
-  if (sources.includes(undefined)) {
-    return predecessor.provenance.sourceMessageIds ?? [];
-  }
-  return sources.filter((source) => source !== undefined);
+// The message a record names for one of its details. A record written before detail sources were
+// stored (schema v19) learned its details from the message it was first learned from, so that
+// message stands for them (#4684).
+function detailSourceOf(record: MemoryRecord, key: string): DetailSource | undefined {
+  const stored = record.provenance.detailSources;
+  if (stored !== undefined) return stored.find((entry) => entry.detail === key);
+  const first = record.provenance.sourceMessageIds?.[0];
+  return first === undefined ? undefined : { detail: key, sourceMessageId: first };
 }
 
 /**
- * The sources a decision must keep when a later message joins them: the message each detail it
- * carries came from. When the lineage cannot tell, every source is kept.
+ * A learned decision names the message each of its details was stated in: the message it was
+ * learned from (#4684). A later write keeps that message for as long as it keeps the detail.
  */
-export function detailSourcesOf(
-  vault: MemoryVaultStore,
+export function withOwnDetailSources(record: MemoryRecord): MemoryRecord {
+  const source = record.provenance.sourceMessageIds?.[0];
+  const { detailSources: _stale, ...provenance } = record.provenance;
+  if (record.type !== "decision" || source === undefined) return { ...record, provenance };
+  const detailSources = DETAIL_KEYS.filter((key) => detailValue(record, key) !== "").map(
+    (detail) => ({ detail, sourceMessageId: source }),
+  );
+  if (detailSources.length === 0) return { ...record, provenance };
+  return { ...record, provenance: { ...provenance, detailSources } };
+}
+
+// The sources of a successor's details: a detail it keeps unchanged keeps the message its
+// predecessor names for it, a new one the message it is stated in now.
+function successorDetailSources(
   record: MemoryRecord,
-  correlationId: string,
-): readonly string[] {
-  const keys = DETAIL_KEYS.filter((key) => detailValue(record, key) !== "");
-  if (keys.length === 0) return [];
-  const lineage = lineageOf(vault, record, correlationId);
-  const sources = keys.map((key) => introducingSource(lineage, key, detailValue(record, key)));
-  if (sources.includes(undefined)) return record.provenance.sourceMessageIds ?? [];
-  return sources.filter((source) => source !== undefined);
+  predecessor: MemoryRecord,
+): readonly DetailSource[] {
+  return DETAIL_KEYS.flatMap((key) => {
+    const value = detailValue(record, key);
+    if (value === "") return [];
+    const kept = value === detailValue(predecessor, key);
+    const source = detailSourceOf(kept ? predecessor : record, key);
+    return source === undefined ? [] : [{ detail: key, sourceMessageId: source.sourceMessageId }];
+  });
+}
+
+// The source messages that the provenance contract admits. The message the decision was first
+// learned from stays, the message this write rests on stays, and so does each message that
+// supplied a detail the record keeps, since it ties the decision to the others stated there
+// (#4684). Of the rest the oldest give way first. Both lists come from records the Vault already
+// validated and a decision names at most two detail sources, so the combined list always fits.
+function withCombinedSources(
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): MemoryRecord["provenance"] {
+  const details = successorDetailSources(record, predecessor);
+  const { detailSources: _own, ...base } = record.provenance;
+  const inherited = predecessor.provenance.sourceMessageIds ?? [];
+  const own = base.sourceMessageIds ?? [];
+  const reserved = details.map((entry) => entry.sourceMessageId);
+  // A reserved message an earlier write already let go of comes back.
+  const restored = reserved.filter((id) => !inherited.includes(id));
+  const combined = [...inherited, ...restored, ...own];
+  const original = combined[0];
+  if (original === undefined) return base;
+  // A message cited again counts at its newest place, so it is not the first to give way.
+  const rest = combined.filter(
+    (id, index) => id !== original && combined.lastIndexOf(id) === index,
+  );
+  const fixed = new Set([...reserved, ...own]);
+  const droppable = rest.filter((id) => !fixed.has(id));
+  const named = details.length === 0 ? {} : { detailSources: details };
+  for (let dropped = 0; dropped <= droppable.length; dropped += 1) {
+    const gone = new Set(droppable.slice(0, dropped));
+    const sourceMessageIds = [original, ...rest.filter((id) => !gone.has(id))];
+    const provenance = { ...base, sourceMessageIds, ...named };
+    if (validateMemoryProvenance(provenance).ok) return provenance;
+  }
+  return base;
 }
 
 // Replacing a known fact needs the same strength it needed before the review queue was retired.
@@ -262,7 +207,6 @@ export function applyLearnedSupersession(
   predecessorId: MemoryId,
   seen: SeenFact | undefined,
   basis?: FactChangeBasis,
-  correlationId?: string,
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
   if (seen === undefined || !isReplaceable(predecessor)) {
@@ -276,12 +220,7 @@ export function applyLearnedSupersession(
   }
   const successor =
     basis === "details-added" || basis === "validity-changed"
-      ? withRetainedFactState(
-          record,
-          predecessor,
-          basis,
-          retainedDetailSources(vault, record, predecessor, correlationId),
-        )
+      ? withRetainedFactState(record, predecessor, basis)
       : record;
   return supersedeMemoryFact(vault, successor, predecessor, seen);
 }
