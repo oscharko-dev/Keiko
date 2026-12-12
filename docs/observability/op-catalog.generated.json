@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ae904cba23a63c05ff5281e01b6fa1fd89449b46fcc161e20e870a2af6f4f51b",
+    "catalogDigest": "08825892a6d00d400975973206079167a2447e4a71601d9304a7b4fc1590d257",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -48826,7 +48826,7 @@
         "failureClasses": ["memory-capture-novelty"],
         "proofIds": ["memory.capture.novelty-gate.line"],
         "registrationSite": "packages/keiko-server/src/memory-embedding.ts:204",
-        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1132"]
+        "emitterSites": ["packages/keiko-server/src/memory-embedding.ts:1123"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -140318,7 +140318,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:356",
+      "site": "packages/keiko-server/src/memory-salience.ts:367",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144602,7 +144602,7 @@
     {
       "op": "memory.learn.pass",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:1130",
+      "site": "packages/keiko-server/src/memory-salience.ts:1164",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -144680,7 +144680,7 @@
     {
       "op": "memory.salience",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/memory-salience.ts:287",
+      "site": "packages/keiko-server/src/memory-salience.ts:298",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -145129,7 +145129,7 @@
     {
       "op": "store-rejected",
       "category": "memory",
-      "site": "packages/keiko-server/src/memory-embedding.ts:1260",
+      "site": "packages/keiko-server/src/memory-embedding.ts:1251",
       "package": "keiko-server"
     },
     {

@@ -1910,6 +1910,77 @@ describe("learning leaves body-free evidence", () => {
     },
   );
 
+  it.each([
+    {
+      body: "I chose ash",
+      said: "I chose ash because it stays straight.",
+      reason: "it stays straight",
+    },
+    {
+      body: "Ich wähle Esche",
+      said: "Ich wähle Esche, weil sie gerade bleibt.",
+      reason: "sie gerade bleibt",
+    },
+  ])(
+    "adds a new reason to a decision the model did not know but the Vault holds ($body)",
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      const sayIn = (store: MemoryVaultStore, content: string, id: string): Promise<unknown> =>
+        captureSalientFromTurn(
+          makeDeps(store, [{ body: row.body, evidence: content.slice(0, -1), type: "decision" }]),
+          { content, memory: { enabled: true }, sourceMessageId: id },
+          ctx,
+          "gpt-test",
+          "ok",
+        );
+      await sayIn(vault, `${row.body}.`, "turn-1");
+      // The learner's bounded snapshot misses the decision; only the Vault's duplicate check finds it.
+      await sayIn({ ...vault, listMemoriesByScope: () => [] }, row.said, "turn-2");
+      const [decision, ...others] = recordsWith(vault, ctx, "accepted");
+      expect(others).toEqual([]);
+      expect(decision?.body).toBe(row.body);
+      expect(decision?.payload).toMatchObject({
+        kind: "key-value",
+        entries: expect.arrayContaining([{ key: "reason", value: row.reason }]) as unknown,
+      });
+      expect(decision?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2"]);
+      expect(decision?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: "turn-2" },
+      ]);
+      expect(recordsWith(vault, ctx, "superseded")).toHaveLength(1);
+    },
+  );
+
+  it("only confirms a decision outside the snapshot that changed after the learner started", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const body = "I chose ash";
+    const sayIn = (store: MemoryVaultStore, content: string, id: string): Promise<unknown> =>
+      captureSalientFromTurn(
+        makeDeps(store, [{ body, evidence: content.slice(0, -1), type: "decision" }]),
+        { content, memory: { enabled: true }, sourceMessageId: id },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    await sayIn(vault, `${body}.`, "turn-1");
+    // The stored decision reads as written after the learner read its snapshot.
+    const later = (id: MemoryId): MemoryRecord | undefined => {
+      const record = vault.getMemory(id);
+      return record === undefined ? undefined : { ...record, updatedAt: Date.now() + 60_000 };
+    };
+    const store = {
+      ...vault,
+      listMemoriesByScope: (): readonly MemoryRecord[] => [],
+      getMemory: later,
+    };
+    await sayIn(store, "I chose ash because it stays straight.", "turn-2");
+    const [decision] = recordsWith(vault, ctx, "accepted");
+    expect(JSON.stringify(decision?.payload ?? null)).not.toContain("stays straight");
+    expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
+  });
+
   it("adds the message to a decision the model did not know but the Vault already holds", async () => {
     const vault = makeVault();
     const ctx = context();

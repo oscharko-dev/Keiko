@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import {
   UNCONFIRMED_MEMORY_UPDATE_REASON,
   validateMemoryProvenance,
+  validateMemoryStructuredPayload,
   type MemoryEdgeId,
   type MemoryId,
   type MemoryRecord,
@@ -134,6 +135,53 @@ function detailSourceOf(record: MemoryRecord, key: string): DetailSource | undef
   if (stored !== undefined) return stored.find((entry) => entry.detail === key);
   const first = record.provenance.sourceMessageIds?.[0];
   return first === undefined ? undefined : { detail: key, sourceMessageId: first };
+}
+
+// The details a decision is said again with, in the order capture writes them.
+const STATED_DETAIL_ORDER = ["reason", "comparison"] as const;
+
+function addsDecisionDetails(existing: MemoryRecord, record: MemoryRecord): boolean {
+  if (existing.type !== "decision" || record.type !== "decision") return false;
+  return DETAIL_KEYS.some((key) => {
+    const value = detailValue(record, key);
+    return value !== "" && value !== detailValue(existing, key);
+  });
+}
+
+/**
+ * How a repeat of a stored fact changes it: another end date, or for a decision a reason or
+ * comparison the stored one lacks or states differently, as capture reads a known decision said
+ * again (#4212, #4684). Undefined only confirms it.
+ */
+export function duplicateChange(
+  existing: MemoryRecord,
+  record: MemoryRecord,
+): "validity-changed" | "details-added" | undefined {
+  const end = record.validity.validUntil;
+  if (end !== undefined && existing.validity.validUntil !== end) return "validity-changed";
+  return addsDecisionDetails(existing, record) ? "details-added" : undefined;
+}
+
+/**
+ * A decision said again keeps each stored detail it does not state anew, as capture keeps a known
+ * decision's details (#4684). Undefined when the Vault would refuse the combined payload, so the
+ * repeat does not replace the stored decision and lose a detail.
+ */
+export function withStoredDetails(
+  record: MemoryRecord,
+  existing: MemoryRecord,
+): MemoryRecord | undefined {
+  if (record.type !== "decision" || existing.type !== "decision") return record;
+  const details = STATED_DETAIL_ORDER.flatMap((key) => {
+    const value = detailValue(record, key) || detailValue(existing, key);
+    return value === "" ? [] : [{ key, value }];
+  });
+  if (details.every(({ key, value }) => detailValue(record, key) === value)) return record;
+  const payload = {
+    kind: "key-value" as const,
+    entries: [{ key: "decision", value: record.body }, ...details],
+  };
+  return validateMemoryStructuredPayload(payload).ok ? { ...record, payload } : undefined;
 }
 
 /**
