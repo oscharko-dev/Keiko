@@ -639,6 +639,30 @@ describe("OpenAiAdapter.callStream through a LiteLLM proxy", () => {
       ModelRefusalError,
       false,
     ],
+    [
+      "a policy rejection without a status",
+      { message: "This request violates our usage policy." },
+      ModelRefusalError,
+      false,
+    ],
+    [
+      "a policy violation code without a status",
+      { message: "Request rejected.", code: "content_policy_violation" },
+      ModelRefusalError,
+      false,
+    ],
+    [
+      "a rate limit that names its policy, without a status",
+      { message: "Rate limit policy exceeded, retry later." },
+      RateLimitError,
+      true,
+    ],
+    [
+      "a policy text on an explicit server failure",
+      { message: "upstream policy engine unavailable", code: "503" },
+      ProviderError,
+      true,
+    ],
   ])(
     "maps %s reported mid-stream like the same HTTP failure, and releases the body",
     async (_case, error, expected, retryable) => {

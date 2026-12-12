@@ -1650,9 +1650,17 @@ const STREAMED_FAILURE_SIGNALS: readonly (readonly [readonly RegExp[], number])[
   [CONTEXT_OVERFLOW_SIGNALS, 400],
   [[/invalid[_ -]?api[_ -]?key|authentication/], 401],
   [[/permission/], 403],
-  // A filter or safety refusal names its class; "connection refused" is no refusal.
-  [[/content[_ -]?filter|\bsafety\b|\brefusal\b/], 400],
+  // A rate limit stays retryable even when its text names a "policy".
   [[/rate[_ -]?limit|too many requests/], 429],
+  // A filter, safety or policy refusal names its class and is final; "connection refused" is no
+  // refusal (Codex review 2026-12-12: a statusless policy rejection must not enter the retry loop).
+  [
+    [
+      /content[_ -]?filter|\bsafety\b|\brefusal\b/,
+      /content[_ -]?policy|policy[_ -]?violation|violates?\b.{0,48}\bpolic(?:y|ies)\b|usage[_ -]?polic/,
+    ],
+    400,
+  ],
   [[/invalid[_ -]?request/], 400],
 ];
 
