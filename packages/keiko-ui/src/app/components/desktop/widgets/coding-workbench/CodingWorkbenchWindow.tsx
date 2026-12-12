@@ -2321,8 +2321,7 @@ function WorkbenchColumns(
     fork: history.fork,
     resumeMode,
   });
-  const admissionPending =
-    state.mutation.status === "pending" && isCodingWorkbenchRunAdmission(state.mutation.kind);
+  const pendingMutation = state.mutation.status === "pending" ? state.mutation.kind : null;
   const taskComposer = (
     <TaskStartSection
       taskIntent={taskIntent}
@@ -2340,9 +2339,9 @@ function WorkbenchColumns(
       runState={state.run.value?.state}
       canResume={operatorResumeAvailable(resumeMode, pausedRun?.pauseReason)}
       mutationPending={issuePending || state.mutation.status === "pending"}
-      stopPending={state.mutation.kind === "stop" && state.mutation.status === "pending"}
-      startBusy={issuePending || admissionPending}
-      startCancellable={admissionPending && state.mutation.kind === "start"}
+      stopPending={pendingMutation === "stop"}
+      startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
+      startCancellable={pendingMutation === "start"}
       startBlockedReason={startBlocker}
       projectMemoryEnabled={projectMemoryEnabled}
       onProjectMemoryEnabledChange={setProjectMemoryEnabled}
@@ -2444,13 +2443,13 @@ function WorkbenchColumns(
       failedCommandCount={failedCommandCount(activity.feed)}
       awaitingApproval={editorBridge.pendingReview !== null}
       questionPending={questions.questions.length > 0}
-      starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
+      starting={pendingMutation === "start"}
       action={
         <CodingWorkbenchProgress
           state={state.run.value?.state}
           review={editorBridge.pendingReview !== null}
           questions={questions.questions.length}
-          starting={state.mutation.kind === "start" && state.mutation.status === "pending"}
+          starting={pendingMutation === "start"}
         />
       }
       answeredWithoutTools={answeredWithoutTools(
