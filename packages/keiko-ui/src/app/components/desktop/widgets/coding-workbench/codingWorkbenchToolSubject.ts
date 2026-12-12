@@ -66,7 +66,7 @@ function readableArguments(tool: CodingSafeActivityTool): string | undefined {
 // the literal it matched always parses; a nested key (deeper indent) never matches.
 function topLevelString(text: string, key: string): string | undefined {
   const literal = String.raw`"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`;
-  const match = new RegExp(String.raw`^  "${key}": (${literal}),?$`, "mu").exec(text);
+  const match = new RegExp(`^  "${key}": (${literal}),?$`, "mu").exec(text);
   const value: unknown = match?.[1] === undefined ? undefined : JSON.parse(match[1]);
   return typeof value === "string" ? value : undefined;
 }
