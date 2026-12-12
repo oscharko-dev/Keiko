@@ -874,8 +874,9 @@ points; they refine D5 and the section above, they do not widen any authority.
   boundaries; the listing line carries `omittedToolCount` and `truncatedDescriptionCount`. Automatic
   discovery keeps the whole catalog and the 64-tool cap.
 - **Closed failure reasons and budgets.** A request deadline is `deadline-exceeded`, a caller abort
-  `aborted`, a lost transport `closed`. A call has its own 30 s idle budget (progress notifications
-  extend it) up to a 300 s hard cap; the declaration check has a separate 15 s deadline and its queue
+  `aborted`, a lost transport `closed`. A call has its own 15 min idle budget (progress notifications
+  extend it) up to a 30 min hard cap, a connect waits up to 120 s and a tool listing up to 60 s, so
+  a slow but healthy server is waited for (owner decision 2026-12-12); the declaration check has a separate 15 s deadline and its queue
   wait ends with the call's abort. A failed connect records `connectCause`
   (`timeout`, `spawn`, `aborted`, `closed`, `protocol`, `unknown`).
 - **Server composition.** Three consecutive timeouts without a success recycle a connected but hung

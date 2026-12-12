@@ -1705,6 +1705,14 @@ The same finish reaches the Coding Workbench timeline as a closed fact on the as
 "The model answered without using any tools" line is a display fact over the run's own feed (a
 settled Build run with no tool call) and writes nothing new.
 
+## Chat waiting for a busy model service
+
+`chat.stream.model-status` records each status frame a Chat turn sends while the gateway retries
+under the outage window: `state` is `retrying` (once per outage, `trigger` `retry-scheduled` or
+`admission-wait`, with the gateway's `attempt`) or `recovered` (the answer arrived after a retry).
+`written` says whether the frame reached the browser; a detached or cancelled turn records `false`
+instead of writing. The line carries no prompt, answer, endpoint or model name.
+
 ## Reasoning, tool arguments and answer repair
 
 An empty model turn (no text and no tool call) says what the provider itself reported (O-11), so
