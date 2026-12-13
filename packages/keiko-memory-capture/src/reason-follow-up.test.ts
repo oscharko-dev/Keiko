@@ -152,6 +152,17 @@ describe("decisionStatedBefore", () => {
       [cork],
       "I chose cork for the walls and I chose oak for the floor.",
     ],
+    ["a second choice in brackets", [cork], "I chose cork for the walls (and oak for the floor)."],
+    [
+      "a second own choice in brackets",
+      [cork],
+      "I chose cork for the walls (I took oak for the floor).",
+    ],
+    [
+      "a second German choice in brackets",
+      [kork],
+      "Ich wähle Kork für die Wände (und Eiche für den Boden).",
+    ],
     [
       "two options one verb chose, one learned",
       [cork],
@@ -227,6 +238,17 @@ describe("restatesDecision", () => {
     ],
     ["I decided to set the review interval to three weeks", interval],
     ["I keep cork", "I decided to ban cork"],
+    ["I keep notes tied to the trip", "I decided to remove notes tied to the trip"],
+    [
+      "Ich behalte die Notizen auf dem Tablet",
+      "Ich habe entschieden, die Notizen auf dem Tablet zu löschen",
+    ],
+    ["Ich behalte Kork", "Ich habe entschieden, Kork für die Wände zu verbieten"],
+    ["Ich behalte Kork", "Ich habe Kork für die Wände verboten"],
+    ["Ich behalte Kork", "Ich habe entschieden, Kork für die Wände auszuschließen"],
+    ["Ich behalte Kork", "Ich habe entschieden, Kork auf den Wänden zu verbieten"],
+    ["I keep cork", "cork for the walls and felt for the floor"],
+    ["I keep cork", "cork for the walls, felt for the floor"],
     [
       "Ich habe entschieden, die automatischen Updates zu deaktivieren",
       "Ich habe entschieden, die automatischen Updates zu aktivieren",

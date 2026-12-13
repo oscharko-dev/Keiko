@@ -60,6 +60,7 @@ import {
   decisionStatedBefore,
   followUpReason,
   reasonedClaims,
+  withoutBrackets,
 } from "./reason-follow-up.js";
 import type {
   CaptureContext,
@@ -464,7 +465,7 @@ function followingReason(fact: AdmittedFact, turn: LearningTurn): string | null 
 }
 
 function statesSeveralChoices(sentences: readonly string[]): boolean {
-  const clauses = sentences.flatMap((sentence) => decisionClauses(sentence));
+  const clauses = sentences.flatMap((sentence) => decisionClauses(withoutBrackets(sentence)));
   return clauses.reduce((sum, clause) => sum + choicesIn(clause), 0) > 1;
 }
 

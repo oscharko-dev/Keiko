@@ -1348,6 +1348,16 @@ describe("what a pronoun and a team's decision become", () => {
       "Ich behalte das Review-Intervall, weil kurze Zyklen Fehler früh finden.",
       "kurze Zyklen Fehler früh finden",
     ],
+    [
+      "I decided to set the review interval to two weeks",
+      "I keep the review interval at two weeks because short cycles catch bugs early.",
+      "short cycles catch bugs early",
+    ],
+    [
+      "Ich habe entschieden, das Review-Intervall auf zwei Wochen zu setzen",
+      "Ich behalte das Review-Intervall bei zwei Wochen, weil kurze Zyklen Fehler früh finden.",
+      "kurze Zyklen Fehler früh finden",
+    ],
   ] as const;
 
   it.each(
@@ -1415,6 +1425,14 @@ describe("what a pronoun and a team's decision become", () => {
     [
       "Ich habe entschieden, das Review-Intervall auf zwei Wochen zu setzen",
       "Ich behalte das Review-Intervall nicht, weil es uns bremst.",
+    ],
+    [
+      "I decided to remove notes tied to the trip",
+      "I keep notes tied to the trip because they record the route.",
+    ],
+    [
+      "Ich habe entschieden, die Notizen auf dem Tablet zu löschen",
+      "Ich behalte die Notizen auf dem Tablet, weil sie den Ablauf festhalten.",
     ],
   ])(
     "adds no reason to a decision the next message does not say again (%s / %s)",

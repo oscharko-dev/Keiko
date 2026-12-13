@@ -16,7 +16,7 @@
 //
 // The person's words are read as tokens against closed word lists, so every check is linear.
 
-import { choicesIn, decisionClauses, statesChoice } from "./decision-text.js";
+import { choicesIn, decisionClauses, optionsIn, statesChoice } from "./decision-text.js";
 import type { KnownFact } from "./fact-relation.js";
 import { isNegated } from "./fact-text.js";
 
@@ -320,10 +320,16 @@ function statesFact(text: string, fact: KnownFact): boolean {
   return anchorsOf(fact).some((anchor) => statesWhole(text, anchor));
 }
 
+// A bracket sets off an aside like a comma does, so a choice inside it is counted: "I chose cork for
+// the walls (and oak for the floor)".
+export function withoutBrackets(text: string): string {
+  return text.replaceAll(/\s*[()[\]]\s*/gu, ", ");
+}
+
 // The parts of a message in which a choice may stand: its sentences, split where a further choice
 // opens ("I chose cork for the walls, and I picked oak for the floor").
 function choiceClausesOf(text: string): readonly string[] {
-  return text
+  return withoutBrackets(text)
     .split(/[.!?;\n]+/u)
     .flatMap((sentence) => decisionClauses(sentence))
     .map((clause) => folded(clause))
@@ -408,13 +414,51 @@ function framedPositions(words: readonly string[]): ReadonlySet<number> {
 }
 
 // A decision that gives something a value: "set the review interval to two weeks", "das
-// Intervall auf zwei Wochen zu setzen". Only there does the action say nothing beyond the value,
-// so "I keep the review interval" may restate it; "ban cork", "disable automatic updates" or
-// "avoid cork for the walls" keep their action, and "I keep cork" restates none of them.
+// Intervall auf zwei Wochen zu setzen". It is recognised by its action, one that gives a value,
+// together with the "to" or "auf" that names that value; only there does the action say nothing
+// beyond the value, so "I keep the review interval" may restate it. "remove notes tied to the
+// trip", "die Notizen auf dem Tablet zu löschen", "ban cork" or "disable automatic updates" keep
+// their action, and a restatement must repeat it.
 const VALUE_JOINS = wordSet("to auf");
+const VALUE_ACTIONS = wordSet(
+  "set change switch move raise lower increase decrease reduce limit cap adjust update put fix",
+  "setzen stellen einstellen umstellen ändern erhöhen senken reduzieren begrenzen festlegen",
+  "anpassen verschieben legen",
+);
+const ARTICLES = wordSet("a an the der die das den dem des ein eine einen einem einer eines");
+
+// The action a framed decision states ("set" in "decided to set", "setzen" in "… zu setzen").
+function framedActions(words: readonly string[], framed: ReadonlySet<number>): readonly string[] {
+  return [...framed].flatMap((index) => {
+    const word = words[index] ?? "";
+    return word === "to" || word === "zu" ? [] : [word];
+  });
+}
+
+// "auf" before an article names a place, not a value: "Kork auf den Wänden".
+function namesValue(words: readonly string[], index: number): boolean {
+  const word = words[index] ?? "";
+  return VALUE_JOINS.has(word) && !(word === "auf" && ARTICLES.has(words[index + 1] ?? ""));
+}
 
 function assignsValue(words: readonly string[], framed: ReadonlySet<number>): boolean {
-  return words.some((word, index) => VALUE_JOINS.has(word) && !framed.has(index));
+  const actions = framedActions(words, framed);
+  return (
+    actions.length > 0 &&
+    actions.every((action) => VALUE_ACTIONS.has(action)) &&
+    words.some((_word, index) => !framed.has(index) && namesValue(words, index))
+  );
+}
+
+// A decision may be named by what it is about alone when its action says nothing beyond that:
+// it gives something a value ("set … to two weeks") or its only verb is the choice itself ("I chose
+// cork for the walls"). An action of its own anywhere, also after the purpose as German puts it
+// ("Kork für die Wände zu verbieten", "Kork für die Wände verboten"), keeps the head apart.
+function headNamesDecision(decision: string): boolean {
+  const words = wordsOf(decision);
+  const framed = framedPositions(words);
+  if (assignsValue(words, framed)) return true;
+  return framed.size === 0 && statesChoice(decision);
 }
 
 // The words of a decision that say what was decided, without the action of a decision that only
@@ -459,8 +503,6 @@ function namesHeadOf(stated: readonly string[], storedWords: readonly string[]):
 }
 
 // An article names nothing of its own: "I keep cork" names the head of "I chose the cork for …".
-const ARTICLES = wordSet("a an the der die das den dem des ein eine einen einem einer eines");
-
 function withoutArticles(words: readonly string[]): readonly string[] {
   return words.filter((word) => !ARTICLES.has(word));
 }
@@ -485,7 +527,7 @@ export function restatesDecision(statement: string, decision: string): boolean {
   const storedWords = unframedWords(decision);
   return (
     sameWords(stated, withoutArticles(withoutFrame(storedWords))) ||
-    (namesHeadOf(stated, storedWords) && choicesIn(decision) <= 1)
+    (namesHeadOf(stated, storedWords) && headNamesDecision(decision) && optionsIn(decision) <= 1)
   );
 }
 

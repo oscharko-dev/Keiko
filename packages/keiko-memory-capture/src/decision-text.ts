@@ -527,6 +527,18 @@ function clauseWordsOf(clause: string): readonly ClauseWord[] {
   return withAsidesJoined(words);
 }
 
+// The words of an aside, unless the aside is nothing but a near-miss word ("I, almost, chose
+// cork"), which still qualifies the choice around it.
+function markAside(
+  words: readonly ClauseWord[],
+  open: number,
+  close: number,
+  inAside: Set<number>,
+): void {
+  if (close === open + 2 && NEAR_MISS_WORDS.has(words[open + 1]?.word ?? "")) return;
+  for (let inner = open + 1; inner < close; inner += 1) inAside.add(inner);
+}
+
 // A paired comma aside that names no choice of its own leaves the clause whole: "Fast habe ich,
 // nach langem Nachdenken, Kork gewählt", "I almost, honestly, chose cork". A near-miss word inside
 // the aside belongs to it ("mich, fast ohne zu zögern, für Kork"). One pass over the commas.
@@ -538,7 +550,7 @@ function withAsidesJoined(words: readonly ClauseWord[]): readonly ClauseWord[] {
     if (word === ",") {
       if (open >= 0 && index > open + 1 && index + 1 < words.length) {
         joined.add(open).add(index);
-        for (let inner = open + 1; inner < index; inner += 1) inAside.add(inner);
+        markAside(words, open, index, inAside);
       }
       open = index;
     } else if (breaksClause || statesChoice(word)) {
@@ -744,6 +756,14 @@ export function choicesIn(clause: string): number {
   const verbs = scanClause(clause).verbs.size;
   const option = chosenOption(clause);
   return Math.max(verbs, option === undefined ? 0 : optionsListed(option.key));
+}
+
+/**
+ * How many options a decision's own words name, with or without a choice verb: "cork for the walls
+ * and felt for the floor" names two.
+ */
+export function optionsIn(text: string): number {
+  return Math.max(choicesIn(text), optionsListed(text));
 }
 
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */

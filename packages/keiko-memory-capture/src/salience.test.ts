@@ -2680,6 +2680,14 @@ describe("a decision whose reason follows as a sentence of its own (#4684)", () 
       ["Ich wähle Kork für die Wände", "ich wähle Eiche für den Boden"],
     ],
     [
+      "I chose cork for the walls (and oak for the floor). Because it is quiet.",
+      ["I chose cork for the walls"],
+    ],
+    [
+      "Ich wähle Kork für die Wände (und Eiche für den Boden). Weil es leise ist.",
+      ["Ich wähle Kork für die Wände"],
+    ],
+    [
       "Ich wähle Eiche für den Boden. Ich wähle Kork für die Wände. Weil er Echos schluckt.",
       ["Ich wähle Eiche für den Boden", "Ich wähle Kork für die Wände"],
     ],
