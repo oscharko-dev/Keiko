@@ -7,6 +7,7 @@ import type { SecurityLogEvent, SecurityLogSink } from "./log-port.js";
 import {
   KEYCHAIN_SPAWN_TIMEOUT_MS,
   createKeychainSecretMemo,
+  createMacosKeychainSecret,
   emitKeychainFallback,
   readMacosKeychainSecret,
   writeMacosKeychainSecret,
@@ -627,5 +628,54 @@ describe("emitKeychainFallback — boundedExitKind classification", () => {
     emitKeychainFallback(sink, { code: "ENOENT" }, () => 0);
     expect(events).toHaveLength(1);
     expect(events[0]?.extra).toMatchObject({ boundedExitKind: "spawn-error" });
+  });
+});
+
+describe("createMacosKeychainSecret", () => {
+  const options = (executable: string): Parameters<typeof createMacosKeychainSecret>[3] => ({
+    sink: nullSecurityLogSink(),
+    executable,
+    platform: "darwin",
+    timeoutMs: 30_000,
+  });
+
+  it("stores a new item without asking the keychain to replace one", (context) => {
+    requirePosixShellStandIn(context);
+    const dir = mkdtempSync(join(tmpdir(), "keiko-keychain-create-"));
+    fakeDirs.push(dir);
+    const recorder = join(dir, "security");
+    writeFileSync(
+      recorder,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > "${dir}/argv"\ncat > "${dir}/stdin"\n`,
+    );
+    chmodSync(recorder, 0o700);
+    const secret = "SENTINEL-CREATE-KEY";
+    expect(createMacosKeychainSecret("svc", "acct", secret, options(recorder))).toBe("created");
+    const argv = readFileSync(join(dir, "argv"), "utf8").split("\n");
+    expect(argv).toContain("add-generic-password");
+    expect(argv).not.toContain("-U");
+    expect(argv).not.toContain(secret);
+    expect(readFileSync(join(dir, "stdin"), "utf8")).toContain(secret);
+  });
+
+  it("reports an item that already exists and leaves it alone", (context) => {
+    requirePosixShellStandIn(context);
+    // 45 is errSecDuplicateItem, what `security add-generic-password` without `-U` exits with.
+    const duplicate = fakeSecurity("cat >/dev/null; exit 45");
+    expect(createMacosKeychainSecret("svc", "acct", "secret", options(duplicate))).toBe("exists");
+  });
+
+  it("reports any other refusal, and a keychain that never answers, as failed", (context) => {
+    requirePosixShellStandIn(context);
+    expect(createMacosKeychainSecret("svc", "acct", "secret", options(DENIES))).toBe("failed");
+    expect(
+      createMacosKeychainSecret("svc", "acct", "secret", { ...options(HANGS), timeoutMs: 250 }),
+    ).toBe("failed");
+  }, 15_000);
+
+  it("fails off darwin without spawning anything", () => {
+    expect(
+      createMacosKeychainSecret("svc", "acct", "secret", { ...options(STORES), platform: "linux" }),
+    ).toBe("failed");
   });
 });

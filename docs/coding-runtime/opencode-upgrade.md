@@ -66,11 +66,18 @@ The owner's steps:
 1. Once per key, on the Mac: `node scripts/opencode-runtime-approval.mjs keygen`. It stores the key
    in the login keychain and prints only the public half, which a reviewed change adds to the
    trusted keys.
-2. For each release, on a scratch branch: follow steps 1 to 4 of section 2. The report must show an
-   unchanged protocol surface digest; a changed one needs a regular upgrade. Run the real-binary
-   suites, then build the runtime packages.
-3. For each package: `node scripts/opencode-runtime-approval.mjs sign <package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex>`.
-   Then check it with `verify <package-dir>`, and publish the package with a new version.
+2. For each release, in a scratch checkout on a scratch branch: follow steps 1 to 4 of section 2. The
+   report must show an unchanged protocol surface digest; a changed one needs a regular upgrade. Run
+   the real-binary suites, then build the runtime packages. This checkout now carries the new pin,
+   so it cannot sign: its build refuses the release it just staged.
+3. Sign and verify in a second, separate checkout of the Keiko version that installations run (its
+   release tag), built with `npm ci && npm run build:packages`. Its pin is the one the approval is
+   qualified against. For each package, pass the absolute path of the package staged in the scratch
+   checkout:
+   `node scripts/opencode-runtime-approval.mjs sign /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex>`.
+   Then check it with `verify /absolute/path/to/scratch/<package-dir>` in the same checkout, and
+   publish the package with a new version. `verify` trusts the keys compiled into that checkout; for
+   a key added after its tag, pass `--public-key <pem-file>`.
 
 Take the protocol surface digest from the upgrade report, never type it by hand. The script
 refuses a digest that differs from the pin's, and Keiko checks the live service against the pin's

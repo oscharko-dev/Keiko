@@ -363,6 +363,45 @@ export const KEYCHAIN_SPAWN_WITHOUT_TERMINAL: { readonly detached: true } = Obje
   detached: true,
 });
 
+// `security add-generic-password` without `-U` exits 45 (errSecDuplicateItem) when the item already
+// exists, and leaves it unchanged.
+const DUPLICATE_ITEM_STATUS = 45;
+
+/** What a create-only write did: stored, left an item that already existed alone, or failed. */
+export type MacosKeychainCreate = "created" | "exists" | "failed";
+
+/**
+ * Stores `secret` only when no item exists for `service`/`account`; an existing item is never
+ * replaced, whoever created it between a caller's read and this write. The keychain decides
+ * atomically. Never throws.
+ */
+export function createMacosKeychainSecret(
+  service: string,
+  account: string,
+  secret: string,
+  options: MacosKeychainOptions,
+): MacosKeychainCreate {
+  const spawn = resolveSpawn(options);
+  if (!spawn.darwin || spawn.withheld !== undefined) return "failed";
+  memoFor(spawn, options)?.forget(service, account);
+  try {
+    // The secret goes over stdin twice, as for `writeMacosKeychainSecret`; without `-U` an
+    // existing item makes `security` refuse.
+    execFileSync(spawn.executable, ["add-generic-password", "-s", service, "-a", account, "-w"], {
+      input: `${secret}\n${secret}\n`,
+      stdio: ["pipe", "ignore", "ignore"],
+      ...KEYCHAIN_SPAWN_WITHOUT_TERMINAL,
+      timeout: spawn.timeout,
+      killSignal: spawn.killSignal,
+    });
+    return "created";
+  } catch (error) {
+    return (error as { readonly status?: unknown }).status === DUPLICATE_ITEM_STATUS
+      ? "exists"
+      : "failed";
+  }
+}
+
 /**
  * Stores `secret` as the generic password for `service`/`account`. Never throws; `false` means the
  * caller must fall through to its next key tier.

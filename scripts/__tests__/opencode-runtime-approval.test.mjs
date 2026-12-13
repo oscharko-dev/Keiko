@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -45,14 +45,15 @@ function deps(overrides = {}) {
     trust,
     admission,
     pinnedVersion: OPENCODE_PINNED_VERSION,
-    pinnedSurface: OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256,
     treeDigest: computePortableSidecarPayloadTreeDigest,
     platform: "darwin",
     now: () => new Date("2026-12-12T06:00:00.000Z"),
     readKey: () => (stored === undefined ? { kind: "absent" } : { kind: "found", secret: stored }),
-    writeKey: (secret) => {
+    // Like the keychain's create-only add: an existing item is left alone.
+    createKey: (secret) => {
+      if (stored !== undefined) return "exists";
       stored = secret;
-      return true;
+      return "created";
     },
     ...overrides,
   };
@@ -79,10 +80,80 @@ describe("opencode-runtime-approval", () => {
     let written = false;
     const locked = deps({
       readKey: () => ({ kind: "unavailable" }),
-      writeKey: () => (written = true),
+      createKey: () => {
+        written = true;
+        return "created";
+      },
     });
     expect(() => keygen(locked)).toThrow(/did not answer/u);
     expect(written).toBe(false);
+  });
+
+  it("never replaces or prints over a key another keygen stored between the read and the write", async () => {
+    const other = deps();
+    keygen(other);
+    const theirs = other.readKey().secret;
+    // This run read "absent", then another run's key appeared before its create-only write.
+    let reads = 0;
+    const racing = deps({
+      readKey: () => (reads++ === 0 ? { kind: "absent" } : { kind: "found", secret: theirs }),
+      createKey: () => "exists",
+    });
+    const printed = [];
+    await expect(main(["keygen"], racing, (line) => printed.push(line))).rejects.toThrow(
+      /appeared in the keychain meanwhile/u,
+    );
+    expect(printed).toEqual([]);
+    // A keychain that reports success yet holds another key prints nothing either.
+    let lies = 0;
+    const replaced = deps({
+      readKey: () => (lies++ === 0 ? { kind: "absent" } : { kind: "found", secret: theirs }),
+      createKey: () => "created",
+    });
+    expect(() => keygen(replaced)).toThrow(/holds a different key/u);
+  });
+
+  it("verifies only what a build of this pin admits: its qualification and a newer release", () => {
+    const owner = deps();
+    keygen(owner);
+    const packageDir = runtimePackage();
+    sign(packageDir, OPTIONS, owner);
+    const approvalPath = join(packageDir, "runtime", "opencode-runtime-approval.json");
+    const signed = JSON.parse(readFileSync(approvalPath, "utf8")).approval;
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+    const privateKeyPem = privateKey.export({ format: "pem", type: "pkcs8" });
+    const publicKeyPem = publicKey.export({ format: "pem", type: "spki" });
+    const resign = (body) => {
+      const document = trust.signOpenCodeRuntimeApproval(body, {
+        privateKeyPem,
+        signedAt: "2026-12-12T06:00:00.000Z",
+      });
+      writeFileSync(approvalPath, JSON.stringify(document));
+    };
+    resign(signed);
+    expect(verify(packageDir, { publicKeyPem }, owner)).toMatchObject({ ok: true });
+    // Qualified against an earlier pin with the same surface: an installed build refuses it.
+    resign({
+      ...signed,
+      qualifiedAgainst: { ...signed.qualifiedAgainst, version: `${MAJOR}.${MINOR}.${PATCH - 1}` },
+    });
+    expect(verify(packageDir, { publicKeyPem }, owner)).toEqual({
+      ok: false,
+      reason: "qualification-mismatch",
+    });
+    // Not newer than this build's pin.
+    resign({
+      ...signed,
+      upstream: {
+        ...signed.upstream,
+        version: OPENCODE_PINNED_VERSION,
+        tag: `v${OPENCODE_PINNED_VERSION}`,
+      },
+    });
+    expect(verify(packageDir, { publicKeyPem }, owner)).toEqual({
+      ok: false,
+      reason: "not-newer",
+    });
   });
 
   it("signs a package that Keiko then admits with the owner's public key", () => {
@@ -129,6 +200,34 @@ describe("opencode-runtime-approval", () => {
     expect(() => sign(packageDir, { ...OPTIONS, commit: "abc" }, owner)).toThrow(/--commit/u);
     expect(() => sign(runtimePackage("other-package"), OPTIONS, owner)).toThrow(/not a Keiko/u);
     expect(() => sign(packageDir, OPTIONS, deps())).toThrow(/run keygen first/u);
+  });
+
+  it("signs the next release from the shipping pin's build, which the scratch build cannot", () => {
+    // The scratch checkout that staged the next release already pins it, so its build refuses to
+    // sign it; the build of the shipping pin signs it and an installation of that pin admits it.
+    const owner = deps();
+    const { publicKeyPem } = keygen(owner);
+    const packageDir = runtimePackage();
+    expect(() =>
+      sign(packageDir, { ...OPTIONS, upstreamVersion: OPENCODE_PINNED_VERSION }, owner),
+    ).toThrow(/sign from a build of the shipping Keiko version/u);
+    expect(sign(packageDir, OPTIONS, owner)).toMatchObject({ version: NEWER });
+    expect(verify(packageDir, { publicKeyPem }, owner)).toMatchObject({ ok: true, version: NEWER });
+  });
+
+  it("prints the key a failed-looking write did store, and nothing for one it did not", () => {
+    let stored;
+    const landed = deps({
+      readKey: () =>
+        stored === undefined ? { kind: "absent" } : { kind: "found", secret: stored },
+      createKey: (secret) => {
+        stored = secret;
+        return "failed";
+      },
+    });
+    expect(keygen(landed).publicKeyPem).toMatch(/BEGIN PUBLIC KEY/u);
+    const lost = deps({ readKey: () => ({ kind: "absent" }), createKey: () => "failed" });
+    expect(() => keygen(lost)).toThrow(/did not store the key/u);
   });
 
   it("prints usage for an unknown command", async () => {

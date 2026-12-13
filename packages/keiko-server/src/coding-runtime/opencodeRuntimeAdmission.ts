@@ -228,6 +228,26 @@ export function isNewerOpenCodeVersion(left: string, right: string): boolean {
   return false;
 }
 
+/**
+ * Whether a signed approval may run under this build: it must be qualified against exactly this
+ * build's pin and protocol surface and name a strictly newer release. The owner's `verify` command
+ * (scripts/opencode-runtime-approval.mjs) applies this same check, so an approval it accepts is one
+ * an installed build of this version accepts too.
+ */
+export function signedApprovalEligibility(
+  body: Pick<OpenCodeRuntimeApprovalBody, "upstream" | "qualifiedAgainst">,
+): Extract<OpenCodeRuntimeAdmissionRefusal, "qualification-mismatch" | "not-newer"> | undefined {
+  if (
+    body.qualifiedAgainst.version !== OPENCODE_PINNED_VERSION ||
+    body.qualifiedAgainst.protocolSurfaceSha256 !== OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256
+  ) {
+    return "qualification-mismatch";
+  }
+  return isNewerOpenCodeVersion(body.upstream.version, OPENCODE_PINNED_VERSION)
+    ? undefined
+    : "not-newer";
+}
+
 function bodyRefusal(
   body: OpenCodeRuntimeApprovalBody,
   target: NpmLaneOpenCodeTarget,
@@ -236,16 +256,8 @@ function bodyRefusal(
   if (body.target !== target || body.packageName !== compiled.packageName) {
     return "target-mismatch";
   }
-  if (
-    body.qualifiedAgainst.version !== OPENCODE_PINNED_VERSION ||
-    body.qualifiedAgainst.protocolSurfaceSha256 !== OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256 ||
-    compiled.upstreamVersion !== OPENCODE_PINNED_VERSION
-  ) {
-    return "qualification-mismatch";
-  }
-  return isNewerOpenCodeVersion(body.upstream.version, OPENCODE_PINNED_VERSION)
-    ? undefined
-    : "not-newer";
+  if (compiled.upstreamVersion !== OPENCODE_PINNED_VERSION) return "qualification-mismatch";
+  return signedApprovalEligibility(body);
 }
 
 export interface OpenCodeRuntimeAdmissionInput {

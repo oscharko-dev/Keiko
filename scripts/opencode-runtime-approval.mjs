@@ -6,18 +6,22 @@
 // signs one runtime package and verifies the result. docs/coding-runtime/opencode-upgrade.md says
 // when to use it.
 //
-//   keygen                 Creates the Ed25519 key in the macOS login keychain and prints only its
-//                          public half and key id. Refuses when a key already exists.
+//   keygen                 Creates the Ed25519 key in the macOS login keychain (create-only: an
+//                          existing key is never replaced) and prints only its public half and key
+//                          id, after checking that the keychain holds exactly that key.
 //   sign <package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex>
 //        --protocol-surface-sha256 <hex>
 //                          Signs the runtime package in <package-dir> (its own payload digests are
 //                          read from the files) and writes runtime/opencode-runtime-approval.json.
+//                          Run it from a build of the Keiko version installations run, never from
+//                          the scratch checkout that staged the new release.
 //   verify <package-dir> [--public-key <pem-file>]
-//                          Checks the package's approval the way Keiko will.
+//                          Checks the package's approval the way a Keiko built from this checkout
+//                          will: signature, payload digests, qualification and version order.
 //
 // The private key never leaves the keychain except into this process's memory while signing, and
 // nothing here prints it.
-import { createHash, createPrivateKey, generateKeyPairSync } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -48,14 +52,14 @@ async function defaultDeps() {
     trust,
     admission,
     pinnedVersion: pins.OPENCODE_PINNED_VERSION,
-    pinnedSurface: pins.OPENCODE_PINNED_PROTOCOL_SURFACE_SHA256,
     treeDigest: attestation.computePortableSidecarPayloadTreeDigest,
     platform: process.platform,
     now: () => new Date(),
     readKey: () =>
       keychain.readMacosKeychainSecret(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, { sink: SILENT_SINK }),
-    writeKey: (secret) =>
-      keychain.writeMacosKeychainSecret(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, secret, {
+    // Create-only: an item that appeared since the read above is never replaced.
+    createKey: (secret) =>
+      keychain.createMacosKeychainSecret(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, secret, {
         sink: SILENT_SINK,
       }),
   };
@@ -84,10 +88,39 @@ export function keygen(deps) {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   // One line, so the keychain's two stdin reads see the whole value.
   const secret = privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
-  if (!deps.writeKey(secret)) throw new Error("the keychain did not store the key");
-  if (deps.readKey().kind !== "found") throw new Error("the stored key could not be read back");
+  const created = deps.createKey(secret);
+  if (created === "exists") {
+    throw new Error("an owner key appeared in the keychain meanwhile; it was not replaced");
+  }
+  // The printed public key must be the half of the key the keychain now holds. A write reported as
+  // failed (for example one killed after `security` stored the item) is read back too, so a key
+  // that did land is never left behind without its public half.
+  const stored = deps.readKey();
+  if (stored.kind !== "found") {
+    throw new Error(
+      created === "created"
+        ? "the stored key could not be read back"
+        : "the keychain did not store the key",
+    );
+  }
   const publicKeyPem = publicKey.export({ format: "pem", type: "spki" });
+  if (publicKeyOf(stored.secret) !== publicKeyPem) {
+    throw new Error("the keychain holds a different key than the one created; nothing is printed");
+  }
   return { keyId: deps.trust.openCodeRuntimeApprovalKeyId(publicKeyPem), publicKeyPem };
+}
+
+function publicKeyOf(secret) {
+  try {
+    const key = createPrivateKey({
+      key: Buffer.from(secret, "base64"),
+      format: "der",
+      type: "pkcs8",
+    });
+    return createPublicKey(key).export({ format: "pem", type: "spki" });
+  } catch {
+    return undefined;
+  }
 }
 
 function packageFacts(packageDir) {
@@ -124,13 +157,19 @@ export function approvalBody(packageDir, options, deps) {
   if (!COMMIT.test(commit ?? "") || !DIGEST.test(rawSchemaSha256 ?? "")) {
     throw new TypeError("--commit needs 40 and --raw-schema-sha256 64 lowercase hex characters");
   }
-  if (protocolSurfaceSha256 !== deps.pinnedSurface) {
+  const eligibility = deps.admission.signedApprovalEligibility({
+    upstream: { version: version ?? "" },
+    qualifiedAgainst: { version: deps.pinnedVersion, protocolSurfaceSha256 },
+  });
+  if (eligibility === "qualification-mismatch") {
     throw new Error(
       "this release changes the admitted protocol surface; it needs a Keiko release, not a signature",
     );
   }
-  if (!deps.admission.isNewerOpenCodeVersion(version ?? "", deps.pinnedVersion)) {
-    throw new Error(`--upstream-version must be a plain version newer than ${deps.pinnedVersion}`);
+  if (eligibility === "not-newer") {
+    throw new Error(
+      `--upstream-version must be a plain version newer than ${deps.pinnedVersion}, this build's pin; sign from a build of the shipping Keiko version`,
+    );
   }
   const facts = packageFacts(packageDir);
   const body = {
@@ -190,9 +229,9 @@ export function verify(packageDir, options, deps) {
     body.packageName === facts.packageName &&
     Object.entries(digests).every(([key, value]) => body.payload[key] === value);
   if (!matches) return { ok: false, reason: "payload-mismatch" };
-  if (body.qualifiedAgainst.protocolSurfaceSha256 !== deps.pinnedSurface) {
-    return { ok: false, reason: "qualification-mismatch" };
-  }
+  // The same eligibility an installed build of this checkout's version applies at discovery.
+  const eligibility = deps.admission.signedApprovalEligibility(body);
+  if (eligibility !== undefined) return { ok: false, reason: eligibility };
   return { ok: true, keyId: trust.keyId, version: body.upstream.version };
 }
 
