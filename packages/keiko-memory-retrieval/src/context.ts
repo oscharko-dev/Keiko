@@ -212,6 +212,17 @@ function entryForRank(
   };
 }
 
+// What a recalled memory says: its body and, for a decision, the reason the person gave for it, so a
+// later conversation can answer why (#4697). The reason lives in the decision's structured payload;
+// it shares the record's sensitivity and the entry's token budget.
+function recalledText(record: MemoryRecord): string {
+  if (record.type !== "decision" || record.payload?.kind !== "key-value") return record.body;
+  const reason = record.payload.entries.find((entry) => entry.key === "reason")?.value.trim();
+  return reason === undefined || reason.length === 0
+    ? record.body
+    : `${record.body} (reason: ${reason})`;
+}
+
 function fitEntryToBudget(
   entries: readonly MemoryContextBlockEntry[],
   rank: IncludedMemory,
@@ -219,8 +230,9 @@ function fitEntryToBudget(
   budgetTokens: number,
   perEntry: number,
 ): MemoryContextBlockEntry | undefined {
-  const words = wordsOf(record.body);
-  const initialExcerpt = clipToTokenBudget(record.body, perEntry);
+  const text = recalledText(record);
+  const words = wordsOf(text);
+  const initialExcerpt = clipToTokenBudget(text, perEntry);
   // An empty excerpt from a non-empty body means the per-entry allowance could not hold a single
   // word. Admitting it would put a memory with no text into the block, so fall through to the
   // search below, which sizes the excerpt against the real budget rather than the per-entry share.

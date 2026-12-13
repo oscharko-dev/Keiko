@@ -43,7 +43,9 @@ export type DecisionDropReason =
   // A second reason in one message, for the same or another learned decision.
   | "decision-ambiguous"
   // A later reason the model marks as quoted, someone else's, asked, supposed or denied.
-  | "decision-reason-disowned";
+  | "decision-reason-disowned"
+  // A later reason for a decision that already holds a different one, which it keeps.
+  | "decision-reason-kept";
 
 export type DecisionCheck =
   | {
@@ -105,17 +107,32 @@ export function normalized(text: string): string {
   return text.normalize("NFC").replaceAll(/\s+/gu, " ").trim();
 }
 
-const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]/u;
+// A quote covers whole names: letters, digits and marks of any plane, and the "#", "+" and "_" that
+// engineering names carry, so "C" is no quote from "C#" or "C++", nor "e" from "Kork".
+const NAME_CHARACTER = /^[\p{L}\p{N}\p{M}#+_]$/u;
 
-function isWordCharacter(character: string | undefined): boolean {
-  return character !== undefined && WORD_CHARACTER.test(character);
+function isNameCharacter(character: string | undefined): boolean {
+  return character !== undefined && NAME_CHARACTER.test(character);
 }
 
-// A quote must cover whole words: "e" is no quote from "Kork", nor "Kor" from "Korken".
+// The whole code point that ends right before an index, and the one that starts at it.
+function codePointBefore(text: string, index: number): string | undefined {
+  if (index <= 0) return undefined;
+  return Array.from(text.slice(Math.max(0, index - 2), index)).at(-1);
+}
+
+function codePointAt(text: string, index: number): string | undefined {
+  const point = text.codePointAt(index);
+  return point === undefined ? undefined : String.fromCodePoint(point);
+}
+
 function standsWhole(source: string, wanted: string, at: number): boolean {
-  const opens = !isWordCharacter(source[at - 1]) || !isWordCharacter(wanted[0]);
   const end = at + wanted.length;
-  const closes = !isWordCharacter(source[end]) || !isWordCharacter(wanted.at(-1));
+  const opens =
+    !isNameCharacter(codePointBefore(source, at)) || !isNameCharacter(codePointAt(wanted, 0));
+  const closes =
+    !isNameCharacter(codePointAt(source, end)) ||
+    !isNameCharacter(codePointBefore(wanted, wanted.length));
   return opens && closes;
 }
 
@@ -160,19 +177,19 @@ export function verifyDecision(
 ): DecisionCheck {
   if (decision === null) return { kind: "dropped", drop: "decision-unstructured" };
   if (decision.status !== "chosen") return { kind: "dropped", drop: "decision-not-chosen" };
-  // A blank reason is no reason, whatever a small model writes for "none". Any reason the model
-  // quotes must be the person's words, owned or not: an invented quote voids the whole answer.
-  const reason = decision.reason === null ? "" : normalized(decision.reason.text);
+  // An absent reason is null and nothing else: a blank reason quotes no words, so, like any quote the
+  // person did not say, owned or not, it voids the whole answer.
+  const reason = decision.reason === null ? null : normalized(decision.reason.text);
   const anchored =
     isQuotedFrom(decision.option, [sources.evidence]) &&
-    (reason.length === 0 || isQuotedFrom(reason, sources.messages));
+    (reason === null || isQuotedFrom(reason, sources.messages));
   if (!anchored) return { kind: "dropped", drop: "decision-unanchored" };
   return keptReason(decision.reason, reason);
 }
 
 // A quoted reason is kept only under the person's own marks; under any other it is disowned.
-function keptReason(given: RawReason | null, reason: string): DecisionCheck {
-  if (given === null || reason.length === 0) {
+function keptReason(given: RawReason | null, reason: string | null): DecisionCheck {
+  if (given === null || reason === null) {
     return { kind: "kept", reason: null, reasonDisowned: false };
   }
   const owned = isOwnStatedReason(given);

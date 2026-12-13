@@ -25,6 +25,9 @@ const MEMORY_LEARN_OPERATION_BASE = {
   failureClasses: ["memory-learned-facts"],
 } as const;
 
+// Written out because the catalog generator reads closed values from this file.
+export const MEMORY_LEARN_SCHEMA_PATHS = ["json-schema", "prompt"] as const;
+
 const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
   ...MEMORY_LEARN_OPERATION_BASE,
   op: "memory.learn.extraction",
@@ -35,6 +38,15 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
     knownFactCount: { type: "integer", dataClass: "count", required: true },
     sourceMessageCount: { type: "integer", dataClass: "count", required: true },
     statedPreferenceCount: { type: "integer", dataClass: "count", required: false },
+    // How the model was asked (#4697): the gateway enforced the schema, or the prompt carried it.
+    schemaPath: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: MEMORY_LEARN_SCHEMA_PATHS,
+    },
+    decisionCount: { type: "integer", dataClass: "count", required: true },
+    reasonAddedCount: { type: "integer", dataClass: "count", required: true },
   },
   proofIds: ["memory.learn.extraction.line"],
 });
@@ -46,6 +58,9 @@ export function logLearnedExtraction(
     readonly knownFactCount: number;
     readonly sourceMessageCount: number;
     readonly statedPreferenceCount?: number;
+    readonly schemaPath: (typeof MEMORY_LEARN_SCHEMA_PATHS)[number];
+    readonly decisionCount: number;
+    readonly reasonAddedCount: number;
   },
   correlationId: string,
 ): void {
@@ -83,6 +98,7 @@ export const MEMORY_LEARN_DROP_REASONS = [
   "decision-unanchored",
   "decision-ambiguous",
   "decision-reason-disowned",
+  "decision-reason-kept",
 ] as const satisfies readonly SalienceDropReason[];
 
 const MEMORY_LEARN_DROPPED_OPERATION = defineActivityLogOperation({
@@ -122,6 +138,8 @@ export const LEARNED_RELATION_DECISIONS = [
   "confirmed",
   "merged",
   "superseded",
+  // A reason the person gave was added to a decision Keiko learned, in place (#4697).
+  "reason-added",
   "supersession-proposed",
   "unconfirmed-dropped",
   "refused",

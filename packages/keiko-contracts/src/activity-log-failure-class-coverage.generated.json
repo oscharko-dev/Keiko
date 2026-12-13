@@ -48005,6 +48005,12 @@
               "required": true
             },
             {
+              "name": "decisionCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "knownFactCount",
               "type": "integer",
               "dataClass": "count",
@@ -48014,6 +48020,18 @@
               "name": "rawItemCount",
               "type": "integer",
               "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reasonAddedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "schemaPath",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": true
             },
             {
@@ -48029,7 +48047,7 @@
               "required": false
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false

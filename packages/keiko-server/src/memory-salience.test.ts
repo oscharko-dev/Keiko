@@ -21,6 +21,13 @@ import type {
   WorkspaceId,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { captureSalientFromTurn, learnStoredTurn } from "./memory-salience.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../tests/support/activity-log-proof.js";
 import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
@@ -81,6 +88,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetServerLogger();
   for (const v of activeVaults) {
     try {
       v.close();
@@ -870,8 +878,49 @@ describe("captureSalientFromTurn", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.modelId).toBe("salience-small");
     expect(seen[0]?.seed).toBe(204);
+    // A model that samples deterministically is asked at temperature zero (#4697).
+    expect(seen[0]?.temperature).toBe(0);
     expect(seen[0]?.responseFormat?.type).toBe("json_schema");
   });
+
+  it.each([
+    ["json-schema", true],
+    ["prompt", false],
+  ] as const)(
+    "names the %s path the request took in the extraction line, with the slow-gateway policy",
+    async (schemaPath, supportsResponseFormat) => {
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      const seen: GatewayRequest[] = [];
+      const deps = makeDeps({
+        memoryVault: makeVault(),
+        config: salienceConfig("chat-heavy", supportsResponseFormat),
+        configPresent: true,
+        modelPortFactory: () => capturingModel(seen, () => JSON.stringify({ items: [] })),
+      });
+      await captureSalientFromTurn(
+        deps,
+        { content: USER_TEXT, memory: { enabled: true } },
+        context(),
+        "chat-heavy",
+        "ok",
+      );
+      expect(seen[0]).toMatchObject({
+        latencyProfile: "coding-workbench",
+        outagePolicy: "outage-window",
+      });
+      expect(seen[0]).not.toHaveProperty("temperature");
+      const line = sink.events.find((event) => event.op === "memory.learn.extraction");
+      if (line === undefined) throw new Error("expected a memory.learn.extraction line");
+      expect(
+        expectActivityLogProof("memory.learn.extraction.line", formatActivityLogProofLine(line)),
+      ).toMatchObject({
+        schemaPath,
+        decisionCount: 0,
+        reasonAddedCount: 0,
+      });
+    },
+  );
 
   it("forwards assistant text to the salience model as a context-only assistant message", async () => {
     const vault = makeVault();

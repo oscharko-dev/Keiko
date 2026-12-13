@@ -33,6 +33,7 @@ import {
   REASON_SPEAKERS,
   SALIENCE_FACT_TYPES,
   type CaptureContext,
+  type FactChangeBasis,
   type KnownFact,
   type LearnedFactRelation,
   type RejectionReason,
@@ -77,6 +78,7 @@ import {
   admitFreshMemoryCapture,
   isPersistableMemoryCandidate,
   memoryCapturePolicyForDeps,
+  memoryOperatorRestrictsAcceptance,
   resolveMemoryCaptureAutonomyMode,
   SENSITIVE_MEMORY_REJECTION_REASON,
   type MemoryCaptureSuppressionReason,
@@ -175,37 +177,61 @@ function storedReason(record: MemoryRecord): { readonly reason?: string } {
   return reason === undefined ? {} : { reason };
 }
 
+// The decision Keiko learned last from this conversation, in the person's own scope, so a short
+// reason the person gives next can explain it without repeating its words (#4697).
+function latestDecisionInConversation(
+  records: readonly MemoryRecord[],
+  conversationId: string,
+): MemoryId | undefined {
+  let latest: MemoryRecord | undefined;
+  for (const record of records) {
+    const eligible =
+      record.type === "decision" &&
+      record.scope.kind === "user" &&
+      record.provenance.evidenceSpan !== undefined &&
+      record.provenance.sourceConversationId === conversationId;
+    if (eligible && (latest === undefined || record.createdAt > latest.createdAt)) latest = record;
+  }
+  return latest?.id;
+}
+
+function knownFactOf(record: MemoryRecord, latest: MemoryId | undefined): KnownFact {
+  return {
+    id: record.id,
+    body: record.body,
+    // Only what Keiko learned, in the person's own scope, gives way to what it learns next.
+    fixed: record.provenance.evidenceSpan === undefined || record.scope.kind !== "user",
+    scopeKind: record.scope.kind,
+    type: record.type,
+    ...storedReason(record),
+    ...(record.id === latest ? { latestInConversation: true } : {}),
+    ...(record.validity.validUntil === undefined ? {} : { validUntil: record.validity.validUntil }),
+  };
+}
+
 function gatherKnownFacts(
   vault: MemoryVaultStore,
   context: ConversationMemoryRuntimeContext,
 ): KnownFactSnapshot {
-  const known: KnownFact[] = [];
-  const seen = new Map<MemoryId, SeenFact>();
+  const records: MemoryRecord[] = [];
   for (const scope of conversationMemoryScopes(context)) {
-    const records = vault.listMemoriesByScope(scope, {
+    const listed = vault.listMemoriesByScope(scope, {
       status: ["accepted"],
       sensitivity: ["public"],
-      limit: MAX_KNOWN_FACTS - known.length,
+      limit: MAX_KNOWN_FACTS - records.length,
     });
-    for (const record of records) {
+    for (const record of listed) {
       if (record.provenance.sensitivity !== "public" || isUnconfirmedMemoryUpdate(record)) continue;
-      seen.set(record.id, { status: record.status, updatedAt: record.updatedAt });
-      known.push({
-        id: record.id,
-        body: record.body,
-        // Only what Keiko learned, in the person's own scope, gives way to what it learns next.
-        fixed: record.provenance.evidenceSpan === undefined || record.scope.kind !== "user",
-        scopeKind: record.scope.kind,
-        type: record.type,
-        ...storedReason(record),
-        ...(record.validity.validUntil === undefined
-          ? {}
-          : { validUntil: record.validity.validUntil }),
-      });
-      if (known.length >= MAX_KNOWN_FACTS) return { facts: known, seen };
+      records.push(record);
+      if (records.length >= MAX_KNOWN_FACTS) break;
     }
+    if (records.length >= MAX_KNOWN_FACTS) break;
   }
-  return { facts: known, seen };
+  const latest = latestDecisionInConversation(records, context.conversationId);
+  const seen = new Map<MemoryId, SeenFact>(
+    records.map((record) => [record.id, { status: record.status, updatedAt: record.updatedAt }]),
+  );
+  return { facts: records.map((record) => knownFactOf(record, latest)), seen };
 }
 
 function buildSalienceContext(
@@ -232,16 +258,26 @@ interface SalienceCallScope {
   readonly signal: AbortSignal;
 }
 
+// How the model was asked for its answer: with the gateway enforcing the response schema, or with
+// the schema only in the prompt. Both answers pass the same strict check (#4697).
+export type SalienceSchemaPath = "json-schema" | "prompt";
+
+function schemaPathOf(responseFormat: ResponseFormat | undefined): SalienceSchemaPath {
+  return responseFormat === undefined ? "prompt" : "json-schema";
+}
+
+// The request's response format is chosen once, by the caller, and reported with the turn, so the
+// log names the path the answer actually took, not the configuration at the time it is read.
 function buildCallModel(
   deps: UiHandlerDeps,
   modelId: string,
+  responseFormat: ResponseFormat | undefined,
   scope: SalienceCallScope,
 ): NonNullable<SalienceDeps["callModelMessages"]> | null {
   const model = deps.modelPortFactory(modelId);
   if (model === undefined) {
     return null;
   }
-  const responseFormat = salienceResponseFormatFor(deps, modelId);
   const seed = salienceSeedFor(deps, modelId);
   return async (messages): Promise<string> => {
     const response = await model.call(
@@ -250,7 +286,13 @@ function buildCallModel(
         messages,
         stream: false,
         ...(responseFormat !== undefined ? { responseFormat } : {}),
-        ...(seed !== undefined ? { seed } : {}),
+        // A model that samples deterministically classifies the same words the same way (#4697).
+        ...(seed !== undefined ? { seed, temperature: 0 } : {}),
+        // A slow or briefly unavailable gateway is waited for, never given up on: the call keeps
+        // the coding route's timeout floors and its outage window, and only a newer turn's abort
+        // ends it (owner decision: keep waiting, never abort on its own).
+        latencyProfile: "coding-workbench",
+        outagePolicy: "outage-window",
         logContext: {
           correlationId: scope.correlationId,
           ...(scope.parentCorrelationId === undefined
@@ -318,32 +360,47 @@ function emitSalienceDiagnostic(
   });
 }
 
+interface SalienceLogTurn {
+  readonly correlationId: string;
+  readonly sourceMessageCount: number;
+  readonly schemaPath: SalienceSchemaPath;
+}
+
+function logExtractionSummary(
+  diagnostic: Extract<SalienceDiagnostic, { readonly kind: "extraction-summary" }>,
+  turn: SalienceLogTurn,
+): void {
+  logLearnedExtraction(
+    {
+      rawItemCount: diagnostic.rawItemCount,
+      admittedCount: diagnostic.acceptedCount,
+      knownFactCount: diagnostic.knownFactCount,
+      sourceMessageCount: turn.sourceMessageCount,
+      schemaPath: turn.schemaPath,
+      decisionCount: diagnostic.decisionCount ?? 0,
+      reasonAddedCount: diagnostic.reasonAddedCount ?? 0,
+      ...(diagnostic.statedPreferenceCount === undefined
+        ? {}
+        : { statedPreferenceCount: diagnostic.statedPreferenceCount }),
+    },
+    turn.correlationId,
+  );
+}
+
 function logSalienceDiagnostic(
   diagnostic: SalienceDiagnostic,
   deps: UiHandlerDeps,
-  modelId: string,
-  correlationId: string,
-  sourceMessageCount: number,
+  turn: SalienceLogTurn,
 ): void {
+  const { correlationId, sourceMessageCount } = turn;
   if (diagnostic.kind === "extraction-summary") {
-    logLearnedExtraction(
-      {
-        rawItemCount: diagnostic.rawItemCount,
-        admittedCount: diagnostic.acceptedCount,
-        knownFactCount: diagnostic.knownFactCount,
-        sourceMessageCount,
-        ...(diagnostic.statedPreferenceCount === undefined
-          ? {}
-          : { statedPreferenceCount: diagnostic.statedPreferenceCount }),
-      },
-      correlationId,
-    );
+    logExtractionSummary(diagnostic, turn);
     return;
   }
   if (diagnostic.kind === "dropped-model-items") {
     logLearnedDrop(diagnostic.reason, diagnostic.count, sourceMessageCount, correlationId);
   }
-  const responseFormatEnabled = salienceResponseFormatFor(deps, modelId) !== undefined;
+  const responseFormatEnabled = turn.schemaPath === "json-schema";
   const detail =
     diagnostic.kind === "dropped-model-items"
       ? `reason=${diagnostic.reason}:count=${String(diagnostic.count)}`
@@ -528,15 +585,20 @@ function recordLearningConfirmation(
   return true;
 }
 
+function relationBasis(outcome: SalienceOutcome): FactChangeBasis | undefined {
+  if (outcome.kind === "details-added") return "details-added";
+  if (outcome.kind === "candidate" && outcome.relation.kind === "supersede") {
+    return outcome.relation.basis;
+  }
+  return undefined;
+}
+
 function recordRelation(
   outcome: SalienceOutcome,
   decision: LearnedRelationDecision,
   trace: LearningTrace,
 ): void {
-  const basis =
-    outcome.kind === "candidate" && outcome.relation.kind === "supersede"
-      ? outcome.relation.basis
-      : undefined;
+  const basis = relationBasis(outcome);
   logLearnedRelation(
     {
       label: outcome.relationLabel,
@@ -569,6 +631,57 @@ function confirmKnownFact(
   }
   const counted = recordLearningConfirmation(vault, outcome.memoryId, trace);
   recordRelation(outcome, counted ? "confirmed" : "merged", trace);
+  return { action: null, disposition: "merged" };
+}
+
+// The person gave the reason for a decision Keiko learned (#4697). Only the decision's payload and
+// sources change, in place: its record, words, pin, validity, embedding and the message it was
+// decided in stay. The update is checked against the revision the learner saw, under the vault's
+// write lock, so a decision another turn replaced, forgot or edited in the meantime is left alone.
+function addReasonToKnownDecision(
+  deps: UiHandlerDeps,
+  outcome: Extract<SalienceOutcome, { readonly kind: "details-added" }>,
+  vault: MemoryVaultStore,
+  trace: LearningTrace,
+): PersistedCandidate {
+  const current = vault.getMemory(outcome.memoryId);
+  if (restsOn(current, trace.sourceMessageId)) {
+    recordRelation(outcome, "merged", trace);
+    return { action: null, disposition: "merged" };
+  }
+  const seen = trace.seen.get(outcome.memoryId);
+  const refused =
+    seen === undefined ||
+    !isReplaceable(current) ||
+    !standsAsSeen(vault, outcome.memoryId, seen) ||
+    memoryOperatorRestrictsAcceptance(deps) ||
+    personRefused(vault, current, trace.statement) !== null;
+  if (refused) {
+    recordRelation(outcome, "refused", trace);
+    return { action: null, disposition: "none" };
+  }
+  const sources = [
+    ...(current.provenance.sourceMessageIds ?? []),
+    ...(outcome.sourceMessageIds ?? []).filter(
+      (id) => !(current.provenance.sourceMessageIds ?? []).includes(id),
+    ),
+  ];
+  vault.updateMemories([
+    {
+      id: current.id,
+      patch: {
+        payload: outcome.payload,
+        provenance: {
+          ...current.provenance,
+          ...(sources.length === 0 ? {} : { sourceMessageIds: sources }),
+        },
+      },
+      nowMs: Date.now(),
+      expectedStatus: seen.status,
+      expectedUpdatedAt: seen.updatedAt,
+    },
+  ]);
+  recordRelation(outcome, "reason-added", trace);
   return { action: null, disposition: "merged" };
 }
 
@@ -631,6 +744,9 @@ async function persistCandidate(
 ): Promise<PersistedCandidate> {
   trace.signal.throwIfAborted();
   if (outcome.kind === "confirmation") return confirmKnownFact(vault, outcome, trace);
+  if (outcome.kind === "details-added") {
+    return addReasonToKnownDecision(deps, outcome, vault, trace);
+  }
   const { mode } = trace;
   const refuse = (reason: RejectionReason | MemoryCaptureDisabledReason): PersistedCandidate => {
     recordRelation(outcome, "refused", trace);
@@ -682,7 +798,7 @@ async function settleCandidate(
   try {
     return await persistCandidate(deps, outcome, vault, trace);
   } catch (error: unknown) {
-    if (!(error instanceof MemoryStoragePreconditionError) || outcome.kind !== "candidate") {
+    if (!(error instanceof MemoryStoragePreconditionError) || outcome.kind === "confirmation") {
       throw error;
     }
     emitSalienceFailureDiagnostic(
@@ -693,6 +809,7 @@ async function settleCandidate(
       error,
     );
     recordRelation(outcome, "refused", trace);
+    if (outcome.kind === "details-added") return { action: null, disposition: "none" };
     return rejectedCandidate(deps, trace, outcome, "ambiguous-update");
   }
 }
@@ -763,6 +880,31 @@ function previousUserText(
     : undefined;
 }
 
+function salienceModelDeps(
+  callModelMessages: NonNullable<SalienceDeps["callModelMessages"]>,
+  captureContext: CaptureContext,
+): Omit<SalienceDeps, "onDiagnostic"> {
+  return {
+    callModel: (system, user) =>
+      callModelMessages([
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ]),
+    callModelMessages,
+    now: () => captureContext.nowMs,
+    newMemoryId: captureContext.newMemoryId,
+    newProposalId: captureContext.newProposalId,
+  };
+}
+
+function sourceMessageIdsOf(request: SalienceTurnRequest): {
+  readonly sourceMessageIds?: readonly string[];
+} {
+  return request.sourceMessageId === undefined
+    ? {}
+    : { sourceMessageIds: [request.sourceMessageId] };
+}
+
 async function extractTurnSalienceOutcomes(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
@@ -773,12 +915,17 @@ async function extractTurnSalienceOutcomes(
 ): Promise<TurnSalienceExtraction> {
   const { modelId, assistantText, correlationId } = inputs;
   const salienceModelId = configuredSalienceModelId(deps, modelId);
-  const callModelMessages = buildCallModel(deps, salienceModelId, inputs);
+  const responseFormat = salienceResponseFormatFor(deps, salienceModelId);
+  const callModelMessages = buildCallModel(deps, salienceModelId, responseFormat, inputs);
   if (callModelMessages === null) return { kind: "unavailable" };
   const policy = memoryCapturePolicyForDeps(deps);
   const refusalReason = memoryTextSecretEgressRejectionReason(request.content, policy);
   if (refusalReason !== null) return { kind: "refused", reason: refusalReason };
-  const sourceMessageCount = request.sourceMessageId === undefined ? 0 : 1;
+  const logTurn: SalienceLogTurn = {
+    correlationId,
+    sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
+    schemaPath: schemaPathOf(responseFormat),
+  };
   const previous = previousUserText(deps, request, context, policy);
   const known = gatherKnownFacts(vault, context);
   const refusals = new Set<LearnedRefusalReason>();
@@ -789,24 +936,14 @@ async function extractTurnSalienceOutcomes(
       ...(previous === undefined ? {} : { previousUserText: previous }),
       assistantText,
       knownFacts: known.facts,
-      ...(request.sourceMessageId === undefined
-        ? {}
-        : { sourceMessageIds: [request.sourceMessageId] }),
+      ...sourceMessageIdsOf(request),
       context: captureContext,
       policy,
     },
     {
-      callModel: (system, user) =>
-        callModelMessages([
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ]),
-      callModelMessages,
-      now: () => captureContext.nowMs,
-      newMemoryId: captureContext.newMemoryId,
-      newProposalId: captureContext.newProposalId,
+      ...salienceModelDeps(callModelMessages, captureContext),
       onDiagnostic: (diagnostic) => {
-        logSalienceDiagnostic(diagnostic, deps, salienceModelId, correlationId, sourceMessageCount);
+        logSalienceDiagnostic(diagnostic, deps, logTurn);
         noteLearnedRefusal(diagnostic, refusals);
       },
     },

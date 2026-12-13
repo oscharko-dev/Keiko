@@ -1169,6 +1169,152 @@ describe("what a pronoun and a team's decision become", () => {
     });
   });
 
+  const decided = "Ich nehme Kork für den Boden";
+  const decisionItem: ScriptedItem = {
+    body: decided,
+    type: "decision",
+    decision: { status: "chosen", option: "Kork", reason: null },
+  };
+  const reasonFor = (option: string, said: string, reason: string): ScriptedItem => ({
+    body: decided,
+    evidence: said,
+    type: "decision",
+    relation: "update",
+    related: 1,
+    decision: { status: "chosen", option, reason: ownReason(reason) },
+  });
+
+  it("adds the reason in place: the decision keeps its record, pin and sources (#4697)", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    vault.updateMemory(first.id, { pinned: true }, first.updatedAt + 1);
+
+    await sourceLearner(
+      vault,
+      ctx,
+      "Weil Kork leiser ist.",
+      "m-2",
+    )([reasonFor("Kork", "Weil Kork leiser ist", "Kork leiser ist")]);
+
+    const [record, ...rest] = recordsWith(vault, ctx, "accepted");
+    expect(rest).toEqual([]);
+    expect(record).toMatchObject({
+      id: first.id,
+      body: decided,
+      pinned: true,
+      validity: first.validity,
+      createdAt: first.createdAt,
+    });
+    expect(record?.provenance.evidenceSpan).toBe(first.provenance.evidenceSpan);
+    expect(record?.provenance.sourceMessageIds).toEqual(["m-1", "m-2"]);
+    expect(record?.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: decided },
+        { key: "reason", value: "Kork leiser ist" },
+      ],
+    });
+    // Forgetting either message still finds the decision.
+    for (const sourceMessageId of ["m-1", "m-2"]) {
+      expect(
+        vault
+          .listMemoriesAcrossScopes(conversationMemoryScopes(ctx), {
+            sourceMessageId,
+            includeExpired: true,
+          })
+          .map((found) => found.id),
+      ).toEqual([first.id]);
+    }
+  });
+
+  it("answers a later why with the reason, after both turns left the conversation", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${decided}.`, [decisionItem]);
+    await say(vault, ctx, "Weil Kork leiser ist.", [
+      reasonFor("Kork", "Weil Kork leiser ist", "Kork leiser ist"),
+    ]);
+    const later = { ...ctx, conversationId: "chat-2" as ConversationId };
+    const request = {
+      content: "Warum habe ich Kork für den Boden genommen?",
+      memory: { enabled: true, budgetTokens: 900, context: {} },
+    } as unknown as SendDesktopChatRequest;
+    const retrieved = await buildMemoryResult(request, makeDeps(vault, []), later);
+    expect(suppliedMemoryText(retrieved)).toContain("Kork leiser ist");
+  });
+
+  it("explains the decision learned last in this conversation by a short reason alone", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${decided}.`, [decisionItem]);
+    await say(vault, ctx, "Weil er leiser ist.", [
+      reasonFor("Kork für den Boden", "Weil er leiser ist", "er leiser ist"),
+    ]);
+    const [record] = recordsWith(vault, ctx, "accepted");
+    expect(record?.payload).toMatchObject({
+      entries: [{ key: "decision" }, { key: "reason", value: "er leiser ist" }],
+    });
+  });
+
+  it("leaves a decision alone that changed while its reason was classified", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${decided}.`, [decisionItem]);
+    const items = [reasonFor("Kork", "Weil Kork leiser ist", "Kork leiser ist")];
+    const deps: UiHandlerDeps = {
+      ...makeDeps(vault, items),
+      modelPortFactory: () =>
+        changingDuringCall(scriptedModel(items), () => {
+          changeWhileRunning(vault, ctx);
+        }),
+    };
+    await captureSalientFromTurn(
+      deps,
+      { content: "Weil Kork leiser ist.", memory: { enabled: true } },
+      ctx,
+      "gpt-test",
+      "ok",
+    );
+    const [record, ...rest] = recordsWith(vault, ctx, "accepted");
+    expect(rest).toEqual([]);
+    expect(record?.tags).toEqual(["edited"]);
+    expect(record?.payload).toBeUndefined();
+  });
+
+  it("asks the model the slow-gateway way: outage window, coding floors and the turn's signal", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const requests: { readonly request: unknown; readonly signal: AbortSignal | undefined }[] = [];
+    const scripted = scriptedModel([decisionItem]);
+    const deps: UiHandlerDeps = {
+      ...makeDeps(vault, [decisionItem]),
+      modelPortFactory: () => ({
+        call(request, signal): Promise<NormalizedResponse> {
+          requests.push({ request, signal });
+          return scripted.call(request, signal);
+        },
+      }),
+    };
+    await captureSalientFromTurn(
+      deps,
+      { content: `${decided}.`, memory: { enabled: true } },
+      ctx,
+      "gpt-test",
+      "ok",
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.request).toMatchObject({
+      latencyProfile: "coding-workbench",
+      outagePolicy: "outage-window",
+    });
+    // Without a seeding capability the provider's own sampling stays untouched.
+    expect(requests[0]?.request).not.toHaveProperty("temperature");
+    expect(requests[0]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("stores a team's decision in the project", async () => {
     const vault = makeVault();
     const ctx = context();
@@ -1397,6 +1543,9 @@ describe("learning leaves body-free evidence", () => {
       admittedCount: 1,
       knownFactCount: 1,
       sourceMessageCount: 0,
+      schemaPath: "prompt",
+      decisionCount: 0,
+      reasonAddedCount: 0,
     });
     expect(
       expectActivityLogProof(

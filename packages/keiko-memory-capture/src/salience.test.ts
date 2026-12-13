@@ -1079,6 +1079,14 @@ describe("parseSalienceItems", () => {
     ]);
   });
 
+  it("reads no answer past the response bound, and at most sixteen items of a long list", () => {
+    const item = fact("a", "b");
+    expect(parseSalienceItems(JSON.stringify({ items: [item], pad: "x".repeat(64_000) }))).toEqual(
+      [],
+    );
+    expect(parseSalienceItems(JSON.stringify({ items: Array(20).fill(item) }))).toHaveLength(16);
+  });
+
   it("reads an unknown relation as new", () => {
     expect(
       parseSalienceItems(JSON.stringify([fact("a", "b", { relation: "maybe" })]))[0]?.relation,
@@ -1211,9 +1219,12 @@ describe("a decision learned from the model's verified classification", () => {
 
 // A reason given later for a decision Keiko learned before (#4697): the model names the decision by
 // number, quotes its option from it and the reason from this message; capture verifies both.
+// Every change to a known memory: a replacing candidate, or a reason added in place.
 function supersessions(outcomes: readonly SalienceOutcome[]): readonly SalienceOutcome[] {
   return outcomes.filter(
-    (outcome) => outcome.kind === "candidate" && outcome.relation.kind === "supersede",
+    (outcome) =>
+      outcome.kind === "details-added" ||
+      (outcome.kind === "candidate" && outcome.relation.kind === "supersede"),
   );
 }
 
@@ -1232,21 +1243,27 @@ describe("a reason for a decision Keiko learned before", () => {
     });
   }
 
-  it("replaces the decision with one that carries the reason, in its stored words", async () => {
-    const [learned] = await learn(later, [reasonItem()], { knownFacts: knownDecision });
-    expect(learned).toMatchObject({
-      kind: "candidate",
-      relation: { kind: "supersede", memoryId: "d-1", basis: "details-added" },
+  it("adds the reason to the decision in place, in its stored words", async () => {
+    const outcomes = await learn(later, [reasonItem()], {
+      knownFacts: knownDecision,
+      sourceMessageIds: ["m-2"],
     });
-    const proposal = learned?.kind === "candidate" ? learned.proposal : undefined;
-    expect(proposal?.body).toBe(stored);
-    expect(proposal?.payload).toEqual({
-      kind: "key-value",
-      entries: [
-        { key: "decision", value: stored },
-        { key: "reason", value: "Kork leiser ist" },
-      ],
-    });
+    expect(outcomes).toEqual([
+      {
+        kind: "details-added",
+        memoryId: "d-1",
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: stored },
+            { key: "reason", value: "Kork leiser ist" },
+          ],
+        },
+        evidenceSpan: "Weil Kork leiser ist",
+        sourceMessageIds: ["m-2"],
+        relationLabel: "update",
+      },
+    ]);
   });
 
   it("only confirms a decision that already holds that reason", async () => {
@@ -1275,11 +1292,7 @@ describe("a reason for a decision Keiko learned before", () => {
     const outcomes = await learn(later, [reasonItem()], {
       knownFacts: [{ ...knownDecision[0], id: "d-1", fixed: true }],
     });
-    expect(
-      outcomes.filter(
-        (outcome) => outcome.kind === "candidate" && outcome.relation.kind === "supersede",
-      ),
-    ).toEqual([]);
+    expect(supersessions(outcomes)).toEqual([]);
   });
 
   // Whose reason it is and how it is said is the model's mark, never a word list: the same words
@@ -1357,10 +1370,6 @@ describe("a reason for a decision Keiko learned before", () => {
     const outcomes = await learn(later, [reasonItem()], {
       knownFacts: [{ id: "d-1", body: stored, type: "preference" }],
     });
-    expect(
-      outcomes.filter(
-        (outcome) => outcome.kind === "candidate" && outcome.relation.kind === "supersede",
-      ),
-    ).toEqual([]);
+    expect(supersessions(outcomes)).toEqual([]);
   });
 });

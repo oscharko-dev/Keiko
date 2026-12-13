@@ -63,6 +63,9 @@ export interface KnownFact {
   // later finds the decision it explains (#4697).
   readonly type?: MemoryType;
   readonly reason?: string;
+  // The decision Keiko learned last in this conversation, which a reason without the option's words
+  // may explain (#4697).
+  readonly latestInConversation?: boolean;
 }
 
 export type FactRelationDecision =

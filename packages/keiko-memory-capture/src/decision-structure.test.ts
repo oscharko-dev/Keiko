@@ -90,11 +90,10 @@ describe("verifyDecision", () => {
     });
   });
 
-  it.each(["", "   "])("reads a blank reason %j as none", (reason) => {
+  it.each(["", "   "])("learns nothing from a blank reason %j, which quotes no words", (reason) => {
     expect(check({ status: "chosen", option: "Kork", reason: own(reason) })).toEqual({
-      kind: "kept",
-      reason: null,
-      reasonDisowned: false,
+      kind: "dropped",
+      drop: "decision-unanchored",
     });
   });
 
@@ -161,6 +160,20 @@ describe("isQuotedFrom", () => {
     expect(isQuotedFrom("Kor", ["Ich habe mich für Kork entschieden"])).toBe(false);
     expect(isQuotedFrom("ork", ["Ich habe mich für Kork entschieden"])).toBe(false);
     expect(isQuotedFrom("Kork entschieden.", ["Ich habe mich für Kork entschieden."])).toBe(true);
+  });
+
+  it.each([
+    ["C", "I use C# daily", false],
+    ["C", "I use C++ daily", false],
+    ["C#", "I use C# daily", true],
+    ["C++", "I use C++ daily", true],
+    ["snake", "my snake_case names", false],
+    ["Kork", "\u{1D49C}Kork", false],
+    ["Kork", "Kork\u{1D49C}", false],
+    ["\u{1D49C}", "x \u{1D49C} y", true],
+    ["Kork", "\u{1F600}Kork", true],
+  ])("reads %j in %j as a whole quote: %s", (quote, source, whole) => {
+    expect(isQuotedFrom(quote, [source])).toBe(whole);
   });
 
   it("finds no quote in no source", () => {

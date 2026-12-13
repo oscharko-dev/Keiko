@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type {
   MemoryId,
   MemoryProposalId,
+  MemoryStructuredPayload,
   ProjectId,
   UserId,
 } from "@oscharko-dev/keiko-contracts/memory";
@@ -109,8 +110,45 @@ function reasonOf(c: Candidate): string | undefined {
   return p?.kind === "key-value" ? p.entries.find((e) => e.key === "reason")?.value : undefined;
 }
 
-function supersedes(outcomes: readonly SalienceOutcome[]): readonly Candidate[] {
-  return candidates(outcomes).filter((c) => c.relation.kind === "supersede");
+// Every change capture asks for to a known memory: a replacing candidate, or a reason added in place.
+interface Mutation {
+  readonly memoryId: string;
+  readonly basis: string;
+  readonly body: string | undefined;
+  readonly reason: string | undefined;
+}
+
+function payloadValue(
+  payload: MemoryStructuredPayload | undefined,
+  key: string,
+): string | undefined {
+  return payload?.kind === "key-value"
+    ? payload.entries.find((entry) => entry.key === key)?.value
+    : undefined;
+}
+
+function supersedes(outcomes: readonly SalienceOutcome[]): readonly Mutation[] {
+  return outcomes.flatMap((outcome): Mutation[] => {
+    if (outcome.kind === "details-added") {
+      return [
+        {
+          memoryId: outcome.memoryId,
+          basis: "details-added",
+          body: payloadValue(outcome.payload, "decision"),
+          reason: payloadValue(outcome.payload, "reason"),
+        },
+      ];
+    }
+    if (outcome.kind !== "candidate" || outcome.relation.kind !== "supersede") return [];
+    return [
+      {
+        memoryId: outcome.relation.memoryId,
+        basis: outcome.relation.basis,
+        body: outcome.proposal.body,
+        reason: reasonOf(outcome),
+      },
+    ];
+  });
 }
 
 // The number the model sees for a known fact: its line in the prompt's shown list.
@@ -154,10 +192,23 @@ describe("decision validation on every path", () => {
     const raw = JSON.stringify([noDecision]);
     expect(decisions(await extractSalientMemories(input(said), harness(raw).deps))).toHaveLength(0);
   });
-  it("A04 bare array, valid decision is learned like the wrapped shape", async () => {
-    const raw = JSON.stringify([item]);
-    expect(decisions(await extractSalientMemories(input(said), harness(raw).deps))).toHaveLength(1);
+  it.each([
+    ["a bare array", (): string => JSON.stringify([item])],
+    ["a truncated envelope with a recoverable array", (): string => reply(item).slice(0, -1)],
+    ["an envelope with an extra root key", (): string => JSON.stringify({ items: [item], x: 1 })],
+    [
+      "prose around the envelope",
+      (): string => `Here you go: ${JSON.stringify({ items: [item] })}`,
+    ],
+  ])("A04 learns no decision from %s, only from the exact envelope", async (_, raw) => {
+    expect(decisions(await extractSalientMemories(input(said), harness(raw()).deps))).toEqual([]);
   });
+  it.each(["Decision", " decision", "decisions"])(
+    "A04b learns no decision from an item typed %j outside the schema's enum",
+    async (type) => {
+      expect(decisions(await learn(said, [{ ...item, type }]))).toEqual([]);
+    },
+  );
   it("A05 code-fenced wrapped object with a negated status", async () => {
     const neg = fact(ev, ev, {
       type: "decision",
@@ -270,12 +321,15 @@ describe("decision validation on every path", () => {
   it("A20 non-integer related with a decision object is unstructured", async () => {
     expect(decisions(await learn(said, [{ ...item, related: 1.5 }]))).toEqual([]);
   });
-  it("A21 blank-string reason is no reason: decision kept without a reason", async () => {
-    const out = decisions(
-      await learn(said, [fact(ev, ev, { type: "decision", ...chose("Kork", "   ") })]),
-    );
-    expect(out.map(reasonOf)).toEqual([undefined]);
-  });
+  it.each(["", "   "])(
+    "A21 a blank reason %j quotes nothing and voids the answer",
+    async (blank) => {
+      const out = decisions(
+        await learn(said, [fact(ev, ev, { type: "decision", ...chose("Kork", blank) })]),
+      );
+      expect(out).toEqual([]);
+    },
+  );
 });
 
 // ─── 2. Negation / hypothesis / question / quote ────────────────────────────────────────────
@@ -516,9 +570,7 @@ describe("a reason attaches to exactly one decision", () => {
       ...chose("Kork", "Kork warm ist"),
     });
     const out = await learn(t, [a, b], { knownFacts: known });
-    const ids = supersedes(out).map((c) =>
-      c.relation.kind === "supersede" ? c.relation.memoryId : "",
-    );
+    const ids = supersedes(out).map((c) => c.memoryId);
     expect(new Set(ids).size).toBe(ids.length);
   });
   it("C04 details-added plus a new-decision candidate in one turn must not both persist for the same choice", async () => {
@@ -547,9 +599,7 @@ describe("a reason attaches to exactly one decision", () => {
       dec("d-2", "Ich nehme Kork für den Boden"),
     ];
     const out = await learn(text, [reasonItem(2)], { knownFacts: dupes });
-    const ids = supersedes(out).map((c) =>
-      c.relation.kind === "supersede" ? c.relation.memoryId : "",
-    );
+    const ids = supersedes(out).map((c) => c.memoryId);
     expect(ids.length).toBeLessThanOrEqual(1);
   });
   it("C06 related index follows the shown list, not the known list order", async () => {
@@ -563,20 +613,16 @@ describe("a reason attaches to exactly one decision", () => {
     const prompt = run.calls[0]?.at(-1)?.content ?? "";
     const firstShown = /1\. (.+)/u.exec(prompt)?.[1] ?? "";
     for (const c of supersedes(out)) {
-      if (c.relation.kind === "supersede") {
-        const id = c.relation.memoryId;
-        expect(k.find((f) => f.id === id)?.body).toContain(firstShown.replace(" (decision)", ""));
-      }
+      expect(k.find((f) => f.id === c.memoryId)?.body).toContain(
+        firstShown.replace(" (decision)", ""),
+      );
     }
   });
   it("C07 related out of range / zero / negative falls to the ordinary path and attaches nothing", async () => {
     for (const related of [0, 3, -1, 99]) {
       const out = await learn(text, [reasonItem(related)], { knownFacts: known });
       expect(
-        supersedes(out).filter(
-          (c) =>
-            c.relation.kind === "supersede" && c.proposal.body === "Ich nehme Kork für den Boden",
-        ).length,
+        supersedes(out).filter((c) => c.body === "Ich nehme Kork für den Boden").length,
       ).toBeLessThanOrEqual(0);
     }
   });
@@ -584,7 +630,7 @@ describe("a reason attaches to exactly one decision", () => {
     for (const relation of ["same", "new", "contradiction"]) {
       const out = await learn(text, [{ ...reasonItem(1), relation }], { knownFacts: known });
       for (const c of supersedes(out)) {
-        expect(c.relation.kind === "supersede" && c.relation.basis).not.toBe("details-added");
+        expect(c.basis).not.toBe("details-added");
       }
     }
   });
@@ -602,19 +648,25 @@ describe("a reason attaches to exactly one decision", () => {
       knownFacts: [dec("d-1", "Ich nehme Kork für den Boden", { reason: "Kork warm ist" })],
     });
     // 'details-added' means a reason it did not have yet.
-    expect(
-      supersedes(out).filter(
-        (c) => c.relation.kind === "supersede" && c.relation.basis === "details-added",
-      ),
-    ).toEqual([]);
+    expect(supersedes(out).filter((c) => c.basis === "details-added")).toEqual([]);
   });
   it("C11 reason attached keeps the stored body (the person's words), not the model's text", async () => {
-    const n0 = await numberOf(text, known, BODIES[0]);
-    const out = await learn(text, [{ ...reasonItem(n0), body: "Evil body" }], {
-      knownFacts: known,
-    });
-    expect(supersedes(out)).toHaveLength(1);
-    for (const c of supersedes(out)) expect(c.proposal.body).toBe("Ich nehme Kork für den Boden");
+    const latest = [dec("d-1", BODIES[0], { latestInConversation: true }), dec("d-2", BODIES[1])];
+    const n0 = await numberOf(text, latest, BODIES[0]);
+    const item = {
+      ...reasonItem(n0),
+      ...chose("Kork für den Boden", "Kork leiser ist"),
+      body: "Evil body",
+    };
+    const out = await learn(text, [item], { knownFacts: latest });
+    expect(supersedes(out)).toEqual([
+      {
+        memoryId: "d-1",
+        basis: "details-added",
+        body: "Ich nehme Kork für den Boden",
+        reason: "Kork leiser ist",
+      },
+    ]);
   });
   it("C12 a fixed known decision is never replaced; a project-scoped one neither", async () => {
     for (const extra of [{ fixed: true }, { scopeKind: "project" }]) {
@@ -624,14 +676,18 @@ describe("a reason attaches to exactly one decision", () => {
       expect(supersedes(out)).toEqual([]);
     }
   });
-  it("C13 details-added keeps the known validUntil and stays in the person's scope", async () => {
+  it("C13 a reason is added in place: the decision's record, validity and scope stay", async () => {
     const until = Date.UTC(2027, 0, 1);
     const out = await learn(text, [reasonItem(1)], {
-      knownFacts: [dec("d-1", "Ich nehme Kork für den Boden", { validUntil: until })],
+      knownFacts: [
+        dec("d-1", "Ich nehme Kork für den Boden", {
+          validUntil: until,
+          latestInConversation: true,
+        }),
+      ],
     });
-    const reasoned = supersedes(out);
-    expect(reasoned).toHaveLength(1);
-    expect(reasoned.map((c) => c.proposal.validity.validUntil)).toEqual([until]);
+    expect(candidates(out)).toEqual([]);
+    expect(out).toEqual([expect.objectContaining({ kind: "details-added", memoryId: "d-1" })]);
   });
   it("C14 EN: a later reason for a known decision attaches once", async () => {
     const out = await learn(
@@ -644,9 +700,9 @@ describe("a reason attaches to exactly one decision", () => {
           ...chose("Postgres", "it is faster"),
         }),
       ],
-      { knownFacts: [dec("d-1", "I chose Postgres")] },
+      { knownFacts: [dec("d-1", "I chose Postgres", { latestInConversation: true })] },
     );
-    expect(supersedes(out).map(reasonOf)).toEqual(["it is faster"]);
+    expect(supersedes(out).map((c) => c.reason)).toEqual(["it is faster"]);
   });
   it("C15 reason naming another person is refused on the details path", async () => {
     const t = "Weil mein Kollege Hans Kork teurer findet.";
@@ -731,5 +787,296 @@ describe("parse level", () => {
     const raw =
       '{"items":[{"body":"a","evidence":"a","about":"self","type":"decision","relation":"new","related":null,"decision":{"__proto__":{"x":1},"status":"chosen","option":"a","reason":null}}]}';
     expect(parseSalienceItems(raw)[0]?.decision).toBe("invalid");
+  });
+});
+
+// ─── 4. Review findings on #4699, pinned through extractSalientMemories ─────────────────────
+describe("a choice the model rejects teaches nothing under any type, in any order", () => {
+  const said = "I prefer cork this time.";
+  const ev = "I prefer cork this time";
+  const oneOff = fact(ev, ev, {
+    type: "preference",
+    decision: { status: "one-off", option: "cork", reason: null },
+  });
+  const plain = fact(ev, ev, { type: "fact" });
+
+  it.each([
+    ["alone", [oneOff]],
+    ["before an ordinary reading of the same words", [oneOff, plain]],
+    ["after an ordinary reading of the same words", [plain, oneOff]],
+  ])("E01 one-off choice %s: no outcome at all", async (_, items) => {
+    expect(await learn(said, items)).toEqual([]);
+  });
+
+  it("E02 the stated-preference fallback keeps a retracted choice out", async () => {
+    const text = "I prefer Kork. No, Filz instead.";
+    const retracted = fact("I prefer Kork", "I prefer Kork", {
+      type: "preference",
+      decision: { status: "retracted", option: "Kork", reason: null },
+    });
+    expect(await learn(text, [retracted])).toEqual([]);
+  });
+
+  it("E03 the fallback still learns a stated preference the model did not classify", async () => {
+    const out = await learn("Ich bevorzuge Tabellen.", []);
+    expect(candidates(out).map((c) => c.proposal.type)).toEqual(["preference"]);
+  });
+});
+
+describe("a reason belongs to exactly one choice", () => {
+  const text =
+    "Ich nehme Kork für den Boden, weil er leise ist, und ich nehme Filz für die Wand, weil er warm ist.";
+  const floor = "Ich nehme Kork für den Boden";
+  const wall = "ich nehme Filz für die Wand";
+  const swapped = [
+    fact(floor, floor, { type: "decision", ...chose("Kork", "er warm ist") }),
+    fact(wall, wall, { type: "decision", ...chose("Filz", "er leise ist") }),
+  ];
+
+  it.each([
+    ["in the model's order", swapped],
+    ["in reverse order", [...swapped].reverse()],
+  ])("E04 two choices in one sentence keep their choices but no reason, %s", async (_, items) => {
+    const out = decisions(await learn(text, items));
+    expect(out.map(reasonOf)).toEqual([undefined, undefined]);
+  });
+
+  it("E05 one reason quoted for two choices in two sentences attaches to neither", async () => {
+    const t = "Ich nehme Kork. Ich nehme Filz, weil es leise ist.";
+    const out = decisions(
+      await learn(t, [
+        fact("Ich nehme Kork", "Ich nehme Kork", {
+          type: "decision",
+          ...chose("Kork", "es leise ist"),
+        }),
+        fact("Ich nehme Filz", "Ich nehme Filz", {
+          type: "decision",
+          ...chose("Filz", "es leise ist"),
+        }),
+      ]),
+    );
+    // The first choice's reason stands in another sentence, which voids that answer; the second
+    // keeps its choice but not a reason another item also claims.
+    expect(out.map(reasonOf)).toEqual([undefined]);
+  });
+
+  it("E06 a lone choice keeps the reason of its own sentence", async () => {
+    const t = "Ich nehme Kork für den Boden, weil er leise ist.";
+    const out = decisions(
+      await learn(t, [fact(floor, floor, { type: "decision", ...chose("Kork", "er leise ist") })]),
+    );
+    expect(out.map(reasonOf)).toEqual(["er leise ist"]);
+  });
+});
+
+describe("a later reason names its decision unambiguously", () => {
+  const floor = "Ich nehme Kork für den Boden";
+  const wall = "Ich nehme Kork für die Wand";
+  const reason = (option: string, related: number): object =>
+    fact(floor, "Weil Kork leiser ist", {
+      type: "decision",
+      relation: "update",
+      related,
+      ...chose(option, "Kork leiser ist"),
+    });
+
+  it("E07 an option two shown decisions share is ambiguous, whatever number the model gives", async () => {
+    const known = [dec("d-1", floor, { latestInConversation: true }), dec("d-2", wall)];
+    for (const related of [1, 2]) {
+      expect(
+        supersedes(
+          await learn("Weil Kork leiser ist.", [reason("Kork", related)], { knownFacts: known }),
+        ),
+      ).toEqual([]);
+    }
+  });
+
+  it("E08 a distinct option the person did not name binds only to the latest decision", async () => {
+    const known = [dec("d-1", floor), dec("d-2", wall, { latestInConversation: true })];
+    const n1 = await numberOf("Weil Kork leiser ist.", known, floor);
+    const n2 = await numberOf("Weil Kork leiser ist.", known, wall);
+    const toFloor = await learn("Weil Kork leiser ist.", [reason("Kork für den Boden", n1)], {
+      knownFacts: known,
+    });
+    expect(supersedes(toFloor)).toEqual([]);
+    const toWall = await learn("Weil Kork leiser ist.", [reason("Kork für die Wand", n2)], {
+      knownFacts: known,
+    });
+    expect(supersedes(toWall).map((c) => c.memoryId)).toEqual(["d-2"]);
+  });
+
+  it("E09 an option the person names in this message binds to that decision", async () => {
+    const t = "Kork für den Boden, weil Kork leiser ist.";
+    const known = [dec("d-1", floor), dec("d-2", wall)];
+    const n1 = await numberOf(t, known, floor);
+    const item = fact(floor, "Kork für den Boden, weil Kork leiser ist", {
+      type: "decision",
+      relation: "update",
+      related: n1,
+      ...chose("Kork für den Boden", "Kork leiser ist"),
+    });
+    expect(
+      supersedes(await learn(t, [item], { knownFacts: known })).map((c) => c.memoryId),
+    ).toEqual(["d-1"]);
+  });
+
+  it("E10 competing targets are settled before any mutation, in either order", async () => {
+    const t = "Weil Kork leiser ist.";
+    const known = [dec("d-1", floor, { latestInConversation: true }), dec("d-2", wall)];
+    const a = reason("Kork für den Boden", await numberOf(t, known, floor));
+    const b = reason("Kork für die Wand", await numberOf(t, known, wall));
+    expect(supersedes(await learn(t, [a, b], { knownFacts: known }))).toEqual([]);
+    expect(supersedes(await learn(t, [b, a], { knownFacts: known }))).toEqual([]);
+  });
+
+  it("E11 the same binding twice adds the reason once", async () => {
+    const t = "Weil Kork leiser ist.";
+    const known = [dec("d-1", floor, { latestInConversation: true })];
+    const item = reason("Kork", 1);
+    expect(supersedes(await learn(t, [item, item], { knownFacts: known }))).toHaveLength(1);
+  });
+
+  it("E12 the latest decision is shown to the model even without shared words", async () => {
+    const known = [
+      ...Array.from({ length: 12 }, (_, index) =>
+        dec(`f-${String(index)}`, `Weil Tee ${String(index)} leiser ist`),
+      ),
+      dec("d-1", "I chose Postgres", { latestInConversation: true }),
+    ];
+    const run = harness(reply());
+    await extractSalientMemories(input("Weil es leiser ist.", { knownFacts: known }), run.deps);
+    expect(run.calls[0]?.at(-1)?.content).toContain("I chose Postgres (decision)");
+  });
+});
+
+describe("what a reason may carry", () => {
+  const ev = "Ich nehme Kork für den Boden";
+
+  it("E13 a reason past the Vault's value bound drops the decision, an independent item stays", async () => {
+    const long = "x".repeat(4100);
+    const t = `${ev}, weil ${long}.\nIch mag Tabellen.`;
+    const out = await learn(t, [
+      fact(ev, ev, { type: "decision", ...chose("Kork", long) }),
+      fact("Ich mag Tabellen", "Ich mag Tabellen", { type: "preference" }),
+    ]);
+    expect(decisions(out)).toEqual([]);
+    expect(candidates(out).map((c) => c.proposal.type)).toEqual(["preference"]);
+  });
+
+  it("E14 a confidential reason makes the decision need a person's approval", async () => {
+    const t = `${ev}.\nMein Grund ist vertraulich: Es dämpft Geräusche.`;
+    const [learned] = decisions(
+      await learn(t, [
+        fact(ev, ev, { type: "decision", ...chose("Kork", "vertraulich: Es dämpft Geräusche") }),
+      ]),
+    );
+    // The reason stands in another sentence than the choice, so it voids the answer; the same reason
+    // in the choice's own sentence is classified with it.
+    expect(learned).toBeUndefined();
+    const same = `${ev}, vertraulich: weil es Geräusche dämpft.`;
+    const [kept] = decisions(
+      await learn(same, [
+        fact(ev, ev, {
+          type: "decision",
+          ...chose("Kork", "vertraulich: weil es Geräusche dämpft"),
+        }),
+      ]),
+    );
+    expect(kept?.requiresApproval).toBe(true);
+    expect(kept?.proposal.provenance.sensitivity).toBe("confidential");
+  });
+
+  it("E15 a quote with other spacing than the person's still finds their span", async () => {
+    const t = "Ich nehme  Kork für den Boden.";
+    const out = decisions(await learn(t, [fact(ev, ev, { type: "decision", ...chose("Kork") })]));
+    expect(out.map((c) => c.proposal.provenance.evidenceSpan)).toEqual([
+      "Ich nehme  Kork für den Boden",
+    ]);
+  });
+});
+
+describe("second review round on #4699", () => {
+  const floor = "Ich nehme Kork für den Boden";
+  const known = [dec("d-1", floor, { latestInConversation: true })];
+  const laterReason = (said: string, reason: string): object =>
+    fact(floor, said, {
+      type: "decision",
+      relation: "update",
+      related: 1,
+      ...chose("Kork", reason),
+    });
+
+  it.each([
+    ["a quoted line", "> weil er leise ist.", "weil er leise ist"],
+    ["quotation marks", 'Er sagte: "weil er leise ist".', "weil er leise ist"],
+    ["a code block", "```\nweil er leise ist\n```", "weil er leise ist"],
+    ["a question", "Ist Kork gut, weil er leise ist?", "Ist Kork gut, weil er leise ist"],
+  ])("F1 a later reason in %s adds nothing, whatever the model marks", async (_, said, words) => {
+    const out = await learn(said, [laterReason(words, "er leise ist")], { knownFacts: known });
+    expect(supersedes(out)).toEqual([]);
+  });
+
+  it("F2 one reason claimed by a later reason and a new choice belongs to neither", async () => {
+    const said = "Ich nehme Filz für die Wand, weil er leise ist.";
+    const wall = "Ich nehme Filz für die Wand";
+    const items = [
+      laterReason(said.slice(0, -1), "er leise ist"),
+      fact(wall, wall, { type: "decision", ...chose("Filz", "er leise ist") }),
+    ];
+    for (const order of [items, [...items].reverse()]) {
+      const out = await learn(said, order, { knownFacts: known });
+      expect(supersedes(out)).toEqual([]);
+      expect(decisions(out).map(reasonOf)).toEqual([undefined]);
+    }
+  });
+
+  it("F3 a long run of sentences is split once per turn, in linear time", async () => {
+    const items = Array.from({ length: 16 }, () =>
+      fact(floor, floor, { type: "decision", ...chose("Kork") }),
+    );
+    const timed = async (runs: number): Promise<number> => {
+      const said = `${floor}. ${"A. ".repeat(runs)}`;
+      const started = performance.now();
+      await learn(said, items);
+      return performance.now() - started;
+    };
+    await timed(500);
+    const small = await timed(2000);
+    const large = await timed(8000);
+    // Four times the text may cost a few times more, never the sixteen-fold of a quadratic split.
+    expect(large).toBeLessThan(Math.max(small, 5) * 10);
+  });
+
+  it("F4 a later reason keeps the person's own spacing as its evidence", async () => {
+    const out = await learn(
+      "Weil  Kork leiser ist.",
+      [laterReason("Weil Kork leiser ist", "Kork leiser ist")],
+      {
+        knownFacts: known,
+      },
+    );
+    expect(out).toEqual([
+      expect.objectContaining({ kind: "details-added", evidenceSpan: "Weil  Kork leiser ist" }),
+    ]);
+  });
+
+  it("F5 a choice the model repeats keeps its reason", async () => {
+    const said = `${floor}, weil er leise ist.`;
+    const item = fact(floor, floor, { type: "decision", ...chose("Kork", "er leise ist") });
+    expect(decisions(await learn(said, [item, item])).map(reasonOf)).toEqual(["er leise ist"]);
+  });
+
+  it("F6 a different reason for a decision that holds one is counted, and changes nothing", async () => {
+    const run = harness(reply(laterReason("Weil Kork leiser ist", "Kork leiser ist")));
+    const outcomes = await extractSalientMemories(
+      input("Weil Kork leiser ist.", {
+        knownFacts: [dec("d-1", floor, { latestInConversation: true, reason: "Kork warm ist" })],
+      }),
+      run.deps,
+    );
+    expect(outcomes).toEqual([]);
+    expect(run.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped-model-items", reason: "decision-reason-kept" }),
+    );
   });
 });

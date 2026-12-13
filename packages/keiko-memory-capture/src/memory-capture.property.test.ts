@@ -363,7 +363,7 @@ function countRelationReach(reach: Map<RelationReach, number>, { outcomes }: Lea
   };
   for (const outcome of outcomes) {
     if (outcome.kind === "confirmation") add("confirmation");
-    else if (outcome.relation.kind !== "supersede") continue;
+    else if (outcome.kind !== "candidate" || outcome.relation.kind !== "supersede") continue;
     else add(outcome.relationLabel === "new" ? "deterministic-supersede" : "labelled-supersede");
   }
 }

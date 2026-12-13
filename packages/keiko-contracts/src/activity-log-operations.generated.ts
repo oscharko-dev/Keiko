@@ -47674,6 +47674,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "decision-unanchored",
           "decision-ambiguous",
           "decision-reason-disowned",
+          "decision-reason-kept",
         ],
       },
       count: {
@@ -47736,6 +47737,22 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      schemaPath: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["json-schema", "prompt"],
+      },
+      decisionCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+      reasonAddedCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
       },
     },
     causal: "none",
@@ -47908,6 +47925,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "confirmed",
           "merged",
           "superseded",
+          "reason-added",
           "supersession-proposed",
           "unconfirmed-dropped",
           "refused",
