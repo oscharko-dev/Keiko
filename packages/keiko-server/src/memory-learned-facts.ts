@@ -43,18 +43,56 @@ function unchangedSince(predecessor: MemoryRecord, seen: SeenFact): MemoryGraphP
   return { id: predecessor.id, expectedStatus: seen.status, expectedUpdatedAt: seen.updatedAt };
 }
 
+// A successor that restates its predecessor with only another end date keeps what the predecessor
+// carried beyond its words: a decision's reason, with the decision's words as the successor states
+// them, and the messages it rests on, so forgetting any of them still finds it (#4697).
+function restatedRecord(record: MemoryRecord, predecessor: MemoryRecord): MemoryRecord {
+  const earlier = predecessor.payload;
+  const payload =
+    record.payload ??
+    (earlier?.kind === "key-value"
+      ? {
+          ...earlier,
+          entries: earlier.entries.map((entry) =>
+            entry.key === "decision" ? { ...entry, value: record.body } : entry,
+          ),
+        }
+      : earlier);
+  const sources = [
+    ...new Set([
+      ...(predecessor.provenance.sourceMessageIds ?? []),
+      ...(record.provenance.sourceMessageIds ?? []),
+    ]),
+  ];
+  return {
+    ...record,
+    ...(payload === undefined ? {} : { payload }),
+    provenance: {
+      ...record.provenance,
+      ...(sources.length === 0 ? {} : { sourceMessageIds: sources }),
+    },
+  };
+}
+
+export interface SupersessionOptions {
+  // The successor states the same fact with another end date.
+  readonly restates?: boolean;
+}
+
 export function supersedeMemoryFact(
   vault: MemoryVaultStore,
   record: MemoryRecord,
   predecessor: MemoryRecord,
   seen: SeenFact,
   reason = LEARNED_SUPERSESSION_REASON,
+  options: SupersessionOptions = {},
 ): LearnedSupersession {
   const nowMs = record.createdAt;
   const validity = supersededValidity(predecessor, nowMs);
   const edgeId = randomUUID() as MemoryEdgeId;
+  const restated = options.restates === true ? restatedRecord(record, predecessor) : record;
   // The new fact takes the old one's place in the standing profile, or its removal from it.
-  const successor = { ...record, ...standingProfileSuccession(predecessor, record) };
+  const successor = { ...restated, ...standingProfileSuccession(predecessor, restated) };
   const mutation = vault.applyGraphMutation({
     preconditions: [unchangedSince(predecessor, seen)],
     inserts: [successor],
@@ -95,6 +133,7 @@ export function applyLearnedSupersession(
   record: MemoryRecord,
   predecessorId: MemoryId,
   seen: SeenFact | undefined,
+  options: SupersessionOptions = {},
 ): LearnedSupersession {
   const predecessor = vault.getMemory(predecessorId);
   if (seen === undefined || !isReplaceable(predecessor)) {
@@ -106,5 +145,12 @@ export function applyLearnedSupersession(
       record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
     };
   }
-  return supersedeMemoryFact(vault, record, predecessor, seen);
+  return supersedeMemoryFact(
+    vault,
+    record,
+    predecessor,
+    seen,
+    LEARNED_SUPERSESSION_REASON,
+    options,
+  );
 }

@@ -180,3 +180,12 @@ describe("isQuotedFrom", () => {
     expect(isQuotedFrom("Kork", [])).toBe(false);
   });
 });
+
+describe("quotes on character boundaries", () => {
+  it("never quotes half of a character", () => {
+    expect(isQuotedFrom("\ud835", ["𝒜"])).toBe(false);
+    expect(isQuotedFrom("\udc9c", ["𝒜"])).toBe(false);
+    expect(isQuotedFrom("𝒜", ["𝒜"])).toBe(true);
+    expect(isQuotedFrom("\udfff", ["\udfff"])).toBe(true);
+  });
+});

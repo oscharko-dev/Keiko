@@ -69,7 +69,8 @@ function isOneOf<T extends string>(values: readonly T[], value: unknown): value 
   return typeof value === "string" && (values as readonly string[]).includes(value);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+/** Whether a value is a JSON object, neither null nor an array. */
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -96,7 +97,7 @@ export function hasExactKeys(value: object, keys: readonly string[]): boolean {
 export function rawDecision(value: unknown): RawDecision | null {
   if (!isPlainObject(value) || !hasExactKeys(value, DECISION_KEYS)) return null;
   const { status, option } = value;
-  if (!isStatus(status) || typeof option !== "string") return null;
+  if (!isStatus(status) || typeof option !== "string" || option.length === 0) return null;
   const reason = rawReason(value.reason);
   return reason === undefined ? null : { status, option, reason };
 }
@@ -126,8 +127,19 @@ function codePointAt(text: string, index: number): string | undefined {
   return point === undefined ? undefined : String.fromCodePoint(point);
 }
 
+// A match that starts or ends inside a surrogate pair quotes half of a character, never a name. A
+// position is inside a pair when the code unit before it opens one.
+function opensPair(source: string, index: number): boolean {
+  return index > 0 && (source.codePointAt(index - 1) ?? 0) > 0xffff;
+}
+
+function splitsCharacter(source: string, at: number, end: number): boolean {
+  return opensPair(source, at) || opensPair(source, end);
+}
+
 function standsWhole(source: string, wanted: string, at: number): boolean {
   const end = at + wanted.length;
+  if (splitsCharacter(source, at, end)) return false;
   const opens =
     !isNameCharacter(codePointBefore(source, at)) || !isNameCharacter(codePointAt(wanted, 0));
   const closes =

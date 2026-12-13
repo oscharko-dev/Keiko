@@ -1231,7 +1231,9 @@ function supersessions(outcomes: readonly SalienceOutcome[]): readonly SalienceO
 describe("a reason for a decision Keiko learned before", () => {
   const stored = "Ich nehme Kork für den Boden";
   const later = "Weil Kork leiser ist.";
-  const knownDecision: readonly [KnownFact] = [{ id: "d-1", body: stored, type: "decision" }];
+  const knownDecision: readonly [KnownFact] = [
+    { id: "d-1", body: stored, type: "decision", inConversation: true },
+  ];
 
   function reasonItem(overrides: object = {}): object {
     return fact(stored, "Weil Kork leiser ist", {

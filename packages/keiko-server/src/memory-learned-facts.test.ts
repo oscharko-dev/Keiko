@@ -1284,6 +1284,138 @@ describe("what a pronoun and a team's decision become", () => {
     expect(record?.payload).toBeUndefined();
   });
 
+  it("adds no short reason when one turn learned two decisions at the same time", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const wall = "Ich nehme Filz für die Wand";
+    await say(vault, ctx, `${decided}. ${wall}.`, [
+      decisionItem,
+      {
+        body: wall,
+        type: "decision",
+        decision: { status: "chosen", option: "Filz", reason: null },
+      },
+    ]);
+    const before = recordsWith(vault, ctx, "accepted");
+    expect(before).toHaveLength(2);
+    // Whichever of the two the model names, the short reason explains neither.
+    for (const [option, related] of [
+      ["Kork", 1],
+      ["Kork", 2],
+      ["Filz", 1],
+      ["Filz", 2],
+    ] as const) {
+      await say(vault, ctx, "Weil es leiser ist.", [
+        { ...reasonFor(option, "Weil es leiser ist", "es leiser ist"), related },
+      ]);
+    }
+    for (const record of recordsWith(vault, ctx, "accepted")) {
+      expect(record.payload).toBeUndefined();
+    }
+  });
+
+  it("adds no reason in another conversation to a decision learned in an earlier one", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    const later = { ...ctx, conversationId: "chat-2" as ConversationId };
+    await sourceLearner(
+      vault,
+      later,
+      "Kork für den Boden, weil Kork leiser ist.",
+      "m-2",
+    )([
+      reasonFor(
+        "Kork für den Boden",
+        "Kork für den Boden, weil Kork leiser ist",
+        "Kork leiser ist",
+      ),
+    ]);
+    const [record, ...rest] = recordsWith(vault, ctx, "accepted");
+    expect(rest).toEqual([]);
+    expect(record?.payload).toBeUndefined();
+    expect(record?.provenance.sourceMessageIds).toEqual(["m-1"]);
+  });
+
+  it("adds no reason the person rejected before", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${decided}.`, [decisionItem]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    const refused = vault.insertMemory({
+      ...first,
+      id: "rejected-reason" as MemoryId,
+      body: "Kork leiser ist",
+    });
+    vault.updateMemory(refused.id, { status: "rejected", staleReason: "no" }, Date.now());
+    await say(vault, ctx, "Weil Kork leiser ist.", [
+      reasonFor("Kork", "Weil Kork leiser ist", "Kork leiser ist"),
+    ]);
+    expect(vault.getMemory(first.id)?.payload).toBeUndefined();
+  });
+
+  it("learns no new decision whose reason the person rejected before", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, "Ich nehme Linoleum für den Flur.", [
+      {
+        body: "Ich nehme Linoleum für den Flur",
+        type: "decision",
+        decision: { status: "chosen", option: "Linoleum", reason: null },
+      },
+    ]);
+    const [other] = recordsWith(vault, ctx, "accepted");
+    if (other === undefined) throw new Error("expected a decision");
+    const refused = vault.insertMemory({
+      ...other,
+      id: "rejected-reason" as MemoryId,
+      body: "er leise ist",
+    });
+    vault.updateMemory(refused.id, { status: "rejected", staleReason: "no" }, Date.now());
+    await say(vault, ctx, `${decided}, weil er leise ist.`, [
+      {
+        body: decided,
+        evidence: `${decided}, weil er leise ist`,
+        type: "decision",
+        decision: { status: "chosen", option: "Kork", reason: ownReason("er leise ist") },
+      },
+    ]);
+    expect(recordsWith(vault, ctx, "accepted").map((record) => record.body)).toEqual([
+      "Ich nehme Linoleum für den Flur",
+    ]);
+  });
+
+  it("keeps the reason and its message when only the decision's end date changes", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    await sourceLearner(
+      vault,
+      ctx,
+      "Weil Kork leiser ist.",
+      "m-2",
+    )([reasonFor("Kork", "Weil Kork leiser ist", "Kork leiser ist")]);
+    const dated = `${decided} bis zum 14. März 2099`;
+    await sourceLearner(
+      vault,
+      ctx,
+      `${dated}.`,
+      "m-3",
+    )([{ ...decisionItem, relation: "same", related: 1 }]);
+    const [record, ...rest] = recordsWith(vault, ctx, "accepted");
+    expect(rest).toEqual([]);
+    expect(record?.validity.validUntil).toBeDefined();
+    expect(record?.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: decided },
+        { key: "reason", value: "Kork leiser ist" },
+      ],
+    });
+    expect(record?.provenance.sourceMessageIds).toEqual(["m-1", "m-2", "m-3"]);
+  });
+
   it("adds no reason to a decision whose validity ended while the reason was classified", async () => {
     const vault = makeVault();
     const ctx = context();

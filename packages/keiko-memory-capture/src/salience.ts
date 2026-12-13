@@ -32,6 +32,8 @@ import { statedDateDots, statedDateEnd } from "./stated-validity.js";
 import {
   DECISION_STATUSES,
   hasExactKeys,
+  isOwnStatedReason,
+  isPlainObject,
   isQuotedFrom,
   normalized,
   rawDecision,
@@ -255,21 +257,28 @@ const RELATION_VALUES: ReadonlySet<unknown> = new Set(FACT_RELATION_LABELS);
 
 const SCHEMA_TYPES: ReadonlySet<unknown> = new Set(SALIENCE_FACT_TYPES);
 
-// A decision is read only from an item that matches the response schema exactly, inside a response
-// that is exactly the schema's envelope, whether the gateway enforced the schema or the model only
-// read it in the prompt (#4697). A recovered or loosely shaped response still feeds ordinary capture,
-// but a choice in it is unstructured.
+// A decision is read only from an answer that matches the response schema exactly as a whole: the
+// root is the envelope and nothing else, there are at most MAX_MODEL_ITEMS items, and every item
+// matches the item schema with its decision object, whether the gateway enforced the schema or the
+// model only read it in the prompt (#4697). Any other answer still feeds ordinary capture, but every
+// choice in it is unstructured.
 function schemaDecision(
   item: Record<string, unknown>,
-  envelope: boolean,
+  exact: boolean,
 ): RawDecision | null | "invalid" {
   if (item.decision === null || item.decision === undefined) return null;
-  return (envelope && isSchemaItem(item) ? rawDecision(item.decision) : null) ?? "invalid";
+  return (exact ? rawDecision(item.decision) : null) ?? "invalid";
+}
+
+function isNonEmptyString(value: unknown): boolean {
+  return typeof value === "string" && value.length > 0;
 }
 
 function isSchemaItem(item: Record<string, unknown>): boolean {
   return (
     hasExactKeys(item, ITEM_KEYS) &&
+    isNonEmptyString(item.body) &&
+    isNonEmptyString(item.evidence) &&
     SCHEMA_TYPES.has(item.type) &&
     ABOUT_VALUES.has(item.about) &&
     RELATION_VALUES.has(item.relation) &&
@@ -277,18 +286,25 @@ function isSchemaItem(item: Record<string, unknown>): boolean {
   );
 }
 
-function rawSalienceItem(value: unknown, envelope: boolean): RawSalienceItem | null {
-  if (typeof value !== "object" || value === null) return null;
-  const item = value as Record<string, unknown>;
-  if (typeof item.body !== "string" || typeof item.type !== "string") return null;
+function isSchemaEntry(value: unknown): boolean {
+  return (
+    isPlainObject(value) &&
+    isSchemaItem(value) &&
+    (value.decision === null || rawDecision(value.decision) !== null)
+  );
+}
+
+function rawSalienceItem(value: unknown, exact: boolean): RawSalienceItem | null {
+  if (!isPlainObject(value)) return null;
+  if (typeof value.body !== "string" || typeof value.type !== "string") return null;
   return {
-    body: item.body,
-    type: item.type,
-    evidence: stringField(item.evidence),
-    about: stringField(item.about),
-    relation: relationLabel(item.relation),
-    related: typeof item.related === "number" ? item.related : null,
-    decision: schemaDecision(item, envelope),
+    body: value.body,
+    type: value.type,
+    evidence: stringField(value.evidence),
+    about: stringField(value.about),
+    relation: relationLabel(value.relation),
+    related: typeof value.related === "number" ? value.related : null,
+    decision: schemaDecision(value, exact),
   };
 }
 
@@ -297,22 +313,57 @@ function rawSalienceItem(value: unknown, envelope: boolean): RawSalienceItem | n
 const MAX_RESPONSE_CHARS = 64_000;
 const MAX_MODEL_ITEMS = 16;
 
-function validItems(items: readonly unknown[], envelope: boolean): readonly RawSalienceItem[] {
-  return items
-    .slice(0, MAX_MODEL_ITEMS)
-    .map((item) => rawSalienceItem(item, envelope))
-    .filter((item) => item !== null);
+// Words of a malformed entry that marks a choice: such an entry teaches nothing itself, yet its words
+// stay out of every other item (#4697).
+type UnreadChoice = (evidence: string) => void;
+
+function marksChoice(value: unknown): value is Record<string, unknown> {
+  return (
+    isPlainObject(value) &&
+    ((value.decision !== null && value.decision !== undefined) || value.type === "decision")
+  );
+}
+
+function answerOf(
+  entries: readonly unknown[],
+  exact: boolean,
+  onUnreadChoice: UnreadChoice,
+): readonly RawSalienceItem[] {
+  const items: RawSalienceItem[] = [];
+  for (const entry of entries.slice(0, MAX_MODEL_ITEMS)) {
+    const item = rawSalienceItem(entry, exact);
+    if (item !== null) items.push(item);
+    else if (marksChoice(entry)) onUnreadChoice(stringField(entry.evidence));
+  }
+  return items;
+}
+
+// A reply wrapped as one Markdown code block, opened by a fence with an optional language name on
+// its own line and closed by a fence, without the wrapper; any other reply as it is. Fences inside
+// the JSON are its string values and stay untouched.
+function withoutOuterFence(raw: string): string {
+  const text = raw.trim();
+  if (text.length < 6 || !text.startsWith("```") || !text.endsWith("```")) return raw;
+  const lineEnd = text.indexOf("\n");
+  if (lineEnd === -1 || !/^[A-Za-z]*$/u.test(text.slice(3, lineEnd))) return raw;
+  return text.slice(lineEnd + 1, -3);
+}
+
+// The items of an answer that is exactly the schema, or null.
+function schemaItems(raw: string): readonly unknown[] | null {
+  const parsed = unwrapWrappedItems(withoutOuterFence(raw));
+  if (parsed === null || !hasExactKeys(parsed, ["items"])) return null;
+  const { items } = parsed;
+  if (!Array.isArray(items) || items.length > MAX_MODEL_ITEMS) return null;
+  return items.every(isSchemaEntry) ? items : null;
 }
 
 // Structured-output callers wrap the item array in a root object under "items" — Azure OpenAI
 // rejects a root array schema, so the server's SALIENCE_RESPONSE_FORMAT mandates that object shape
-// (F-11) — while the prompt-only fallback path may emit the bare array. Returns the wrapped array
-// and whether the root is exactly the schema's envelope ({"items": [...]} and nothing else) when
-// the whole payload parses as an object with an items array, or null to fall back to the
-// balanced-array scan. Defensive: any parse failure yields null, never a throw.
-function unwrapWrappedItems(
-  text: string,
-): { readonly items: readonly unknown[]; readonly envelope: boolean } | null {
+// (F-11) — while the prompt-only fallback path may emit the bare array. Returns the root object when
+// the whole payload parses as one, or null to fall back to the balanced-array scan. Defensive: any
+// parse failure yields null, never a throw.
+function unwrapWrappedItems(text: string): Record<string, unknown> | null {
   // Bare-array replies (the fallback path) skip straight to the balanced-array scan instead of
   // paying a guaranteed-to-fail full-text parse first (#2842 review).
   if (!text.trimStart().startsWith("{")) return null;
@@ -322,25 +373,23 @@ function unwrapWrappedItems(
   } catch {
     return null;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return null;
-  }
-  const items = (parsed as Record<string, unknown>).items;
-  if (!Array.isArray(items)) return null;
-  return { items, envelope: hasExactKeys(parsed, ["items"]) };
+  return isPlainObject(parsed) ? parsed : null;
 }
 
-// Parse the model output into validated raw items. Accepts the structured-output root object
-// ({ "items": [...] }) and, for ordinary capture only, a recovered array. ANY failure (no array,
-// bad JSON, wrong element shapes, an oversized answer) yields [] — capture must never throw into
-// the chat path.
-export function parseSalienceItems(raw: string): readonly RawSalienceItem[] {
+// Parse the model output into validated raw items. An answer that is exactly the schema carries
+// structured choices; any other answer (a recovered array, an extra key, a malformed item, an
+// oversized list) feeds ordinary capture only. ANY failure (no array, bad JSON, an oversized
+// answer) yields [] — capture must never throw into the chat path.
+export function parseSalienceItems(
+  raw: string,
+  onUnreadChoice: UnreadChoice = () => undefined,
+): readonly RawSalienceItem[] {
   if (raw.length > MAX_RESPONSE_CHARS) return [];
+  const exact = schemaItems(raw);
+  if (exact !== null) return answerOf(exact, true, onUnreadChoice);
   const text = stripCodeFences(raw);
-  const wrapped = unwrapWrappedItems(text);
-  if (wrapped !== null) {
-    return validItems(wrapped.items, wrapped.envelope);
-  }
+  const wrapped = unwrapWrappedItems(text)?.items;
+  if (Array.isArray(wrapped)) return answerOf(wrapped, false, onUnreadChoice);
   const arrayText = firstBalancedArray(text);
   if (arrayText === null) {
     return [];
@@ -351,10 +400,34 @@ export function parseSalienceItems(raw: string): readonly RawSalienceItem[] {
   } catch {
     return [];
   }
-  if (!Array.isArray(parsed)) {
-    return [];
-  }
-  return validItems(parsed, false);
+  return Array.isArray(parsed) ? answerOf(parsed, false, onUnreadChoice) : [];
+}
+
+// The model's items, and the words of every malformed entry that marks a choice.
+interface SalienceAnswer {
+  readonly items: readonly RawSalienceItem[];
+  readonly unreadChoices: readonly string[];
+}
+
+function parseSalienceAnswer(raw: string): SalienceAnswer {
+  const unreadChoices: string[] = [];
+  const items = parseSalienceItems(raw, (evidence) => unreadChoices.push(evidence));
+  return { items, unreadChoices };
+}
+
+// A choice that names a fact the model was not shown is no structured answer: every choice of that
+// answer is unstructured, so a malformed correction never becomes a second decision.
+function withResolvedReferences(
+  items: readonly RawSalienceItem[],
+  shown: readonly KnownFact[],
+): readonly RawSalienceItem[] {
+  // A new item refers to nothing, so its number is not read.
+  const resolved = items.every(
+    (item) =>
+      item.relation === "new" || item.related === null || relatedFact(item, shown) !== undefined,
+  );
+  if (resolved) return items;
+  return items.map((item) => (item.decision === null ? item : { ...item, decision: "invalid" }));
 }
 
 // ─── Loose-label → contract mapping ──────────────────────────────────────────
@@ -450,6 +523,8 @@ interface LearningTurn {
   readonly plan: DecisionPlan;
   // The person's sentences, split once per turn: every check reads them, never the text again.
   readonly sentences: readonly string[];
+  // How many items the model's answer holds.
+  readonly itemCount: number;
 }
 
 interface AdmittedFact {
@@ -769,16 +844,26 @@ function isChangeableOwnDecision(known: KnownFact): boolean {
   return known.type === "decision" && known.fixed !== true && known.scopeKind !== "project";
 }
 
-// Which decision a reason explains must be settled by the person, not by the model's number: the
-// option names no other decision the model was shown, and either the person names it in this
-// message or it is the decision Keiko learned last in this conversation.
-function isDistinguished(option: string, known: KnownFact, turn: LearningTurn): boolean {
-  const shared = turn.shown.some(
+// Which decision a reason explains must be settled by the person, not by the model's number. It is
+// a decision of this conversation whose option names no other decision the model was shown, and
+// either the reason's own sentence names it, or the whole message is that one sentence, the answer
+// holds nothing else, and it is the one decision Keiko learned last in this conversation.
+function isDistinguished(
+  option: string,
+  known: KnownFact,
+  sentence: string,
+  turn: LearningTurn,
+): boolean {
+  if (known.inConversation !== true) return false;
+  // Every decision the person could mean, shown to the model or not.
+  const shared = [...turn.shown, ...turn.known].some(
     (other) =>
       other.id !== known.id && isChangeableOwnDecision(other) && isQuotedFrom(option, [other.body]),
   );
   if (shared) return false;
-  return known.latestInConversation === true || isQuotedFrom(option, [turn.input.userText]);
+  if (isQuotedFrom(option, [sentence])) return true;
+  const alone = turn.itemCount === 1 && turn.sentences.filter((s) => s.length > 0).length === 1;
+  return alone && known.latestInConversation === true;
 }
 
 // The words that give the reason must stand word for word in one sentence of this message, hold the
@@ -798,7 +883,7 @@ function reasonDrop(
   const marked = markedSpanDrop(turn.input.userText, evidence, sentence);
   if (marked !== null) return marked;
   const option = item.decision === null || item.decision === "invalid" ? "" : item.decision.option;
-  if (!isDistinguished(option, known, turn)) return "decision-ambiguous";
+  if (!isDistinguished(option, known, sentence, turn)) return "decision-ambiguous";
   return isDeniedContent([evidence], turn.policy) ? "denied-content" : null;
 }
 
@@ -808,9 +893,24 @@ function markedSpanDrop(
   sentence: string,
 ): SalienceDropReason | null {
   const text = userText.normalize("NFC");
-  const at = text.indexOf(originalSpan(text, evidence).normalize("NFC").trim());
+  const span = originalSpan(text, evidence).normalize("NFC").trim();
+  const at = text.indexOf(span);
   if (at !== -1 && isMarkedAsQuoted(text, at)) return "quoted";
-  return sentence.trimEnd().endsWith("?") ? "question" : null;
+  const asked =
+    sentence.trimEnd().endsWith("?") ||
+    span.includes("?") ||
+    (at !== -1 && endsAsQuestion(text, at + span.length));
+  return asked ? "question" : null;
+}
+
+// Whether the first stop after the words is a question mark, whatever word follows it.
+function endsAsQuestion(text: string, from: number): boolean {
+  for (let at = from; at < text.length; at += 1) {
+    const character = text.charAt(at);
+    if (character === "?") return true;
+    if (character === "." || character === "!" || character === "\n") return false;
+  }
+  return false;
 }
 
 function reasonedDecision(
@@ -864,6 +964,7 @@ function reasonedDecision(
 //   repeat of the same reason for the same decision counts once.
 interface DecisionPlan {
   readonly settledItem: (index: number) => SalienceDropReason | "repeat" | null;
+  // Whether words rest on any of the person's characters that a choice they did not make covers.
   readonly blocks: (evidence: string) => boolean;
   readonly sharesReason: (index: number) => boolean;
 }
@@ -874,9 +975,54 @@ const NO_DECISION_PLAN: DecisionPlan = {
   sharesReason: () => false,
 };
 
+// A choice the person did not make, a malformed one, or an item typed as a decision without one.
 function isRejectedChoice(item: RawSalienceItem): boolean {
-  return (
-    item.decision === "invalid" || (item.decision !== null && item.decision.status !== "chosen")
+  if (item.decision === null) return mapType(item.type) === "decision";
+  return item.decision === "invalid" || item.decision.status !== "chosen";
+}
+
+// Where in the person's message words stand: every place, after the same NFC and whitespace
+// normalisation as quotes. Comparing places, not quotes, also covers what admission widens a quote to.
+type SourceRange = readonly [number, number];
+
+// Past this many places, the words are taken to cover everything from their first place on, so the
+// comparison stays bounded and errs towards blocking.
+const MAX_SOURCE_RANGES = 64;
+
+function sourceRanges(userText: string, evidence: string): readonly SourceRange[] {
+  const text = userText.normalize("NFC");
+  const quoted = originalSpan(text, evidence).normalize("NFC").trim();
+  const ranges: SourceRange[] = [];
+  if (quoted.length === 0) return ranges;
+  for (let at = text.indexOf(quoted); at !== -1; at = text.indexOf(quoted, at + 1)) {
+    if (ranges.length === MAX_SOURCE_RANGES) return [[ranges[0]?.[0] ?? at, text.length]];
+    ranges.push([at, at + quoted.length]);
+  }
+  return ranges;
+}
+
+// A rejection whose words do not stand in this message refers to none of the person's words here, so
+// it covers nothing: only words of this message are ever learned.
+interface Rejection {
+  readonly index: number;
+  readonly ranges: readonly SourceRange[];
+}
+
+function rejectionsOf(answer: SalienceAnswer, userText: string): readonly Rejection[] {
+  const unread = answer.unreadChoices.map((evidence) => ({
+    index: -1,
+    ranges: sourceRanges(userText, evidence),
+  }));
+  return answer.items
+    .flatMap((item, index) =>
+      isRejectedChoice(item) ? [{ index, ranges: sourceRanges(userText, item.evidence) }] : [],
+    )
+    .concat(unread);
+}
+
+function touches(rejection: Rejection, ranges: readonly SourceRange[]): boolean {
+  return rejection.ranges.some(([start, end]) =>
+    ranges.some(([from, to]) => start < to && from < end),
   );
 }
 
@@ -898,7 +1044,8 @@ function reasonBindings(items: readonly RawSalienceItem[], turn: LearningTurn): 
     const named = knownDecisionNamed(item, turn);
     const reason = named?.decision.reason;
     if (named === undefined || reason === null || reason === undefined) return;
-    if (named.decision.status !== "chosen") return;
+    // Only a binding that could add a reason competes; a disowned one never hides an eligible one.
+    if (named.decision.status !== "chosen" || !isOwnStatedReason(reason)) return;
     bindings.push({ index, target: named.known.id, reason: normalized(reason.text) });
   });
   return bindings;
@@ -964,9 +1111,10 @@ function sharedReasonItems(
   items: readonly RawSalienceItem[],
   sentences: readonly string[],
   bound: ReadonlySet<number>,
+  disowned: ReadonlySet<number>,
 ): ReadonlySet<number> {
   const claims = items.flatMap((item, index): ReasonClaim[] =>
-    item.decision === null || item.decision === "invalid"
+    item.decision === null || item.decision === "invalid" || disowned.has(index)
       ? []
       : [
           {
@@ -985,16 +1133,25 @@ function sharedReasonItems(
   );
 }
 
-function planDecisions(items: readonly RawSalienceItem[], turn: LearningTurn): DecisionPlan {
-  const rejected = items.flatMap((item, index) =>
-    isRejectedChoice(item) ? [{ index, evidence: item.evidence }] : [],
-  );
+function planDecisions(answer: SalienceAnswer, turn: LearningTurn): DecisionPlan {
+  const { items } = answer;
+  const rejected = rejectionsOf(answer, turn.input.userText);
   const bindings = reasonBindings(items, turn);
   const verdicts = bindingVerdicts(bindings);
   const bound = new Set(bindings.map((binding) => binding.index));
-  const shared = sharedReasonItems(items, turn.sentences, bound);
-  const blockedBy = (evidence: string, except: number): boolean =>
-    rejected.some((choice) => choice.index !== except && overlaps(choice.evidence, evidence));
+  // A later reason that could add nothing claims no reason from the others.
+  const disowned = new Set(
+    items.flatMap((item, index) =>
+      !bound.has(index) && knownDecisionNamed(item, turn) !== undefined ? [index] : [],
+    ),
+  );
+  const shared = sharedReasonItems(items, turn.sentences, bound, disowned);
+  const blockedBy = (evidence: string, except: number): boolean => {
+    const ranges = sourceRanges(turn.input.userText, evidence);
+    return rejected.some(
+      (choice) => (choice.index === -1 || choice.index !== except) && touches(choice, ranges),
+    );
+  };
   return {
     settledItem: (index): SalienceDropReason | "repeat" | null => {
       const item = items[index];
@@ -1078,9 +1235,20 @@ function collectOutcomes(
   for (const [index, item] of items.entries()) {
     if (accepted.length >= MAX_CANDIDATES) break;
     const outcome = outcomeForItem(item, index, turn, accepted);
-    if (outcome !== null) accepted.push(outcome);
+    if (outcome === null) continue;
+    // The words as admission settled them, which may be wider than the model's quote.
+    if (isBlockedOutcome(outcome, turn.plan)) {
+      turn.drop("decision-not-chosen");
+      continue;
+    }
+    accepted.push(outcome);
   }
   return accepted;
+}
+
+function isBlockedOutcome(outcome: SalienceOutcome, plan: DecisionPlan): boolean {
+  const evidence = outcome.kind === "details-added" ? outcome.evidenceSpan : evidenceOf(outcome);
+  return evidence !== null && plan.blocks(evidence);
 }
 
 function emitExtractionDiagnostics(
@@ -1261,7 +1429,8 @@ function statedPreferenceOutcomes(turn: LearningTurn): readonly SalienceOutcome[
   const items = statedPreferenceItems(turn.sentences, turn.input.knownFacts).filter(
     (item) => !turn.plan.blocks(item.evidence),
   );
-  return collectOutcomes(items, { ...turn, drop: () => undefined, plan: NO_DECISION_PLAN });
+  const fallbackPlan: DecisionPlan = { ...NO_DECISION_PLAN, blocks: turn.plan.blocks };
+  return collectOutcomes(items, { ...turn, drop: () => undefined, plan: fallbackPlan });
 }
 
 // How many decisions the turn learned and how many reasons it added to learned ones.
@@ -1289,7 +1458,9 @@ export async function extractSalientMemories(
   }
   const shown = shownFacts(input);
   const raw = await callSalienceModel(input, shown, deps);
-  const items = parseSalienceItems(raw);
+  const parsed = parseSalienceAnswer(raw);
+  const answer = { ...parsed, items: withResolvedReferences(parsed.items, shown) };
+  const { items } = answer;
   const droppedByReason = new Map<SalienceDropReason, number>();
   const base: LearningTurn = {
     input,
@@ -1302,8 +1473,9 @@ export async function extractSalientMemories(
     },
     plan: NO_DECISION_PLAN,
     sentences: sentencesOf(input.userText),
+    itemCount: items.length,
   };
-  const turn: LearningTurn = { ...base, plan: planDecisions(items, base) };
+  const turn: LearningTurn = { ...base, plan: planDecisions(answer, base) };
   const outcomes = collectOutcomes(items, turn);
   const stated = outcomes.length === 0 ? statedPreferenceOutcomes(turn) : [];
   emitExtractionDiagnostics(deps, items, outcomes.length, droppedByReason);

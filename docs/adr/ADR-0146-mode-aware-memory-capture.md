@@ -279,63 +279,84 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   classification; no word or pattern list decides whether a choice was negated, taken back,
   hypothetical or one-off, or whose reason it is, because such rules never converged across review
   rounds (#4684).
-  - _Schema._ A choice is read only from a response that is exactly the schema's envelope
-    (`{"items": [...]}`, nothing else at its root) and from an item that matches the item schema
-    exactly, its `type` one of the schema's values. Its `decision` is `status`, `option`, and
-    `reason` as null or an object of `text`, `by` (`self`, `other`), `mood` (`stated`, `asked`,
-    `supposed`) and `polarity` (`affirmed`, `negated`). A recovered array, a truncated envelope or
-    an extra root key still feeds ordinary capture, but a choice in it is unstructured. The check is
-    the same whether the gateway enforced the `json_schema` response format
-    (`supportsResponseFormat`) or the model only read the schema in the prompt, because a local
-    model may offer no structured output; the extraction line names the path the request took
-    (`schemaPath`). An answer over 64,000 characters is read as none, and only its first sixteen
-    items are checked.
+  - _Schema._ A choice is read only from an answer that matches the schema as a whole: the root is
+    exactly the envelope (`{"items": [...]}`, nothing else), it holds at most sixteen items, and
+    every item matches the item schema exactly (non-empty `body` and `evidence`, `type` one of the
+    schema's values, a resolvable `related` number) with its `decision` as `null` or `status`, a
+    non-empty `option`, and `reason` as null or an object of `text`, `by` (`self`, `other`), `mood`
+    (`stated`, `asked`, `supposed`) and `polarity` (`affirmed`, `negated`). Only a Markdown fence
+    around the whole reply is removed before this check; text inside JSON strings is never rewritten.
+    Any other answer (a recovered array, a truncated envelope, an extra root key, one malformed
+    sibling, a `same`, `update` or `contradiction` item referring to a fact the model was not shown)
+    still feeds ordinary capture, but every
+    choice in it is unstructured. The check is the same whether the gateway enforced the
+    `json_schema` response format (`supportsResponseFormat`) or the model only read the schema in
+    the prompt, because a local model may offer no structured output; the extraction line names the
+    path the request took (`schemaPath`). An answer over 64,000 characters is read as none, and only
+    its first sixteen items are checked.
   - _Verification._ A choice is kept only with `status: "chosen"`, its option quoted from its own
     evidence and any reason text quoted from the evidence's own admitted sentence. A quote covers
     whole names (letters, digits and marks of every plane, and `#`, `+`, `_`, so "C" is no quote
-    from "C#") after Unicode NFC and whitespace normalisation, case-sensitive; admission works on
+    from "C#") and whole characters (never half of a surrogate pair) after Unicode NFC and
+    whitespace normalisation, case-sensitive; admission works on
     the person's original span, whatever spacing the model used. An absent reason is `null`: a
     blank reason, like any invented quote, voids the answer whatever its marks. Only a reason marked
     `self`, `stated` and `affirmed` is kept; a decision with another reason is kept without one.
     Failures drop as `decision-unstructured`, `decision-not-chosen` or `decision-unanchored`.
-  - _The whole answer._ Words the model classifies as a choice the person did not make, or carries
-    in a malformed choice, teach nothing under any type: from no other item, in any order, and not
-    from the stated-preference fallback. Two choices in one sentence, or one reason quoted for two
-    choices, keep their choices but no reason. These are settled before any outcome is emitted. A
-    reason comes only from the decision's own sentence: a reason given in an earlier turn, or in
-    another sentence of the same message, is not attached to a new decision.
+  - _The whole answer._ Words the model classifies as a choice the person did not make, carries in
+    a malformed choice, types as a decision without a decision object, or marks as a choice in an
+    entry that cannot be read at all, teach nothing under any type: from no other item, in any
+    order, and not from the stated-preference fallback. They are compared by their place in the
+    person's message, not by their text, and against the words admission finally keeps, so a quote
+    that admission widens is covered too. Words that do not stand in the message refer to none of
+    it and block nothing. Two choices in one sentence, or one reason quoted for two choices, keep
+    their choices but no reason; a later reason the model marks as not the person's own claims no
+    reason from the others. These are settled before any outcome is emitted. A reason comes only
+    from the decision's own sentence: a new decision whose reason the model quotes from an earlier
+    turn or from another sentence of the same message is unanchored and not learned.
   - _The stored reason._ It is checked once against the Vault's payload contract (bounds, control
     characters) and the capture content policy; a reason that fails drops the decision with it
     (`denied-content`), never an independent item. The reason is classified for sensitivity with the
     words it rests on, so a confidential reason makes the decision need a person's approval. Recall
     shows a decision with its reason, inside the entry's own token budget.
-  - _A later reason._ It is learned for a decision Keiko learned in the person's own scope when the
-    model names that decision by its number with relation `update` and `about: "self"`, quotes the
-    option from it and the reason inside words that stand in one sentence of this message, and
-    marks the reason `self`, `stated` and `affirmed` (any other mark drops it as
-    `decision-reason-disowned`). A sentence that is a question, or evidence the person marked as a
-    quote (quotation marks, code, a `>` line), adds nothing. The person, not the model's number, must tell which decision it
-    explains: the option names no other shown changeable decision, and either the person names it
-    in this message or it is the decision Keiko learned last in this conversation, which is always
-    among the facts the model is shown. Competing reasons (two for one decision, one for two) add
-    nothing (`decision-ambiguous`); a repeat counts once. Only a decision without a reason gains
-    one; the same reason only confirms it and a different one leaves it alone
-    (`decision-reason-kept`). The reason is added
-    in place (`reason-added`, basis `details-added`): the decision keeps its record, words, pin,
-    validity, embedding and evidence, its payload gains the reason and the reason's message joins its
-    sources, in an update checked against the revision the learner saw, so a decision another turn
-    changed meanwhile, or whose validity ended by the time of the write, is left alone. A reason that would need a person's review changes nothing.
-    Because the reason's message becomes a source of the decision, forgetting that message forgets
-    the decision too, as for any memory resting on it.
+  - _A later reason._ It is learned only for a decision Keiko learned in the person's own scope
+    from this conversation, so forgetting the conversation's messages always finds the decision,
+    when the model names that decision by its number with relation `update` and `about: "self"`,
+    quotes the option from it and the reason inside words that stand in one sentence of this
+    message, and marks the reason `self`, `stated` and `affirmed` (any other mark drops it as
+    `decision-reason-disowned`). A question (a sentence whose first stop after the words is a
+    question mark, whatever follows it), or evidence the person marked as a quote (quotation marks,
+    code, a `>` line), adds nothing. The person, not the model's number, must tell which decision it
+    explains: the option names no other learned changeable decision, and either the reason's own
+    sentence names it, or the whole message is that one sentence, the answer holds nothing else and
+    the decision is the one Keiko learned last in this conversation (decisions learned in one turn
+    share their time, so a tie names none). The latest decision is always among the facts the model
+    is shown. Competing reasons (two for one decision, one for two) add nothing
+    (`decision-ambiguous`); a repeat counts once, and only bindings the model marks as the person's
+    own compete. Only a decision without a reason gains one; the same reason only confirms it and a
+    different one leaves it alone (`decision-reason-kept`). The reason is added in place
+    (`reason-added`, basis `details-added`): the decision keeps its record, words, pin, validity,
+    embedding and evidence, its payload gains the reason and the reason's message joins its sources,
+    in an update checked against the revision the learner saw, so a decision another turn changed
+    meanwhile, or whose validity ended by the time of the write, is left alone. A reason that would
+    need a person's review, or that the person forgot or rejected, changes nothing; a new decision
+    whose reason the person forgot or rejected is refused by the same gate. An option that names
+    any other learned decision, shown to the model or not, tells nothing. Because the
+    reason's message becomes a source of the decision, forgetting that message forgets the decision
+    too, as for any memory resting on it. When the person later only gives the decision another end
+    date, the replacement keeps the reason and the messages it rests on.
   - _Request._ The salience call waits for a slow gateway like a coding turn (the coding timeout
-    floors and outage window); only a newer turn's abort ends it. A model that samples
+    floors and outage window), and a newer turn's abort ends it. The gateway may still end the call
+    on a provider failure or when its outage budget is spent; the turn then learns nothing. A model that samples
     deterministically (`supportsSeeding`) is asked at temperature zero with the seed; a model
     profile without seeding keeps its default temperature, because the seed flag is the only
     profile fact that says sampling parameters are honoured.
   - _Model trust._ What the code cannot see stays the model's call: a choice reported as `chosen`
     although the person negated it, a negated choice reported as another type without a `decision`
-    object, or someone else's reason marked as the person's own passes only the ordinary admission
-    checks; the lab corpus measures this. The extraction prompt grew from about 990 to about 1735
+    object, someone else's reason marked as the person's own, or, when the model returns a single
+    item, which clause of one sentence a reason belongs to, or that the sentence also names a choice
+    the model left out, passes only the ordinary admission checks; telling clauses apart would need
+    a word list. The lab corpus measures this. The extraction prompt grew from about 990 to about 1735
     characters for this classification and stays under 1800; its effect on small models is
     measured in the lab.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.

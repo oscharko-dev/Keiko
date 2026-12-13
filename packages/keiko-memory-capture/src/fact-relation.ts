@@ -66,6 +66,9 @@ export interface KnownFact {
   // The decision Keiko learned last in this conversation, which a reason without the option's words
   // may explain (#4697).
   readonly latestInConversation?: boolean;
+  // Whether Keiko learned it from this conversation; only such a decision gains a later reason, so
+  // forgetting the conversation's messages always finds it (#4697).
+  readonly inConversation?: boolean;
 }
 
 export type FactRelationDecision =

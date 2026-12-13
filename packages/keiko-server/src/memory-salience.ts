@@ -20,6 +20,7 @@ import {
   type MemoryProposalId,
   type MemoryRecord,
   type MemoryScope,
+  type MemoryStructuredPayload,
 } from "@oscharko-dev/keiko-contracts/memory";
 import { findConfiguredCapability, type ResponseFormat } from "@oscharko-dev/keiko-model-gateway";
 import {
@@ -173,29 +174,44 @@ interface KnownFactSnapshot {
 function storedReason(record: MemoryRecord): { readonly reason?: string } {
   const payload = record.payload;
   if (payload?.kind !== "key-value") return {};
-  const reason = payload.entries.find((entry) => entry.key === "reason")?.value;
+  const reason = storedReasonOf(payload);
   return reason === undefined ? {} : { reason };
 }
 
-// The decision Keiko learned last from this conversation, in the person's own scope, so a short
-// reason the person gives next can explain it without repeating its words (#4697).
+function storedReasonOf(
+  payload: Extract<MemoryStructuredPayload, { readonly kind: "key-value" }>,
+): string | undefined {
+  return payload.entries.find((entry) => entry.key === "reason")?.value;
+}
+
+// Whether Keiko learned a decision in the person's own scope from this conversation.
+function isConversationDecision(record: MemoryRecord, conversationId: string): boolean {
+  return (
+    record.type === "decision" &&
+    record.scope.kind === "user" &&
+    record.provenance.evidenceSpan !== undefined &&
+    record.provenance.sourceConversationId === conversationId
+  );
+}
+
+// The one decision Keiko learned last from this conversation, so a short reason the person gives
+// next can explain it without repeating its words (#4697). Decisions learned from one turn share
+// their time; when the newest are tied, no decision is the latest.
 function latestDecisionInConversation(
   records: readonly MemoryRecord[],
   conversationId: string,
 ): MemoryId | undefined {
-  let latest: MemoryRecord | undefined;
-  for (const record of records) {
-    const eligible =
-      record.type === "decision" &&
-      record.scope.kind === "user" &&
-      record.provenance.evidenceSpan !== undefined &&
-      record.provenance.sourceConversationId === conversationId;
-    if (eligible && (latest === undefined || record.createdAt > latest.createdAt)) latest = record;
-  }
-  return latest?.id;
+  const learned = records.filter((record) => isConversationDecision(record, conversationId));
+  const newest = learned.reduce((max, record) => Math.max(max, record.createdAt), -Infinity);
+  const latest = learned.filter((record) => record.createdAt === newest);
+  return latest.length === 1 ? latest[0]?.id : undefined;
 }
 
-function knownFactOf(record: MemoryRecord, latest: MemoryId | undefined): KnownFact {
+function knownFactOf(
+  record: MemoryRecord,
+  latest: MemoryId | undefined,
+  conversationId: string,
+): KnownFact {
   return {
     id: record.id,
     body: record.body,
@@ -204,6 +220,7 @@ function knownFactOf(record: MemoryRecord, latest: MemoryId | undefined): KnownF
     scopeKind: record.scope.kind,
     type: record.type,
     ...storedReason(record),
+    ...(isConversationDecision(record, conversationId) ? { inConversation: true } : {}),
     ...(record.id === latest ? { latestInConversation: true } : {}),
     ...(record.validity.validUntil === undefined ? {} : { validUntil: record.validity.validUntil }),
   };
@@ -231,7 +248,10 @@ function gatherKnownFacts(
   const seen = new Map<MemoryId, SeenFact>(
     records.map((record) => [record.id, { status: record.status, updatedAt: record.updatedAt }]),
   );
-  return { facts: records.map((record) => knownFactOf(record, latest)), seen };
+  return {
+    facts: records.map((record) => knownFactOf(record, latest, context.conversationId)),
+    seen,
+  };
 }
 
 function buildSalienceContext(
@@ -495,14 +515,20 @@ function rejectedCandidate(
 }
 
 // The person forgot or rejected the fact's words, or the statement it was learned from.
+// The person forgot or rejected the fact, the message it rests on, or the reason it carries. One gate
+// for a new decision and for a reason added to a learned one (#4697).
 function personRefused(
   vault: MemoryVaultStore,
   record: MemoryRecord,
   statement: string,
 ): MemoryCaptureSuppressionReason | null {
+  const reason = record.payload?.kind === "key-value" ? storedReasonOf(record.payload) : undefined;
   return (
     exactCaptureSuppressionReason(vault, record) ??
-    exactCaptureSuppressionReason(vault, { ...record, body: statement })
+    exactCaptureSuppressionReason(vault, { ...record, body: statement }) ??
+    (reason === undefined
+      ? null
+      : exactCaptureSuppressionReason(vault, { ...record, body: reason }))
   );
 }
 
@@ -530,7 +556,9 @@ function noveltyOptions(
   ): MemoryRecord | undefined => {
     const seenFact = seen.get(duplicateOf);
     if (seenFact === undefined || !isReplaceable(vault.getMemory(duplicateOf))) return undefined;
-    const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact);
+    const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact, {
+      restates: true,
+    });
     if (applied.superseded !== undefined) onDecision("superseded");
     return applied.record;
   };
@@ -547,6 +575,7 @@ function noveltyOptions(
         record,
         relation.memoryId,
         seen.get(relation.memoryId),
+        { restates: relation.basis === "validity-changed" },
       );
       if (applied.superseded !== undefined) onDecision("superseded");
       return applied.record;
@@ -653,10 +682,10 @@ function addReasonToKnownDecision(
   const nowMs = Date.now();
   const refused =
     seen === undefined ||
-    !isInForce(current, nowMs) ||
+    !isOpenForReason(current, nowMs, trace.conversationId) ||
     !standsAsSeen(vault, outcome.memoryId, seen) ||
     memoryOperatorRestrictsAcceptance(deps) ||
-    personRefused(vault, current, trace.statement) !== null;
+    personRefused(vault, { ...current, payload: outcome.payload }, trace.statement) !== null;
   if (refused) {
     recordRelation(outcome, "refused", trace);
     return { action: null, disposition: "none" };
@@ -686,10 +715,17 @@ function addReasonToKnownDecision(
   return { action: null, disposition: "merged" };
 }
 
-// A replaceable decision whose validity has not ended: checked against the clock of the write, not
-// the snapshot the model saw, so a decision that expired while its reason was classified gains none.
-function isInForce(record: MemoryRecord | undefined, nowMs: number): record is MemoryRecord {
-  if (!isReplaceable(record)) return false;
+// A replaceable decision of this conversation whose validity has not ended, checked against the
+// clock of the write rather than the snapshot the model saw: a decision that expired while its
+// reason was classified gains none, and one from another conversation keeps its sources there.
+function isOpenForReason(
+  record: MemoryRecord | undefined,
+  nowMs: number,
+  conversationId: string,
+): record is MemoryRecord {
+  if (!isReplaceable(record) || record.provenance.sourceConversationId !== conversationId) {
+    return false;
+  }
   return record.validity.validUntil === undefined || record.validity.validUntil > nowMs;
 }
 

@@ -168,7 +168,13 @@ const dec = (
   id: string,
   body: string,
   extra: object = {},
-): SalienceInput["knownFacts"][number] => ({ id, body, type: "decision", ...extra });
+): SalienceInput["knownFacts"][number] => ({
+  id,
+  body,
+  type: "decision",
+  inConversation: true,
+  ...extra,
+});
 
 // ─── 1. Nothing is learned as a decision unless validation passes, on every path ─────────────
 describe("decision validation on every path", () => {
@@ -1092,5 +1098,159 @@ describe("second review round on #4699", () => {
     expect(run.diagnostics).toContainEqual(
       expect.objectContaining({ kind: "dropped-model-items", reason: "decision-reason-kept" }),
     );
+  });
+});
+
+describe("third review round on #4699: strict rules, not single cases", () => {
+  const said = "I chose cork for my floor.";
+  const ev = "I chose cork for my floor";
+  const choice = fact(ev, ev, { type: "decision", ...chose("cork") });
+
+  it("G1 a choice is read only from an answer that is the schema as a whole", async () => {
+    expect(decisions(await learn(said, [choice]))).toHaveLength(1);
+    const raw = JSON.stringify({ items: [choice, 2] });
+    const out = await extractSalientMemories(input(said), harness(raw).deps);
+    expect(decisions(out)).toEqual([]);
+  });
+
+  it.each([
+    ["an empty body", { body: "" }],
+    ["an empty evidence", { evidence: "" }],
+    ["an empty option", { decision: { status: "chosen", option: "", reason: null } }],
+  ])("G2 an item with %s makes every choice of the answer unstructured", async (_, change) => {
+    const broken = { ...fact("I use cork", "I chose cork"), ...change };
+    expect(decisions(await learn(said, [choice, broken]))).toEqual([]);
+  });
+
+  it("G3 a reference to a fact the model was not shown leaves no decision", async () => {
+    const out = await learn(said, [{ ...choice, relation: "update", related: 99 }]);
+    expect(decisions(out)).toEqual([]);
+  });
+
+  it("G4 fences inside a string value are not removed before the schema check", async () => {
+    const tampered = fact(ev, ev, {
+      type: "decision",
+      decision: { status: "chosen```", option: "cork", reason: null },
+    });
+    expect(decisions(await learn(said, [tampered]))).toEqual([]);
+    const fenced = "```json\n" + reply(choice) + "\n```";
+    const out = await extractSalientMemories(input(said), harness(fenced).deps);
+    expect(decisions(out)).toHaveLength(1);
+  });
+
+  const prefer = "I prefer cork for my floor";
+  it.each([
+    ["typed as a decision without a decision object", fact(prefer, prefer, { type: "decision" })],
+    [
+      "with no statement at all",
+      {
+        ...fact(prefer, prefer, { decision: { status: "one-off", option: "cork", reason: null } }),
+        body: null,
+      },
+    ],
+  ])(
+    "G5 an unreadable choice %s keeps its words from every item and the fallback",
+    async (_, item) => {
+      expect(await learn(`${prefer}.`, [item])).toEqual([]);
+      expect(await learn(`${prefer}.`, [item, fact(prefer, prefer)])).toEqual([]);
+    },
+  );
+
+  it("G6 a one-off choice blocks what admission widens another item's quote to", async () => {
+    const text = "I prefer cork this time.";
+    const items = [
+      fact("I prefer cork", "I prefer cork", {
+        decision: { status: "one-off", option: "cork", reason: null },
+      }),
+      fact("I prefer cork", "prefer cork this time"),
+    ];
+    expect(await learn(text, items)).toEqual([]);
+  });
+
+  it("G7 the latest decision does not explain a reason whose message names another one", async () => {
+    const aster = "I use Aster for my notes";
+    const known = [dec("d-1", aster, { latestInConversation: true })];
+    const text =
+      "I still use Aster for my notes. I chose Birch for my reports because it opens quickly.";
+    const misread = fact(aster, "I chose Birch for my reports because it opens quickly", {
+      type: "decision",
+      relation: "update",
+      related: 1,
+      ...chose("Aster", "it opens quickly"),
+    });
+    expect(supersedes(await learn(text, [misread], { knownFacts: known }))).toEqual([]);
+  });
+
+  it("G8 only a decision of this conversation gains a later reason", async () => {
+    const floor = "Ich nehme Kork für den Boden";
+    const known = [dec("d-1", floor, { latestInConversation: true, inConversation: false })];
+    const item = fact(floor, "Weil Kork leiser ist", {
+      type: "decision",
+      relation: "update",
+      related: 1,
+      ...chose("Kork", "Kork leiser ist"),
+    });
+    const run = harness(reply(item));
+    const out = await extractSalientMemories(
+      input("Weil Kork leiser ist.", { knownFacts: known }),
+      run.deps,
+    );
+    expect(supersedes(out)).toEqual([]);
+    expect(run.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped-model-items", reason: "decision-ambiguous" }),
+    );
+  });
+
+  it("G9 a question stays a question whatever word follows its mark", async () => {
+    const known = [dec("d-1", "I chose cork for my floor", { latestInConversation: true })];
+    const asked = fact("I chose cork for my floor", "Why is cork quieter", {
+      type: "decision",
+      relation: "update",
+      related: 1,
+      ...chose("cork", "cork quieter"),
+    });
+    const out = await learn("Why is cork quieter? just wondering.", [asked], { knownFacts: known });
+    expect(supersedes(out)).toEqual([]);
+  });
+
+  it.each([
+    ["the disowned one first", ["other", "self"]],
+    ["the disowned one last", ["self", "other"]],
+  ])("G10 a disowned binding never hides an eligible one, %s", async (_, speakers) => {
+    const floor = "Ich nehme Kork für den Boden";
+    const known = [dec("d-1", floor, { latestInConversation: true })];
+    const items = speakers.map((by) =>
+      fact(floor, "Weil Kork leiser ist", {
+        type: "decision",
+        relation: "update",
+        related: 1,
+        ...chose("Kork", "Kork leiser ist", { by }),
+      }),
+    );
+    const out = await learn("Weil Kork leiser ist.", items, { knownFacts: known });
+    expect(supersedes(out).map((m) => m.reason)).toEqual(["Kork leiser ist"]);
+  });
+
+  it("G12 an option another learned decision shares is ambiguous, even if the model was not shown it", async () => {
+    const floor = "Ich nehme Kork für den Boden";
+    const shownOne = dec("d-1", floor, { latestInConversation: true });
+    const hidden = Array.from({ length: 12 }, (_, i) =>
+      dec(`h-${String(i)}`, `Ich nehme Kork für Raum ${String(i)}`),
+    );
+    const item = fact(floor, "Kork für den Boden, weil Kork leiser ist", {
+      type: "decision",
+      relation: "update",
+      related: 1,
+      ...chose("Kork", "Kork leiser ist"),
+    });
+    const out = await learn("Kork für den Boden, weil Kork leiser ist.", [item], {
+      knownFacts: [shownOne, ...hidden],
+    });
+    expect(supersedes(out)).toEqual([]);
+  });
+
+  it("G13 a new item's number refers to nothing and leaves the answer's choices structured", async () => {
+    const out = await learn(said, [choice, { ...fact("I like tea", "I like tea"), related: 5 }]);
+    expect(decisions(out)).toHaveLength(1);
   });
 });
