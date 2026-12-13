@@ -19202,6 +19202,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "qualification-mismatch",
           "not-newer",
           "package-unverified",
+          "package-superseded",
         ],
       },
     },

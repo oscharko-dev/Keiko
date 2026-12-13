@@ -24,14 +24,16 @@ import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { PortableSidecarRuntimeVerification } from "../update-portable-sidecar-verification.js";
 import {
+  OPENCODE_PINNED_VERSION,
   forgetSignedOpenCodeRuntimes,
   openCodeRuntimeVersionPin,
   type OpenCodeRuntimeVersionPin,
 } from "./opencodeRuntimeVersions.js";
 import {
+  isNewerOpenCodeVersion,
   npmLaneApprovalForPackage,
   settleSignedRuntimeAdmission,
-  type NpmLanePackageApproval,
+  type SignedRuntimePackageVerdict,
 } from "./opencodeRuntimeAdmission.js";
 import {
   NPM_LANE_RETIRED_EXECUTABLE_TREES,
@@ -215,21 +217,23 @@ export function discoverNpmLaneOpenCode(
   if (approval === undefined) return { outcome: "inactive" };
   const log = input.activityLog ?? processServerLogSink();
   try {
-    const packageRoot = npmLaneRuntimePackageRoot(input.env, approval.packageName);
-    if (packageRoot === undefined) return { outcome: "inactive" };
-    const runtimeRoot = join(packageRoot, NPM_LANE_RUNTIME_DIR);
-    // An owner-signed approval in the package may name a newer OpenCode (#4679); without one, or
-    // when it does not hold, the compiled approval judges the package exactly as before.
-    const admitted = npmLaneApprovalForPackage({
-      runtimeRoot,
-      target,
-      compiled: approval,
-      log,
-      correlationId: input.correlationId,
-      diagnostics: input.diagnostics,
-      trustedKeys: input.runtimeApprovalTrustedKeys,
-    });
-    return judgedNpmLanePackage({ runtimeRoot, target, admitted, input, log });
+    const packageRoots = npmLaneRuntimePackageRoots(input.env, approval.packageName);
+    const judged = packageRoots.map((packageRoot) =>
+      judgeNpmLaneRuntimePackage({
+        runtimeRoot: join(packageRoot, NPM_LANE_RUNTIME_DIR),
+        target,
+        compiled: approval,
+        log,
+        correlationId: input.correlationId,
+        diagnostics: input.diagnostics,
+        trustedKeys: input.runtimeApprovalTrustedKeys,
+        retiredTrees: input.npmLaneRetiredTrees,
+      }),
+    );
+    const selected = selectedNpmLanePackage(judged);
+    if (selected === undefined) return { outcome: "inactive" };
+    settleSignedAdmissions(judged, selected, log, input.correlationId);
+    return selected.discovery;
   } catch (error) {
     // A verification that cannot be completed (an unreadable file, a directory that changed under
     // the walk) is a refusal, and the reason it could not be completed is evidence of its own.
@@ -271,7 +275,7 @@ export function discoverNpmLaneRuntimeSupervisor(
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
   try {
-    const packageRoot = npmLaneRuntimePackageRoot(input.env, approval.packageName);
+    const packageRoot = npmLaneRuntimePackageRoots(input.env, approval.packageName)[0];
     if (packageRoot === undefined) return { outcome: "inactive" };
     const runtimeRoot = join(packageRoot, NPM_LANE_RUNTIME_DIR);
     const pin = approval.runtimeSupervisor;
@@ -315,58 +319,142 @@ export function npmLaneRuntimePackageExpected(
 }
 
 /**
- * Node's own lookup order for a package requested from Keiko's package root, walked by hand: "not
- * installed" is the ordinary state of an npm installation and is an empty result here, not an
- * exception to swallow.
+ * Every installed copy of the runtime package, in Node's own lookup order from Keiko's package root
+ * (nearest first), walked by hand: "not installed" is the ordinary state of an npm installation and
+ * is an empty result here, not an exception to swallow. npm may keep the release Keiko was built
+ * against under Keiko's own `node_modules` while the operator installs a newer, owner-signed release
+ * beside Keiko; both are found, and each is judged on its own (#4698 review).
  */
-function npmLaneRuntimePackageRoot(
+function npmLaneRuntimePackageRoots(
   env: NodeJS.ProcessEnv,
   packageName: string,
-): string | undefined {
+): readonly string[] {
   const keikoRoot = productionUpdateFacts(env).packageRoot;
-  if (keikoRoot === undefined) return undefined;
+  if (keikoRoot === undefined) return [];
   const lookup = createRequire(join(keikoRoot, "package.json")).resolve.paths(packageName) ?? [];
-  const manifest = lookup
+  const roots = lookup
     .map((directory) => join(directory, packageName, "package.json"))
-    .find((candidate) => existsSync(candidate));
-  return manifest === undefined ? undefined : realpathSync(dirname(manifest));
+    .filter((candidate) => existsSync(candidate))
+    .map((manifest) => realpathSync(dirname(manifest)));
+  return [...new Set(roots)];
+}
+
+/** How one installed runtime package was judged, and the signed pin its approval carried. */
+export interface NpmLanePackageJudgement {
+  readonly discovery: DevLaneOpenCodeDiscovery;
+  /** Present when the package carried an owner-signed approval that held. */
+  readonly signedPin: OpenCodeRuntimeVersionPin | undefined;
+}
+
+export interface NpmLanePackageJudgementInput {
+  readonly runtimeRoot: string;
+  readonly target: DevLaneOpenCodeTarget;
+  readonly compiled: NpmLaneRuntimeApproval;
+  readonly log: ServerLogSink;
+  readonly correlationId?: string | undefined;
+  readonly diagnostics?: ServerDiagnosticSink | undefined;
+  /** Hermetic test seam; production trusts the keys compiled into keiko-security. */
+  readonly trustedKeys?: readonly OpenCodeRuntimeApprovalTrustedKey[] | undefined;
+  readonly retiredTrees?: ReadonlySet<string> | undefined;
 }
 
 /**
- * Judges the package by the approval it was admitted under. The verifier is handed the signed
- * candidate pin, and the process-wide version lookup learns that pin, and the admission is recorded
- * as admitted, only after the package verified completely; a refusal or a verification that threw
- * settles it as refused.
+ * The one admission of a runtime package, shared by discovery and the owner's publication check
+ * (scripts/opencode-runtime-approval.mjs): the approval it carries (signed or compiled), then every
+ * check the shipping build makes on the package — payload, license, SBOM, the secure-read helper
+ * and the Windows supervisor against their compiled pins, and the native directory. It approves
+ * nothing by itself: the caller settles a signed pin ({@link settleSignedRuntimeAdmission}). A
+ * verification that cannot be completed is a refusal, and why is evidence of its own.
  */
-function judgedNpmLanePackage(judged: {
-  readonly runtimeRoot: string;
-  readonly target: DevLaneOpenCodeTarget;
-  readonly admitted: NpmLanePackageApproval;
-  readonly input: DevLaneOpenCodeDiscoveryInput;
-  readonly log: ServerLogSink;
-}): DevLaneOpenCodeDiscovery {
-  const { signedPin } = judged.admitted;
-  let packageVerified = false;
+export function judgeNpmLaneRuntimePackage(
+  input: NpmLanePackageJudgementInput,
+): NpmLanePackageJudgement {
+  let signedPin: OpenCodeRuntimeVersionPin | undefined;
   try {
+    const admitted = npmLaneApprovalForPackage({
+      runtimeRoot: input.runtimeRoot,
+      target: input.target,
+      compiled: input.compiled,
+      log: input.log,
+      correlationId: input.correlationId,
+      diagnostics: input.diagnostics,
+      trustedKeys: input.trustedKeys,
+    });
+    signedPin = admitted.signedPin;
     const discovery = discoverNpmLanePackage(
-      judged.runtimeRoot,
-      judged.target,
-      judged.admitted.approval,
-      judged.input.npmLaneRetiredTrees,
+      input.runtimeRoot,
+      input.target,
+      admitted.approval,
+      input.retiredTrees,
       signedPin,
     );
-    packageVerified = discovery.outcome === "activated";
-    return discovery;
-  } finally {
-    if (signedPin !== undefined) {
-      settleSignedRuntimeAdmission({
-        log: judged.log,
-        correlationId: judged.input.correlationId,
-        pin: signedPin,
-        packageVerified,
-      });
+    return { discovery, signedPin };
+  } catch (error) {
+    emitServerDiagnostic(
+      input.diagnostics,
+      serverDiagnosticFromError({
+        correlationId: input.correlationId ?? randomUUID(),
+        operation: "coding.runtime.discover",
+        source: "coding.runtime.discovery",
+        error,
+        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      }),
+    );
+    return { discovery: refused("payload-tampered"), signedPin };
+  }
+}
+
+function judgedVersion(judged: NpmLanePackageJudgement): string {
+  return judged.signedPin?.version ?? OPENCODE_PINNED_VERSION;
+}
+
+/**
+ * The copy that runs: among the copies that verified completely, the newest OpenCode release (the
+ * nearest one on a tie); without any, the nearest copy's refusal. Only verified copies compete, so
+ * a planted copy can never displace a verified one, and a verified newer copy is never shadowed by
+ * the older release npm keeps beside Keiko.
+ */
+function selectedNpmLanePackage(
+  judged: readonly NpmLanePackageJudgement[],
+): NpmLanePackageJudgement | undefined {
+  let selected: NpmLanePackageJudgement | undefined;
+  for (const candidate of judged) {
+    if (candidate.discovery.outcome !== "activated") continue;
+    if (
+      selected === undefined ||
+      isNewerOpenCodeVersion(judgedVersion(candidate), judgedVersion(selected))
+    ) {
+      selected = candidate;
     }
   }
+  return selected ?? judged[0];
+}
+
+// Only the copy that runs makes its signed version approved; every other signed copy is recorded
+// with why it does not run.
+function settleSignedAdmissions(
+  judged: readonly NpmLanePackageJudgement[],
+  selected: NpmLanePackageJudgement,
+  log: ServerLogSink,
+  correlationId: string | undefined,
+): void {
+  for (const candidate of judged) {
+    if (candidate.signedPin === undefined) continue;
+    settleSignedRuntimeAdmission({
+      log,
+      correlationId,
+      pin: candidate.signedPin,
+      verdict: signedVerdict(candidate, selected),
+    });
+  }
+}
+
+function signedVerdict(
+  candidate: NpmLanePackageJudgement,
+  selected: NpmLanePackageJudgement,
+): SignedRuntimePackageVerdict {
+  if (candidate.discovery.outcome !== "activated") return "unverified";
+  return candidate === selected ? "selected" : "superseded";
 }
 
 function discoverNpmLanePackage(

@@ -54,6 +54,7 @@ const ADMISSION_REFUSALS = [
   "qualification-mismatch",
   "not-newer",
   "package-unverified",
+  "package-superseded",
 ] as const;
 export type OpenCodeRuntimeAdmissionRefusal = (typeof ADMISSION_REFUSALS)[number];
 
@@ -401,20 +402,29 @@ export function npmLaneApprovalForPackage(
 }
 
 /**
- * Settles a signed admission once the package that carries it was judged: only a package whose
- * bytes verified makes its version approved and is recorded as admitted; any other outcome, a
- * verification that threw included, is recorded as refused and approves nothing.
+ * How the package that carried a signed approval was judged: `selected` verified and runs,
+ * `superseded` verified but another installed copy of the runtime package runs a newer release,
+ * `unverified` did not verify (a verification that threw included).
+ */
+export type SignedRuntimePackageVerdict = "selected" | "superseded" | "unverified";
+
+/**
+ * Settles a signed admission once the package that carries it was judged: only the package that
+ * verified and runs makes its version approved and is recorded as admitted; any other outcome is
+ * recorded as refused, with its reason, and approves nothing.
  */
 export function settleSignedRuntimeAdmission(input: {
   readonly log: ServerLogSink;
   readonly correlationId?: string | undefined;
   readonly pin: OpenCodeRuntimeVersionPin;
-  readonly packageVerified: boolean;
+  readonly verdict: SignedRuntimePackageVerdict;
 }): void {
-  if (input.packageVerified) rememberSignedOpenCodeRuntime(input.pin, OPENCODE_PINNED_VERSION);
-  recordAdmission(
-    input.log,
-    input.correlationId,
-    input.packageVerified ? undefined : "package-unverified",
-  );
+  if (input.verdict === "selected") {
+    rememberSignedOpenCodeRuntime(input.pin, OPENCODE_PINNED_VERSION);
+  }
+  recordAdmission(input.log, input.correlationId, SETTLED_REFUSAL[input.verdict]);
 }
+
+const SETTLED_REFUSAL: Readonly<
+  Record<SignedRuntimePackageVerdict, OpenCodeRuntimeAdmissionRefusal | undefined>
+> = { selected: undefined, superseded: "package-superseded", unverified: "package-unverified" };

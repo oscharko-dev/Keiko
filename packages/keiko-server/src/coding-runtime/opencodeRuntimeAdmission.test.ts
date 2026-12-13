@@ -127,6 +127,25 @@ function install(executable = NEWER_EXECUTABLE): Install {
   return { env: { KEIKO_CLI_BIN_PATH: join(keikoRoot, "dist", "cli", "index.js") }, runtimeRoot };
 }
 
+// The copy npm keeps under Keiko's own node_modules, which Node's lookup finds first.
+function nestedCopy(target: Install, executable: string): string {
+  const keikoRoot = dirname(dirname(dirname(target.env.KEIKO_CLI_BIN_PATH ?? "")));
+  const packageRoot = join(
+    keikoRoot,
+    "node_modules",
+    "@oscharko-dev",
+    PACKAGE_NAME.split("/")[1] ?? "",
+  );
+  write(join(packageRoot, "package.json"), JSON.stringify({ name: PACKAGE_NAME }));
+  const runtimeRoot = join(packageRoot, "runtime");
+  const payload = join(runtimeRoot, "opencode-compatible", "payload");
+  write(join(payload, "bin", "opencode"), executable, 0o755);
+  write(join(payload, "evidence", "LICENSE"), LICENSE);
+  write(join(payload, "evidence", "sbom.cdx.json"), SBOM);
+  write(join(runtimeRoot, "native", "keiko-secure-workspace-read"), HELPER, 0o755);
+  return realpathSync(runtimeRoot);
+}
+
 function owner(): {
   readonly privateKeyPem: string;
   readonly key: OpenCodeRuntimeApprovalTrustedKey;
@@ -294,6 +313,68 @@ describe("owner-signed OpenCode runtime admission", () => {
     rmSync(dirname(target.runtimeRoot), { recursive: true, force: true });
     expect(discover(target, [signer.key])).toEqual({ outcome: "inactive" });
     expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
+  });
+
+  it("runs a newer signed release installed beside Keiko over the older copy npm keeps inside it", () => {
+    const signer = owner();
+    const target = install();
+    const nested = nestedCopy(target, COMPILED_EXECUTABLE);
+    placeApproval(target, signed(signer.privateKeyPem));
+    const log = createBufferedServerLogSink();
+    const discovery = discover(target, [signer.key], log);
+    expect(discovery.outcome).toBe("activated");
+    expect(discovery.outcome === "activated" && dirname(discovery.runtime.installRoot)).toBe(
+      realpathSync(target.runtimeRoot),
+    );
+    expect(discovery.outcome === "activated" && dirname(discovery.runtime.installRoot)).not.toBe(
+      nested,
+    );
+    expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(true);
+    expect(admissionLines(log)).toMatchObject([{ outcome: "admitted" }]);
+  });
+
+  it("keeps the verified nested copy when the copy beside Keiko does not verify", () => {
+    const signer = owner();
+    const target = install();
+    const nested = nestedCopy(target, COMPILED_EXECUTABLE);
+    // Signed by a key this build does not trust: the outer copy is judged by the compiled
+    // approval, which its newer bytes do not match.
+    placeApproval(target, signed(owner().privateKeyPem));
+    const log = createBufferedServerLogSink();
+    const discovery = discover(target, [signer.key], log);
+    expect(discovery.outcome === "activated" && dirname(discovery.runtime.installRoot)).toBe(
+      nested,
+    );
+    expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
+    expect(admissionLines(log)).toMatchObject([{ outcome: "refused", reason: "key-untrusted" }]);
+  });
+
+  it("records a verified signed copy that a newer verified copy supersedes", () => {
+    const signer = owner();
+    const target = install();
+    nestedCopy(target, NEWER_EXECUTABLE);
+    const nestedApproval = join(
+      dirname(dirname(dirname(target.env.KEIKO_CLI_BIN_PATH ?? ""))),
+      "node_modules",
+      "@oscharko-dev",
+      PACKAGE_NAME.split("/")[1] ?? "",
+      "runtime",
+      OPENCODE_RUNTIME_APPROVAL_FILE,
+    );
+    write(nestedApproval, JSON.stringify(signed(signer.privateKeyPem)));
+    placeApproval(target, signed(signer.privateKeyPem));
+    const log = createBufferedServerLogSink();
+    const discovery = discover(target, [signer.key], log);
+    // Same release in both: the nearest copy runs, the other is recorded as superseded.
+    expect(discovery.outcome === "activated" && dirname(discovery.runtime.installRoot)).toBe(
+      realpathSync(dirname(nestedApproval)),
+    );
+    expect(admissionLines(log)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ outcome: "admitted" }),
+        expect.objectContaining({ outcome: "refused", reason: "package-superseded" }),
+      ]),
+    );
   });
 
   it("keeps a signed version approved only while the latest discovery verifies its package", () => {
