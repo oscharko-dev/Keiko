@@ -8,7 +8,7 @@ import { Buffer } from "node:buffer";
 
 import {
   archivedCodeModules,
-  generateSupportCodeInventory,
+  generateSupportCodeInventoryFiles,
   generateSupportCodeInventoryData,
   generateSupportCodeInventoryJson,
 } from "../generate-support-code-inventory.mjs";
@@ -156,7 +156,9 @@ describe("support report code inventory", () => {
   });
 
   it("matches the checked-in inventory derived from current product sources", async () => {
-    expect(await generateSupportCodeInventoryJson(repoRoot)).toBe(
+    // One scan renders both artifacts, exactly as `npm run generate:support-code-inventory` does.
+    const { generated, data } = await generateSupportCodeInventoryFiles(repoRoot);
+    expect(data).toBe(
       readFileSync(
         join(
           repoRoot,
@@ -165,7 +167,7 @@ describe("support report code inventory", () => {
         "utf8",
       ),
     );
-    expect(await generateSupportCodeInventory(repoRoot)).toBe(
+    expect(generated).toBe(
       readFileSync(
         join(
           repoRoot,

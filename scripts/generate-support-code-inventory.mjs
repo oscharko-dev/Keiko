@@ -462,8 +462,16 @@ function renderSupportCodeInventory(data) {
     { parser: "typescript", printWidth: 100 },
   );
 }
-export function generateSupportCodeInventory(root = repoRoot) {
-  return renderSupportCodeInventory(generateSupportCodeInventoryData(root));
+/**
+ * Both checked-in artifacts from ONE scan of the product sources: the scan parses every product
+ * file, so rendering each artifact from its own scan doubled the gate's cost for no difference.
+ */
+export async function generateSupportCodeInventoryFiles(root = repoRoot) {
+  const inventory = generateSupportCodeInventoryData(root);
+  return {
+    generated: await renderSupportCodeInventory(inventory),
+    data: await formatSupportCodeInventoryData(inventory),
+  };
 }
 function formatSupportCodeInventoryData({ modules, errorClasses, tokens }) {
   return format(JSON.stringify({ modules, errorClasses, tokens }), {
@@ -477,9 +485,7 @@ export function generateSupportCodeInventoryJson(root = repoRoot) {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const inventory = generateSupportCodeInventoryData();
-  const generated = await renderSupportCodeInventory(inventory);
-  const data = await formatSupportCodeInventoryData(inventory);
+  const { generated, data } = await generateSupportCodeInventoryFiles();
   if (process.argv.includes("--check")) {
     if (readFileSync(join(repoRoot, target), "utf8") !== generated)
       throw new Error(
