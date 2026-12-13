@@ -1929,8 +1929,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.diff.lineReference.added": "`{path}:{line}`",
   "codingWorkbench.diff.lineReference.removed": "`{path}` (entfernte Zeile {line})",
   "codingWorkbench.jiraIssue.hint":
-    "Die Aufgabe nennt das Jira-Issue {key}. Mit dem Jira-Pod „{pod}“ kann der Agent es lesen.",
-  "codingWorkbench.jiraIssue.use": "Diesen Jira-Pod verwenden",
+    "Die Aufgabe nennt das Jira-Issue {key}. Mit dem Jira Pod „{pod}“ kann der Agent es lesen.",
+  "codingWorkbench.jiraIssue.use": "Diesen Jira Pod verwenden",
   "codingWorkbench.issue.cancel": "Abbrechen",
   "codingWorkbench.issue.accepted": "Issue {issue} · Basis {baseRef}",
   "codingWorkbench.issue.error.invalid-reference":
