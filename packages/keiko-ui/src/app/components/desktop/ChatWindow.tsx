@@ -253,6 +253,9 @@ import type {
 import { isConversationEligibleModel } from "@/lib/types";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
 
+// The model picker trigger: the global look plus the chip's own unbounded width.
+const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const ChevronIcon = Icons.chevron;
 const CloseIcon = Icons.close;
@@ -2482,7 +2485,7 @@ function ComposerContextControls({
         data-tip={controlsNarrow ? compactModelTip : undefined}
       >
         <KeikoSelect
-          triggerClassName="cmp-model-select"
+          triggerClassName={MODEL_CHIP_SELECT_CLASS}
           value={selectValue}
           ariaLabel={t("chat.model.menuTitle")}
           ariaDescribedBy={selectDescribedBy}

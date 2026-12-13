@@ -85,6 +85,9 @@ import type { CodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
 import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
 
+// The model picker trigger: the global look plus the chip's own unbounded width.
+const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CodingWorkbenchIcon = Icons.codingWorkbench;
 const PauseIcon = Icons.pause;
@@ -1104,7 +1107,7 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
   return (
     <div className={`cmp-model mono ${composerParts.cmpModelChip ?? ""}`}>
       <KeikoSelect
-        triggerClassName="cmp-model-select"
+        triggerClassName={MODEL_CHIP_SELECT_CLASS}
         triggerTitle={naming.title}
         value={input.selectedModelId ?? ""}
         placeholder={t("codingWorkbench.composer.model.none")}

@@ -33,6 +33,6 @@
   max-width: min(22rem, 100%);
 }
 
-.cmpModelChip.cmpModelChip :global(.cmp-model-select) {
+.cmpModelChip.cmpModelChip .cmpModelChipSelect {
   max-width: none;
 }
