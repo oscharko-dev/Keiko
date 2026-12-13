@@ -43,24 +43,55 @@ function firstIssueLink(text: string): IssueLink | undefined {
   return undefined;
 }
 
-function siteOf(url: string): string | undefined {
-  const parsed = parsedUrl(url);
-  if (parsed === undefined) return undefined;
-  return `${parsed.origin}${withoutTrailingSlashes(parsed.pathname)}`.toLowerCase();
-}
-
 function withoutTrailingSlashes(path: string): string {
   let end = path.length;
   while (end > 0 && path[end - 1] === "/") end -= 1;
   return path.slice(0, end);
 }
 
+interface Site {
+  readonly origin: string;
+  readonly segments: readonly string[];
+}
+
+// The origin is canonical (scheme and host lower-cased, default port dropped); path segments stay
+// case-sensitive, as a server's context path is.
+function siteOf(url: URL): Site {
+  return { origin: url.origin, segments: url.pathname.split("/").filter((part) => part !== "") };
+}
+
+function siteContains(site: Site, link: Site): boolean {
+  return (
+    site.origin === link.origin &&
+    site.segments.length <= link.segments.length &&
+    site.segments.every((segment, index) => link.segments[index] === segment)
+  );
+}
+
+/**
+ * The Pod whose site holds the link: the unique longest matching site, so a Pod under `/team`
+ * wins over one at the root of the same host whatever the catalog order. Two Pods on the same
+ * site are ambiguous, and the choice stays with the person.
+ */
 function podForLink(link: string, pods: readonly PodChoice[]): PodChoice | undefined {
-  const target = link.toLowerCase();
-  return pods.find((pod) => {
-    const site = pod.baseUrl === undefined ? undefined : siteOf(pod.baseUrl);
-    return site !== undefined && (target === site || target.startsWith(`${site}/`));
-  });
+  const parsedLink = parsedUrl(link);
+  if (parsedLink === undefined) return undefined;
+  const target = siteOf(parsedLink);
+  let best: PodChoice | undefined;
+  let bestDepth = -1;
+  let ambiguous = false;
+  for (const pod of pods) {
+    const parsedSite = pod.baseUrl === undefined ? undefined : parsedUrl(pod.baseUrl);
+    const site = parsedSite === undefined ? undefined : siteOf(parsedSite);
+    if (site === undefined || !siteContains(site, target)) continue;
+    if (site.segments.length === bestDepth) ambiguous = true;
+    if (site.segments.length > bestDepth) {
+      best = pod;
+      bestDepth = site.segments.length;
+      ambiguous = false;
+    }
+  }
+  return ambiguous ? undefined : best;
 }
 
 /**

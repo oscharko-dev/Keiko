@@ -35,6 +35,33 @@ describe("jiraIssueSuggestion", () => {
     ).toEqual({ key: "OPS-7", pod: acme });
   });
 
+  it("names the most specific site whatever the catalog order, and leaves a tie to the person", () => {
+    const root: PodChoice = {
+      id: "pod-root",
+      name: "Root",
+      ready: true,
+      baseUrl: "https://j.test",
+    };
+    const team: PodChoice = {
+      id: "pod-team",
+      name: "Team",
+      ready: true,
+      baseUrl: "https://J.TEST:443/team/",
+    };
+    const link = "Fix https://j.test/team/browse/APP-12";
+    expect(jiraIssueSuggestion(link, [root, team], undefined)?.pod).toBe(team);
+    expect(jiraIssueSuggestion(link, [team, root], undefined)?.pod).toBe(team);
+    expect(jiraIssueSuggestion("https://j.test/browse/APP-12", [team, root], undefined)?.pod).toBe(
+      root,
+    );
+    // Path segments are case-sensitive: /Team is not the /team context.
+    expect(
+      jiraIssueSuggestion("https://j.test/Team/browse/APP-12", [team, root], undefined)?.pod,
+    ).toBe(root);
+    const twin: PodChoice = { ...team, id: "pod-twin", name: "Twin" };
+    expect(jiraIssueSuggestion(link, [root, team, twin], undefined)).toBeUndefined();
+  });
+
   it("offers nothing for a link to a site no ready Pod reads", () => {
     expect(
       jiraIssueSuggestion("https://other.test/browse/PAY-42", [acme, ctx], undefined),
