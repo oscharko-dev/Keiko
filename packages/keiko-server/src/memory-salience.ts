@@ -525,7 +525,7 @@ function personRefused(
   record: MemoryRecord,
   statement: string,
 ): MemoryCaptureSuppressionReason | null {
-  const reason = record.payload?.kind === "key-value" ? storedReasonOf(record.payload) : undefined;
+  const reason = reasonOfRecord(record);
   return (
     exactCaptureSuppressionReason(vault, record) ??
     exactCaptureSuppressionReason(vault, { ...record, body: statement }) ??
@@ -829,9 +829,36 @@ async function persistCandidate(
   if (outcomeOfInsert.kind === "merged") {
     return { action: null, disposition: "merged" };
   }
-  const inserted = outcomeOfInsert.record;
-  recordAutoAcceptedMemoryCaptureDecision(deps, mode, trace.surface, inserted, trace.correlationId);
-  return { action: acceptedMemoryAction(inserted), disposition: "accepted" };
+  return acceptedCandidate(deps, vault, outcome, outcomeOfInsert.record, trace);
+}
+
+function acceptedCandidate(
+  deps: UiHandlerDeps,
+  vault: MemoryVaultStore,
+  outcome: SalienceOutcome,
+  inserted: MemoryRecord,
+  trace: LearningTrace,
+): PersistedCandidate {
+  const { mode, surface, correlationId } = trace;
+  recordAutoAcceptedMemoryCaptureDecision(deps, mode, surface, inserted, correlationId);
+  const stored = { action: acceptedMemoryAction(inserted), disposition: "accepted" } as const;
+  return addsReason(vault, outcome, inserted) ? { ...stored, reasonAdded: true } : stored;
+}
+
+// A replacement that gives a decision its first reason, such as a reason stated together with a new
+// end date, adds a reason as much as an in-place update does; restating one it had adds none.
+function addsReason(
+  vault: MemoryVaultStore,
+  outcome: SalienceOutcome,
+  stored: MemoryRecord,
+): boolean {
+  if (outcome.kind !== "candidate" || outcome.relation.kind !== "supersede") return false;
+  const before = vault.getMemory(outcome.relation.memoryId);
+  return reasonOfRecord(stored) !== undefined && reasonOfRecord(before) === undefined;
+}
+
+function reasonOfRecord(record: MemoryRecord | undefined): string | undefined {
+  return record?.payload?.kind === "key-value" ? storedReasonOf(record.payload) : undefined;
 }
 
 // Another turn changed the memory this outcome would replace, so the vault refused the whole

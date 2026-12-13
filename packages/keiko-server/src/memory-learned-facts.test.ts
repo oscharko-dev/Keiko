@@ -1458,6 +1458,8 @@ describe("what a pronoun and a team's decision become", () => {
     expect(record?.id).not.toBe(first.id);
     expect(record?.validity.validUntil).toBeDefined();
     expect(record?.pinned).toBe(true);
+    // The pin moved: the replaced decision holds no second copy of it.
+    expect(vault.getMemory(first.id)).toMatchObject({ status: "superseded", pinned: false });
   });
 
   it("takes the end date only from the decision's own words, and repeats nothing already stored", async () => {
@@ -1881,6 +1883,26 @@ describe("learning leaves body-free evidence", () => {
       expect.objectContaining({ decisionCount: 1, reasonAddedCount: 0, sourceMessageCount: 0 }),
       expect.objectContaining({ decisionCount: 0, reasonAddedCount: 1, sourceMessageCount: 0 }),
     ]);
+
+    // A first reason given with a new end date counts once; a later new end date that only carries
+    // the reason on counts none.
+    const datedSink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: datedSink, level: "info" }));
+    const datedVault = makeVault();
+    const datedCtx = context();
+    const withEnd = `${decided} bis zum 14. März 2099, weil Kork leiser ist`;
+    const laterEnd = `${decided} bis zum 1. Januar 2098`;
+    await say(datedVault, datedCtx, `${decided}.`, [decisionItem]);
+    await say(datedVault, datedCtx, `${withEnd}.`, [{ ...reasonItem, evidence: withEnd }]);
+    await say(datedVault, datedCtx, `${laterEnd}.`, [
+      { ...decisionItem, evidence: laterEnd, relation: "same", related: 1 },
+    ]);
+    const [, combined, restated] = settled(datedSink);
+    expect(combined).toMatchObject({ reasonAddedCount: 1 });
+    expect(restated).toMatchObject({ reasonAddedCount: 0 });
+    const live = recordsWith(datedVault, datedCtx, "accepted");
+    expect(live).toHaveLength(1);
+    expect(live[0]?.validity.validUntil).toBeDefined();
   });
 
   it("logs every reason capture can report", () => {

@@ -132,6 +132,8 @@ export function supersedeMemoryFact(
           status: "superseded",
           staleReason: reason,
           ...(validity === null ? {} : { validity }),
+          // A restatement takes the pin over, so the person unpins the one decision they see.
+          ...(options.restates === true && predecessor.pinned ? { pinned: false } : {}),
         },
         nowMs,
         expectedStatus: seen.status,
