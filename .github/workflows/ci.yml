@@ -592,6 +592,7 @@ jobs:
           npm run check:editor-bundle-size -- --require-static-export
           npm run check:editor-release-evidence
           npm run check:update-ui-evidence
+          npm run check:help-screenshots
       - name: Prepare trusted Corepack from the locked dependency tree
         shell: bash
         run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
