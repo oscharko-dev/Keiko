@@ -519,6 +519,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.projectMemory.disable": "Projekt-Memory für diesen Lauf ausschalten",
   "codingWorkbench.composer.help":
     "Pausiere den Lauf, um die Rückfrage zu senden. Für diesen Lauf ist keine Warteschlange verfügbar.",
+  "codingWorkbench.composer.taskSeedWaiting":
+    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Es zeigt noch einen Lauf; drücke „Neue Aufgabe“, um die Aufgabe in das Eingabefeld zu übernehmen.",
   "codingWorkbench.composer.activeRunElsewhere":
     "In dieser Installation läuft bereits ein anderer Coding-Lauf, deshalb zeigt dieses Fenster ihn jetzt an. Dein Aufgabentext bleibt erhalten, damit du ihn starten kannst, sobald dieser Lauf beendet ist.",
   "codingWorkbench.composer.workspaceMismatch":

@@ -514,6 +514,33 @@ describe("ConnectorsMenu Knowledge Pods", () => {
     );
   });
 
+  it("shows a chosen Pod that is unavailable for now switched on, counted, and free to switch off", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({
+          servers: [],
+          knowledge: knowledge({
+            limit: 2,
+            selected: ["capsule:specs"],
+            held: ["capsule:new"],
+            onToggle,
+          }),
+        })}
+      />,
+    );
+    const panel = await openMenu(user, "Connectors: 1 active");
+    const section = within(panel).getByRole("region", { name: "Knowledge Pods" });
+    const held = within(section).getByRole("switch", { name: /New uploads/ });
+    expect(held).toBeChecked();
+    expect(held).toBeEnabled();
+    // Two places are taken, so a third Pod waits until one is switched off.
+    expect(within(section).getByRole("switch", { name: /All requirements/ })).toBeDisabled();
+    await user.click(held);
+    expect(onToggle).toHaveBeenCalledWith("capsule:new", false);
+  });
+
   it("names a Pod whose policy keeps models from reading it", async () => {
     const user = userEvent.setup();
     render(

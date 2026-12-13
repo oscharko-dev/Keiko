@@ -3042,6 +3042,56 @@ describe("CodingWorkbenchWindow", () => {
 
   // #4586: a long timeline has no scroller of its own any more; the one stream brings a newly raised
   // question into view even when the reader had scrolled up into the history.
+  // A closed Workbench leaves its live run in the slot; a Chat handoff that receives that slot must
+  // not put its text into the run's composer as a follow-up.
+  it("holds a Chat handoff while its slot shows a live run, and says how to take it", () => {
+    const running = liveState({
+      run: { status: "ready", error: null, value: snapshot({ state: "running", runId: "run-1" }) },
+    });
+    runtimeHookMock.mockReturnValue({ state: running, actions: actions() });
+    const onTaskSeedHandled = vi.fn();
+    render(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:1", text: "Rename the helper" }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    expect(screen.queryByDisplayValue("Rename the helper")).toBeNull();
+    expect(screen.getByText(/A task from Chat is waiting for this window/u)).toBeInTheDocument();
+  });
+
+  it("fills a fresh composer with a Chat handoff once the slot's run is read", () => {
+    taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), visibleRun: false });
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ run: { status: "loading", error: null, value: null } }),
+      actions: actions(),
+    });
+    const onTaskSeedHandled = vi.fn();
+    const view = render(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:2", text: "Rename the helper" }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+    expect(onTaskSeedHandled).not.toHaveBeenCalled();
+    runtimeHookMock.mockReturnValue({
+      state: liveState({ run: { status: "empty", error: null, value: null } }),
+      actions: actions(),
+    });
+    view.rerender(
+      <CodingWorkbenchWindow
+        selectedRoot="/repo"
+        taskSeed={{ id: "seed:2", text: "Rename the helper" }}
+        onTaskSeedHandled={onTaskSeedHandled}
+      />,
+    );
+    expect(onTaskSeedHandled).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/A task from Chat is waiting/u)).toBeNull();
+  });
+
   it("brings a newly raised question into view even when the reader had scrolled up", () => {
     activityHookMock.mockReturnValue({
       status: "live",

@@ -68,8 +68,10 @@ export function knowledgeScopesOf(
 
 /**
  * The Knowledge Pods the human switches on for the next run, none by default. Like the Jira and
- * GitHub Pods, the selection lives only in this window and a Pod counts only while it is still
- * listed as ready, so a Pod that was removed or is re-indexing never rides along unseen.
+ * GitHub Pods, the selection lives only in this window and a Pod is read only while it is listed as
+ * ready, so a Pod that was removed or is re-indexing never rides along unseen. A chosen Pod that is
+ * unavailable for a moment stays chosen, shown switched on and counted against the limit, so its
+ * return can never push the selection past what a run reads; switching it off frees its place.
  */
 export function useCodingWorkbenchKnowledgePods(): {
   readonly menu: KnowledgePodSelectionMenu;
@@ -80,24 +82,28 @@ export function useCodingWorkbenchKnowledgePods(): {
   const [picked, setPicked] = useState<readonly string[]>([]);
   const failed = catalog.loadError !== null;
   const pods = knowledgePodChoices(catalog.capsules, catalog.capsuleSets);
-  const selected = failed
-    ? []
-    : picked.filter((key) => pods.some((pod) => pod.id === key && pod.ready));
+  // A pick that is no longer listed (the Pod was deleted) holds no place.
+  const listed = failed ? [] : picked.filter((key) => pods.some((pod) => pod.id === key));
+  const selected = listed.filter((key) => pods.some((pod) => pod.id === key && pod.ready));
+  const held = listed.filter((key) => !selected.includes(key));
   return {
     menu: {
       pods,
       selected,
+      held,
       loading: catalog.loading,
       failed,
       limit: CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX,
       onToggle: (podId, on): void => {
         setPicked((current) => {
-          const others = current.filter((key) => key !== podId);
+          const others = current.filter(
+            (key) => key !== podId && pods.some((pod) => pod.id === key),
+          );
           if (!on) return others;
-          // A run reads at most the contract's number of Pods: one more is never added, and the
-          // person's own selection is never cut.
-          const live = others.filter((key) => pods.some((pod) => pod.id === key && pod.ready));
-          return live.length >= CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX
+          // A run reads at most the contract's number of Pods, and every listed pick holds its
+          // place even while unavailable: one more is never added, and the person's own
+          // selection is never cut.
+          return others.length >= CODING_WORKBENCH_KNOWLEDGE_SCOPES_MAX
             ? current
             : [...others, podId];
         });

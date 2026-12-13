@@ -169,6 +169,7 @@ import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import {
   seededDraft,
+  taskSeedGate,
   useCodingWorkbenchTaskSeed,
   type CodingWorkbenchTaskSeed,
 } from "./codingWorkbenchTaskSeed";
@@ -677,6 +678,11 @@ function runPendingPermission(
 
 /** True when the run's own state (never the live workspace pointer) is active. See `activeRunState`
  * — this wraps the optional-chain form so callers do not spend a branching point on it. */
+/** The window shows a run or a task its composer would continue: a handoff must wait. */
+function sessionShowsTask(session: Pick<CodingTaskSession, "visibleRun" | "detail">): boolean {
+  return session.visibleRun || session.detail !== null;
+}
+
 function runIsActiveFrom(state: CodingWorkbenchRuntimeState): boolean {
   return activeRunState(state.run.value?.state);
 }
@@ -1378,7 +1384,6 @@ export function CodingWorkbenchWindow({
   });
   useCodingWorkbenchIdentityEvidence(runtimeState);
   const [draftIntent, setDraftIntent, draftPersistence] = useWorkbenchComposerDraft(draftKey);
-  useCodingWorkbenchTaskSeed(taskSeed, draftIntent, setDraftIntent, onTaskSeedHandled);
   const activeRunConflict = useActiveRunConflictNotice({
     state: runtimeState,
     taskIntent: draftIntent,
@@ -1418,6 +1423,13 @@ export function CodingWorkbenchWindow({
     onLeftRun: leaveRun,
   });
   useDismissRefusalOnTaskSwitch(actions.dismissRefusal, selectedRoot, history.detail);
+  const taskSeedWaiting = useCodingWorkbenchTaskSeed(
+    taskSeed,
+    draftIntent,
+    setDraftIntent,
+    onTaskSeedHandled,
+    taskSeedGate(runtimeState.run.status, sessionShowsTask(history)),
+  );
   const state = selectedConversationReadiness(
     historyRuntimeState(runtimeState, history),
     chatCatalog,
@@ -1558,6 +1570,7 @@ export function CodingWorkbenchWindow({
           draftPersistence={draftPersistence}
           onTaskIntentChange={activeRunConflict.onTaskIntentChange}
           activeRunElsewhere={activeRunConflict.visible}
+          taskSeedWaiting={taskSeedWaiting}
           focusRef={focusRef}
           alert={alert}
           modelReadiness={modelReadiness}
@@ -1884,6 +1897,8 @@ interface WorkbenchContentProps {
   readonly onTaskIntentChange: (taskIntent: string) => void;
   /** Another window of this installation holds the active run; the typed task was kept (U-14). */
   readonly activeRunElsewhere: boolean;
+  /** A Chat answer handed to this window waits until the person leaves the run it shows. */
+  readonly taskSeedWaiting: boolean;
   readonly focusRef: RefObject<HTMLHeadingElement | null>;
   readonly alert: string | null;
   /** The not-activated / failed-check fact about the Workbench's model, and the in-place action. */
@@ -1975,6 +1990,16 @@ function TaskBranchMovedNotice({ move }: { readonly move: TaskBranchMove | null 
   return (
     <output className={styles.alert}>
       <span aria-hidden="true">!</span> {t("codingWorkbench.composer.taskBranchMoved", { ...move })}
+    </output>
+  );
+}
+
+function TaskSeedWaitingNotice({ visible }: { readonly visible: boolean }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  if (!visible) return null;
+  return (
+    <output className={styles.alert}>
+      <span aria-hidden="true">!</span> {t("codingWorkbench.composer.taskSeedWaiting")}
     </output>
   );
 }
@@ -2221,6 +2246,7 @@ function WorkbenchColumns(
     draftPersistence,
     onTaskIntentChange,
     activeRunElsewhere,
+    taskSeedWaiting,
     focusRef,
     onDecision,
   } = props;
@@ -2698,6 +2724,7 @@ function WorkbenchColumns(
           <CodexSubscriptionAuthCard state={state} actions={actions} />
           <RunWorkspaceMismatchNotice visible={runIsActive && runWorkspace.mismatched} />
           <ActiveRunElsewhereNotice visible={activeRunElsewhere} />
+          <TaskSeedWaitingNotice visible={taskSeedWaiting} />
           <TaskBranchMovedNotice move={taskBranchMove} />
           <DeploymentCeilingNotice state={state} />
           <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />
@@ -3991,6 +4018,26 @@ function RecoverySupportReport({ runId }: { readonly runId: string | undefined }
 
 // The ways forward from Recovery required: acknowledge, then retry as a fresh run with the
 // person's own description, or leave with a new task. Nothing here sends the unknown write again.
+/** The retry sends the draft the composer shows, with its `@` files and added files. */
+function retryWithComposer({
+  actions,
+  retryIntent,
+  expectedRoot,
+  runContext,
+  composerHandle,
+}: Pick<LiveSectionProps, "actions"> & {
+  readonly retryIntent: string;
+  readonly expectedRoot: string | null;
+  readonly runContext: CodingWorkbenchRunContextSelection;
+  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
+}): void {
+  if (expectedRoot === null) return;
+  const composer = composerHandle?.current;
+  const references = composer ? composer.retryReferences() : [];
+  if (references !== undefined)
+    void actions.retry(retryIntent, expectedRoot, runContext, references);
+}
+
 function RecoveryButtons({
   actions,
   acknowledged,
@@ -4019,12 +4066,7 @@ function RecoveryButtons({
           disabled={retryDisabled || expectedRoot === null}
           aria-busy={busy}
           onClick={() => {
-            if (expectedRoot === null) return;
-            // The retry sends the draft the composer shows, with its `@` files and added files.
-            const composer = composerHandle?.current;
-            const references = composer ? composer.retryReferences() : [];
-            if (references !== undefined)
-              void actions.retry(retryIntent, expectedRoot, runContext, references);
+            retryWithComposer({ actions, retryIntent, expectedRoot, runContext, composerHandle });
           }}
         >
           {t("codingWorkbench.recovery.retry")}

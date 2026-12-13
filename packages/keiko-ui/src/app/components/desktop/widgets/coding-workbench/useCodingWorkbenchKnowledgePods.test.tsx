@@ -175,4 +175,56 @@ describe("Knowledge Pods for the next Coding run", () => {
     expect(result.current.menu.selected).toContain("capsule:p16");
     expect(result.current.knowledgeScopes).toHaveLength(16);
   });
+
+  it("keeps a chosen Pod that is unavailable for now in its place, so its return never passes the limit", () => {
+    const sixteen = Array.from({ length: 16 }, (_, index) => capsule(`p${String(index)}`));
+    mocks.catalog = { ...mocks.catalog, capsules: [...sixteen, capsule("spare")], capsuleSets: [] };
+    const { result, rerender } = renderHook(() => useCodingWorkbenchKnowledgePods());
+    act(() => {
+      for (let index = 0; index < 16; index += 1)
+        result.current.menu.onToggle(`capsule:p${String(index)}`, true);
+    });
+    expect(result.current.menu.selected).toHaveLength(16);
+    // One chosen Pod re-indexes: it is held, not read, and still holds its place.
+    mocks.catalog = {
+      ...mocks.catalog,
+      capsules: [capsule("p0", "indexing"), ...sixteen.slice(1), capsule("spare")],
+    };
+    rerender();
+    expect(result.current.menu.selected).toHaveLength(15);
+    expect(result.current.menu.held).toEqual(["capsule:p0"]);
+    expect(result.current.knowledgeScopes).toHaveLength(15);
+    act(() => {
+      result.current.menu.onToggle("capsule:spare", true);
+    });
+    expect(result.current.menu.selected).not.toContain("capsule:spare");
+    // When it is ready again the run reads exactly the 16 the person chose.
+    mocks.catalog = { ...mocks.catalog, capsules: [...sixteen, capsule("spare")] };
+    rerender();
+    expect(result.current.knowledgeScopes).toHaveLength(16);
+    // Switching the held Pod off frees its place for another.
+    mocks.catalog = {
+      ...mocks.catalog,
+      capsules: [capsule("p0", "indexing"), ...sixteen.slice(1), capsule("spare")],
+    };
+    rerender();
+    act(() => {
+      result.current.menu.onToggle("capsule:p0", false);
+    });
+    act(() => {
+      result.current.menu.onToggle("capsule:spare", true);
+    });
+    expect(result.current.menu.held).toEqual([]);
+    expect(result.current.knowledgeScopes).toHaveLength(16);
+    // A Pod deleted from the catalog holds no place.
+    mocks.catalog = {
+      ...mocks.catalog,
+      capsules: [...sixteen.slice(2), capsule("spare"), capsule("new")],
+    };
+    rerender();
+    act(() => {
+      result.current.menu.onToggle("capsule:new", true);
+    });
+    expect(result.current.menu.selected).toContain("capsule:new");
+  });
 });

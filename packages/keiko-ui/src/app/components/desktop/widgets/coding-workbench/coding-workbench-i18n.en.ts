@@ -490,6 +490,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.projectMemory.disable": "Disable project memory for this run",
   "codingWorkbench.composer.help":
     "Pause the run to send this follow-up. Queuing is unavailable for this run.",
+  "codingWorkbench.composer.taskSeedWaiting":
+    "A task from Chat is waiting for this window. This window still shows a run; press New task to put the task into the composer.",
   "codingWorkbench.composer.activeRunElsewhere":
     "Another coding run is already active in this installation, so this window now shows it. Your task text was kept, so you can start it when that run ends.",
   "codingWorkbench.composer.workspaceMismatch":

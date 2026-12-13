@@ -32,6 +32,11 @@ export interface KnowledgePodChoice extends PodChoice {
 export interface KnowledgePodSelectionMenu {
   readonly pods: readonly KnowledgePodChoice[];
   readonly selected: readonly string[];
+  /**
+   * Chosen Pods that are unavailable for now: shown switched on (with their hint) and counted
+   * against the limit, never read while unavailable; switching one off frees its place.
+   */
+  readonly held?: readonly string[] | undefined;
   readonly loading: boolean;
   readonly failed: boolean;
   /** How many Pods one task may read; at the limit only switching one off frees a place. */
@@ -363,7 +368,7 @@ function KnowledgePodSection({
 }): ReactNode {
   const t = useTranslate();
   const helpId = useId();
-  const chosen = new Set(menu.selected);
+  const chosen = new Set([...menu.selected, ...(menu.held ?? [])]);
   const atLimit = chosen.size >= menu.limit;
   return (
     <section className={styles.cmpSection} aria-label={t("chat.connectors.knowledge")}>
