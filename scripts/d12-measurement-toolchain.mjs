@@ -45,6 +45,10 @@ export const D12_MEASUREMENT_TOOLCHAIN_PATHS = Object.freeze([
   "tests/e2e/support/debugSessionStartCapture.ts",
   "tests/e2e/support/editor-chord.ts",
   "tests/e2e/support/editorWorkspace.ts",
+  // #4673: the measured runs pair their browser before the first human route.
+  "tests/e2e/support/file-history-2531.ts",
+  "tests/e2e/support/paired-browser-config.ts",
+  "tests/e2e/support/paired-browser-state.ts",
   "tests/e2e/support/window-chrome.ts",
   "tests/e2e/support/workspace-storage.ts",
   "packages/keiko-ui/src/app/components/desktop/hooks/workspace-storage.ts",

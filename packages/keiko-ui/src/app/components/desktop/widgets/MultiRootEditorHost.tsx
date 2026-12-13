@@ -1,6 +1,6 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import { clientOnlyComponent } from "@/lib/client-only-component";
 import {
   Activity,
   useCallback,
@@ -34,9 +34,9 @@ import { editorPaneWindowId } from "./cards/editorPaneWindowId";
 import type { EditorWidgetProps, EditorWidgetWorkspacePatch } from "./cards/EditorWidget";
 import styles from "./MultiRootEditorHost.module.css";
 
-const EditorWidget = dynamic<EditorWidgetProps>(
-  () => import("./cards/EditorWidget").then((module) => module.EditorWidget),
-  { ssr: false },
+// Without Suspense, like every chunk on the editor open path (D12 B4, #4673).
+const EditorWidget = clientOnlyComponent<EditorWidgetProps>(() =>
+  import("./cards/EditorWidget").then((module) => module.EditorWidget),
 );
 
 interface MultiRootEditorHostProps {

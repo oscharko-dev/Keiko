@@ -73,6 +73,7 @@ import {
 } from "./chat-turn-serializer.js";
 import type { RouteContext } from "./routes.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
+import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import {
   createFakeSessionPairingPort,
   fakePairingRequestBody,
@@ -219,6 +220,7 @@ function observeSerializedSignal(
 
 let server: Server;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 let staticRoot: string;
 let tmp: string;
 let projDir: string;
@@ -226,6 +228,7 @@ let store: UiStore;
 
 function deps(overrides: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
   return {
+    codingAppSessionChannel: browser.channel,
     config: customModelConfig(CHAT_MODEL),
     configPresent: true,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
@@ -345,6 +348,7 @@ function rememberGroundedTurn(chatId: string, workspaceRoot = projDir): void {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   clearAllGroundedContextIndexes();
   clearAllGroundedTurns();
   staticRoot = mkdtempSync(join(tmpdir(), "keiko-ui-static-"));
@@ -409,11 +413,11 @@ describe("context maintenance HTTP routes", () => {
     });
     await restartWithDeps({ evidenceStore, modelPortFactory });
     const query = new URLSearchParams(body).toString();
-    const beforeResponse = await fetch(url(`/api/chats/context?${query}`));
+    const beforeResponse = await browser.fetch(url(`/api/chats/context?${query}`));
     expect(beforeResponse.status).toBe(200);
     const before = (await beforeResponse.json()) as ChatContextStatusWire;
     expect(before.canCompact).toBe(true);
-    const response = await fetch(url("/api/chats/context/compact"), {
+    const response = await browser.fetch(url("/api/chats/context/compact"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify(body),
@@ -425,7 +429,7 @@ describe("context maintenance HTTP routes", () => {
     expect(after.canCompact).toBe(false);
     expect(after.contextWindowTokens).toBe(64_000);
     expect(store.listMessages(body.chatId, 500)).toEqual(original);
-    expect(await (await fetch(url(`/api/chats/context?${query}`))).json()).toEqual(after);
+    expect(await (await browser.fetch(url(`/api/chats/context?${query}`))).json()).toEqual(after);
     expect(modelPortFactory).not.toHaveBeenCalled();
   });
 
@@ -436,7 +440,9 @@ describe("context maintenance HTTP routes", () => {
     [{ modelId: "" }, 400],
   ] as const)("validates context inspection inputs: %j", async (patch, status) => {
     const body = { ...contextRouteBody(), ...patch };
-    const response = await fetch(url(`/api/chats/context?${new URLSearchParams(body).toString()}`));
+    const response = await browser.fetch(
+      url(`/api/chats/context?${new URLSearchParams(body).toString()}`),
+    );
     expect(response.status).toBe(status);
     const result = (await response.json()) as { error: { code: string } };
     expect(typeof result.error.code).toBe("string");
@@ -452,7 +458,7 @@ describe("context maintenance HTTP routes", () => {
     const body = { ...contextRouteBody(), ...patch };
     const evidenceStore = createInMemoryEvidenceStore();
     await restartWithDeps({ evidenceStore });
-    const response = await fetch(url("/api/chats/context/compact"), {
+    const response = await browser.fetch(url("/api/chats/context/compact"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify(body),
@@ -463,7 +469,7 @@ describe("context maintenance HTTP routes", () => {
 
   it("requires the mutation CSRF header for context compaction", async () => {
     const body = contextRouteBody();
-    const response = await fetch(url("/api/chats/context/compact"), {
+    const response = await browser.fetch(url("/api/chats/context/compact"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -474,7 +480,7 @@ describe("context maintenance HTTP routes", () => {
   it("rejects a hostile Origin before context maintenance reaches the store", async () => {
     const evidenceStore = createInMemoryEvidenceStore();
     await restartWithDeps({ evidenceStore });
-    const response = await fetch(url("/api/chats/context/compact"), {
+    const response = await browser.fetch(url("/api/chats/context/compact"), {
       method: "POST",
       headers: { ...POST_HEADERS, Origin: "https://untrusted.example" },
       body: JSON.stringify(contextRouteBody()),
@@ -525,7 +531,7 @@ describe("context maintenance HTTP routes", () => {
 // ─── Route 13: GET /api/projects ────────────────────────────────────────────
 describe("GET /api/projects", () => {
   it("returns an empty list initially", async () => {
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { projects: unknown[] };
     expect(body.projects).toEqual([]);
@@ -538,7 +544,7 @@ describe("GET /api/projects", () => {
     mkdirSync(otherDir);
     store.createProject(otherDir);
     rmSync(otherDir, { recursive: true });
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
     const body = (await res.json()) as {
       projects: { path: string; available: boolean; workspaceAvailable: boolean }[];
     };
@@ -559,7 +565,7 @@ describe("GET /api/projects", () => {
     };
     await restartWithDeps({ store: storeWithoutManifestView });
 
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       projects: { path: string; available: boolean; workspaceAvailable: boolean }[];
@@ -580,7 +586,7 @@ describe("GET /api/projects", () => {
     store.createProject(projDir);
     await restartWithDeps({ preferredProjectPath: projDir });
 
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       projects: { path: string; available: boolean }[];
@@ -598,7 +604,7 @@ describe("GET /api/projects", () => {
     store.createProject(managedProject, "Managed project");
     await restartWithDeps({ managedTaskWorkspaceRoot: managedRoot });
 
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as { projects: { path: string }[] };
@@ -619,7 +625,7 @@ describe("a Keiko installation's program files are never a project (ADR-0121 D9)
   }
 
   async function register(path: string): Promise<Response> {
-    return fetch(url("/api/projects"), {
+    return browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path }),
@@ -630,7 +636,7 @@ describe("a Keiko installation's program files are never a project (ADR-0121 D9)
     const payload = previousInstallationPayload();
     store.createProject(payload);
     store.createProject(projDir);
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
     const body = (await res.json()) as {
       projects: { path: string; readable: boolean; readDenial?: string }[];
     };
@@ -652,7 +658,7 @@ describe("a Keiko installation's program files are never a project (ADR-0121 D9)
       store.createProject(repository);
       chmodSync(parent, 0o000);
       try {
-        const res = await fetch(url("/api/projects"));
+        const res = await browser.fetch(url("/api/projects"));
         const body = (await res.json()) as {
           projects: { path: string; readable: boolean; available: boolean; readDenial?: string }[];
         };
@@ -679,7 +685,7 @@ describe("a Keiko installation's program files are never a project (ADR-0121 D9)
     symlinkSync(payload, alias, "dir");
     expect((await register(alias)).status).toBe(403);
     store.createProject(payload);
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
     const body = (await res.json()) as { projects: { path: string; readable: boolean }[] };
     expect(body.projects.every((project) => !project.readable)).toBe(true);
   });
@@ -694,7 +700,7 @@ describe("a Keiko installation's program files are never a project (ADR-0121 D9)
       favorite: false,
     };
     await restartWithDeps({ store: { ...store, listProjects: () => [row] } });
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
     const body = (await res.json()) as { projects: { path: string; readable: boolean }[] };
     expect(body.projects).toMatchObject([{ path: windowsPayload, readable: false }]);
   });
@@ -727,7 +733,7 @@ describe("POST /api/projects", () => {
       const alias = join(tmp, "project-alias");
       symlinkSync(projDir, alias, "dir");
       for (const path of [projDir, alias]) {
-        const res = await fetch(url("/api/projects"), {
+        const res = await browser.fetch(url("/api/projects"), {
           method: "POST",
           headers: POST_HEADERS,
           body: JSON.stringify({ path, selectionIntent: "explicit-folder-selection" }),
@@ -748,7 +754,7 @@ describe("POST /api/projects", () => {
       await restartWithDeps({
         workspaceScriptTrust: { grant } as unknown as UiHandlerDeps["workspaceScriptTrust"],
       });
-      const res = await fetch(url("/api/projects"), {
+      const res = await browser.fetch(url("/api/projects"), {
         method: "POST",
         headers: POST_HEADERS,
         body: JSON.stringify({
@@ -772,7 +778,7 @@ describe("POST /api/projects", () => {
       diagnostics: { record: diagnostic },
     });
 
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir, selectionIntent: "explicit-folder-selection" }),
@@ -827,7 +833,7 @@ describe("POST /api/projects", () => {
       // flush of anything an earlier test suppressed, so only this request's notice is inspected.
       resetServerLogFailureNotices();
       stderrWrite.mockClear();
-      res = await fetch(url("/api/projects"), {
+      res = await browser.fetch(url("/api/projects"), {
         method: "POST",
         headers: POST_HEADERS,
         body: JSON.stringify({
@@ -885,7 +891,7 @@ describe("POST /api/projects", () => {
       diagnostics: { record: diagnostic },
     });
 
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir, selectionIntent: "explicit-folder-selection" }),
@@ -910,7 +916,7 @@ describe("POST /api/projects", () => {
     });
     await restartWithDeps({ workspaceScriptTrust });
 
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir, selectionIntent: "explicit-folder-selection" }),
@@ -931,7 +937,7 @@ describe("POST /api/projects", () => {
   });
 
   it("creates a project, returns 201 with availability", async () => {
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir, name: "Hello" }),
@@ -952,7 +958,7 @@ describe("POST /api/projects", () => {
   });
 
   it("UPSERTs lastOpenedAt on duplicate path (AC3)", async () => {
-    const first = await fetch(url("/api/projects"), {
+    const first = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir }),
@@ -962,7 +968,7 @@ describe("POST /api/projects", () => {
     };
     // Small delay so Date.now bumps.
     await new Promise((r) => setTimeout(r, 5));
-    const second = await fetch(url("/api/projects"), {
+    const second = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir }),
@@ -972,13 +978,13 @@ describe("POST /api/projects", () => {
       project: { lastOpenedAt: number };
     };
     expect(secondBody.project.lastOpenedAt).toBeGreaterThanOrEqual(firstBody.project.lastOpenedAt);
-    const list = await fetch(url("/api/projects"));
+    const list = await browser.fetch(url("/api/projects"));
     const listBody = (await list.json()) as { projects: unknown[] };
     expect(listBody.projects).toHaveLength(1);
   });
 
   it("returns 400 invalid_path for a null-byte path", async () => {
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: "/tmp/x\u0000y" }),
@@ -989,7 +995,7 @@ describe("POST /api/projects", () => {
   });
 
   it("returns 400 path_not_found for a missing directory", async () => {
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: join(tmp, "ghost") }),
@@ -1002,7 +1008,7 @@ describe("POST /api/projects", () => {
   it("rejects a project when the configured UI DB is inside that project", async () => {
     await restartWithDeps({ uiDbPath: join(projDir, "state", "keiko-ui.db") });
 
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir }),
@@ -1019,7 +1025,7 @@ describe("POST /api/projects", () => {
   it("allows a project when the configured UI DB is under its .keiko runtime root", async () => {
     await restartWithDeps({ uiDbPath: join(projDir, ".keiko", "ui", "keiko-ui.db") });
 
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir }),
@@ -1035,7 +1041,7 @@ describe("POST /api/projects", () => {
     mkdirSync(nestedProject, { recursive: true });
     await restartWithDeps({ uiDbPath: join(dataDir, "keiko-ui.db") });
 
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: nestedProject }),
@@ -1050,7 +1056,7 @@ describe("POST /api/projects", () => {
   });
 
   it("returns 400 invalid_request for missing path field", async () => {
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ name: "x" }),
@@ -1061,7 +1067,7 @@ describe("POST /api/projects", () => {
   });
 
   it("returns 400 invalid_request for malformed JSON", async () => {
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: "{not json",
@@ -1075,7 +1081,7 @@ describe("POST /api/projects", () => {
     // ~/.ssh is a deny-listed path segment; a symlink pointing there must also be blocked.
     const sshDir = join(tmp, ".ssh");
     mkdirSync(sshDir);
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: sshDir }),
@@ -1089,12 +1095,12 @@ describe("POST /api/projects", () => {
   it("still creates a normal project after rejecting a denied one (guard is non-destructive)", async () => {
     const sshDir = join(tmp, ".ssh");
     mkdirSync(sshDir, { recursive: true });
-    await fetch(url("/api/projects"), {
+    await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: sshDir }),
     });
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ path: projDir }),
@@ -1108,7 +1114,7 @@ describe("POST /api/projects", () => {
 describe("PATCH /api/projects", () => {
   it("renames a project, bumps lastOpenedAt", async () => {
     store.createProject(projDir, "old");
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ name: "new", favorite: true }),
@@ -1127,7 +1133,7 @@ describe("PATCH /api/projects", () => {
     const oldRoot = join(tmp, "replaced-project-root");
     renameSync(projDir, oldRoot);
     mkdirSync(projDir);
-    const before = await fetch(url("/api/projects"));
+    const before = await browser.fetch(url("/api/projects"));
     const beforeBody = (await before.json()) as {
       projects: { path: string; workspaceAvailable: boolean }[];
     };
@@ -1138,7 +1144,7 @@ describe("PATCH /api/projects", () => {
     setServerLogger(createServerLogger({ sink, level: "info" }));
 
     try {
-      const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+      const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: "{}",
@@ -1182,7 +1188,7 @@ describe("PATCH /api/projects", () => {
       const sink = createBufferedServerLogSink();
       setServerLogger(createServerLogger({ sink, level: "info" }));
       try {
-        const res = await fetch(url(`/api/projects?path=${encodeURIComponent(alias)}`), {
+        const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(alias)}`), {
           method: "PATCH",
           headers: PATCH_HEADERS,
           body: "{}",
@@ -1221,7 +1227,7 @@ describe("PATCH /api/projects", () => {
     setServerLogger(createServerLogger({ sink, level: "info" }));
 
     try {
-      const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+      const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: "{}",
@@ -1247,7 +1253,7 @@ describe("PATCH /api/projects", () => {
   it("does not register an unknown directory when reconnecting with an empty patch", async () => {
     const diagnostic = vi.fn();
     await restartWithDeps({ diagnostics: { record: diagnostic } });
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: "{}",
@@ -1268,7 +1274,7 @@ describe("PATCH /api/projects", () => {
   });
 
   it("returns 404 for unknown project", async () => {
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ favorite: true }),
@@ -1277,7 +1283,7 @@ describe("PATCH /api/projects", () => {
   });
 
   it("returns 400 invalid_request for missing path query", async () => {
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ favorite: true }),
@@ -1302,7 +1308,7 @@ describe("DELETE /api/projects", () => {
       shortResult: undefined,
       taskType: undefined,
     });
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
     });
@@ -1317,7 +1323,7 @@ describe("DELETE /api/projects", () => {
     const chat = store.createChat(projDir, "t", "m");
     openGroundedIndex(chat.id);
     expect(groundedContextIndexRegistry.size()).toBe(1);
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
     });
@@ -1335,7 +1341,7 @@ describe("DELETE /api/projects", () => {
     expect(groundedContextIndexRegistry.size()).toBe(1);
     expect(groundedTurnRegistry.lookup(`assistant-${chat.id}`, () => 2)).not.toBeUndefined();
 
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
     });
@@ -1357,7 +1363,7 @@ describe("DELETE /api/projects", () => {
       operatorDigest: "a".repeat(64),
     });
     if (task === undefined) throw new Error("Coding History store missing");
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
     });
@@ -1424,7 +1430,10 @@ describe("DELETE /api/projects", () => {
 
   // #4667: a folder of a workspace with several folders answered a bare 400 the UI could only show
   // as "try again"; it is a closed refusal the person can act on, and nothing is read or ended.
-  it("refuses removing one folder of a workspace with several folders as its own conflict", async () => {
+  it.each([
+    ["before the request", false],
+    ["between the store's check and the write lock", true],
+  ])("refuses removing one folder of a workspace that gained another %s", async (_, raced) => {
     const otherDir = join(tmp, "other-root");
     mkdirSync(otherDir);
     store.createProject(projDir);
@@ -1434,25 +1443,42 @@ describe("DELETE /api/projects", () => {
     const own = manifests.list().find((manifest) => manifest.roots[0]?.canonicalRoot === ownRoot);
     const root = own?.roots[0];
     if (own === undefined || root === undefined) throw new Error("missing workspace fixture");
-    manifests.addRoot(
-      {
-        kind: "workspace-root-dispatch",
-        schemaVersion: own.schemaVersion,
-        workspaceId: own.workspaceId,
-        manifestRef: own.manifestRef,
-        manifestRevision: own.revision,
-        manifestDigest: own.manifestDigest,
-        rootRef: root.rootRef,
-        rootIdentityDigest: root.identityDigest,
-        operationClass: "mutating",
-      },
-      otherDir,
-    );
+    const joinOther = (): void => {
+      manifests.addRoot(
+        {
+          kind: "workspace-root-dispatch",
+          schemaVersion: own.schemaVersion,
+          workspaceId: own.workspaceId,
+          manifestRef: own.manifestRef,
+          manifestRevision: own.revision,
+          manifestDigest: own.manifestDigest,
+          rootRef: root.rootRef,
+          rootIdentityDigest: root.identityDigest,
+          operationClass: "mutating",
+        },
+        otherDir,
+      );
+    };
+    if (!raced) joinOther();
     const chat = store.createChat(projDir, "kept", "m");
+    if (raced) {
+      // After the route's check and the store's own, and before the store takes the write lock.
+      const deleteProject = store.deleteProject;
+      vi.spyOn(store, "deleteProject").mockImplementation((path, beforeDelete, cleanup) => {
+        deleteProject(
+          path,
+          () => {
+            joinOther();
+            return beforeDelete?.();
+          },
+          cleanup,
+        );
+      });
+    }
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     try {
-      const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+      const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
         method: "DELETE",
         headers: DELETE_HEADERS,
       });
@@ -1460,8 +1486,11 @@ describe("DELETE /api/projects", () => {
       expect(await res.json()).toMatchObject({
         error: { code: "PROJECT_IN_MULTI_ROOT_WORKSPACE" },
       });
-      expect(store.listProjects().map((project) => project.path)).toContain(projDir);
-      expect(store.listChats(projDir).map((kept) => kept.id)).toEqual([chat.id]);
+      const kept = store.listProjects().map((project) => project.path);
+      expect(kept).toEqual(expect.arrayContaining([projDir, otherDir]));
+      const workspace = manifests.list().find((each) => each.workspaceId === own.workspaceId);
+      expect(workspace?.roots).toHaveLength(2);
+      expect(store.listChats(projDir).map((each) => each.id)).toEqual([chat.id]);
       expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
         status: 409,
         outcome: "refused-multi-root",
@@ -1589,6 +1618,128 @@ describe("DELETE /api/projects", () => {
     });
     expect(store.listProjects()).toHaveLength(1);
     expect(store.listChats(projDir).map((item) => item.id)).toEqual([chat.id]);
+  });
+
+  // Parallel Workbenches: a fake lane that refuses while it holds a run of the repository `holds`
+  // names, and otherwise runs the commit it was given (which may be the next Workbench's lane).
+  function workbenchLane(
+    name: string,
+    events: string[],
+    holds: string | undefined,
+    runtimeKept = false,
+  ): NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]> {
+    let held = false;
+    return {
+      removeRepository: async (
+        owns: (root: string) => boolean,
+        commit: () => unknown,
+      ): Promise<unknown> => {
+        // A lane asked again while it is held would wait for itself: fail loudly instead.
+        if (held) throw new Error(`${name} lane entered twice`);
+        held = true;
+        events.push(`${name}:enter`);
+        if (holds !== undefined && owns(holds)) {
+          events.push(`${name}:refused`);
+          held = false;
+          return { admitted: false, withdrawn: false };
+        }
+        const committed: unknown = await commit();
+        events.push(`${name}:leave`);
+        held = false;
+        return committed === undefined
+          ? { admitted: false, withdrawn: true }
+          : { admitted: true, committed, runtimeKept };
+      },
+      pruneRetainedSessions: (): number => 0,
+    } as unknown as NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>;
+  }
+
+  function twoWorkbenchDeps(
+    first: NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>,
+    second: NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>,
+    session?: PairedSession,
+  ): UiHandlerDeps {
+    const slot0 = deps({
+      codingRuntimeOrchestrator: first,
+      ...(session === undefined ? {} : { codingAppSessionChannel: session.channel }),
+    });
+    const slot1: UiHandlerDeps = { ...slot0, codingRuntimeOrchestrator: second };
+    const roster = (): readonly UiHandlerDeps[] => [slot0, slot1];
+    return Object.assign(slot0, { workbenchSlotRoster: roster });
+  }
+
+  it("keeps a repository whose run another Workbench holds, judged while every lane is held", async () => {
+    store.createProject(projDir);
+    const taskId = codingTask("Held by the second Workbench");
+    const events: string[] = [];
+    const session = pairedSession();
+    const result = await handleDeleteProject(
+      removeWithHistory(session).ctx,
+      twoWorkbenchDeps(
+        workbenchLane("slot0", events, undefined),
+        workbenchLane("slot1", events, projDir),
+        session,
+      ),
+    );
+    expect(result).toMatchObject({
+      status: 409,
+      body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+    });
+    // The first Workbench's lane stays held while the second judges, and nothing was written.
+    expect(events).toEqual(["slot0:enter", "slot1:enter", "slot1:refused", "slot0:leave"]);
+    expect(store.listProjects()).toHaveLength(1);
+    expect(store.codingHistory?.get(taskId)?.title).toBe("Held by the second Workbench");
+  });
+
+  it("removes a repository while another Workbench runs an unrelated repository", async () => {
+    store.createProject(projDir);
+    const events: string[] = [];
+    const session = pairedSession();
+    const result = await handleDeleteProject(
+      removeWithHistory(session).ctx,
+      twoWorkbenchDeps(
+        workbenchLane("slot0", events, undefined),
+        workbenchLane("slot1", events, join(tmp, "another-repository")),
+        session,
+      ),
+    );
+    expect(result).toEqual({ status: 204, body: null });
+    expect(events).toEqual(["slot0:enter", "slot1:enter", "slot1:leave", "slot0:leave"]);
+    expect(store.listProjects()).toHaveLength(0);
+  });
+
+  it("reports a run another Workbench kept, and holds a lane two Workbenches share only once", async () => {
+    store.createProject(projDir);
+    const events: string[] = [];
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const kept = await handleDeleteProject(
+        directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+        twoWorkbenchDeps(
+          workbenchLane("slot0", events, undefined),
+          workbenchLane("slot1", events, undefined, true),
+        ),
+      );
+      expect(kept).toEqual({ status: 204, body: null });
+      expect(store.listProjects()).toHaveLength(0);
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        runtimeKept: true,
+        completeness: "partial",
+      });
+    } finally {
+      resetServerLogger();
+    }
+
+    store.createProject(projDir);
+    const shared = workbenchLane("shared", events, undefined);
+    events.length = 0;
+    const removed = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      twoWorkbenchDeps(shared, shared),
+    );
+    expect(removed).toEqual({ status: 204, body: null });
+    expect(events).toEqual(["shared:enter", "shared:leave"]);
   });
 
   it("records a removal as partial when the repository's run kept the runtime slot", async () => {
@@ -1810,6 +1961,46 @@ describe("DELETE /api/projects", () => {
     // The stored pointer is read while the repository is still registered, never after the removal.
     expect(activeRepositoryRoot).toHaveBeenCalledTimes(1);
     expect(clearActive).toHaveBeenCalledTimes(removed ? 1 : 0);
+  });
+
+  // Codex review of #4681: an idle further Workbench bound to the removed repository kept its
+  // pointer after a successful removal, and its next start registered the repository again.
+  it("detaches every Workbench bound to the removed repository and leaves the others bound", async () => {
+    store.createProject(projDir);
+    const pointer = (
+      root: string,
+    ): {
+      readonly clearActive: ReturnType<typeof vi.fn>;
+      readonly lifecycle: UiHandlerDeps["workspaceLifecycle"];
+    } => {
+      const clearActive = vi.fn();
+      return {
+        clearActive,
+        lifecycle: {
+          activeRepositoryRoot: vi.fn(() => root),
+          clearActive,
+          listAll: vi.fn(() => []),
+        } as unknown as UiHandlerDeps["workspaceLifecycle"],
+      };
+    };
+    const first = pointer(join(tmp, "elsewhere"));
+    const second = pointer(projDir);
+    const third = pointer(join(tmp, "another-repository"));
+    const slot0 = deps({ workspaceLifecycle: first.lifecycle });
+    const views: UiHandlerDeps[] = [
+      slot0,
+      { ...slot0, workspaceLifecycle: second.lifecycle },
+      { ...slot0, workspaceLifecycle: third.lifecycle },
+    ];
+    Object.assign(slot0, { workbenchSlotRoster: (): readonly UiHandlerDeps[] => views });
+    const result = await handleDeleteProject(
+      directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+      slot0,
+    );
+    expect(result).toMatchObject({ status: 204 });
+    expect(second.clearActive).toHaveBeenCalledOnce();
+    expect(first.clearActive).not.toHaveBeenCalled();
+    expect(third.clearActive).not.toHaveBeenCalled();
   });
 
   // The runtime's serial lane as the orchestrator runs it: the write first, whatever it throws
@@ -2518,7 +2709,7 @@ describe("DELETE /api/projects", () => {
 
   it("rejects a malformed removeCodingHistory flag instead of reading it as consent", async () => {
     store.createProject(projDir);
-    const res = await fetch(
+    const res = await browser.fetch(
       url(`/api/projects?path=${encodeURIComponent(projDir)}&removeCodingHistory=yes`),
       { method: "DELETE", headers: DELETE_HEADERS },
     );
@@ -2529,7 +2720,7 @@ describe("DELETE /api/projects", () => {
   it("removes a project whose folder moved away", async () => {
     store.createProject(projDir);
     renameSync(projDir, join(tmp, "moved-away"));
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
     });
@@ -2538,7 +2729,7 @@ describe("DELETE /api/projects", () => {
   });
 
   it("returns 404 for unknown project", async () => {
-    const res = await fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
+    const res = await browser.fetch(url(`/api/projects?path=${encodeURIComponent(projDir)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
     });
@@ -2554,7 +2745,7 @@ describe("GET /api/chats", () => {
     for (let i = 0; i < DEFAULT_CHAT_LIST_PAGE; i++)
       store.createChat(projDir, `New ${String(i)}`, "m1");
     const listSpy = vi.spyOn(store, "listChats");
-    const res = await fetch(
+    const res = await browser.fetch(
       url(`/api/chats?projectPath=${encodeURIComponent(projDir)}&id=${oldest.id}`),
     );
     expect(res.status).toBe(200);
@@ -2570,7 +2761,7 @@ describe("GET /api/chats", () => {
   it("does not return an identified chat from a different project", async () => {
     store.createProject(projDir);
     const owned = store.createChat(projDir, "Owned", "m1");
-    const res = await fetch(
+    const res = await browser.fetch(
       url(`/api/chats?projectPath=${encodeURIComponent(projDir + "/other")}&id=${owned.id}`),
     );
     expect(res.status).toBe(200);
@@ -2581,7 +2772,7 @@ describe("GET /api/chats", () => {
     store.createProject(projDir);
     store.createChat(projDir, "Chat A", "m1");
     store.createChat(projDir, "Chat B", "m1");
-    const res = await fetch(url(`/api/chats?projectPath=${encodeURIComponent(projDir)}`));
+    const res = await browser.fetch(url(`/api/chats?projectPath=${encodeURIComponent(projDir)}`));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { chats: { title: string }[] };
     expect(body.chats.map((c) => c.title).sort()).toEqual(["Chat A", "Chat B"]);
@@ -2595,7 +2786,9 @@ describe("GET /api/chats", () => {
     for (let i = 0; i < 3; i++) {
       store.createChat(projDir, `Chat ${String(i)}`, "m1");
     }
-    const res = await fetch(url(`/api/chats?projectPath=${encodeURIComponent(projDir)}&limit=2`));
+    const res = await browser.fetch(
+      url(`/api/chats?projectPath=${encodeURIComponent(projDir)}&limit=2`),
+    );
     expect(res.status).toBe(200);
     const body = (await res.json()) as { chats: { title: string }[] };
     expect(body.chats).toHaveLength(2);
@@ -2608,7 +2801,7 @@ describe("GET /api/chats", () => {
       store.createChat(projDir, `Old ${String(i)}`, "m1");
     }
     const fresh = store.createChat(projDir, "Just created", "m1");
-    const res = await fetch(url(`/api/chats?projectPath=${encodeURIComponent(projDir)}`));
+    const res = await browser.fetch(url(`/api/chats?projectPath=${encodeURIComponent(projDir)}`));
     expect(res.status).toBe(200);
     const body = (await res.json()) as { chats: { id: string; title: string }[] };
     expect(body.chats).toHaveLength(DEFAULT_CHAT_LIST_PAGE);
@@ -2617,7 +2810,9 @@ describe("GET /api/chats", () => {
 
   it("returns 400 for an out-of-bounds limit", async () => {
     store.createProject(projDir);
-    const res = await fetch(url(`/api/chats?projectPath=${encodeURIComponent(projDir)}&limit=999`));
+    const res = await browser.fetch(
+      url(`/api/chats?projectPath=${encodeURIComponent(projDir)}&limit=999`),
+    );
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: { code: string; message: string } };
     expect(body.error.code).toBe("INVALID_REQUEST");
@@ -2625,7 +2820,7 @@ describe("GET /api/chats", () => {
   });
 
   it("returns 400 when projectPath is missing", async () => {
-    const res = await fetch(url("/api/chats"));
+    const res = await browser.fetch(url("/api/chats"));
     expect(res.status).toBe(400);
   });
 });
@@ -2634,7 +2829,7 @@ describe("GET /api/chats", () => {
 describe("POST /api/chats", () => {
   it("creates a chat, returns 201", async () => {
     store.createProject(projDir);
-    const res = await fetch(url("/api/chats"), {
+    const res = await browser.fetch(url("/api/chats"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -2654,7 +2849,7 @@ describe("POST /api/chats", () => {
   });
 
   it("returns 404 when project is unknown", async () => {
-    const res = await fetch(url("/api/chats"), {
+    const res = await browser.fetch(url("/api/chats"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ projectPath: projDir, title: "t", selectedModel: CHAT_MODEL }),
@@ -2665,7 +2860,7 @@ describe("POST /api/chats", () => {
   it("returns 400 when the project path is registered but unavailable", async () => {
     store.createProject(projDir);
     rmSync(projDir, { recursive: true, force: true });
-    const res = await fetch(url("/api/chats"), {
+    const res = await browser.fetch(url("/api/chats"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ projectPath: projDir, title: "t", selectedModel: CHAT_MODEL }),
@@ -2678,7 +2873,7 @@ describe("POST /api/chats", () => {
 
   it("returns 400 invalid_request for missing title", async () => {
     store.createProject(projDir);
-    const res = await fetch(url("/api/chats"), {
+    const res = await browser.fetch(url("/api/chats"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({ projectPath: projDir, selectedModel: CHAT_MODEL }),
@@ -2688,7 +2883,7 @@ describe("POST /api/chats", () => {
 
   it("returns 400 invalid_request for a selectedModel absent from the registry", async () => {
     store.createProject(projDir);
-    const res = await fetch(url("/api/chats"), {
+    const res = await browser.fetch(url("/api/chats"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -2704,7 +2899,7 @@ describe("POST /api/chats", () => {
 
   it("returns 400 invalid_request for a non-chat registry model", async () => {
     store.createProject(projDir);
-    const res = await fetch(url("/api/chats"), {
+    const res = await browser.fetch(url("/api/chats"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -2718,7 +2913,7 @@ describe("POST /api/chats", () => {
 
   it("returns 400 invalid_request for provider-shaped selectedModel values", async () => {
     store.createProject(projDir);
-    const res = await fetch(url("/api/chats"), {
+    const res = await browser.fetch(url("/api/chats"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -2734,7 +2929,7 @@ describe("POST /api/chats", () => {
     const modelId = "example-private-chat";
     await restartWithDeps({ config: customModelConfig(modelId), configPresent: true });
     store.createProject(projDir);
-    const res = await fetch(url("/api/chats"), {
+    const res = await browser.fetch(url("/api/chats"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -2869,7 +3064,7 @@ describe("PATCH /api/chats", () => {
       ],
     });
 
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ gitChangeScopes: null }),
@@ -2882,7 +3077,7 @@ describe("PATCH /api/chats", () => {
   it("rejects malformed git-change scopes without changing the stored binding", async () => {
     store.createProject(projDir);
     const chat = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ gitChangeScopes: [{ kind: "git-change" }] }),
@@ -2978,7 +3173,7 @@ describe("PATCH /api/chats", () => {
       store.createProject(projDir);
       const chat = store.createChat(projDir, "t", "m");
 
-      const res = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+      const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: JSON.stringify({ gitChangeScopes: [gitChangeScopeFixture()] }),
@@ -3002,7 +3197,7 @@ describe("PATCH /api/chats", () => {
         digest,
       );
 
-      const res = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+      const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: JSON.stringify({
@@ -3040,7 +3235,7 @@ describe("PATCH /api/chats", () => {
         }),
       );
 
-      const res = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+      const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: JSON.stringify({
@@ -3072,7 +3267,7 @@ describe("PATCH /api/chats", () => {
         gitChangeScopes: [gitChangeScopeFixture({ relationshipId, snapshotDigest: digest })],
       });
 
-      const res = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+      const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: JSON.stringify({
@@ -3105,7 +3300,7 @@ describe("PATCH /api/chats", () => {
       const canonical = gitChangeScopeFixture({ relationshipId, snapshotDigest: digest });
       store.updateChat(chat.id, { gitChangeScopes: [canonical] });
 
-      const res = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+      const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: JSON.stringify({
@@ -3167,7 +3362,7 @@ describe("PATCH /api/chats", () => {
   it("updates fields", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ title: "renamed", status: "closed" }),
@@ -3184,7 +3379,7 @@ describe("PATCH /api/chats", () => {
   it("rejects an empty title on rename and keeps the stored title", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "keep me", "m1");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ title: "" }),
@@ -3198,7 +3393,7 @@ describe("PATCH /api/chats", () => {
   it("rejects an over-long title on rename and keeps the stored title", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "keep me", "m1");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ title: "x".repeat(MAX_CHAT_TITLE_LEN + 1) }),
@@ -3212,7 +3407,7 @@ describe("PATCH /api/chats", () => {
     const c = store.createChat(projDir, "t", "m");
     openGroundedIndex(c.id);
     expect(groundedContextIndexRegistry.size()).toBe(1);
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ status: "closed" }),
@@ -3224,7 +3419,7 @@ describe("PATCH /api/chats", () => {
   it("updates selectedModel when it is a chat registry id", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "example-chat-model");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ selectedModel: CHAT_MODEL }),
@@ -3237,7 +3432,7 @@ describe("PATCH /api/chats", () => {
   it("returns 400 invalid_request when selectedModel is not a chat registry id", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "example-chat-model");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ selectedModel: "example-embedding-model" }),
@@ -3250,7 +3445,7 @@ describe("PATCH /api/chats", () => {
     await restartWithDeps({ config: customModelConfig(modelId), configPresent: true });
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "example-chat-model");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ selectedModel: modelId }),
@@ -3261,7 +3456,7 @@ describe("PATCH /api/chats", () => {
   });
 
   it("returns 404 for unknown id", async () => {
-    const res = await fetch(url("/api/chats?id=nope"), {
+    const res = await browser.fetch(url("/api/chats?id=nope"), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ title: "x" }),
@@ -3272,7 +3467,7 @@ describe("PATCH /api/chats", () => {
   it("returns 400 invalid_request for invalid status", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ status: "banana" }),
@@ -3285,7 +3480,7 @@ describe("PATCH /api/chats", () => {
   it("sets connectedScope on a chat (happy path)", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3313,7 +3508,7 @@ describe("PATCH /api/chats", () => {
   it("sets a repository-root connectedScope on a chat", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3338,7 +3533,7 @@ describe("PATCH /api/chats", () => {
     mkdirSync(deniedProject, { recursive: true });
     store.createProject(deniedProject);
     const c = store.createChat(deniedProject, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3358,7 +3553,7 @@ describe("PATCH /api/chats", () => {
     symlinkSync(projDir, symlinkProject, "dir");
     store.createProject(symlinkProject);
     const c = store.createChat(symlinkProject, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3375,7 +3570,7 @@ describe("PATCH /api/chats", () => {
   it("sets a folder connectedScope on a chat", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3398,14 +3593,14 @@ describe("PATCH /api/chats", () => {
   it("clears connectedScope when patched with null", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
         connectedScope: { kind: "files", relativePaths: ["src/x"], connectedAtMs: 1 },
       }),
     });
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScope: null }),
@@ -3422,7 +3617,7 @@ describe("PATCH /api/chats", () => {
     const c = store.createChat(projDir, "t", "m");
     openGroundedIndex(c.id);
     expect(groundedContextIndexRegistry.size()).toBe(1);
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScope: null }),
@@ -3436,7 +3631,7 @@ describe("PATCH /api/chats", () => {
     const c = store.createChat(projDir, "t", "m");
     openGroundedIndex(c.id);
     expect(groundedContextIndexRegistry.size()).toBe(1);
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3463,7 +3658,7 @@ describe("PATCH /api/chats", () => {
   ])("$title", async ({ connectedScope }) => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScope }),
@@ -3474,7 +3669,7 @@ describe("PATCH /api/chats", () => {
   it("rejects connectedScope for a missing path with a safe error", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3490,7 +3685,7 @@ describe("PATCH /api/chats", () => {
   it("rejects connectedScope for a deny-listed path without exposing the path", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3507,7 +3702,7 @@ describe("PATCH /api/chats", () => {
     symlinkSync(join(projDir, ".env"), join(projDir, "src", "env-link"));
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3526,7 +3721,7 @@ describe("PATCH /api/chats", () => {
     writeFileSync(join(projDir, secretShapedName), "not a real token\n");
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3542,7 +3737,7 @@ describe("PATCH /api/chats", () => {
   it("rejects an empty connectedScope.relativePaths array", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3556,7 +3751,7 @@ describe("PATCH /api/chats", () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
     const tooMany = Array.from({ length: 51 }, (_, i) => `src/f${String(i)}.ts`);
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3576,7 +3771,7 @@ describe("PATCH /api/chats", () => {
     mkdirSync(join(alpha, "docs"), { recursive: true });
     mkdirSync(beta, { recursive: true });
     writeFileSync(join(beta, "offer.md"), "offer body\n");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3607,7 +3802,7 @@ describe("PATCH /api/chats", () => {
     const linkedRoot = join(tmp, "linked-docs-root");
     mkdirSync(join(realRoot, "docs"), { recursive: true });
     symlinkSync(realRoot, linkedRoot, "dir");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3646,7 +3841,7 @@ describe("PATCH /api/chats", () => {
       [4, linkedRoot],
       [5, firstRoot],
     ] as const) {
-      const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+      const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: JSON.stringify({
@@ -3696,7 +3891,7 @@ describe("PATCH /api/chats", () => {
         connectedAtMs: 2,
       };
       const scopes = order === "rooted-first" ? [rooted, legacy] : [legacy, rooted];
-      const res = await fetch(url(`/api/chats?id=${encodeURIComponent(created.id)}`), {
+      const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(created.id)}`), {
         method: "PATCH",
         headers: PATCH_HEADERS,
         body: JSON.stringify({ connectedScopes: scopes }),
@@ -3717,7 +3912,7 @@ describe("PATCH /api/chats", () => {
     mkdirSync(denied, { recursive: true });
     writeFileSync(join(ok, "a.md"), "a\n");
     writeFileSync(join(denied, "id_rsa"), "key\n");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3741,7 +3936,7 @@ describe("PATCH /api/chats", () => {
       relativePaths: [`src/f${String(i)}`],
       connectedAtMs: 1,
     }));
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScopes: tooMany }),
@@ -3754,7 +3949,7 @@ describe("PATCH /api/chats", () => {
     const c = store.createChat(projDir, "t", "m");
     const alpha = join(tmp, "alpha-clear");
     mkdirSync(join(alpha, "docs"), { recursive: true });
-    await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3763,7 +3958,7 @@ describe("PATCH /api/chats", () => {
         ],
       }),
     });
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScopes: null }),
@@ -3796,7 +3991,7 @@ describe("PATCH /api/chats", () => {
     await restartWithDeps({ uiDbPath: join(runtimeDir, "keiko-ui.db") });
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3827,7 +4022,7 @@ describe("PATCH /api/chats", () => {
       capsuleId: `cap-${String(i)}`,
       connectedAtMs: 1,
     }));
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ localKnowledgeScopes: tooMany }),
@@ -3838,7 +4033,7 @@ describe("PATCH /api/chats", () => {
   it("rejects a localKnowledgeScopes entry with an empty capsule id", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3857,7 +4052,7 @@ describe("PATCH /api/chats", () => {
         { kind: "capsule", capsuleId: "cap-x" as KnowledgeCapsuleId, connectedAtMs: 1 },
       ],
     });
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ localKnowledgeScopes: null }),
@@ -3871,7 +4066,7 @@ describe("PATCH /api/chats", () => {
   it("rejects a connectedScopes list with an empty-string root entry", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -3897,7 +4092,7 @@ describe("PATCH /api/chats", () => {
       relativePaths: [`src/f${String(i)}`],
       connectedAtMs: 1,
     }));
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScopes: threeScopes }),
@@ -3922,7 +4117,7 @@ describe("PATCH /api/chats", () => {
       writeFileSync(join(projDir, file), `export const f${String(i)} = ${String(i)};\n`);
       return { kind: "files" as const, relativePaths: [file], connectedAtMs: i + 1 };
     });
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScopes: scopes }),
@@ -3946,7 +4141,7 @@ describe("PATCH /api/chats", () => {
       relativePaths: [`src/f${String(i)}`],
       connectedAtMs: 1,
     }));
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScopes: seventeen }),
@@ -3970,7 +4165,7 @@ describe("PATCH /api/chats", () => {
       relativePaths: [`src/f${String(i)}`],
       connectedAtMs: 1,
     }));
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ connectedScopes: tooMany }),
@@ -4453,12 +4648,12 @@ describe("DELETE /api/chats", () => {
   it("fails closed when irreversible confirmation is missing or targets another chat", async () => {
     store.createProject(projDir);
     const chat = store.createChat(projDir, "t", "m");
-    const missing = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+    const missing = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
       body: "{}",
     });
-    const mismatched = await fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+    const mismatched = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
       body: JSON.stringify({
@@ -4524,7 +4719,7 @@ describe("DELETE /api/chats", () => {
       shortResult: undefined,
       taskType: undefined,
     });
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
       body: JSON.stringify({
@@ -4620,7 +4815,7 @@ describe("DELETE /api/chats", () => {
     const c = store.createChat(projDir, "t", "m");
     openGroundedIndex(c.id);
     expect(groundedContextIndexRegistry.size()).toBe(1);
-    const res = await fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+    const res = await browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
       method: "DELETE",
       headers: DELETE_HEADERS,
       body: JSON.stringify({
@@ -4633,7 +4828,7 @@ describe("DELETE /api/chats", () => {
   });
 
   it("returns 404 for unknown id", async () => {
-    const res = await fetch(url("/api/chats?id=nope"), {
+    const res = await browser.fetch(url("/api/chats?id=nope"), {
       method: "DELETE",
       headers: DELETE_HEADERS,
       body: JSON.stringify({
@@ -4661,7 +4856,7 @@ describe("GET /api/chats/messages", () => {
       shortResult: undefined,
       taskType: undefined,
     });
-    const res = await fetch(
+    const res = await browser.fetch(
       url(
         `/api/chats/messages?chatId=${encodeURIComponent(c.id)}&projectPath=${encodeURIComponent(projDir)}`,
       ),
@@ -4742,7 +4937,7 @@ describe("GET /api/chats/messages", () => {
     };
     store.attachGroundedAnswer(assistant.id, answer);
 
-    const res = await fetch(
+    const res = await browser.fetch(
       url(
         `/api/chats/messages?chatId=${encodeURIComponent(c.id)}&projectPath=${encodeURIComponent(projDir)}`,
       ),
@@ -4791,7 +4986,7 @@ describe("GET /api/chats/messages", () => {
     seedGroundedLifecycleTurn(store, c.id, capsule.id);
     const poll = async (): Promise<number> =>
       (
-        await fetch(
+        await browser.fetch(
           url(
             `/api/chats/messages?chatId=${encodeURIComponent(c.id)}&projectPath=${encodeURIComponent(projDir)}`,
           ),
@@ -4834,7 +5029,7 @@ describe("GET /api/chats/messages", () => {
     setServerLogger(createServerLogger({ sink, level: "info" }));
 
     try {
-      const res = await fetch(
+      const res = await browser.fetch(
         url(
           `/api/chats/messages?chatId=${encodeURIComponent(c.id)}&projectPath=${encodeURIComponent(projDir)}`,
         ),
@@ -4879,7 +5074,7 @@ describe("GET /api/chats/messages", () => {
       shortResult: undefined,
       taskType: undefined,
     });
-    const res = await fetch(
+    const res = await browser.fetch(
       url(
         `/api/chats/messages?chatId=${encodeURIComponent(c.id)}&projectPath=${encodeURIComponent(projDir)}`,
       ),
@@ -4905,7 +5100,7 @@ describe("GET /api/chats/messages", () => {
         taskType: undefined,
       });
     }
-    const res = await fetch(
+    const res = await browser.fetch(
       url(
         `/api/chats/messages?chatId=${encodeURIComponent(c.id)}&projectPath=${encodeURIComponent(projDir)}&limit=2`,
       ),
@@ -4966,7 +5161,7 @@ describe("GET /api/chats/messages", () => {
     ).toBe("completed");
     expect(store.listMessages(chat.id)).toHaveLength(202);
 
-    const res = await fetch(
+    const res = await browser.fetch(
       url(
         `/api/chats/messages?chatId=${encodeURIComponent(chat.id)}&projectPath=${encodeURIComponent(projDir)}`,
       ),
@@ -4994,7 +5189,7 @@ describe("GET /api/chats/messages", () => {
   it("returns 400 for an invalid message limit", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(
+    const res = await browser.fetch(
       url(
         `/api/chats/messages?chatId=${encodeURIComponent(c.id)}&projectPath=${encodeURIComponent(projDir)}&limit=0`,
       ),
@@ -5022,7 +5217,7 @@ describe("GET /api/chats/messages", () => {
       shortResult: undefined,
       taskType: undefined,
     });
-    const res = await fetch(
+    const res = await browser.fetch(
       url(
         `/api/chats/messages?chatId=${encodeURIComponent(c.id)}&projectPath=${encodeURIComponent(projDir)}`,
       ),
@@ -5031,7 +5226,7 @@ describe("GET /api/chats/messages", () => {
   });
 
   it("returns 400 when chatId is missing", async () => {
-    const res = await fetch(url("/api/chats/messages"));
+    const res = await browser.fetch(url("/api/chats/messages"));
     expect(res.status).toBe(400);
   });
 });
@@ -5041,7 +5236,7 @@ describe("POST /api/chats/messages", () => {
   it("creates a message, returns 201, redacts shortResult", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5062,7 +5257,7 @@ describe("POST /api/chats/messages", () => {
   });
 
   it("returns 404 when chatId is unknown", async () => {
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5082,7 +5277,7 @@ describe("POST /api/chats/messages", () => {
     mkdirSync(otherDir);
     store.createProject(otherDir);
     const c = store.createChat(otherDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5099,7 +5294,7 @@ describe("POST /api/chats/messages", () => {
   it("returns 400 invalid_request for empty content", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5116,7 +5311,7 @@ describe("POST /api/chats/messages", () => {
   it("returns 400 invalid_request for unknown role", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5133,7 +5328,7 @@ describe("POST /api/chats/messages", () => {
   it("accepts taskType on POST and persists it (#66)", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5155,7 +5350,7 @@ describe("POST /api/chats/messages", () => {
   it("rejects run summary fields on non-system messages (#66)", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5175,7 +5370,7 @@ describe("POST /api/chats/messages", () => {
   it("rejects run summary fields without a runId (#66)", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5194,7 +5389,7 @@ describe("POST /api/chats/messages", () => {
   it("rejects an invalid taskType pattern (#66)", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages"), {
+    const res = await browser.fetch(url("/api/chats/messages"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5219,7 +5414,7 @@ describe("POST /api/chats/messages/run-summary-pair (retired)", () => {
   it("is no longer exposed", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", "m");
-    const res = await fetch(url("/api/chats/messages/run-summary-pair"), {
+    const res = await browser.fetch(url("/api/chats/messages/run-summary-pair"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5245,7 +5440,7 @@ describe("POST /api/chats/runs", () => {
   it("is no longer exposed from the chat composer path", async () => {
     store.createProject(projDir);
     const c = store.createChat(projDir, "t", CHAT_MODEL);
-    const res = await fetch(url("/api/chats/runs"), {
+    const res = await browser.fetch(url("/api/chats/runs"), {
       method: "POST",
       headers: POST_HEADERS,
       body: JSON.stringify({
@@ -5292,7 +5487,7 @@ describe("PATCH /api/chats/messages", () => {
 
   it("patches workflowStatus and shortResult and returns 200 with the updated row", async () => {
     const { id, chatId } = seedRunningMessage();
-    const res = await fetch(patchMessagesUrl(id, chatId), {
+    const res = await browser.fetch(patchMessagesUrl(id, chatId), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({
@@ -5311,7 +5506,7 @@ describe("PATCH /api/chats/messages", () => {
 
   it("accepts cancelled as a workflowStatus on PATCH", async () => {
     const { id, chatId } = seedRunningMessage();
-    const res = await fetch(patchMessagesUrl(id, chatId), {
+    const res = await browser.fetch(patchMessagesUrl(id, chatId), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ workflowStatus: "cancelled" }),
@@ -5324,7 +5519,7 @@ describe("PATCH /api/chats/messages", () => {
   it("returns 404 for an unknown message id", async () => {
     store.createProject(projDir);
     const chat = store.createChat(projDir, "t", "m");
-    const res = await fetch(patchMessagesUrl("no-such-id", chat.id), {
+    const res = await browser.fetch(patchMessagesUrl("no-such-id", chat.id), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ workflowStatus: "failed" }),
@@ -5346,7 +5541,7 @@ describe("PATCH /api/chats/messages", () => {
       shortResult: undefined,
       taskType: undefined,
     });
-    const res = await fetch(patchMessagesUrl(message.id, chat.id), {
+    const res = await browser.fetch(patchMessagesUrl(message.id, chat.id), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ workflowStatus: "completed" }),
@@ -5359,7 +5554,7 @@ describe("PATCH /api/chats/messages", () => {
     const otherDir = join(tmp, "other-patch");
     mkdirSync(otherDir);
     store.createProject(otherDir);
-    const res = await fetch(
+    const res = await browser.fetch(
       url(
         `/api/chats/messages?id=${encodeURIComponent(id)}&chatId=${encodeURIComponent(chatId)}&projectPath=${encodeURIComponent(otherDir)}`,
       ),
@@ -5374,7 +5569,7 @@ describe("PATCH /api/chats/messages", () => {
 
   it("returns 400 invalid_request for an empty patch body", async () => {
     const { id, chatId } = seedRunningMessage();
-    const res = await fetch(patchMessagesUrl(id, chatId), {
+    const res = await browser.fetch(patchMessagesUrl(id, chatId), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({}),
@@ -5384,7 +5579,7 @@ describe("PATCH /api/chats/messages", () => {
 
   it("returns 400 invalid_request for an invalid workflowStatus", async () => {
     const { id, chatId } = seedRunningMessage();
-    const res = await fetch(patchMessagesUrl(id, chatId), {
+    const res = await browser.fetch(patchMessagesUrl(id, chatId), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ workflowStatus: "banana" }),
@@ -5393,7 +5588,7 @@ describe("PATCH /api/chats/messages", () => {
   });
 
   it("returns 400 invalid_request when id query param is missing", async () => {
-    const res = await fetch(url(`/api/chats/messages`), {
+    const res = await browser.fetch(url(`/api/chats/messages`), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: JSON.stringify({ workflowStatus: "failed" }),
@@ -5404,7 +5599,7 @@ describe("PATCH /api/chats/messages", () => {
   it("returns 413 payload_too_large for an oversized body", async () => {
     const { id, chatId } = seedRunningMessage();
     const padded = JSON.stringify({ shortResult: "x".repeat(300_000) });
-    const res = await fetch(patchMessagesUrl(id, chatId), {
+    const res = await browser.fetch(patchMessagesUrl(id, chatId), {
       method: "PATCH",
       headers: PATCH_HEADERS,
       body: padded,
@@ -5414,7 +5609,7 @@ describe("PATCH /api/chats/messages", () => {
 
   it("rejects PATCH without the CSRF guard header", async () => {
     const { id, chatId } = seedRunningMessage();
-    const res = await fetch(patchMessagesUrl(id, chatId), {
+    const res = await browser.fetch(patchMessagesUrl(id, chatId), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ workflowStatus: "failed" }),
@@ -5426,14 +5621,14 @@ describe("PATCH /api/chats/messages", () => {
 // ─── Cross-cutting ──────────────────────────────────────────────────────────
 describe("cross-cutting", () => {
   it("applies SECURITY_HEADERS to all store routes", async () => {
-    const res = await fetch(url("/api/projects"));
+    const res = await browser.fetch(url("/api/projects"));
     expect(res.headers.get("content-security-policy")).toContain("script-src 'self'");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
   it("rejects state-changing requests without JSON content-type", async () => {
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: { "X-Keiko-CSRF": "1" },
       body: "x",
@@ -5442,7 +5637,7 @@ describe("cross-cutting", () => {
   });
 
   it("rejects state-changing requests without the CSRF guard header", async () => {
-    const res = await fetch(url("/api/projects"), {
+    const res = await browser.fetch(url("/api/projects"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: projDir }),
@@ -5456,7 +5651,7 @@ describe("cross-cutting", () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
     try {
-      const res = await fetch(url("/api/projects"), {
+      const res = await browser.fetch(url("/api/projects"), {
         method: "POST",
         headers: { ...POST_HEADERS, "X-Keiko-Correlation-Id": "store-oversized-body-01" },
         body: padded,

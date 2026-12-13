@@ -8,7 +8,7 @@ import type {
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
-import { bffRequestErrorKind } from "@/lib/http";
+import { bffRequestErrorKind, isBrowserSessionRequired } from "@/lib/http";
 import { ApiError } from "@/lib/api";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 
@@ -72,6 +72,11 @@ function failedSelectionRead(
   };
 }
 
+// A private read conceals a missing session behind 404; the BFF's ingress refuses it with 401.
+function privateReadConcealed(error: unknown): boolean {
+  return (error instanceof ApiError && error.status === 404) || isBrowserSessionRequired(error);
+}
+
 async function recordSelectionReadFailure(
   error: unknown,
   chatId: string,
@@ -79,7 +84,7 @@ async function recordSelectionReadFailure(
   setState: SetSelectionState,
 ): Promise<void> {
   if (!ownsResult()) return;
-  const accessUnavailable = error instanceof ApiError && error.status === 404;
+  const accessUnavailable = privateReadConcealed(error);
   if (!accessUnavailable) reportFailure(error);
   // Retain the selection and refuse sends before checking why the private read was concealed.
   setState((previous) => failedSelectionRead(previous, chatId, accessUnavailable));

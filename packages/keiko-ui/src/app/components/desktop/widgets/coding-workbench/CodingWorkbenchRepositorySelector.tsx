@@ -22,7 +22,11 @@ import {
 import { selectableRepositories } from "./codingWorkbenchRepositories";
 import { locallyAvailable, needsReconnect } from "./codingWorkbenchRepositoryAvailability";
 import { useRepositoryReconnect, type ReconnectOrigin } from "./useRepositoryReconnect";
-import { notifyChatDeleted, notifyProjectRemoved } from "../../hooks/useChatSession";
+import {
+  notifyChatDeleted,
+  notifyProjectRemoved,
+  subscribeProjectRemoved,
+} from "../../hooks/useChatSession";
 import { restoreModalTriggerFocus } from "../../hooks/useModalInteractionLock";
 import { useOptionalActiveWorkspace } from "../../context/ActiveWorkspaceContext";
 import { useOptionalAnnouncer } from "../../context/AnnouncerContext";
@@ -98,6 +102,8 @@ function useGitRepositoryCatalog(refreshKey: string | undefined): CatalogState {
       request.current += 1;
     };
   }, [reload, refreshKey]);
+  // A repository removed in another window or tab leaves an open picker too (#4667).
+  useEffect(() => subscribeProjectRemoved(reload), [reload]);
   return { repositories, loading, error, reload };
 }
 

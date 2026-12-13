@@ -33,6 +33,10 @@ import {
   editorAgentAuthorityRegistry,
   editorAgentWorkspaceRootDigest,
 } from "./agentAuthorityRegistry.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 const HASH = "a".repeat(64);
 
@@ -134,10 +138,20 @@ async function closeServer(srv: Server): Promise<void> {
 async function buildServer(): Promise<void> {
   handlerDeps = makeDeps();
   handlerDeps.store.createProject(staticRoot, "Agent route security fixture");
-  const probe = createUiServer({ staticRoot, csp: buildCspHeader([]), port: 0, handlerDeps });
+  const probe = createUiServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    port: 0,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: pairedBrowser.channel },
+  });
   port = await listen(probe);
   await closeServer(probe);
-  server = createUiServer({ staticRoot, csp: buildCspHeader([]), port, handlerDeps });
+  server = createUiServer({
+    staticRoot,
+    csp: buildCspHeader([]),
+    port,
+    handlerDeps: { ...handlerDeps, codingAppSessionChannel: pairedBrowser.channel },
+  });
   await new Promise<void>((resolve) => {
     server.listen(port, UI_HOST, resolve);
   });
@@ -244,7 +258,7 @@ afterEach(async () => {
 
 describe("editor agent routes — HTTP security boundary (Issue #1392)", () => {
   it("rejects a snapshot POST without the CSRF header (403)", async () => {
-    const res = await fetch(`${baseUrl()}/api/editor/agent/snapshot`, {
+    const res = await pairedBrowser.fetch(`${baseUrl()}/api/editor/agent/snapshot`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(snapshotBody()),
@@ -254,7 +268,7 @@ describe("editor agent routes — HTTP security boundary (Issue #1392)", () => {
   });
 
   it("rejects an action POST without the CSRF header (403)", async () => {
-    const res = await fetch(`${baseUrl()}/api/editor/agent/actions`, {
+    const res = await pairedBrowser.fetch(`${baseUrl()}/api/editor/agent/actions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(saveActionBody("src/a.ts")),
@@ -264,7 +278,7 @@ describe("editor agent routes — HTTP security boundary (Issue #1392)", () => {
   });
 
   it("rejects a non-JSON content type on a mutating route (415)", async () => {
-    const res = await fetch(`${baseUrl()}/api/editor/agent/snapshot`, {
+    const res = await pairedBrowser.fetch(`${baseUrl()}/api/editor/agent/snapshot`, {
       method: "POST",
       headers: { "Content-Type": "text/plain", "X-Keiko-CSRF": "1" },
       body: "not json",
@@ -283,7 +297,7 @@ describe("editor agent routes — HTTP security boundary (Issue #1392)", () => {
   });
 
   it("accepts a snapshot POST that carries the CSRF guard (200)", async () => {
-    const res = await fetch(`${baseUrl()}/api/editor/agent/snapshot`, {
+    const res = await pairedBrowser.fetch(`${baseUrl()}/api/editor/agent/snapshot`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify(snapshotBody()),
@@ -292,7 +306,7 @@ describe("editor agent routes — HTTP security boundary (Issue #1392)", () => {
   });
 
   it("rejects an out-of-workspace target through the full guard chain (403 OUT_OF_SCOPE, AC4)", async () => {
-    const registered = await fetch(`${baseUrl()}/api/editor/agent/snapshot`, {
+    const registered = await pairedBrowser.fetch(`${baseUrl()}/api/editor/agent/snapshot`, {
       method: "POST",
       headers: csrfHeaders(),
       body: JSON.stringify(snapshotBody()),
@@ -303,7 +317,7 @@ describe("editor agent routes — HTTP security boundary (Issue #1392)", () => {
     // (not the upstream NO_ACTIVE_BRIDGE gate) over the real HTTP guard chain.
     const dispose = editorAgentRegistry.connect("session-1", () => undefined);
     try {
-      const res = await fetch(`${baseUrl()}/api/editor/agent/actions`, {
+      const res = await pairedBrowser.fetch(`${baseUrl()}/api/editor/agent/actions`, {
         method: "POST",
         headers: csrfHeaders(),
         body: JSON.stringify(saveActionBody("../../etc/passwd")),

@@ -1,5 +1,6 @@
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import dynamic from "next/dynamic";
+import { clientOnlyComponent } from "@/lib/client-only-component";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { disposeEditorModelRegistryRoot } from "@oscharko-dev/keiko-editor";
 import type { WorkspaceManifest } from "@oscharko-dev/keiko-contracts";
@@ -79,9 +80,10 @@ const ChatWindow = dynamic(() => import("../ChatWindow").then((mod) => mod.ChatW
   ssr: false,
   loading: HOST_CHUNK_FALLBACKS.chatWindow,
 });
-const EditorWidget = dynamic<EditorWidgetProps>(
+// Without Suspense, like every chunk on the editor open path (D12 B4, #4673).
+const EditorWidget = clientOnlyComponent<EditorWidgetProps>(
   () => import("./cards/EditorWidget").then((mod) => mod.EditorWidget),
-  { ssr: false, loading: HOST_CHUNK_FALLBACKS.editorWidget },
+  { loading: HOST_CHUNK_FALLBACKS.editorWidget },
 );
 const FilesWidget = dynamic(() => import("./cards/FilesWidget").then((mod) => mod.FilesWidget), {
   ssr: false,

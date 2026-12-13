@@ -3164,11 +3164,12 @@ function makeSseResponse(stream: ReadableStream<Uint8Array>): Response {
 // Field report 1.1.13: when the process serving a streamed turn ended, the UI showed "Receiving
 // response" indefinitely. A stream silent for longer than four keep-alive intervals fails closed.
 describe("sendDesktopChatStream — stalled stream watchdog", () => {
-  // The stream validation loads on demand before the request. The watchdog covers the network
-  // phases after it, so these fake-timer cases start from a loaded validator, as every turn after
-  // the first does.
+  // The stream reader and its validation load on demand before the request. The watchdog covers
+  // the network phases after them, so these fake-timer cases start from loaded modules, as every
+  // turn after the first does.
   beforeAll(async () => {
     await import("@oscharko-dev/keiko-contracts/runtime/desktop-chat-stream-wire");
+    await import("./desktop-chat-stream");
   });
 
   afterEach(() => {
@@ -3647,6 +3648,55 @@ describe("sendDesktopChatStream — correlation id threading", () => {
     }
   });
 
+  // Codex review #5: a turn that waited behind the same chat's running turn opens its stream
+  // early, so its STREAMING_UNSUPPORTED refusal arrives as a frame and must keep the fallback.
+  it("keeps the buffered fallback for an unsupported-stream frame before any output", async () => {
+    const encoder = new TextEncoder();
+    const frame =
+      'event: error\ndata: {"code":"STREAMING_UNSUPPORTED","message":"no stream","correlationId":"queued-unsupported-0001"}\n\n';
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller): void {
+        controller.enqueue(encoder.encode(": keep-alive\n\n" + frame));
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    const handlers = makeStreamHandlers();
+    const pending = sendDesktopChatStream(
+      { chatId: "c7", projectPath: "/repo", content: "hello" },
+      new AbortController().signal,
+      handlers,
+    );
+    await expect(pending).rejects.toBeInstanceOf(StreamingUnavailableError);
+    await expect(pending).rejects.toMatchObject({ correlationId: "queued-unsupported-0001" });
+    expect(handlers.onError).not.toHaveBeenCalled();
+  });
+
+  it("reports an unsupported-stream frame after output as a stream error", async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller): void {
+        controller.enqueue(
+          encoder.encode(
+            'event: token\ndata: {"text":"Hallo"}\n\nevent: error\ndata: {"code":"STREAMING_UNSUPPORTED","message":"no stream"}\n\n',
+          ),
+        );
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    const handlers = makeStreamHandlers();
+    await sendDesktopChatStream(
+      { chatId: "c8", projectPath: "/repo", content: "hello" },
+      new AbortController().signal,
+      handlers,
+    );
+    expect(handlers.onToken).toHaveBeenCalledWith("Hallo");
+    expect(handlers.onError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "STREAMING_UNSUPPORTED" }),
+    );
+  });
+
   it("keeps the exact request correlation id on a non-envelope pre-stream ApiError", async () => {
     // #3241 review — a well-formed-ID match also passes if the thrown error carries a SECOND,
     // unrelated generated id instead of the id the request actually sent. Read the id off the
@@ -3968,6 +4018,37 @@ describe("GEN-RES-FETCH-001 — default read deadline", () => {
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(init.signal?.aborted).toBe(false);
+  });
+
+  it("reads the projects again after a removal, whatever its answer or a read on its way", async () => {
+    clearProjectRequestForTests();
+    let answerFirstRead: (response: Response) => void = () => undefined;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            answerFirstRead = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ projects: [] }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "NOT_FOUND", message: "gone" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ projects: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const before = fetchProjects();
+    await deleteProject("/repo");
+    answerFirstRead(jsonResponse({ projects: [{ path: "/repo", name: "repo" }] }));
+    await before;
+    await expect(fetchProjects()).resolves.toEqual({ projects: [] });
+    await expect(deleteProject("/repo")).rejects.toMatchObject({ status: 404 });
+    await fetchProjects();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("leaves state-changing requests without a default deadline", async () => {

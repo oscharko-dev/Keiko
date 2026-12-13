@@ -272,8 +272,38 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   dropped, and a resolved leading pronoun is replaced by what it stood for. Provenance keeps the exact
   span of the person's message it rests on (`evidenceSpan`, sealed at rest like the body) and the
   person's turns it came from (`sourceMessageIds`). A decision keeps its reason in the key-value
-  payload, and a stated end in the future closes validity; both are parsed from the words, never
-  taken from the model. A stated end that has passed means the fact is over, so nothing is stored.
+  payload, and a stated end in the future closes validity. A learned decision also names the
+  message each of its details was first stated in (`detailSources`, schema v19); a later write keeps
+  that message among its sources for as long as it keeps the detail, without reading the decision's
+  history, when the write adds details or sets a new end, and the message it rests on now is never
+  the one to give way. A changed decision is a new statement: it carries only the details its own
+  message states and rests on its own messages alone, so it is never tied to the decisions stated
+  together with the one it replaces. A decision said again with a reason or comparison it lacks or
+  states differently, or with another end, replaces the stored one and keeps every detail it does
+  not state anew, also when the learner's bounded snapshot left it out and only the Vault's duplicate
+  check finds it, as long as it was last written before the learner read its snapshot. A message
+  that gives nothing but a reason ("Because it absorbs echoes", "Der Grund ist, dass …") adds that
+  reason the same way to the one learned decision the person stated in their message just before
+  it. A decision keeps a reason that follows it as a sentence of its own in the same message ("I
+  chose cork for the walls. Because …"), and a sentence that says a learned decision again in other
+  words with its reason ("I keep cork for the walls because …", "Ich bleibe bei Kork für die Wände,
+  weil …") adds it too: the same option and purpose in the same order, only the words saying a
+  choice holds differ, and no negation or near miss. These are read from the person's words,
+  whatever a model labels the message, and a model's "same"
+  for such a restatement adds the reason rather than dropping it as an unconfirmed repeat. The
+  reason names this message as its source. A reason that makes a choice, opens a clause of its own
+  or gives none, a previous message that states no learned decision or several, and a decision
+  Keiko may not change are left as they are. A message another live, unexpired
+  decision of the scope also rests on links the decisions stated together there: a confirmation never
+  drops it, and a restatement drops it only after every other source. Keiko derives both directly from the
+  person's words in the clause for that fact. A stated end that has passed means the fact is over,
+  so nothing is stored.
+  A settled comparison keeps both options in the decision's words or in its key-value payload
+  when the person explicitly compared that option in the immediately preceding clause of the
+  same turn. Option identifiers keep their qualifiers, and a shorter reference must uniquely name
+  one alternative. Each part passes admission. Recall uses the comparison terms in the existing lexical
+  ranking and fits each detail within the existing budget. A comparison that supplied a lexical
+  match gets the first chance to fit.
   A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
   day. A day given without a year uses its next calendar occurrence, including February 29.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
@@ -421,8 +451,26 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   is consulted only then, never beside a model fact, and only for one such sentence that is not a fragment cut at an abbreviation, bracket or quote. Beside any stored preference it only confirms a
   repeat or replaces a reversed or negated one; any other sentence is left to the model, so it never
   stores a second, possibly contradicting preference (Issue #4228).
+- **Paired statements.** A complete, explicitly stated choice from a comparison or from two decision
+  clauses passes the same admission and relation checks even if the model misses part of it.
+  An ordinary action verb needs an unambiguous alternative or an admitted comparison. A choice
+  that nearly happened ("I almost chose cork", "Ich habe mich beinahe für Kork entschieden") chose
+  nothing and is dropped on every path, whatever type the model gives it, also with a qualifier
+  between ("fast endgültig für Kork", "I almost definitely chose") or a fronted perfect ("Beinahe
+  habe ich mich …"); a near-miss word that qualifies the option, a habit or a purpose stays. A
+  Forget target never names a stored choice by an option that the statement chooses in a clause of
+  its own, also in a perfect with its choosing verb at the end ("…, ich habe Wolle gewählt", "… und
+  habe Wolle gewählt"); a clause that refuses ("… und entscheide mich gegen Schiefer") continues
+  the rejected list. A
+  concrete rule after an owned-topic announcement can use that topic to bind its pronoun, so an
+  empty extraction or repeat produces the same procedural fact. An announcement without a concrete
+  rule contributes no fact. These candidates share the existing per-message candidate allowance.
 - **Evidence.** `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation`
-  record counts, the source message count and closed reason, label, decision and basis values; no
+  record counts, including decision candidates with their stated reasons, directly evidenced related
+  facts, and the source message count
+  and closed reason, label, decision and basis values, and for a decision said again in a new
+  message and confirmed what became of that message among its sources (`confirmingSource`; a
+  decision changed while the turn was learned is refused before any source is written); no
   words of the person or of a fact enter the Activity Log.
 
 ### D4d — Learning runs later, in passes, and loses against Chat work

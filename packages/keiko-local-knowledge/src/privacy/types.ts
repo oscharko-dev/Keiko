@@ -187,7 +187,7 @@ export interface CitationPreviewDocumentAccessedEvent {
   readonly byteStart?: number | undefined;
   readonly byteEnd?: number | undefined;
   readonly byteCount?: number | undefined;
-  readonly outcome: "failure" | "not-modified" | "success";
+  readonly outcome: "failure" | "interrupted" | "not-modified" | "success";
   readonly sourceKind: "blob" | "filesystem" | "unknown";
   readonly reasonCode?: PdfCitationPreviewReasonCode | undefined;
   readonly occurredAt: number;

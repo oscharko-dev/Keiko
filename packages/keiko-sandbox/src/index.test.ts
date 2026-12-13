@@ -23,7 +23,7 @@ describe("keiko-sandbox barrel", () => {
     );
     expect(decision.kind).toBe("wrapped");
     if (decision.kind === "wrapped") {
-      expect(decision.command).toBe("sandbox-exec");
+      expect(decision.command).toBe("/usr/bin/sandbox-exec");
       expect(decision.attestation.networkEnforced).toBe(true);
       expect(decision.attestation.filesystemEnforced).toBe(false);
     }

@@ -57,6 +57,7 @@ import {
   type CodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeStateAction,
 } from "./coding-workbench-live-state";
+import { useWorkbenchSlot } from "./workbench-slot";
 
 type RuntimeDispatch = Dispatch<CodingWorkbenchRuntimeStateAction>;
 type SourceRefresh = (
@@ -371,12 +372,13 @@ function useRuntimeRefresh(
   stateRef: RefObject<CodingWorkbenchRuntimeState>,
   dispatch: RuntimeDispatch,
 ): () => Promise<void> {
+  const workbenchSlot = useWorkbenchSlot();
   return useCallback(async (): Promise<void> => {
     const sequence = (sequenceRef.current += 1);
     const mode = stateRef.current.requestedMode;
     dispatch({ kind: "resource-loading", resource: "runtime" });
     try {
-      const readiness = await getCodingWorkbenchRuntimeReadiness(mode);
+      const readiness = await getCodingWorkbenchRuntimeReadiness(mode, workbenchSlot);
       if (sequenceRef.current === sequence) dispatch({ kind: "runtime-set", readiness });
     } catch (error) {
       if (sequenceRef.current !== sequence) return;
@@ -388,7 +390,7 @@ function useRuntimeRefresh(
         error: mapped,
       });
     }
-  }, [dispatch, sequenceRef, stateRef]);
+  }, [dispatch, sequenceRef, stateRef, workbenchSlot]);
 }
 
 // #3632: a call while a read is in flight may carry an event newer than that read saw, so it queues
@@ -398,6 +400,7 @@ function useRunRefresh(
   runRefresh: RefObject<Promise<boolean> | null>,
   dispatch: RuntimeDispatch,
 ): (quiet?: boolean) => Promise<boolean> {
+  const workbenchSlot = useWorkbenchSlot();
   const followUp = useRef(false);
   // A read is quiet only while every caller that joined it asked for one.
   const quietRead = useRef(false);
@@ -418,10 +421,9 @@ function useRunRefresh(
           runSequence.current += 1;
           admitted =
             await /* NOSONAR typescript:S9382 -- coalesced re-reads run one after another by design. */ readRun(
-              runSequence.current,
+              { sequence: runSequence.current, quiet: quietRead.current, workbenchSlot },
               runSequence,
               dispatch,
-              quietRead.current,
             );
         } while (followUp.current);
         return admitted;
@@ -432,20 +434,20 @@ function useRunRefresh(
       });
       return pending;
     },
-    [dispatch, runRefresh, runSequence],
+    [dispatch, runRefresh, runSequence, workbenchSlot],
   );
 }
 
 // A quiet read is the background re-read when the person returns to the window: its failure is
 // recorded but never replaces what the window already shows with an error banner (U-14).
 async function readRun(
-  sequence: number,
+  read: { readonly sequence: number; readonly quiet: boolean; readonly workbenchSlot: number },
   runSequence: RefObject<number>,
   dispatch: RuntimeDispatch,
-  quiet: boolean,
 ): Promise<boolean> {
+  const { sequence, quiet } = read;
   try {
-    const snapshot = await getCodingWorkbenchRuntimeStatus();
+    const snapshot = await getCodingWorkbenchRuntimeStatus(read.workbenchSlot);
     if (runSequence.current !== sequence) return false;
     dispatch({ kind: "run-set", snapshot });
     return true;
@@ -752,10 +754,13 @@ export function useCodingWorkbenchRuntimeMutations(
   input: RuntimeMutationQueueInput,
 ): RuntimeMutationActions {
   const { enqueueMutation, cancelStart } = useRuntimeMutationQueue(input);
+  const workbenchSlot = useWorkbenchSlot();
   const start = useCallback(
     (taskIntent: string, options: CodingWorkbenchStartOptions): Promise<void> =>
-      enqueueMutation("start", (current) => createStartMutation(taskIntent, current, options)),
-    [enqueueMutation],
+      enqueueMutation("start", (current) =>
+        createStartMutation(taskIntent, current, options, workbenchSlot),
+      ),
+    [enqueueMutation, workbenchSlot],
   );
   const decideApproval = useCallback(
     (decision: CodingWorkbenchRuntimeApprovalDecision): Promise<void> =>

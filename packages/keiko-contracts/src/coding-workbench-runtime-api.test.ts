@@ -2773,6 +2773,32 @@ describe("the native subagent count fact (U-52)", () => {
   });
 });
 
+describe("the starting MCP server count fact (slow MCP servers, 2026-12-12)", () => {
+  const fact = {
+    schemaVersion: "1",
+    cursor: "run-1:3",
+    sequence: 3,
+    occurredAt: "2026-12-12T18:00:00.000Z",
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-mcp-starting-changed",
+    startingMcpServerCount: 1,
+  };
+
+  it("admits a count on its own kind only", () => {
+    const valid = (value: unknown): boolean => validateCodingWorkbenchRuntimeSseEvent(value).ok;
+    expect(valid(fact)).toBe(true);
+    expect(valid({ ...fact, startingMcpServerCount: 0 })).toBe(true);
+    expect(valid({ ...fact, startingMcpServerCount: -1 })).toBe(false);
+    expect(valid({ ...fact, startingMcpServerCount: "1" })).toBe(false);
+    const { startingMcpServerCount: _count, ...withoutCount } = fact;
+    expect(valid(withoutCount)).toBe(false);
+    expect(valid({ ...fact, eventKind: "native-subagents-changed" })).toBe(false);
+  });
+});
+
 // 2026-11-29: an image or PDF the human attached from outside the workspace rides inline on the
 // prompt; the transport bounds its name and its base64 and the server decides what it is.
 describe("attached prompt files", () => {

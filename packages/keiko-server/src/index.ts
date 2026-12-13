@@ -4,6 +4,11 @@
 // and token-scoped WebSocket seams.
 
 export { createUiServer, DEFAULT_UI_PORT, UI_HOST, type UiServerDeps } from "./server.js";
+export {
+  KEIKO_RUNTIME_PORT_ENV,
+  listenRuntimeLoopback,
+  type RuntimeLoopbackListener,
+} from "./runtime-loopback.js";
 export { buildCspHeader, extractInlineScriptHashes } from "./csp.js";
 export { createLiveCspHeaderProvider, loadCspHeader } from "./load-csp.js";
 export { applySecurityHeaders } from "./headers.js";
@@ -404,6 +409,10 @@ export {
   computeLauncherPairingClaim,
   mintLauncherPairingAttestation,
 } from "./coding-app-session/launcherSessionPairingPort.js";
+export {
+  resolveLauncherSecretEnv,
+  type LauncherSecretChannelPorts,
+} from "./coding-app-session/launcherSecretChannel.js";
 
 // ADR-0173 (server activity log v2): file-backed activity log sink for the BFF. The CLI wires it
 // into createUiServer so every HTTP request produces one JSON line in `<stateDir>/logs/server.log`,

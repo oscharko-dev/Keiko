@@ -5,8 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 import { runMigrations } from "../store/schema.js";
 import {
   createCodingRuntimeControlPlane,
+  wakeHostBesideOtherWorkbenches,
   type CodingRuntimeHost,
 } from "./codingRuntimeControlPlane.js";
+import type { ScheduledWakeHost } from "./codingScheduledWakes.js";
 import { createCodingRuntimeEvidenceAggregator } from "./codingRuntimeEvidenceAggregator.js";
 import { createCodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
 import { EditorAgentAuthorityRegistry } from "../editor/agentAuthorityRegistry.js";
@@ -247,6 +249,53 @@ describe("coding runtime control plane", () => {
     expect(isRetained?.("run-recoverable")).toBe(true);
     expect(isRetained?.("run-settled")).toBe(false);
     expect(isRetained?.("run-unknown")).toBe(false);
+    db.close();
+  });
+
+  // Owner decision 2026-12-12: the one sweep at slot 0 keeps the state of every Workbench's
+  // unsettled run, and a further Workbench never sweeps the shared state root itself.
+  it("sweeps once for every Workbench and keeps another Workbench's unsettled run", () => {
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const digest = "a".repeat(64);
+    const at = "2026-12-12T00:00:00.000Z";
+    createCodingRuntimeSnapshotStore(db, 1).create({
+      schemaVersion: "1",
+      runId: "run-other-workbench",
+      state: "running",
+      revision: 0,
+      requestedMode: "governed-assist",
+      runtimeSource: "keiko-sidecar",
+      modelSource: "keiko-model-gateway",
+      createdAt: at,
+      updatedAt: at,
+      taskDigest: digest,
+      workspaceDigest: digest,
+      operatorDigest: digest,
+      authorityDigest: digest,
+      bindingDigest: digest,
+      provenanceDigest: digest,
+      patchByteCount: 0,
+      modelRequestCount: 0,
+    });
+    const plane = (slot: number, sweep: (isRetained: (runId: string) => boolean) => void): void => {
+      createCodingRuntimeControlPlane({
+        snapshots: createCodingRuntimeSnapshotStore(db, slot),
+        evidence: { observe: vi.fn(), settle: vi.fn(), deletePruned: vi.fn() },
+        workspaceLifecycle: { getActive: () => undefined } as never,
+        serverPrincipal: () => "local-operator",
+        runtimeHost: { ...minimalRuntimeHost(), sweepOrphanedRunState: sweep },
+        workbenchSlot: slot,
+      });
+    };
+    const further = vi.fn<(isRetained: (runId: string) => boolean) => void>();
+    plane(1, further);
+    expect(further).not.toHaveBeenCalled();
+
+    const primary = vi.fn<(isRetained: (runId: string) => boolean) => void>();
+    plane(0, primary);
+    expect(primary).toHaveBeenCalledOnce();
+    expect(primary.mock.calls[0]?.[0]("run-other-workbench")).toBe(true);
     db.close();
   });
 
@@ -548,3 +597,43 @@ function qualifiedLaunch(): ReturnType<CodingRuntimeHost["launchResolver"]["reso
     startTimeoutMs: 1_000,
   };
 }
+
+// Owner decision 2026-12-12: slot 0 wakes retained sessions for every Workbench, but never a task a
+// further Workbench holds live, which would run one task twice.
+describe("scheduled wakes beside further Workbenches", () => {
+  function ownHost(): ScheduledWakeHost {
+    return {
+      blocked: () => undefined,
+      taskAdmitted: () => true,
+      taskOwned: () => true,
+      liveTaskId: () => undefined,
+      start: vi.fn(),
+      serial: (work) => Promise.resolve(work()),
+    };
+  }
+
+  it("refuses a task another Workbench holds live and admits every other", () => {
+    let elsewhere: readonly string[] = ["task-held"];
+    const host = wakeHostBesideOtherWorkbenches(ownHost(), {
+      liveTaskIdsElsewhere: () => elsewhere,
+    } as never);
+    expect(host.taskAdmitted("task-held")).toBe(false);
+    expect(host.taskAdmitted("task-free")).toBe(true);
+    expect(host.taskHeldElsewhere?.("task-held")).toBe(true);
+    expect(host.taskHeldElsewhere?.("task-free")).toBe(false);
+    elsewhere = [];
+    expect(host.taskAdmitted("task-held")).toBe(true);
+    expect(host.taskHeldElsewhere?.("task-held")).toBe(false);
+  });
+
+  it("keeps its own admission: a task its workspace refuses stays refused", () => {
+    const own = { ...ownHost(), taskAdmitted: () => false };
+    const host = wakeHostBesideOtherWorkbenches(own, { liveTaskIdsElsewhere: () => [] } as never);
+    expect(host.taskAdmitted("task-free")).toBe(false);
+  });
+
+  it("is the Workbench's own host where no further Workbench exists", () => {
+    const own = ownHost();
+    expect(wakeHostBesideOtherWorkbenches(own, {} as never)).toBe(own);
+  });
+});

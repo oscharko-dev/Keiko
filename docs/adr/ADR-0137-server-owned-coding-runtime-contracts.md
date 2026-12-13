@@ -288,8 +288,16 @@ are unchanged because they bound one model request, not the run.
 Each adapter delegation has a fresh idempotency/replay
 identity. Before every delegation, the BFF re-resolves live facts and rejects task, workspace,
 project, branch, action/connector scope, budget, runtime source, or model source drift. Expiry,
-delegation replay, stop, and takeover fail closed. V1 permits exactly one active run per BFF; a
-concurrent start returns `active-run-conflict` deterministically.
+delegation replay, stop, and takeover fail closed. Each Coding Workbench slot permits exactly one
+active run; a concurrent start in the same slot returns `active-run-conflict` deterministically.
+**Parallel Workbenches — owner decision (2026-12-12).** The BFF composes one independent copy of the
+per-run stack (active-workspace pointer, live-run slot, runtime host, control plane, event hub,
+app-session channel) per slot, up to `KEIKO_PARALLEL_SESSION_LIMIT` (default 5, at most 16); slot 0
+is the Workbench that existed before. A request names its slot with `x-keiko-workbench-slot` or
+`?workbenchSlot=`; a run capability is routed to the slot whose authority minted it and a run-scoped
+route to the slot that owns the run, never by the header; a slot that is not open answers
+`409 WORKBENCH_SLOT_UNAVAILABLE`. Process-wide duties (orphan sweep, scheduled wakes) run in slot 0
+only. The pool is a thin facade over N copies, the seam for a later run-scoped refactor.
 
 **Default envelope widened — owner decision (2026-10-07, PR #3876; the duration default is superseded below).** Raising the duration
 default widens the default Authority Envelope of every installation: four times the duration, and
@@ -2783,7 +2791,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   and a dev server a second process of the run calls both run natively and are refused `EPERM` under
   that rule (`runtime-gateway.test.ts`, "loopback decision"). What follows is published as a limit:
   below Full access a run's shell can reach any port a program on this machine serves on loopback,
-  a local forwarding proxy included. The child inherits the launcher's allowlisted
+  a local forwarding proxy included, with one kernel exception: the ports that serve Keiko's human
+  routes. The model gateway, tool facade, and repository and MCP relays are served on a dedicated
+  runtime loopback listener (`KEIKO_RUNTIME_PORT`) that answers runtime routes only and 404 for
+  everything else; the run's configuration names only that port. The macOS native profile denies
+  the BFF's own port and, in the dev lane, the runner's public proxy port after every network
+  allow, in every mode, Full access included; on Windows the supervisor relays a run only to the
+  runtime port. At the application level the runtime routes still verify run-bound credentials at
+  their own ingress, and the human BFF routes and voice upgrades require a paired browser session
+  in every operating mode ([ADR-0141](ADR-0141-authenticated-local-app-session-channel.md)), so the
+  authority boundary does not rest on either check alone. The child inherits the launcher's allowlisted
   environment (`PATH`, locale, `TZ`, `TERM`, `SHELL`) with the attested Git directory first, so the
   agent's shell finds the project's toolchains the way it does standalone; the mapped profiles
   still inherit nothing. An operator's explicit OpenSSL and FIPS configuration is kept as a

@@ -23,7 +23,12 @@ import type {
 import { isMcpLocalAbsolutePath } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { deepFreeze } from "@oscharko-dev/keiko-contracts/runtime/deep-freeze";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { ManagedMcpError, noEffectError } from "./definitions.js";
+import {
+  isLocalDeadlineError,
+  localDeadlineError,
+  ManagedMcpError,
+  noEffectError,
+} from "./definitions.js";
 import { recordManagedMcp, type ManagedMcpLineDetails } from "./activity.js";
 import {
   admitCatalog,
@@ -79,14 +84,40 @@ export interface ExternalMcpClientOptions {
   /** Digest of the server's name: a join key for the lifecycle lines that carries no name. */
   readonly serverDigest?: string | undefined;
 }
-const CONNECT_TIMEOUT_MS = 30_000;
+// Customer MCP servers (Confluence, databases, documentation) answer from seconds to many minutes at
+// peak hours, and a slow server is not a broken one (owner decision 2026-12-12): Keiko waits for it
+// as it waits for a slow model, and the person can cancel at any time. The bounds below only end a
+// server that has clearly gone away, never one that is merely slow.
+/**
+ * The handshake and first tool listing together, for a server that may be slow to start or to
+ * answer: one deadline across both, never one per phase.
+ */
+export const MCP_EXTERNAL_CONNECT_TIMEOUT_MS = 120_000;
+const CONNECT_TIMEOUT_MS = MCP_EXTERNAL_CONNECT_TIMEOUT_MS;
 /** The declaration re-check before a call has its own deadline, apart from the call's. */
-const LIST_TIMEOUT_MS = 15_000;
-/** A call fails after this long without an answer or a progress notification... */
-const CALL_IDLE_TIMEOUT_MS = 30_000;
-/** ...and never runs longer than this, whatever progress it reports. */
-export const MCP_EXTERNAL_CALL_MAX_MS = 300_000;
+export const MCP_EXTERNAL_LIST_TIMEOUT_MS = 60_000;
+const LIST_TIMEOUT_MS = MCP_EXTERNAL_LIST_TIMEOUT_MS;
+/**
+ * Calls on one connection re-check the declarations one at a time. A call waits at most this long
+ * for the checks ahead of it, then ends with no effect; its own check and its execution allowance
+ * start only after that wait, so queueing never eats into the call's thirty minutes.
+ */
+export const MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS = 300_000;
+const DECLARATION_QUEUE_MAX_MS = MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS;
+/**
+ * A call fails after this long without an answer or a progress notification: the same fifteen
+ * minutes the model gateway waits for a silent provider (`GATEWAY_SILENCE_FLOOR_MS`)...
+ */
+export const MCP_EXTERNAL_CALL_IDLE_MS = 900_000;
+const CALL_IDLE_TIMEOUT_MS = MCP_EXTERNAL_CALL_IDLE_MS;
+/** ...and never runs longer than this, whatever progress it reports: thirty minutes. */
+export const MCP_EXTERNAL_CALL_MAX_MS = 1_800_000;
 const CALL_MAX_MS = MCP_EXTERNAL_CALL_MAX_MS;
+/**
+ * A closing connection (a changed server description, a reconnect) lets its running calls finish
+ * for up to five minutes before it closes, so a reconnect never waits for a slow call's full budget.
+ */
+export const MCP_EXTERNAL_DRAIN_MAX_MS = 300_000;
 /** The largest result delivered to a model. Larger ones are refused whole, never truncated. */
 const RESULT_MAX_BYTES = 1024 * 1024;
 /**
@@ -311,6 +342,23 @@ async function abortable<T>(wait: Promise<T>, signal: AbortSignal): Promise<T> {
   }
 }
 
+/** The bounded admission phase of a call: its wait for the declaration checks ahead of it. */
+async function awaitDeclarationTurn(previous: Promise<void>, signal: AbortSignal): Promise<void> {
+  const queue = new AbortController();
+  const timer = setTimeout(() => {
+    queue.abort(new ManagedMcpError("deadline-exceeded"));
+  }, DECLARATION_QUEUE_MAX_MS);
+  try {
+    await abortable(previous, AbortSignal.any([signal, queue.signal]));
+  } catch (error) {
+    // The queue's own deadline: the server was never asked, so it is no evidence that it hangs.
+    if (queue.signal.aborted && !signal.aborted) throw localDeadlineError();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class ExternalClient implements ExternalMcpConnection {
   /** `#installDispatchGate` consults `beforeDispatch` before a `tools/call` frame leaves. */
   readonly dispatchGate = true as const;
@@ -479,20 +527,17 @@ class ExternalClient implements ExternalMcpConnection {
   async connect(): Promise<void> {
     this.options.signal.addEventListener("abort", this.#abort, { once: true });
     const signal = AbortSignal.any([this.options.signal, this.#lifetime.signal]);
+    // The handshake and the first listing share ONE deadline, so a native runtime that waits for
+    // this relay can size its own startup allowance to it (Codex review #6, 2026-12-12).
+    const startedAt = Date.now();
     // The SDK can miss an abort that lands before its first request is dispatched (it then sends
     // into a transport that is already closing); the wait itself must still end with the abort.
     await abortable(
       this.#client.connect(this.#transport, { signal, timeout: CONNECT_TIMEOUT_MS }),
       signal,
     );
-    const listed = await abortable(
-      this.#client.listTools(undefined, {
-        signal,
-        timeout: CONNECT_TIMEOUT_MS,
-        maxTotalTimeout: CONNECT_TIMEOUT_MS,
-      }),
-      signal,
-    );
+    const remainingMs = Math.max(1, CONNECT_TIMEOUT_MS - (Date.now() - startedAt));
+    const listed = await abortable(this.#listWithin(signal, remainingMs), signal);
     if (this.options.signal.aborted || this.#closed) throw new ManagedMcpError("aborted");
     const catalog = admitCatalog(listed.tools, this.#allowed);
     this.#install(catalog, listingFingerprint(listed.tools));
@@ -576,7 +621,9 @@ class ExternalClient implements ExternalMcpConnection {
         { ...ended(), dispatched: flight.dispatched, effect },
         context.correlationId,
       );
-      throw new ManagedMcpError(reason, undefined, effect);
+      throw isLocalDeadlineError(error)
+        ? localDeadlineError()
+        : new ManagedMcpError(reason, undefined, effect);
     } finally {
       flight.idle?.pause();
       flight.ended.abort();
@@ -635,10 +682,40 @@ class ExternalClient implements ExternalMcpConnection {
     let timer: NodeJS.Timeout | undefined;
     const idle = new Promise<void>((resolve) => {
       this.#drainWaiters.push(resolve);
-      timer = setTimeout(resolve, CALL_MAX_MS);
+      timer = setTimeout(resolve, MCP_EXTERNAL_DRAIN_MAX_MS);
     });
     try {
       await idle;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /**
+   * The server's complete tool listing under ONE deadline. The SDK bounds each page of a paginated
+   * listing on its own and reads up to `listMaxPages` pages, so its own bound alone would let a
+   * slow server take that many times longer (CodeRabbit review 2026-12-12). The deadline ends as a
+   * typed `deadline-exceeded`; a caller's abort keeps its own error.
+   */
+  async #listWithin(
+    signal: AbortSignal,
+    deadlineMs: number,
+    cacheMode?: "bypass",
+  ): Promise<Awaited<ReturnType<Client["listTools"]>>> {
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort(new ManagedMcpError("deadline-exceeded"));
+    }, deadlineMs);
+    try {
+      return await this.#client.listTools(undefined, {
+        ...(cacheMode === undefined ? {} : { cacheMode }),
+        signal: AbortSignal.any([signal, deadline.signal]),
+        timeout: deadlineMs,
+        maxTotalTimeout: deadlineMs,
+      });
+    } catch (error) {
+      throw deadline.signal.aborted && !signal.aborted
+        ? new ManagedMcpError("deadline-exceeded")
+        : error;
     } finally {
       clearTimeout(timer);
     }
@@ -652,19 +729,14 @@ class ExternalClient implements ExternalMcpConnection {
     // A cancelled waiter releases its slot, but its successor still waits for every predecessor.
     this.#metadataTail = previous.then(() => slot);
     try {
-      await abortable(previous, signal);
+      await awaitDeclarationTurn(previous, signal);
       await this.readDeclarations(signal);
     } finally {
       release();
     }
   }
   private async readDeclarations(signal: AbortSignal): Promise<void> {
-    const listed = await this.#client.listTools(undefined, {
-      cacheMode: "bypass",
-      signal,
-      timeout: LIST_TIMEOUT_MS,
-      maxTotalTimeout: LIST_TIMEOUT_MS,
-    });
+    const listed = await this.#listWithin(signal, LIST_TIMEOUT_MS, "bypass");
     const fingerprint = listingFingerprint(listed.tools);
     if (fingerprint === this.#fingerprint) return;
     // A reordered but equal catalog must not retire the connection: compare the admitted digest.

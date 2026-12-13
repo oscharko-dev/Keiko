@@ -13,6 +13,8 @@ import { InspectorPanel } from "./widgets/panels/InspectorPanel";
 import type { AppWindow } from "./windows/types";
 import { workspaceApiFixture } from "../../../test-utils/workspace-api-fixture";
 
+const NO_LAUNCHED = { open: 0, limit: 5 } as const;
+
 // Matches Workspace.test.tsx's own convention: the shader is a next/dynamic,
 // SSR-disabled import, so leaving it unmocked resolves outside of React's act()
 // tracking and produces "not wrapped in act(...)" noise the moment a test
@@ -92,6 +94,9 @@ describe("Workspace shell accessibility", () => {
             onTool={vi.fn()}
             onNewChat={vi.fn()}
             onOpenFiles={vi.fn()}
+            onNewWorkbench={vi.fn()}
+            chatCount={NO_LAUNCHED}
+            workbenchCount={NO_LAUNCHED}
             theme="dark"
             onToggleTheme={vi.fn()}
           />
@@ -151,6 +156,9 @@ describe("Workspace shell accessibility", () => {
               onTool={vi.fn()}
               onNewChat={vi.fn()}
               onOpenFiles={vi.fn()}
+              onNewWorkbench={vi.fn()}
+              chatCount={NO_LAUNCHED}
+              workbenchCount={NO_LAUNCHED}
               theme="light"
               onToggleTheme={vi.fn()}
             />
@@ -238,6 +246,7 @@ describe("Workspace shell accessibility", () => {
     const onTool = vi.fn();
     const onToggleTheme = vi.fn();
     const onOpenFiles = vi.fn();
+    const onNewWorkbench = vi.fn();
     const wsApi = api();
 
     render(
@@ -256,6 +265,9 @@ describe("Workspace shell accessibility", () => {
             onTool={onTool}
             onNewChat={onNewChat}
             onOpenFiles={onOpenFiles}
+            onNewWorkbench={onNewWorkbench}
+            chatCount={NO_LAUNCHED}
+            workbenchCount={NO_LAUNCHED}
             theme="dark"
             onToggleTheme={onToggleTheme}
           />
@@ -300,6 +312,10 @@ describe("Workspace shell accessibility", () => {
     await user.keyboard(" ");
     expect(onNewChat).toHaveBeenCalledTimes(1);
 
+    await tabTo(screen.getByRole("button", { name: "Coding Workbench" }));
+    await user.keyboard("{Enter}");
+    expect(onNewWorkbench).toHaveBeenCalledTimes(1);
+
     await tabTo(screen.getByRole("button", { name: "Files" }));
     await user.keyboard("{Enter}");
     expect(onOpenFiles).toHaveBeenCalledTimes(1);
@@ -315,7 +331,6 @@ describe("Workspace shell accessibility", () => {
     await tabTo(screen.getByRole("button", { name: "MemoriaViva" }));
     await tabTo(screen.getByRole("button", { name: "Quality Intelligence" }));
     await tabTo(screen.getByRole("button", { name: "Prompt Enhancer" }));
-    await tabTo(screen.getByRole("button", { name: "Coding Workbench" }));
     await tabTo(screen.getByRole("button", { name: "Git" }));
     await tabTo(screen.getByRole("button", { name: "Editor" }));
     await tabTo(screen.getByRole("button", { name: "Local Knowledge" }));

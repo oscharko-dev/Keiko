@@ -182,6 +182,10 @@ export type SalienceDiagnostic =
       readonly rawItemCount: number;
       readonly acceptedCount: number;
       readonly knownFactCount: number;
+      /** Decision candidates carrying a reason evidenced in their own clause. */
+      readonly decisionReasonCount?: number;
+      /** Complete related decisions or announced rules evidenced directly in the person's words. */
+      readonly statedFactCount?: number;
       /** Facts learned or confirmed from the person's own stated preference after the model gave none. */
       readonly statedPreferenceCount?: number;
     };

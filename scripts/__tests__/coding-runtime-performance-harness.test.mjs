@@ -1,8 +1,13 @@
 import { Buffer } from "node:buffer";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
 import {
+  closeListener,
+  closeSampleContext,
   codingPerformanceStartBody,
   readCodingPerformanceFirstEvent,
+  runtimeFault,
 } from "../coding-runtime-performance-harness.mjs";
 
 function reader(parts) {
@@ -108,5 +113,56 @@ describe("native coding performance stream admission", () => {
     await expect(
       readCodingPerformanceFirstEvent(reader(["x".repeat(65_537)]), 10, () => 15),
     ).rejects.toThrow();
+  });
+});
+
+// #4673: one shutdown owner, and the sample rejects with the runtime listener's own fault.
+describe("native coding performance shutdown", () => {
+  it("joins a second close of the same listener instead of closing it again", async () => {
+    const listener = createServer();
+    listener.listen(0, "127.0.0.1");
+    await once(listener, "listening");
+    const first = closeListener(listener);
+    const second = closeListener(listener);
+    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
+    expect(listener.listening).toBe(false);
+  });
+
+  it("keeps only the first runtime fault and rejects the race with it", async () => {
+    const fault = runtimeFault();
+    const original = Object.assign(new Error("runtime listener fault"), { code: "EADDRINUSE" });
+    expect(fault.record(original)).toBe(true);
+    expect(fault.record(new Error("later"))).toBe(false);
+    expect(fault.error()).toBe(original);
+    await expect(fault.failed).rejects.toBe(original);
+  });
+
+  it("rejects with the listener fault even when cleanup fails after it", async () => {
+    const fault = runtimeFault();
+    const original = new Error("runtime listener fault");
+    const context = {
+      fault,
+      deps: {},
+      runtimeLoopback: { close: () => Promise.resolve() },
+      listener: {
+        close: (callback) => {
+          fault.record(original); // the fault arrives during cleanup
+          callback(new Error("cleanup failed"));
+        },
+        closeAllConnections: () => undefined,
+      },
+    };
+    await expect(closeSampleContext(context)).rejects.toBe(original);
+  });
+
+  it("surfaces a cleanup failure when no listener fault occurred", async () => {
+    const failure = new Error("cleanup failed");
+    const context = {
+      fault: runtimeFault(),
+      deps: {},
+      runtimeLoopback: { close: () => Promise.reject(failure) },
+      listener: { close: (callback) => callback(), closeAllConnections: () => undefined },
+    };
+    await expect(closeSampleContext(context)).rejects.toBe(failure);
   });
 });

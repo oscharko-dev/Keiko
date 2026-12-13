@@ -29,8 +29,13 @@ export {
   isMemoryForgetReference,
   isRememberRequest,
 } from "./intent-explicit.js";
-export { extractSalientMemories, SALIENCE_FACT_TYPES } from "./salience.js";
-export { sameFactWord } from "./fact-text.js";
+export {
+  extractSalientMemories,
+  learnerReadsPreviousTurn,
+  SALIENCE_FACT_TYPES,
+} from "./salience.js";
+export { isNegated, sameFactWord } from "./fact-text.js";
+export { statesChoice } from "./decision-text.js";
 export { FACT_DROP_REASONS, mayResolvePreviousTurn } from "./fact-admission.js";
 export {
   FACT_CHANGE_BASES,
@@ -40,9 +45,11 @@ export {
   statesSameFact,
   type FactChangeBasis,
   type FactRelationLabel,
+  type KnownDecisionDetail,
   type KnownFact,
 } from "./fact-relation.js";
 export { memoryTextEgressRejectionReason } from "./capture-safety.js";
+export { classifySensitivity } from "./policy.js";
 export {
   memoryTextCaptureRejectionReason,
   memoryTextSecretEgressRejectionReason,

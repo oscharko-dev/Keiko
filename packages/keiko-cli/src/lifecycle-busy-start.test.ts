@@ -83,6 +83,8 @@ function fixture(
     isProcessAlive: () => alive,
     verifyLaunchIdentity: verify,
     readCommandLine: commandLine,
+    // Hermetic: a restart never spawns this host's real desktop opener.
+    openExternal: (): void => undefined,
     platform: () => "linux",
     securityLogSink: {
       write: (event): void => {

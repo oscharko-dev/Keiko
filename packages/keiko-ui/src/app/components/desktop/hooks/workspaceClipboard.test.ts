@@ -131,6 +131,31 @@ describe("workspace clipboard duplication (Issue #2059)", () => {
     expect(duplicated?.wins[0]).toMatchObject({ type: "files", cfg: {} });
   });
 
+  it("never pastes a Chat past the parallel-session limit and names the limit it hit", () => {
+    const built = buildWorkspaceClipboardPayload([win("chat", {}, "chat-new")], ["chat-new"]);
+    expect(built.capturedWindowIds).toEqual(["chat-new"]);
+    const open = [win("chat", {}, "chat-a"), win("chat", {}, "chat-b")];
+    const paste = (limit: number): ReturnType<typeof duplicateWorkspaceClipboardWindows> =>
+      duplicateWorkspaceClipboardWindows({
+        wins: open,
+        payload: built.payload ?? "",
+        viewport,
+        zStart: 10,
+        nowMs: 5_000,
+        pasteOffsetPx: 32,
+        parallelSessionLimit: limit,
+      });
+
+    const refused = paste(2);
+    expect(refused?.pastedWindowIds).toEqual([]);
+    expect(refused?.typeLimitReached).toBe("chat");
+    expect(refused?.limitReached).toBe(true);
+
+    const admitted = paste(3);
+    expect(admitted?.pastedWindowIds).toHaveLength(1);
+    expect(admitted?.typeLimitReached).toBeUndefined();
+  });
+
   it("returns no payload for empty, stale, minimized, or maximized selections", () => {
     const wins = [
       { ...win("files", {}, "files-1"), minimized: true },

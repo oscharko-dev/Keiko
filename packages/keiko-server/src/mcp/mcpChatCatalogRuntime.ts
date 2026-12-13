@@ -24,6 +24,7 @@ import {
 } from "../tool-catalog/managedProviderCatalog.js";
 import { requireDispatch } from "../tool-catalog/catalogToolErrors.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import { ManagedMcpError } from "@oscharko-dev/keiko-mcp";
 import { executeMcpChatMutation } from "./mcpChatMutation.js";
 import { mcpChatDeclaration, type McpChatDeclaration } from "./mcpChatDescriptors.js";
 import { mcpChatCatalogRoutes, type McpChatCatalogConsumer } from "./mcpChatCatalogConsumer.js";
@@ -33,7 +34,20 @@ type Deps = Pick<UiHandlerDeps, "mcpSettings" | "mcpConnections">;
 export interface McpChatCatalog extends ManagedProviderCatalog<McpChatCatalogConsumer> {
   readonly configurationDigest: string;
   readonly tools: readonly McpChatDeclaration[];
+  /**
+   * Retired: no new turn takes this catalog. A server's tool list moved (its connection drains) or
+   * the settings changed. A turn that already holds the catalog keeps using its other servers.
+   */
   readonly signal: AbortSignal;
+  /** Revoked: the settings changed. A turn and every call in flight end at once. */
+  readonly revocation: AbortSignal;
+  /** One server's retirement: its new calls and its consent cards still waiting end. */
+  readonly retired: (serverName: string) => AbortSignal;
+  /**
+   * Holds the catalog open for a turn: a retired catalog closes only after its last turn released
+   * it, so a call in flight on a healthy server is never cancelled by another server's drift.
+   */
+  readonly retain: () => () => void;
 }
 export interface McpChatCatalogRuntime {
   readonly get: (
@@ -55,9 +69,13 @@ export interface McpChatCatalogOptions {
   ) => Promise<ManagedMcpToolResult>;
 }
 interface Discovered {
+  readonly serverName: string;
   readonly connection: ExternalMcpConnection;
   readonly tools: readonly McpChatDeclaration[];
+  /** Stops new calls: the server's settings generation ended or its connection retired. */
   readonly signal: AbortSignal;
+  /** Ends calls in flight too: the server's settings generation ended. */
+  readonly revocation: AbortSignal;
 }
 function catalogDiagnostic(
   correlationId: string,
@@ -101,18 +119,45 @@ async function discover(
     const signal = AbortSignal.any([generation, connection.signal]);
     requireDispatch(!signal.aborted, "denied", "consumer-stale");
     const tools = mcpChatServerDeclarations(server, connection.tools);
-    return { connection, tools, signal };
+    return { serverName: server.name, connection, tools, signal, revocation: generation };
   } catch (error) {
     emitServerDiagnostic(options.log.diagnostics, catalogDiagnostic(correlationId, error));
     return undefined;
   }
+}
+/**
+ * A Chat turn admits the MCP servers that answered within this budget. A slower one keeps
+ * connecting and joins a later turn, so one slow server never holds back the others or the turn
+ * (owner decision 2026-12-12).
+ */
+export const MCP_CHAT_DISCOVERY_TURN_BUDGET_MS = 30_000;
+
+function discoverWithinTurn(
+  options: McpChatCatalogOptions,
+  server: McpServerDefinition,
+  correlationId: string,
+): Promise<Discovered | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => {
+      diagnostic(
+        options,
+        correlationId,
+        new ManagedMcpError("deadline-exceeded", undefined, "none"),
+      );
+      resolve(undefined);
+    }, MCP_CHAT_DISCOVERY_TURN_BUDGET_MS);
+  });
+  return Promise.race([discover(options, server, correlationId), late]).finally(() => {
+    clearTimeout(timer);
+  });
 }
 function providerTool(
   options: McpChatCatalogOptions,
   discovered: Discovered,
   tool: McpChatDeclaration,
 ): ManagedMcpTool<Context> & McpChatDeclaration {
-  const { connection, signal } = discovered;
+  const { connection, signal, revocation } = discovered;
   return {
     ...tool,
     execute: async (args: CatalogJsonObject, context: Context): Promise<ManagedMcpToolResult> => {
@@ -137,7 +182,9 @@ function providerTool(
       const execute = (): Promise<CatalogJsonObject> =>
         connection.call(tool.toolName, args, {
           ...context,
-          signal: AbortSignal.any([signal, context.signal]),
+          // A retired connection drains a call already sent (Codex review #7); only a settings
+          // change, the turn's own Stop or its expiry end it.
+          signal: AbortSignal.any([revocation, context.signal]),
           confirmServerRequest: confirm,
           serverRequestUnconfirmed: note,
         });
@@ -156,13 +203,14 @@ function providerTools(
     entry.tools.map((tool) => providerTool(options, entry, tool)),
   );
 }
+type InitializedCatalog = Omit<McpChatCatalog, "retain">;
 async function initialize(
   options: McpChatCatalogOptions,
   discovered: readonly Discovered[],
   snapshot: McpSettingsSnapshot,
   configurationDigest: string,
   correlationId: string,
-): Promise<McpChatCatalog> {
+): Promise<InitializedCatalog> {
   const revisionSignal = options.deps.mcpSettings?.revisionSignal(snapshot.revision, correlationId);
   requireDispatch(revisionSignal !== undefined, "denied", "authority-invalid");
   const tools = providerTools(options, discovered);
@@ -175,12 +223,75 @@ async function initialize(
     correlationId,
     now: Date.now,
   });
+  const revocation = AbortSignal.any([
+    revisionSignal,
+    ...discovered.map((entry) => entry.revocation),
+  ]);
+  const retirements = new Map(discovered.map((entry) => [entry.serverName, entry.signal]));
+  const signal = AbortSignal.any([revocation, ...discovered.map((entry) => entry.signal)]);
   return {
     ...managed,
     configurationDigest,
     tools,
-    signal: AbortSignal.any([revisionSignal, ...discovered.map((entry) => entry.signal)]),
+    signal,
+    revocation,
+    // A server outside this catalog has no tool here; its name falls back to the whole catalog.
+    retired: (serverName: string): AbortSignal => retirements.get(serverName) ?? signal,
   };
+}
+
+/**
+ * Counts the turns holding a catalog. A retired catalog closes once none holds it; a revoked one
+ * closes at once (Codex review #7).
+ */
+function leasedCatalog(catalog: InitializedCatalog, close: () => void): McpChatCatalog {
+  let holders = 0;
+  let closed = false;
+  const closeOnce = (): void => {
+    if (closed) return;
+    closed = true;
+    close();
+  };
+  const closeWhenIdle = (): void => {
+    if (holders === 0 || catalog.revocation.aborted) closeOnce();
+  };
+  if (catalog.signal.aborted) closeWhenIdle();
+  else catalog.signal.addEventListener("abort", closeWhenIdle, { once: true });
+  return {
+    ...catalog,
+    retain: (): (() => void) => {
+      holders += 1;
+      let released = false;
+      return (): void => {
+        if (released) return;
+        released = true;
+        holders -= 1;
+        if (catalog.signal.aborted) closeWhenIdle();
+      };
+    },
+  };
+}
+
+/**
+ * Holds a catalog for a turn from the moment the turn takes it (Codex review #7): `open` builds the
+ * turn; a turn that fails to open releases at once. The hold ends when the turn finishes, or when
+ * its own signal ends (Stop, deadline, settings change) for a turn that never ran a model call.
+ */
+export async function holdMcpChatCatalog<
+  Turn extends { readonly signal: AbortSignal; onFinished: (listener: () => void) => void },
+>(catalog: McpChatCatalog, open: () => Promise<Turn> | Turn): Promise<Turn> {
+  const release = catalog.retain();
+  let turn: Turn;
+  try {
+    turn = await open();
+  } catch (error) {
+    release();
+    throw error;
+  }
+  turn.onFinished(release);
+  if (turn.signal.aborted) release();
+  else turn.signal.addEventListener("abort", release, { once: true });
+  return turn;
 }
 
 /** One shared catalog per live discovered generation; turns never own a protocol transport. */
@@ -195,14 +306,12 @@ class McpChatCatalogManager implements McpChatCatalogRuntime {
     this.catalogs.set(key, pending);
     void pending.then(
       (catalog) => {
-        const revoke = (): void => {
+        // A retired catalog leaves the cache at once; leasedCatalog closes it when idle.
+        const evict = (): void => {
           if (this.catalogs.get(key) === pending) this.catalogs.delete(key);
-          void catalog.close().catch((error: unknown) => {
-            diagnostic(this.options, correlationId, error);
-          });
         };
-        if (catalog.signal.aborted) revoke();
-        else catalog.signal.addEventListener("abort", revoke, { once: true });
+        if (catalog.signal.aborted) evict();
+        else catalog.signal.addEventListener("abort", evict, { once: true });
       },
       (error: unknown) => {
         if (this.catalogs.get(key) === pending) this.catalogs.delete(key);
@@ -220,7 +329,7 @@ class McpChatCatalogManager implements McpChatCatalogRuntime {
     const snapshot = settings.read(correlationId);
     const results = await Promise.all(
       selectedMcpServers(snapshot.servers, selection).map((server) =>
-        discover(this.options, server, correlationId),
+        discoverWithinTurn(this.options, server, correlationId),
       ),
     );
     const discovered = results.filter((entry): entry is Discovered => entry !== undefined);
@@ -235,7 +344,19 @@ class McpChatCatalogManager implements McpChatCatalogRuntime {
     const key = sha256Hex(canonicalise({ configurationDigest, tools }));
     let pending = this.catalogs.get(key);
     if (pending === undefined) {
-      pending = initialize(this.options, discovered, snapshot, configurationDigest, correlationId);
+      pending = initialize(
+        this.options,
+        discovered,
+        snapshot,
+        configurationDigest,
+        correlationId,
+      ).then((catalog) =>
+        leasedCatalog(catalog, () => {
+          void catalog.close().catch((error: unknown) => {
+            diagnostic(this.options, correlationId, error);
+          });
+        }),
+      );
       this.remember(key, pending, correlationId);
     }
     const catalog = await pending;

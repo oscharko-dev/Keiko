@@ -89,6 +89,10 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
+
+// The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
+const pairedBrowser = createPairedBrowserFixture();
 
 function captureDraftPreparation(): () => commitDraftQuality.PreparedCommitDraft {
   const original = commitDraftQuality.prepareCommitDraft;
@@ -447,7 +451,7 @@ async function startBound(overrides: Partial<UiHandlerDeps> = {}): Promise<void>
   const started = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: deps(overrides),
+    handlerDeps: { ...deps(overrides), codingAppSessionChannel: pairedBrowser.channel },
   });
   server = started.server;
   port = started.port;
@@ -484,7 +488,7 @@ describe("commit routes — central enforcement (real dispatch)", () => {
       { path: EXECUTE, body: { schemaVersion: "1", projectId, message: "feat: x" } },
     ] as const;
     for (const item of cases) {
-      const res = await fetch(`http://${UI_HOST}:${String(port)}${item.path}`, {
+      const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${item.path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
         body: JSON.stringify(item.body),
@@ -497,7 +501,7 @@ describe("commit routes — central enforcement (real dispatch)", () => {
   });
 
   it("403s without the central CSRF header", async () => {
-    const res = await fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
+    const res = await pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ schemaVersion: "1", projectId, message: "feat: x" }),
@@ -506,7 +510,7 @@ describe("commit routes — central enforcement (real dispatch)", () => {
   });
 
   function postExec(body: unknown): Promise<Response> {
-    return fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
+    return pairedBrowser.fetch(`http://${UI_HOST}:${String(port)}${EXECUTE}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
       body: typeof body === "string" ? body : JSON.stringify(body),

@@ -34,6 +34,7 @@ export interface DuplicateClusterScanOptions {
   readonly cancellationSignal?: () => boolean;
   readonly embeddingFor?: (id: MemoryRecord["id"]) => ConsolidationEmbedding | undefined;
   readonly semanticSimilarityThreshold?: number;
+  readonly onDistinctDecisionPair?: () => void;
 }
 
 export interface DuplicateClusterScanResult {
@@ -245,7 +246,7 @@ function matchIndexedPair(
   const aBody = prepared[i];
   const bBody = prepared[j];
   if (a === undefined || b === undefined || aBody === undefined || bBody === undefined) return null;
-  return matchPair({
+  const evidence = matchPair({
     a,
     b,
     aBody,
@@ -255,6 +256,17 @@ function matchIndexedPair(
     embeddingB: embeddings[j],
     semanticSimilarityThreshold: options.semanticSimilarityThreshold,
   });
+  if (evidence !== null && a.type === "decision" && !sameDecision(a, b)) {
+    options.onDistinctDecisionPair?.();
+    return null;
+  }
+  return evidence;
+}
+
+// Similarity can find related decisions without establishing that either record includes the
+// other's chosen option, qualifications or reason. Require equality before grouping them.
+function sameDecision(a: MemoryRecord, b: MemoryRecord): boolean {
+  return a.body === b.body && JSON.stringify(a.payload) === JSON.stringify(b.payload);
 }
 
 function scanPartitionPairs(

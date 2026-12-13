@@ -23,6 +23,10 @@ export const WORKSPACE_PERFORMANCE_MEASUREMENT_TOOLCHAIN_PATHS = Object.freeze([
   "tests/e2e/fixtures/keiko.e2e.config.json",
   "tests/e2e/workspace-performance.spec.ts",
   "tests/e2e/support/dev-server-env.ts",
+  // #4673: the measured run pairs its browser before the first human route.
+  "tests/e2e/support/file-history-2531.ts",
+  "tests/e2e/support/paired-browser-config.ts",
+  "tests/e2e/support/paired-browser-state.ts",
   "tests/e2e/support/workspace-storage.ts",
   "packages/keiko-ui/src/app/components/desktop/hooks/workspace-storage.ts",
 ]);

@@ -9,6 +9,11 @@ import { EditorWidget } from "./EditorWidget";
 // isolation — and replace next/dynamic with a synchronous passthrough to that stub, since the host
 // loads the runtime via `dynamic(() => import("./EditorRuntimeWidget"))`. The stub renders the
 // host-supplied split controls (`toolbarExtras`) so a split can be created from the toolbar.
+// Lazily loaded editor chunks reach the `next/dynamic` stand-ins below in declaration order.
+vi.mock(
+  "@/lib/client-only-component",
+  () => import("@/test-utils/client-only-component-via-dynamic"),
+);
 vi.mock("next/dynamic", () => ({
   __esModule: true,
   default: () => {

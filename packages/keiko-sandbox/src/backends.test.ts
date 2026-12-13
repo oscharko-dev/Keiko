@@ -8,6 +8,7 @@ import {
   SEATBELT_DENY_EGRESS_PROFILE,
   type WrappedCommand,
 } from "./backends.js";
+import { LOCAL_AUTHORITY_SEATBELT_RULE } from "./seatbelt-credential-paths.js";
 import {
   executionRootSeatbeltProfile,
   OWN_PROCESS_TARGETS_SEATBELT_RULE,
@@ -238,7 +239,7 @@ describe("buildWrappedCommand", () => {
 
   it("seatbelt denies outbound egress via the deny profile", () => {
     const wrapped = expectWrapped(buildWrappedCommand("seatbelt", plan));
-    expect(wrapped.command).toBe("sandbox-exec");
+    expect(wrapped.command).toBe("/usr/bin/sandbox-exec");
     expect(wrapped.args[0]).toBe("-p");
     expect(wrapped.args[1]).toBe(SEATBELT_DENY_EGRESS_PROFILE);
     expect(wrapped.args.slice(2)).toEqual(["node", "-e", "process.exit(0)"]);
@@ -265,6 +266,29 @@ describe("buildWrappedCommand", () => {
     const bounded = executionRootSeatbeltProfile({ ...plan, filesystem: "execution-root" }, [nvm]);
     expect(bounded).toContain(`(subpath ${JSON.stringify(nvm)})`);
     expect(bounded).not.toContain(`(subpath ${JSON.stringify(home)})`);
+  });
+
+  // #4673 M-1/M-2/M-3: a step creates no launchd job, links or clones nothing from outside its
+  // root, and never writes the repository's Git metadata, Keiko's folder or a root `.env` file.
+  it("closes host escapes and protects .git, .keiko and .env in an execution-root step", () => {
+    const profile = executionRootSeatbeltProfile(
+      { ...plan, filesystem: "execution-root", cwd: "/work/my root.v2" },
+      [],
+    );
+    const writeAllow = profile.indexOf('(allow file-write* (subpath "/work/my root.v2")');
+    expect(writeAllow).toBeGreaterThan(-1);
+    const tail = profile.slice(writeAllow);
+    expect(tail).toContain("(deny job-creation)");
+    expect(tail).toContain(
+      '(deny file-link file-clone)(allow file-link file-clone (subpath "/work/my root.v2"))',
+    );
+    expect(tail).toContain(
+      '(deny file-write* (subpath "/work/my root.v2/.git") (subpath "/work/my root.v2/.keiko") ' +
+        '(regex "^/work/my.root[.]v2/[.]env[^/]*$"))',
+    );
+    // The running Keiko's local authority files stay unreadable inside the checkout (#4673).
+    expect(profile.endsWith(LOCAL_AUTHORITY_SEATBELT_RULE)).toBe(true);
+    expect(LOCAL_AUTHORITY_SEATBELT_RULE).toMatch(/^\(deny file-read\* file-write\* /u);
   });
 
   it("does not import broad Linux install roots or mutable System volumes into macOS", () => {
@@ -294,7 +318,7 @@ describe("buildWrappedCommand", () => {
     expect(wrapped.args[1]).not.toContain('(subpath "/trusted/node")');
   });
 
-  it.each(["relative/root", "/work/root\nother", "/work/root\0other"])(
+  it.each(["relative/root", "/work/root\nother", "/work/root\0other", "/work/root\tother"])(
     "refuses an unsafe execution root before building the profile: %j",
     (cwd) => {
       expect(() =>
@@ -303,10 +327,23 @@ describe("buildWrappedCommand", () => {
     },
   );
 
-  it("the seatbelt profile denies remote egress but keeps loopback and unix sockets", () => {
+  it("the seatbelt profile denies remote egress and local services but keeps loopback", () => {
     expect(SEATBELT_DENY_EGRESS_PROFILE).toContain("(deny network-outbound)");
-    expect(SEATBELT_DENY_EGRESS_PROFILE).toContain("(allow network-outbound (remote unix-socket))");
+    expect(SEATBELT_DENY_EGRESS_PROFILE).not.toContain("(remote unix-socket)");
     expect(SEATBELT_DENY_EGRESS_PROFILE).toContain('(remote ip "localhost:*")');
+    expect(SEATBELT_DENY_EGRESS_PROFILE).toContain(
+      '(allow network-outbound (literal "/private/var/run/mDNSResponder"))',
+    );
+    for (const rule of [
+      "(deny appleevent-send)",
+      "(deny lsopen)",
+      "(deny job-creation)",
+      '(global-name "com.apple.pasteboard.1")',
+      '(global-name "com.apple.SecurityServer")',
+      OWN_PROCESS_TARGETS_SEATBELT_RULE,
+    ]) {
+      expect(SEATBELT_DENY_EGRESS_PROFILE).toContain(rule);
+    }
   });
 
   it("container backends run with no network and bind-mount the execution root", () => {
@@ -539,6 +576,70 @@ describe("buildGatewaySeatbeltCommand child process policy (#3390 live run)", ()
     expect(nativeProfile()).toBe(nativeProfile("loopback-only"));
     expect(nativeProfile("inherited")).not.toContain("(deny network*)");
     expect(nativeProfile("loopback-only")).not.toContain("remote unix-socket");
+  });
+
+  // ADR-0141: a run reaches Keiko only through its runtime port; the ports serving the BFF's human
+  // routes are denied after every network allow, in both dispositions.
+  it("denies the BFF's human ports last in every network disposition", () => {
+    const deny = (port: number): string =>
+      `(deny network-outbound (remote ip "localhost:${String(port)}"))`;
+    for (const egress of ["inherited", "loopback-only"] as const) {
+      const profile =
+        buildGatewaySeatbeltCommand(
+          gateway,
+          "/trusted/opencode",
+          ["serve"],
+          "/qualified/apple/git",
+          { ...nativeFilesystem, deniedLoopbackPorts: [1983, 61_234] },
+          "keiko-native",
+          egress,
+        ).args[1] ?? "";
+      expect(profile.endsWith(deny(1983) + deny(61_234))).toBe(true);
+      expect(profile.lastIndexOf(deny(1983))).toBeGreaterThan(
+        profile.lastIndexOf("(allow network"),
+      );
+    }
+    // #4673: a `require-not` carve-out does not apply to network filters (ADR-0137), so none is
+    // emitted; the human routes' own refusal is the boundary below Full access.
+    expect(
+      buildGatewaySeatbeltCommand(
+        gateway,
+        "/trusted/opencode",
+        ["serve"],
+        "/qualified/apple/git",
+        { ...nativeFilesystem, deniedLoopbackPorts: [1983] },
+        "keiko-native",
+        "loopback-only",
+      ).args[1],
+    ).not.toContain("require-not (remote ip");
+    expect(nativeProfile("inherited")).not.toContain("(deny network-outbound (remote ip");
+  });
+
+  // #4673 M-1/M-2/M-4: no launchd job, no link or clone of a file outside the run's own roots, no
+  // task port of another process, in every network disposition.
+  it("closes launchd, link, clone and task-port escapes in the native profile", () => {
+    for (const egress of ["inherited", "loopback-only"] as const) {
+      const profile = nativeProfile(egress);
+      expect(profile).toContain("(deny job-creation)");
+      expect(profile).toContain(
+        '(deny file-link file-clone)(allow file-link file-clone (subpath "/accepted/workspace") (subpath "/private/state"))',
+      );
+      expect(profile).toContain("(deny signal process-info* mach-priv-task-port mach-task-name)");
+    }
+  });
+
+  it("refuses denied loopback ports that are not distinct TCP ports", () => {
+    for (const deniedLoopbackPorts of [[], [0], [65_536], [1.5], [1983, 1983], [1, 2, 3, 4, 5]])
+      expect(() =>
+        buildGatewaySeatbeltCommand(
+          gateway,
+          "/trusted/opencode",
+          [],
+          "/git",
+          { ...nativeFilesystem, deniedLoopbackPorts },
+          "keiko-native",
+        ),
+      ).toThrow("native-seatbelt-filesystem-invalid");
   });
 
   it("refuses a native profile without a writable filesystem", () => {

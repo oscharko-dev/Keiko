@@ -31,12 +31,14 @@ import {
   parseGatewayConfig,
   toolCallingConfigurationFingerprint,
   type GatewayCallRequest,
+  type GatewayStreamChunk,
   type NormalizedResponse,
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { podFixture, specification, type PodFixture } from "./_requirementSupport.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
 import { createChatToolTurn } from "./chat-tool-runtime.js";
+import { withChatModelProgress, type ChatModelProgress } from "./chat-model-progress.js";
 import { CatalogDispatchFault } from "./tool-catalog/catalogToolErrors.js";
 import { installKnowledgeChatCatalogRuntime } from "./knowledge-chat-catalog.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
@@ -1186,4 +1188,95 @@ it("does not register source authority when catalog preparation fails", async ()
     ),
   ).rejects.toBe(failure);
   expect(register).not.toHaveBeenCalled();
+});
+
+// Codex review 2026-12-12: a tool turn over an admitted MCP catalog reports each model step's own
+// progress, counted where the gateway hears the provider, so the Chat's speed indicator follows the
+// model while a tool round publishes its answer only at its end.
+it("reports each model step of an MCP tool turn as counts only", async () => {
+  const { pod, deps } = await fixture();
+  Object.assign(deps, {
+    chatToolTurnBudget: { maxRuntimeMs: 60_000, maxToolCalls: 10, maxPatchBytes: 0 },
+  });
+  installSemanticExternalCatalog(deps);
+  const accepted = deps.store.admitChatTurn("mcp-progress-owner", {
+    chatId: pod.chatId,
+    role: "user",
+    content: "Check the status.",
+    timestamp: Date.now(),
+    runId: undefined,
+    workflowId: undefined,
+    workflowStatus: undefined,
+    shortResult: undefined,
+    taskType: undefined,
+  });
+  if (accepted.kind !== "admitted") throw new Error("Expected accepted turn");
+  const signal = new AbortController().signal;
+  const turn = await createChatToolTurn(deps, MODEL, accepted.userMessage, signal, "mcp-progress");
+  if (turn === undefined) throw new Error("Expected MCP tool turn");
+  let calls = 0;
+  const provider: NonNullable<ModelPort["callStream"]> = (request) =>
+    (async function* stream(): AsyncIterable<GatewayStreamChunk> {
+      calls += 1;
+      const admission = request.attemptAdmission?.({ promptTokens: 100, maxOutputTokens: 100 });
+      const usage = {
+        requestId: `mcp-progress-${String(calls)}`,
+        promptTokens: 100,
+        completionTokens: 10,
+        latencyMs: 1,
+        costClass: "low" as const,
+      };
+      // What the gateway hears before redaction publishes anything.
+      request.generationObserver?.(calls === 1 ? 12 : 40);
+      await Promise.resolve();
+      const answer: NormalizedResponse = {
+        modelId: MODEL,
+        content: "The status is fine.",
+        finishReason: "stop",
+        toolCalls: [],
+        structuredOutput: null,
+        usage,
+      };
+      admission?.settle(usage, true, "observed");
+      if (calls > 1) {
+        yield { type: "delta", token: answer.content };
+        yield { type: "done", response: answer };
+        return;
+      }
+      if (request.toolCatalog?.kind !== "bound") throw new Error("Expected bound MCP catalog");
+      // The external MCP server's tool, under its opaque canonical id.
+      const entry = request.toolCatalog.projection.tools.find((tool) =>
+        tool.toolRef.canonicalId.startsWith("keiko.mcp."),
+      );
+      if (entry === undefined) throw new Error("Expected the admitted MCP tool");
+      const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
+      yield {
+        type: "done",
+        response: {
+          ...answer,
+          content: "",
+          finishReason: "tool_calls",
+          toolCalls: [bridge.bind({ id: "mcp-status", name: entry.alias, arguments: {} })],
+        },
+      };
+    })();
+  const frames: ChatModelProgress[] = [];
+  const counted = withChatModelProgress(provider, (progress) => {
+    frames.push(progress);
+  });
+  for await (const event of turn.stream(
+    counted,
+    { modelId: MODEL, messages: [{ role: "user", content: "Check the status." }] },
+    signal,
+  )) {
+    if (event.type === "done") break;
+  }
+  expect(calls).toBe(2);
+  expect(frames).toEqual([
+    { step: 1, chars: 0 },
+    { step: 1, chars: 12 },
+    { step: 2, chars: 0 },
+    { step: 2, chars: 40 },
+  ]);
+  expect(JSON.stringify(frames)).not.toContain("status");
 });

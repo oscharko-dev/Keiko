@@ -58,7 +58,7 @@ import { readChatContextStatus } from "./chat-context-status.js";
 import { logChatCompactionSummaryWork } from "./chat-continuity-log.js";
 import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import { GATEWAY_ROUTE_DEADLINE_GRACE_MS } from "./gateway-route-deadline.js";
-import { depsRoot } from "./request-deps-root.js";
+import { depsRoot, derivedSource } from "./request-deps-root.js";
 import { withChatContentPolicy } from "./content-redactor.js";
 
 const UNCONFIGURED_MODEL_SUMMARY_TIMEOUT_MS = 15_000;
@@ -408,7 +408,7 @@ function claimSummaryInput(
   const owner =
     deps.store === root.store &&
     deps.evidenceStore === root.evidenceStore &&
-    deps.modelPortFactory === root.modelPortFactory
+    derivedSource(deps.modelPortFactory) === derivedSource(root.modelPortFactory)
       ? root
       : deps;
   let configurations = pendingSummaryInputs.get(owner);

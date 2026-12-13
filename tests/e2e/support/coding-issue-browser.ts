@@ -2,8 +2,7 @@ import { workspaceStorageArgs } from "./workspace-storage.js";
 import { expect, type Page } from "@playwright/test";
 import { createRequire } from "node:module";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts";
-import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
-import { mintLauncherPairingAttestation } from "@oscharko-dev/keiko-server";
+import { pairBrowserPage } from "./browser-pairing.js";
 import { functionalChatModelId } from "../../../packages/keiko-server/src/test-support/functional-bff-server.js";
 import { activateChatModel } from "./chat-model-activation.js";
 
@@ -16,6 +15,8 @@ export async function openCodingIssueWorkbench(
   },
 ): Promise<void> {
   const { repository, windowId, launcherSecret } = input;
+  // The storage keys and the model activation are human routes: pair first (#4673).
+  await pairBrowserPage(page, launcherSecret);
   await page.addInitScript({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
   await page.addInitScript(
     ({ argument: { root, windowId }, storageKeys }) => {
@@ -41,18 +42,9 @@ export async function openCodingIssueWorkbench(
     await workspaceStorageArgs(page, { root: repository, windowId: windowId }),
   );
   // The journey's model starts inactive, as every chat model of a fresh server does; a person
-  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2). Activate
-  // before minting the pairing claim so the activation never spends the claim's validity window.
+  // activates it in Settings > Models before the Workbench offers Start (ADR-0171 D2).
   await activateChatModel(page.request, functionalChatModelId());
-  const fragment = encodeCodingAppSessionPairingFragment(
-    mintLauncherPairingAttestation({
-      secret: launcherSecret,
-      requestId: `commit-proof-${String(Date.now())}`,
-      issuedAtMs: Date.now(),
-    }),
-  );
-  await page.goto(`/${fragment}`);
-  await expect.poll(() => page.url()).not.toContain("keiko-app-session");
+  await page.goto("/");
   await expect(page.locator('section[aria-label="Coding Workbench"][data-state]')).toBeVisible();
 }
 export async function selectCodingIssueMode(page: Page, mode: CodingWorkbenchMode): Promise<void> {

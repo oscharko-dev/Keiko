@@ -201,9 +201,14 @@ export interface ProductionOpenCodeBackendInput {
   readonly requiresCompleteReasoningHistory?: ((modelId: string) => boolean) | undefined;
   /**
    * ADR-0043 D11-D14 (#3390): the full loopback URL the tool facade rides -- the SAME attested
-   * origin as `gatewayUrl`, at `/api/coding-sidecar/tool` -- never a second listener.
+   * origin as `gatewayUrl` (the runtime loopback port), at `/api/coding-sidecar/tool`.
    */
   readonly toolFacadeUrl: string;
+  /**
+   * ADR-0141: the loopback ports that serve the BFF's human routes (its own, and the dev lane's
+   * public proxy). The native profile denies them, so a run reaches only the runtime port.
+   */
+  readonly humanLoopbackPorts?: readonly number[] | undefined;
   readonly runtimeEvidence: Pick<CodingRuntimeEvidenceAggregator, "observe">;
   readonly gatewayReadiness: Pick<
     OpenCodeGatewayReadinessRegistry,
@@ -1233,6 +1238,7 @@ function safeActivityController(
     },
     observeSubagents: subagentObserver(runId, () => tools.armed, onRuntimeEvent),
     observeAgentModels: agentModelsObserver(runId, () => tools.armed, onRuntimeEvent),
+    observeStartingMcpServers: startingMcpObserver(runId, () => tools.armed, onRuntimeEvent),
     clear: (): void => {
       tools.armed = false;
       tools.binding = undefined;
@@ -1465,6 +1471,28 @@ function subagentObserver(
       occurredAt: new Date().toISOString(),
       kind: "native-subagents-changed",
       activeSubagentCount: count,
+    });
+  };
+}
+
+// How many selected MCP servers are still starting while the run's first prompt waits for their
+// tools: a count alone, published each time it changes, 0 when the wait ends.
+function startingMcpObserver(
+  runId: string,
+  isArmed: () => boolean,
+  onRuntimeEvent: ProductionRuntimeBackendInput["onRuntimeEvent"],
+): (count: number) => void {
+  let sequence = 0;
+  return (count) => {
+    if (!isArmed()) return;
+    onRuntimeEvent({
+      schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
+      // An approved evidence label: an id the contract rejects drops the event before the Workbench.
+      eventId: `event-connector-status-${String(++sequence)}`,
+      runId,
+      occurredAt: new Date().toISOString(),
+      kind: "native-mcp-starting-changed",
+      startingMcpServerCount: count,
     });
   };
 }
@@ -1905,6 +1933,9 @@ function nativeFilesystemFields(
     ...certificateReadFilesField(input, run, macos),
     // The plan agent's private notes take no link that could name a workspace file.
     linkFreeWriteRoots: [openCodePlanDirectory(privateStateRoot)],
+    ...(input.humanLoopbackPorts === undefined || input.humanLoopbackPorts.length === 0
+      ? {}
+      : { deniedLoopbackPorts: input.humanLoopbackPorts }),
   };
 }
 

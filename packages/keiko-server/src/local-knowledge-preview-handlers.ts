@@ -34,6 +34,7 @@ import { previewSessionManagerFor } from "./local-knowledge-preview-session-mana
 import { resolveKnowledgeCitationEditorTarget } from "./local-knowledge-editor-target.js";
 import { logKnowledgeCitationEditorTarget } from "./knowledge-citation-editor-activity.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { watchByteStreamAuthority } from "./sse-write.js";
 
 const MAX_BODY_BYTES = 16_000;
 const PDF_PREVIEW_DRAIN_TIMEOUT_MS = 15_000;
@@ -719,39 +720,80 @@ async function readExpectedChunk(
   }
 }
 
+// What a preview stream delivered: all of the range, or only `bytes` of it before it stopped.
+type PreviewDelivery =
+  { readonly kind: "complete" } | { readonly kind: "interrupted"; readonly bytes: number };
+
+// ADR-0141: the preview stops once the browser session that opened it ends, also mid-drain.
+async function writePreviewChunks(
+  ctx: RouteContext,
+  chunks: readonly Uint8Array[],
+  authorityEnded: () => boolean,
+): Promise<PreviewDelivery> {
+  let bytes = 0;
+  for (const chunk of chunks) {
+    if (authorityEnded() || !(await writeResponseChunk(ctx, chunk))) {
+      return { kind: "interrupted", bytes };
+    }
+    bytes += chunk.byteLength;
+  }
+  ctx.res.end();
+  return { kind: "complete" };
+}
+
+interface PreviewStreamResult {
+  readonly outcome: HandlerOutcome;
+  readonly delivery: PreviewDelivery;
+}
+
+const NOTHING_DELIVERED: PreviewDelivery = { kind: "interrupted", bytes: 0 };
+
+type PreviewChunks = readonly Uint8Array[] | "dehydrated" | "authority-ended";
+
+// Reads the selected range before any header, so a dehydrated source still gets its error; a
+// session that ends meanwhile stops the read at the next chunk.
+async function readPreviewChunks(
+  reader: PdfPreviewSourceReader,
+  range: ParsedPreviewRange,
+  authorityEnded: () => boolean,
+): Promise<PreviewChunks> {
+  const chunks: Uint8Array[] = [];
+  for (let offset = range.start; offset <= range.end; offset += pdfPreviewStreamChunkBytes()) {
+    if (authorityEnded()) return "authority-ended";
+    const length = Math.min(pdfPreviewStreamChunkBytes(), range.end - offset + 1);
+    const chunk = await readExpectedChunk(reader, offset, length);
+    if (chunk === undefined) return "dehydrated";
+    chunks.push(chunk);
+  }
+  return chunks;
+}
+
 async function streamPdfPreview(
   deps: UiHandlerDeps,
   ctx: RouteContext,
   source: PdfCitationPreviewSource,
   range: ParsedPreviewRange,
-): Promise<HandlerOutcome> {
+): Promise<PreviewStreamResult> {
   const contentLength = range.end - range.start + 1;
   if (!tryBeginPdfPreviewStream()) {
-    return previewSourceError("preview-source-unreadable");
+    return refused(previewSourceError("preview-source-unreadable"));
   }
   let reader: PdfPreviewSourceReader | undefined;
+  // Armed before any file work, so the session's end also stops a read in progress.
+  const authority = watchByteStreamAuthority(ctx.req, ctx.res, "pdf-preview", ctx.correlationId);
   try {
     reader = await openPdfPreviewSourceReader(deps, source);
     if (reader === undefined) {
-      return previewSourceError("preview-source-unreadable");
+      return refused(previewSourceError("preview-source-unreadable"));
     }
-    const chunks: Uint8Array[] = [];
-    for (let offset = range.start; offset <= range.end; offset += pdfPreviewStreamChunkBytes()) {
-      const length = Math.min(pdfPreviewStreamChunkBytes(), range.end - offset + 1);
-      const chunk = await readExpectedChunk(reader, offset, length);
-      if (chunk === undefined) {
-        return previewSourceError("source-dehydrated");
-      }
-      chunks.push(chunk);
-    }
+    const chunks = await readPreviewChunks(reader, range, authority.check);
+    if (chunks === "authority-ended") return { outcome: STREAMING, delivery: NOTHING_DELIVERED };
+    if (chunks === "dehydrated") return refused(previewSourceError("source-dehydrated"));
     ctx.res.writeHead(range.status, previewResponseHeaders(source, range, contentLength));
-    for (const chunk of chunks) {
-      const keepGoing = await writeResponseChunk(ctx, chunk);
-      if (!keepGoing) return STREAMING;
-    }
-    ctx.res.end();
-    return STREAMING;
+    const delivery = await writePreviewChunks(ctx, chunks, authority.check);
+    return { outcome: STREAMING, delivery };
   } finally {
+    authority.stop();
     try {
       await reader?.close();
     } catch {
@@ -759,6 +801,10 @@ async function streamPdfPreview(
     }
     endPdfPreviewStream();
   }
+}
+
+function refused(outcome: RouteResult): PreviewStreamResult {
+  return { outcome, delivery: NOTHING_DELIVERED };
 }
 
 function conditionalDocumentResult(
@@ -779,8 +825,9 @@ function emitDocumentAccessAudit(
   deps: UiHandlerDeps,
   source: PdfCitationPreviewSource,
   range: ParsedPreviewRange | undefined,
-  outcome: "failure" | "not-modified" | "success",
+  outcome: "failure" | "interrupted" | "not-modified" | "success",
   reasonCode?: PdfCitationPreviewReasonCode,
+  deliveredBytes?: number,
 ): void {
   const session = openStoreForDeps(deps);
   try {
@@ -794,7 +841,7 @@ function emitDocumentAccessAudit(
         : {
             byteStart: range.start,
             byteEnd: range.end,
-            byteCount: range.end - range.start + 1,
+            byteCount: deliveredBytes ?? range.end - range.start + 1,
           }),
       outcome,
       sourceKind: source.kind,
@@ -846,13 +893,25 @@ async function serveOpenPdfPreviewSession(
     return parsedRange;
   }
   const streamed = await streamPdfPreview(deps, ctx, verified.source, parsedRange);
-  emitDocumentAccessAudit(
-    deps,
-    verified.source,
-    parsedRange,
-    isRouteResult(streamed) ? "failure" : "success",
-  );
-  return streamed;
+  emitStreamAudit(deps, verified.source, parsedRange, streamed);
+  return streamed.outcome;
+}
+
+// A refused range is a failure; a range the session's end cut short is interrupted and counts
+// only the bytes that went out (ADR-0141).
+function emitStreamAudit(
+  deps: UiHandlerDeps,
+  source: PdfCitationPreviewSource,
+  range: ParsedPreviewRange,
+  streamed: PreviewStreamResult,
+): void {
+  if (isRouteResult(streamed.outcome)) {
+    emitDocumentAccessAudit(deps, source, range, "failure");
+  } else if (streamed.delivery.kind === "interrupted") {
+    emitDocumentAccessAudit(deps, source, range, "interrupted", undefined, streamed.delivery.bytes);
+  } else {
+    emitDocumentAccessAudit(deps, source, range, "success");
+  }
 }
 
 export async function handleGetPdfCitationPreviewDocument(

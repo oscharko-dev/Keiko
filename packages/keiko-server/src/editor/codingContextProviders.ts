@@ -921,7 +921,7 @@ async function runMemoryRetrieval(
       ...(signals.embeddingById.size > 0 ? { embeddingById: signals.embeddingById } : {}),
       ...(signals.mmrLambda !== undefined ? { mmrLambda: signals.mmrLambda } : {}),
     },
-    vaultAsQueryPort(vault),
+    vaultAsQueryPort(vault, ctx.correlationId),
   );
 }
 

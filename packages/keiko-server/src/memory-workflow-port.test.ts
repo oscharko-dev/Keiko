@@ -11,8 +11,11 @@ import type {
   WorkflowDefinitionId,
   WorkflowRunId,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import { auditRunIdFor } from "./memory-audit-handler.js";
 import { createWorkflowMemoryPort } from "./memory-workflow-port.js";
+import { createServerLogger, setServerLogger } from "./observability/index.js";
 
 function memoryId(value: string): MemoryId {
   return value as MemoryId;
@@ -130,6 +133,69 @@ describe("createWorkflowMemoryPort", () => {
       initiatorSurface: "workflow",
       matchedMemoryIds: ["mem-project-1"],
     });
+    vault.close();
+  });
+
+  it("attributes the decision details of parallel runs to each run (#4684)", async () => {
+    const { dir, vault } = createVault();
+    cleanup.push(dir);
+    for (const project of ["a", "b"]) {
+      const body = `Project ${project} chose pnpm for installs`;
+      const now = 1_700_000_000_000;
+      vault.insertMemory({
+        id: memoryId(`mem-decision-${project}`),
+        schemaVersion: "1",
+        scope: { kind: "project", projectId: projectId(`/repo-${project}`) },
+        type: "decision",
+        body,
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: body },
+            { key: "reason", value: "it keeps the lockfile small" },
+          ],
+        },
+        provenance: {
+          sourceKind: "system-default",
+          capturedAt: now,
+          confidence: 0.9,
+          sensitivity: "public",
+          evidenceSpan: body,
+        },
+        validity: { validFrom: now },
+        status: "accepted",
+        pinned: false,
+        tags: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      await Promise.all(
+        ["a", "b"].map((project) =>
+          createWorkflowMemoryPort({
+            vault,
+            evidenceStore: createEvidenceStore(),
+            runId: runId(`workbench-run-${project}`),
+            redactString: (value) => value,
+            now: () => 1_710_000_000_000,
+          }).getContextForWorkflow(
+            [{ kind: "project", projectId: projectId(`/repo-${project}`) }],
+            "pnpm installs",
+            2048,
+          ),
+        ),
+      );
+    } finally {
+      resetServerLogger();
+    }
+    const details = sink.events.filter((event) => event.op === "memory.retrieval.decision-details");
+    expect(details.map((event) => event.correlationId).sort()).toEqual([
+      "workbench-run-a",
+      "workbench-run-b",
+    ]);
     vault.close();
   });
 

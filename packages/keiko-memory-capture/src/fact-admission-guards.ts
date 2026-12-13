@@ -148,14 +148,19 @@ function isOwnedAnnouncementTopic(words: readonly string[], form: RuleAnnounceme
   );
 }
 
-function matchesRuleAnnouncement(words: readonly string[], form: RuleAnnouncementForm): boolean {
-  if (!form.opening.every((word, index) => words[index] === word)) return false;
+function afterRuleOpening(
+  words: readonly string[],
+  form: RuleAnnouncementForm,
+): readonly string[] | undefined {
+  if (!form.opening.every((word, index) => words[index] === word)) return;
   const rest = words.slice(form.opening.length);
   const content = rest[0] === form.qualifier ? rest.slice(1) : rest;
-  return (
-    content[0] === form.noun &&
-    (content.length === 1 || isOwnedAnnouncementTopic(content.slice(1), form))
-  );
+  return content[0] === form.noun ? content.slice(1) : undefined;
+}
+
+function matchesRuleAnnouncement(words: readonly string[], form: RuleAnnouncementForm): boolean {
+  const topic = afterRuleOpening(words, form);
+  return topic !== undefined && (topic.length === 0 || isOwnedAnnouncementTopic(topic, form));
 }
 
 // Both word orders express possession. Keep every topic word and restriction for the same
@@ -172,10 +177,7 @@ function announcementWords(text: string): readonly string[] {
 // with an optional owned topic; content after a colon, a restriction or an exception stays intact.
 // The original turn remains available as pronoun context for the next statement.
 export function ruleAnnouncementTopic(evidence: string): readonly string[] | undefined {
-  const text = evidence.trim();
-  let end = text.length;
-  while (end > 0 && isClausePunctuation(text.charAt(end - 1))) end -= 1;
-  const words = announcementWords(text.slice(0, end).trimEnd());
+  const words = announcementWords(trimAnnouncement(evidence));
   const lower = words.map((word) => word.toLowerCase());
   const form = RULE_ANNOUNCEMENT_FORMS.find((item) => matchesRuleAnnouncement(lower, item));
   if (form === undefined) return undefined;
@@ -183,8 +185,165 @@ export function ruleAnnouncementTopic(evidence: string): readonly string[] | und
   return possessive < 0 ? [] : words.slice(possessive);
 }
 
+// "zu meinen Berichten" is a dative plural; a rule about it is stated of "meine Berichte". The
+// possessive turns back to its nominative form directly. The noun does only where its dative plural
+// is its nominative plural ("Rechnungen", "Autos"). Otherwise the nominative comes from the model's
+// own words ("Meine Berichte", "Meine Vorlagen"), checked against the dative. Without the final "n"
+// the dative is either the nominative plural of a noun with an "-e" plural ("Berichte", "Feiertage")
+// or the singular of a noun whose plural is the dative itself ("Vorlage", "Nachricht"). Where the
+// stem's ending tells which (see NOUN_STEM_READINGS), only that nominative is accepted, so neither an
+// echoed dative ("Feiertagen") nor a singular ("Vorlage") passes. Where common nouns of both kinds
+// share the ending ("Berichte" and "Nachrichten", "Regeln" and "Mitteln"), the words cannot tell, so
+// a rule keeps the person's own wording of the topic (see ruleTopicAsSaid). The topic names many
+// things either way, so a rule about it must speak of many (see isDativePluralTopic).
+const DATIVE_PLURAL_POSSESSIVES: Readonly<Record<string, string>> = { meinen: "meine" };
+const UNCHANGED_DATIVE_PLURAL_RE = /(?:ungen|heiten|keiten|schaften|ionen|täten|innen|s)$/u;
+
+// What a stem (the dative without its final "n") is: "plural" for the nominative plural of an "-e"
+// plural, "singular" for a singular whose plural is the dative, "either" where common nouns of both
+// kinds share the ending. The longest matching ending decides; `word` matches only a whole stem or a
+// compound's last part after a hyphen. An ending not listed reads as either.
+type NounStemReading = "plural" | "singular" | "either";
+interface NounStemRule {
+  readonly ending: string;
+  readonly reading: NounStemReading;
+  readonly word?: true;
+}
+const NOUN_STEM_READINGS: readonly NounStemRule[] = [
+  // "Tag" and its compounds ("Feiertage", "Wochentage") beside a few feminine loanwords.
+  { ending: "tage", reading: "plural" },
+  ...["etage", "reportage", "sabotage", "courtage", "stage", "vintage", "gänze"].map(
+    (ending): NounStemRule => ({ ending, reading: "singular", word: true }),
+  ),
+  { ending: "montage", reading: "either", word: true },
+  // Neuter and masculine nouns whose "-e" plural ends like a feminine singular; an umlaut before
+  // "-nze" marks the plural of a masculine noun ("Tänze", "Kränze", "Schwänze"), while "Pflanze",
+  // "Grenze" and "Münze" stay singular.
+  ...[
+    "änze",
+    "mente",
+    "modelle",
+    "duelle",
+    "gestelle",
+    "kartelle",
+    "appelle",
+    "pfade",
+    "grade",
+  ].map((ending): NounStemRule => ({ ending, reading: "plural" })),
+  ...[
+    "age",
+    "abe",
+    "ade",
+    "ize",
+    "nze",
+    "ode",
+    "ette",
+    "elle",
+    "ille",
+    "ose",
+    "ure",
+    "üre",
+    "ie",
+    "ee",
+    "eite",
+    "iste",
+    "ache",
+  ].map((ending): NounStemRule => ({ ending, reading: "singular" })),
+];
+
+function matchesStemRule(stem: string, rule: NounStemRule): boolean {
+  if (rule.word !== true) return stem.endsWith(rule.ending);
+  return stem === rule.ending || stem.endsWith(`-${rule.ending}`);
+}
+
+function nounStemReading(stem: string): NounStemReading {
+  const rules = NOUN_STEM_READINGS.filter((rule) => matchesStemRule(stem, rule));
+  const longest = rules.reduce<NounStemRule | undefined>(
+    (best, rule) => (best === undefined || rule.ending.length > best.ending.length ? rule : best),
+    undefined,
+  );
+  return longest?.reading ?? "either";
+}
+
+function nominativePluralNoun(dative: string, named: string | undefined): string | undefined {
+  const target = dative.normalize("NFC").toLowerCase();
+  if (UNCHANGED_DATIVE_PLURAL_RE.test(target)) return dative;
+  if (named === undefined || !target.endsWith("n")) return undefined;
+  const stem = target.slice(0, -1);
+  const reading = nounStemReading(stem);
+  // Where the words cannot tell, no nominative is taken: see ruleTopicAsSaid.
+  if (reading === "either") return undefined;
+  const nominative = reading === "plural" ? stem : target;
+  return named.normalize("NFC").toLowerCase() === nominative ? named : undefined;
+}
+
+// Whether a dative plural may be the nominative plural itself or the dative of an "-e" plural.
+function leavesNominativeOpen(dative: string): boolean {
+  if (UNCHANGED_DATIVE_PLURAL_RE.test(dative) || !dative.endsWith("n")) return false;
+  return nounStemReading(dative.slice(0, -1)) === "either";
+}
+
+/**
+ * The announced dative plural topic as the person said it ("meinen Berichten") where its words
+ * cannot tell the nominative ("Berichte" or "Nachrichten") and the model named one of the two
+ * readings. A rule about it keeps that wording instead of inventing a nominative or echoing the
+ * dative ("Meine Berichten"). `named` are the words the model wrote for the subject.
+ */
+export function ruleTopicAsSaid(
+  evidence: string,
+  named: readonly string[],
+): readonly string[] | undefined {
+  const topic = ruleAnnouncementTopic(evidence);
+  if (topic === undefined || topic.length < 2 || !isDativePluralTopic(evidence)) return undefined;
+  const dative = (topic.at(-1) ?? "").normalize("NFC").toLowerCase();
+  if (!leavesNominativeOpen(dative)) return undefined;
+  const stem = dative.slice(0, -1);
+  const words = topic.slice(1).map((word) => word.normalize("NFC").toLowerCase());
+  const written = named.map((word) => word.normalize("NFC").toLowerCase());
+  const noun = written[words.length - 1];
+  const sameWords = words.slice(0, -1).every((word, index) => word === written[index]);
+  return sameWords && (noun === stem || noun === dative) ? topic : undefined;
+}
+
+/**
+ * The announced topic in the form a rule about it is stated in: a dative plural ("zu meinen
+ * Berichten") turns into its nominative ("meine Berichte"). `named` is the noun the model wrote for
+ * it, the only source for a nominative the words leave open.
+ */
+export function ruleSubjectTopic(evidence: string, named?: string): readonly string[] | undefined {
+  const topic = ruleAnnouncementTopic(evidence);
+  if (topic === undefined || topic.length < 2) return topic;
+  const owner = DATIVE_PLURAL_POSSESSIVES[topic[0]?.toLowerCase() ?? ""];
+  if (owner === undefined || !isDativePluralTopic(evidence)) return topic;
+  const noun = nominativePluralNoun(topic.at(-1) ?? "", named);
+  return noun === undefined ? undefined : [owner, ...topic.slice(1, -1), noun];
+}
+
+/** Whether the announced topic is a dative plural ("zu meinen Vorlagen"), so it names many things. */
+export function isDativePluralTopic(evidence: string): boolean {
+  const topic = ruleAnnouncementTopic(evidence);
+  if (topic === undefined || topic.length < 2) return false;
+  const words = announcementWords(trimAnnouncement(evidence)).map((word) => word.toLowerCase());
+  return (
+    DATIVE_PLURAL_POSSESSIVES[topic[0]?.toLowerCase() ?? ""] !== undefined &&
+    words[words.length - topic.length - 1] === "zu"
+  );
+}
+
 export function isBareRuleAnnouncement(evidence: string): boolean {
   return ruleAnnouncementTopic(evidence) !== undefined;
+}
+
+export function opensWithRuleAnnouncement(text: string): boolean {
+  const words = announcementWords(trimAnnouncement(text)).map((word) => word.toLowerCase());
+  return RULE_ANNOUNCEMENT_FORMS.some((form) => afterRuleOpening(words, form) !== undefined);
+}
+
+function trimAnnouncement(evidence: string): string {
+  const text = evidence.trim();
+  let end = text.length;
+  while (end > 0 && isClausePunctuation(text.charAt(end - 1))) end -= 1;
+  return text.slice(0, end).trimEnd();
 }
 
 const OWN_SUBJECT = String.raw`(?:ich|i|wir|we|mein\p{L}*|my|unser\p{L}*|our)`;

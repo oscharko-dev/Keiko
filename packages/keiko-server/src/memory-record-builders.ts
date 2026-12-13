@@ -6,6 +6,7 @@ import type {
   MemoryRecord,
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
+import { withOwnDetailSources } from "./memory-learned-facts.js";
 
 export function buildMemoryRecordFromProposal(
   proposalId: MemoryId,
@@ -21,7 +22,7 @@ export function buildMemoryRecordFromProposal(
 ): MemoryRecord | null {
   if (outcome.kind !== "candidate") return null;
   const { proposal } = outcome;
-  return {
+  return withOwnDetailSources({
     id: proposalId,
     schemaVersion: proposal.schemaVersion,
     scope: proposal.scope,
@@ -36,7 +37,7 @@ export function buildMemoryRecordFromProposal(
     pinned: false,
     createdAt: proposal.proposedAt,
     updatedAt: proposal.proposedAt,
-  };
+  });
 }
 
 function scopeLabel(scope: MemoryScope): string {

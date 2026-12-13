@@ -19,10 +19,15 @@ import {
   isFirstPersonTaskRequest,
   isInsideCode,
   isOtherPersonsProposition,
+  opensWithRuleAnnouncement,
   ruleAnnouncementTopic,
+  ruleSubjectTopic,
+  ruleTopicAsSaid,
+  isDativePluralTopic,
   singleQuoteRole,
 } from "./fact-admission-guards.js";
 import { looksLikePersonalIdentifier } from "./secret-patterns.js";
+import { pronounAgreesWithSubject, ruleMayBePlural } from "./rule-antecedent.js";
 
 export const FACT_DROP_REASONS = [
   "no-evidence",
@@ -410,11 +415,20 @@ const PRESENT_STATE_PARTICIPLES: ReadonlySet<string> = new Set([
   "erkannt",
   "entdeckt",
   "gelernt",
+  // "Ich habe mich an Listen gewöhnt" is a habit now.
+  "gewöhnt",
+  "gewoehnt",
 ]);
+
+// Adverbs and adjectives shaped like a participle: "Ich habe mich ganz bewusst für Kork entschieden"
+// is a decision made, not something over.
+const PARTICIPLE_LOOKALIKES: ReadonlySet<string> = new Set(["bewusst", "gezielt"]);
 
 function hasPastParticiple(claim: string): boolean {
   for (const match of claim.matchAll(PAST_PARTICIPLE_RE)) {
-    if (!PRESENT_STATE_PARTICIPLES.has(match[0])) return true;
+    if (!PRESENT_STATE_PARTICIPLES.has(match[0]) && !PARTICIPLE_LOOKALIKES.has(match[0])) {
+      return true;
+    }
   }
   return false;
 }
@@ -533,9 +547,14 @@ const ENGLISH_OTHER_PRONOUN_RE = anyWordPattern(["he", "she", "him", "her", "the
 // The claim ends where its reason, condition or time begins: in "Ich nutze Tabellen, weil sie
 // übersichtlich sind" the "sie" is the tables. "Ich mag, dass sie pünktlich ist" keeps its object.
 // Each alternative starts only at the first of a run of spaces, so a long run stays linear.
+// A condition set off after a claim limits it without being part of what it states: ", unless the
+// budget changes", ", sofern er die Prüfung besteht".
+const CONDITION_CLAUSE_RE =
+  /(?<!\s),\s*(?:unless|provided|providing|so long as|on condition|sofern|solange|vorausgesetzt|es sei denn|außer wenn)(?![\p{L}\p{N}])/iu;
 const CLAIM_END_RES: readonly RegExp[] = [
   /(?<![\s,])[,\s]\s*(?:weil|denn|obwohl|because|although|since)(?![\p{L}\p{N}])/iu,
   /(?<!\s),\s*(?:da|wenn|falls|sobald|as|when|if|while)(?![\p{L}\p{N}])/iu,
+  CONDITION_CLAUSE_RE,
 ];
 // A reason that is someone else's wish, word or taste: "weil Anna es so will", "because they asked".
 // Each language has its own words: English "will" is the future, German "will" a wish.
@@ -1200,7 +1219,7 @@ function isDeniedByPrefix(prefix: string): boolean {
 }
 
 // The part of the evidence that states the claim, without its reason, condition or time.
-function claimClause(evidence: string): string {
+export function claimClause(evidence: string): string {
   const ends = CLAIM_END_RES.map((pattern) => pattern.exec(evidence)?.index ?? evidence.length);
   return evidence.slice(0, Math.min(...ends));
 }
@@ -1561,7 +1580,7 @@ function spanDropReason(evidence: string, text: string): FactDropReason | null {
 // "Sie beginnen immer mit einer Zusammenfassung" after "… meine Berichte": the claim's subject is the
 // person's own thing only when the model's statement names it and the person named exactly that
 // thing as theirs just before. "Diese" and "These" open a noun phrase and stand for nothing.
-const THING_PRONOUN_RE = /\b(?:Sie|Es|They|It)\s+/gu;
+const THING_PRONOUN_RE = /\b(?:sie|es|they|it)\s+/giu;
 
 // The extraction prompt needs the preceding message only when admission could bind a clause to it.
 export function mayResolvePreviousTurn(text: string): boolean {
@@ -1586,51 +1605,111 @@ const SUBJECT_POSSESSIVE: Readonly<Record<string, string>> = {
 interface OwnThing {
   readonly possessive: string;
   readonly noun: string;
+  // The possessive as the person wrote it, which still tells one thing from several.
+  readonly written: string;
 }
 
 function ownThings(earlier: string): ReadonlyMap<string, OwnThing> {
   const things = new Map<string, OwnThing>();
   for (const match of earlier.matchAll(OWN_THING_GLOBAL_RE)) {
-    const possessive = SUBJECT_POSSESSIVE[(match[1] ?? "").toLowerCase()] ?? "";
+    const written = match[1] ?? "";
+    const possessive = SUBJECT_POSSESSIVE[written.toLowerCase()] ?? "";
     const noun = match[2] ?? "";
-    things.set(noun.toLowerCase(), { possessive, noun });
+    things.set(noun.toLowerCase(), { possessive, noun, written });
   }
   return things;
 }
 
 // A rule announcement names exactly one owned topic. Only a model that names its whole
 // multiword subject can resolve the later pronoun. All supplied words come from the two turns.
+// The words the model wrote for the subject, after its possessive or article.
+function namedSubjectWords(body: string): readonly string[] {
+  return body
+    .normalize("NFC")
+    .trim()
+    .replace(/^(?:mein(?:e|em|en|er|es)?|my|die|der|das|the)\s+/iu, "")
+    .split(/\s+/u);
+}
+
 function compoundRuleSubject(body: string, topic: readonly string[]): string | null {
   const [owner, ...words] = topic;
   const possessive = SUBJECT_POSSESSIVE[owner?.toLowerCase() ?? ""];
   if (possessive === undefined || namesOtherPerson(`${possessive} ${words.at(-1) ?? ""}`))
     return null;
-  const named = body
-    .normalize("NFC")
-    .trim()
-    .replace(/^(?:mein(?:e|em|en|er|es)?|my|die|der|das|the)\s+/iu, "")
-    .split(/\s+/u);
+  const named = namedSubjectWords(body);
   return words.every((word, index) => word.toLowerCase() === named[index]?.toLowerCase())
     ? `${possessive} ${words.join(" ")}`
     : null;
 }
 
-// The model must name which of the person's things the pronoun stands for: a pronoun alone may
-// mean anyone, so a kept pronoun never resolves. The noun is taken from the person's own words.
-function referent(body: string, earlier: string): string | null {
-  const topic = ruleAnnouncementTopic(earlier);
-  if (topic !== undefined && topic.length > 2) return compoundRuleSubject(body, topic);
-  const named = LEADING_WORDS_RE.exec(body.normalize("NFC").trim())?.[1];
-  const thing = named === undefined ? undefined : ownThings(earlier).get(named.toLowerCase());
-  return thing === undefined ? null : `${thing.possessive} ${thing.noun}`;
+interface Referent {
+  readonly subject: string;
+  // The person's own words for it, read for grammatical agreement with the pronoun.
+  readonly written: readonly string[];
+  // Where the person's words leave the nominative open, the rule keeps their wording of the topic
+  // and its pronoun ("Zu meinen Berichten: Sie müssen …"); `subject` then only serves the checks.
+  readonly topic?: string;
 }
 
-function resolvedClaim(body: string, evidence: string, context: AdmissionContext): string {
+// A dative plural topic whose nominative the words leave open keeps the person's wording.
+function topicAsSaid(body: string, earlier: string): Referent | null {
+  const topic = ruleTopicAsSaid(earlier, namedSubjectWords(body));
+  if (topic === undefined) return null;
+  const [owner = "", ...words] = topic;
+  const possessive = SUBJECT_POSSESSIVE[owner.toLowerCase()];
+  if (possessive === undefined) return null;
+  return {
+    subject: [possessive, ...words].join(" "),
+    written: [possessive, ...words],
+    topic: `Zu ${topic.join(" ")}:`,
+  };
+}
+
+// The model must name which of the person's things the pronoun stands for: a pronoun alone may
+// mean anyone, so a kept pronoun never resolves. The noun is taken from the person's own words.
+function referent(body: string, earlier: string): Referent | null {
+  const written = ruleAnnouncementTopic(earlier);
+  const topic =
+    written === undefined
+      ? undefined
+      : ruleSubjectTopic(earlier, namedSubjectWords(body)[written.length - 2]);
+  if (topic !== undefined && topic.length >= 2) {
+    const subject = compoundRuleSubject(body, topic);
+    return subject === null ? null : { subject, written: topic };
+  }
+  // An announcement with several possible topics cannot resolve to whichever the model guessed.
+  if (topic === undefined && opensWithRuleAnnouncement(earlier)) return topicAsSaid(body, earlier);
+  const named = LEADING_WORDS_RE.exec(body.normalize("NFC").trim())?.[1];
+  const thing = named === undefined ? undefined : ownThings(earlier).get(named.toLowerCase());
+  return thing === undefined
+    ? null
+    : { subject: `${thing.possessive} ${thing.noun}`, written: [thing.written, thing.noun] };
+}
+
+// The claim as stored, and the claim the checks read: the same, except where a rule keeps the
+// person's wording of its topic before its pronoun.
+interface ResolvedClaim {
+  readonly claim: string;
+  readonly checked: string;
+}
+
+// A pronoun agrees with its referent, and a dative plural topic needs a rule about many.
+function referentAgrees(evidence: string, thing: Referent, earlier: string): boolean {
+  if (!pronounAgreesWithSubject(evidence, thing.written)) return false;
+  return !isDativePluralTopic(earlier) || ruleMayBePlural(evidence);
+}
+
+// A pronoun resolves only to a subject it can refer to, whichever source proposed the claim (#4684).
+function resolvedClaim(body: string, evidence: string, context: AdmissionContext): ResolvedClaim {
+  const unresolved = { claim: evidence, checked: evidence };
   const pronoun = evidence.matchAll(THING_PRONOUN_RE).next().value;
-  const earlier = context.previousUserText?.normalize("NFC");
-  if (pronoun?.index !== 0 || earlier === undefined) return evidence;
+  const earlier = context.previousUserText?.normalize("NFC").trim();
+  // A question announces nothing ("I have a rule for my printer?"), as on the stated-rule path.
+  if (pronoun?.index !== 0 || earlier === undefined || earlier.endsWith("?")) return unresolved;
   const thing = referent(body, earlier);
-  return thing === null ? evidence : `${thing} ${evidence.slice(pronoun[0].length)}`;
+  if (thing === null || !referentAgrees(evidence, thing, earlier)) return unresolved;
+  const checked = `${thing.subject} ${evidence.slice(pronoun[0].length)}`;
+  return { claim: thing.topic === undefined ? checked : `${thing.topic} ${evidence}`, checked };
 }
 
 function dropped(reason: FactDropReason): FactAdmission {
@@ -1665,10 +1744,10 @@ export function admitProposedFact(
     contextDropReason(words, sentence, userText.slice(from, start)) ??
     surroundingDropReason(userText, span, fact.about);
   if (reason !== null) return dropped(reason);
-  const claim = resolvedClaim(fact.body, words, context);
+  const { claim, checked } = resolvedClaim(fact.body, words, context);
   return admittedClaim(
     fact,
-    { claim, evidence: words, opensSentence: start === from },
+    { claim, checked, evidence: words, opensSentence: start === from },
     sentence,
     start - from,
   );
@@ -1761,6 +1840,7 @@ function sentenceCase(claim: string): string {
 
 interface ClaimWords {
   readonly claim: string;
+  readonly checked: string;
   readonly evidence: string;
   // The clause opens its sentence; one from inside it is stored with a capital first letter.
   readonly opensSentence: boolean;
@@ -1789,15 +1869,15 @@ function validityClauseAt(sentence: string, anchor: number): string {
 
 function admittedClaim(
   fact: ProposedFact,
-  { claim, evidence, opensSentence }: ClaimWords,
+  { claim, checked, evidence, opensSentence }: ClaimWords,
   sentence: string,
   anchor: number,
 ): FactAdmission {
   const reason =
-    subjectDropReason(fact.about, claim) ?? polarityDropReason(fact.body.trim(), claim);
+    subjectDropReason(fact.about, checked) ?? polarityDropReason(fact.body.trim(), checked);
   if (reason !== null) return dropped(reason);
   const subject = fact.about.trim().toLowerCase() === "team" ? "team" : "self";
-  const subjectless = subject === "self" && !FIRST_PERSON_RE.test(claim);
+  const subjectless = subject === "self" && !FIRST_PERSON_RE.test(checked);
   return {
     admitted: true,
     sentence,
@@ -1806,6 +1886,6 @@ function admittedClaim(
     claim: opensSentence ? withoutTrailingMarks(claim) : sentenceCase(withoutTrailingMarks(claim)),
     subject,
     subjectless,
-    confidence: derivedConfidence(fact.body, claim, subjectless),
+    confidence: derivedConfidence(fact.body, checked, subjectless),
   };
 }

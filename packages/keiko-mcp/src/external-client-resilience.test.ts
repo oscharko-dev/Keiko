@@ -10,8 +10,14 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
-import { connectExternalMcp } from "./external-client.js";
-import { ManagedMcpError } from "./definitions.js";
+import {
+  connectExternalMcp,
+  MCP_EXTERNAL_CALL_IDLE_MS,
+  MCP_EXTERNAL_CONNECT_TIMEOUT_MS,
+  MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS,
+  MCP_EXTERNAL_LIST_TIMEOUT_MS,
+} from "./external-client.js";
+import { isLocalDeadlineError, ManagedMcpError } from "./definitions.js";
 
 /**
  * Hermetic resilience fixtures. The server is an in-process MCP handler behind an injected `fetch`,
@@ -242,6 +248,101 @@ describe("failure before the tools/call frame is effect-free (finding 1)", () =>
   });
 });
 
+describe("declaration queue (Codex review 2026-12-12)", () => {
+  // A call that waits behind other calls' declaration checks has its own bounded admission phase:
+  // the wait ends as a typed deadline with no effect, before its own check or execution starts.
+  it("ends a call that waited too long behind other declaration checks, with no effect", async () => {
+    let lists = 0;
+    const f = fixture({
+      intercept: (rpc, request) => {
+        if (rpc.method !== "tools/list" || ++lists === 1) return undefined;
+        return stalled(request);
+      },
+    });
+    const connection = await f.connect();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ahead =
+      Math.ceil(MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS / MCP_EXTERNAL_LIST_TIMEOUT_MS) + 1;
+    const blocked = Array.from({ length: ahead }, () =>
+      rejection(connection.call("work", {}, context())),
+    );
+    const last = rejection(connection.call("work", {}, context()));
+    await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS + 1);
+    const queued = await last;
+    expect(queued).toMatchObject({ reason: "deadline-exceeded", effect: "none" });
+    // Codex review #10: a deadline spent in Keiko's own queue is no evidence that the server hangs.
+    expect(isLocalDeadlineError(queued)).toBe(true);
+    // It never sent a listing of its own: every listing so far belongs to a call ahead of it.
+    expect(lists - 1).toBeLessThanOrEqual(ahead);
+    await vi.advanceTimersByTimeAsync(ahead * MCP_EXTERNAL_LIST_TIMEOUT_MS + 1);
+    const errors = await Promise.all(blocked);
+    for (const error of errors)
+      expect(error).toMatchObject({ reason: "deadline-exceeded", effect: "none" });
+    // The first queued call asked the server, which let its listing deadline pass.
+    expect(isLocalDeadlineError(errors[0])).toBe(false);
+    expect(f.frames).not.toContain("tools/call");
+  });
+});
+
+// CodeRabbit review 2026-12-12: the SDK applies a listing timeout to each page, and Keiko reads up
+// to four pages. One deadline covers the whole re-listing, so the call's descriptor (queue + one
+// listing + execution) always outlasts the client's own allowances.
+describe("a paginated declaration check has one deadline", () => {
+  interface ListFrame {
+    id?: unknown;
+    result: { tools: unknown[]; nextCursor?: string };
+  }
+  // Serves the server's real listing as four pages, each `delayMs` late: the first page carries
+  // the tools, the rest are empty, so the complete listing equals the admitted catalog.
+  function pagedListing(delayMs: number): {
+    readonly fixture: Fixture;
+    readonly lists: () => number;
+  } {
+    let lists = 0;
+    let first: ListFrame | undefined;
+    const f = fixture({
+      intercept: async (rpc, _request, forward) => {
+        if (rpc.method !== "tools/list" || ++lists === 1) return undefined;
+        const pageIndex = (lists - 2) % 4;
+        if (pageIndex === 0) first = (await (await forward()).json()) as ListFrame;
+        if (first === undefined) throw new TypeError("Expected the first page");
+        const frame = structuredClone(first);
+        frame.id = rpc.id;
+        if (pageIndex > 0) frame.result.tools = [];
+        if (pageIndex < 3) frame.result.nextCursor = `page-${String(pageIndex + 2)}`;
+        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+        return Response.json(frame);
+      },
+    });
+    return { fixture: f, lists: () => lists };
+  }
+
+  it("ends a slow four-page re-listing at one listing deadline, with no effect", async () => {
+    const { fixture: f, lists } = pagedListing(25_000);
+    const connection = await f.connect();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = rejection(connection.call("work", {}, context()));
+    // Past all four pages: without one deadline the listing would complete and the call answer.
+    await vi.advanceTimersByTimeAsync(4 * 25_000 + 1);
+    const error = await pending;
+    expect(error).toMatchObject({ reason: "deadline-exceeded", effect: "none" });
+    // The server let the deadline pass: remote evidence, unlike a wait in Keiko's own queue.
+    expect(isLocalDeadlineError(error)).toBe(false);
+    expect(lists() - 1).toBeLessThan(4);
+    expect(f.frames).not.toContain("tools/call");
+  });
+
+  it("still answers a paginated re-listing that fits the one deadline", async () => {
+    const { fixture: f, lists } = pagedListing(1_000);
+    const connection = await f.connect();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = connection.call("work", {}, context());
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toMatchObject({ content: [{ text: "ok" }] });
+    expect(lists() - 1).toBe(4);
+  });
+});
+
 describe("catalog drift does not cancel dispatched calls (finding 2)", () => {
   it("keeps an equivalent catalog live when the provider reorders tools", async () => {
     let lists = 0;
@@ -396,8 +497,38 @@ describe("closed failure reasons and the call's own budget (findings 6 and 7)", 
     await vi.waitFor(() => {
       expect(f.frames).toContain("tools/call");
     });
-    await vi.advanceTimersByTimeAsync(30_001);
+    await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_CALL_IDLE_MS + 1);
     expect((await pending).reason).toBe("deadline-exceeded");
+  });
+
+  // Owner decision 2026-12-12: a customer's MCP server (Confluence, a database) can stay silent
+  // for many minutes at peak hours. Keiko keeps waiting while the connection lives.
+  it("keeps waiting for a server that stays silent for ten minutes and then answers", async () => {
+    let answer: (() => void) | undefined;
+    const f = fixture({
+      intercept: async (rpc, request, forward) => {
+        if (rpc.method !== "tools/call") return undefined;
+        const real = await forward();
+        return new Promise<Response>((resolve, reject) => {
+          request.signal.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          });
+          answer = (): void => {
+            resolve(real);
+          };
+        });
+      },
+    });
+    const connection = await f.connect();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const pending = connection.call("work", {}, context());
+    await vi.waitFor(() => {
+      expect(answer).toBeDefined();
+    });
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    answer?.();
+    expect(await pending).toMatchObject({ content: [{ text: "ok" }] });
+    expect(MCP_EXTERNAL_CALL_IDLE_MS).toBeGreaterThan(10 * 60_000);
   });
 
   it("lets progress notifications extend the idle budget up to the hard cap", async () => {
@@ -491,9 +622,35 @@ describe("a failed connect names its cause (finding 6)", () => {
       () => undefined,
       (reason: unknown) => reason,
     );
-    await vi.advanceTimersByTimeAsync(30_001);
+    await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_CONNECT_TIMEOUT_MS + 1);
     expect(await attempt).toMatchObject({ reason: "deadline-exceeded" });
     expect(connectFailures(f)).toContain("deadline-exceeded/timeout");
+  });
+
+  it("bounds the handshake and the first listing by one connect deadline", async () => {
+    const handshakeMs = MCP_EXTERNAL_CONNECT_TIMEOUT_MS - 20_000;
+    const f = fixture({
+      intercept: async (rpc, request, forward) => {
+        if (rpc.method === "tools/list") return stalled(request);
+        // The handshake is `server/discover` (or `initialize` on an older protocol revision).
+        if (rpc.method !== "server/discover" && rpc.method !== "initialize") return undefined;
+        await new Promise<void>((resolve) => setTimeout(resolve, handshakeMs));
+        return forward();
+      },
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let settled = false;
+    const attempt = f.connect().then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    void attempt.finally(() => {
+      settled = true;
+    });
+    // One phase deadline per step would keep the listing open until handshake + 120 s.
+    await vi.advanceTimersByTimeAsync(MCP_EXTERNAL_CONNECT_TIMEOUT_MS + 1);
+    expect(settled).toBe(true);
+    expect(await attempt).toMatchObject({ reason: "deadline-exceeded" });
   });
 
   it("names an aborted attempt as aborted", async () => {

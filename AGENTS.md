@@ -110,6 +110,10 @@ before you change that area.
 - **Ordinary Editor (2026-10-03):** the Editor is a human-operated file editor; its agent surfaces
   are retired and must not come back (ADR-0061). Files/Editor folder selections use the
   `coding-repository` binding, and a Files title never names a different root than its tree shows.
+- **Slow gateways and MCP servers (2026-12-12):** Keiko keeps waiting while a connection is alive;
+  retries only retryable, pre-content failures with `Retry-After`; MCP calls wait 15 min of silence;
+  OpenCode is tuned only through its public config; a calm wait notice and a speed indicator show
+  the state, never an alarm.
 - **No prompt-token cap (2026-11-11):** never reintroduce a cumulative prompt-token allowance;
   cost control is the Model Gateway spend ceiling (ADR-0137, #4346).
 - **Work-ending limits (2026-11-24):** Keiko runs on the customer's own models, so a fixed bound
@@ -129,6 +133,9 @@ before you change that area.
 - **Workspace zoom in the header, no launcher (2026-11-30):** the canvas fills its frame; the
   workspace zoom sits in the header; no "New window" button or launcher palette; windows open from
   the left rail (New chat, Files, then the histories).
+- **Parallel sessions (2026-12-12):** up to `KEIKO_PARALLEL_SESSION_LIMIT` (default 5) Chats and
+  Coding Workbenches are open at once, each Workbench an independent per-slot copy of the run stack;
+  a limit reached shows a notice, never a silent refusal (ADR-0137, ADR-0187).
 - **Knowledge Pods (2026-11-04):** local storage, no sharing roadmap or placeholders; the create
   dialog asks only for a name.
 - **Memory logic stays out of the chat path (2026-12-05):** new memory logic goes into the

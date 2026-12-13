@@ -6,7 +6,8 @@ import { Socket } from "node:net";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import type { ServerDiagnosticRecord } from "./diagnostics-log.js";
 import type { CodingWorkbenchMode, NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type {
   ConversationId,
@@ -28,6 +29,7 @@ import {
   planMemoryMaintenance,
   type MemoryMaintenancePlan,
 } from "@oscharko-dev/keiko-memory-governance";
+import { retrieveMemoryContext } from "@oscharko-dev/keiko-memory-retrieval";
 import {
   createMemoryVault,
   type MemoryForgottenStatement,
@@ -51,12 +53,15 @@ import {
   conversationMemoryScopes,
   type ConversationMemoryRuntimeContext,
 } from "./memory-conversation-context.js";
+import { withRetainedFactState } from "./memory-learned-facts.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
 import {
   MEMORY_LEARN_CHANGE_BASES,
+  MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES,
   MEMORY_LEARN_DROP_REASONS,
   MEMORY_LEARN_RELATION_LABELS,
+  type ConfirmingSourceOutcome,
 } from "./memory-learned-facts-log.js";
 import { captureSalientFromTurn, learnStoredTurn } from "./memory-salience.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -242,6 +247,42 @@ function fillComparisonWindow(vault: MemoryVaultStore, older: MemoryRecord): voi
     });
   }
 }
+
+describe("a decision detail the Vault cannot store (#4684)", () => {
+  it.each([
+    [
+      "I chose ash over oak",
+      " because it stays\fstraight",
+      "I chose cork over slate",
+      " because it absorbs echoes",
+    ],
+    [
+      "Ich wähle Esche statt Eiche",
+      ", weil sie\fgerade bleibt",
+      "Ich wähle Kork statt Schiefer",
+      ", weil er den Schall dämpft",
+    ],
+  ])(
+    "learns both decisions and leaves out the invalid reason (%s)",
+    async (first, badReason, second, reason) => {
+      const vault = makeVault();
+      const ctx = context();
+      const content = `${first}${badReason}. ${second}${reason}.`;
+      await sourceLearner(vault, ctx, content, "control-character-reason")([]);
+      const stored = recordsWith(vault, ctx, "accepted");
+      expect(stored.map((record) => record.body).sort()).toEqual([first, second].sort());
+      const firstRecord = stored.find((record) => record.body === first);
+      expect(JSON.stringify(firstRecord?.payload ?? null)).not.toContain("\f");
+      const secondRecord = stored.find((record) => record.body === second);
+      expect(secondRecord?.payload).toMatchObject({
+        entries: [
+          { key: "decision" },
+          { key: "reason", value: reason.replace(/^,? ?(?:because|weil) /u, "") },
+        ],
+      });
+    },
+  );
+});
 
 describe("durable source replay identity", () => {
   it("keeps a replay unique after its fact leaves the comparison window", async () => {
@@ -1109,6 +1150,44 @@ describe("what a pronoun and a team's decision become", () => {
     expect(liveBodies(vault, ctx)).toEqual([body]);
   });
 
+  it.each([
+    [
+      "I have a new rule for my invoices.",
+      "They must show the currency",
+      "My invoices must show the currency",
+    ],
+    [
+      "Für meine Rechnungen habe ich eine neue Regel.",
+      "Sie müssen die Währung ausweisen",
+      "Meine Rechnungen müssen die Währung ausweisen",
+    ],
+  ])(
+    "learns an unresolved rule after a marked user turn and keeps it once on replay (%s)",
+    async (topic, evidence, body) => {
+      const vault = makeVault();
+      const base = context();
+      const deps = makeDeps(vault, [{ body: evidence, evidence, type: "procedural" }]);
+      deps.store.createProject(base.projectId, "Fixture");
+      const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
+      const ctx = { ...base, conversationId: chatId as ConversationId };
+      const previous = userMessage(deps, chatId, topic, 1);
+      const current = userMessage(deps, chatId, `${evidence}.`, 2);
+      const request = {
+        content: current.content,
+        sourceMessageId: current.id,
+        memory: { enabled: true },
+      };
+      await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+      expect(liveBodies(vault, ctx)).toEqual([]);
+      expect(deps.store.memoryLearning?.markMessage(previous.id, { surface: "desktop" })).toBe(
+        true,
+      );
+      await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+      await captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+      expect(liveBodies(vault, ctx)).toEqual([body]);
+    },
+  );
+
   it("stores a team's decision in the project", async () => {
     const vault = makeVault();
     const ctx = context();
@@ -1118,6 +1197,193 @@ describe("what a pronoun and a team's decision become", () => {
     expect(recordsWith(vault, ctx, "accepted").map((record) => record.scope.kind)).toEqual([
       "project",
     ]);
+  });
+
+  async function decideThenExplain(
+    decision: string,
+    explanation: string,
+    secondTurn: (decision: string, explanation: string) => readonly ScriptedItem[],
+  ): Promise<{ vault: MemoryVaultStore; ctx: ConversationMemoryRuntimeContext }> {
+    const vault = makeVault();
+    const base = context();
+    let items: readonly ScriptedItem[] = [{ body: decision, evidence: decision, type: "decision" }];
+    const deps = {
+      ...makeDeps(vault, []),
+      modelPortFactory: (): ModelPort => scriptedModel(items),
+    };
+    deps.store.createProject(base.projectId, "Fixture");
+    const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
+    const ctx = { ...base, conversationId: chatId as ConversationId };
+    const turns = [`${decision}.`, explanation].map((content, index) => {
+      const message = userMessage(deps, chatId, content, index + 1);
+      deps.store.memoryLearning?.markMessage(message.id, { surface: "desktop" });
+      return message;
+    });
+    for (const [index, message] of turns.entries()) {
+      if (index === 1) items = secondTurn(decision, explanation);
+      await captureSalientFromTurn(
+        deps,
+        { content: message.content, sourceMessageId: message.id, memory: { enabled: true } },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    }
+    return { vault, ctx };
+  }
+
+  const reasonTurns = [
+    ["I chose cork for the walls", "Because it absorbs echoes.", "it absorbs echoes"],
+    ["I chose cork for the walls", "The reason is that it absorbs echoes.", "it absorbs echoes"],
+    ["Ich wähle Kork für die Wände", "Weil er Echos schluckt.", "er Echos schluckt"],
+    ["Ich wähle Kork für die Wände", "Der Grund ist, dass er Echos schluckt.", "er Echos schluckt"],
+  ] as const;
+  // What a model may answer for the reason alone: nothing, or the reason as an update of the decision.
+  const modelAnswers = [
+    ["nothing", (): readonly ScriptedItem[] => []],
+    [
+      "an update",
+      (decision: string, explanation: string): readonly ScriptedItem[] => [
+        {
+          body: `${decision} because of the acoustics`,
+          evidence: explanation.slice(0, -1),
+          type: "decision",
+          relation: "update",
+          related: 1,
+        },
+      ],
+    ],
+  ] as const;
+
+  it.each(
+    reasonTurns.flatMap((turn) => modelAnswers.map((answer) => [...turn, ...answer] as const)),
+  )(
+    "adds the reason given in the next message to the decision before it (%s / %s / %s / model: %s)",
+    async (decision, explanation, reason, _model, answer) => {
+      const { vault, ctx } = await decideThenExplain(decision, explanation, answer);
+      const [stored, ...others] = recordsWith(vault, ctx, "accepted");
+      expect(others).toEqual([]);
+      expect(stored?.body).toBe(decision);
+      expect(stored?.payload).toEqual({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: decision },
+          { key: "reason", value: reason },
+        ],
+      });
+      const [first, second] = stored?.provenance.sourceMessageIds ?? [];
+      expect(stored?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: second },
+      ]);
+      expect([first, second].every((id) => typeof id === "string")).toBe(true);
+      expect(recordsWith(vault, ctx, "superseded")).toHaveLength(1);
+    },
+  );
+
+  // A lab trace of a decision said again with its reason: the model split the message into the
+  // decision, called the "same" as the stored one and labelled the person's or a team's, and the
+  // reason as a team's fact.
+  const restatedAnswers = [
+    ["nothing", (): readonly ScriptedItem[] => []],
+    ...(["self", "team"] as const).map(
+      (about) =>
+        [
+          `the decision about ${about}`,
+          (decision: string, explanation: string): readonly ScriptedItem[] => [
+            {
+              body: explanation.split(/,? (?:because|weil) /u)[0] ?? explanation,
+              evidence: explanation.split(/,? (?:because|weil) /u)[0] ?? explanation,
+              about,
+              type: "decision",
+              relation: "same",
+              related: 1,
+            },
+            { body: `${decision} is quiet`, evidence: explanation.slice(0, -1), about: "team" },
+          ],
+        ] as const,
+    ),
+  ] as const;
+  const restatedTurns = [
+    [
+      "I chose cork for the walls",
+      "I keep cork for the walls because it absorbs echoes.",
+      "it absorbs echoes",
+    ],
+    [
+      "Ich wähle Kork für die Wände",
+      "Ich bleibe bei Kork für die Wände, weil er Echos schluckt.",
+      "er Echos schluckt",
+    ],
+  ] as const;
+
+  it.each(
+    restatedTurns.flatMap((turn) => restatedAnswers.map((answer) => [...turn, ...answer] as const)),
+  )(
+    "adds the reason of a decision said again in other words (%s / %s / %s / model: %s)",
+    async (decision, explanation, reason, _model, answer) => {
+      const { vault, ctx } = await decideThenExplain(decision, explanation, answer);
+      const [stored, ...others] = recordsWith(vault, ctx, "accepted");
+      expect(others).toEqual([]);
+      expect(stored?.payload).toEqual({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: decision },
+          { key: "reason", value: reason },
+        ],
+      });
+      const second = stored?.provenance.sourceMessageIds?.[1];
+      expect(stored?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: second },
+      ]);
+    },
+  );
+
+  it.each([
+    ["I chose cork for the walls", "Because it was on sale, I chose oak for the floor."],
+    ["I chose cork for the walls", "Because of you?"],
+    ["I chose cork for the walls", "Cork because it absorbs echoes."],
+    ["Ich wähle Kork für die Wände", "Weil es billig war, habe ich Eiche gewählt."],
+    ["Ich wähle Kork für die Wände", "Da habe ich noch nichts gekauft."],
+  ])(
+    "keeps a decision as it is when the next message is not only its reason (%s / %s)",
+    async (decision, explanation) => {
+      const { vault, ctx } = await decideThenExplain(decision, explanation, () => []);
+      const live = recordsWith(vault, ctx, "accepted").filter((record) => record.body === decision);
+      expect(live.map((record) => record.payload ?? null)).toEqual([null]);
+      expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
+    },
+  );
+
+  it("ties a reason only to the one decision the previous message states", async () => {
+    const vault = makeVault();
+    const base = context();
+    const pair = "I chose cork for the walls and I chose oak for the floor";
+    let items: readonly ScriptedItem[] = [
+      { body: "I chose cork for the walls", type: "decision" },
+      { body: "I chose oak for the floor", type: "decision" },
+    ];
+    const deps = {
+      ...makeDeps(vault, []),
+      modelPortFactory: (): ModelPort => scriptedModel(items),
+    };
+    deps.store.createProject(base.projectId, "Fixture");
+    const chatId = deps.store.createChat(base.projectId, "Fixture", "gpt-test").id;
+    const ctx = { ...base, conversationId: chatId as ConversationId };
+    for (const [index, content] of [`${pair}.`, "Because it is quiet."].entries()) {
+      const message = userMessage(deps, chatId, content, index + 1);
+      deps.store.memoryLearning?.markMessage(message.id, { surface: "desktop" });
+      if (index === 1) items = [];
+      await captureSalientFromTurn(
+        deps,
+        { content, sourceMessageId: message.id, memory: { enabled: true } },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    }
+    const stored = recordsWith(vault, ctx, "accepted");
+    expect(stored).toHaveLength(2);
+    expect(stored.map((record) => record.payload ?? null)).toEqual([null, null]);
   });
 });
 
@@ -1246,6 +1512,983 @@ describe("a replacement that cannot complete", () => {
 });
 
 describe("learning leaves body-free evidence", () => {
+  it("counts reasons retained with related decisions without recording their words", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const vault = makeVault();
+    const first = "I chose cork for the walls";
+    const second = "I chose slate for the floor";
+    const correlationId = "reason-capture-fixture";
+    await captureSalientFromTurn(
+      makeDeps(
+        vault,
+        [first, second].map((claim) => ({ ...stated(claim), type: "decision" })),
+      ),
+      {
+        content: `${first} because it absorbs echoes; ${second} because it handles spills.`,
+        memory: { enabled: true },
+      },
+      context(),
+      "gpt-test",
+      "ok",
+      "desktop",
+      correlationId,
+    );
+
+    const event = sink.events.find((line) => line.op === "memory.learn.extraction");
+    if (event === undefined) throw new Error("expected an extraction line");
+    expect(event).toMatchObject({ correlationId });
+    expect(event.errorKind).toBeUndefined();
+    const line = formatActivityLogProofLine(event);
+    // The model proposed both decisions; the stated text only completes their evidence, so both
+    // count as the model's and none as a fallback-only fact (#4684).
+    const proof = expectActivityLogProof("memory.learn.extraction.line", line);
+    expect(proof).toMatchObject({ admittedCount: 2, decisionReasonCount: 2 });
+    expect(proof).not.toHaveProperty("statedFactCount");
+    expect(line).not.toContain("absorbs echoes");
+    expect(line).not.toContain("handles spills");
+  });
+
+  it("reports rendered decision details without recording the reason", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const vault = makeVault();
+    const ctx = context();
+    const body = "I chose cork for the walls";
+    const reason = "it absorbs echoes";
+    await say(vault, ctx, `${body} because ${reason}.`, [{ ...stated(body), type: "decision" }]);
+    const request = {
+      content: "Why did I choose cork?",
+      memory: { enabled: true, budgetTokens: 200, context: {} },
+    } as unknown as SendDesktopChatRequest;
+    const correlationId = "decision-recall-fixture";
+    const result = await buildMemoryResult(
+      request,
+      makeDeps(vault, []),
+      ctx,
+      undefined,
+      correlationId,
+    );
+    expect(suppliedMemoryText(result)).toContain(reason);
+    const event = sink.events.find((line) => line.op === "memory.retrieval.decision-details");
+    if (event === undefined) throw new Error("expected a retrieval line");
+    expect(event.correlationId).toBe(correlationId);
+    expect(event.errorKind).toBeUndefined();
+    const line = formatActivityLogProofLine(event);
+    expect(expectActivityLogProof("memory.retrieval.decision-details.line", line)).toMatchObject({
+      count: 1,
+    });
+    expect(line).not.toContain(reason);
+  });
+
+  it.each([
+    ["I chose cork for the walls", "the supplier quote is confidential", "Why did I choose cork?"],
+    ["Ich wähle Kork für die Wände", "das Angebot vertraulich ist", "Warum habe ich Kork gewählt?"],
+  ])(
+    "keeps a stored reason more sensitive than its record out of recall (%s)",
+    async (body, reason, question) => {
+      const vault = makeVault();
+      const ctx = context();
+      await say(vault, ctx, `${body}, weil es leicht ist; ${body} because it is light.`, [
+        { ...stated(body), type: "decision" },
+      ]);
+      const [learned] = recordsWith(vault, ctx, "accepted");
+      if (learned === undefined) throw new Error("expected a learned decision");
+      expect(learned.provenance.sensitivity).toBe("public");
+      // A record learned before details were classified keeps its public label.
+      vault.updateMemory(
+        learned.id,
+        {
+          payload: {
+            kind: "key-value",
+            entries: [
+              { key: "decision", value: learned.body },
+              { key: "reason", value: reason },
+            ],
+          },
+        },
+        learned.updatedAt + 1,
+      );
+      const request = {
+        content: question,
+        memory: { enabled: true, budgetTokens: 200, context: {} },
+      } as unknown as SendDesktopChatRequest;
+      const result = await buildMemoryResult(request, makeDeps(vault, []), ctx);
+      expect(suppliedMemoryText(result)).toContain(learned.body);
+      expect(suppliedMemoryText(result)).not.toContain(reason);
+      // The learner compares known details itself and never shows them to the model.
+      const prompts: string[] = [];
+      const model = scriptedModel([]);
+      const deps = {
+        ...makeDeps(vault, []),
+        modelPortFactory: (): ModelPort => ({
+          call: (call, signal): Promise<NormalizedResponse> => {
+            prompts.push(JSON.stringify(call.messages));
+            return model.call(call, signal);
+          },
+        }),
+      };
+      await captureSalientFromTurn(
+        deps,
+        { content: question, memory: { enabled: true } },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+      expect(prompts.join("\n")).toContain(learned.body);
+      expect(prompts.join("\n")).not.toContain(reason);
+    },
+  );
+
+  it.each([
+    {
+      choice: "I chose ash",
+      reasoned: "I chose ash because it stays straight.",
+      reason: "it stays straight",
+      compared: "I compared oak and ash for the handles. I chose ash.",
+      comparison: "I compared oak and ash for the handles",
+    },
+    {
+      choice: "Ich wähle Esche",
+      reasoned: "Ich wähle Esche, weil sie gerade bleibt.",
+      reason: "sie gerade bleibt",
+      compared: "Ich habe Eiche und Esche für die Griffe verglichen. Ich wähle Esche.",
+      comparison: "Ich habe Eiche und Esche für die Griffe verglichen",
+    },
+  ])("adds newly stated details to a known decision ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    const decision = { ...stated(row.choice), type: "decision" };
+    await say(vault, ctx, `${row.choice}.`, [decision]);
+    expect(recordsWith(vault, ctx, "accepted").map((record) => record.payload)).toEqual([
+      undefined,
+    ]);
+    const detailsOf = (): readonly unknown[] =>
+      recordsWith(vault, ctx, "accepted").map((record) => record.payload);
+
+    await say(vault, ctx, row.reasoned, [decision]);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(detailsOf()).toEqual([
+      {
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: row.choice },
+          { key: "reason", value: row.reason },
+        ],
+      },
+    ]);
+
+    // A later comparison joins the reason already known instead of replacing it.
+    await say(vault, ctx, row.compared, []);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(detailsOf()).toEqual([
+      {
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: row.choice },
+          { key: "reason", value: row.reason },
+          { key: "comparison", value: row.comparison },
+        ],
+      },
+    ]);
+
+    // Saying it again with nothing new only confirms it.
+    const before = recordsWith(vault, ctx, "accepted").map((record) => record.id);
+    await say(vault, ctx, row.reasoned, [decision]);
+    expect(recordsWith(vault, ctx, "accepted").map((record) => record.id)).toEqual(before);
+  });
+
+  it.each([
+    {
+      choice: "I chose ash",
+      reasoned: "I chose ash because it stays straight.",
+      reason: "it stays straight",
+      badReason: "I compared oak and ash for the handles. I chose ash because it\fbends.",
+      comparison: "I compared oak and ash for the handles",
+    },
+    {
+      choice: "Ich wähle Esche",
+      reasoned: "Ich wähle Esche, weil sie gerade bleibt.",
+      reason: "sie gerade bleibt",
+      badReason:
+        "Ich habe Eiche und Esche für die Griffe verglichen. Ich wähle Esche, weil sie\fbiegt.",
+      comparison: "Ich habe Eiche und Esche für die Griffe verglichen",
+    },
+  ])("keeps what the person set on a decision that gains details ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    const decision = { ...stated(row.choice), type: "decision" };
+    await say(vault, ctx, `${row.choice}.`, [decision]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected a learned decision");
+    const validUntil = first.validity.validFrom + 30 * 24 * 60 * 60 * 1000;
+    vault.updateMemory(
+      first.id,
+      {
+        pinned: true,
+        tags: ["workshop"],
+        validity: { ...first.validity, validUntil },
+      },
+      first.updatedAt + 1,
+    );
+
+    await say(vault, ctx, row.reasoned, [decision]);
+    const [reasoned] = recordsWith(vault, ctx, "accepted");
+    expect(reasoned?.id).not.toBe(first.id);
+    expect(reasoned).toMatchObject({
+      pinned: true,
+      tags: ["workshop"],
+      validity: { validUntil },
+    });
+    expect(reasoned?.payload).toMatchObject({
+      entries: [{}, { key: "reason", value: row.reason }],
+    });
+
+    // A comparison with an invalid new reason keeps the stored reason.
+    await say(vault, ctx, row.badReason, []);
+    const [compared] = recordsWith(vault, ctx, "accepted");
+    expect(compared?.id).not.toBe(reasoned?.id);
+    expect(compared?.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: row.choice },
+        { key: "reason", value: row.reason },
+        { key: "comparison", value: row.comparison },
+      ],
+    });
+    expect(compared).toMatchObject({ pinned: true, tags: ["workshop"], validity: { validUntil } });
+  });
+
+  it.each([
+    ["Ich arbeite bei Acme", "Ich arbeite bei Acme bis Dezember 2027."],
+    ["I work at Acme", "I work at Acme until December 2027."],
+  ])("keeps the pin and tags of a fact restated with an end date (%s)", async (fact, bounded) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, fact, [stated(fact)]);
+    const [original] = recordsWith(vault, ctx, "accepted");
+    if (original === undefined) throw new Error("expected a learned fact");
+    vault.updateMemory(original.id, { pinned: true, tags: ["work"] }, original.updatedAt + 1);
+
+    const repeat = { body: fact, evidence: fact, relation: "update", related: 1 } as const;
+    await say(vault, ctx, bounded, [repeat]);
+    const [restated] = recordsWith(vault, ctx, "accepted");
+    expect(restated?.id).not.toBe(original.id);
+    expect(new Date(restated?.validity.validUntil ?? 0).getUTCFullYear()).toBe(2027);
+    expect(restated).toMatchObject({ pinned: true, tags: ["work"] });
+  });
+
+  it.each([
+    {
+      choice: "I chose cork for the walls",
+      compared:
+        "I compared cork and felt for the walls. I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      reason: (index: number): string =>
+        `I chose cork for the walls because of quote ${String(index)}.`,
+      updates: 18,
+      ask: "Besides cork, what else did I choose?",
+    },
+    {
+      // A healthy history longer than any fixed walk bound.
+      choice: "I chose cork for the walls",
+      compared:
+        "I compared cork and felt for the walls. I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      reason: (index: number): string =>
+        `I chose cork for the walls because of quote ${String(index)}.`,
+      updates: 70,
+      ask: "Besides cork, what else did I choose?",
+    },
+    {
+      choice: "Ich wähle Kork für die Wände",
+      compared:
+        "Ich habe Kork und Filz für die Wände verglichen. Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+      reason: (index: number): string =>
+        `Ich wähle Kork für die Wände, weil Angebot ${String(index)} passt.`,
+      updates: 18,
+      ask: "Was habe ich außer Kork sonst gewählt?",
+    },
+  ])(
+    "keeps the message of a later comparison past the source cap ($choice)",
+    // Twenty learned turns through the real capture path take longer than one.
+    { timeout: 120_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, []), request, ctx, "gpt-test", "ok");
+      };
+      await sayIn(`${row.choice}.`);
+      await sayIn(row.compared);
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      const companion = live().find((record) => record.body === row.companion);
+      const comparisonSource = companion?.provenance.sourceMessageIds?.[0];
+      expect(comparisonSource).toBeDefined();
+      for (let index = 0; index < row.updates; index += 1) await sayIn(row.reason(index));
+      const decision = live().find((record) => record.body === row.choice);
+      const sources = decision?.provenance.sourceMessageIds ?? [];
+      expect(sources).toHaveLength(16);
+      expect(sources).toContain(comparisonSource);
+      expect(JSON.stringify(decision?.payload)).toContain('"comparison"');
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live() },
+      );
+      expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
+    },
+  );
+
+  it.each([
+    {
+      together: "I chose cork for the walls because it is light. I chose slate for the floor.",
+      changed: "I chose wool instead for the walls because it is light.",
+      choice: "I chose wool instead for the walls",
+      companion: "I chose slate for the floor",
+      ask: "Besides wool, what else did I choose in that message?",
+    },
+    {
+      together:
+        "Ich wähle Kork für die Wände, weil das Material leicht ist. Ich wähle Schiefer für den Boden.",
+      changed: "Ich wähle stattdessen Wolle für die Wände, weil das Material leicht ist.",
+      choice: "Ich wähle stattdessen Wolle für die Wände",
+      companion: "Ich wähle Schiefer für den Boden",
+      ask: "Was habe ich in dieser Nachricht außer Wolle sonst gewählt?",
+    },
+  ])(
+    "ties a changed decision only to its own message, even with the same reason ($choice)",
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string, items: readonly ScriptedItem[]): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, items), request, ctx, "gpt-test", "ok");
+      };
+      await sayIn(row.together, []);
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      const before = live().map((record) => record.id);
+      // The model reads the new choice as a change of the first one.
+      const change = { body: row.choice, evidence: row.choice, type: "decision" } as const;
+      await sayIn(row.changed, [{ ...change, relation: "update", related: 1 }]);
+      expect(live()).toHaveLength(2);
+      expect(live().filter((record) => before.includes(record.id))).toHaveLength(1);
+      const decision = live().find((record) => record.body.includes(row.choice));
+      const companion = live().find((record) => record.body === row.companion);
+      expect(companion).toBeDefined();
+      // The reason is stated again in the new message, so the changed decision rests on it alone.
+      expect(decision?.provenance.sourceMessageIds).toEqual(["turn-2"]);
+      expect(decision?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: "turn-2" },
+      ]);
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live() },
+      );
+      const included = recalled.included.map(({ memoryId }) => memoryId);
+      expect(included).toContain(decision?.id);
+      expect(included).not.toContain(companion?.id);
+    },
+  );
+
+  it.each([
+    {
+      choice: "I chose cork for the walls",
+      together: "I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      path: "confirmed",
+      again: (): string => "I chose cork for the walls.",
+      ask: "Besides cork, what else did I choose?",
+    },
+    {
+      choice: "I chose cork for the walls",
+      together: "I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      path: "reason updated",
+      again: (index: number): string =>
+        `I chose cork for the walls because of quote ${String(index)}.`,
+      ask: "Besides cork, what else did I choose?",
+    },
+    {
+      choice: "Ich wähle Kork für die Wände",
+      together: "Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+      path: "confirmed",
+      again: (): string => "Ich wähle Kork für die Wände.",
+      ask: "Was habe ich außer Kork sonst gewählt?",
+    },
+  ])(
+    "keeps the message a companion was stated in past the source cap ($companion, $path)",
+    // Twenty learned turns through the real capture path take longer than one.
+    { timeout: 120_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, []), request, ctx, "gpt-test", "ok");
+      };
+      await sayIn(`${row.choice}.`);
+      await sayIn(row.together);
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      const companion = live().find((record) => record.body === row.companion);
+      expect(companion?.provenance.sourceMessageIds).toEqual(["turn-2"]);
+      for (let index = 0; index < 20; index += 1) await sayIn(row.again(index));
+      const decision = live().find((record) => record.body === row.choice);
+      const sources = decision?.provenance.sourceMessageIds ?? [];
+      expect(sources).toHaveLength(16);
+      expect(sources).toContain("turn-2");
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live() },
+      );
+      expect(recalled.included.map(({ memoryId }) => memoryId)).toContain(companion?.id);
+    },
+  );
+  it(
+    "reads which messages link a decision only when one must give way, and survives a failed read",
+    {
+      timeout: 120_000,
+    },
+    async () => {
+      const vault = makeVault();
+      const ctx = context();
+      let reads = 0;
+      let broken = false;
+      const store: MemoryVaultStore = {
+        ...vault,
+        listSharedSourceMessageIds: (scope, sources, excluded) => {
+          reads += 1;
+          if (broken) throw new Error("unreadable source index");
+          return vault.listSharedSourceMessageIds(scope, sources, excluded);
+        },
+      };
+      const diagnostics = { record: vi.fn<(record: ServerDiagnosticRecord) => void>() };
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        const deps = { ...makeDeps(store, []), diagnostics };
+        return captureSalientFromTurn(deps, request, ctx, "gpt-test", "ok");
+      };
+      const choice = "I chose cork for the walls";
+      await sayIn(`${choice}.`);
+      await sayIn(`${choice}. I chose slate for the floor.`);
+      for (let index = 0; index < 14; index += 1) {
+        await sayIn(`${choice} because of quote ${String(index)}.`);
+      }
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      const sources = (): readonly string[] =>
+        live().find((record) => record.body === choice)?.provenance.sourceMessageIds ?? [];
+      // Sixteen sources fit, so no message had to give way and nothing was read.
+      expect(sources()).toHaveLength(16);
+      expect(reads).toBe(0);
+      broken = true;
+      await sayIn(`${choice} because of quote 99. I chose wool for the roof.`);
+      expect(reads).toBeGreaterThan(0);
+      expect(sources()).toHaveLength(16);
+      expect(sources()[0]).toBe("turn-1");
+      expect(sources().at(-1)).toBe(`turn-${String(turn)}`);
+      expect(live().map((record) => record.body)).toContain("I chose wool for the roof");
+      expect(diagnostics.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: "memory.salience.capture",
+          source: "memory-salience.sharedSourceReader",
+        }),
+      );
+    },
+  );
+
+  it.each([
+    {
+      first: "I chose cork for the walls.",
+      reason: "I chose cork for the walls because it is quiet.",
+      next: "I compared cork and felt for the walls. I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+    },
+    {
+      first: "Ich wähle Kork für die Wände.",
+      reason: "Ich wähle Kork für die Wände, weil er leise ist.",
+      next: "Ich habe Kork und Filz für die Wände verglichen. Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+    },
+  ])(
+    "learns a detail update without reading the decision's history ($companion)",
+    { timeout: 30_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      const sayIn = (store: MemoryVaultStore, content: string, id: string): Promise<unknown> =>
+        captureSalientFromTurn(
+          makeDeps(store, []),
+          { content, memory: { enabled: true }, sourceMessageId: id },
+          ctx,
+          "gpt-test",
+          "ok",
+        );
+      await sayIn(vault, row.first, "turn-1");
+      const [original] = recordsWith(vault, ctx, "accepted");
+      await sayIn(vault, row.reason, "turn-2");
+      const [withReason] = recordsWith(vault, ctx, "accepted");
+      expect(withReason?.id).not.toBe(original?.id);
+      // The history is unreadable, record and edge alike: the write reads neither.
+      const broken: MemoryVaultStore = {
+        ...vault,
+        getMemory: (id, scopes) => {
+          if (id === original?.id) throw new Error("unreadable record");
+          return vault.getMemory(id, scopes);
+        },
+        listIncomingEdges: (id) => {
+          if (id === withReason?.id) throw new Error("unreadable edge");
+          return vault.listIncomingEdges(id);
+        },
+      };
+      await sayIn(broken, row.next, "turn-3");
+      const live = recordsWith(vault, ctx, "accepted");
+      expect(live.map((record) => record.body)).toContain(row.companion);
+      const decision = live.find(
+        (record) => record.type === "decision" && record.body !== row.companion,
+      );
+      expect(JSON.stringify(decision?.payload)).toContain('"comparison"');
+      // Each detail names the message it came from, so no earlier record has to tell.
+      expect(decision?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2", "turn-3"]);
+      expect(decision?.provenance.detailSources).toEqual([
+        { detail: "comparison", sourceMessageId: "turn-3" },
+        { detail: "reason", sourceMessageId: "turn-2" },
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      body: "I chose ash",
+      said: "I chose ash because it stays straight.",
+      reason: "it stays straight",
+    },
+    {
+      body: "Ich wähle Esche",
+      said: "Ich wähle Esche, weil sie gerade bleibt.",
+      reason: "sie gerade bleibt",
+    },
+  ])(
+    "adds a new reason to a decision the model did not know but the Vault holds ($body)",
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      const sayIn = (store: MemoryVaultStore, content: string, id: string): Promise<unknown> =>
+        captureSalientFromTurn(
+          makeDeps(store, [{ body: row.body, evidence: content.slice(0, -1), type: "decision" }]),
+          { content, memory: { enabled: true }, sourceMessageId: id },
+          ctx,
+          "gpt-test",
+          "ok",
+        );
+      await sayIn(vault, `${row.body}.`, "turn-1");
+      // The learner's bounded snapshot misses the decision; only the Vault's duplicate check finds it.
+      await sayIn({ ...vault, listMemoriesByScope: () => [] }, row.said, "turn-2");
+      const [decision, ...others] = recordsWith(vault, ctx, "accepted");
+      expect(others).toEqual([]);
+      expect(decision?.body).toBe(row.body);
+      expect(decision?.payload).toMatchObject({
+        kind: "key-value",
+        entries: expect.arrayContaining([{ key: "reason", value: row.reason }]) as unknown,
+      });
+      expect(decision?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2"]);
+      expect(decision?.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: "turn-2" },
+      ]);
+      expect(recordsWith(vault, ctx, "superseded")).toHaveLength(1);
+    },
+  );
+
+  it("only confirms a decision outside the snapshot that changed after the learner started", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const body = "I chose ash";
+    const sayIn = (store: MemoryVaultStore, content: string, id: string): Promise<unknown> =>
+      captureSalientFromTurn(
+        makeDeps(store, [{ body, evidence: content.slice(0, -1), type: "decision" }]),
+        { content, memory: { enabled: true }, sourceMessageId: id },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    await sayIn(vault, `${body}.`, "turn-1");
+    // The stored decision reads as written after the learner read its snapshot.
+    const later = (id: MemoryId): MemoryRecord | undefined => {
+      const record = vault.getMemory(id);
+      return record === undefined ? undefined : { ...record, updatedAt: Date.now() + 60_000 };
+    };
+    const store = {
+      ...vault,
+      listMemoriesByScope: (): readonly MemoryRecord[] => [],
+      getMemory: later,
+    };
+    await sayIn(store, "I chose ash because it stays straight.", "turn-2");
+    const [decision] = recordsWith(vault, ctx, "accepted");
+    expect(JSON.stringify(decision?.payload ?? null)).not.toContain("stays straight");
+    expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
+  });
+
+  it("adds the message to a decision the model did not know but the Vault already holds", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const body = "I chose cork for the walls";
+    const item = { body, evidence: body, type: "decision" as const, relation: "new" as const };
+    const sayIn = (store: MemoryVaultStore, id: string): Promise<unknown> =>
+      captureSalientFromTurn(
+        makeDeps(store, [{ ...item, related: null }]),
+        { content: `${body}.`, memory: { enabled: true }, sourceMessageId: id },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    await sayIn(vault, "turn-1");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    // The learner's snapshot misses the decision, so only the Vault's duplicate check finds it.
+    await sayIn({ ...vault, listMemoriesByScope: () => [] }, "turn-2");
+    const [decision] = recordsWith(vault, ctx, "accepted");
+    expect(decision?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2"]);
+    const relations = sink.events.filter((event) => event.op === "memory.learn.relation");
+    expect(relations.map((event) => event.extra?.confirmingSource)).toContain("recorded");
+  });
+
+  it.each([
+    {
+      choice: "I chose cork for the walls.",
+      repeated: "I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      ask: "Besides cork, what else did I choose in that message?",
+    },
+    {
+      choice: "Ich wähle Kork für die Wände.",
+      repeated: "Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+      ask: "Was habe ich außer Kork in derselben Nachricht noch gewählt?",
+    },
+  ])(
+    "recalls a decision stated beside one whose sources are full ($companion)",
+    { timeout: 60_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, []), request, ctx, "gpt-test", "ok");
+      };
+      for (let index = 0; index < 16; index += 1) await sayIn(row.choice);
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      expect(live()[0]?.provenance.sourceMessageIds).toHaveLength(16);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      await sayIn(row.repeated);
+      // The relation says that the message joined only after the oldest source gave way.
+      const relations = sink.events.filter((event) => event.op === "memory.learn.relation");
+      expect(relations.map((event) => event.extra?.confirmingSource)).toContain(
+        "recorded-evicting",
+      );
+      const named = live().find((record) => record.body !== row.companion);
+      const companion = live().find((record) => record.body === row.companion);
+      const sources = named?.provenance.sourceMessageIds ?? [];
+      expect(sources).toHaveLength(16);
+      expect(sources[0]).toBe("turn-1");
+      expect(sources.at(-1)).toBe("turn-17");
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live() },
+      );
+      expect(recalled.included.map(({ memoryId }) => memoryId)).toEqual([named?.id, companion?.id]);
+    },
+  );
+
+  it(
+    "keeps the message of a reason past repeats that joined the sources later",
+    { timeout: 60_000 },
+    async () => {
+      const vault = makeVault();
+      const ctx = context();
+      let turn = 0;
+      const sayIn = (content: string): Promise<unknown> => {
+        turn += 1;
+        const request = {
+          content,
+          memory: { enabled: true },
+          sourceMessageId: `turn-${String(turn)}`,
+        };
+        return captureSalientFromTurn(makeDeps(vault, []), request, ctx, "gpt-test", "ok");
+      };
+      await sayIn("I chose cork.");
+      await sayIn("I chose cork because it is quiet.");
+      for (let index = 0; index < 14; index += 1) await sayIn("I chose cork.");
+      const live = (): readonly MemoryRecord[] => recordsWith(vault, ctx, "accepted");
+      expect(live()[0]?.provenance.sourceMessageIds).toHaveLength(16);
+      await sayIn("I compared cork and felt. I chose cork.");
+      const [decision] = live();
+      expect(JSON.stringify(decision?.payload)).toContain('"comparison"');
+      expect(JSON.stringify(decision?.payload)).toContain("it is quiet");
+      expect(decision?.provenance.sourceMessageIds).toContain("turn-2");
+      expect(decision?.provenance.sourceMessageIds).toContain("turn-17");
+    },
+  );
+
+  it.each([
+    {
+      first: "I chose cork for the walls.",
+      repeated: "I chose cork for the walls. I chose slate for the floor.",
+      companion: "I chose slate for the floor",
+      ask: "Besides cork, what else did I choose in that message?",
+    },
+    {
+      first: "Ich wähle Kork für die Wände.",
+      repeated: "Ich wähle Kork für die Wände. Ich wähle Schiefer für den Boden.",
+      companion: "Ich wähle Schiefer für den Boden",
+      ask: "Was habe ich außer Kork in derselben Nachricht noch gewählt?",
+    },
+  ])(
+    "recalls a decision stated beside a repeated one ($companion)",
+    { timeout: 30_000 },
+    async (row) => {
+      const vault = makeVault();
+      const ctx = context();
+      const sayIn = (content: string, sourceMessageId: string): Promise<unknown> =>
+        captureSalientFromTurn(
+          makeDeps(vault, []),
+          { content, memory: { enabled: true }, sourceMessageId },
+          ctx,
+          "gpt-test",
+          "ok",
+        );
+      await sayIn(row.first, "turn-1");
+      await sayIn(row.repeated, "turn-2");
+      const live = recordsWith(vault, ctx, "accepted");
+      const named = live.find((record) => record.body !== row.companion);
+      const companion = live.find((record) => record.body === row.companion);
+      expect(live).toHaveLength(2);
+      expect(named?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2"]);
+      const recalled = retrieveMemoryContext(
+        {
+          scopes: conversationMemoryScopes(ctx),
+          nowMs: Date.now() + 1000,
+          queryText: row.ask,
+          strictRelevanceFloor: true,
+        },
+        { listByScope: () => live },
+      );
+      expect(recalled.included.map(({ memoryId }) => memoryId)).toEqual([named?.id, companion?.id]);
+      // Learning the same message again adds nothing.
+      await sayIn(row.repeated, "turn-2");
+      const again = recordsWith(vault, ctx, "accepted").find((record) => record.id === named?.id);
+      expect(again?.provenance.sourceMessageIds).toEqual(["turn-1", "turn-2"]);
+    },
+  );
+
+  it.each([
+    [
+      "I chose the blue mug this time. I chose cork for the walls.",
+      [],
+      ["I chose cork for the walls"],
+    ],
+    ["Ich wähle diesmal die blaue Tasse statt der roten Tasse.", [], []],
+    [
+      "Nur dieses eine Mal wähle ich die blaue Tasse.",
+      [{ ...stated("Nur dieses eine Mal wähle ich die blaue Tasse"), type: "decision" }],
+      [],
+    ],
+  ] as const)(
+    "stores no one-time choice in the Vault on any path (%s)",
+    async (text, items, kept) => {
+      const vault = makeVault();
+      const ctx = context();
+      await say(vault, ctx, text, items);
+      expect(recordsWith(vault, ctx, "accepted").map((record) => record.body)).toEqual(kept);
+    },
+  );
+
+  it("carries the first and the newest source messages the contract admits and the end only with details", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, "I chose ash.", [{ ...stated("I chose ash"), type: "decision" }]);
+    const [base] = recordsWith(vault, ctx, "accepted");
+    if (base === undefined) throw new Error("expected a learned decision");
+    const ids = (prefix: string): readonly string[] =>
+      Array.from({ length: 10 }, (_, index) => `${prefix}-${String(index)}`);
+    const validFrom = base.validity.validFrom;
+    const predecessor = {
+      ...base,
+      validity: { validFrom, validUntil: validFrom + 1000 },
+      provenance: { ...base.provenance, sourceMessageIds: ids("old") },
+    };
+    const record = {
+      ...base,
+      validity: { validFrom: validFrom + 10 },
+      provenance: { ...base.provenance, sourceMessageIds: ids("new") },
+    };
+    const kept = withRetainedFactState(record, predecessor, "details-added");
+    const sources = kept.provenance.sourceMessageIds ?? [];
+    expect(sources).toHaveLength(16);
+    expect(sources.slice(-10)).toEqual(ids("new"));
+    // The message the decision was learned from stays, then the newest of the older ones.
+    expect(sources.slice(0, 6)).toEqual(["old-0", "old-5", "old-6", "old-7", "old-8", "old-9"]);
+    // So a decision stated in that same message is still recalled with it.
+    const companion = {
+      ...base,
+      id: "companion" as MemoryId,
+      body: "I chose slate for the floor",
+      provenance: { ...base.provenance, sourceMessageIds: ["old-0"] },
+    };
+    const recalled = retrieveMemoryContext(
+      {
+        scopes: [base.scope],
+        nowMs: validFrom + 20,
+        queryText: "Besides ash, what else did I choose?",
+        strictRelevanceFloor: true,
+      },
+      { listByScope: () => [kept, companion] },
+    );
+    expect(recalled.included.map(({ memoryId }) => memoryId)).toEqual([kept.id, companion.id]);
+    expect(kept.validity.validUntil).toBe(validFrom + 1000);
+    // A message the new statement cites again counts at its newest place.
+    const recited = withRetainedFactState(
+      {
+        ...record,
+        provenance: { ...record.provenance, sourceMessageIds: ["old-1", ...ids("new")] },
+      },
+      predecessor,
+      "details-added",
+    );
+    expect(recited.provenance.sourceMessageIds?.slice(0, 6)).toEqual([
+      "old-0",
+      "old-6",
+      "old-7",
+      "old-8",
+      "old-9",
+      "old-1",
+    ]);
+    // A new end date is the change itself: the old one never comes back.
+    const changed = withRetainedFactState(record, predecessor, "validity-changed");
+    expect(changed.validity.validUntil).toBeUndefined();
+  });
+
+  it("logs every outcome the Vault reports for a confirming source", () => {
+    expectTypeOf<
+      (typeof MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES)[number]
+    >().toEqualTypeOf<ConfirmingSourceOutcome>();
+    expect(new Set(MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES).size).toBe(
+      MEMORY_LEARN_CONFIRMING_SOURCE_OUTCOMES.length,
+    );
+  });
+
+  it.each([
+    { reason: "because it is quiet", source: "old-3" },
+    { reason: "weil er leise ist", source: "old-3" },
+  ])(
+    "keeps the new message at the source cap beside a decision stored before detail sources ($reason)",
+    async ({ reason, source }) => {
+      const vault = makeVault();
+      const ctx = context();
+      await say(vault, ctx, "I chose ash.", [{ ...stated("I chose ash"), type: "decision" }]);
+      const [base] = recordsWith(vault, ctx, "accepted");
+      if (base === undefined) throw new Error("expected a learned decision");
+      const old = Array.from({ length: 16 }, (_, index) => `old-${String(index)}`);
+      const payload = (
+        details: Readonly<Record<string, string>>,
+      ): NonNullable<MemoryRecord["payload"]> => ({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: base.body },
+          ...Object.entries(details).map(([key, value]) => ({ key, value })),
+        ],
+      });
+      // A record stored before detail sources learned its reason from its first message.
+      const predecessor = {
+        ...base,
+        payload: payload({ reason }),
+        provenance: { ...base.provenance, sourceMessageIds: old },
+      };
+      const record = {
+        ...base,
+        payload: payload({ comparison: "ash or oak", reason }),
+        provenance: {
+          ...base.provenance,
+          sourceMessageIds: ["new-1"],
+          detailSources: [
+            { detail: "comparison", sourceMessageId: "new-1" },
+            { detail: "reason", sourceMessageId: "new-1" },
+          ],
+        },
+      };
+      const kept = withRetainedFactState(record, predecessor, "details-added");
+      const sources = kept.provenance.sourceMessageIds ?? [];
+      expect(sources).toHaveLength(16);
+      expect(sources[0]).toBe("old-0");
+      expect(sources.at(-1)).toBe("new-1");
+      expect(sources).toContain(source);
+      expect(kept.provenance.detailSources).toEqual([
+        { detail: "comparison", sourceMessageId: "new-1" },
+        { detail: "reason", sourceMessageId: "old-0" },
+      ]);
+      // A restatement that keeps every detail names their messages, never the one it rests on.
+      const restated = withRetainedFactState(
+        { ...record, payload: payload({ reason }) },
+        predecessor,
+        "validity-changed",
+      );
+      expect(restated.provenance.detailSources).toEqual([
+        { detail: "reason", sourceMessageId: "old-0" },
+      ]);
+    },
+  );
+
   it("counts the person's message the fact came from", async () => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
@@ -1699,6 +2942,307 @@ describe("what a forget covers (#4223)", () => {
       expect(liveBodies(vault, ctx)).toEqual([]);
     },
   );
+
+  it.each([
+    {
+      comparison: "I compared oak and ash for the handles",
+      choice: "I chose ash",
+      forget: "Forget that I compared oak",
+      question: "What about oak?",
+      other: ["I compared oak and pine for the lid", "I chose pine"],
+    },
+    {
+      comparison: "Ich habe Eiche und Esche für die Griffe verglichen",
+      choice: "Ich wähle Esche",
+      forget: "Vergiss, dass ich Eiche verglichen habe",
+      question: "Was war mit Eiche?",
+      other: ["Ich habe Eiche und Kiefer für den Deckel verglichen", "Ich wähle Kiefer"],
+    },
+  ])("forgets a decision named by its stored comparison ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${row.comparison}. ${row.choice}.`, []);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const ask = async (): Promise<string> =>
+      suppliedMemoryText(
+        await buildMemoryResult(
+          {
+            content: row.question,
+            memory: { enabled: true, budgetTokens: 200, context: {} },
+          } as unknown as SendDesktopChatRequest,
+          makeDeps(vault, []),
+          ctx,
+        ),
+      );
+    expect(await ask()).toContain(row.comparison);
+
+    expect(await forgetByWords(vault, ctx, row.forget)).toEqual([
+      {
+        kind: "forget",
+        memoryId: expect.any(String) as string,
+        requiresConfirmation: false,
+        forgotten: true,
+      },
+    ]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+    expect(await ask()).not.toContain(row.comparison);
+
+    // Two decisions whose comparisons both name it still make the person choose.
+    const [otherComparison = "", otherChoice = ""] = row.other;
+    const both = makeVault();
+    await say(both, ctx, `${row.comparison}. ${row.choice}.`, []);
+    await say(both, ctx, `${otherComparison}. ${otherChoice}.`, []);
+    expect(liveBodies(both, ctx)).toHaveLength(2);
+    expect(await forgetByWords(both, ctx, row.forget)).toEqual([
+      { kind: "rejected", reason: "ambiguous-forget", explicitStatement: true },
+    ]);
+    expect(liveBodies(both, ctx)).toHaveLength(2);
+  });
+
+  it.each([
+    {
+      text: "I compared cork and felt for the walls. I chose cork because it absorbs echoes.",
+      choice: "I chose cork",
+      opposite: "Forget that I chose felt",
+      byReason: "Forget that it absorbs echoes",
+      singleDetailWord: "Forget echoes",
+    },
+    {
+      text: "Ich habe Kork und Filz für die Wände verglichen. Ich wähle Kork, weil er den Schall dämpft.",
+      choice: "Ich wähle Kork",
+      opposite: "Vergiss, dass ich Filz wähle",
+      byReason: "Vergiss, dass er den Schall dämpft",
+      singleDetailWord: "Vergiss Schall",
+    },
+  ])("keeps a decision the person did not name by one of its statements ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, row.text, []);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const opposite = await forgetByWords(vault, ctx, row.opposite);
+    expect(opposite).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    // One word that a stored detail happens to contain does not name the decision.
+    const single = await forgetByWords(vault, ctx, row.singleDetailWord);
+    expect(single).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(await forgetByWords(vault, ctx, row.byReason)).toEqual([
+      {
+        kind: "forget",
+        memoryId: expect.any(String) as string,
+        requiresConfirmation: false,
+        forgotten: true,
+      },
+    ]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+  });
+
+  it.each([
+    {
+      text: "I chose cork because it is light.",
+      choice: "I chose cork",
+      stored: "the room is not loud",
+      opposite: "Forget that the room is loud",
+      same: "Forget that the room is not loud",
+    },
+    {
+      text: "Ich wähle Kork, weil er leicht ist.",
+      choice: "Ich wähle Kork",
+      stored: "er nicht laut ist",
+      opposite: "Vergiss, dass er laut ist",
+      same: "Vergiss, dass er nicht laut ist",
+    },
+  ])("names a decision by its reason only with the same negation ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, row.text, [{ ...stated(row.choice), type: "decision" }]);
+    const [learned] = recordsWith(vault, ctx, "accepted");
+    if (learned === undefined) throw new Error("expected a learned decision");
+    expect(learned.body).toBe(row.choice);
+    vault.updateMemory(
+      learned.id,
+      {
+        payload: {
+          kind: "key-value",
+          entries: [
+            { key: "decision", value: learned.body },
+            { key: "reason", value: row.stored },
+          ],
+        },
+      },
+      learned.updatedAt + 1,
+    );
+    const opposite = await forgetByWords(vault, ctx, row.opposite);
+    expect(opposite).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(await forgetByWords(vault, ctx, row.same)).toEqual([
+      {
+        kind: "forget",
+        memoryId: expect.any(String) as string,
+        requiresConfirmation: false,
+        forgotten: true,
+      },
+    ]);
+    expect(liveBodies(vault, ctx)).toEqual([]);
+  });
+
+  it.each([
+    {
+      text: "I chose cork because it is light.",
+      choice: "I chose cork",
+      stored: "the floor stays quiet without rugs",
+      unrelatedNegation: "Forget that the floor stays quiet",
+      otherClause: "the panels are not heavy but the room is loud",
+      negatedElsewhere: "Forget that the room is not loud",
+    },
+    {
+      text: "Ich wähle Kork, weil er leicht ist.",
+      choice: "Ich wähle Kork",
+      stored: "der Boden ruhig bleibt, auch ohne Teppich",
+      unrelatedNegation: "Vergiss, dass der Boden ruhig bleibt",
+      otherClause: "die Platten nicht schwer sind und der Raum laut ist",
+      negatedElsewhere: "Vergiss, dass der Raum nicht laut ist",
+    },
+  ])("compares negation word by word in a stored reason ($choice)", async (row) => {
+    const setReason = async (reason: string): Promise<MemoryVaultStore> => {
+      const vault = makeVault();
+      await say(vault, context(), row.text, [{ ...stated(row.choice), type: "decision" }]);
+      const [learned] = recordsWith(vault, context(), "accepted");
+      if (learned === undefined) throw new Error("expected a learned decision");
+      vault.updateMemory(
+        learned.id,
+        {
+          payload: {
+            kind: "key-value",
+            entries: [
+              { key: "decision", value: learned.body },
+              { key: "reason", value: reason },
+            ],
+          },
+        },
+        learned.updatedAt + 1,
+      );
+      return vault;
+    };
+    // A negation elsewhere in the reason does not hide the clause the person names.
+    const unrelated = await setReason(row.stored);
+    expect(await forgetByWords(unrelated, context(), row.unrelatedNegation)).toContainEqual(
+      expect.objectContaining({ kind: "forget", forgotten: true }),
+    );
+    // A negation of another clause does not make the person's negated words match.
+    const other = await setReason(row.otherClause);
+    const refused = await forgetByWords(other, context(), row.negatedElsewhere);
+    expect(refused).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(other, context())).toEqual([row.choice]);
+  });
+
+  it.each([
+    {
+      choice: "I chose cork over felt",
+      rejected: "Forget that I chose felt",
+      named: "Forget that I chose cork over felt",
+    },
+    {
+      choice: "Ich wähle Kork statt Filz",
+      rejected: "Vergiss, dass ich Filz wähle",
+      named: "Vergiss, dass ich Kork statt Filz wähle",
+    },
+    {
+      choice: "I chose cork over felt and IT support",
+      rejected: "Forget that I chose IT support",
+      named: "Forget that I chose cork over felt and IT support",
+    },
+    {
+      choice: "Ich wähle Kork statt Filz und ES Leisten",
+      rejected: "Vergiss, dass ich ES Leisten wähle",
+      named: "Vergiss, dass ich Kork statt Filz und ES Leisten wähle",
+    },
+    {
+      choice: "Instead of felt for the walls, I chose wool",
+      rejected: "Forget that I chose felt for the walls",
+      named: "Forget that instead of felt for the walls, I chose wool",
+    },
+    {
+      choice: "Instead of felt I chose wool",
+      rejected: "Forget that I chose felt",
+      named: "Forget that instead of felt I chose wool",
+    },
+    {
+      choice: "Statt Filz für die Wände nehme ich Wolle",
+      rejected: "Vergiss, dass ich Filz für die Wände nehme",
+      named: "Vergiss, dass ich statt Filz für die Wände Wolle nehme",
+    },
+    {
+      choice: "I prefer spaces over tabs",
+      rejected: "Forget that I prefer tabs",
+      named: "Forget that I prefer spaces over tabs",
+      type: "preference",
+    },
+    {
+      choice: "Ich bevorzuge Kork statt Filz",
+      rejected: "Vergiss, dass ich Filz bevorzuge",
+      named: "Vergiss, dass ich Kork statt Filz bevorzuge",
+      type: "preference",
+    },
+  ])("does not name a memory by its rejected option ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    const type = "type" in row ? row.type : "decision";
+    await say(vault, ctx, `${row.choice}.`, [{ ...stated(row.choice), type }]);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const rejected = await forgetByWords(vault, ctx, row.rejected);
+    expect(rejected).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(await forgetByWords(vault, ctx, row.named)).toContainEqual(
+      expect.objectContaining({ kind: "forget", forgotten: true }),
+    );
+    expect(liveBodies(vault, ctx)).toEqual([]);
+  });
+
+  // A clause that makes its own choice after the rejected list chooses: "cork over felt, I chose
+  // wool" does not name a memory that rejected wool. (Capture stores such a clause as a decision of
+  // its own, so the reverse direction is pinned on the polarity reader.)
+  it.each([
+    {
+      choice: "I chose cork over felt and wool",
+      target: "Forget that I chose cork over felt, I chose wool",
+    },
+    {
+      choice: "Ich wähle Kork statt Filz und Wolle",
+      target: "Vergiss, dass ich Kork statt Filz wähle, ich wähle Wolle",
+    },
+  ])("does not forget a memory that rejects what the words choose ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${row.choice}.`, [{ ...stated(row.choice), type: "decision" }]);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const actions = await forgetByWords(vault, ctx, row.target);
+    expect(actions).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+  });
+
+  // A German perfect puts the choosing verb at the clause's end: "…, ich habe Wolle gewählt" still
+  // chooses wool, so a target that rejects wool names another memory; the matching target forgets.
+  // (Capture splits the English form into two decisions, so it is pinned on the polarity reader.)
+  it.each([
+    {
+      choice: "Ich habe Kork statt Filz gewählt, ich habe Wolle gewählt",
+      wrong: "Vergiss, dass ich Kork statt Wolle gewählt habe",
+      named: "Vergiss, dass ich Kork statt Filz gewählt habe",
+    },
+  ])("forgets a perfect-tense choice only by its own options ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${row.choice}.`, [{ ...stated(row.choice), type: "decision" }]);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const wrong = await forgetByWords(vault, ctx, row.wrong);
+    expect(wrong).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(await forgetByWords(vault, ctx, row.named)).toContainEqual(
+      expect.objectContaining({ kind: "forget", forgotten: true }),
+    );
+    expect(liveBodies(vault, ctx)).toEqual([]);
+  });
 
   it("forgets only the old value when the person's words name only the old value", async () => {
     const vault = makeVault();

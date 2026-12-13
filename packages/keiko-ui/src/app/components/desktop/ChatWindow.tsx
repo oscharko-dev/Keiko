@@ -99,6 +99,12 @@ import {
 import { MarkdownSkillControl } from "./skills/MarkdownSkillControl";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
+import {
+  ChatModelProgressNotice,
+  ModelSpeedIndicator,
+  ToolWaitNotice,
+} from "./model-speed/ModelSpeedIndicator";
+import { useChatModelProgress } from "./model-speed/useChatModelProgress";
 import { AnswerCopyButton } from "./AnswerCopyButton";
 import { StartCodingTaskButton } from "./codingTaskHandoff";
 import KeikoSelect from "./KeikoSelect";
@@ -1428,7 +1434,6 @@ function ConversationThreadImpl({
   registerQuestionAnchor,
   focusedMessageId,
 }: ConversationThreadProps): ReactNode {
-  const t = useTranslate();
   const optionalT = useOptionalWidgetTranslate();
   const turns = useMemo(() => conversationTurns(messages), [messages]);
   const turnWindow = useMemo(
@@ -1559,26 +1564,111 @@ function ConversationThreadImpl({
           </div>
         </div>
       ) : null}
-      {sending && sendStatus !== "streaming" ? (
-        <div className="chat-turn chat-turn-pending">
-          <div className="chat-turn-cell chat-turn-prompt" />
-          <div className="chat-turn-cell chat-turn-answer">
-            <div className="chatw-typing-row">
-              {sendStatus === "awaiting-decision" ? null : <TypingBubble />}
-              {hasGroundingScope(activeChat) ? (
-                <button
-                  type="button"
-                  className="grounded-cancel-btn"
-                  aria-label={t("chat.grounded.cancel")}
-                  onClick={onCancelGrounded}
-                >
-                  {t("common.cancel")}
-                </button>
-              ) : null}
-            </div>
-          </div>
+      <ChatPendingTurn
+        sending={sending}
+        sendStatus={sendStatus}
+        activeChat={activeChat}
+        messages={messages}
+        streamingAssistantMessage={streamingAssistantMessage}
+        onCancelGrounded={onCancelGrounded}
+      />
+    </div>
+  );
+}
+
+// The live turn's own rows: the typing row with its calm wait notices, then the speed indicator
+// while the answer streams (owner decision 2026-12-12). Its once-a-second clock re-renders only
+// these rows, never the conversation above them.
+function ChatPendingTurn({
+  sending,
+  sendStatus,
+  activeChat,
+  messages,
+  streamingAssistantMessage,
+  onCancelGrounded,
+}: {
+  readonly sending: boolean;
+  readonly sendStatus: SendStatus;
+  readonly activeChat: Chat | undefined;
+  readonly messages: readonly ChatMessage[];
+  readonly streamingAssistantMessage: ChatMessage | undefined;
+  readonly onCancelGrounded: () => void;
+}): ReactNode {
+  const session = useChatSessionContext();
+  const modelServiceRetrying = session.modelServiceRetrying === true;
+  const progress = useChatModelProgress({
+    live: sending,
+    measuring: sendStatus === "contacting" || sendStatus === "streaming",
+    chatKey: `${activeChat?.id ?? "new"}:${String(messages.length)}`,
+    messages,
+    streamingAssistantMessage,
+    progress: session.modelProgress,
+  });
+  const { modelSpeed, toolWait, runningTool } = progress;
+  const tool =
+    runningTool === undefined ? null : <ToolWaitNotice view={toolWait} tool={runningTool} />;
+  if (sendStatus === "streaming")
+    return (
+      <div className="chat-turn chat-turn-pending">
+        <div className="chat-turn-cell chat-turn-prompt" />
+        <div className={`chat-turn-cell chat-turn-answer ${styles.cmpModelSpeedRow}`}>
+          {tool === null ? (
+            <ModelSpeedIndicator view={modelSpeed} />
+          ) : (
+            <WaitStatusRegion>{tool}</WaitStatusRegion>
+          )}
         </div>
-      ) : null}
+      </div>
+    );
+  if (!sending) return null;
+  return (
+    <ChatTypingRow
+      typing={sendStatus !== "awaiting-decision"}
+      notice={tool ?? <ChatModelProgressNotice view={modelSpeed} retrying={modelServiceRetrying} />}
+      onCancelGrounded={hasGroundingScope(activeChat) ? onCancelGrounded : undefined}
+    />
+  );
+}
+
+// The calm wait sentences appear seconds after the row: a polite status region that is already in
+// the page when they do, so a screen reader announces them (their per-second clock is hidden).
+function WaitStatusRegion({ children }: { readonly children: ReactNode }): ReactNode {
+  return (
+    <span className="chatw-wait-status" role="status" aria-live="polite">
+      {children}
+    </span>
+  );
+}
+
+function ChatTypingRow({
+  typing,
+  notice,
+  onCancelGrounded,
+}: {
+  readonly typing: boolean;
+  readonly notice: ReactNode;
+  readonly onCancelGrounded: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className="chat-turn chat-turn-pending">
+      <div className="chat-turn-cell chat-turn-prompt" />
+      <div className="chat-turn-cell chat-turn-answer">
+        <div className="chatw-typing-row">
+          {typing ? <TypingBubble /> : null}
+          <WaitStatusRegion>{notice}</WaitStatusRegion>
+          {onCancelGrounded === undefined ? null : (
+            <button
+              type="button"
+              className="grounded-cancel-btn"
+              aria-label={t("chat.grounded.cancel")}
+              onClick={onCancelGrounded}
+            >
+              {t("common.cancel")}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -2909,6 +2999,8 @@ export function sendStatusLabel(status: SendStatus): string {
       return "Submitting your message…";
     case "contacting":
       return "Preparing response…";
+    case "waiting-for-connection":
+      return "Waiting for a free connection…";
     case "awaiting-decision":
       return "Waiting for your decision";
     case "streaming":
@@ -2930,6 +3022,8 @@ function sendLifecycleStatusLabel(status: SendStatus, t: I18nTranslate): string 
       return t("chat.send.statusQueued");
     case "contacting":
       return t("chat.send.statusContacting");
+    case "waiting-for-connection":
+      return t("chat.send.statusWaitingForConnection");
     case "awaiting-decision":
       return t("chat.send.statusAwaitingDecision");
     case "streaming":

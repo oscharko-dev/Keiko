@@ -104,6 +104,7 @@ export interface MemoryRow {
   readonly retention_notes: string | null;
   readonly evidence_span: string | null;
   readonly source_message_ids_json: string | null;
+  readonly detail_sources_json: string | null;
   readonly created_at: number;
   readonly updated_at: number;
 }
@@ -146,6 +147,31 @@ function parsedSourceMessageIds(json: string | null): readonly string[] | undefi
   return parsed as string[];
 }
 
+type MemoryDetailSource = NonNullable<MemoryProvenance["detailSources"]>[number];
+
+function isDetailSource(value: unknown): value is MemoryDetailSource {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  return typeof entry.detail === "string" && typeof entry.sourceMessageId === "string";
+}
+
+function parsedDetailSources(json: string | null): readonly MemoryDetailSource[] | undefined {
+  if (json === null) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new MemoryStorageError("schema-mismatch", "Stored detail sources JSON is invalid.");
+  }
+  if (!Array.isArray(parsed) || !parsed.every(isDetailSource)) {
+    throw new MemoryStorageError(
+      "schema-mismatch",
+      "Stored detail sources JSON must be a list of detail sources.",
+    );
+  }
+  return parsed;
+}
+
 function storedSourceSurface(value: string): NonNullable<MemoryProvenance["sourceSurface"]> {
   const surface = MEMORY_LEARNING_SURFACES.find((known) => known === value);
   if (surface === undefined) {
@@ -180,6 +206,7 @@ function buildProvenanceFromRow(row: MemoryRow): MemoryProvenance {
     captureRationale?: string;
     evidenceSpan?: string;
     sourceMessageIds?: readonly string[];
+    detailSources?: readonly MemoryDetailSource[];
   } = {
     sourceKind: row.source_kind as MemorySourceKind,
     capturedAt: row.captured_at,
@@ -202,6 +229,8 @@ function buildProvenanceFromRow(row: MemoryRow): MemoryProvenance {
   if (row.evidence_span !== null) base.evidenceSpan = row.evidence_span;
   const sourceMessageIds = parsedSourceMessageIds(row.source_message_ids_json);
   if (sourceMessageIds !== undefined) base.sourceMessageIds = sourceMessageIds;
+  const detailSources = parsedDetailSources(row.detail_sources_json);
+  if (detailSources !== undefined) base.detailSources = detailSources;
   const model = modelFromRow(row);
   if (model !== undefined) base.modelIdentity = model;
   return base;
@@ -303,6 +332,7 @@ type ProvenanceRowFields = Pick<
   | "capture_rationale"
   | "evidence_span"
   | "source_message_ids_json"
+  | "detail_sources_json"
   | "model_provider"
   | "model_id"
   | "model_revision"
@@ -337,6 +367,8 @@ function provenanceFieldsToRow(prov: MemoryRecord["provenance"]): ProvenanceRowF
     evidence_span: prov.evidenceSpan ?? null,
     source_message_ids_json:
       prov.sourceMessageIds === undefined ? null : JSON.stringify(prov.sourceMessageIds),
+    detail_sources_json:
+      prov.detailSources === undefined ? null : JSON.stringify(prov.detailSources),
     ...modelIdentityFieldsToRow(prov.modelIdentity),
   };
 }

@@ -1,4 +1,8 @@
 import { chatAuthenticationInterruption } from "./chat-authentication-interruption.js";
+import {
+  PARALLEL_SESSION_LIMIT_ENV,
+  parseParallelSessionLimit,
+} from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { browserChatMessages } from "./chat-message-projection.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { hasMixedToolGroundingScope } from "./chat-grounding.js";
@@ -13,10 +17,17 @@ import { createStreamingRedactor } from "@oscharko-dev/keiko-security/redaction"
 import { currentRedactionSecrets } from "./deps.js";
 import { raceAbort } from "./abort-race.js";
 import { iterateSequentialResults } from "./bounded-concurrency.js";
+import { withAttemptCheck } from "./gateway-attempt-check.js";
 import { withMarkdownSkillRequestAuthority } from "./markdown-skill-authority.js";
 import { protectMarkdownSkillRequest } from "./markdown-skill-admission.js";
 import { gatewayAssemblyOutputAllocation } from "./chat-prompt-budget.js";
 import { beginAppSessionOperation } from "./coding-app-session/appSessionReadAuthority.js";
+import {
+  admitChatTurnAttempt,
+  chatTurnBrowserSessionEnded,
+  chatTurnBrowserSessionRefusal,
+  withChatTurnBrowserSession,
+} from "./chat-browser-session-authority.js";
 import {
   withAdoptedContextWindowRetry,
   type ContextWindowAttempt,
@@ -33,7 +44,18 @@ import { logChatResponseMessages } from "./chat-activity.js";
 // JSON RouteResult BEFORE any SSE header so the client can fall back to the buffered route.
 
 import { startSseHeartbeat, openSseResponse } from "./sse.js";
-import { recordSseStreamFrame, whenSseWritable, writeSseFrame } from "./sse-write.js";
+import { chatModelWaitTrace } from "./chat-model-wait.js";
+import {
+  withChatModelProgress,
+  type ChatModelProgress,
+  type ChatModelSteps,
+} from "./chat-model-progress.js";
+import {
+  endSseStreamIfAuthorityEnded,
+  recordSseStreamFrame,
+  whenSseWritable,
+  writeSseFrame,
+} from "./sse-write.js";
 import {
   STREAMING,
   errorBody,
@@ -51,6 +73,7 @@ import { protectMemoryPromptRequest } from "./memory-turn-enablement.js";
 import type {
   ConversationMemoryResultWire,
   DesktopChatSendResponse,
+  DesktopChatModelStatusState,
   DesktopChatStreamEvent,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import {
@@ -70,6 +93,7 @@ import {
   emptyMemoryResult,
   failDesktopChatTurn,
   settleRejectedDesktopChatTurn,
+  settleBrowserSessionEndedTurn,
   settlePromptPreparationRejection,
   settleFailedChatPromptPreparation,
   type AdmittedTurnHandle,
@@ -93,6 +117,7 @@ import {
   activeGitChangeScope,
 } from "./chat-handlers.js";
 import { CHAT_TURN_WAIT_CANCELLED, runSerializedChatTurn } from "./chat-turn-serializer.js";
+import { holdQueuedChatStream, type QueuedStreamHold } from "./chat-stream-queue.js";
 import { createRequestCancellation, isDetachedRequestResponse } from "./request-cancellation.js";
 import { createChatApprovalContinuation } from "./chat-approval-continuation.js";
 
@@ -107,16 +132,18 @@ function sseMessage(message: DesktopChatStreamEvent): string {
 // open windows could fan out N unbounded upstream gateway streams. The rejection is a JSON 429
 // BEFORE any SSE header, which the client maps to StreamingUnavailableError and transparently
 // degrades to the buffered /api/desktop/chat path — no user-facing failure, no held SSE socket.
+// The default is the product's parallel-session limit (owner decision 2026-12-12): at most that many
+// Chats are open at once, so as many streams run at once. The explicit stream variable still wins.
 export const MAX_ACTIVE_CHAT_STREAMS_ENV = "KEIKO_CHAT_MAX_ACTIVE_STREAMS";
-const DEFAULT_MAX_ACTIVE_CHAT_STREAMS = 16;
 const HARD_MAX_ACTIVE_CHAT_STREAMS = 64;
 let activeChatStreams = 0;
 
-function maxActiveChatStreams(env: NodeJS.ProcessEnv = process.env): number {
+export function maxActiveChatStreams(env: NodeJS.ProcessEnv = process.env): number {
+  const fallback = parseParallelSessionLimit(env[PARALLEL_SESSION_LIMIT_ENV]);
   const raw = env[MAX_ACTIVE_CHAT_STREAMS_ENV];
-  if (raw === undefined || raw.trim().length === 0) return DEFAULT_MAX_ACTIVE_CHAT_STREAMS;
+  if (raw === undefined || raw.trim().length === 0) return fallback;
   const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_MAX_ACTIVE_CHAT_STREAMS;
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
   return Math.min(parsed, HARD_MAX_ACTIVE_CHAT_STREAMS);
 }
 
@@ -283,8 +310,11 @@ async function waitForStreamDelivery(res: RouteContext["res"]): Promise<void> {
 // — and the `res.on("close", …)` listener that emits the terminal `sse.stream.closed` line — is only
 // created lazily on the first recorded frame, so such a stream produced no closed line and no
 // correlationId, silently disappearing from the operator trail.
+// Like every other frame, a terminal frame reaches only a stream whose browser session is still live
+// (ADR-0141, #4673).
 function writeTerminalFrame(ctx: RouteContext, frame: string): void {
   if (ctx.res.writableEnded || ctx.res.destroyed) return;
+  if (endSseStreamIfAuthorityEnded(ctx.res)) return;
   recordSseStreamFrame(ctx.res, frame, ctx.correlationId);
   ctx.res.write(frame);
 }
@@ -344,10 +374,11 @@ function resolveMemory(
   request: SendDesktopChatRequest,
   memoryContext: ConversationMemoryRuntimeContext | undefined,
   signal: AbortSignal,
+  correlationId: string | undefined,
 ): Promise<ConversationMemoryResultWire> {
   return memoryContext === undefined
     ? Promise.resolve(emptyMemoryResult(false))
-    : buildMemoryResult(request, deps, memoryContext, signal);
+    : buildMemoryResult(request, deps, memoryContext, signal, correlationId);
 }
 
 // Maps a thrown gateway error to a REDACTED { code, message, correlationId } SSE error payload,
@@ -436,7 +467,8 @@ async function streamAndPersist(
   const { request, memoryContext } = prepared;
   const startedAt = Date.now();
   const memory =
-    admitted.memory ?? (await resolveMemory(deps, request, memoryContext, controller.signal));
+    admitted.memory ??
+    (await resolveMemory(deps, request, memoryContext, controller.signal, ctx.correlationId));
   if (requestIsAborted(controller.signal)) {
     failCancelledStreamTurn(ctx, deps, request, true, controller.signal);
     return;
@@ -536,6 +568,10 @@ async function streamWindowAttempt(
     attempt: run.attempt,
   });
   run.observeAssembly(assembly);
+  const modelWait = chatModelWaitTrace(
+    (state) => writeModelStatusFrame(ctx, run.controller, state),
+    ctx.correlationId,
+  );
   const request = protectMarkdownSkillRequest(
     protectMemoryPromptRequest(deps, assembly.memory, {
       modelId: admitted.prepared.modelId,
@@ -543,16 +579,18 @@ async function streamWindowAttempt(
       ...gatewayAssemblyOutputAllocation(assembly),
       logContext: { correlationId: ctx.correlationId },
       reasoningScope: `chat:${admitted.prepared.chat.id}`,
+      ...modelWait.policy,
     }),
     deps.store.markdownSkills,
     admitted.gatewayTurn.currentUserMessageId,
     deps.markdownSkillAuthority,
   );
+  const callStream = countedCallStream(ctx, admitted.callStream, run.controller);
   const stream =
     admitted.toolTurn === undefined
-      ? admitted.callStream(request, run.controller.signal)
+      ? callStream(request, run.controller.signal)
       : admitted.toolTurn.stream(
-          admitted.callStream,
+          callStream,
           request,
           run.controller.signal,
           run.attempt.retryFollows,
@@ -561,6 +599,66 @@ async function streamWindowAttempt(
     assembly,
     turn: await streamConversation(ctx, deps, stream, run.controller, run.termination),
   };
+}
+
+// The turn's model calls, each counted for the Chat's speed indicator (`model-progress` frames).
+function countedCallStream(
+  ctx: RouteContext,
+  callStream: AdmittedDesktopChatStream["callStream"],
+  controller: AbortController,
+): AdmittedDesktopChatStream["callStream"] {
+  return withChatModelProgress(
+    callStream,
+    (progress) => {
+      writeModelProgressFrame(ctx, controller, progress);
+    },
+    turnModelSteps(controller),
+  );
+}
+
+// Every attempt of one turn shares its controller, so a context-window retry continues the count.
+const modelSteps = new WeakMap<AbortController, ChatModelSteps>();
+function turnModelSteps(controller: AbortController): ChatModelSteps {
+  let steps = modelSteps.get(controller);
+  if (steps === undefined) {
+    steps = { count: 0 };
+    modelSteps.set(controller, steps);
+  }
+  return steps;
+}
+
+// One `model-progress` frame (counts only); nothing once the turn was cancelled or its stream went
+// away. A frame the stream could not take is dropped: the next one carries the newer count.
+function writeModelProgressFrame(
+  ctx: RouteContext,
+  controller: AbortController,
+  progress: ChatModelProgress,
+): void {
+  if (controller.signal.aborted || isDetachedRequestResponse(ctx.res)) return;
+  writeSseFrame(
+    ctx.res,
+    sseMessage({ event: "model-progress", data: { step: progress.step, chars: progress.chars } }),
+    controller,
+    undefined,
+    ctx.correlationId,
+  );
+}
+
+// One `model-status` frame on the turn's stream; nothing once the turn was cancelled or its stream
+// went away.
+function writeModelStatusFrame(
+  ctx: RouteContext,
+  controller: AbortController,
+  state: DesktopChatModelStatusState,
+): boolean {
+  if (controller.signal.aborted || isDetachedRequestResponse(ctx.res)) return false;
+  return writeSseFrame(
+    ctx.res,
+    sseMessage({ event: "model-status", data: { state } }),
+    controller,
+    undefined,
+    ctx.correlationId,
+  );
 }
 
 async function settleStreamWindowFailure(
@@ -631,7 +729,7 @@ async function buildPreparedStreamAssembly(
       turn.executionAdmission,
       signal,
       ctx.correlationId,
-      { userMessageId: turn.gatewayTurn.currentUserMessageId },
+      { userMessageId: turn.gatewayTurn.currentUserMessageId, browserRoute: STREAM_OP },
     );
     return assemblyWithConversationImages(
       deps,
@@ -684,7 +782,10 @@ export async function handleSendDesktopChatStream(
   ctx: RouteContext,
   requestDeps: UiHandlerDeps,
 ): Promise<HandlerOutcome> {
-  const deps = withMarkdownSkillRequestAuthority(requestDeps, ctx.req);
+  const deps = withChatTurnBrowserSession(
+    withMarkdownSkillRequestAuthority(requestDeps, ctx.req),
+    ctx.req,
+  );
   const continuationOwner: { current?: ReturnType<typeof createChatApprovalContinuation> } = {};
   const cancellation = createRequestCancellation(ctx, "desktop chat stream cancelled", {
     retainOnClose: () => continuationOwner.current?.retainOnClose() === true,
@@ -751,7 +852,8 @@ function streamingReplayOutcome(
   ctx: RouteContext,
   response: DesktopChatSendResponse,
 ): HandlerOutcome {
-  openSseResponse(ctx.res, { openFrame: false });
+  // A queued turn may have opened its stream already while it waited (Codex review #5).
+  if (!ctx.res.headersSent) openSseResponse(ctx.res, { openFrame: false });
   logChatResponseMessages(response, ctx.correlationId);
   writeTerminalFrame(ctx, sseMessage({ event: "done", data: response }));
   ctx.res.end();
@@ -874,8 +976,11 @@ function writeStreamFailure(
 ): void {
   const authentication = authenticationStreamFailure(ctx, deps, controller.signal);
   const cancelled = requestIsAborted(controller.signal) && authentication === undefined;
-  if (!settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error))
+  if (sessionEndedStreams.has(controller)) {
+    settleBrowserSessionEndedTurn(deps, turn.prepared, turn.admitted);
+  } else if (!settlePromptPreparationRejection(deps, turn.prepared, turn.admitted, error)) {
     failDesktopChatTurn(deps, turn.prepared.request, cancelled ? "cancelled" : "failed");
+  }
   const event: DesktopChatStreamEvent =
     authentication ??
     (cancelled
@@ -948,7 +1053,9 @@ async function executeAdmittedDesktopChatStream(
 ): Promise<HandlerOutcome> {
   let stopHeartbeat: (() => void) | undefined;
   try {
-    openSseResponse(ctx.res, { correlationId: ctx.correlationId, openFrame: false });
+    // A queued turn may have opened its stream already while it waited (Codex review #5).
+    if (!ctx.res.headersSent)
+      openSseResponse(ctx.res, { correlationId: ctx.correlationId, openFrame: false });
     markStreamStarted();
     // correlationId (#2902 w5-sse-counters) is threaded here AND into streamConversation's
     // per-token writeSseFrame call: whichever write actually happens first attaches it to the
@@ -1052,7 +1159,13 @@ async function prepareDesktopChatProviderStream(
     memory =
       deps.gatewayConfig === undefined
         ? undefined
-        : await resolveMemory(deps, prepared.request, prepared.memoryContext, controller.signal);
+        : await resolveMemory(
+            deps,
+            prepared.request,
+            prepared.memoryContext,
+            controller.signal,
+            correlationId,
+          );
   } catch (error) {
     return rejectPreparedStream(deps, prepared, admitted, controller.signal, error, correlationId);
   }
@@ -1064,13 +1177,48 @@ async function prepareDesktopChatProviderStream(
     legacyCall ?? resolveDesktopChatStreamCall(prepared, executionAdmission, deps, correlationId);
   if (typeof callStream === "function")
     return {
-      callStream,
+      callStream: sessionGuardedStreamCall(callStream, deps, controller, correlationId),
       memory,
       toolTurn,
       deps,
     };
   settleRejectedDesktopChatTurn(deps, prepared, admitted);
   return callStream;
+}
+
+// The streams the session guard refused: their turn settles like every ended-session turn, by
+// whether an attempt already reached the provider, not by the abort the refusal raised.
+const sessionEndedStreams = new WeakSet<AbortController>();
+
+// #4673: every streamed provider call, tool rounds and context-window retries included, first
+// re-checks the admitted browser session without renewing it, on every physical attempt. An ended
+// session cancels the turn before the model is reached; the refusal is recorded on the request's
+// correlation.
+function sessionGuardedStreamCall(
+  call: StreamCall,
+  deps: UiHandlerDeps,
+  controller: AbortController,
+  correlationId: string | undefined,
+): StreamCall {
+  const ended = deps.chatTurnBrowserSessionEnded;
+  if (ended === undefined) return call;
+  const refuse = (): void => {
+    chatTurnBrowserSessionRefusal(deps, correlationId, STREAM_OP);
+    sessionEndedStreams.add(controller);
+    controller.abort();
+    controller.signal.throwIfAborted();
+  };
+  // Checked at the call; each physical attempt, a gateway transport retry included, is checked
+  // again and counted for the turn.
+  return (request, signal) => {
+    if (ended()) refuse();
+    return call(
+      withAttemptCheck(request, () => {
+        if (!admitChatTurnAttempt(deps)) refuse();
+      }),
+      signal,
+    );
+  };
 }
 
 interface StreamedChatPreflight {
@@ -1120,6 +1268,8 @@ async function runAdmittedDesktopChatStream(
   markStreamStarted: () => void,
   onAdmitted: (message: ChatMessage) => void,
 ): Promise<HandlerOutcome> {
+  const sessionEnded = chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, STREAM_OP);
+  if (sessionEnded !== undefined) return sessionEnded;
   const resolved = resolveStreamedChatPreflight(ctx, deps, start);
   if ("status" in resolved) return resolved;
   const { prepared, preflight } = resolved;
@@ -1142,6 +1292,16 @@ async function runAdmittedDesktopChatStream(
     ctx.correlationId,
   );
   if ("status" in provider) return provider;
+  const endedBeforeDispatch = chatTurnBrowserSessionEnded(
+    ctx.req,
+    deps,
+    ctx.correlationId,
+    STREAM_OP,
+  );
+  if (endedBeforeDispatch !== undefined) {
+    settleRejectedDesktopChatTurn(deps, prepared, admission, "cancelled");
+    return endedBeforeDispatch;
+  }
   return dispatchPreparedProviderStream(
     ctx,
     provider,
@@ -1184,6 +1344,8 @@ function dispatchPreparedProviderStream(
   );
 }
 
+const STREAM_OP = "POST /api/desktop/chat/stream";
+
 interface DesktopChatStreamState {
   started: boolean;
 }
@@ -1216,7 +1378,9 @@ async function runGitChangeDescriptionStream(
     async () => {
       const prepared = validateCurrentDesktopChatSend(start.parsed, deps);
       if ("status" in prepared) return prepared;
-      const denial = admitPreparedGitChangeTurn(deps, prepared, ctx.correlationId);
+      const denial =
+        chatTurnBrowserSessionEnded(ctx.req, deps, ctx.correlationId, STREAM_OP) ??
+        admitPreparedGitChangeTurn(deps, prepared, ctx.correlationId);
       return denial ?? persistGitChangeDescriptionTurn(ctx, deps, prepared, controller.signal);
     },
     controller,
@@ -1244,8 +1408,56 @@ async function runDesktopChatStream(
   if (activeGitChangeScope(start.parsed.chat) !== undefined) {
     return runGitChangeDescriptionStream(ctx, deps, start, controller);
   }
+  return runHeldDesktopChatStream(ctx, deps, start, controller, onAdmitted);
+}
+
+async function runHeldDesktopChatStream(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  start: PreparedDesktopChatStream,
+  controller: AbortController,
+  onAdmitted: (message: ChatMessage) => void,
+): Promise<HandlerOutcome> {
   const streamState: DesktopChatStreamState = { started: false };
-  const result = await runSerializedChatTurn(
+  const hold = holdQueuedChatStream(ctx, controller);
+  try {
+    const result = await runQueuedDesktopChatStream(ctx, deps, start, controller, {
+      streamState,
+      hold,
+      onAdmitted,
+    });
+    if (result !== CHAT_TURN_WAIT_CANCELLED) return queuedStreamOutcome(ctx, hold, result);
+    if (hold.opened() && !streamState.started) {
+      writeQueuedStreamCancellation(ctx, deps, controller.signal);
+      return STREAMING;
+    }
+    return interruptedStreamOutcome(ctx, deps, controller.signal, streamState);
+  } catch (error) {
+    // Headers are committed once the hold opened: a failure before the turn's own stream started
+    // can no longer become a JSON error, so it ends the opened stream with a redacted error frame
+    // whose diagnostic errorEvent records under the request's correlation id.
+    if (!hold.opened() || streamState.started) throw error;
+    return writeQueuedStreamFailure(ctx, deps, error);
+  } finally {
+    hold.settle();
+  }
+}
+
+interface QueuedStreamRun {
+  readonly streamState: DesktopChatStreamState;
+  readonly hold: QueuedStreamHold;
+  readonly onAdmitted: (message: ChatMessage) => void;
+}
+
+function runQueuedDesktopChatStream(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  start: PreparedDesktopChatStream,
+  controller: AbortController,
+  run: QueuedStreamRun,
+): Promise<HandlerOutcome | typeof CHAT_TURN_WAIT_CANCELLED> {
+  const { streamState, hold, onAdmitted } = run;
+  return runSerializedChatTurn(
     deps,
     start.parsed.request.chatId,
     controller.signal,
@@ -1265,6 +1477,8 @@ async function runDesktopChatStream(
         start,
         controller,
         () => {
+          // The admitted stream keeps its own heartbeat from here on.
+          hold.settle();
           streamState.started = true;
         },
         onAdmitted,
@@ -1272,8 +1486,61 @@ async function runDesktopChatStream(
     },
     controller,
   );
-  if (result !== CHAT_TURN_WAIT_CANCELLED) return result;
-  return interruptedStreamOutcome(ctx, deps, controller.signal, streamState);
+}
+
+// A queued turn whose stream already opened ends with a terminal frame, not an HTTP status: the
+// same error body (or the answer) the status would have carried.
+function queuedStreamOutcome(
+  ctx: RouteContext,
+  hold: QueuedStreamHold,
+  outcome: HandlerOutcome,
+): HandlerOutcome {
+  if (outcome === STREAMING || !hold.opened()) return outcome;
+  const event: DesktopChatStreamEvent =
+    outcome.status < 400
+      ? { event: "done", data: outcome.body as DesktopChatSendResponse }
+      : { event: "error", data: queuedErrorPayload(outcome.body) };
+  writeTerminalFrame(ctx, sseMessage(event));
+  ctx.res.end();
+  return STREAMING;
+}
+
+function queuedErrorPayload(body: unknown): {
+  readonly code: string;
+  readonly message: string;
+  readonly correlationId?: string;
+} {
+  const error = (
+    body as { readonly error?: { readonly code?: unknown; readonly message?: unknown } }
+  ).error;
+  return typeof error?.code === "string" && typeof error.message === "string"
+    ? (error as { readonly code: string; readonly message: string })
+    : { code: "INTERNAL", message: "The request failed." };
+}
+
+function writeQueuedStreamFailure(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  error: unknown,
+): HandlerOutcome {
+  writeTerminalFrame(
+    ctx,
+    sseMessage({ event: "error", data: errorEvent(error, deps, ctx.correlationId) }),
+  );
+  ctx.res.end();
+  return STREAMING;
+}
+
+function writeQueuedStreamCancellation(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  signal: AbortSignal,
+): void {
+  writeTerminalFrame(
+    ctx,
+    sseMessage(authenticationStreamFailure(ctx, deps, signal) ?? { event: "cancelled", data: {} }),
+  );
+  ctx.res.end();
 }
 
 function interruptedStreamOutcome(

@@ -51,8 +51,14 @@ import {
   EDITOR_SIDEBAR_PERSISTED_MAX_WIDTH,
 } from "../editorSidebarSizing";
 import { MAX_WORKSPACE_WINDOWS } from "./workspace-persistence";
+import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { connectedScopeFingerprint, isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
+import {
+  allocatedCodingWindow,
+  lowestFreeWorkbenchSlot,
+  opensNewWorkbench,
+} from "./codingWorkbenchSlots";
 
 function addPosition(
   vp: ViewportWorld,
@@ -86,6 +92,10 @@ function initialWindowCfg(type: WindowType, cfg: AppWindow["cfg"] | undefined): 
 interface MutateArgs {
   readonly onWindowAllocated?: ((window: AppWindow) => void) | undefined;
   readonly onWindowLimitReached?: ((limit: number) => void) | undefined;
+  readonly onWindowTypeLimitReached?:
+    ((type: WindowType, limit: number, cfg?: AppWindow["cfg"]) => void) | undefined;
+  /** The live parallel-session limit (`/api/health`, default 5). */
+  readonly parallelSessionLimit?: (() => number) | undefined;
   readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
   readonly zc: RefObject<number>;
   readonly worldVP: () => ViewportWorld | null;
@@ -357,7 +367,10 @@ function makeMaximize(args: MutateArgs): WorkspaceApi["maximize"] {
     });
 }
 
-interface NewWindowAllocationArgs extends Pick<MutateArgs, "onWindowAllocated"> {
+interface NewWindowAllocationArgs extends Pick<
+  MutateArgs,
+  "onWindowAllocated" | "parallelSessionLimit"
+> {
   readonly cfg: AppWindow["cfg"] | undefined;
   readonly defaultH: number;
   readonly defaultMinH: number;
@@ -369,13 +382,58 @@ interface NewWindowAllocationArgs extends Pick<MutateArgs, "onWindowAllocated"> 
   readonly zc: RefObject<number>;
 }
 
-function allocateNewWindow(args: NewWindowAllocationArgs): {
-  readonly id: string | null;
-  readonly windows: readonly AppWindow[];
-} {
+function parallelSessionLimitOf(args: Pick<MutateArgs, "parallelSessionLimit">): number {
+  return args.parallelSessionLimit?.() ?? DEFAULT_PARALLEL_SESSION_LIMIT;
+}
+
+/**
+ * `limit` when `type` counts against the parallel-session limit (`WindowTypeDef.parallelLimited`)
+ * and `list` already holds that many windows of it, otherwise `null`. A window that would only be
+ * focused never reaches this check.
+ */
+export function reachedWindowTypeLimit(
+  list: readonly AppWindow[],
+  type: WindowType,
+  limit: number,
+): number | null {
+  if (WIN_TYPES[type].parallelLimited !== true) return null;
+  return list.filter((window) => window.type === type).length >= limit ? limit : null;
+}
+
+type WindowAllocation =
+  | { readonly id: string; readonly windows: readonly AppWindow[] }
+  | {
+      readonly id: null;
+      readonly windows: readonly AppWindow[];
+      readonly refusal: "workspace-limit" | "type-limit";
+    };
+
+// A Coding Workbench takes the lowest free server slot. The type limit above leaves one free, and
+// should none be free all the same, the Workbench is refused rather than given a held slot.
+function allocatedIdentity(args: NewWindowAllocationArgs): {
+  readonly id: string;
+  readonly cfg: AppWindow["cfg"];
+} | null {
+  if (args.type === "coding") {
+    const slot = lowestFreeWorkbenchSlot(args.list, parallelSessionLimitOf(args));
+    return slot === null ? null : allocatedCodingWindow(slot, args.cfg);
+  }
+  const id =
+    WIN_TYPES[args.type].singleton === true
+      ? args.type
+      : nextWindowId(args.type, args.list, args.zc.current + 1);
+  return { id, cfg: initialWindowCfg(args.type, args.cfg) };
+}
+
+function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
   // Keep live UI state inside the same trust boundary enforced by local persistence and the BFF.
   // Existing singleton/per-identity windows are focused before this allocation is attempted.
-  if (args.list.length >= MAX_WORKSPACE_WINDOWS) return { id: null, windows: args.list };
+  if (args.list.length >= MAX_WORKSPACE_WINDOWS) {
+    return { id: null, windows: args.list, refusal: "workspace-limit" };
+  }
+  if (reachedWindowTypeLimit(args.list, args.type, parallelSessionLimitOf(args)) !== null) {
+    return { id: null, windows: args.list, refusal: "type-limit" };
+  }
   const { w, h } = fitInitialWindowSize(
     {
       w: args.defaultW,
@@ -385,11 +443,9 @@ function allocateNewWindow(args: NewWindowAllocationArgs): {
     args.vp,
   );
   const { x, y } = addPosition(args.vp, w, h, args.list.length, 40);
-  const typeDefinition = WIN_TYPES[args.type];
-  const id =
-    typeDefinition.singleton === true
-      ? args.type
-      : nextWindowId(args.type, args.list, args.zc.current + 1);
+  const identity = allocatedIdentity(args);
+  if (identity === null) return { id: null, windows: args.list, refusal: "type-limit" };
+  const { id, cfg } = identity;
   const window: AppWindow = {
     id,
     type: args.type,
@@ -398,7 +454,7 @@ function allocateNewWindow(args: NewWindowAllocationArgs): {
     w,
     h,
     z: ++args.zc.current,
-    cfg: initialWindowCfg(args.type, args.cfg),
+    cfg,
     max: false,
     zoom: 1,
   };
@@ -409,11 +465,50 @@ function allocateNewWindow(args: NewWindowAllocationArgs): {
   };
 }
 
+/**
+ * A singleton type's open window brought to the front with the incoming cfg merged, or `undefined`
+ * when none is open or the request asks for a further Coding Workbench.
+ */
+function focusedSingleton(
+  list: readonly AppWindow[],
+  type: WindowType,
+  cfg: AppWindow["cfg"] | undefined,
+  zc: RefObject<number>,
+): { readonly id: string; readonly windows: AppWindow[] } | undefined {
+  if (opensNewWorkbench(type, cfg)) return undefined;
+  const existing = topmostWindowOfType(list, type);
+  if (existing === undefined) return undefined;
+  const windows = list.map((w) =>
+    w.id === existing.id
+      ? {
+          ...w,
+          cfg: cfg === undefined ? w.cfg : { ...w.cfg, ...cfg },
+          minimized: false,
+          z: ++zc.current,
+        }
+      : w,
+  );
+  return { id: existing.id, windows };
+}
+
+/** The open window of `type` the person used last: with several Workbenches, the one in front. */
+export function topmostWindowOfType(
+  list: readonly AppWindow[],
+  type: WindowType,
+): AppWindow | undefined {
+  let topmost: AppWindow | undefined;
+  for (const window of list) {
+    if (window.type === type && (topmost === undefined || window.z > topmost.z)) topmost = window;
+  }
+  return topmost;
+}
+
 function reusesExistingWindow(
   list: readonly AppWindow[],
   type: WindowType,
   cfg: AppWindow["cfg"] | undefined,
 ): boolean {
+  if (opensNewWorkbench(type, cfg)) return false;
   if (WIN_TYPES[type].singleton === true) return list.some((window) => window.type === type);
   let identityKey: "chatId" | "runId" | undefined;
   if (type === "qiRun") identityKey = "runId";
@@ -454,45 +549,60 @@ function newWindowGeometry(
   };
 }
 
+/**
+ * Whether opening `type` would create a window past the workspace-wide or the per-type limit; the
+ * refusal is reported once here. A window that would only be focused is never refused.
+ */
+function refusesNewWindow(
+  args: MutateArgs,
+  currentWins: readonly AppWindow[],
+  type: WindowType,
+  cfg: AppWindow["cfg"] | undefined,
+): boolean {
+  if (reusesExistingWindow(currentWins, type, cfg)) return false;
+  if (currentWins.length >= MAX_WORKSPACE_WINDOWS) {
+    if (args.worldVP() !== null) args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+    return true;
+  }
+  const typeLimit = reachedWindowTypeLimit(currentWins, type, parallelSessionLimitOf(args));
+  if (typeLimit === null) return false;
+  if (args.worldVP() !== null) args.onWindowTypeLimitReached?.(type, typeLimit, cfg);
+  return true;
+}
+
+function reportRefusal(
+  args: MutateArgs,
+  type: WindowType,
+  cfg: AppWindow["cfg"] | undefined,
+  refusal: "workspace-limit" | "type-limit" | undefined,
+): void {
+  if (refusal === "workspace-limit") args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+  if (refusal === "type-limit") {
+    args.onWindowTypeLimitReached?.(type, parallelSessionLimitOf(args), cfg);
+  }
+}
+
 function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
   const { setWins, zc, worldVP } = args;
   return (type, cfg) => {
     const t = WIN_TYPES[type];
     const currentWins = args.winsRef?.current;
-    if (
-      currentWins !== undefined &&
-      currentWins.length >= MAX_WORKSPACE_WINDOWS &&
-      !reusesExistingWindow(currentWins, type, cfg)
-    ) {
-      if (worldVP() !== null) args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
-      return null;
-    }
+    if (currentWins !== undefined && refusesNewWindow(args, currentWins, type, cfg)) return null;
     // GEN-DUP-NEAR-007 — source the scoped Figma-view card geometry from its registry entry
     // (WIN_TYPES.figmaView) instead of duplicating the literals here. The Math.max clamp against
     // the figma-manager type's minimums (`t`) is preserved, so the effective defaults are
     // unchanged (fv.min.w=300 → Math.max(320,300)=320; fv.min.h=260 → Math.max(360,260)=360).
     const { defaultW, defaultH, defaultMinW, defaultMinH } = newWindowGeometry(type, cfg);
     let createdId: string | null = null;
-    let windowLimitReached = false;
+    let refusal: "workspace-limit" | "type-limit" | undefined;
     setWins((ws) => {
       const vp = worldVP();
       if (vp === null) return ws;
       const list = ws ?? [];
-      if (t.singleton === true) {
-        const existing = list.find((w) => w.type === type);
-        if (existing !== undefined) {
-          createdId = existing.id;
-          return list.map((w) =>
-            w.id === existing.id
-              ? {
-                  ...w,
-                  cfg: cfg === undefined ? w.cfg : { ...w.cfg, ...cfg },
-                  minimized: false,
-                  z: ++zc.current,
-                }
-              : w,
-          );
-        }
+      const focused = t.singleton === true ? focusedSingleton(list, type, cfg, zc) : undefined;
+      if (focused !== undefined) {
+        createdId = focused.id;
+        return focused.windows;
       }
       // Epic #270 — QI run cards are identified by runId: opening a run that already has a card
       // focuses it instead of stacking a duplicate (the per-run "n+1" model is per-run, not per-click).
@@ -527,6 +637,7 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
       }
       const allocation = allocateNewWindow({
         onWindowAllocated: args.onWindowAllocated,
+        parallelSessionLimit: args.parallelSessionLimit,
         cfg,
         defaultH,
         defaultMinH,
@@ -538,10 +649,10 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
         zc,
       });
       createdId = allocation.id;
-      windowLimitReached = allocation.id === null;
+      refusal = allocation.id === null ? allocation.refusal : undefined;
       return [...allocation.windows];
     });
-    if (windowLimitReached) args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+    reportRefusal(args, type, cfg, refusal);
     return createdId;
   };
 }

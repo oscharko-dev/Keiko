@@ -154,7 +154,7 @@ import {
   updateGitHubIssueReaderAuthorization as sqlUpdateGitHubIssueReaderAuthorization,
 } from "./github-issue-reader-authorization.js";
 import { deriveRepositoryId } from "../task-workspace/naming.js";
-import { invalidRequest, UiStoreError } from "./errors.js";
+import { invalidRequest, projectInMultiRootWorkspace, UiStoreError } from "./errors.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import { logTaskWorkspaceRootIdentityReleased } from "../deps-activity.js";
 
@@ -510,7 +510,7 @@ function deleteProjectRecord(
   const normalized = validateProjectPath(path, { mustExist: false });
   const rootCount = workspaceManifestRootCountForProject(db, normalized);
   if (rootCount !== undefined && rootCount > 1) {
-    throw invalidRequest("Project is bound to a multi-root workspace.");
+    throw projectInMultiRootWorkspace();
   }
   const afterDelete = beforeDelete?.();
   db.exec("BEGIN IMMEDIATE");

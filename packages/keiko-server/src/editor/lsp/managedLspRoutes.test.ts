@@ -1,3 +1,4 @@
+import { createPairedBrowserFixture } from "../../test-support/paired-browser.js";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -30,6 +31,7 @@ let staticRoot: string;
 let workspaceRoot: string;
 let stateDir: string;
 let port: number;
+let browser: ReturnType<typeof createPairedBrowserFixture>;
 const dispose = vi.fn(() => Promise.resolve());
 
 async function listen(srv: Server): Promise<number> {
@@ -46,11 +48,12 @@ async function closeServer(srv: Server = server): Promise<void> {
 }
 
 async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server; port: number }> {
+  const pairedDeps = { ...handlerDeps, codingAppSessionChannel: browser.channel };
   const probe = createUiServer({
     staticRoot,
     csp: buildCspHeader([]),
     port: 0,
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
   const chosenPort = await listen(probe);
   await closeServer(probe);
@@ -58,7 +61,7 @@ async function buildServer(handlerDeps: UiHandlerDeps): Promise<{ server: Server
     staticRoot,
     csp: buildCspHeader([]),
     port: chosenPort,
-    handlerDeps,
+    handlerDeps: pairedDeps,
   });
   await new Promise<void>((resolve) => next.listen(chosenPort, UI_HOST, resolve));
   return { server: next, port: chosenPort };
@@ -102,6 +105,7 @@ function baseDeps(): UiHandlerDeps {
 }
 
 beforeEach(async () => {
+  browser = createPairedBrowserFixture();
   staticRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-managed-lsp-static-")));
   workspaceRoot = await realpath(await mkdtemp(join(tmpdir(), "keiko-managed-lsp-workspace-")));
   stateDir = await realpath(await mkdtemp(join(tmpdir(), "keiko-managed-lsp-state-")));
@@ -119,14 +123,16 @@ afterEach(async () => {
 });
 
 async function snapshot(): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/lsp/settings?root=${encodeURIComponent(workspaceRoot)}`);
+  return browser.fetch(
+    `${baseUrl()}/api/editor/lsp/settings?root=${encodeURIComponent(workspaceRoot)}`,
+  );
 }
 
 async function mutation(
   body: Record<string, unknown>,
   headers: Record<string, string> = {},
 ): Promise<Response> {
-  return fetch(`${baseUrl()}/api/editor/lsp/settings`, {
+  return browser.fetch(`${baseUrl()}/api/editor/lsp/settings`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -441,7 +447,7 @@ describe("managed LSP same-origin control routes", () => {
   });
 
   it("inherits the central JSON and CSRF gate for writes", async () => {
-    const response = await fetch(`${baseUrl()}/api/editor/lsp/settings`, {
+    const response = await browser.fetch(`${baseUrl()}/api/editor/lsp/settings`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(activateBody()),

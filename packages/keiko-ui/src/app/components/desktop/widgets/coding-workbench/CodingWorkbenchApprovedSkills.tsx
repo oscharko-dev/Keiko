@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import type { CodingWorkbenchSkillsStatus } from "@/lib/useCodingWorkbenchSkills";
 import type {
   SkillCategory,
@@ -51,6 +52,8 @@ export function ApprovedSkillsDisclosure({
   readonly retry: () => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  // Several Workbenches are open at once: the label id is this Workbench's own (#4681).
+  const labelId = useWorkbenchDomId()(SKILLS_LABEL_ID);
   // #3880: an unpaired window cannot read the channel; the run status sentence says why.
   const held = useHeldNotice("skills", status === "unavailable");
   // A channel that could not be read is not the same fact as a run with no approved skill: the
@@ -69,11 +72,11 @@ export function ApprovedSkillsDisclosure({
   if (skills === undefined || skills.skills.length === 0) return null;
   return (
     <details className={styles["cmp-skills-disclosure"]}>
-      <summary className={styles["cmp-skills-summary"]} id={SKILLS_LABEL_ID}>
+      <summary className={styles["cmp-skills-summary"]} id={labelId}>
         {t("codingWorkbench.skills.summary", { count: skills.skills.length })}
         <DisclosureChevron />
       </summary>
-      <ul className={styles["cmp-skills-list"]} aria-labelledby={SKILLS_LABEL_ID}>
+      <ul className={styles["cmp-skills-list"]} aria-labelledby={labelId}>
         {skills.skills.map((skill) => (
           <SkillRow key={skill.skillId} skill={skill} t={t} />
         ))}

@@ -46,6 +46,18 @@ async function snapshotContent(
   return ((await response.json()) as CodingAppSessionChannelSnapshot).content;
 }
 
+async function expectSessionRefused(
+  server: AppSessionTestServer,
+  path: string,
+  cookie?: string,
+): Promise<void> {
+  const response = await fetch(`${server.baseUrl}${path}`, {
+    headers: cookie === undefined ? {} : { cookie },
+  });
+  expect(response.status).toBe(401);
+  expect(await response.json()).toMatchObject({ error: { code: "BROWSER_SESSION_REQUIRED" } });
+}
+
 async function pairSession(server: AppSessionTestServer): Promise<string> {
   const response = await fetch(`${server.baseUrl}${APP_SESSION_PATHS.pair}`, {
     method: "POST",
@@ -104,11 +116,11 @@ async function readStreamContent(
 }
 
 describe("authenticated app-session channel journey (ADR-0141, #2477)", () => {
-  it("an unpaired loopback client with correct Origin/CSRF/runId reads no content", async () => {
+  it("refuses both the snapshot and stream before browser pairing", async () => {
     const server = await startServer();
     try {
-      expect(await snapshotContent(server)).toBeNull();
-      expect(await readStreamContent(server)).toBeNull();
+      await expectSessionRefused(server, APP_SESSION_PATHS.channel);
+      await expectSessionRefused(server, APP_SESSION_PATHS.stream);
     } finally {
       await server.close();
     }
@@ -129,7 +141,7 @@ describe("authenticated app-session channel journey (ADR-0141, #2477)", () => {
     const server = await startServer();
     try {
       await expect(ensureLocalSession(server)).resolves.toBeUndefined();
-      expect(await snapshotContent(server)).toBeNull();
+      await expectSessionRefused(server, APP_SESSION_PATHS.channel);
       const cookie = await pairSession(server);
       await expect(ensureLocalSession(server, cookie)).resolves.toBe(cookie);
       expect(await snapshotContent(server, cookie)).toEqual(CANARY);
@@ -143,7 +155,7 @@ describe("authenticated app-session channel journey (ADR-0141, #2477)", () => {
     const server = await startAppSessionTestServer();
     try {
       await expect(ensureLocalSession(server)).resolves.toBeUndefined();
-      expect(await snapshotContent(server)).toBeNull();
+      await expectSessionRefused(server, APP_SESSION_PATHS.channel);
     } finally {
       await server.close();
     }
@@ -159,7 +171,7 @@ describe("authenticated app-session channel journey (ADR-0141, #2477)", () => {
       });
       const rotated = extractSessionCookie(response);
       if (rotated === undefined) throw new Error("rotation did not re-issue a cookie");
-      expect(await snapshotContent(server, cookie)).toBeNull();
+      await expectSessionRefused(server, APP_SESSION_PATHS.channel, cookie);
       expect(await snapshotContent(server, rotated)).toEqual(CANARY);
     } finally {
       await server.close();
@@ -174,7 +186,7 @@ describe("authenticated app-session channel journey (ADR-0141, #2477)", () => {
         method: "POST",
         headers: postHeaders(cookie),
       });
-      expect(await snapshotContent(server, cookie)).toBeNull();
+      await expectSessionRefused(server, APP_SESSION_PATHS.channel, cookie);
     } finally {
       await server.close();
     }
@@ -191,7 +203,7 @@ describe("authenticated app-session channel journey (ADR-0141, #2477)", () => {
     }
     const restarted = await startServer();
     try {
-      expect(await snapshotContent(restarted, cookie)).toBeNull();
+      await expectSessionRefused(restarted, APP_SESSION_PATHS.channel, cookie);
     } finally {
       await restarted.close();
     }

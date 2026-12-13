@@ -1,4 +1,10 @@
-import { basename } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { basename, join } from "node:path";
+import {
+  ACTIVITY_LOG_DIRECTORY_NAME,
+  orderActivityLogFileNames,
+  readableActivityLogFileNames,
+} from "../../packages/keiko-contracts/dist/activity-log-files.js";
 import {
   ACTIVITY_LOG_ERROR_KINDS,
   ACTIVITY_LOG_OPERATION_REGISTRY,
@@ -498,4 +504,60 @@ export function customerShapeSupportReportEvidence(report, evidence, runId, byte
     gatewayAttemptCount: seed.gatewayScript?.attempts.length ?? 0,
     seedWarningCount: seed.warnings.length,
   };
+}
+
+const ACTIVE_SEGMENT_SUFFIX = /\.active\.jsonl$/u;
+
+function readIfPresent(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+// The writer seals a full active segment by linking it under the name without `.active` and then
+// unlinking the active name, so a segment listed as active can be sealed before it is read. Its
+// sealed twin is probed first: once it exists the segment is sealed, whichever names remain, and
+// its last line is no longer in flight. Retention may delete a listed sealed segment; it is then
+// absent from the live log as well (#4673).
+function readListedSegment(logs, file) {
+  if (file.kind !== "active") {
+    const text = readIfPresent(join(logs, file.name));
+    return text === undefined ? undefined : { kind: file.kind, text };
+  }
+  const sealedPath = join(logs, file.name.replace(ACTIVE_SEGMENT_SUFFIX, ".jsonl"));
+  const sealed = readIfPresent(sealedPath);
+  if (sealed !== undefined) return { kind: "sealed", text: sealed };
+  const active = readIfPresent(join(logs, file.name));
+  if (active !== undefined) return { kind: "active", text: active };
+  const sealedSince = readIfPresent(sealedPath);
+  return sealedSince === undefined ? undefined : { kind: "sealed", text: sealedSince };
+}
+
+// The writer appends a record's newline only before the next record, and an active segment's
+// last line may still be in flight. Only that one line may be skipped; any other malformed line
+// fails the read.
+function parseSegmentLines({ kind, text }) {
+  const raw = text.split("\n").filter(Boolean);
+  return raw.flatMap((line, index) => {
+    try {
+      return [JSON.parse(line)];
+    } catch (error) {
+      if (kind === "active" && index === raw.length - 1) return [];
+      throw error;
+    }
+  });
+}
+
+/** Every Activity Log line of a running product's state directory, parsed, in logical order. */
+export function activityLogLines(stateDir, { listNames = readdirSync } = {}) {
+  const logs = join(stateDir, ACTIVITY_LOG_DIRECTORY_NAME);
+  return readableActivityLogFileNames(orderActivityLogFileNames(listNames(logs)))
+    .filter((file) => file.kind === "active" || file.kind === "sealed")
+    .flatMap((file) => {
+      const segment = readListedSegment(logs, file);
+      return segment === undefined ? [] : parseSegmentLines(segment);
+    });
 }

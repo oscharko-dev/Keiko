@@ -724,6 +724,39 @@ describe("CodingWorkbenchRunStatus unchanged failing check", () => {
 });
 
 it.each([
+  ["en", 1, "Waiting for 1 MCP server to start"],
+  ["en", 2, "Waiting for 2 MCP servers to start"],
+  ["de", 1, "Wartet auf den Start von 1 MCP-Server"],
+  ["de", 2, "Wartet auf den Start von 2 MCP-Servern"],
+] as const)("says it waits for MCP servers to start in %s (%i)", async (locale, count, text) => {
+  await loadLocaleMessages(locale);
+  window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+  const fact: CodingWorkbenchRuntimeSseEvent = {
+    schemaVersion: "1",
+    cursor: "run-1:2",
+    sequence: 2,
+    occurredAt: NOW,
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-mcp-starting-changed",
+    startingMcpServerCount: count,
+  };
+  render(
+    <I18nProvider>
+      <CodingWorkbenchRunStatus
+        state={runState(snapshot("running"), [...RUNNING.events, fact])}
+        researchGrant={null}
+        phase="mcp"
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getByTestId("coding-runtime-phase")).toHaveTextContent(text);
+  window.localStorage.removeItem(I18N_STORAGE_KEY);
+});
+
+it.each([
   ["en", 1, "Waiting for 1 subagent"],
   ["en", 3, "Waiting for 3 subagents"],
   ["de", 1, "Wartet auf 1 Unteragenten"],

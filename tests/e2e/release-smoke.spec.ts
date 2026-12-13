@@ -143,10 +143,18 @@ test.afterEach(() => {
   }
 });
 
+// The suite's browser is paired; this journey starts from a browser Keiko has never seen.
 test("connects through the native handoff in one click without a code dialog @smoke", async ({
-  page,
-  context,
+  browser,
+  baseURL,
 }) => {
+  if (baseURL === undefined) throw new Error("Missing browser base URL.");
+  const context = await browser.newContext({
+    baseURL,
+    storageState: { cookies: [], origins: [] },
+    serviceWorkers: "block",
+  });
+  const page = await context.newPage();
   let opened: Page | undefined;
   await page.route("**/api/coding-workbench/app-session/open-browser", async (route) => {
     expect(route.request().postDataJSON()).toEqual({ origin: new URL(page.url()).origin });
@@ -178,6 +186,7 @@ test("connects through the native handoff in one click without a code dialog @sm
     )
     .toMatchObject({ state: "active" });
   await opened?.close();
+  await context.close();
 });
 
 test("starts without replaying an unowned former chat window @smoke", async ({ page }) => {

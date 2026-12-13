@@ -4,6 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createE2eDapOperatorProvisioning } from "../support/dapOperatorProvisioning.js";
 import { HERMETIC_OUTBOUND_ENV } from "../support/dev-server-env.js";
+import {
+  PAIRED_BROWSER_GLOBAL_SETUP,
+  PAIRED_BROWSER_SERVER_ENV,
+  pairedBrowserStorageState,
+} from "../support/paired-browser-config.js";
 
 const root = process.cwd();
 const port = Number(process.env.KEIKO_E2E_DEBUG_UI_PORT ?? "32283");
@@ -24,6 +29,7 @@ const prepareRuntimeConfig = [
 ].join(" ");
 
 export default defineConfig({
+  globalSetup: PAIRED_BROWSER_GLOBAL_SETUP,
   testDir: join(root, "tests", "e2e"),
   testMatch: "editor-debugging-2348.spec.ts",
   fullyParallel: false,
@@ -32,6 +38,7 @@ export default defineConfig({
   expect: { timeout: 20_000 },
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
+    storageState: pairedBrowserStorageState(),
     baseURL: `http://127.0.0.1:${String(port)}`,
     trace: "retain-on-failure",
   },
@@ -48,6 +55,7 @@ export default defineConfig({
     timeout: 240_000,
     env: {
       ...HERMETIC_OUTBOUND_ENV,
+      ...PAIRED_BROWSER_SERVER_ENV,
       KEIKO_OS_KEYCHAIN: "off",
       KEIKO_DAP_OPERATOR_PROVISIONING_JSON: provisioning,
       KEIKO_MEMORY_DIR: join(stateDir, "memory"),

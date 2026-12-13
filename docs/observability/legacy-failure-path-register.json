@@ -2937,12 +2937,6 @@
     },
     {
       "path": "packages/keiko-server/src/deps.ts",
-      "owner": "dispose",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/deps.ts",
       "owner": "disposeRuntimeServicesRecorded",
       "kind": "unregistered-catch",
       "count": 1

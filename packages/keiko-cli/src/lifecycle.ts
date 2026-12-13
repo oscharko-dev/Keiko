@@ -11,6 +11,8 @@ import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
 import {
   resolveWindowsUrlOpener,
+  BROWSER_HANDOFF_DIRECTORY_NAME,
+  writeBrowserHandoffPage,
   securityErrorKind,
   bindSecurityLogCorrelation,
   unwiredSecurityLogSink,
@@ -28,8 +30,10 @@ import {
 // the ADR-0141 app-session pairing hand-off (#2478); the claim-minting keiko-server import stays
 // dynamic inside the `--open` path.
 import {
+  CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV,
   CODING_APP_SESSION_LAUNCHER_SECRET_ENV,
-  CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS,
+  CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL,
+  acceptedCodingAppSessionLauncherSecret,
   encodeCodingAppSessionPairingFragment,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { KEIKO_PRODUCT_VERSION as SDK_VERSION } from "@oscharko-dev/keiko-contracts/runtime/version";
@@ -53,6 +57,7 @@ import {
 } from "./launch-order.js";
 import { emitLifecycleHealth, type LifecycleHealthOutcome } from "./lifecycle-health-activity.js";
 import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
+import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-secret-file.js";
 import {
   nativeUiGenerationReaped,
   nativeUiGenerationOwned,
@@ -111,7 +116,11 @@ type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 type HealthProbeFn = (url: string, timeoutMs?: number) => Promise<HealthProbeResult>;
 type SleepFn = (ms: number) => Promise<void>;
 type ProcessKiller = (pid: number, signal?: NodeJS.Signals | 0) => void;
-type BrowserOpener = (url: string) => void | Promise<void>;
+/**
+ * `handoffDirectory`, given with a pairing URL, is where the real opener writes the one-shot page
+ * it opens instead (ADR-0141); an injected opener may ignore it.
+ */
+type BrowserOpener = (url: string, handoffDirectory?: string) => void | Promise<void>;
 type PortAvailabilityFn = (host: string, port: number) => Promise<boolean>;
 type LifecycleFlag =
   | "--port"
@@ -661,19 +670,17 @@ function runningPid(
 }
 
 // #2478 (ADR-0141 W1.5): `keiko start` is the trusted launcher of the UI process. It provisions a
-// process-scoped pairing secret to the spawned BFF as an inherited environment value only — never
-// a disk file, never a URL — and, unless `--no-open`, hands the browser one single-use, freshness-bounded
-// pairing attestation in the boot URL fragment. An operator-provisioned secret in the caller's
-// environment is respected so external supervision setups keep working.
+// process-scoped pairing secret to the spawned BFF over its standard input, or an owner-only file
+// the BFF reads once and removes — never its environment, never a URL (#4673) — and, unless
+// `--no-open`, hands the browser one single-use, freshness-bounded pairing attestation through a
+// one-shot owner-only handoff page. An operator-provisioned secret in the caller's environment is
+// respected so external supervision setups keep working; it is still passed on the same way.
 function resolveLauncherPairingSecret(env: EnvSource): string {
-  const provisioned = env[CODING_APP_SESSION_LAUNCHER_SECRET_ENV];
-  if (
-    typeof provisioned === "string" &&
-    provisioned.length >= CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS
-  ) {
-    return provisioned;
-  }
-  return randomBytes(32).toString("hex");
+  // The same acceptance the BFF applies on every channel, so it never verifies a different value.
+  return (
+    acceptedCodingAppSessionLauncherSecret(env[CODING_APP_SESSION_LAUNCHER_SECRET_ENV]) ??
+    randomBytes(32).toString("hex")
+  );
 }
 
 // Dynamic import: the claim construction stays single-source in keiko-server without re-introducing
@@ -812,9 +819,20 @@ export async function defaultOpenExternal(
   url: string,
   platform: NodeJS.Platform,
   env: EnvSource,
+  handoffDirectory?: string,
+  securityLogSink?: SecurityLogSink,
 ): Promise<void> {
   const { buildSandboxEnv } = await import("@oscharko-dev/keiko-tools");
-  const opener = resolveExternalOpener(url, platform, env);
+  // A process's argument list is readable by every process of the same user: a pairing URL never
+  // goes there, only the `file:` URL of a one-shot page that forwards to it (ADR-0141).
+  const opened =
+    handoffDirectory === undefined
+      ? url
+      : writeBrowserHandoffPage(handoffDirectory, url, {
+          platform,
+          securityLogSink: securityLogSink ?? unwiredSecurityLogSink(),
+        });
+  const opener = resolveExternalOpener(opened, platform, env);
   const child = spawn(
     opener.command,
     [...opener.args],
@@ -839,8 +857,20 @@ async function maybeOpenBrowser(
     io,
     openExternal,
     securityLogSink,
-    pairingSecret,
+    pairingSecret === undefined
+      ? undefined
+      : { secret: pairingSecret, handoffDirectory: browserHandoffDirectory(options.stateDir) },
   );
+}
+
+/** Where the one-shot browser handoff pages live: Keiko's own state, which no run can read. */
+export function browserHandoffDirectory(stateDir: string): string {
+  return join(stateDir, BROWSER_HANDOFF_DIRECTORY_NAME);
+}
+
+interface BrowserHandoffPairing {
+  readonly secret: string;
+  readonly handoffDirectory: string;
 }
 
 export async function performBrowserHandoff(
@@ -848,20 +878,19 @@ export async function performBrowserHandoff(
   io: CliIo,
   openExternal: BrowserOpener,
   securityLogSink: SecurityLogSink | undefined,
-  pairingSecret?: string,
+  pairing?: BrowserHandoffPairing,
 ): Promise<void> {
   try {
-    const target =
-      pairingSecret === undefined ? baseUrl : await pairedOpenUrl(baseUrl, pairingSecret);
-    await openExternal(target);
+    if (pairing === undefined) await openExternal(baseUrl);
+    else await openExternal(await pairedOpenUrl(baseUrl, pairing.secret), pairing.handoffDirectory);
     emitBrowserHandoff(securityLogSink, {
       outcome: "requested",
-      attestationProvided: pairingSecret !== undefined,
+      attestationProvided: pairing !== undefined,
     });
   } catch (error) {
     emitBrowserHandoff(securityLogSink, {
       outcome: "failed",
-      attestationProvided: pairingSecret !== undefined,
+      attestationProvided: pairing !== undefined,
       error,
     });
     emitCliWindowsSystemFailure(error, securityLogSink, "start-open-browser");
@@ -898,20 +927,30 @@ function spawnUiProcess(
   launchId: string,
 ): ChildProcess {
   mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
-  return deps.spawnFn(process.execPath, uiProcessArguments(options, cwd, env, launchId), {
+  const child = deps.spawnFn(process.execPath, uiProcessArguments(options, cwd, env, launchId), {
     argv0: KEIKO_PROCESS_TITLE,
     cwd,
     detached: true,
-    env: uiProcessEnvironment(options, env, cwd, pairingSecret, launchId),
-    stdio: "ignore",
+    env: uiProcessEnvironment(options, env, cwd, launchId),
+    stdio: ["pipe", "ignore", "ignore"],
   });
+  handPairingSecretToChild(child, pairingSecret);
+  return child;
+}
+
+// ADR-0141 D2: the pairing secret travels over the child's standard input, which is closed after
+// this one write. A child that exits first breaks the pipe; its start then fails the health poll.
+function handPairingSecretToChild(child: ChildProcess, pairingSecret: string): void {
+  child.stdin?.once("error", () => {
+    child.stdin?.destroy();
+  });
+  child.stdin?.end(pairingSecret);
 }
 
 function uiProcessEnvironment(
   options: LifecycleOptions,
   env: EnvSource,
   cwd: string,
-  pairingSecret: string,
   launchId: string,
 ): NodeJS.ProcessEnv {
   const preferredLayout = resolvePreferredInstallLayout(cwd);
@@ -919,9 +958,10 @@ function uiProcessEnvironment(
     ...env,
     KEIKO_STATE_DIR: options.stateDir,
     [KEIKO_UI_LAUNCH_ID_ENV]: launchId,
-    // ADR-0141 D2 / #2478: the launcher-provisioned pairing secret travels only through the
-    // inherited environment of the spawned BFF.
-    [CODING_APP_SESSION_LAUNCHER_SECRET_ENV]: pairingSecret,
+    // ADR-0141 D2: the pairing secret never enters the BFF's exec environment, which any process
+    // of the same account can read on macOS (KERN_PROCARGS2); it arrives on standard input.
+    [CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV]:
+      CODING_APP_SESSION_LAUNCHER_SECRET_STDIN_CHANNEL,
     ...(preferredLayout === undefined
       ? {}
       : {
@@ -932,6 +972,27 @@ function uiProcessEnvironment(
   // The launcher's failure note belongs to the `portable launch` process it started (#4358): the
   // long-running UI process must neither inherit the path nor write a note of its own later.
   Reflect.deleteProperty(environment, LAUNCH_FAILURE_NOTE_ENV);
+  Reflect.deleteProperty(environment, CODING_APP_SESSION_LAUNCHER_SECRET_ENV);
+  return environment;
+}
+
+// The native supervisor passes an environment packet but no standard input, so the secret goes
+// through the owner-only file channel (ADR-0141 D2); the environment names only the file.
+function nativeUiProcessEnvironment(
+  options: LifecycleOptions,
+  env: EnvSource,
+  cwd: string,
+  launchId: string,
+  runtime: { readonly cliBinPath: string; readonly staticRoot: string },
+  secretFile: LauncherSecretFile,
+): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = {
+    ...uiProcessEnvironment(options, env, cwd, launchId),
+    ...secretFile.environment,
+    KEIKO_CLI_BIN_PATH: runtime.cliBinPath,
+    KEIKO_UI_STATIC_ROOT: runtime.staticRoot,
+  };
+  Reflect.deleteProperty(environment, CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL_ENV);
   return environment;
 }
 
@@ -1755,21 +1816,44 @@ async function startOwnedUi(
   context: OwnedUiStartContext,
   runtime: NativeUiRuntime,
 ): Promise<number> {
-  const { options, io, env, deps, cwd, pairingSecret, launchId } = context;
+  const { options, io, deps, pairingSecret, launchId } = context;
   const deadline = performance.now() + options.startTimeoutMs;
   if (!ensureStartStateDir(options, io, deps.securityLogSink))
     return startFailed(deps, "state-dir");
+  let secretFile: LauncherSecretFile;
+  try {
+    secretFile = writeLauncherSecretFile(
+      options.stateDir,
+      launchId,
+      pairingSecret,
+      deps.securityLogSink,
+    );
+  } catch (error) {
+    return reportOwnedAdmissionFailure(context, error);
+  }
+  try {
+    return await launchOwnedUi(context, runtime, secretFile, deadline);
+  } finally {
+    // Every outcome after the file exists ends here: a healthy UI already deleted it when it read
+    // it, and any other end (refused admission, PID publication, health, an exception) leaves none.
+    secretFile.discard();
+  }
+}
+
+async function launchOwnedUi(
+  context: OwnedUiStartContext,
+  runtime: NativeUiRuntime,
+  secretFile: LauncherSecretFile,
+  deadline: number,
+): Promise<number> {
+  const { options, io, env, deps, cwd, launchId } = context;
   let launch: NativeUiLaunch;
   try {
     launch = await startNativeUiProcess({
       runtime,
       args: [runtime.cliBinPath, ...uiProcessArguments(options, cwd, env, launchId).slice(1)],
       cwd,
-      env: {
-        ...uiProcessEnvironment(options, env, cwd, pairingSecret, launchId),
-        KEIKO_CLI_BIN_PATH: runtime.cliBinPath,
-        KEIKO_UI_STATIC_ROOT: runtime.staticRoot,
-      },
+      env: nativeUiProcessEnvironment(options, env, cwd, launchId, runtime, secretFile),
       launchId,
       startTimeoutMs: options.startTimeoutMs,
       deadline,
@@ -1783,7 +1867,6 @@ async function startOwnedUi(
   } catch (error) {
     return reportOwnedAdmissionFailure(context, error);
   }
-
   emitNativeUiOwnership(deps.securityLogSink, "admission", "acknowledged");
   if (!(await publishOwnedUiPid(context, launch))) return startFailed(deps, "pid-publication");
   io.out(`Starting Keiko UI on ${lifecycleBaseUrl(options)} ...\n`);
@@ -1988,7 +2071,8 @@ function runtimeDeps(
     isPortAvailable: deps.isPortAvailable ?? defaultIsPortAvailable,
     openExternal:
       deps.openExternal ??
-      ((url: string): Promise<void> => defaultOpenExternal(url, platform, env)),
+      ((url: string, handoffDirectory?: string): Promise<void> =>
+        defaultOpenExternal(url, platform, env, handoffDirectory, securityLogSink)),
     platform,
     killWindowsTree: deps.killWindowsTree,
     processEnv: deps.processEnv,

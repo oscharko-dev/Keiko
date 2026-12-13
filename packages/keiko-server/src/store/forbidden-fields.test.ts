@@ -115,6 +115,8 @@ const ALLOWED_CODING_WORKBENCH_DRAFTS_COLUMNS = new Set(["window_id", "text", "r
 
 const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "run_id",
+  // V95: which parallel Coding Workbench owns the run (a small integer, no content).
+  "workbench_slot",
   "schema_version",
   "state",
   "revision",
@@ -260,6 +262,7 @@ const EXPECTED_TABLES = new Set([
   "store_pending_scrubs",
   "task_workspace_active_pointer",
   "task_workspace_instances",
+  "task_workspace_slot_pointer",
   "workspace_manifest_roots",
   "workspace_manifests",
   "workspace_trust_records",

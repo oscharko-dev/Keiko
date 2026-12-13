@@ -60,7 +60,7 @@ import {
   STREAMING,
   type HandlerOutcome,
   type RouteContext,
-  type RouteDefinition,
+  type HumanRouteTableEntry,
   type RouteResult,
 } from "../routes.js";
 import { startSseHeartbeat, openSseResponse } from "../sse.js";
@@ -597,11 +597,11 @@ function composedProfileReadiness(
 // Both branches name themselves. The available branch's `??` is the fail-closed default: an
 // unthreaded dep yields `undefined`, and `undefined` must never serialize into a verified claim
 // (audit F-01).
-function runtimeAvailabilityFacts(
+export function codingRuntimeAvailability(
   deps: UiHandlerDeps,
 ): Pick<
   CodingWorkbenchRuntimeReadiness,
-  "runtimeAvailable" | "runtimeEvidenceClass" | "runtimeVersion" | "runtimeUnavailableReason"
+  "runtimeAvailable" | "runtimeEvidenceClass" | "runtimeUnavailableReason"
 > {
   if (deps.codingRuntimeHostQualified !== true) {
     return {
@@ -612,10 +612,6 @@ function runtimeAvailabilityFacts(
   return {
     runtimeAvailable: true,
     runtimeEvidenceClass: deps.codingRuntimeEvidenceClass ?? "functional-not-platform-qualified",
-    // #3904 AC4: only what the activation verified; an unthreaded value is not reported.
-    ...(deps.codingRuntimeVersion === undefined
-      ? {}
-      : { runtimeVersion: deps.codingRuntimeVersion }),
   };
 }
 
@@ -632,6 +628,7 @@ export function handleCodingRuntimeReadiness(ctx: RouteContext, deps: UiHandlerD
   // The readiness projection must report the same ceiling the coding-runtime mint clamp
   // enforces; the autonomous-delivery ceiling is a separate authority knob (#2475).
   const deploymentCeiling = deps.codingRuntimeDeploymentCeiling ?? "governed-assist";
+  const availability = codingRuntimeAvailability(deps);
   return {
     status: 200,
     body: {
@@ -640,7 +637,10 @@ export function handleCodingRuntimeReadiness(ctx: RouteContext, deps: UiHandlerD
       deploymentCeiling,
       effectiveMode: confirmedEffectiveMode(deps, parsed.value.requestedMode, deploymentCeiling),
       ...(liveRunHoldsAuthority(deps) ? { liveRunAnchored: true as const } : {}),
-      ...runtimeAvailabilityFacts(deps),
+      ...availability,
+      ...(availability.runtimeAvailable && deps.codingRuntimeVersion !== undefined
+        ? { runtimeVersion: deps.codingRuntimeVersion }
+        : {}),
       ...composedProfileReadiness(deps),
     },
   };
@@ -1329,7 +1329,8 @@ export function handleCodingRuntimeScheduleControl(
   }, ctx.correlationId);
 }
 
-export const CODING_RUNTIME_ROUTE_GROUP: readonly RouteDefinition[] = [
+// Every Coding runtime browser route is human: the API table that spreads this group classifies it.
+export const CODING_RUNTIME_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
   {
     method: "GET",
     pattern: "/api/coding-workbench/runtime/schedules",

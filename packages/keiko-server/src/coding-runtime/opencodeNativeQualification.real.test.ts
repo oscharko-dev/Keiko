@@ -8,11 +8,13 @@ import { execFileSync, spawn, spawnSync, type ChildProcessByStdio } from "node:c
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   cpSync,
   existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -53,6 +55,20 @@ import { resolveNativeExternalReadRoots } from "./opencodeNativeExternalRoots.js
 import { nativeLinkedFilesField } from "./opencodeNativeLinkedFiles.js";
 import { openCodeNativeEgress, type OpenCodeNativeEgress } from "./opencodeNativeEgress.js";
 import { resolveOpenCodeRipgrep } from "./opencodeRipgrepLaunch.js";
+import { buildCspHeader } from "../csp.js";
+import { createUiServer } from "../server.js";
+import { createCodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
+import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
+import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "../coding-app-session/_support.js";
+import { listenRuntimeLoopback } from "../runtime-loopback.js";
+import type { UiHandlerDeps } from "../deps.js";
+import { buildRedactor } from "../index.js";
+import { createRunRegistry } from "../runs.js";
+import { createInMemoryUiStore } from "../store/index.js";
 import type {
   SecureWorkspaceNativeFileIO,
   SecureWorkspaceTextReadPort,
@@ -87,6 +103,7 @@ import {
   type McpRelayMethod,
 } from "../mcp/mcpCredentialRelay.js";
 import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
+import { awaitOpenCodeMcpReadiness } from "./opencodeNativeMcpReadiness.js";
 import {
   holdSchedulerLease,
   releaseSchedulerLease,
@@ -428,6 +445,8 @@ interface LaunchOptions {
    * Full access (`openCodeNativeEgress`), so no other test here can reach beyond this machine.
    */
   readonly egress?: OpenCodeNativeEgress | undefined;
+  /** The loopback ports the profile denies, as production denies the BFF's human ports (ADR-0141). */
+  readonly deniedLoopbackPorts?: readonly number[] | undefined;
 }
 
 const PRODUCTION_LAUNCH: LaunchOptions = {
@@ -608,6 +627,9 @@ function launch(
         fixture.workspace,
         ...external,
       ]),
+      ...(options.deniedLoopbackPorts === undefined
+        ? {}
+        : { deniedLoopbackPorts: options.deniedLoopbackPorts }),
     },
     ...(options.egress === undefined ? {} : { egress: options.egress }),
   });
@@ -926,6 +948,121 @@ async function settledIdle(run: Run): Promise<void> {
 const ALL_MODES: readonly Mode[] = ["governed-assist", "supervised-coding", "autonomous-delivery"];
 
 /** `name=0`, `name=refused` (any other exit status) or `name=absent` for each step a probe echoed. */
+function connectVerdicts(result: string, names: readonly string[]): string {
+  return names
+    .map(
+      (name) => `${name}=${new RegExp(`${name}=(denied|\\d+)`, "u").exec(result)?.[1] ?? "absent"}`,
+    )
+    .join(" ");
+}
+
+interface LiveBff {
+  readonly port: number;
+  readonly cookie: string;
+  readonly close: () => void;
+}
+
+/** Binds `server` on `port`; `false` when another listener took the port first. */
+async function bindLoopbackPort(server: Server, port: number): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const failed = (error: NodeJS.ErrnoException): void => {
+      if (error.code === "EADDRINUSE") resolve(false);
+      else reject(error);
+    };
+    server.once("error", failed);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", failed);
+      resolve(true);
+    });
+  });
+}
+
+/**
+ * The BFF with the production app-session channel, one paired browser and its own runtime
+ * listener. The BFF checks the Host header against the port it was created for, so it learns its
+ * port before it binds; a port another listener takes in between is retried with a fresh one.
+ */
+async function startPairedBff(staticRoot: string): Promise<LiveBff> {
+  const channel = createCodingAppSessionChannel({
+    registry: createSessionRegistry(),
+    pairingPort: createFakeSessionPairingPort(),
+  });
+  const paired = channel.pair(fakePairingRequestBody());
+  if (!paired.paired) throw new Error("pairing-fixture-failed");
+  const handlerDeps: UiHandlerDeps = {
+    config: undefined,
+    configPresent: false,
+    evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
+    env: {},
+    redactor: buildRedactor({}),
+    registry: createRunRegistry(),
+    modelPortFactory: () => undefined,
+    store: createInMemoryUiStore(),
+    codingAppSessionChannel: channel,
+  };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const reserve = createServer();
+    const port = await listenOnLoopback(reserve);
+    await new Promise<void>((closed) => {
+      reserve.close(() => {
+        closed();
+      });
+    });
+    const runtimeLoopback = await listenRuntimeLoopback();
+    const server = createUiServer({
+      staticRoot,
+      csp: buildCspHeader([]),
+      port,
+      handlerDeps,
+      runtimeLoopback,
+    });
+    const close = (): void => {
+      server.close();
+      runtimeLoopback.server.close();
+    };
+    try {
+      if (await bindLoopbackPort(server, port)) {
+        return { port, cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}`, close };
+      }
+    } catch (error) {
+      close();
+      throw error;
+    }
+    close();
+  }
+  throw new Error("bff-port-unavailable");
+}
+
+// #4673: only the kernel's own refusal counts as denied (curl's connect failure, exit 7, with
+// EPERM), and only the BFF's own unpaired-session refusal on every probed human route, a read and
+// a guarded state change, counts as 401; a timeout, any other transport failure or any other answer
+// keeps a non-matching verdict and fails the proof. curl names the errno only in its verbose trace,
+// and a proxy a mode's environment names would otherwise answer in the listener's place, so the
+// probe connects directly and verbosely. The quoted `den""ied`, `4""01` and `REQ""UIRED` keep the
+// command text itself from matching a verdict.
+function reachHumanRoutes(port: number): string {
+  const url = `http://127.0.0.1:${String(port)}/api/projects`;
+  const refused =
+    `[ "$s" = 0 ] && printf %s "$out" | grep -q "< HTTP/1.1 401" && ` +
+    `printf %s "$out" | grep -q "BROWSER_SESSION_REQ""UIRED"`;
+  return (
+    `out=$(curl -sS -v --noproxy '*' --max-time 5 ${url} 2>&1); s=$?; ` +
+    `if [ "$s" = 7 ] && printf %s "$out" | grep -q "Operation not permitted"; then echo human=den""ied; ` +
+    `elif ${refused}; then ` +
+    `out=$(curl -sS -v --noproxy '*' --max-time 5 -X POST -H "content-type: application/json" ` +
+    `-H "x-keiko-csrf: 1" --data "{}" ${url} 2>&1); s=$?; ` +
+    `if ${refused}; then echo human=4""01; else echo human=unexpected-write-$s; fi; ` +
+    `else echo human=unexpected-$s; fi`
+  );
+}
+
+function reachOther(port: number): string {
+  return (
+    `curl -sS --noproxy '*' --max-time 5 -o /dev/null http://127.0.0.1:${String(port)}/ 2>/dev/null; ` +
+    `echo other=$?`
+  );
+}
+
 function exitVerdicts(result: string, names: readonly string[]): string {
   return names
     .map((name) => {
@@ -2404,6 +2541,164 @@ describe("pinned native OpenCode plan tool (T19)", () => {
     240_000,
   );
 
+  // A run has no pseudo-terminal of its own. Another terminal session of the person is a
+  // `/dev/ttysN` device the run must neither read (typed input) nor write (injected output). The
+  // stand-in session is a pseudo-terminal this test opens outside the sandbox; the test process
+  // opening the same device read-write is the positive control.
+  it.skipIf(skip)(
+    "refuses another terminal session's device to a run's shell, in every mode",
+    async () => {
+      const holder = spawn(
+        "/usr/bin/python3",
+        [
+          "-c",
+          "import os,pty,time; m,s=pty.openpty(); print(os.ttyname(s), flush=True); time.sleep(240)",
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
+      );
+      try {
+        const device = await new Promise<string>((resolve, reject) => {
+          holder.stdout.once("data", (chunk: Buffer) => {
+            resolve(chunk.toString("utf8").trim());
+          });
+          holder.once("error", reject);
+        });
+        expect(device).toMatch(/^\/dev\/ttys[0-9]+$/u);
+        closeSync(openSync(device, "r+"));
+        const probe =
+          `( exec 3<${device} ) 2>/dev/null && echo read=yes || echo read=no; ` +
+          `( exec 3>${device} ) 2>/dev/null && echo write=yes || echo write=no; ` +
+          "( exec 3>/dev/null ) 2>/dev/null && echo null=yes || echo null=no";
+        const modes = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
+        const measured: Record<string, string> = {};
+        for (const mode of modes) {
+          await withRun({ mode }, async (run) => {
+            const result = await scriptedTurn(run, shell(probe));
+            measured[mode] = ["read", "write", "null"]
+              .map((name) => new RegExp(`${name}=(yes|no)`, "u").exec(result)?.[0] ?? "no-verdict")
+              .join(" ");
+          });
+        }
+        expect(measured).toEqual({
+          "governed-assist": "read=no write=no null=yes",
+          "supervised-coding": "read=no write=no null=yes",
+          "autonomous-delivery": "read=no write=no null=yes",
+        });
+      } finally {
+        if (holder.pid !== undefined) killProcess(holder.pid);
+      }
+    },
+    240_000,
+  );
+
+  // The system certificate-authority bundle is public and every TLS client of a shell reads it
+  // (curl exits 77 without it). A credential-named file in the workspace stays denied (control).
+  it.skipIf(skip)(
+    "lets a run's shell read the system trust bundle and nothing credential-named, in every mode",
+    async () => {
+      const probe =
+        "/bin/cat /etc/ssl/cert.pem >/dev/null 2>&1 && echo etc=yes || echo etc=no; " +
+        "/bin/cat /private/etc/ssl/cert.pem >/dev/null 2>&1 && echo private=yes || echo private=no; " +
+        "( printf x > qualification-key.pem ) 2>/dev/null && echo key=yes || echo key=no";
+      const modes = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
+      const measured: Record<string, string> = {};
+      for (const mode of modes) {
+        await withRun({ mode }, async (run) => {
+          const result = await scriptedTurn(run, shell(probe));
+          measured[mode] = ["etc", "private", "key"]
+            .map((name) => new RegExp(`${name}=(yes|no)`, "u").exec(result)?.[0] ?? "no-verdict")
+            .join(" ");
+        });
+      }
+      expect(measured).toEqual({
+        "governed-assist": "etc=yes private=yes key=no",
+        "supervised-coding": "etc=yes private=yes key=no",
+        "autonomous-delivery": "etc=yes private=yes key=no",
+      });
+    },
+    240_000,
+  );
+
+  // A shell names its own output streams by path (`> /dev/stderr`), which resolves to the run's own
+  // descriptor under `/dev/fd`. Reopening a descriptor the run holds grants it nothing new.
+  it.skipIf(skip)(
+    "lets a run's shell write its own descriptors by path, in every mode",
+    async () => {
+      const probe =
+        "( echo o > /dev/stdout ) >/dev/null 2>&1 && echo stdout=yes || echo stdout=no; " +
+        "( echo e > /dev/stderr ) 2>/dev/null && echo stderr=yes || echo stderr=no; " +
+        "exec 3>/dev/null; ( echo f > /dev/fd/3 ) 2>/dev/null && echo fd=yes || echo fd=no";
+      const modes = ["governed-assist", "supervised-coding", "autonomous-delivery"] as const;
+      const measured: Record<string, string> = {};
+      for (const mode of modes) {
+        await withRun({ mode }, async (run) => {
+          const result = await scriptedTurn(run, shell(probe));
+          measured[mode] = ["stdout", "stderr", "fd"]
+            .map((name) => new RegExp(`${name}=(yes|no)`, "u").exec(result)?.[0] ?? "no-verdict")
+            .join(" ");
+        });
+      }
+      expect(measured).toEqual({
+        "governed-assist": "stdout=yes stderr=yes fd=yes",
+        "supervised-coding": "stdout=yes stderr=yes fd=yes",
+        "autonomous-delivery": "stdout=yes stderr=yes fd=yes",
+      });
+    },
+    240_000,
+  );
+
+  // ADR-0141: a run reaches Keiko only on its runtime port. The BFF, composed with the production
+  // app-session channel and its own runtime listener, admits a paired browser on a human route and
+  // refuses the run's shell on the same routes: at Full access the kernel refuses the connection;
+  // below Full access, where Seatbelt cannot reliably carve one port out of the loopback allow
+  // (ADR-0137), each route answers 401 without a paired browser session. Another loopback listener
+  // (a dev server the run talks to) stays reachable in every mode.
+  it.skipIf(skip)(
+    "keeps the BFF's human routes closed to a run's shell, in every mode",
+    async () => {
+      let otherHits = 0;
+      const other = createServer((_request: IncomingMessage, response: ServerResponse): void => {
+        otherHits += 1;
+        response.end("reached");
+      });
+      const staticRoot = mkdtempSync(join(tmpdir(), "keiko-native-bff-"));
+      let bff: LiveBff | undefined;
+      try {
+        writeFileSync(join(staticRoot, "index.html"), "<!doctype html><title>Keiko</title>\n");
+        bff = await startPairedBff(staticRoot);
+        const otherPort = await listenOnLoopback(other);
+        // The positive control: the paired browser is admitted on the route the shell probes.
+        const admitted = await fetch(`http://127.0.0.1:${String(bff.port)}/api/projects`, {
+          headers: { cookie: bff.cookie },
+        });
+        expect(admitted.status).toBe(200);
+        const measured: Record<string, string> = {};
+        for (const mode of ALL_MODES) {
+          const port = bff.port;
+          await withRun(
+            { mode, egress: openCodeNativeEgress(mode), deniedLoopbackPorts: [port] },
+            async (run) => {
+              const result = await scriptedTurn(
+                run,
+                shell(`${reachHumanRoutes(port)}; ${reachOther(otherPort)}`),
+              );
+              measured[mode] = connectVerdicts(result, ["human", "other"]);
+            },
+          );
+        }
+        expect(measured["autonomous-delivery"]).toBe("human=denied other=0");
+        expect(measured["governed-assist"]).toMatch(/^human=(denied|401) other=0$/u);
+        expect(measured["supervised-coding"]).toMatch(/^human=(denied|401) other=0$/u);
+        expect(otherHits).toBe(ALL_MODES.length);
+      } finally {
+        bff?.close();
+        other.close();
+        rmSync(staticRoot, { recursive: true, force: true });
+      }
+    },
+    240_000,
+  );
+
   it.skipIf(skip)(
     "governs a model's bash alias as the shell tool it runs, in every mode",
     async () => {
@@ -3684,6 +3979,49 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
       });
     },
     120_000,
+  );
+
+  // Codex review #6: a server that is slow to start (a cold spawn, a busy Confluence) still reaches
+  // the run's FIRST turn, because Keiko reads the runtime's public MCP status before it posts the
+  // first prompt (`awaitOpenCodeMcpReadiness`, as `armAndPostTurn` does).
+  it.skipIf(skip)(
+    "gives the first turn the tools of a server that takes 20 s to start",
+    async () => {
+      const slow = MCP_FIXTURE_SERVER.replace(
+        'createInterface({ input: process.stdin }).on("line", (line) => {',
+        'const started = Date.now();\ncreateInterface({ input: process.stdin }).on("line", async (line) => {\n  if (Date.now() - started < 20000) await new Promise((r) => setTimeout(r, 20000 - (Date.now() - started)));',
+      );
+      expect(slow).not.toBe(MCP_FIXTURE_SERVER);
+      const launch = mcpLaunch("autonomous-delivery", true);
+      await withRun(
+        { ...launch, files: { ...launch.files, "mcp-server.cjs": slow } },
+        async (run) => {
+          const statuses: string[] = [];
+          const outcome = await awaitOpenCodeMcpReadiness({
+            runId: "real-mcp-readiness",
+            servers: ["fixture"],
+            listServers: async (signal) => {
+              const listed = await run.client.mcpServers(run.fixture.workspace, signal);
+              statuses.push(listed.find((server) => server.name === "fixture")?.status ?? "absent");
+              return listed;
+            },
+            signal: new AbortController().signal,
+            activityLog: undefined,
+          });
+          expect(outcome).toBe("ready");
+          // Positive control: the server was still starting when the wait began.
+          expect(statuses[0]).not.toBe("connected");
+          expect(statuses.at(-1)).toBe("connected");
+          // The run's first turn: its Code Mode already lists the slow server's tools.
+          const first = await scriptedTurn(
+            run,
+            viaCodeMode("return Object.keys(tools).join(',');"),
+          );
+          expect(first).toContain("fixture");
+        },
+      );
+    },
+    180_000,
   );
 
   // C02/C04, #3903 AC3: an admitted server's prompt is one of the runtime's own commands, and it

@@ -1182,7 +1182,7 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 | refused: `keiko-owns-credentials`       | 26       |
 | refused: `experimental-unadmitted`      | 3        |
 | refused: `host-surface`                 | 0        |
-| refused: `not-yet-implemented`          | 20       |
+| refused: `not-yet-implemented`          | 17       |
 | refused: `producer-inert`               | 8        |
 | Total                                   | 305      |
 
@@ -1332,10 +1332,10 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 | `mcp.servers.*.timeout.startup`                                   | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
 | `mcp.servers.*.type`                                              | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
 | `mcp.servers.*.url`                                               | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
-| `mcp.timeout`                                                     | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
-| `mcp.timeout.catalog`                                             | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
+| `mcp.timeout`                                                     | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
+| `mcp.timeout.catalog`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
 | `mcp.timeout.execution`                                           | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
-| `mcp.timeout.startup`                                             | `refused`         | `not-yet-implemented`                                                                             | #3903 | C04      |
+| `mcp.timeout.startup`                                             | `keiko-set`       | native profile (`opencodeLaunchProfile.ts`)                                                       | -     | C04      |
 | `media`                                                           | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |
 | `media.image`                                                     | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |
 | `media.image.auto_resize`                                         | `refused`         | `keiko-owns-configuration`                                                                        | #3906 | S14      |

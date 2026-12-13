@@ -30,6 +30,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/memory";
 
 import { assembleContextBlock, type AssembleContextOptions } from "./context.js";
+import { decisionDetailOf, withRecallableDetails } from "./decision-details.js";
 import { DEFAULT_MMR_LAMBDA, reorderByMmr } from "./diversity.js";
 import { RetrievalError } from "./errors.js";
 import { asksAboutEarlierValues } from "./history-intent.js";
@@ -346,6 +347,9 @@ function hasQuerySignal(request: MemoryRetrievalRequest): boolean {
 interface ThresholdStep {
   readonly ranked: readonly IncludedMemory[];
   readonly omitted: readonly OmittedMemory[];
+  // Below-threshold decisions admitted only as companions of a matched one; they never take a
+  // place ahead of a memory the question matched.
+  readonly companions?: ReadonlySet<MemoryId>;
 }
 
 function strictMinSharedWords(request: MemoryRetrievalRequest): number {
@@ -519,10 +523,22 @@ interface StrictFloorInput {
   readonly superseded: ReadonlyMap<MemoryId, readonly string[]>;
 }
 
+function comparisonSuppliedMatch(record: MemoryRecord, request: MemoryRetrievalRequest): boolean {
+  const comparison = decisionDetailOf(record, "comparison");
+  if (comparison === "") return false;
+  const threshold = request.strictRelevanceFloor === true ? strictMinSharedWords(request) : 1;
+  return (
+    sharedInformativeWordCountInText(request.queryText, record.body) < threshold &&
+    sharedInformativeWordCountInText(request.queryText, `${record.body} ${comparison}`) >= threshold
+  );
+}
+
 function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
   const record = input.candidates.get(memoryId);
   if (record === undefined) return 0;
-  const texts = [record.body, ...(input.superseded.get(memoryId) ?? [])];
+  const comparison = decisionDetailOf(record, "comparison");
+  const text = comparison === "" ? record.body : `${record.body} ${comparison}`;
+  const texts = [text, ...(input.superseded.get(memoryId) ?? [])];
   return Math.max(
     ...texts.map((text) => sharedInformativeWordCountInText(input.request.queryText, text)),
   );
@@ -538,13 +554,270 @@ function applyStrictRelevanceFloor(
   const minShared = strictMinSharedWords(input.request);
   const profileIds = input.request.standingProfileIds;
   const kept: IncludedMemory[] = [];
-  const omitted: OmittedMemory[] = [];
+  const below: IncludedMemory[] = [];
   for (const entry of ranked) {
     const semantic = entry.subscores.semantic > 0 && profileIds?.has(entry.memoryId) !== true;
     if (semantic || sharedWords(input, entry.memoryId) >= minShared) kept.push(entry);
+    else below.push(entry);
+  }
+  return withRequestedCompanions(kept, below, { ...input, isAnchor: () => true });
+}
+
+// Below-threshold entries stay out unless the question asks for a companion decision of a kept one.
+function withRequestedCompanions(
+  kept: readonly IncludedMemory[],
+  below: readonly IncludedMemory[],
+  input: CompanionInput,
+): ThresholdStep {
+  const companions = requestedCompanions(kept, below, input);
+  const omitted: OmittedMemory[] = [];
+  const ranked = [...kept];
+  for (const entry of below) {
+    if (companions.has(entry.memoryId)) ranked.push(entry);
     else omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
   }
-  return { ranked: kept, omitted };
+  return companions.size === 0 ? { ranked, omitted } : { ranked, omitted, companions };
+}
+
+// A companion follows every memory the question matched, whatever its own rank, so a bounded
+// context never trades the named decision for it.
+function companionsLast(
+  ordered: readonly IncludedMemory[],
+  companions: ReadonlySet<MemoryId> | undefined,
+): readonly IncludedMemory[] {
+  if (companions === undefined) return ordered;
+  return [
+    ...ordered.filter((entry) => !companions.has(entry.memoryId)),
+    ...ordered.filter((entry) => companions.has(entry.memoryId)),
+  ];
+}
+
+// "What else did I choose?" or "Which other decision …?" asks for the decisions the person stated
+// together with the one the question names. They share the message they were learned from and the
+// scope (#4684). "other" asks for one only when it names a decision ("the other decision"), never
+// for another thing ("the other material", "other routers").
+const COMPANION_REQUEST_WORDS: ReadonlySet<string> = new Set([
+  "else",
+  "besides",
+  "außer",
+  "ausser",
+  "außerdem",
+  "ausserdem",
+  "sonst",
+]);
+// "other" and "both" ask for more decisions only where they name one ("both decisions", "the other
+// decision") or stand for one beside the same message ("which other one was in that same
+// message?"); "both walls" or "the other material" ask about the named decision itself.
+const OTHER_WORDS: ReadonlySet<string> = new Set([
+  "other",
+  "another",
+  "both",
+  "andere",
+  "anderen",
+  "anderer",
+  "anderes",
+  "weitere",
+  "weiteren",
+  "beide",
+  "beiden",
+  "beides",
+]);
+const SAME_MESSAGE_RE =
+  /\b(?:same|that)\s+message\b|\b(?:derselben|der\s+gleichen|dieser|jener)\s+nachricht\b/iu;
+// A number between "other" and the noun keeps the request ("the other two decisions").
+const COUNT_WORDS: ReadonlySet<string> = new Set(["two", "three", "zwei", "drei"]);
+// "the other choice of material" names an alternative, not a further decision.
+const ALTERNATIVE_OF_WORDS: ReadonlySet<string> = new Set(["of", "between", "von", "zwischen"]);
+const DECISION_WORDS: ReadonlySet<string> = new Set([
+  "decision",
+  "decisions",
+  "choice",
+  "choices",
+  "entscheidung",
+  "entscheidungen",
+  "wahl",
+]);
+
+// "both of the decisions" names them as "both decisions" does; "both of the materials" does not.
+const PARTITIVE_WORDS: readonly (readonly string[])[] = [
+  ["of", "the"],
+  ["of", "my"],
+  ["of", "those"],
+  ["der"],
+  ["von", "den"],
+];
+
+function afterPartitive(words: readonly string[], start: number): number {
+  const partitive = PARTITIVE_WORDS.find((phrase) =>
+    phrase.every((word, offset) => words[start + offset] === word),
+  );
+  return start + (partitive?.length ?? 0);
+}
+
+// After "of the" only a plural names further decisions: "the other of the decision" is its
+// alternative.
+const PLURAL_DECISION_WORDS: ReadonlySet<string> = new Set([
+  "decisions",
+  "choices",
+  "entscheidungen",
+]);
+
+function namesFurtherDecision(words: readonly string[], index: number): boolean {
+  const start = afterPartitive(words, index + 1);
+  const next = COUNT_WORDS.has(words[start] ?? "") ? start + 1 : start;
+  const nouns = start > index + 1 ? PLURAL_DECISION_WORDS : DECISION_WORDS;
+  return nouns.has(words[next] ?? "") && !ALTERNATIVE_OF_WORDS.has(words[next + 1] ?? "");
+}
+
+// Beside the same message, "other" or "both" asks for more decisions only where it stands for one
+// on its own ("which other one was …", "welche andere stand …"), never before a noun of its own
+// ("both walls", "beide Wände"). Only these words may follow it there; any other word fails closed.
+const STANDS_ALONE_FOLLOWERS: ReadonlySet<string> = new Set([
+  "",
+  "one",
+  "ones",
+  "was",
+  "were",
+  "is",
+  "are",
+  "did",
+  "came",
+  "i",
+  "in",
+  "stand",
+  "standen",
+  "steht",
+  "stehen",
+  "war",
+  "waren",
+  "ist",
+  "sind",
+  "kam",
+  "kamen",
+  "habe",
+  "hatte",
+  "ich",
+  "noch",
+]);
+
+// "cork over both of the choices", "Kork statt der anderen Entscheidungen": a comparison marker
+// before "other" or "both" names the alternatives the named decision was weighed against, never
+// further decisions. Articles, possessives and "of" may stand between them.
+const COMPARISON_MARKERS: ReadonlySet<string> = new Set([
+  "over",
+  "than",
+  "instead",
+  "versus",
+  "vs",
+  "against",
+  "statt",
+  "anstatt",
+  "anstelle",
+  "gegenüber",
+  "gegenueber",
+]);
+const MARKER_GAP_WORDS: ReadonlySet<string> = new Set([
+  "of",
+  "the",
+  "those",
+  "my",
+  "der",
+  "den",
+  "die",
+  "dem",
+  "meinen",
+  "meiner",
+]);
+
+// "over" after a verb it belongs to ("go over the other decisions", "look over both choices")
+// compares nothing: it asks to review them.
+const OVER_VERBS: ReadonlySet<string> = new Set([
+  "go",
+  "goes",
+  "going",
+  "went",
+  "gone",
+  "look",
+  "looks",
+  "looking",
+  "looked",
+  "read",
+  "reading",
+  "talk",
+  "talking",
+  "talked",
+  "think",
+  "thinking",
+  "check",
+  "checking",
+  "pass",
+  "run",
+  "running",
+  "ran",
+]);
+
+function comparedAgainst(words: readonly string[], index: number): boolean {
+  let at = index - 1;
+  while (at >= 0 && MARKER_GAP_WORDS.has(words[at] ?? "")) at -= 1;
+  const marker = words[at] ?? "";
+  if (marker === "over" && OVER_VERBS.has(words[at - 1] ?? "")) return false;
+  return COMPARISON_MARKERS.has(marker);
+}
+
+function standsForDecision(words: readonly string[], index: number): boolean {
+  return STANDS_ALONE_FOLLOWERS.has(words[index + 1] ?? "");
+}
+
+function asksForCompanion(text = ""): boolean {
+  const words = text.toLowerCase().split(/[^\p{L}]+/u);
+  const sameMessage = SAME_MESSAGE_RE.test(text);
+  return words.some(
+    (word, index) =>
+      COMPANION_REQUEST_WORDS.has(word) ||
+      (OTHER_WORDS.has(word) &&
+        !comparedAgainst(words, index) &&
+        (namesFurtherDecision(words, index) || (sameMessage && standsForDecision(words, index)))),
+  );
+}
+
+function decisionSources(record: MemoryRecord | undefined): readonly string[] {
+  if (record?.type !== "decision") return [];
+  return record.provenance.sourceMessageIds ?? [];
+}
+
+interface CompanionInput {
+  readonly request: MemoryRetrievalRequest;
+  readonly candidates: ReadonlyMap<MemoryId, MemoryRecord>;
+  // Whether a kept entry matched the question itself, so a decision kept for another reason
+  // (pinned, a correction) never draws in a companion.
+  readonly isAnchor: (entry: IncludedMemory) => boolean;
+}
+
+function requestedCompanions(
+  kept: readonly IncludedMemory[],
+  below: readonly IncludedMemory[],
+  input: CompanionInput,
+): ReadonlySet<MemoryId> {
+  const companions = new Set<MemoryId>();
+  if (below.length === 0 || !asksForCompanion(input.request.queryText)) {
+    return companions;
+  }
+  const anchors = new Set(
+    kept.filter(input.isAnchor).flatMap((entry) => {
+      const record = input.candidates.get(entry.memoryId);
+      return decisionSources(record).map((source) => `${scopeKey(record)}\u0000${source}`);
+    }),
+  );
+  for (const entry of below) {
+    const record = input.candidates.get(entry.memoryId);
+    const keys = decisionSources(record).map((source) => `${scopeKey(record)}\u0000${source}`);
+    if (keys.some((key) => anchors.has(key))) companions.add(entry.memoryId);
+  }
+  return companions;
+}
+
+function scopeKey(record: MemoryRecord | undefined): string {
+  return record === undefined ? "" : JSON.stringify(record.scope);
 }
 
 function applyRelevanceFloor(
@@ -564,7 +837,7 @@ function applyRelevanceFloor(
     return { ranked, omitted: [] };
   }
   const kept: IncludedMemory[] = [];
-  const omitted: OmittedMemory[] = [];
+  const below: IncludedMemory[] = [];
   for (const entry of ranked) {
     // relevance/semantic/graph are the query-derived subscores, so a zero across all three means
     // "this turn does not touch that memory". pinned and correction are NOT query-derived — the
@@ -582,12 +855,21 @@ function applyRelevanceFloor(
       entry.subscores.semantic === 0 &&
       entry.subscores.graph === 0
     ) {
-      omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
+      below.push(entry);
       continue;
     }
     kept.push(entry);
   }
-  return { ranked: kept, omitted };
+  return withRequestedCompanions(kept, below, {
+    request,
+    candidates: new Map(candidates.map((record) => [record.id, record])),
+    isAnchor: queryMatched,
+  });
+}
+
+function queryMatched(entry: IncludedMemory): boolean {
+  const { relevance, semantic, graph } = entry.subscores;
+  return relevance > 0 || semantic > 0 || graph > 0;
 }
 
 function requestWithSemanticFloor(
@@ -641,9 +923,33 @@ function rankAdmitted(
 function reorderSelection(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
+  companions: ReadonlySet<MemoryId> | undefined,
 ): readonly IncludedMemory[] {
-  if (request.embeddingById === undefined) return ranked;
-  return reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
+  const diverse =
+    request.embeddingById === undefined
+      ? ranked
+      : reorderByMmr(ranked, request.embeddingById, request.mmrLambda ?? DEFAULT_MMR_LAMBDA);
+  return companionsLast(diverse, companions);
+}
+
+function recallableRecords(
+  fetched: readonly MemoryRecord[],
+  port: MemoryQueryPort,
+): readonly MemoryRecord[] {
+  const recallable = port.recallsDecisionDetail?.bind(port);
+  return dedupeById(fetched).map((record) => withRecallableDetails(record, recallable));
+}
+
+function decisionDetailOptions(
+  port: MemoryQueryPort,
+  relevanceRequest: MemoryRetrievalRequest,
+): Partial<AssembleContextOptions> {
+  return {
+    // Every candidate's details went through the port's policy in recallableRecords.
+    renderDecisionDetails: true,
+    onDecisionDetailsIncluded: (count): void => port.onDecisionDetailsIncluded?.(count),
+    prioritizeComparison: (record): boolean => comparisonSuppliedMatch(record, relevanceRequest),
+  };
 }
 
 export function retrieveMemoryContext(
@@ -655,7 +961,7 @@ export function retrieveMemoryContext(
     return emptyResult(request, resolved.budgetTokens);
   }
   const fetched = fetchScoped(port, request.scopes, request.includeSuperseded === true);
-  const deduped = dedupeById(fetched);
+  const deduped = recallableRecords(fetched, port);
   const filtered = applyFilters(deduped, request, resolved);
   const edgesByMemory = buildEdgesIndex(port, filtered.candidates);
   const semanticById = semanticScoresAboveFloor(request.semanticById, resolved.semanticMinScore);
@@ -684,10 +990,11 @@ export function retrieveMemoryContext(
     strict: request.strictRelevanceFloor === true,
     edgesByMemory,
   });
-  const selectionOrder = reorderSelection(admittedOrder, request);
+  const selectionOrder = reorderSelection(admittedOrder, request, thresholded.companions);
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,
+    ...decisionDetailOptions(port, relevanceRequest),
     ...earlierValueOption({ port, request, candidateEdges: edgesByMemory }),
   });
   return {
