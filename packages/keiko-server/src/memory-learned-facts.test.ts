@@ -3221,6 +3221,29 @@ describe("what a forget covers (#4223)", () => {
     expect(liveBodies(vault, ctx)).toEqual([row.choice]);
   });
 
+  // A German perfect puts the choosing verb at the clause's end: "…, ich habe Wolle gewählt" still
+  // chooses wool, so a target that rejects wool names another memory; the matching target forgets.
+  // (Capture splits the English form into two decisions, so it is pinned on the polarity reader.)
+  it.each([
+    {
+      choice: "Ich habe Kork statt Filz gewählt, ich habe Wolle gewählt",
+      wrong: "Vergiss, dass ich Kork statt Wolle gewählt habe",
+      named: "Vergiss, dass ich Kork statt Filz gewählt habe",
+    },
+  ])("forgets a perfect-tense choice only by its own options ($choice)", async (row) => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${row.choice}.`, [{ ...stated(row.choice), type: "decision" }]);
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    const wrong = await forgetByWords(vault, ctx, row.wrong);
+    expect(wrong).not.toContainEqual(expect.objectContaining({ kind: "forget" }));
+    expect(liveBodies(vault, ctx)).toEqual([row.choice]);
+    expect(await forgetByWords(vault, ctx, row.named)).toContainEqual(
+      expect.objectContaining({ kind: "forget", forgotten: true }),
+    );
+    expect(liveBodies(vault, ctx)).toEqual([]);
+  });
+
   it("forgets only the old value when the person's words name only the old value", async () => {
     const vault = makeVault();
     const ctx = context();

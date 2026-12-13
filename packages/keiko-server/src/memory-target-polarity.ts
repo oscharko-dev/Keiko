@@ -150,9 +150,8 @@ type OptionSide = "chosen" | "rejected" | "purpose";
 
 function continuesList(words: readonly string[], index: number): boolean {
   const word = words[index] ?? "";
-  return (
-    word === LIST_COMMA || (LIST_JOINS.has(word) && !CLAUSE_STARTS.has(words[index + 1] ?? ""))
-  );
+  if (word === LIST_COMMA) return true;
+  return LIST_JOINS.has(word) && !opensClause(words, index);
 }
 
 function nextSide(side: OptionSide, words: readonly string[], index: number): OptionSide {
@@ -165,6 +164,13 @@ function nextSide(side: OptionSide, words: readonly string[], index: number): Op
   return side === "rejected" && PURPOSE_WORDS.has(word) ? "purpose" : "chosen";
 }
 
+// A German choosing verb at the clause's end closes the choice, not the rejected option: "Kork statt
+// Filz gewählt" rejects only felt.
+function closesChoice(words: readonly string[], index: number): boolean {
+  const next = words[index + 1];
+  return statesChoice(words[index] ?? "") && (next === undefined || next === LIST_COMMA);
+}
+
 function rejectedWords(words: readonly string[]): string {
   const rejected: string[] = [];
   let side: OptionSide = "chosen";
@@ -174,7 +180,8 @@ function rejectedWords(words: readonly string[]): string {
       side === "rejected" &&
       next === "rejected" &&
       word !== LIST_COMMA &&
-      !ALTERNATIVE_MARKERS.has(word)
+      !ALTERNATIVE_MARKERS.has(word) &&
+      !closesChoice(words, index)
     )
       rejected.push(word);
     side = next;
@@ -195,18 +202,77 @@ RELATIVE_WORDS.add("welche").add("welcher").add("welches").add("welchen").add("w
 
 function opensClause(words: readonly string[], index: number): boolean {
   const next = words[index + 1] ?? "";
-  if (words[index] !== LIST_COMMA) return CLAUSE_STARTS.has(next);
+  if (words[index] !== LIST_COMMA) return CLAUSE_STARTS.has(next) || opensOwnChoice(words, index);
   if (RELATIVE_WORDS.has(next)) return false;
   if (!ALTERNATIVE_MARKERS.has(words[0] ?? "")) return opensOwnChoice(words, index);
   return CLAUSE_STARTS.has(next) || INVERTED_SUBJECTS.has(words[index + 2] ?? "");
 }
 
-// "…, I chose wool", "…, ich wähle Wolle", "…, wähle ich Wolle": a subject and a choosing verb.
+// The auxiliary of a perfect whose choosing verb stands at the clause's end: "…, ich habe Wolle
+// gewählt", "…, I have chosen wool".
+const AUXILIARIES = new Set([
+  "habe",
+  "hab",
+  "haben",
+  "hatte",
+  "hatten",
+  "have",
+  "has",
+  "had",
+  "ve",
+]);
+
+// A choosing verb before the clause ends at a comma or an alternative ("… Wolle gewählt").
+function choosesBeforeClauseEnd(words: readonly string[], from: number): boolean {
+  for (let index = from; index < words.length; index += 1) {
+    const word = words[index] ?? "";
+    if (word === LIST_COMMA || ALTERNATIVE_MARKERS.has(word)) return false;
+    if (statesChoice(word)) return true;
+  }
+  return false;
+}
+
+// A refusal in the clause: "… und entscheide mich gegen Schiefer", "… und habe Schiefer nicht
+// gewählt" chooses nothing of its own, so the list of what is rejected goes on.
+const REFUSALS = new Set(["not", "never", "no", "against", "nicht", "nie", "gegen"]);
+
+function refusesBeforeClauseEnd(words: readonly string[], from: number): boolean {
+  for (let index = from; index < words.length; index += 1) {
+    const word = words[index] ?? "";
+    if (word === LIST_COMMA) return false;
+    if (REFUSALS.has(word) || word.startsWith("kein") || word.endsWith("n't")) return true;
+  }
+  return false;
+}
+
+// A choosing verb at `at`, or an auxiliary there with the choosing verb later in the clause, and no
+// refusal in it.
+function choosesFrom(words: readonly string[], at: number, rest: number): boolean {
+  const word = words[at] ?? "";
+  const chooses =
+    statesChoice(word) || (AUXILIARIES.has(word) && choosesBeforeClauseEnd(words, rest));
+  return chooses && !refusesBeforeClauseEnd(words, at);
+}
+
+// "I've", "we've": a subject with its auxiliary in one word.
+const CONTRACTED_PERFECTS = new Set(["i've", "we've", "you've", "they've"]);
+
+function isSubjectWithAuxiliary(word: string): boolean {
+  return CONTRACTED_PERFECTS.has(word.replaceAll("’", "'"));
+}
+
+// "…, I chose wool", "…, ich wähle Wolle", "…, wähle ich Wolle", "…, ich habe Wolle gewählt",
+// "…, habe ich Wolle gewählt": a subject and a choosing verb, also as a complete perfect. After
+// "and"/"und" the clause may share the subject: "… und habe Wolle gewählt", "… and chose wool".
 function opensOwnChoice(words: readonly string[], index: number): boolean {
   const next = words[index + 1] ?? "";
   const after = words[index + 2] ?? "";
-  if (CLAUSE_STARTS.has(next)) return statesChoice(after);
-  return INVERTED_SUBJECTS.has(after) && statesChoice(next);
+  if (CLAUSE_STARTS.has(next)) return choosesFrom(words, index + 2, index + 3);
+  if (isSubjectWithAuxiliary(next)) {
+    return choosesBeforeClauseEnd(words, index + 2) && !refusesBeforeClauseEnd(words, index + 2);
+  }
+  if (INVERTED_SUBJECTS.has(after)) return choosesFrom(words, index + 1, index + 3);
+  return LIST_JOINS.has(words[index] ?? "") && choosesFrom(words, index + 1, index + 2);
 }
 
 // After a fronted alternative the choice starts where a clause with its own subject does, after a
@@ -263,19 +329,27 @@ function ownChoiceWords(words: readonly string[]): readonly string[] {
   let ownChoice = false;
   words.forEach((word, index) => {
     if (ALTERNATIVE_MARKERS.has(word)) ownChoice = false;
-    else if (side !== "chosen" && word === LIST_COMMA && opensOwnChoice(words, index)) {
-      ownChoice = true;
-    } else if (
-      ownChoice &&
-      word !== LIST_COMMA &&
-      !CLAUSE_STARTS.has(word) &&
-      !statesChoice(word)
-    ) {
-      chosen.push(word);
-    }
+    else if (side !== "chosen" && startsOwnChoice(words, index)) ownChoice = true;
+    else if (ownChoice && namesOption(word)) chosen.push(word);
     side = nextSide(side, words, index);
   });
   return chosen;
+}
+
+function startsOwnChoice(words: readonly string[], index: number): boolean {
+  const word = words[index] ?? "";
+  return (word === LIST_COMMA || LIST_JOINS.has(word)) && opensOwnChoice(words, index);
+}
+
+// A word of the chosen option, not the clause's subject, auxiliary or choosing verb.
+function namesOption(word: string): boolean {
+  return (
+    word !== LIST_COMMA &&
+    !CLAUSE_STARTS.has(word) &&
+    !AUXILIARIES.has(word) &&
+    !isSubjectWithAuxiliary(word) &&
+    !statesChoice(word)
+  );
 }
 
 function chosenAfterRejection(text: string, tokenize: PolarityTokenizer): readonly string[] {

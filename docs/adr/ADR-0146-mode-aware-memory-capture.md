@@ -455,7 +455,13 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   clauses passes the same admission and relation checks even if the model misses part of it.
   An ordinary action verb needs an unambiguous alternative or an admitted comparison. A choice
   that nearly happened ("I almost chose cork", "Ich habe mich beinahe für Kork entschieden") chose
-  nothing and is dropped on every path, whatever type the model gives it. A
+  nothing and is dropped on every path, whatever type the model gives it, also with a qualifier
+  between ("fast endgültig für Kork", "I almost definitely chose") or a fronted perfect ("Beinahe
+  habe ich mich …"); a near-miss word that qualifies the option, a habit or a purpose stays. A
+  Forget target never names a stored choice by an option that the statement chooses in a clause of
+  its own, also in a perfect with its choosing verb at the end ("…, ich habe Wolle gewählt", "… und
+  habe Wolle gewählt"); a clause that refuses ("… und entscheide mich gegen Schiefer") continues
+  the rejected list. A
   concrete rule after an owned-topic announcement can use that topic to bind its pronoun, so an
   empty extraction or repeat produces the same procedural fact. An announcement without a concrete
   rule contributes no fact. These candidates share the existing per-message candidate allowance.
