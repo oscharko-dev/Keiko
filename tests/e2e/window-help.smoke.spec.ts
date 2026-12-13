@@ -288,6 +288,29 @@ test("window help @smoke — every left-rail guide's button stays clear at minim
   expect(await helpButtonOverlaps(page)).toEqual([]);
 });
 
+// On a phone-wide screen the product fits a window below the size a person can drag it to, so the
+// minimum-size journeys above never see it. Settings has the widest row of controls at its top edge,
+// right where the help button sits (#4656).
+test("window help @smoke — the Settings tabs stay clear of the help button on a narrow screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 860 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: /^Settings/u });
+  await expect(settings.getByRole("button", { name: /^Help for / })).toBeVisible({
+    timeout: 30_000,
+  });
+  // Positive control: the window is narrower than the row its tabs would need.
+  expect((await settings.boundingBox())?.width ?? Infinity).toBeLessThanOrEqual(390);
+  const tabs = settings.locator(".set-tab");
+  expect(await tabs.count()).toBeGreaterThan(1);
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+  // The last tab is the one the button used to cover: a real click must reach it.
+  await tabs.last().click();
+  await expect(tabs.last()).toHaveAttribute("aria-pressed", "true");
+});
+
 test("window help @smoke — keyboard, click and F1 open one guide per topic", async ({ page }) => {
   await seedHelpWindows(page);
   await page.goto("/");

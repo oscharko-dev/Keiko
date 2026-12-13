@@ -176,8 +176,27 @@ function readStylesheet(source) {
   return { imports, literals: new Set(), prefixes: new Set() };
 }
 
+/**
+ * Parsing is nearly the whole cost of a measurement, and its result depends on the path and the
+ * content alone. A process that measures more than once (the producer, the gate's own suite) parses
+ * only what changed in between; the content is still read and compared every time.
+ */
+export function memoizeByContent(parse) {
+  const parsed = new Map();
+  return (path, source) => {
+    const key = `${path}\0${sha256(source)}`;
+    const known = parsed.get(key);
+    if (known !== undefined) return known;
+    const result = parse(path, source);
+    parsed.set(key, result);
+    return result;
+  };
+}
+
+const scriptFacts = memoizeByContent(readScript);
+
 function readFacts(repoRoot, path) {
-  if (SCRIPT_FILE.test(path)) return readScript(path, readSource(repoRoot, path));
+  if (SCRIPT_FILE.test(path)) return scriptFacts(path, readSource(repoRoot, path));
   if (path.endsWith(".css")) return readStylesheet(readSource(repoRoot, path));
   return { imports: [], literals: new Set(), prefixes: new Set() };
 }
@@ -212,14 +231,8 @@ function createSourceGraph(repoRoot) {
   };
 }
 
-function catalogEntries(repoRoot, path) {
-  const file = ts.createSourceFile(
-    path,
-    readSource(repoRoot, path),
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TS,
-  );
+function readCatalog(path, source) {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   const entries = [];
   const visit = (node) => {
     if (ts.isPropertyAssignment(node) && ts.isStringLiteralLike(node.name)) {
@@ -232,10 +245,12 @@ function catalogEntries(repoRoot, path) {
   return entries;
 }
 
+const catalogEntries = memoizeByContent(readCatalog);
+
 function loadCatalogs(repoRoot) {
   return Object.entries(MESSAGE_CATALOGS).map(([locale, paths]) => [
     locale,
-    paths.flatMap((path) => catalogEntries(repoRoot, path)),
+    paths.flatMap((path) => catalogEntries(path, readSource(repoRoot, path))),
   ]);
 }
 

@@ -28,6 +28,7 @@ import {
   HELP_GUIDE_SOURCES,
   HELP_WINDOW_ENTRIES,
   measureHelpScreenshotSources,
+  memoizeByContent,
 } from "../lib/help-screenshot-sources.mjs";
 
 const repoRoot = process.cwd();
@@ -135,6 +136,19 @@ describe("help screenshot sources", () => {
     const source = readFileSync(join(root, GIT_CHILD), "utf8");
     writeFileSync(join(root, GIT_CHILD), source.replaceAll(/\r?\n/gu, "\r\n"));
     expect(measureHelpScreenshotSources(root)).toEqual(before);
+  });
+
+  // Parsing dominates a measurement; a suite that parsed every source again for each case took more
+  // than its time limit on the coverage runner (#4656).
+  it("parses a source again only when its path or its content changed", () => {
+    const parse = vi.fn((path, source) => ({ path, source }));
+    const read = memoizeByContent(parse);
+    const first = read("a.ts", "one");
+    expect(read("a.ts", "one")).toBe(first);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(read("a.ts", "two")).toEqual({ path: "a.ts", source: "two" });
+    expect(read("b.ts", "one")).toEqual({ path: "b.ts", source: "one" });
+    expect(parse).toHaveBeenCalledTimes(3);
   });
 
   it("fails closed when an import does not resolve", () => {
