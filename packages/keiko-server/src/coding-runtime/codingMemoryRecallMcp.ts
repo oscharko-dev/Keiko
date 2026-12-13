@@ -25,7 +25,11 @@ import {
 } from "@oscharko-dev/keiko-tool-catalog";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
-import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "../diagnostics-log.js";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import type {
   CodingRuntimeProjectMemoryContext,
@@ -236,13 +240,29 @@ function questionOf(args: CatalogJsonObject): string | undefined {
  * The memories count as used, and the recall as answered, only once the relay hands this answer to
  * the run: the receipt runs after the relay's final check, per call.
  */
+// The receipt is bookkeeping that runs after the result was handed back: a store that cannot record
+// the use never turns the delivered recall into a failure, and why it could not is evidence.
 function deferRecallReceipt(
   log: ServerLogSink | undefined,
+  diagnostics: ServerDiagnosticSink | undefined,
   context: RecallContext,
   recalled: CodingRuntimeProjectMemoryContext,
 ): void {
   context.delivery.defer(() => {
-    recalled.recordUse?.();
+    try {
+      recalled.recordUse?.();
+    } catch (error) {
+      emitServerDiagnostic(
+        diagnostics,
+        serverDiagnosticFromError({
+          correlationId: correlationIdOrUnknown(context.runId),
+          operation: "coding-runtime.memory-recall",
+          source: "coding-memory-recall",
+          error,
+          redact: () => "server-operation-failed",
+        }),
+      );
+    }
     recordCodingMemoryRecall(
       log,
       context.runId,
@@ -339,7 +359,7 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
         taskIntent: question,
         scopes: context.memoryScopes,
       });
-      deferRecallReceipt(this.#log, context, recalled);
+      deferRecallReceipt(this.#log, deps.diagnostics, context, recalled);
       return recalledResult(recalled);
     } catch (error) {
       emitServerDiagnostic(

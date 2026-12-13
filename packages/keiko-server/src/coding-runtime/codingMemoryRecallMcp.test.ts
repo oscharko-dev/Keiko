@@ -241,6 +241,41 @@ describe("MemoriaViva recall in a native Coding run", () => {
     ]);
   });
 
+  it("delivers the recall when recording its use fails, and reports the failure", async () => {
+    const sink = createBufferedServerLogSink();
+    const diagnostics: unknown[] = [];
+    const port = projectMemory();
+    const lookup = port.recallForRun;
+    if (lookup === undefined) throw new Error("Expected a recall path.");
+    const recall = createCodingMemoryRecall(sink);
+    recall.attach({
+      diagnostics: { record: (event: unknown) => diagnostics.push(event) },
+    } as unknown as UiHandlerDeps);
+    recall.useProjectMemory({
+      ...port,
+      recallForRun: async (request) => ({
+        ...(await lookup(request)),
+        recordUse: (): void => {
+          throw new Error("memory store unavailable");
+        },
+      }),
+    });
+    const binding = recall.resolve(SCOPES);
+    if (binding === undefined) throw new Error("Expected a binding.");
+    const relay = recall.connections(undefined, binding, authority());
+    try {
+      const answer = await ask(relay, "Which formatter does this repository use? Prettier?");
+      expect(answer.isError).not.toBe(true);
+      expect(answer.structuredContent).toMatchObject({ outcome: "succeeded", memoryCount: 1 });
+      expect(diagnostics).toHaveLength(1);
+      expect(JSON.stringify(diagnostics)).not.toContain("Prettier");
+      const recalls = sink.events.filter((event) => event.op === "coding-runtime.memory-recall");
+      expect(recalls.at(-1)?.extra).toMatchObject({ action: "recall", outcome: "completed" });
+    } finally {
+      await recall.close();
+    }
+  });
+
   it("records no memory as used when the run stops while its recall is pending", async () => {
     const port = projectMemory();
     const lookup = port.recallForRun;

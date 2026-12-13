@@ -70,6 +70,8 @@ export interface ManagedMcpInvocationContext {
    * Registers work that runs only once this call's result is handed back to the client, after the
    * relay's final admission check: a receipt that the result was used. The relay keeps one queue per
    * call; a refused or failed call drops its receipts. Absent outside a relay: nothing is recorded.
+   * A receipt must not throw: it settles its own failures (with their evidence), because the
+   * result it records was already delivered.
    */
   readonly onDelivered?: ((receipt: () => void) => void) | undefined;
   readonly invocationId: string;
