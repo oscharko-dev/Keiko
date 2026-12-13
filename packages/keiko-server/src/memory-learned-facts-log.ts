@@ -82,6 +82,7 @@ export const MEMORY_LEARN_DROP_REASONS = [
   "decision-not-chosen",
   "decision-unanchored",
   "decision-ambiguous",
+  "decision-reason-disowned",
 ] as const satisfies readonly SalienceDropReason[];
 
 const MEMORY_LEARN_DROPPED_OPERATION = defineActivityLogOperation({

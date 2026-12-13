@@ -16,10 +16,24 @@ export const DECISION_STATUSES = [
 
 export type DecisionStatus = (typeof DECISION_STATUSES)[number];
 
+/** Who gives a reason: the person, or someone else (a quote, another person's view). */
+export const REASON_SPEAKERS = ["self", "other"] as const;
+/** How the reason is said: as a statement, asked, or only supposed. */
+export const REASON_MOODS = ["stated", "asked", "supposed"] as const;
+/** Whether the person affirms the reason or denies it. */
+export const REASON_POLARITIES = ["affirmed", "negated"] as const;
+
+export interface RawReason {
+  readonly text: string;
+  readonly by: (typeof REASON_SPEAKERS)[number];
+  readonly mood: (typeof REASON_MOODS)[number];
+  readonly polarity: (typeof REASON_POLARITIES)[number];
+}
+
 export interface RawDecision {
   readonly status: DecisionStatus;
   readonly option: string;
-  readonly reason: string | null;
+  readonly reason: RawReason | null;
 }
 
 export type DecisionDropReason =
@@ -27,10 +41,17 @@ export type DecisionDropReason =
   | "decision-not-chosen"
   | "decision-unanchored"
   // A second reason in one message, for the same or another learned decision.
-  | "decision-ambiguous";
+  | "decision-ambiguous"
+  // A later reason the model marks as quoted, someone else's, asked, supposed or denied.
+  | "decision-reason-disowned";
 
 export type DecisionCheck =
-  | { readonly kind: "kept"; readonly reason: string | null }
+  | {
+      readonly kind: "kept";
+      readonly reason: string | null;
+      // The model gave a reason it marks as not the person's own stated, affirmed one.
+      readonly reasonDisowned: boolean;
+    }
   | { readonly kind: "dropped"; readonly drop: DecisionDropReason };
 
 const STATUS_SET: ReadonlySet<string> = new Set(DECISION_STATUSES);
@@ -40,6 +61,25 @@ function isStatus(value: unknown): value is DecisionStatus {
 }
 
 const DECISION_KEYS = ["option", "reason", "status"];
+const REASON_KEYS = ["by", "mood", "polarity", "text"];
+
+function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (values as readonly string[]).includes(value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// The reason object, or undefined when it does not match the schema exactly.
+function rawReason(value: unknown): RawReason | null | undefined {
+  if (value === null) return null;
+  if (!isPlainObject(value) || !hasExactKeys(value, REASON_KEYS)) return undefined;
+  const { text, by, mood, polarity } = value;
+  if (typeof text !== "string" || !isOneOf(REASON_SPEAKERS, by)) return undefined;
+  if (!isOneOf(REASON_MOODS, mood) || !isOneOf(REASON_POLARITIES, polarity)) return undefined;
+  return { text, by, mood, polarity };
+}
 
 /** Whether an object has exactly these keys, given in sorted order, and no other. */
 export function hasExactKeys(value: object, keys: readonly string[]): boolean {
@@ -49,15 +89,14 @@ export function hasExactKeys(value: object, keys: readonly string[]): boolean {
 
 /**
  * The decision object of one model item, or null when it is absent or does not match the schema
- * exactly: the three fields with their types and nothing else.
+ * exactly: the three fields, a reason's four, with their types and closed values and nothing else.
  */
 export function rawDecision(value: unknown): RawDecision | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  if (!hasExactKeys(value, DECISION_KEYS)) return null;
-  const { status, option, reason } = value as Record<string, unknown>;
+  if (!isPlainObject(value) || !hasExactKeys(value, DECISION_KEYS)) return null;
+  const { status, option } = value;
   if (!isStatus(status) || typeof option !== "string") return null;
-  if (reason !== null && typeof reason !== "string") return null;
-  return { status, option, reason };
+  const reason = rawReason(value.reason);
+  return reason === undefined ? null : { status, option, reason };
 }
 
 // Unicode composition and runs of whitespace do not change what the person said; case does.
@@ -96,14 +135,24 @@ export function isQuotedFrom(quote: string, sources: readonly string[]): boolean
 export interface DecisionSources {
   /** The person's exact words for the decision, as admission settled them. */
   readonly evidence: string;
-  /** The person's own messages a reason may be quoted from: this one, and the one before. */
+  /** The person's own words a reason may be quoted from: the decision's own sentence. */
   readonly messages: readonly string[];
+}
+
+/**
+ * Whether the model marks a reason as the person's own, stated and affirmed. A quote, someone
+ * else's reason, a question, a supposition or a denied reason is none; the model classifies, the
+ * code reads only the closed values.
+ */
+export function isOwnStatedReason(reason: RawReason): boolean {
+  return reason.by === "self" && reason.mood === "stated" && reason.polarity === "affirmed";
 }
 
 /**
  * Verifies the model's classification of a decision. Kept only when the decision matches the
  * schema, the person chose, the option stands in the decision's evidence and a reason, when given,
- * stands in the person's own words.
+ * stands in the person's own words. A reason the model does not mark as the person's own stated,
+ * affirmed one is not kept; the decision stands without it.
  */
 export function verifyDecision(
   decision: RawDecision | null,
@@ -111,11 +160,21 @@ export function verifyDecision(
 ): DecisionCheck {
   if (decision === null) return { kind: "dropped", drop: "decision-unstructured" };
   if (decision.status !== "chosen") return { kind: "dropped", drop: "decision-not-chosen" };
-  // A blank reason is no reason, whatever a small model writes for "none".
-  const reason = decision.reason === null ? "" : normalized(decision.reason);
+  // A blank reason is no reason, whatever a small model writes for "none". Any reason the model
+  // quotes must be the person's words, owned or not: an invented quote voids the whole answer.
+  const reason = decision.reason === null ? "" : normalized(decision.reason.text);
   const anchored =
     isQuotedFrom(decision.option, [sources.evidence]) &&
     (reason.length === 0 || isQuotedFrom(reason, sources.messages));
   if (!anchored) return { kind: "dropped", drop: "decision-unanchored" };
-  return { kind: "kept", reason: reason.length === 0 ? null : reason };
+  return keptReason(decision.reason, reason);
+}
+
+// A quoted reason is kept only under the person's own marks; under any other it is disowned.
+function keptReason(given: RawReason | null, reason: string): DecisionCheck {
+  if (given === null || reason.length === 0) {
+    return { kind: "kept", reason: null, reasonDisowned: false };
+  }
+  const owned = isOwnStatedReason(given);
+  return { kind: "kept", reason: owned ? reason : null, reasonDisowned: !owned };
 }

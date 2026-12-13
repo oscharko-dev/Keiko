@@ -13,13 +13,7 @@
 import { MEMORY_BODY_MAX_CHARS_DEFAULT } from "./_constants.js";
 import { buildProposal } from "./_envelopes.js";
 import { memoryTextCaptureRejectionReason } from "./capture-safety.js";
-import {
-  admitProposedFact,
-  mayResolvePreviousTurn,
-  namesOtherPerson,
-  reasonClauseDropReason,
-  reasonNamesOtherPerson,
-} from "./fact-admission.js";
+import { admitProposedFact, mayResolvePreviousTurn } from "./fact-admission.js";
 import {
   compareFacts,
   decideFactRelation,
@@ -101,13 +95,13 @@ const decisionStatusChoices = DECISION_STATUSES.map((status) => JSON.stringify(s
 
 export const SALIENCE_SYSTEM_PROMPT = `You extract few durable facts about the person from their chat message.
 
-Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null,"decision":null|{"status":${decisionStatusChoices},"option":string,"reason":string|null}}]}
+Return only JSON: {"items":[{"body":string,"evidence":string,"about":"self"|"team"|"other"|"unclear","type":${factTypeChoices},"relation":"new"|"same"|"update"|"contradiction","related":number|null,"decision":null|{"status":${decisionStatusChoices},"option":string,"reason":null|{"text":string,"by":"self"|"other","mood":"stated"|"asked"|"supposed","polarity":"affirmed"|"negated"}}}]}
 
 evidence: the person's exact words for this one fact, copied character for character, one clause only.
 body: one short statement of that fact in the person's language, using their words, without filler; name what a leading pronoun stands for.
 about: "self" for the person, "team" for their team or project as a whole.
 relation and related: how the fact relates to the numbered known facts, with the number of that fact, or "new" and null.
-decision: for any choice the person names (any type), else null. status "chosen" only for their own firm choice, else "negated", "retracted" (taken back or corrected), "hypothetical", "question" or "one-off". option, reason: copied exactly; reason null if none. Reason for a numbered known decision: relation "update", related its number, option from it.
+decision: for any choice the person names (any type), else null. status "chosen" only for their own firm choice, else "negated", "retracted" (taken back or corrected), "hypothetical", "question" or "one-off". option, reason text: copied exactly, the reason from the choice's own sentence; reason null if none. by "other" for a quote or someone else's reason; mood "asked" or "supposed" unless stated; polarity "negated" if denied. Reason for a numbered known decision: relation "update", related its number, option from it.
 
 Leave out questions, requests, hypotheticals, quotes, jokes, statements about other people or other groups, anything the assistant said, secrets, and anything you are unsure of. If nothing qualifies, return {"items":[]}.`;
 
@@ -403,11 +397,11 @@ function decisionPayload(
   fact: AdmittedFact,
   policy: CapturePolicyOptions,
 ): MemoryStructuredPayload | undefined {
-  const { reason, body, sentence } = fact;
+  const { reason, body } = fact;
+  // Whose reason it is the model marked and capture verified; only identifiers and content the
+  // Vault refuses are checked here.
   if (
     reason === null ||
-    namesOtherPerson(reason) ||
-    reasonNamesOtherPerson(sentence) ||
     looksLikePersonalIdentifier(reason) ||
     memoryTextCaptureRejectionReason(reason, policy) !== null
   ) {
@@ -454,7 +448,8 @@ function decisionCheck(
   item: RawSalienceItem,
   words: { readonly evidence: string; readonly sentence: string },
 ): DecisionCheck {
-  if (type !== "decision" && item.decision === null) return { kind: "kept", reason: null };
+  if (type !== "decision" && item.decision === null)
+    return { kind: "kept", reason: null, reasonDisowned: false };
   return verifyDecision(item.decision === "invalid" ? null : item.decision, {
     evidence: words.evidence,
     messages: [words.sentence],
@@ -649,6 +644,10 @@ function reasonForKnownDecision(
     turn.drop(check.drop);
     return null;
   }
+  if (check.reasonDisowned) {
+    turn.drop("decision-reason-disowned");
+    return null;
+  }
   if (check.reason === null) return undefined;
   const drop = reasonDrop(item.evidence, check.reason, turn);
   if (drop !== null) {
@@ -681,16 +680,18 @@ function isChangeableOwnDecision(known: KnownFact): boolean {
   return known.type === "decision" && known.fixed !== true && known.scopeKind !== "project";
 }
 
-// The words that give the reason must be the person's own in this message and content the Vault
-// keeps; the reason inside them is checked again where the payload is built.
+// The words that give the reason must stand word for word in one sentence of this message, hold the
+// reason, and be content the Vault keeps. Whether they are the person's own stated, affirmed reason
+// is the model's verified classification, never a word list.
 function reasonDrop(
   evidence: string,
   reason: string,
   turn: LearningTurn,
 ): SalienceDropReason | null {
-  if (!isQuotedFrom(reason, [evidence])) return "decision-unanchored";
-  const clause = reasonClauseDropReason(evidence, turn.input.userText);
-  if (clause !== null) return clause;
+  const inOneSentence = sentencesOf(turn.input.userText).some((sentence) =>
+    isQuotedFrom(evidence, [sentence]),
+  );
+  if (!inOneSentence || !isQuotedFrom(reason, [evidence])) return "decision-unanchored";
   return isDeniedContent([evidence], turn.policy) ? "denied-content" : null;
 }
 

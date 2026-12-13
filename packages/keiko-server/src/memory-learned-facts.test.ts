@@ -65,6 +65,18 @@ import { createInMemoryUiStore } from "./store/index.js";
 
 const DAY_MS = 86_400_000;
 
+interface OwnReason {
+  readonly text: string;
+  readonly by: "self";
+  readonly mood: "stated";
+  readonly polarity: "affirmed";
+}
+
+// A reason the model marks as the person's own, stated and affirmed (#4697).
+function ownReason(text: string): OwnReason {
+  return { text, by: "self", mood: "stated", polarity: "affirmed" };
+}
+
 interface ScriptedItem {
   readonly body: string;
   readonly evidence?: string;
@@ -75,7 +87,7 @@ interface ScriptedItem {
   readonly decision?: {
     readonly status: string;
     readonly option: string;
-    readonly reason: string | null;
+    readonly reason: OwnReason | null;
   } | null;
 }
 
@@ -723,7 +735,11 @@ describe("what a fact keeps from the person's words", () => {
         body: "Ich habe mich für eine lokale Warteschlange entschieden",
         evidence: "Ich habe mich für eine lokale Warteschlange entschieden",
         type: "decision",
-        decision: { status: "chosen", option: "lokale Warteschlange", reason: "sie offline läuft" },
+        decision: {
+          status: "chosen",
+          option: "lokale Warteschlange",
+          reason: ownReason("sie offline läuft"),
+        },
       },
     ]);
 
@@ -1137,7 +1153,7 @@ describe("what a pronoun and a team's decision become", () => {
         type: "decision",
         relation: "update",
         related: 1,
-        decision: { status: "chosen", option: "Kork", reason: "Kork leiser ist" },
+        decision: { status: "chosen", option: "Kork", reason: ownReason("Kork leiser ist") },
       },
     ]);
 

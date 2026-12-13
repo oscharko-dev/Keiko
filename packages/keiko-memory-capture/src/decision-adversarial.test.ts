@@ -72,8 +72,14 @@ function fact(body: string, evidence: string, overrides: object = {}): object {
   };
 }
 
-function chose(option: string, reason: string | null = null): object {
-  return { decision: { status: "chosen", option, reason } };
+// The model's verified classification of a decision (#4697). A reason is the person's own,
+// stated and affirmed unless the marks say otherwise.
+function chose(option: string, reason: string | null = null, marks: object = {}): object {
+  const given =
+    reason === null
+      ? null
+      : { text: reason, by: "self", mood: "stated", polarity: "affirmed", ...marks };
+  return { decision: { status: "chosen", option, reason: given } };
 }
 
 function input(userText: string, overrides: Partial<SalienceInput> = {}): SalienceInput {
@@ -349,7 +355,7 @@ describe("no learning from negation, hypothesis, question or quote", () => {
           type: "decision",
           relation: "update",
           related: 1,
-          ...chose("Kork", "Kork leiser ist"),
+          ...chose("Kork", "Kork leiser ist", { mood: "asked" }),
         }),
       ],
       { knownFacts: [dec("d-1", "Ich nehme Kork für den Boden")] },
@@ -364,7 +370,7 @@ describe("no learning from negation, hypothesis, question or quote", () => {
           type: "decision",
           relation: "update",
           related: 1,
-          ...chose("Kork", "Kork billiger ist"),
+          ...chose("Kork", "Kork billiger ist", { by: "other" }),
         }),
       ],
       { knownFacts: [dec("d-1", "Ich nehme Kork für den Boden")] },
@@ -379,7 +385,7 @@ describe("no learning from negation, hypothesis, question or quote", () => {
           type: "decision",
           relation: "update",
           related: 1,
-          ...chose("cork", "cork were quieter"),
+          ...chose("cork", "cork were quieter", { mood: "supposed" }),
         }),
       ],
       { knownFacts: [dec("d-1", "I use cork for the floor")] },
@@ -394,7 +400,7 @@ describe("no learning from negation, hypothesis, question or quote", () => {
           type: "decision",
           relation: "update",
           related: 1,
-          ...chose("Kork", "Kork billiger ist"),
+          ...chose("Kork", "Kork billiger ist", { polarity: "negated" }),
         }),
       ],
       { knownFacts: [dec("d-1", "Ich nehme Kork für den Boden")] },
@@ -623,7 +629,9 @@ describe("a reason attaches to exactly one decision", () => {
     const out = await learn(text, [reasonItem(1)], {
       knownFacts: [dec("d-1", "Ich nehme Kork für den Boden", { validUntil: until })],
     });
-    for (const c of supersedes(out)) expect(c.proposal.validUntil ?? until).toBe(until);
+    const reasoned = supersedes(out);
+    expect(reasoned).toHaveLength(1);
+    expect(reasoned.map((c) => c.proposal.validity.validUntil)).toEqual([until]);
   });
   it("C14 EN: a later reason for a known decision attaches once", async () => {
     const out = await learn(
@@ -649,7 +657,7 @@ describe("a reason attaches to exactly one decision", () => {
           type: "decision",
           relation: "update",
           related: 1,
-          ...chose("Kork", "mein Kollege Hans Kork teurer findet"),
+          ...chose("Kork", "mein Kollege Hans Kork teurer findet", { by: "other" }),
         }),
       ],
       { knownFacts: [dec("d-1", "Ich nehme Kork für den Boden")] },

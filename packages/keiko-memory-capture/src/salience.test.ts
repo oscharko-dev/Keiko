@@ -22,6 +22,7 @@ import type {
   SalienceInput,
   SalienceOutcome,
 } from "./types.js";
+import type { KnownFact } from "./fact-relation.js";
 
 const FIXED_NOW = Date.UTC(2026, 10, 5);
 
@@ -80,9 +81,14 @@ function fact(body: string, evidence: string, overrides: object = {}): object {
   };
 }
 
-// The model's verified classification of a decision (#4697).
-function chose(option: string, reason: string | null = null): object {
-  return { decision: { status: "chosen", option, reason } };
+// The model's verified classification of a decision (#4697). A reason is the person's own,
+// stated and affirmed unless the marks say otherwise.
+function chose(option: string, reason: string | null = null, marks: object = {}): object {
+  const given =
+    reason === null
+      ? null
+      : { text: reason, by: "self", mood: "stated", polarity: "affirmed", ...marks };
+  return { decision: { status: "chosen", option, reason: given } };
 }
 
 function input(userText: string, overrides: Partial<SalienceInput> = {}): SalienceInput {
@@ -114,9 +120,12 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
     expect(SALIENCE_SYSTEM_PROMPT).toContain("character for character");
     expect(SALIENCE_SYSTEM_PROMPT).toContain("anything the assistant said");
     expect(SALIENCE_SYSTEM_PROMPT).not.toContain("LIBERALLY");
-    // A deliberate design change (#4697, ADR-0146): the decision classification grew the prompt
-    // from about 990 to 1470 characters; the bound keeps a small margin above that.
-    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(1500);
+    // A deliberate design change (#4697, ADR-0146): the decision classification, with the model's
+    // marks for whose reason it is and how it is said, grew the prompt from about 990 to 1735
+    // characters; the bound keeps a small margin above that.
+    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(1800);
+    expect(SALIENCE_SYSTEM_PROMPT).toContain('"by":"self"|"other"');
+    expect(SALIENCE_SYSTEM_PROMPT).toContain('"polarity":"affirmed"|"negated"');
   });
 
   it("offers the labels that mark a fact standing, so the model can emit them (#4228)", () => {
@@ -276,7 +285,7 @@ describe("extractSalientMemories", () => {
       await learn(text, [
         fact("Entscheidung: Jira", evidence, {
           type: "decision",
-          ...chose("Jira", /(?:weil|because) (.+)\.$/u.exec(text)?.[1] ?? ""),
+          ...chose("Jira", /(?:weil|because) (.+)\.$/u.exec(text)?.[1] ?? "", { by: "other" }),
         }),
       ]),
     );
@@ -1159,12 +1168,12 @@ describe("a decision learned from the model's verified classification", () => {
   });
 
   it("learns no decision from a model error", async () => {
-    const run = harness("");
-    run.deps = {
-      ...run.deps,
+    const { deps } = harness("");
+    const failing = {
+      ...deps,
       callModelMessages: (): Promise<string> => Promise.reject(new Error("gateway unavailable")),
     };
-    await expect(extractSalientMemories(input(said), run.deps)).rejects.toThrow();
+    await expect(extractSalientMemories(input(said), failing)).rejects.toThrow();
   });
 
   it("learns no decision from invalid JSON", async () => {
@@ -1211,7 +1220,7 @@ function supersessions(outcomes: readonly SalienceOutcome[]): readonly SalienceO
 describe("a reason for a decision Keiko learned before", () => {
   const stored = "Ich nehme Kork für den Boden";
   const later = "Weil Kork leiser ist.";
-  const knownDecision = [{ id: "d-1", body: stored, type: "decision" as const }];
+  const knownDecision: readonly [KnownFact] = [{ id: "d-1", body: stored, type: "decision" }];
 
   function reasonItem(overrides: object = {}): object {
     return fact(stored, "Weil Kork leiser ist", {
@@ -1273,6 +1282,47 @@ describe("a reason for a decision Keiko learned before", () => {
     ).toEqual([]);
   });
 
+  // Whose reason it is and how it is said is the model's mark, never a word list: the same words
+  // attach as the person's own stated reason and attach nothing under any other mark.
+  it.each([
+    ["someone else's", { by: "other" }],
+    ["asked", { mood: "asked" }],
+    ["supposed", { mood: "supposed" }],
+    ["denied", { polarity: "negated" }],
+  ])("adds no reason the model marks as %s", async (_, marks) => {
+    const run = harness(reply(reasonItem(chose("Kork", "Kork leiser ist", marks))));
+    const outcomes = await extractSalientMemories(
+      input(later, { knownFacts: knownDecision }),
+      run.deps,
+    );
+    expect(supersessions(outcomes)).toEqual([]);
+    expect(run.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped-model-items", reason: "decision-reason-disowned" }),
+    );
+  });
+
+  it("adds no reason whose words span two sentences of the message", async () => {
+    const said = "Ich nehme Kork. Weil Kork leiser ist.";
+    const outcomes = await learn(said, [reasonItem({ evidence: "Kork. Weil Kork leiser ist" })], {
+      knownFacts: knownDecision,
+    });
+    expect(supersessions(outcomes)).toEqual([]);
+  });
+
+  it("keeps a new decision but not a reason the model marks as someone else's", async () => {
+    const said = "Ich nehme Kork für den Boden, weil Anna es so will.";
+    const [learned] = candidates(
+      await learn(said, [
+        fact(stored, stored, {
+          type: "decision",
+          ...chose("Kork", "Anna es so will", { by: "other" }),
+        }),
+      ]),
+    );
+    expect(learned?.proposal.type).toBe("decision");
+    expect(learned?.proposal.payload).toBeUndefined();
+  });
+
   it("keeps the stored reason when the new one is someone else's wish", async () => {
     const said = "Weil mein Kollege Hans Kork teurer findet.";
     const outcomes = await learn(
@@ -1280,7 +1330,7 @@ describe("a reason for a decision Keiko learned before", () => {
       [
         reasonItem({
           evidence: said.slice(0, -1),
-          ...chose("Kork", "mein Kollege Hans Kork teurer findet"),
+          ...chose("Kork", "mein Kollege Hans Kork teurer findet", { by: "other" }),
         }),
       ],
       { knownFacts: [{ ...knownDecision[0], id: "d-1", reason: "Kork leiser ist" }] },

@@ -28,6 +28,9 @@ import {
   mayResolvePreviousTurn,
   memoryTextSecretEgressRejectionReason,
   DECISION_STATUSES,
+  REASON_MOODS,
+  REASON_POLARITIES,
+  REASON_SPEAKERS,
   SALIENCE_FACT_TYPES,
   type CaptureContext,
   type KnownFact,
@@ -129,7 +132,23 @@ const SALIENCE_RESPONSE_FORMAT: ResponseFormat = {
                   properties: {
                     status: { type: "string", enum: DECISION_STATUSES },
                     option: { type: "string", minLength: 1 },
-                    reason: { type: ["string", "null"] },
+                    // Who gives the reason and how; capture keeps only the person's own stated one.
+                    reason: {
+                      anyOf: [
+                        { type: "null" },
+                        {
+                          type: "object",
+                          additionalProperties: false,
+                          required: ["text", "by", "mood", "polarity"],
+                          properties: {
+                            text: { type: "string" },
+                            by: { type: "string", enum: REASON_SPEAKERS },
+                            mood: { type: "string", enum: REASON_MOODS },
+                            polarity: { type: "string", enum: REASON_POLARITIES },
+                          },
+                        },
+                      ],
+                    },
                   },
                 },
               ],

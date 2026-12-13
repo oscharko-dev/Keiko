@@ -47673,6 +47673,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "decision-not-chosen",
           "decision-unanchored",
           "decision-ambiguous",
+          "decision-reason-disowned",
         ],
       },
       count: {

@@ -6,6 +6,7 @@ import {
   rawDecision,
   verifyDecision,
   type RawDecision,
+  type RawReason,
 } from "./decision-structure.js";
 
 const SAID = "Ich habe mich für Kork entschieden, weil er leise ist.";
@@ -15,12 +16,21 @@ function check(decision: RawDecision | null, messages: readonly string[] = [SAID
   return verifyDecision(decision, { evidence: EVIDENCE, messages });
 }
 
+function own(text: string, marks: Partial<RawReason> = {}): RawReason {
+  return { text, by: "self", mood: "stated", polarity: "affirmed", ...marks };
+}
+
 describe("rawDecision", () => {
   it("reads a decision that matches the schema exactly", () => {
     expect(rawDecision({ status: "chosen", option: "Kork", reason: null })).toEqual({
       status: "chosen",
       option: "Kork",
       reason: null,
+    });
+    expect(rawDecision({ status: "chosen", option: "Kork", reason: own("er leise ist") })).toEqual({
+      status: "chosen",
+      option: "Kork",
+      reason: own("er leise ist"),
     });
   });
 
@@ -33,8 +43,31 @@ describe("rawDecision", () => {
     ["a numeric option", { status: "chosen", option: 1, reason: null }],
     ["a missing reason", { status: "chosen", option: "Kork" }],
     ["a numeric reason", { status: "chosen", option: "Kork", reason: 2 }],
+    ["a bare string reason", { status: "chosen", option: "Kork", reason: "er leise ist" }],
+    ["an array reason", { status: "chosen", option: "Kork", reason: [own("er leise ist")] }],
     ["an extra key", { status: "chosen", option: "Kork", reason: null, sure: true }],
     ["a missing option", { status: "chosen", reason: null }],
+    ["a reason without marks", { status: "chosen", option: "Kork", reason: { text: "er" } }],
+    [
+      "a reason with an extra key",
+      { status: "chosen", option: "Kork", reason: { ...own("er leise ist"), sure: true } },
+    ],
+    [
+      "a reason with an unknown speaker",
+      { status: "chosen", option: "Kork", reason: { ...own("er leise ist"), by: "me" } },
+    ],
+    [
+      "a reason with an unknown mood",
+      { status: "chosen", option: "Kork", reason: { ...own("er leise ist"), mood: "Stated" } },
+    ],
+    [
+      "a reason with an unknown polarity",
+      { status: "chosen", option: "Kork", reason: { ...own("er leise ist"), polarity: true } },
+    ],
+    [
+      "a reason with a numeric text",
+      { status: "chosen", option: "Kork", reason: { ...own("er leise ist"), text: 3 } },
+    ],
   ])("reads nothing from %s", (_, value) => {
     expect(rawDecision(value)).toBeNull();
   });
@@ -42,9 +75,10 @@ describe("rawDecision", () => {
 
 describe("verifyDecision", () => {
   it("keeps a chosen option quoted from the evidence with its quoted reason", () => {
-    expect(check({ status: "chosen", option: "Kork", reason: "er leise ist" })).toEqual({
+    expect(check({ status: "chosen", option: "Kork", reason: own("er leise ist") })).toEqual({
       kind: "kept",
       reason: "er leise ist",
+      reasonDisowned: false,
     });
   });
 
@@ -52,21 +86,37 @@ describe("verifyDecision", () => {
     expect(check({ status: "chosen", option: "Kork", reason: null })).toEqual({
       kind: "kept",
       reason: null,
+      reasonDisowned: false,
     });
   });
 
   it.each(["", "   "])("reads a blank reason %j as none", (reason) => {
-    expect(check({ status: "chosen", option: "Kork", reason })).toEqual({
+    expect(check({ status: "chosen", option: "Kork", reason: own(reason) })).toEqual({
       kind: "kept",
       reason: null,
+      reasonDisowned: false,
     });
   });
 
-  it("reads a reason from the person's previous message", () => {
+  it("reads a reason from another of the person's own sources", () => {
     const previous = "Weil er leise ist.";
     expect(
-      check({ status: "chosen", option: "Kork", reason: "er leise ist" }, [EVIDENCE, previous]),
-    ).toEqual({ kind: "kept", reason: "er leise ist" });
+      check({ status: "chosen", option: "Kork", reason: own("er leise ist") }, [
+        EVIDENCE,
+        previous,
+      ]),
+    ).toEqual({ kind: "kept", reason: "er leise ist", reasonDisowned: false });
+  });
+
+  it.each([
+    ["someone else's", { by: "other" }],
+    ["asked", { mood: "asked" }],
+    ["supposed", { mood: "supposed" }],
+    ["denied", { polarity: "negated" }],
+  ] as const)("keeps the choice but not a reason the model marks as %s", (_, marks) => {
+    expect(check({ status: "chosen", option: "Kork", reason: own("er leise ist", marks) })).toEqual(
+      { kind: "kept", reason: null, reasonDisowned: true },
+    );
   });
 
   it("learns nothing from an unstructured item", () => {
@@ -87,10 +137,17 @@ describe("verifyDecision", () => {
     ["an invented option", { status: "chosen", option: "Filz", reason: null }],
     ["an empty option", { status: "chosen", option: "  ", reason: null }],
     ["an option only in the reason", { status: "chosen", option: "leise", reason: null }],
-    ["an invented reason", { status: "chosen", option: "Kork", reason: "er billig ist" }],
+    ["an invented reason", { status: "chosen", option: "Kork", reason: own("er billig ist") }],
+    [
+      "an invented reason marked as someone else's",
+      { status: "chosen", option: "Kork", reason: own("er billig ist", { by: "other" }) },
+    ],
     ["a part of a word as option", { status: "chosen", option: "or", reason: null }],
     ["a single letter as option", { status: "chosen", option: "K", reason: null }],
-    ["a paraphrased reason", { status: "chosen", option: "Kork", reason: "weil es ruhig ist" }],
+    [
+      "a paraphrased reason",
+      { status: "chosen", option: "Kork", reason: own("weil es ruhig ist") },
+    ],
   ] as const)("learns nothing from %s", (_, decision) => {
     expect(check(decision)).toEqual({ kind: "dropped", drop: "decision-unanchored" });
   });
