@@ -1066,6 +1066,20 @@ describe("second review round on #4699", () => {
     expect(decisions(await learn(said, [item, item])).map(reasonOf)).toEqual(["er leise ist"]);
   });
 
+  it("F7 a decision no longer in force gains no reason", async () => {
+    const run = harness(reply(laterReason("Weil Kork leiser ist", "Kork leiser ist")));
+    const outcomes = await extractSalientMemories(
+      input("Weil Kork leiser ist.", {
+        knownFacts: [dec("d-1", floor, { latestInConversation: true, validUntil: 0 })],
+      }),
+      run.deps,
+    );
+    expect(outcomes).toEqual([]);
+    expect(run.diagnostics).toContainEqual(
+      expect.objectContaining({ kind: "dropped-model-items", reason: "past-statement" }),
+    );
+  });
+
   it("F6 a different reason for a decision that holds one is counted, and changes nothing", async () => {
     const run = harness(reply(laterReason("Weil Kork leiser ist", "Kork leiser ist")));
     const outcomes = await extractSalientMemories(

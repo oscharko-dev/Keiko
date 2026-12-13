@@ -820,6 +820,11 @@ function reasonedDecision(
   turn: LearningTurn,
 ): SalienceOutcome | null {
   const memoryId = known.id as MemoryId;
+  if (known.validUntil !== undefined && known.validUntil <= turn.context.nowMs) {
+    // A decision no longer in force gains no reason.
+    turn.drop("past-statement");
+    return null;
+  }
   if (known.reason !== undefined) {
     // Only a decision without a reason gains one; a different reason leaves the stored one alone.
     if (reason !== normalized(known.reason)) {

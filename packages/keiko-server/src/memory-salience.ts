@@ -650,9 +650,10 @@ function addReasonToKnownDecision(
     return { action: null, disposition: "merged" };
   }
   const seen = trace.seen.get(outcome.memoryId);
+  const nowMs = Date.now();
   const refused =
     seen === undefined ||
-    !isReplaceable(current) ||
+    !isInForce(current, nowMs) ||
     !standsAsSeen(vault, outcome.memoryId, seen) ||
     memoryOperatorRestrictsAcceptance(deps) ||
     personRefused(vault, current, trace.statement) !== null;
@@ -676,13 +677,20 @@ function addReasonToKnownDecision(
           ...(sources.length === 0 ? {} : { sourceMessageIds: sources }),
         },
       },
-      nowMs: Date.now(),
+      nowMs,
       expectedStatus: seen.status,
       expectedUpdatedAt: seen.updatedAt,
     },
   ]);
   recordRelation(outcome, "reason-added", trace);
   return { action: null, disposition: "merged" };
+}
+
+// A replaceable decision whose validity has not ended: checked against the clock of the write, not
+// the snapshot the model saw, so a decision that expired while its reason was classified gains none.
+function isInForce(record: MemoryRecord | undefined, nowMs: number): record is MemoryRecord {
+  if (!isReplaceable(record)) return false;
+  return record.validity.validUntil === undefined || record.validity.validUntil > nowMs;
 }
 
 function restsOn(record: MemoryRecord | undefined, sourceMessageId: string | undefined): boolean {

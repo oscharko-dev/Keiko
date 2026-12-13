@@ -1284,6 +1284,43 @@ describe("what a pronoun and a team's decision become", () => {
     expect(record?.payload).toBeUndefined();
   });
 
+  it("adds no reason to a decision whose validity ended while the reason was classified", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${decided}.`, [decisionItem]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    const endsAt = Date.now() + 60_000;
+    vault.updateMemory(
+      first.id,
+      { validity: { validFrom: first.validity.validFrom, validUntil: endsAt } },
+      first.updatedAt + 1,
+    );
+    const items = [reasonFor("Kork", "Weil Kork leiser ist", "Kork leiser ist")];
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const deps: UiHandlerDeps = {
+        ...makeDeps(vault, items),
+        modelPortFactory: () =>
+          changingDuringCall(scriptedModel(items), () => {
+            clock.mockReturnValue(endsAt + 1);
+          }),
+      };
+      await captureSalientFromTurn(
+        deps,
+        { content: "Weil Kork leiser ist.", memory: { enabled: true } },
+        ctx,
+        "gpt-test",
+        "ok",
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    const after = vault.getMemory(first.id);
+    expect(after?.payload).toBeUndefined();
+    expect(after?.provenance.sourceMessageIds).toEqual(first.provenance.sourceMessageIds);
+  });
+
   it("asks the model the slow-gateway way: outage window, coding floors and the turn's signal", async () => {
     const vault = makeVault();
     const ctx = context();

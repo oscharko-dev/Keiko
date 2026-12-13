@@ -324,7 +324,7 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     in place (`reason-added`, basis `details-added`): the decision keeps its record, words, pin,
     validity, embedding and evidence, its payload gains the reason and the reason's message joins its
     sources, in an update checked against the revision the learner saw, so a decision another turn
-    changed meanwhile is left alone. A reason that would need a person's review changes nothing.
+    changed meanwhile, or whose validity ended by the time of the write, is left alone. A reason that would need a person's review changes nothing.
     Because the reason's message becomes a source of the decision, forgetting that message forgets
     the decision too, as for any memory resting on it.
   - _Request._ The salience call waits for a slow gateway like a coding turn (the coding timeout
