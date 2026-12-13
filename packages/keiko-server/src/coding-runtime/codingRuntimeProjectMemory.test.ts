@@ -121,7 +121,7 @@ describe("memories a Coding run used", () => {
     expect(port.memoriesUsedInRun?.("another-run")).toEqual([]);
   });
 
-  it("records a mid-run recall at once, and keeps how a memory first came", async () => {
+  it("records a mid-run recall once its receipt is committed, and keeps how a memory first came", async () => {
     const port = portFor(vaultWithProjectFact("/repo"), () => true);
     const recalled = await port.recallForRun?.({
       runId: "run-recall",
@@ -130,6 +130,9 @@ describe("memories a Coding run used", () => {
     });
     expect(recalled?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
     expect(recalled?.text).toContain(PROJECT_FACT_BODY);
+    // Found is not used: nothing is recorded until the answer was delivered.
+    expect(port.memoriesUsedInRun?.("run-recall")).toEqual([]);
+    recalled?.recordUse?.();
     expect(port.memoriesUsedInRun?.("run-recall")).toEqual([
       { memoryId: PROJECT_FACT_ID, bodyExcerpt: PROJECT_FACT_BODY, via: "recall" },
     ]);
@@ -149,7 +152,7 @@ describe("memories a Coding run used", () => {
     const request = { runId: "run-off", taskIntent: "Prettier formatting", scopes };
     expect(await port.recallForRun?.(request)).toEqual({ text: "", includedMemoryIds: [] });
     enabled = true;
-    await port.recallForRun?.(request);
+    (await port.recallForRun?.(request))?.recordUse?.();
     expect(port.memoriesUsedInRun?.("run-off")).toHaveLength(1);
     enabled = false;
     expect(port.memoriesUsedInRun?.("run-off")).toEqual([]);

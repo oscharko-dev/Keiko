@@ -7,7 +7,6 @@ import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type { MemoryScope } from "@oscharko-dev/keiko-contracts";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import type {
-  ManagedMcpInvocationContext,
   ManagedMcpTool,
   ManagedMcpToolResult,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
@@ -27,11 +26,15 @@ import { correlationIdOrUnknown } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
-import type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeProjectMemoryContext,
+  CodingRuntimeProjectMemoryPort,
+} from "./codingRuntimeOrchestratorTypes.js";
 import {
   CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
   CODING_RUN_TOOL_LOG_SHAPE,
   CodingRunToolRelay,
+  type CodingRunToolInvocationContext,
   closeAllRuns,
   closeBoundRun,
   codingRunToolServerDefinition,
@@ -69,7 +72,7 @@ export interface CodingMemoryRecall {
   readonly close: () => Promise<void>;
 }
 
-type RecallContext = ManagedMcpInvocationContext & {
+type RecallContext = CodingRunToolInvocationContext & {
   readonly runId: string;
   readonly memoryScopes: readonly MemoryScope[];
   readonly signal: AbortSignal;
@@ -168,6 +171,17 @@ function memoryRecallDescriptor(): ReturnType<typeof createToolDescriptor> {
     cancellation: "before-effect",
   });
   return recallDescriptor;
+}
+
+function recalledResult(recalled: CodingRuntimeProjectMemoryContext): ManagedMcpToolResult {
+  return {
+    data: {
+      outcome: "succeeded",
+      contentTrust: "untrusted-memory-text",
+      memoryCount: recalled.includedMemoryIds.length,
+      text: fencedMemoryText(recalled.text),
+    },
+  };
 }
 
 function failed(reason: RecallReason): ManagedMcpToolResult {
@@ -299,16 +313,16 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
         taskIntent: question,
         scopes: context.memoryScopes,
       });
-      const count = recalled.includedMemoryIds.length;
-      recordCodingMemoryRecall(this.#log, context.runId, "recall", undefined, count);
-      return {
-        data: {
-          outcome: "succeeded",
-          contentTrust: "untrusted-memory-text",
-          memoryCount: count,
-          text: fencedMemoryText(recalled.text),
-        },
-      };
+      // The memories count as used only once the relay hands this answer to the run.
+      if (recalled.recordUse !== undefined) context.delivery.defer(recalled.recordUse);
+      recordCodingMemoryRecall(
+        this.#log,
+        context.runId,
+        "recall",
+        undefined,
+        recalled.includedMemoryIds.length,
+      );
+      return recalledResult(recalled);
     } catch (error) {
       emitServerDiagnostic(
         deps.diagnostics,

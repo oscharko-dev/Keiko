@@ -26,6 +26,30 @@ export type CodingRunToolAuthority = Pick<
   "runId" | "signal" | "currentScopes"
 >;
 
+/**
+ * Work a tool call defers until its result is actually handed to the run: a receipt that the
+ * result was used (a memory recall's use record, for example) must not be written for a result the
+ * relay then discards because the run stopped or lost its authority while the call was in flight.
+ */
+export class CodingRunToolDelivery {
+  readonly #pending: (() => void)[] = [];
+
+  /** Runs `commit` once the call's result passed the relay's final delivery checks. */
+  defer(commit: () => void): void {
+    this.#pending.push(commit);
+  }
+
+  /** Called by the relay only after the final checks held; each deferred commit runs once. */
+  commit(): void {
+    for (const commit of this.#pending.splice(0)) commit();
+  }
+}
+
+/** What every invocation of a run's tool carries beside the managed host's own context. */
+export interface CodingRunToolInvocationContext extends ManagedMcpInvocationContext {
+  readonly delivery: CodingRunToolDelivery;
+}
+
 /** What a run was bound to; a different digest for the same run is refused. */
 export interface CodingRunToolBinding {
   readonly digest: string;
@@ -33,7 +57,7 @@ export interface CodingRunToolBinding {
 
 export interface CodingRunToolRelayOptions<
   Binding extends CodingRunToolBinding,
-  Context extends ManagedMcpInvocationContext,
+  Context extends CodingRunToolInvocationContext,
 > {
   readonly serverName: string;
   readonly tools: Readonly<Record<string, "read">>;
@@ -42,7 +66,7 @@ export interface CodingRunToolRelayOptions<
   readonly invocation: (
     binding: Binding,
     authority: CodingRunToolAuthority,
-    context: ManagedMcpInvocationContext & {
+    context: CodingRunToolInvocationContext & {
       readonly signal: AbortSignal;
       readonly beforeEffect: () => boolean;
     },
@@ -105,7 +129,7 @@ function structured(
   };
 }
 
-function nativeConnection<Context extends ManagedMcpInvocationContext>(
+function nativeConnection<Context extends CodingRunToolInvocationContext>(
   host: Host<Context>,
   current: (context: ManagedMcpInvocationContext) => boolean,
   signal: AbortSignal,
@@ -123,8 +147,11 @@ function nativeConnection<Context extends ManagedMcpInvocationContext>(
     call: async (name, args, context): ReturnType<ExternalMcpConnection["call"]> => {
       if (!current(context)) throw noEffectError("not-admitted");
       try {
-        const result = await host.call(name, args, context as Context);
+        const invocation = context as Context;
+        const result = await host.call(name, args, invocation);
         if (!current(context)) throw denied();
+        // The result is handed to the run now; only from here may its use be recorded.
+        invocation.delivery.commit();
         return {
           content: [{ type: "text", text: JSON.stringify(result) }],
           structuredContent: result,
@@ -146,7 +173,7 @@ function nativeConnection<Context extends ManagedMcpInvocationContext>(
 /** The per-run hosts of one Keiko-owned MCP server. */
 export class CodingRunToolRelay<
   Binding extends CodingRunToolBinding,
-  Context extends ManagedMcpInvocationContext,
+  Context extends CodingRunToolInvocationContext,
 > {
   readonly #options: CodingRunToolRelayOptions<Binding, Context>;
   readonly #runs = new Map<string, Entry<Binding, Context>>();
@@ -224,6 +251,7 @@ export class CodingRunToolRelay<
       ...context,
       signal: AbortSignal.any([context.signal, entry.lifetime.signal]),
       beforeEffect,
+      delivery: new CodingRunToolDelivery(),
     });
     return entry.endpoint.fetch(request, invocation);
   }

@@ -25,6 +25,7 @@ import {
   CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
   CODING_RUN_TOOL_LOG_SHAPE,
   CodingRunToolRelay,
+  type CodingRunToolInvocationContext,
   closeAllRuns,
   closeBoundRun,
   codingRunToolServerDefinition,
@@ -71,7 +72,7 @@ export interface CodingKnowledgePods {
   readonly close: () => Promise<void>;
 }
 
-type KnowledgeContext = RequirementsToolContext;
+type KnowledgeContext = RequirementsToolContext & CodingRunToolInvocationContext;
 
 // ─── Activity Log ───────────────────────────────────────────────────────────────────────────────
 

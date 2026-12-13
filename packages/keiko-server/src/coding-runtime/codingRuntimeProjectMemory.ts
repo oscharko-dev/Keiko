@@ -138,6 +138,37 @@ function memoriesUsedInRun(
   return entries;
 }
 
+/**
+ * The context with its deferred use receipt: the memories count as used, for MemoriaViva and for
+ * the run's ledger, only when the caller commits the receipt after the text reached the run.
+ */
+function withUseReceipt(
+  context: CodingRuntimeProjectMemoryContext,
+  used: {
+    readonly port: ReturnType<typeof createWorkflowMemoryPort>;
+    readonly ledger: CodingRunMemoryLedger;
+    readonly runId: string;
+    readonly scopes: readonly MemoryScope[];
+    readonly via: "start" | "recall";
+  },
+): CodingRuntimeProjectMemoryContext {
+  if (context.includedMemoryIds.length === 0) return context;
+  return {
+    ...context,
+    recordUse: (): void => {
+      used.port.onMemoryUsed?.({
+        memoryIds: context.includedMemoryIds,
+        scopes: used.scopes,
+        reason:
+          used.via === "start"
+            ? "coding-workbench-project-memory"
+            : "coding-workbench-memory-recall",
+      });
+      used.ledger.record(used.runId, used.scopes, context.includedMemoryIds, used.via);
+    },
+  };
+}
+
 export function createCodingRuntimeProjectMemoryPort(
   input: ProjectMemoryPortInput,
 ): CodingRuntimeProjectMemoryPort {
@@ -152,18 +183,8 @@ export function createCodingRuntimeProjectMemoryPort(
         CODING_RUNTIME_PROJECT_MEMORY_BUDGET_TOKENS,
       );
       if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
-      if (context.includedMemoryIds.length === 0) return context;
-      return {
-        ...context,
-        recordUse: (): void => {
-          port.onMemoryUsed?.({
-            memoryIds: context.includedMemoryIds,
-            scopes: request.scopes,
-            reason: "coding-workbench-project-memory",
-          });
-          ledger.record(request.runId, request.scopes, context.includedMemoryIds, "start");
-        },
-      };
+      const { runId, scopes } = request;
+      return withUseReceipt(context, { port, ledger, runId, scopes, via: "start" });
     },
     async recallForRun(request): Promise<CodingRuntimeProjectMemoryContext> {
       if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
@@ -174,14 +195,10 @@ export function createCodingRuntimeProjectMemoryPort(
         CODING_RUNTIME_MEMORY_RECALL_BUDGET_TOKENS,
       );
       if (input.isEnabled?.() === false) return DISABLED_CONTEXT;
-      if (context.includedMemoryIds.length === 0) return context;
-      port.onMemoryUsed?.({
-        memoryIds: context.includedMemoryIds,
-        scopes: request.scopes,
-        reason: "coding-workbench-memory-recall",
-      });
-      ledger.record(request.runId, request.scopes, context.includedMemoryIds, "recall");
-      return context;
+      // As for the start context, the recall tool commits the receipt only once its answer is
+      // actually delivered to the run.
+      const { runId, scopes } = request;
+      return withUseReceipt(context, { port, ledger, runId, scopes, via: "recall" });
     },
     memoriesUsedInRun: (runId) => memoriesUsedInRun(input, ledger, runId),
   };
