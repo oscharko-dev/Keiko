@@ -134,6 +134,9 @@ acknowledged predecessor and retains its task lineage in the transaction that cr
 An unacknowledged recovery holds its physical checkout for admissions from every Workbench, even
 when the interrupted run has only its persisted checkout digest. Changing the branch of a shared
 Local checkout writes the new binding and clears matching peer selections in one SQLite transaction.
+The Local switch protects ignored files. If selection fails after Git reaches the verified target,
+Keiko returns to the proved original branch and HEAD using a non-forcing switch. If the switch
+outcome cannot be proved, Keiko reports checkout drift and preserves the index and files for review.
 Folder selection and managed activation also commit the workspace row and the pointer together.
 Managed activation includes the advisory lock in that write. Selection observers run after commit.
 Repository removal checks pending admissions and live or unacknowledged recovery runs, including
