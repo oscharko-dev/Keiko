@@ -1701,7 +1701,9 @@ async function runFollowUpReplacementScenario(
     },
     { timeout: 30_000, interval: 50 },
   );
-  expect((await runSnapshot(pipeline, run.runId))?.state).not.toBe("failed");
+  const resumedSnapshot = await runSnapshot(pipeline, run.runId);
+  expect(resumedSnapshot).toBeDefined();
+  expect(resumedSnapshot?.state).not.toBe("failed");
   expect(pipeline.diagnostics.map((record) => record.code)).not.toContain(
     "stage=dispatch:reason=interrupt-rejected",
   );
