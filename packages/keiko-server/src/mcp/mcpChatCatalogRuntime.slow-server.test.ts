@@ -7,7 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExternalMcpConnection } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import type { ChatMessage } from "@oscharko-dev/keiko-contracts";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
+import { createChatToolTurn } from "../chat-tool-runtime.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
   MCP_CHAT_DISCOVERY_TURN_BUDGET_MS,
@@ -113,4 +115,80 @@ it("waits for every server that answers within the budget", async () => {
   arrive();
   const catalog = await deps.mcpChatCatalog?.get("slow-mcp-turn-3");
   expect(servers(catalog?.tools)).toEqual(["fast", "slow"]);
+});
+
+// A Stop ends the turn's wait for a server still connecting at once (Codex review on #4681): the
+// same-Chat lane is released promptly, and the shared connection keeps warming for later turns.
+it("ends a stopped turn's discovery wait at once and keeps the slow connection for a later turn", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { deps, arrive } = fixture();
+  const stop = new AbortController();
+  const turn = deps.mcpChatCatalog?.get("slow-mcp-stopped", undefined, stop.signal);
+  await vi.advanceTimersByTimeAsync(1_000);
+  stop.abort();
+  await vi.advanceTimersByTimeAsync(0);
+  let settled = false;
+  void turn?.then(() => {
+    settled = true;
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(settled).toBe(true);
+  expect(await turn).toBeUndefined();
+
+  arrive();
+  const later = await deps.mcpChatCatalog?.get("slow-mcp-after-stop");
+  expect(servers(later?.tools)).toEqual(["fast", "slow"]);
+});
+
+it("takes no catalog for a turn already stopped", async () => {
+  const { deps } = fixture();
+  const stop = new AbortController();
+  stop.abort();
+  expect(await deps.mcpChatCatalog?.get("slow-mcp-prestopped", undefined, stop.signal)).toBe(
+    undefined,
+  );
+});
+
+function chatMessage(chatId: string): ChatMessage {
+  return {
+    id: `message-${chatId}`,
+    chatId,
+    role: "user",
+    content: "Status?",
+    timestamp: Date.now(),
+  } as ChatMessage;
+}
+
+it.each([
+  ["a Chat without other sources", false],
+  ["a Chat that also reads its knowledge", true],
+])("hands a Stop into the discovery wait of %s", async (_name, knowledge) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { deps } = fixture();
+  const project = deps.store.createProject(process.cwd());
+  const created = deps.store.createChat(project.path, "Stop fixture", "synthetic");
+  const chat = knowledge
+    ? deps.store.updateChat(created.id, {
+        localKnowledgeScope: { kind: "capsule", capsuleId: "pod-stop", connectedAtMs: 1 },
+      })
+    : created;
+  const catalog = deps.mcpChatCatalog;
+  if (catalog === undefined) throw new Error("Missing MCP Chat catalog");
+  const get = vi.spyOn(catalog, "get");
+  const stop = new AbortController();
+  const turn = createChatToolTurn(deps, "synthetic", chatMessage(chat.id), stop.signal, "stop");
+  await vi.advanceTimersByTimeAsync(1_000);
+  stop.abort();
+  let settled = false;
+  void turn.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(get).toHaveBeenCalledWith(expect.any(String), undefined, stop.signal);
+  expect(settled).toBe(true);
 });

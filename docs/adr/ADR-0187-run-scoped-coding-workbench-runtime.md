@@ -31,8 +31,10 @@ request:
 
 A slot that is not open is refused. It is never served by another slot.
 
-Process-wide duties stay single: the orphaned run-state sweep, scheduled wakes and startup
-reconciliation run in slot 0 only. A scheduled wake never starts a task that another slot holds
+Startup recovery runs per slot: each slot's control plane reconciles its own interrupted runs on
+restart (`startupReconcileNow`, scoped to that slot's `workbench_slot` rows). Process-wide duties stay
+single: the orphaned run-state sweep and scheduled wakes run in slot 0 only. The sweep's retention
+check reads every slot's run state. A scheduled wake never starts a task that another slot holds
 live.
 
 Several Workbenches may work in the same repository, and Keiko creates no worktree for them
@@ -61,8 +63,9 @@ Once the run-scoped path carries all traffic, the pool seam is removed.
 - The limit is a configuration value, not an architectural bound. Raising it costs one stack copy
   per slot until D2 lands.
 - Known gaps until D2 lands:
-  - Wakes and reconciliation serve only slot 0's workspace.
-  - A run left in a slot above a lowered limit stays unsettled until the limit is raised again.
+  - Scheduled wakes serve only slot 0's workspace.
+  - A run left in a slot above a lowered limit stays unsettled, and is not reconciled after a
+    restart, until the limit is raised again.
   - The operation notes state both gaps.
 - ADR-0137 records the per-slot single active run, and AGENTS.md records the owner decision.
 

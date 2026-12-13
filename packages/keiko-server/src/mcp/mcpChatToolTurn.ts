@@ -135,6 +135,7 @@ export async function createMcpChatToolTurn(
   const managed = await deps.mcpChatCatalog?.get(
     correlation,
     deps.store.findChatById(message.chatId)?.mcpServers,
+    signal,
   );
   if (managed === undefined) return undefined;
   return holdMcpChatCatalog(managed, () => {

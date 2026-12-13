@@ -38,6 +38,7 @@ import {
 } from "./workspace-persistence";
 import {
   WORKSPACE_CLIPBOARD_PASTE_OFFSET_PX,
+  admitWorkspaceWindows,
   buildWorkspaceClipboardPayload,
   duplicateWorkspaceClipboardWindows,
 } from "./workspaceClipboard";
@@ -3323,13 +3324,18 @@ export function useWorkspace(
     if (buffered === null) return null;
     const taken = new Set(winsRef.current.map((win) => win.id));
     const pending = buffered.filter((win) => !taken.has(win.id));
-    const capacity = Math.max(0, MAX_WORKSPACE_WINDOWS - winsRef.current.length);
-    const restorable = pending.slice(0, capacity);
+    // A restore opens windows like any other paste: Chats and Workbenches only up to the
+    // parallel-session limit, then the workspace-wide capacity.
+    const admission = admitWorkspaceWindows(winsRef.current, pending, readParallelSessionLimit());
+    const restorable = admission.admitted;
     const limitReached = restorable.length < pending.length;
-    if (limitReached) stableWindowLimitReached(MAX_WORKSPACE_WINDOWS);
-    // The buffer is the ONLY copy of each cut window's state, so what capacity
+    if (admission.typeLimitReached !== undefined) {
+      onWindowTypeLimitReachedRef.current?.(admission.typeLimitReached, readParallelSessionLimit());
+    } else if (limitReached) stableWindowLimitReached(MAX_WORKSPACE_WINDOWS);
+    // The buffer is the ONLY copy of each cut window's state, so what the limits
     // could not take stays buffered for a later paste rather than being dropped.
-    const remaining = pending.slice(restorable.length);
+    const admitted = new Set<AppWindow>(restorable);
+    const remaining = pending.filter((win) => !admitted.has(win));
     workspaceCutBufferRef.current = remaining.length > 0 ? remaining : null;
     if (restorable.length === 0) return { pasted: 0, limitReached };
     let z = zc.current;
@@ -3347,7 +3353,7 @@ export function useWorkspace(
       ),
     );
     return { pasted: restored.length, limitReached };
-  }, [setWins, stableWindowLimitReached, winsRef, zc]);
+  }, [readParallelSessionLimit, setWins, stableWindowLimitReached, winsRef, zc]);
 
   const pasteCopiedWindows = useCallback<WorkspaceApi["pasteCopiedWindows"]>(() => {
     const none = { pasted: 0, limitReached: false } as const;

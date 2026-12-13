@@ -1332,10 +1332,11 @@ continues a task another Workbench holds is refused the same way (`stage=start-s
 reasons `checkout-switching` and `task-held-elsewhere`). A governed commit that
 meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
 
-Known limits of the per-slot copies, tracked for the run-scoped follow-up (ADR-0187, #4682): scheduled wakes and
-startup reconciliation run in the first Workbench only (a wake never starts a task another Workbench
-holds live), and a run left in a Workbench above a lowered limit stays unsettled until the limit is
-raised again.
+Startup reconciliation runs in every open Workbench, each for its own runs. Known limits of the
+per-slot copies, tracked for the run-scoped follow-up (ADR-0187, #4682): scheduled wakes run in the
+first Workbench only (a wake never starts a task another Workbench holds live), and a run left in a
+Workbench above a lowered limit stays unsettled, and is not reconciled after a restart, until the
+limit is raised again.
 
 ## Coding Workbench request deadlines, Editor and window binding
 

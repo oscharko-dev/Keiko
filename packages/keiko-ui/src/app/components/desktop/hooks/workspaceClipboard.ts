@@ -248,27 +248,27 @@ function clampPastedWindows(
   return wins.map((win) => ({ ...win, x: win.x + dx, y: win.y + dy }));
 }
 
-// The descriptors a paste may open: limited types only up to their remaining room, then the
-// workspace-wide capacity.
-function admittedDescriptors(
+// The windows a paste or a cut restore may open: limited types only up to their remaining room,
+// then the workspace-wide capacity. Order is kept, so what is refused can stay where it was.
+export function admitWorkspaceWindows<T extends { readonly type: WindowType }>(
   wins: readonly AppWindow[],
-  descriptors: readonly WorkspaceClipboardWindowDescriptor[],
+  candidates: readonly T[],
   parallelSessionLimit: number,
 ): {
-  readonly admitted: readonly WorkspaceClipboardWindowDescriptor[];
+  readonly admitted: readonly T[];
   readonly typeLimitReached?: WindowType;
 } {
   const open = new Map<WindowType, number>();
   for (const win of wins) open.set(win.type, (open.get(win.type) ?? 0) + 1);
   let typeLimitReached: WindowType | undefined;
-  const withinTypeLimit = descriptors.filter((descriptor) => {
-    if (WIN_TYPES[descriptor.type].parallelLimited !== true) return true;
-    const count = open.get(descriptor.type) ?? 0;
+  const withinTypeLimit = candidates.filter((candidate) => {
+    if (WIN_TYPES[candidate.type].parallelLimited !== true) return true;
+    const count = open.get(candidate.type) ?? 0;
     if (count >= parallelSessionLimit) {
-      typeLimitReached ??= descriptor.type;
+      typeLimitReached ??= candidate.type;
       return false;
     }
-    open.set(descriptor.type, count + 1);
+    open.set(candidate.type, count + 1);
     return true;
   });
   const admitted = withinTypeLimit.slice(0, Math.max(0, MAX_WORKSPACE_WINDOWS - wins.length));
@@ -286,7 +286,7 @@ export function duplicateWorkspaceClipboardWindows({
 }: DuplicateWorkspaceClipboardArgs): DuplicateWorkspaceClipboardResult | null {
   const descriptors = parseWorkspaceClipboardPayload(payload);
   if (descriptors.length === 0 || !Number.isFinite(pasteOffsetPx)) return null;
-  const admission = admittedDescriptors(wins, descriptors, parallelSessionLimit);
+  const admission = admitWorkspaceWindows(wins, descriptors, parallelSessionLimit);
   const acceptedDescriptors = admission.admitted;
   const typeLimit =
     admission.typeLimitReached === undefined
