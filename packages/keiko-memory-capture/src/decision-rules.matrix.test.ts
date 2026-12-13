@@ -132,10 +132,14 @@ const NONE: Record<string, readonly string[]> = {
     "Ich habe mich für das nicht vollkommen verbindlich entschieden.",
     "Ich habe mich für das nicht bis zum vereinbarten Termin entschieden.",
     "Ich habe mich für das nicht vor dem nächsten Treffen entschieden.",
-    // A lowercase word after the negation cannot be told from an adverb, so it fails closed.
+    "Ich habe mich für das nicht letzte Woche entschieden.",
+    "Ich habe mich für das nicht vergangenen Montag entschieden.",
+    // A negation inside the option phrase cannot be told from one before a time phrase without a
+    // gender lexicon, so it fails closed even where it qualifies the noun.
+    "Ich habe mich für die nicht brennbaren Möbel entschieden.",
+    "Ich habe mich für nicht brennbare Möbel entschieden.",
+    "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
     "Ich habe mich für die nicht brennbaren möbel entschieden.",
-    "Ich habe mich für den nicht erhitzten honig entschieden.",
-    "Ich habe mich für nicht brennbare lampen entschieden.",
     "I never managed to choose cork.",
     "I never got to choose cork for the walls.",
   ],
@@ -192,13 +196,8 @@ const SOME: Record<string, readonly string[]> = {
     "Ich habe mich nicht für Kork, sondern für Filz entschieden.",
     "Ich habe Kork, nicht Filz gewählt.",
   ],
-  // A negation that belongs to another verb or to the chosen thing denies no choice.
-  "negation elsewhere": [
-    "I never hesitated to choose cork.",
-    "Ich habe mich für die nicht brennbaren Möbel entschieden.",
-    "Ich habe mich für nicht brennbare Möbel entschieden.",
-    "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
-  ],
+  // A negation that belongs to another verb denies no choice.
+  "negation elsewhere": ["I never hesitated to choose cork."],
   plain: ["I chose cork for the walls.", "Ich habe mich für Kork entschieden."],
   aside: [
     "I chose, to be honest, cork for the walls.",
@@ -230,16 +229,6 @@ describe("decision rule matrix (#4684)", () => {
       expect(quoted?.length).toBe(1);
     },
   );
-
-  it.each([
-    "Ich habe mich für die nicht brennbaren Möbel entschieden.",
-    "Ich habe mich für nicht brennbare Möbel entschieden.",
-    "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
-    "Ich habe mich für nicht besonders gut isolierte Möbel entschieden.",
-  ])("learns the decision of %j on every path", async (text) => {
-    const runs = await decisionsFromEveryPath(text);
-    expect(runs.map((bodies) => bodies.length)).toEqual([1, 1, 1]);
-  });
 });
 
 // A reason is tied to a stored decision only in a clear case; every unclear case leaves it unattached,

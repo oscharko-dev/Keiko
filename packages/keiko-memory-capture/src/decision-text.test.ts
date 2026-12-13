@@ -77,7 +77,8 @@ describe("isDeniedChoice", () => {
     ["Ich habe mich nicht für Kork entschieden", true],
     ["Ich habe mich für Kork nicht entschieden", true],
     ["Ich habe mich für das nicht entschieden", true],
-    ["Ich habe mich für die nicht brennbaren Möbel entschieden", false],
+    ["Ich habe mich für die nicht brennbaren Möbel entschieden", true],
+    ["Ich habe mich für das nicht letzte Woche entschieden", true],
     ["Ich habe mich für Kork, nicht für Filz entschieden", false],
   ])("reads %j as a denied choice: %s", (clause, denied) => {
     expect(isDeniedChoice(clause)).toBe(denied);

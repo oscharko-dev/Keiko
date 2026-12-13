@@ -171,71 +171,7 @@ const UNAMBIGUOUS_ALTERNATIVE = /\S\s+(?:rather\s+than|instead\s+of|(?:an)?statt
 const NEGATED_CHOICE = /^(?:(?:to\s+)?not|never|nicht|nie|kein\w*|es\s+nicht|das\s+nicht)\b/iu;
 const GERMAN_NEGATED_INFINITIVE = /\bnicht\b[^,;]*\bzu\s+\p{L}+$/iu;
 
-// After "für" a "nicht" may qualify the chosen noun instead: "für nicht brennbare Möbel", "für nicht
-// besonders gut isolierte Möbel". As in the clause scan, an attribute with its ending must stand
-// right before the noun.
-const GERMAN_PURPOSE_END = /\bfür\s+$/iu;
-const GERMAN_CLOSING_VERBS: ReadonlySet<string> = new Set([
-  "entschieden",
-  "gewählt",
-  "beschlossen",
-]);
-
-// The noun-phrase evidence after such a "nicht", read from the safe side: the phrase ends in a
-// capitalized noun and the word right before it is an inflected attribute that is not an adverb
-// ("die nicht brennbaren Möbel", "nicht besonders gut isolierte Möbel"). A lowercase last word
-// cannot be told from an adverb ("nicht vollkommen endgültig", "nicht wieder endgültig"), so the
-// negation then denies the choice: a lost decision costs less than a wrong one.
-const ATTRIBUTE_ENDING = /(?:e|en|er|es|em)$/u;
-const ENDING_ADVERBS: ReadonlySet<string> = new Set(
-  "wieder immer später früher eher lieber mehr weiter ferner gerne gerade aber oder außer daher bisher vorher nachher seither sehr ganz".split(
-    " ",
-  ),
-);
-
-// The words between the negation and the noun must all belong to the attribute: lowercase, no
-// preposition (a phrase of its own: "nicht bis zum vereinbarten Termin"), at most a few of them.
-const GERMAN_PREPOSITIONS: ReadonlySet<string> = new Set(
-  "ab an am auf aus bei beim bis durch für fuer gegen hinter im in mit nach neben ohne seit trotz über um unter vom von vor während wegen zu zum zur zwischen".split(
-    " ",
-  ),
-);
-const ATTRIBUTE_REACH = 4;
-
-interface AttributeWord {
-  readonly word: string;
-  readonly capitalized: boolean;
-}
-
-function attributesNoun(between: readonly AttributeWord[], nounCapitalized: boolean): boolean {
-  const attribute = (between.at(-1)?.word ?? "").toLowerCase();
-  return (
-    nounCapitalized &&
-    between.length > 0 &&
-    between.length <= ATTRIBUTE_REACH &&
-    between.every(
-      ({ word, capitalized }) => !capitalized && !GERMAN_PREPOSITIONS.has(word.toLowerCase()),
-    ) &&
-    ATTRIBUTE_ENDING.test(attribute) &&
-    !ENDING_ADVERBS.has(attribute)
-  );
-}
-
-function negatedAttribute(rest: string): boolean {
-  const all = rest.trim().split(/\s+/u);
-  const words = GERMAN_CLOSING_VERBS.has((all.at(-1) ?? "").toLowerCase()) ? all.slice(0, -1) : all;
-  return (
-    words[0]?.toLowerCase() === "nicht" &&
-    words.length > 2 &&
-    attributesNoun(
-      words.slice(1, -1).map((word) => ({ word, capitalized: /^\p{Lu}/u.test(word) })),
-      /^\p{Lu}/u.test(words.at(-1) ?? ""),
-    )
-  );
-}
-
-function negatedChoice(opener: string, rest: string): boolean {
-  if (GERMAN_PURPOSE_END.test(opener) && negatedAttribute(rest)) return false;
+function negatedChoice(rest: string): boolean {
   return NEGATED_CHOICE.test(rest) || GERMAN_NEGATED_INFINITIVE.test(rest);
 }
 
@@ -243,7 +179,7 @@ export function chosenOption(
   claim: string,
 ): { readonly key: string; readonly clear: boolean } | undefined {
   const opener = choiceOpening(claim);
-  if (opener === undefined || negatedChoice(opener.text, claim.slice(opener.text.length))) return;
+  if (opener === undefined || negatedChoice(claim.slice(opener.text.length))) return;
   const key = optionKey(claim.slice(opener.text.length));
   return key === ""
     ? undefined
@@ -844,37 +780,16 @@ function deniesAt(word: string): "english" | "german" | null {
 // infinitive of another verb that the negation belongs to ("I never hesitated to choose cork").
 // After the verb, the negation is what was chosen ("chose not to use Redis"). German denies a choice
 // anywhere in the verb's stretch ("mich nicht für Kork entschieden", "wähle Kork nicht"), unless the
-// negation opens the "zu" infinitive that is the choice ("beschlossen, Redis nicht zu nutzen") or
-// qualifies the chosen noun ("für die nicht besonders gut isolierten Möbel"). Another stretch
-// ("Kork, nicht Filz") denies only its own option.
-const GERMAN_ATTRIBUTE_OPENERS: ReadonlySet<string> = new Set(
-  "der die das den dem des ein eine einen einem einer für fuer mit ohne auf an in zu".split(" "),
-);
-// A German attribute before its noun carries an ending: "brennbaren", "isolierte", "neuer".
-
-// "für die nicht brennbaren Möbel": after an article or preposition, the negation is followed, up to
-// the choice verb or the stretch's end, by an attribute with its ending and then the noun.
-function qualifiesNoun(scan: ClauseScan, at: number): boolean {
-  if (!GERMAN_ATTRIBUTE_OPENERS.has(scan.words[at - 1]?.word ?? "")) return false;
-  const end = Math.min(
-    nextAfter(scan.nextVerb, at),
-    nextAfter(scan.nextBreak, at),
-    scan.words.length,
-  );
-  if (end - at - 2 > ATTRIBUTE_REACH) return false;
-  return attributesNoun(
-    scan.words.slice(at + 1, end - 1),
-    scan.words[end - 1]?.capitalized === true,
-  );
-}
-
+// negation opens the "zu" infinitive that is the choice ("beschlossen, Redis nicht zu nutzen"). A
+// negation inside the option phrase also denies it ("für die nicht brennbaren Möbel"): without a
+// gender lexicon it cannot be told from one before a time phrase ("für das nicht letzte Woche"), so
+// it fails closed. Another stretch ("Kork, nicht Filz") denies only its own option.
 function germanDeniesAt(scan: ClauseScan, at: number): boolean {
   const words = scan.words;
   return (
     deniesAt(words[at]?.word ?? "") === "german" &&
     words[at + 1]?.word !== "zu" &&
-    words[at + 2]?.word !== "zu" &&
-    !qualifiesNoun(scan, at)
+    words[at + 2]?.word !== "zu"
   );
 }
 
