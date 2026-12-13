@@ -13959,7 +13959,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: false,
-        values: ["disabled", "unavailable", "invalid-question"],
+        values: ["disabled", "unavailable", "invalid-question", "name-taken"],
       },
       count: {
         type: "integer",
@@ -14993,6 +14993,9 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "expected-workspace-missing",
           "workspace-location-unsupported",
           "workspace-volume-unsupported",
+          "knowledge-pod-unavailable",
+          "knowledge-pod-runtime-unsupported",
+          "mcp-server-name-reserved",
           "start-abandoned",
           "prompt-allowance-exhausted",
           "envelope-duration-exhausted",

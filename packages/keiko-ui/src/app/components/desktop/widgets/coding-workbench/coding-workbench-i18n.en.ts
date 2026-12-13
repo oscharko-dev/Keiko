@@ -1811,6 +1811,12 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The bound repository could not be qualified for a coding run ({code}). Choose the repository again with Browse… so its real path is bound, then start again.",
   "codingWorkbench.alert.startRefusedSelectionMismatch":
     "The repository you see is not the one Keiko had open for this start, so nothing was started and nothing was changed ({code}). Keiko will try to open the repository shown now. Check its name, and press Start again once it is open.",
+  "codingWorkbench.alert.startRefusedKnowledgePodUnavailable":
+    "Nothing was started ({code}). A selected Knowledge Pod is no longer available. Open the Pods menu to refresh it or remove it from this task, then start again.",
+  "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
+    "Nothing was started ({code}). This coding runtime cannot read Knowledge Pods. Remove the Pods from this task or choose a runtime that supports them, then start again.",
+  "codingWorkbench.alert.startRefusedMcpServerNameReserved":
+    "Nothing was started ({code}). An MCP server selected for this task uses a name Keiko keeps for its own tools (keiko-memory, keiko-knowledge, keiko-github). Rename that server in Settings, then start again.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":
     "This window is out of date and did not say which repository it shows, so nothing was started and nothing was changed ({code}). Reload this window, then press Start again.",
   "codingWorkbench.alert.startRefusedBranchChanged":

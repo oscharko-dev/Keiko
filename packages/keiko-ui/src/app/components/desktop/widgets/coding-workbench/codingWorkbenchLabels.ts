@@ -996,7 +996,10 @@ type StartRefusedAlert =
   | "ReplayCap"
   | "EditsBlocked"
   | "SelectionMismatch"
-  | "ExpectedWorkspaceMissing";
+  | "ExpectedWorkspaceMissing"
+  | "KnowledgePodUnavailable"
+  | "KnowledgePodRuntime"
+  | "McpServerNameReserved";
 
 const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> = {
   ACTIVE_RUN_CONFLICT: "ActiveRun",
@@ -1010,6 +1013,10 @@ const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   EDITS_BLOCKED: "EditsBlocked",
   WORKSPACE_SELECTION_MISMATCH: "SelectionMismatch",
   EXPECTED_WORKSPACE_MISSING: "ExpectedWorkspaceMissing",
+  // #4698: the selection itself blocked the start, so the sentence points at the Pod or server.
+  KNOWLEDGE_POD_UNAVAILABLE: "KnowledgePodUnavailable",
+  KNOWLEDGE_POD_RUNTIME_UNSUPPORTED: "KnowledgePodRuntime",
+  MCP_SERVER_NAME_RESERVED: "McpServerNameReserved",
 };
 
 // The runtime supervisor's refusals and a refused intent already have a sentence of their own, keyed

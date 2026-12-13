@@ -13,6 +13,8 @@ import {
   launchModelRefusalReason,
   launchRejectionDiagnosticReason,
   refusedLaunch,
+  CodingRuntimeKnowledgePodRefusedError,
+  CodingRuntimeMcpServerNameReservedError,
 } from "./launchFailure.js";
 
 // #3603: a start refused because the chosen model's window cannot hold a coding run's prompt, or
@@ -77,6 +79,21 @@ describe("classifyLaunchRejection", () => {
     expect(classifyLaunchRejection(rejection)).toBe("invalid-intent");
     expect(launchRejectionDiagnosticReason(rejection)).toBe("jira-pod:pod-not-ready");
     expect(refusedLaunch(rejection)).toEqual({ ok: false, failureCode: "invalid-intent" });
+  });
+
+  it("names a selected Knowledge Pod or a taken managed server name as the start's own cause", () => {
+    const unavailable = new CodingRuntimeKnowledgePodRefusedError("unavailable");
+    expect(refusedLaunch(unavailable)).toEqual({
+      ok: false,
+      failureCode: "knowledge-pod-unavailable",
+    });
+    expect(launchRejectionDiagnosticReason(unavailable)).toBe("knowledge-pod:unavailable");
+    expect(refusedLaunch(new CodingRuntimeKnowledgePodRefusedError("unsupported-runtime"))).toEqual(
+      { ok: false, failureCode: "knowledge-pod-runtime-unsupported" },
+    );
+    const reserved = new CodingRuntimeMcpServerNameReservedError();
+    expect(refusedLaunch(reserved)).toEqual({ ok: false, failureCode: "mcp-server-name-reserved" });
+    expect(launchRejectionDiagnosticReason(reserved)).toBe("mcp-server-name-reserved");
   });
 
   it("maps an adapter profile mismatch to the source-drift code the contract already defines", () => {

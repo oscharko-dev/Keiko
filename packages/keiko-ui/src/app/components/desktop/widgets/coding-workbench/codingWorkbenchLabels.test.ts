@@ -1094,6 +1094,18 @@ describe("visibleAlert mutation failures (F-09a)", () => {
       "CODING_RUNTIME_EXPECTED_WORKSPACE_MISSING",
       "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing",
     ],
+    [
+      "CODING_RUNTIME_KNOWLEDGE_POD_UNAVAILABLE",
+      "codingWorkbench.alert.startRefusedKnowledgePodUnavailable",
+    ],
+    [
+      "CODING_RUNTIME_KNOWLEDGE_POD_RUNTIME_UNSUPPORTED",
+      "codingWorkbench.alert.startRefusedKnowledgePodRuntime",
+    ],
+    [
+      "CODING_RUNTIME_MCP_SERVER_NAME_RESERVED",
+      "codingWorkbench.alert.startRefusedMcpServerNameReserved",
+    ],
     ["CODING_RUNTIME_INVALID_INTENT", "codingWorkbench.event.failure.invalid-intent"],
     [
       "CODING_RUNTIME_RUNTIME_SUPERVISOR_GRANTS_ACL",

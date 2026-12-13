@@ -13,6 +13,7 @@ import {
   type CodingKnowledgePods,
 } from "./codingKnowledgePodMcp.js";
 import {
+  CODING_MEMORY_SERVER_NAME,
   codingMemoryServerDefinition,
   type CodingMemoryRecall,
   type CodingMemoryRecallBinding,
@@ -137,7 +138,10 @@ import {
   createRuntimeProcessSupervisor,
   type RuntimeProcessSupervisor,
 } from "./runtimeProcessSupervisor.js";
-import { CodingRuntimeLaunchRejectedError } from "./launchFailure.js";
+import {
+  CodingRuntimeLaunchRejectedError,
+  CodingRuntimeMcpServerNameReservedError,
+} from "./launchFailure.js";
 import { codingRuntimeFactDigest } from "./runtimeAuthorityService.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
@@ -765,7 +769,9 @@ interface BoundMemory {
   readonly binding: CodingMemoryRecallBinding;
 }
 
-// Recall is an offer: a launch that cannot serve it simply leaves it out.
+// Recall is an offer: a launch that cannot serve it simply leaves it out. Where a configured server
+// the run selected already holds the recall server's name, the person's server stays and recall
+// steps aside for this run (its server and its relay connection alike), with a log line.
 function boundMemory(
   input: LaunchInput,
   run: ProductionRuntimeBackendInput,
@@ -778,6 +784,12 @@ function boundMemory(
     run.jiraAuthority === undefined
   )
     return undefined;
+  const { runId } = run.request;
+  const selected = { mcpServers: selectedRunMcpServers(input.mcpServers, run.request.mcpServers) };
+  if (selectsServerNamed(selected, runId, CODING_MEMORY_SERVER_NAME)) {
+    input.codingMemoryRecall.stepAside(runId);
+    return undefined;
+  }
   return { recall: input.codingMemoryRecall, binding, authority: run.jiraAuthority };
 }
 
@@ -792,17 +804,31 @@ type RunMcpServers = Pick<OpenCodeRuntimeCompositionInput, "mcpServers" | "mcpGr
 // A Pod's managed server replaces a configured server of the same name and is granted its reads:
 // the human's selection of the Pod is that grant. Managed servers carry Keiko's own `keiko-` names,
 // so a person's own server under a common name ("memory", "knowledge") stays beside them.
+/** Whether the run's configured, selected servers already hold this name (read for the run). */
+export function selectsServerNamed(selected: RunMcpServers, runId: string, name: string): boolean {
+  return (selected.mcpServers?.(runId) ?? []).some((server) => server.name === name);
+}
+
+/**
+ * Adds a managed server Keiko serves itself (a Pod, memory recall). A configured server the run
+ * selected under the same name is refused, never hidden: the check reads the run's own registry
+ * load (memoized per run, the same one the runtime composition reads), so the start is refused
+ * before anything exists, and the composed list fails closed should the two ever differ.
+ */
 export function withPodServer(
   selected: RunMcpServers,
   definition: McpServerDefinition,
+  runId: string,
 ): RunMcpServers {
+  if (selectsServerNamed(selected, runId, definition.name))
+    throw new CodingRuntimeMcpServerNameReservedError();
   return {
-    mcpServers: (correlationId) => [
-      ...(selected.mcpServers?.(correlationId) ?? []).filter(
-        ({ name }) => name !== definition.name,
-      ),
-      definition,
-    ],
+    mcpServers: (correlationId): readonly McpServerDefinition[] => {
+      const configured = selected.mcpServers?.(correlationId) ?? [];
+      if (configured.some(({ name }) => name === definition.name))
+        throw new CodingRuntimeMcpServerNameReservedError();
+      return [...configured, definition];
+    },
     mcpGrantedServers: new Set([...(selected.mcpGrantedServers ?? []), definition.name]),
   };
 }
@@ -814,18 +840,19 @@ function mcpServersFor(
   jira: BoundJira | undefined,
   pods: RunPods,
 ): RunMcpServers {
+  const { runId } = run.request;
   const selected = codingRunMcpServers(input.mcpServers, jira?.binding, run.request.mcpServers);
   const withGitHub =
     pods.github === undefined
       ? selected
-      : withPodServer(selected, codingGitHubServerDefinition(pods.github.binding));
+      : withPodServer(selected, codingGitHubServerDefinition(pods.github.binding), runId);
   const withKnowledge =
     pods.knowledge === undefined
       ? withGitHub
-      : withPodServer(withGitHub, codingKnowledgeServerDefinition(pods.knowledge.binding));
+      : withPodServer(withGitHub, codingKnowledgeServerDefinition(pods.knowledge.binding), runId);
   return pods.memory === undefined
     ? withKnowledge
-    : withPodServer(withKnowledge, codingMemoryServerDefinition(pods.memory.binding));
+    : withPodServer(withKnowledge, codingMemoryServerDefinition(pods.memory.binding), runId);
 }
 
 function nativeConnectorInputs(

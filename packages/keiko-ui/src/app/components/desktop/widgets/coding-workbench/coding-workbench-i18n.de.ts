@@ -1877,6 +1877,12 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Das gebundene Repository konnte für einen Coding-Lauf nicht qualifiziert werden ({code}). Wähle das Repository erneut über „Browse…“, damit sein echter Pfad gebunden wird, und starte erneut.",
   "codingWorkbench.alert.startRefusedSelectionMismatch":
     "Das Repository, das du siehst, ist nicht das, das Keiko für diesen Start geöffnet hatte, deshalb wurde nichts gestartet und nichts geändert ({code}). Keiko versucht jetzt, das angezeigte Repository zu öffnen. Prüfe seinen Namen und drücke erneut auf Start, sobald es geöffnet ist.",
+  "codingWorkbench.alert.startRefusedKnowledgePodUnavailable":
+    "Es wurde nichts gestartet ({code}). Ein ausgewählter Knowledge Pod ist nicht mehr verfügbar. Aktualisiere ihn im Pods-Menü oder entferne ihn aus dieser Aufgabe und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedKnowledgePodRuntime":
+    "Es wurde nichts gestartet ({code}). Diese Coding-Runtime kann keine Knowledge Pods lesen. Entferne die Pods aus dieser Aufgabe oder wähle eine Runtime, die sie unterstützt, und starte dann erneut.",
+  "codingWorkbench.alert.startRefusedMcpServerNameReserved":
+    "Es wurde nichts gestartet ({code}). Ein für diese Aufgabe ausgewählter MCP-Server trägt einen Namen, den Keiko für eigene Werkzeuge nutzt (keiko-memory, keiko-knowledge, keiko-github). Benenne diesen Server in den Einstellungen um und starte dann erneut.",
   "codingWorkbench.alert.startRefusedExpectedWorkspaceMissing":
     "Dieses Fenster ist veraltet und hat nicht mitgeteilt, welches Repository es zeigt, deshalb wurde nichts gestartet und nichts geändert ({code}). Lade dieses Fenster neu und drücke dann erneut auf Start.",
   "codingWorkbench.alert.startRefusedBranchChanged":

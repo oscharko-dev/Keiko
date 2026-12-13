@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { CodingRuntimeMcpServerNameReservedError } from "./launchFailure.js";
 import { deleteCapsule } from "@oscharko-dev/keiko-local-knowledge";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -232,7 +233,7 @@ describe("Knowledge Pods in a native Coding run", () => {
 });
 
 describe("a bound run's MCP servers", () => {
-  it("adds the Knowledge server, replaces a configured one of that name and grants its reads", () => {
+  it("adds the Knowledge server, refuses a configured one of that name and grants its reads", () => {
     const binding = {
       scopes: [{ kind: "capsule" as const, capsuleId: "cap" }],
       digest: "d".repeat(64),
@@ -243,14 +244,27 @@ describe("a bound run's MCP servers", () => {
       name: "docs",
       transport: { kind: "remote" as const, url: "https://docs.example.test/mcp" },
     };
-    const impostor = { ...configured, name: CODING_KNOWLEDGE_SERVER_NAME };
     const composed = withPodServer(
-      { mcpServers: () => [configured, impostor], mcpGrantedServers: new Set(["jira"]) },
+      { mcpServers: () => [configured], mcpGrantedServers: new Set(["jira"]) },
       pod,
+      "run",
     );
     expect(composed.mcpServers?.("run")).toEqual([configured, pod]);
     expect([...(composed.mcpGrantedServers ?? [])]).toEqual(["jira", CODING_KNOWLEDGE_SERVER_NAME]);
-    expect(withPodServer({}, pod).mcpServers?.("run")).toEqual([pod]);
+    expect(withPodServer({}, pod, "run").mcpServers?.("run")).toEqual([pod]);
+    // A configured server under the managed name is the person's: refused, never hidden.
+    const same = { ...configured, name: CODING_KNOWLEDGE_SERVER_NAME };
+    expect(() => withPodServer({ mcpServers: () => [configured, same] }, pod, "run")).toThrow(
+      CodingRuntimeMcpServerNameReservedError,
+    );
+    // Should the run's registry read ever differ later, the composed list fails closed.
+    let reads = 0;
+    const drifting = withPodServer(
+      { mcpServers: () => (reads++ === 0 ? [configured] : [configured, same]) },
+      pod,
+      "run",
+    );
+    expect(() => drifting.mcpServers?.("run")).toThrow(CodingRuntimeMcpServerNameReservedError);
   });
 
   // A person's own server under a common name ("knowledge", "memory") is theirs: the managed Pod
@@ -269,6 +283,7 @@ describe("a bound run's MCP servers", () => {
     const composed = withPodServer(
       { mcpServers: () => [own("knowledge"), own("memory")], mcpGrantedServers: new Set() },
       pod,
+      "run",
     );
     expect(composed.mcpServers?.("run").map(({ name }) => name)).toEqual([
       "knowledge",

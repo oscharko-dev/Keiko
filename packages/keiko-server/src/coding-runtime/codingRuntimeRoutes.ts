@@ -131,6 +131,9 @@ const RUNTIME_REFUSAL_REASONS = [
   "expected-workspace-missing",
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
+  "knowledge-pod-unavailable",
+  "knowledge-pod-runtime-unsupported",
+  "mcp-server-name-reserved",
   "start-abandoned",
   "prompt-allowance-exhausted",
   "envelope-duration-exhausted",
@@ -201,6 +204,9 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "expected-workspace-missing": "conflict",
   "workspace-location-unsupported": "conflict",
   "workspace-volume-unsupported": "conflict",
+  "knowledge-pod-unavailable": "unavailable",
+  "knowledge-pod-runtime-unsupported": "conflict",
+  "mcp-server-name-reserved": "conflict",
   "active-run-conflict": "conflict",
   "recovery-required": "conflict",
   "task-drift": "conflict",
@@ -297,19 +303,24 @@ function activeRunChannel<P extends { readonly session: string }>(
   return { status: 200, body: { session: "active", ...project(read) } };
 }
 
+// A start refused for a state the person can change answers 409; a malformed request 400.
+const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCode> = new Set([
+  "active-run-conflict",
+  "recovery-required",
+  "model-unavailable",
+  "workspace-unqualified",
+  "workspace-selection-mismatch",
+  "expected-workspace-missing",
+  "workspace-location-unsupported",
+  "workspace-volume-unsupported",
+  "knowledge-pod-unavailable",
+  "knowledge-pod-runtime-unsupported",
+  "mcp-server-name-reserved",
+]);
+
 function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): number {
-  if (failureCode === "active-run-conflict" || failureCode === "recovery-required") return 409;
   if (failureCode === "authority-resolution-failed") return 403;
-  if (
-    failureCode === "model-unavailable" ||
-    failureCode === "workspace-unqualified" ||
-    failureCode === "workspace-selection-mismatch" ||
-    failureCode === "expected-workspace-missing" ||
-    failureCode === "workspace-location-unsupported" ||
-    failureCode === "workspace-volume-unsupported"
-  )
-    return 409;
-  return 400;
+  return CONFLICT_START_FAILURES.has(failureCode) ? 409 : 400;
 }
 
 function failureResult(

@@ -70,6 +70,8 @@ export interface CodingMemoryRecall {
     authority: CodingRunToolAuthority,
   ) => CodingJiraConnections;
   readonly closeRun: (runId: string) => Promise<void>;
+  /** Recall stepped aside for a run whose own configured server holds its name. */
+  readonly stepAside: (runId: string) => void;
   readonly close: () => Promise<void>;
 }
 
@@ -82,7 +84,9 @@ type RecallContext = CodingRunToolInvocationContext & {
 
 // ─── Activity Log ───────────────────────────────────────────────────────────────────────────────
 
-const RECALL_REASONS = ["disabled", "unavailable", "invalid-question"] as const;
+// `name-taken`: a configured server the run selected holds the recall server's name, so recall
+// stepped aside for that run and the person's server stayed.
+const RECALL_REASONS = ["disabled", "unavailable", "invalid-question", "name-taken"] as const;
 type RecallReason = (typeof RECALL_REASONS)[number];
 
 const CODING_MEMORY_RECALL_OPERATION = defineActivityLogOperation({
@@ -351,6 +355,10 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
       recordCodingMemoryRecall(this.#log, context.runId, "recall", "unavailable");
       return failed("unavailable");
     }
+  }
+
+  stepAside(runId: string): void {
+    recordCodingMemoryRecall(this.#log, runId, "bind", "name-taken");
   }
 
   closeRun(runId: string): Promise<void> {
