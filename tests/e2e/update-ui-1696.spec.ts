@@ -252,13 +252,13 @@ function runOutageLifecycle(harness: OutageHarness, command: "start" | "stop" | 
 
 async function updateStatus(page: Page, origin: string): Promise<JsonObject> {
   const response = await page.request.get(`${origin}/api/update/session`);
-  if (!response.ok) throw new Error(`Update status returned ${String(response.status)}`);
+  if (!response.ok()) throw new Error(`Update status returned ${String(response.status())}`);
   return (await response.json()) as JsonObject;
 }
 
 async function fetchUpdatePreflight(page: Page, origin: string): Promise<JsonObject> {
   const response = await page.request.get(`${origin}/api/update/preflight`);
-  if (!response.ok) throw new Error(`Update preflight returned ${String(response.status)}`);
+  if (!response.ok()) throw new Error(`Update preflight returned ${String(response.status())}`);
   return (await response.json()) as JsonObject;
 }
 
