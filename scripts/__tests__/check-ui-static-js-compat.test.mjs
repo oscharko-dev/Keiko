@@ -78,6 +78,31 @@ describe("checkUiStaticJavaScriptCompatibility", () => {
     await expect(checkUiStaticJavaScriptCompatibility(root)).rejects.toThrow("sourceType: module");
   });
 
+  it("allows the help mascot's module at its one address only", async () => {
+    root = await mkdtemp(join(repoRoot, ".keiko-ui-static-compat-"));
+    const write = async (name, source) => {
+      await mkdir(join(root, "keiko-avatar"), { recursive: true });
+      await writeFile(join(root, "keiko-avatar", name), source, "utf8");
+    };
+    const module = "const mountKeiko = () => {};\nexport { mountKeiko };\n";
+    await write("keiko-avatar.min.js", module);
+    await expect(checkUiStaticJavaScriptCompatibility(root)).resolves.toBeUndefined();
+
+    await write("other.js", module);
+    await expect(checkUiStaticJavaScriptCompatibility(root)).rejects.toThrow("sourceType: module");
+  });
+
+  it("still holds the help mascot's module to the syntax baseline", async () => {
+    root = await mkdtemp(join(repoRoot, ".keiko-ui-static-compat-"));
+    await mkdir(join(root, "keiko-avatar"));
+    await writeFile(
+      join(root, "keiko-avatar", "keiko-avatar.min.js"),
+      "export const start = window.keiko?.start;\n",
+      "utf8",
+    );
+    await expect(checkUiStaticJavaScriptCompatibility(root)).rejects.toThrow("optional chaining");
+  });
+
   it("still blocks optional chaining", async () => {
     await writeChunk("window.keiko?.start();\n");
 

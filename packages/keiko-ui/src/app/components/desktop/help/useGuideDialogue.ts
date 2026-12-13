@@ -7,7 +7,7 @@ import { useBatchVoiceDialogue, type BatchVoiceDialogue } from "../hooks/useBatc
 import type { SendMessageOutcome } from "../hooks/useChatSession";
 import type { DictationController } from "../hooks/useDictation";
 import { supportsDictation } from "../hooks/useVoiceCapability";
-import { useVoiceDialogMode, type VoiceDialogMode } from "../hooks/useVoiceDialogMode";
+import type { VoiceDialogMode } from "../hooks/useVoiceDialogMode";
 import { answerId } from "./guideUtterance";
 import type { GuideExchange } from "./useGuideQuestion";
 
