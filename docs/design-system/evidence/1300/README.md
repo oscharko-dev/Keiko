@@ -838,3 +838,10 @@ The checked-in PNGs retain their original capture provenance and predate the hel
 with a guide now show that button and the narrow right column kept free for it, so their content is
 36 pixels narrower than on those captures. Comparing the two showed that the Knowledge Pods buttons
 covered their heading at medium widths; that is fixed in #4690.
+
+## Settings tabs wrap on narrow windows — 2026-12-13 (#4656)
+
+`globals.css` gained `flex-wrap: wrap` for the shared Settings and Twin tab row, so its recorded
+digest and the compiled stylesheet digests changed. All four original producers passed in the Linux
+gates image (Node 26.13.1) on a clean checkout of the signed head the records name. No fixture or
+producer changed. The checked-in PNGs retain their original capture provenance.
