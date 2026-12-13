@@ -137,9 +137,10 @@ export function signOpenCodeRuntimeApproval(
 }
 
 /**
- * Verifies a parsed approval document `{ approval, trust }`. Never throws: a document of any other
- * shape is malformed, a key outside `trustedKeys` is untrusted, and a signature that does not cover
- * the exact canonical approval is invalid.
+ * Verifies a parsed approval document `{ approval, trust }`. A document of any other shape is
+ * malformed, a key outside `trustedKeys` is untrusted, and a signature that does not cover the exact
+ * canonical approval is invalid; none of these throws. Only a defective `trustedKeys` entry (a PEM
+ * that does not parse) throws, because that list is compiled in, never read from a document.
  */
 export function verifyOpenCodeRuntimeApproval(
   document: unknown,

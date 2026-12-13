@@ -38,7 +38,7 @@ import {
   type CodingRunToolAuthority,
 } from "./codingRunToolRelay.js";
 
-export const CODING_MEMORY_SERVER_NAME = "memory";
+export const CODING_MEMORY_SERVER_NAME = "keiko-memory";
 export const CODING_MEMORY_RECALL_TOOL = "memory.recall";
 const MEMORY_RECALL_TOOL_ID = "keiko.memory.recall";
 const QUESTION_CHARS_MAX = 500;
@@ -289,7 +289,10 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
       recordCodingMemoryRecall(this.#log, context.runId, "recall", "disabled");
       return failed("disabled");
     }
-    if (context.signal.aborted || !context.beforeEffect()) return failed("unavailable");
+    if (context.signal.aborted || !context.beforeEffect()) {
+      recordCodingMemoryRecall(this.#log, context.runId, "recall", "unavailable");
+      return failed("unavailable");
+    }
     try {
       const recalled = await port.recallForRun({
         runId: context.runId,

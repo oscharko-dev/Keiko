@@ -31,7 +31,7 @@ import {
   type CodingRunToolAuthority,
 } from "./codingRunToolRelay.js";
 
-export const CODING_KNOWLEDGE_SERVER_NAME = "knowledge";
+export const CODING_KNOWLEDGE_SERVER_NAME = "keiko-knowledge";
 /**
  * The Chat id a Coding run's Knowledge reads carry: no Chat exists and the run's selection decides
  * the scope; one id per run, so no chat-keyed state can be shared between runs.

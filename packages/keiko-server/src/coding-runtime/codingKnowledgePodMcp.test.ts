@@ -15,6 +15,7 @@ import {
   type CodingKnowledgeRunAuthority,
 } from "./codingKnowledgePodMcp.js";
 import { withPodServer } from "./productionOpenCodeBackend.js";
+import { CODING_MEMORY_SERVER_NAME } from "./codingMemoryRecallMcp.js";
 
 const RUN = "knowledge-coding-run-proof";
 const fixtures: PodFixture[] = [];
@@ -250,5 +251,31 @@ describe("a bound run's MCP servers", () => {
     expect(composed.mcpServers?.("run")).toEqual([configured, pod]);
     expect([...(composed.mcpGrantedServers ?? [])]).toEqual(["jira", CODING_KNOWLEDGE_SERVER_NAME]);
     expect(withPodServer({}, pod).mcpServers?.("run")).toEqual([pod]);
+  });
+
+  // A person's own server under a common name ("knowledge", "memory") is theirs: the managed Pod
+  // servers carry Keiko's own prefix, so a bound run never replaces it.
+  it("keeps a person's own knowledge and memory servers beside the managed ones", () => {
+    const binding = {
+      scopes: [{ kind: "capsule" as const, capsuleId: "cap" }],
+      digest: "d".repeat(64),
+    };
+    const pod = codingKnowledgeServerDefinition(binding);
+    const own = (name: string): typeof pod => ({
+      ...pod,
+      name,
+      transport: { kind: "remote" as const, url: `https://${name}.example.test/mcp` },
+    });
+    const composed = withPodServer(
+      { mcpServers: () => [own("knowledge"), own("memory")], mcpGrantedServers: new Set() },
+      pod,
+    );
+    expect(composed.mcpServers?.("run").map(({ name }) => name)).toEqual([
+      "knowledge",
+      "memory",
+      CODING_KNOWLEDGE_SERVER_NAME,
+    ]);
+    expect(CODING_KNOWLEDGE_SERVER_NAME).toMatch(/^keiko-/u);
+    expect(CODING_MEMORY_SERVER_NAME).toMatch(/^keiko-/u);
   });
 });
