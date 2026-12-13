@@ -913,30 +913,44 @@ export function newTaskReferenceRoot(
 }
 
 /**
- * The root a diff's file paths are relative to. While the window shows a run, only that run's own
- * workspace: until its binding resolves (a reload adopting a live run) a diff opens nothing, never
- * the same-named file of the checkout the next task would use. Without a run, the next run's.
+ * Which workspace a run-scoped surface (a diff's Editor open, the composer's `@` picker) reads: a
+ * run's own, or the one the next task would use. The single owner of the invariant that a surface
+ * scoped to a run NEVER falls back to the next task's checkout: until that run's binding resolves
+ * (a reload adopting a live run) it reads nothing, so a same-named file of another checkout can
+ * never stand in for the run's own (#4698 review).
  */
-export function openFileRoot(
+export type WorkbenchReferenceScope =
+  | { readonly kind: "run"; readonly bound: CodingWorkbenchRunWorkspace | null }
+  | { readonly kind: "next-task" };
+
+/** The scope of what the window SHOWS: any run it shows, settled or live. */
+export function shownRunScope(
   state: Pick<CodingWorkbenchRuntimeState, "run">,
   runWorkspace: Pick<CodingWorkbenchRunWorkspaceBinding, "bound">,
-  workspace: WorkbenchWorkspaceApi,
-  repositoryRoot: string | null,
-): string | null {
-  if (state.run.value !== null) return runWorkspace.bound?.root ?? null;
-  return newTaskReferenceRoot(workspace, repositoryRoot);
+): WorkbenchReferenceScope {
+  return state.run.value === null
+    ? { kind: "next-task" }
+    : { kind: "run", bound: runWorkspace.bound };
 }
 
-/** The workspace root the composer's `@` picker searches: the live run's own, else the next run's. */
-function composerReferenceRoot(
-  state: CodingWorkbenchRuntimeState,
-  runWorkspace: CodingWorkbenchRunWorkspaceBinding,
+/** The scope the composer's next message goes to: the live run it would continue, else a new task. */
+export function continuedRunScope(
+  state: Pick<CodingWorkbenchRuntimeState, "run">,
+  runWorkspace: Pick<CodingWorkbenchRunWorkspaceBinding, "bound">,
+): WorkbenchReferenceScope {
+  return activeRunState(state.run.value?.state)
+    ? { kind: "run", bound: runWorkspace.bound }
+    : { kind: "next-task" };
+}
+
+/** The root a scope reads; see `WorkbenchReferenceScope`. */
+export function referenceRootOf(
+  scope: WorkbenchReferenceScope,
   workspace: WorkbenchWorkspaceApi,
   repositoryRoot: string | null,
 ): string | null {
-  return runIsActiveFrom(state)
-    ? (runWorkspace.bound?.root ?? null)
-    : newTaskReferenceRoot(workspace, repositoryRoot);
+  if (scope.kind === "run") return scope.bound?.root ?? null;
+  return newTaskReferenceRoot(workspace, repositoryRoot);
 }
 
 // Verification in a managed worktree uses its repository's package-script trust, and independently
@@ -1555,7 +1569,7 @@ export function CodingWorkbenchWindow({
   };
   return (
     <CodingWorkbenchOpenFileProvider
-      root={openFileRoot(state, runWorkspace, activeWorkspace, repositoryRoot)}
+      root={referenceRootOf(shownRunScope(state, runWorkspace), activeWorkspace, repositoryRoot)}
       openEditorFile={onOpenEditorFile}
     >
       <ActivityWaitingContext.Provider value={activityWaitingValue}>
@@ -2420,7 +2434,11 @@ function WorkbenchColumns(
       onTaskIntentChange={onTaskIntentChange}
       actions={taskActions.composer}
       promptInputs={offeredCodingWorkbenchPromptInputs(state)}
-      referenceRoot={composerReferenceRoot(state, runWorkspace, activeWorkspace, repositoryRoot)}
+      referenceRoot={referenceRootOf(
+        continuedRunScope(state, runWorkspace),
+        activeWorkspace,
+        repositoryRoot,
+      )}
       runId={runId}
       continuesConversation={history.conversationId !== undefined || history.fork !== null}
       deliveryNotice={promptDelivery.notice}

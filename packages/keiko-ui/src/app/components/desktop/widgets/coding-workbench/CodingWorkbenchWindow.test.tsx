@@ -60,7 +60,9 @@ import {
   boundCheckoutBranch,
   CodingWorkbenchWindow,
   newTaskReferenceRoot,
-  openFileRoot,
+  continuedRunScope,
+  referenceRootOf,
+  shownRunScope,
   sessionGrowthKey,
   type CodingWorkbenchGitTarget,
 } from "./CodingWorkbenchWindow";
@@ -8984,35 +8986,46 @@ describe("newTaskReferenceRoot", () => {
   });
 });
 
-describe("openFileRoot", () => {
+describe("run-scoped reference roots", () => {
   const REPOSITORY = "/repos/keiko";
-  const shownRun: CodingWorkbenchRuntimeState["run"] = {
+  const workspace = (): ActiveWorkspaceApi =>
+    activeWorkspaceWithBinding(REPOSITORY, "/worktrees/next-task");
+  const runIn = (state: "running" | "succeeded"): CodingWorkbenchRuntimeState["run"] => ({
     status: "ready",
     error: null,
-    value: snapshot({ state: "running", runId: "run-1", revision: 3 }),
-  };
+    value: snapshot({ state, runId: "run-1", revision: 3 }),
+  });
   const noRun: CodingWorkbenchRuntimeState["run"] = { status: "ready", error: null, value: null };
   const boundTo = (root: string | null): Pick<CodingWorkbenchRunWorkspaceBinding, "bound"> => ({
     bound: { root, baseBranch: null, taskBranch: null, workspace: null, trust: null },
   });
+  const unbound: Pick<CodingWorkbenchRunWorkspaceBinding, "bound"> = { bound: null };
 
-  it("opens nothing while a shown run's own workspace has not resolved (reload adopting a live run)", () => {
-    const workspace = activeWorkspaceWithBinding(REPOSITORY, "/worktrees/next-task");
-    expect(openFileRoot({ run: shownRun }, { bound: null }, workspace, REPOSITORY)).toBeNull();
-    expect(openFileRoot({ run: shownRun }, boundTo(null), workspace, REPOSITORY)).toBeNull();
+  // Every entry path that shows a run: a live run (start, retry, resume), a settled one (history,
+  // a finished run) and a reload adopting a live run before its binding resolved.
+  it.each([
+    ["a live run", runIn("running"), boundTo("/worktrees/run-1"), "/worktrees/run-1"],
+    ["a settled run", runIn("succeeded"), boundTo("/worktrees/run-1"), "/worktrees/run-1"],
+    ["a reload before the binding resolves", runIn("running"), unbound, null],
+    ["a binding without a root", runIn("running"), boundTo(null), null],
+    ["no run", noRun, unbound, "/worktrees/next-task"],
+  ] as const)("a diff opens in the shown run's own workspace: %s", (_n, run, binding, root) => {
+    expect(referenceRootOf(shownRunScope({ run }, binding), workspace(), REPOSITORY)).toBe(root);
   });
 
-  it("opens in the shown run's own worktree, never the checkout the next task would use", () => {
-    const workspace = activeWorkspaceWithBinding(REPOSITORY, "/worktrees/next-task");
-    expect(
-      openFileRoot({ run: shownRun }, boundTo("/worktrees/run-1"), workspace, REPOSITORY),
-    ).toBe("/worktrees/run-1");
-  });
-
-  it("uses the next run's workspace when no run is shown", () => {
-    const workspace = activeWorkspaceWithBinding(REPOSITORY, "/worktrees/next-task");
-    expect(openFileRoot({ run: noRun }, { bound: null }, workspace, REPOSITORY)).toBe(
+  it.each([
+    ["a live run", runIn("running"), boundTo("/worktrees/run-1"), "/worktrees/run-1"],
+    ["a reload before the binding resolves", runIn("running"), unbound, null],
+    [
+      "a settled run (the next message starts a new task)",
+      runIn("succeeded"),
+      boundTo("/x"),
       "/worktrees/next-task",
+    ],
+    ["no run", noRun, unbound, "/worktrees/next-task"],
+  ] as const)("the composer picker reads the run it continues: %s", (_n, run, binding, root) => {
+    expect(referenceRootOf(continuedRunScope({ run }, binding), workspace(), REPOSITORY)).toBe(
+      root,
     );
   });
 });
