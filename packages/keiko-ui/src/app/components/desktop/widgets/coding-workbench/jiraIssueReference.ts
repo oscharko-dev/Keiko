@@ -46,18 +46,24 @@ function issueKeyOf(url: URL): string | undefined {
   return key !== undefined && EXACT_ISSUE_KEY.test(key) ? key : undefined;
 }
 
+// The static parse method is newer than the declared browser floor; `canParse` is not, and keeps
+// `new URL` from throwing on a malformed candidate.
+function parsedUrl(text: string): URL | undefined {
+  return URL.canParse(text) ? new URL(text) : undefined;
+}
+
 function firstIssueLink(text: string): IssueLink | undefined {
   for (const match of text.matchAll(LINK_CANDIDATE)) {
-    const parsed = URL.parse(match[0]);
-    const key = parsed === null ? undefined : issueKeyOf(parsed);
+    const parsed = parsedUrl(match[0]);
+    const key = parsed === undefined ? undefined : issueKeyOf(parsed);
     if (key !== undefined) return { url: match[0], key };
   }
   return undefined;
 }
 
 function siteOf(url: string): string | undefined {
-  const parsed = URL.parse(url);
-  if (parsed === null) return undefined;
+  const parsed = parsedUrl(url);
+  if (parsed === undefined) return undefined;
   return `${parsed.origin}${withoutTrailingSlashes(parsed.pathname)}`.toLowerCase();
 }
 
