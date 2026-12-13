@@ -630,7 +630,17 @@ function choosesNothing(
   return (
     choiceIsAmbiguous(type, admission, turn) ||
     isNearMissChoice(admission.claim) ||
-    (type === "decision" && isDeniedChoice(admission.claim))
+    (type === "decision" && deniedInSentence(turn.input.userText, admission.claim))
+  );
+}
+
+// A negation anywhere in the sentence a choice stands in denies it, also in a clause beside it
+// ("…, which was not my first pick", "…, though I did not want to"): fail closed (#4684).
+function deniedInSentence(userText: string, claim: string): boolean {
+  const said = claim.trim();
+  return (
+    isDeniedChoice(said) ||
+    sentencesOf(userText).some((sentence) => sentence.includes(said) && isDeniedChoice(sentence))
   );
 }
 
@@ -1259,9 +1269,10 @@ function unambiguousOption(
   claim: string,
   stated: readonly StatedComparison[],
   at: number,
+  userText: string,
 ): ReturnType<typeof chosenOption> {
-  // A choice that nearly happened names no option either.
-  if (isNearMissChoice(claim)) return undefined;
+  // A choice that nearly happened or that a negation in its sentence denies names no option either.
+  if (isNearMissChoice(claim) || deniedInSentence(userText, claim)) return undefined;
   const option = chosenOption(claim);
   return option === undefined || choiceAmbiguousAfter(stated, at, option.key) ? undefined : option;
 }
@@ -1275,7 +1286,7 @@ function statedChoices(sentences: readonly string[], input: SalienceInput): Stat
     if (!balanced(clause)) return [];
     const whole = claimClause(clause).trimEnd();
     const claim = statedClaim(whole);
-    const option = unambiguousOption(claim, stated, placed[index]?.at ?? 0);
+    const option = unambiguousOption(claim, stated, placed[index]?.at ?? 0, input.userText);
     if (option === undefined) return [];
     const evidence = withFrontedAlternative(
       placed,
