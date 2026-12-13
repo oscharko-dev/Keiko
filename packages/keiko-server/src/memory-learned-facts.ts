@@ -16,7 +16,7 @@ import {
 } from "@oscharko-dev/keiko-memory-governance";
 import { standingProfileSuccession } from "@oscharko-dev/keiko-memory-retrieval";
 import {
-  MemoryStorageError,
+  MemoryStoragePreconditionError,
   type MemoryGraphPrecondition,
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
@@ -205,7 +205,9 @@ export function applyLearnedSupersession(
 // A restatement is the same fact with another end date, so it is never stored beside the fact it
 // restates: it replaces the live predecessor the turn saw, under the write's own status and revision
 // precondition, or nothing is written. Another writer, the CLI or the person in a second window may
-// archive, forget or edit it until that transaction runs.
+// archive, forget or edit it until that transaction runs. Eligibility is judged at the write's own
+// clock, and a predecessor that is gone fails as the transaction's own precondition would, so the
+// turn settles this one candidate and goes on with the rest.
 function restatePredecessor(
   vault: MemoryVaultStore,
   record: MemoryRecord,
@@ -213,8 +215,8 @@ function restatePredecessor(
   seen: SeenFact | undefined,
   options: SupersessionOptions,
 ): LearnedSupersession {
-  if (seen === undefined || !isLivePredecessor(predecessor, record.createdAt)) {
-    throw new MemoryStorageError("precondition-failed", "The restated fact is no longer live.");
+  if (seen === undefined || !isLivePredecessor(predecessor, Date.now())) {
+    throw new MemoryStoragePreconditionError("status", predecessor?.id);
   }
   const strength = effectiveStrength(record, undefined, record.createdAt);
   if (strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength) {

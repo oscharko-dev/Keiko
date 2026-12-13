@@ -30,6 +30,7 @@ import {
 } from "@oscharko-dev/keiko-memory-governance";
 import {
   createMemoryVault,
+  MemoryStoragePreconditionError,
   type MemoryForgottenStatement,
   type MemoryVaultStore,
 } from "@oscharko-dev/keiko-memory-vault";
@@ -53,7 +54,7 @@ import {
 } from "./memory-conversation-context.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
-import { applyLearnedSupersession } from "./memory-learned-facts.js";
+import { applyLearnedSupersession, type SeenFact } from "./memory-learned-facts.js";
 import {
   MEMORY_LEARN_CHANGE_BASES,
   MEMORY_LEARN_DROP_REASONS,
@@ -1509,28 +1510,32 @@ describe("what a pronoun and a team's decision become", () => {
       updatedAt: createdAt,
       validity: { ...first.validity, validUntil: createdAt + 86_400_000 },
     });
-    // Ended meanwhile: its end lies before the write.
-    const ended = first.createdAt + 1;
+    const restate = (record: MemoryRecord, as: SeenFact): (() => unknown) => {
+      return () => applyLearnedSupersession(vault, record, first.id, as, { restates: true });
+    };
+    // Ends after the candidate was built but before the write: the write's own clock decides.
+    const ends = first.createdAt + 60_000;
     vault.updateMemory(
       first.id,
-      { validity: { ...first.validity, validUntil: ended } },
+      { validity: { ...first.validity, validUntil: ends } },
       first.updatedAt + 1,
     );
     const endedNow = vault.getMemory(first.id);
     if (endedNow === undefined) throw new Error("expected the decision");
     const endedSeen = { status: endedNow.status, updatedAt: endedNow.updatedAt };
-    expect(() =>
-      applyLearnedSupersession(vault, successor("s-1", ended + 1), first.id, endedSeen, {
-        restates: true,
-      }),
-    ).toThrow(/no longer live/u);
-    // Archived by another writer after the last check: the snapshot still says accepted.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(ends + 60_000);
+      expect(restate(successor("s-1", first.createdAt + 1), endedSeen)).toThrow(
+        MemoryStoragePreconditionError,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+    // Archived by another writer after the last check: the snapshot still says accepted. It fails
+    // as the transaction's own precondition does, which the turn settles for this candidate alone.
     vault.updateMemory(first.id, { status: "archived" }, first.updatedAt + 2);
-    expect(() =>
-      applyLearnedSupersession(vault, successor("s-2", Date.now()), first.id, seen, {
-        restates: true,
-      }),
-    ).toThrow(/no longer live/u);
+    expect(restate(successor("s-2", Date.now()), seen)).toThrow(MemoryStoragePreconditionError);
     expect(vault.getMemory("s-1" as MemoryId)).toBeUndefined();
     expect(vault.getMemory("s-2" as MemoryId)).toBeUndefined();
     expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
