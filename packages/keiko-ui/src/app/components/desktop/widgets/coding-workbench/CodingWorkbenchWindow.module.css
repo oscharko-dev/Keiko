@@ -580,6 +580,10 @@
   margin: var(--space-3) 0 0;
 }
 
+output.summary {
+  display: block;
+}
+
 .alert {
   display: flex;
   min-width: 0;

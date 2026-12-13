@@ -3889,9 +3889,9 @@ function RecoverySummary({
       ? "codingWorkbench.recovery.summaryNoAction"
       : "codingWorkbench.recovery.summary";
   return (
-    <p className={styles.summary} role="status" aria-atomic="true" aria-labelledby={titleId}>
+    <output className={styles.summary} aria-atomic="true" aria-labelledby={titleId}>
       {t(retryPending ? "codingWorkbench.recovery.retryPending" : summary)}
-    </p>
+    </output>
   );
 }
 
