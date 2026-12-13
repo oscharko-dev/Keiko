@@ -460,7 +460,7 @@ async function executeCall(
   );
   try {
     const response = await abortable(
-      generation.deps.gateway.chat(call),
+      generation.deps.gateway.chat({ ...call, ...generation.deps.callPolicy }),
       generation.cancellation.signal,
     );
     if (!(await authorityStillCurrent(generation))) {
@@ -751,6 +751,12 @@ async function resolveAndGenerate(
   return completeGeneration(generation);
 }
 
+// A call that rides out a gateway outage is bounded by the gateway's own end-to-end budget; a
+// fixed wall clock around it would end a healthy wait (owner decision 2026-12-12). 0 arms none.
+function wallClockTimeoutMs(deps: PrDescriptionDeps, limits: PrDescriptionLimits): number {
+  return deps.callPolicy?.outagePolicy === "outage-window" ? 0 : limits.timeoutMs;
+}
+
 /** Only a server-owned adapter supplies the admitted authority and snapshot resolver. No tools. */
 export async function generatePrDescription(
   request: PrDescriptionRequest,
@@ -770,7 +776,7 @@ export async function generatePrDescription(
     logGenerationUnavailable(log, request.authority.correlationId, "cancelled");
     return { status: "unavailable", reason: "cancelled" };
   }
-  const cancellation = composeCancellationSignal(limits.timeoutMs, request.signal);
+  const cancellation = composeCancellationSignal(wallClockTimeoutMs(deps, limits), request.signal);
   try {
     const result = await resolveAndGenerate(request, deps, limits, cancellation, log);
     if (result.status === "unavailable") {

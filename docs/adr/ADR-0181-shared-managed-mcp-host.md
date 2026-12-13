@@ -874,12 +874,20 @@ points; they refine D5 and the section above, they do not widen any authority.
   boundaries; the listing line carries `omittedToolCount` and `truncatedDescriptionCount`. Automatic
   discovery keeps the whole catalog and the 64-tool cap.
 - **Closed failure reasons and budgets.** A request deadline is `deadline-exceeded`, a caller abort
-  `aborted`, a lost transport `closed`. A call has its own 30 s idle budget (progress notifications
-  extend it) up to a 300 s hard cap; the declaration check has a separate 15 s deadline and its queue
-  wait ends with the call's abort. A failed connect records `connectCause`
+  `aborted`, a lost transport `closed`. A call has its own 15 min idle budget (progress notifications
+  extend it) up to a 30 min hard cap (a call that may ask the person to confirm a write gets one hour
+  more for that answer), a connect and its first tool listing wait up to 120 s and a later listing
+  up to 60 s, so a slow but healthy server is waited for (owner decision 2026-12-12); a connection
+  closed because its declarations drifted lets its running calls finish for up to 5 min, while
+  every other close aborts them at once; a Chat turn admits the servers that connected within 30 s
+  and a slower one joins a later turn; the declaration check before a call shares the 60 s listing
+  deadline, its wait behind other calls' checks on the same connection ends with the call's abort
+  or after 5 min (`deadline-exceeded`, no effect), and the Chat catalog's own deadline adds both
+  phases to the call cap, so queueing never shortens a call's execution. A failed connect records `connectCause`
   (`timeout`, `spawn`, `aborted`, `closed`, `protocol`, `unknown`).
 - **Server composition.** Three consecutive timeouts without a success recycle a connected but hung
-  server. Consecutive failures back off 5 s doubling to 60 s (the first reconnect is immediate); a
+  server. Only a deadline the server let pass counts; a call that expired in Keiko's own
+  declaration queue never asked the server (`isLocalDeadlineError`) and recycles nothing. Consecutive failures back off 5 s doubling to 60 s (the first reconnect is immediate); a
   call during backoff fails at once with the closed `backoff` code, recorded as
   `coding-runtime.mcp-relay` `reconnect-backoff` / `server-hung-recycled`. A revoked relay binding
   answers `binding-revoked` with a fixed message when the caller proves the old capability. The

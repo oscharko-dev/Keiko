@@ -23,7 +23,12 @@ import type {
 import { isMcpLocalAbsolutePath } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import { deepFreeze } from "@oscharko-dev/keiko-contracts/runtime/deep-freeze";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
-import { ManagedMcpError, noEffectError } from "./definitions.js";
+import {
+  isLocalDeadlineError,
+  localDeadlineError,
+  ManagedMcpError,
+  noEffectError,
+} from "./definitions.js";
 import { recordManagedMcp, type ManagedMcpLineDetails } from "./activity.js";
 import {
   admitCatalog,
@@ -79,14 +84,40 @@ export interface ExternalMcpClientOptions {
   /** Digest of the server's name: a join key for the lifecycle lines that carries no name. */
   readonly serverDigest?: string | undefined;
 }
-const CONNECT_TIMEOUT_MS = 30_000;
+// Customer MCP servers (Confluence, databases, documentation) answer from seconds to many minutes at
+// peak hours, and a slow server is not a broken one (owner decision 2026-12-12): Keiko waits for it
+// as it waits for a slow model, and the person can cancel at any time. The bounds below only end a
+// server that has clearly gone away, never one that is merely slow.
+/**
+ * The handshake and first tool listing together, for a server that may be slow to start or to
+ * answer: one deadline across both, never one per phase.
+ */
+export const MCP_EXTERNAL_CONNECT_TIMEOUT_MS = 120_000;
+const CONNECT_TIMEOUT_MS = MCP_EXTERNAL_CONNECT_TIMEOUT_MS;
 /** The declaration re-check before a call has its own deadline, apart from the call's. */
-const LIST_TIMEOUT_MS = 15_000;
-/** A call fails after this long without an answer or a progress notification... */
-const CALL_IDLE_TIMEOUT_MS = 30_000;
-/** ...and never runs longer than this, whatever progress it reports. */
-export const MCP_EXTERNAL_CALL_MAX_MS = 300_000;
+export const MCP_EXTERNAL_LIST_TIMEOUT_MS = 60_000;
+const LIST_TIMEOUT_MS = MCP_EXTERNAL_LIST_TIMEOUT_MS;
+/**
+ * Calls on one connection re-check the declarations one at a time. A call waits at most this long
+ * for the checks ahead of it, then ends with no effect; its own check and its execution allowance
+ * start only after that wait, so queueing never eats into the call's thirty minutes.
+ */
+export const MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS = 300_000;
+const DECLARATION_QUEUE_MAX_MS = MCP_EXTERNAL_DECLARATION_QUEUE_MAX_MS;
+/**
+ * A call fails after this long without an answer or a progress notification: the same fifteen
+ * minutes the model gateway waits for a silent provider (`GATEWAY_SILENCE_FLOOR_MS`)...
+ */
+export const MCP_EXTERNAL_CALL_IDLE_MS = 900_000;
+const CALL_IDLE_TIMEOUT_MS = MCP_EXTERNAL_CALL_IDLE_MS;
+/** ...and never runs longer than this, whatever progress it reports: thirty minutes. */
+export const MCP_EXTERNAL_CALL_MAX_MS = 1_800_000;
 const CALL_MAX_MS = MCP_EXTERNAL_CALL_MAX_MS;
+/**
+ * A closing connection (a changed server description, a reconnect) lets its running calls finish
+ * for up to five minutes before it closes, so a reconnect never waits for a slow call's full budget.
+ */
+export const MCP_EXTERNAL_DRAIN_MAX_MS = 300_000;
 /** The largest result delivered to a model. Larger ones are refused whole, never truncated. */
 const RESULT_MAX_BYTES = 1024 * 1024;
 /**
@@ -100,9 +131,21 @@ function admittedLocalPath(value: string): boolean {
   return isNativeMcpLocalAbsolutePath(value);
 }
 
+/**
+ * A tool call's HTTP request ends with its call: the SDK's request signal and the connection's own
+ * signal end it as before, and the invocation's cancellation and deadline end it too, so a stopped
+ * call never keeps a request open on a connection other turns still share.
+ */
+function boundInit(init: RequestInit | undefined, call: AbortSignal | undefined): RequestInit {
+  if (call === undefined) return init ?? {};
+  const own = init?.signal ?? undefined;
+  return { ...init, signal: own === undefined ? call : AbortSignal.any([own, call]) };
+}
+
 function transportFor(
   options: ExternalMcpTransportOptions,
   contexts: AsyncLocalStorage<ManagedMcpInvocationContext>,
+  callSignals: AsyncLocalStorage<AbortSignal>,
 ): Transport {
   if (options.kind === "remote") {
     if (!URL.canParse(options.url)) throw new ManagedMcpError("not-admitted");
@@ -115,7 +158,7 @@ function transportFor(
     )
       throw new ManagedMcpError("not-admitted");
     const fetch: typeof globalThis.fetch = (request, init) =>
-      options.fetch(request, init, contexts.getStore());
+      options.fetch(request, boundInit(init, callSignals.getStore()), contexts.getStore());
     if (options.transport === "sse") {
       // eslint-disable-next-line @typescript-eslint/no-deprecated -- Explicit compatibility with existing HTTP+SSE MCP servers; new connections default to Streamable HTTP.
       return new SSEClientTransport(url, { fetch }); // NOSONAR typescript:S1874 -- only the explicitly selected legacy transport; Streamable HTTP remains the default.
@@ -199,6 +242,8 @@ interface Flight {
   readonly ended: AbortController;
   /** The server's idle budget; it rests while the person answers the server's question. */
   idle?: IdleDeadline;
+  /** The call's cancellation and deadline together: its `tools/call` request is bound to it. */
+  called?: AbortSignal;
 }
 /**
  * A question this call cannot own alone (a second one, or a legacy one while other calls run):
@@ -289,6 +334,22 @@ class IdleDeadline {
     this.#timer = undefined;
   }
 }
+/** The call's hard cap: armed once at dispatch, never restarted by progress or a question. */
+class CallCap {
+  readonly #controller = new AbortController();
+  readonly #timer: NodeJS.Timeout;
+  constructor(ms: number) {
+    this.#timer = setTimeout(() => {
+      this.#controller.abort(new ManagedMcpError("deadline-exceeded"));
+    }, ms);
+  }
+  get signal(): AbortSignal {
+    return this.#controller.signal;
+  }
+  clear(): void {
+    clearTimeout(this.#timer);
+  }
+}
 /** A server asks at most once per call; a second request in the same call is declined. */
 const CONFIRMATION_MAX_ROUNDS = 2;
 /** How long a person may take to answer a server's confirmation, as long as a Chat approval lives. */
@@ -311,10 +372,31 @@ async function abortable<T>(wait: Promise<T>, signal: AbortSignal): Promise<T> {
   }
 }
 
+/** The bounded admission phase of a call: its wait for the declaration checks ahead of it. */
+async function awaitDeclarationTurn(previous: Promise<void>, signal: AbortSignal): Promise<void> {
+  const queue = new AbortController();
+  const timer = setTimeout(() => {
+    queue.abort(new ManagedMcpError("deadline-exceeded"));
+  }, DECLARATION_QUEUE_MAX_MS);
+  try {
+    await abortable(previous, AbortSignal.any([signal, queue.signal]));
+  } catch (error) {
+    // The queue's own deadline: the server was never asked, so it is no evidence that it hangs.
+    if (queue.signal.aborted && !signal.aborted) throw localDeadlineError();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class ExternalClient implements ExternalMcpConnection {
   /** `#installDispatchGate` consults `beforeDispatch` before a `tools/call` frame leaves. */
   readonly dispatchGate = true as const;
   readonly #contexts = new AsyncLocalStorage<ManagedMcpInvocationContext>();
+  /** Set only while a `tools/call` frame is sent, so no other frame inherits a call's signal. */
+  readonly #callSignals = new AsyncLocalStorage<AbortSignal>();
+  /** Ends the connection attempt when its one startup deadline passes; idle once connected. */
+  readonly #startup = new AbortController();
   readonly #client = new Client(
     { name: "keiko", version: "1" },
     {
@@ -340,6 +422,8 @@ class ExternalClient implements ExternalMcpConnection {
   /** Aborts as soon as consumers must stop using the connection, including on descriptor drift. */
   readonly #retired = new AbortController();
   #closed = false;
+  /** The SDK owns the transport only once its handshake attached it; before that, Keiko does. */
+  #connected = false;
   #drifted = false;
   #inflight = 0;
   readonly #drainWaiters: (() => void)[] = [];
@@ -349,7 +433,7 @@ class ExternalClient implements ExternalMcpConnection {
     void this.close().catch(() => undefined);
   };
   constructor(private readonly options: ExternalMcpClientOptions) {
-    this.#transport = transportFor(options.transport, this.#contexts);
+    this.#transport = transportFor(options.transport, this.#contexts, this.#callSignals);
     this.#allowed = options.allowedTools === undefined ? undefined : new Set(options.allowedTools);
     installExternalMetadataAdmission(
       this.#transport,
@@ -419,7 +503,7 @@ class ExternalClient implements ExternalMcpConnection {
   }
   /** Every cause that can end an attempt, for classifying a failed connect. */
   get attemptSignal(): AbortSignal {
-    return AbortSignal.any([this.options.signal, this.#lifetime.signal]);
+    return AbortSignal.any([this.options.signal, this.#lifetime.signal, this.#startup.signal]);
   }
   #abortAll(reason: ManagedMcpError): void {
     this.#lifetime.abort(reason);
@@ -439,20 +523,27 @@ class ExternalClient implements ExternalMcpConnection {
   #installDispatchGate(): void {
     const send = this.#transport.send.bind(this.#transport);
     this.#transport.send = (message, sendOptions): ReturnType<Transport["send"]> => {
-      if ("method" in message && message.method === "tools/call") {
-        const context = this.#contexts.getStore();
-        if (
-          this.#closed ||
-          this.#drifted ||
-          context === undefined ||
-          context.signal.aborted ||
-          !context.beforeEffect() ||
-          context.beforeDispatch?.() === false
-        )
-          return Promise.reject(noEffectError("not-admitted"));
-      }
-      return send(message, sendOptions);
+      if (!("method" in message) || message.method !== "tools/call")
+        return send(message, sendOptions);
+      const context = this.#admittedDispatch();
+      if (context === undefined) return Promise.reject(noEffectError("not-admitted"));
+      const called = this.#flights.get(context)?.called ?? context.signal;
+      return this.#callSignals.run(called, () => send(message, sendOptions));
     };
+  }
+  /** The call whose `tools/call` frame may leave now, or undefined when it must not. */
+  #admittedDispatch(): ManagedMcpInvocationContext | undefined {
+    const context = this.#contexts.getStore();
+    if (
+      this.#closed ||
+      this.#drifted ||
+      context === undefined ||
+      context.signal.aborted ||
+      !context.beforeEffect() ||
+      context.beforeDispatch?.() === false
+    )
+      return undefined;
+    return context;
   }
   /** One lifecycle line; the digests are join keys and carry no server or tool name. */
   private line(
@@ -478,21 +569,31 @@ class ExternalClient implements ExternalMcpConnection {
   }
   async connect(): Promise<void> {
     this.options.signal.addEventListener("abort", this.#abort, { once: true });
-    const signal = AbortSignal.any([this.options.signal, this.#lifetime.signal]);
+    // ONE owned deadline over the whole attempt: transport start (a legacy SSE stream's endpoint
+    // event), the handshake, the initialized notification and the first listing. The SDK's own
+    // `timeout` bounds only its requests, so a stream that sends heartbeats without an endpoint,
+    // or a notification nobody answers, would otherwise keep the attempt pending for good. A
+    // native runtime that waits for this relay sizes its own startup allowance to it.
+    const timer = setTimeout(() => {
+      this.#startup.abort(new ManagedMcpError("deadline-exceeded"));
+    }, CONNECT_TIMEOUT_MS);
+    try {
+      await this.#handshake(Date.now());
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async #handshake(startedAt: number): Promise<void> {
+    const signal = this.attemptSignal;
     // The SDK can miss an abort that lands before its first request is dispatched (it then sends
     // into a transport that is already closing); the wait itself must still end with the abort.
     await abortable(
       this.#client.connect(this.#transport, { signal, timeout: CONNECT_TIMEOUT_MS }),
       signal,
     );
-    const listed = await abortable(
-      this.#client.listTools(undefined, {
-        signal,
-        timeout: CONNECT_TIMEOUT_MS,
-        maxTotalTimeout: CONNECT_TIMEOUT_MS,
-      }),
-      signal,
-    );
+    const remainingMs = Math.max(1, CONNECT_TIMEOUT_MS - (Date.now() - startedAt));
+    this.#connected = true;
+    const listed = await abortable(this.#listWithin(signal, remainingMs), signal);
     if (this.options.signal.aborted || this.#closed) throw new ManagedMcpError("aborted");
     const catalog = admitCatalog(listed.tools, this.#allowed);
     this.#install(catalog, listingFingerprint(listed.tools));
@@ -576,7 +677,9 @@ class ExternalClient implements ExternalMcpConnection {
         { ...ended(), dispatched: flight.dispatched, effect },
         context.correlationId,
       );
-      throw new ManagedMcpError(reason, undefined, effect);
+      throw isLocalDeadlineError(error)
+        ? localDeadlineError()
+        : new ManagedMcpError(reason, undefined, effect);
     } finally {
       flight.idle?.pause();
       flight.ended.abort();
@@ -599,7 +702,12 @@ class ExternalClient implements ExternalMcpConnection {
         : CALL_MAX_MS + CONFIRMATION_WAIT_MAX_MS;
     const idle = new IdleDeadline(CALL_IDLE_TIMEOUT_MS);
     flight.idle = idle;
-    const called = AbortSignal.any([signal, idle.signal]);
+    // Keiko owns the call's hard cap, armed at dispatch: the SDK restarts its request timer on every
+    // progress notification and checks its total only at the next one, so a server that reports
+    // progress and then falls silent would outlive the cap. Progress never moves this deadline.
+    const hard = new CallCap(cap);
+    const called = AbortSignal.any([signal, idle.signal, hard.signal]);
+    flight.called = called;
     try {
       const result = await this.#contexts.run(invocation, () =>
         this.#client.callTool(
@@ -609,7 +717,7 @@ class ExternalClient implements ExternalMcpConnection {
             toolDefinition: tool,
             signal: called,
             // Keiko's own idle budget ends a silent server; it rests while the person answers the
-            // server's question. Progress restarts it, and the cap bounds the whole call.
+            // server's question. Progress restarts it; Keiko's hard cap above bounds the whole call.
             timeout: cap,
             resetTimeoutOnProgress: true,
             onprogress: (): void => {
@@ -621,7 +729,10 @@ class ExternalClient implements ExternalMcpConnection {
       );
       return capturedResult(result);
     } catch (error) {
-      throw idle.signal.aborted ? new ManagedMcpError("deadline-exceeded") : error;
+      const expired = (idle.signal.aborted || hard.signal.aborted) && !signal.aborted;
+      throw expired ? new ManagedMcpError("deadline-exceeded") : error;
+    } finally {
+      hard.clear();
     }
   }
   #leave(): void {
@@ -635,10 +746,40 @@ class ExternalClient implements ExternalMcpConnection {
     let timer: NodeJS.Timeout | undefined;
     const idle = new Promise<void>((resolve) => {
       this.#drainWaiters.push(resolve);
-      timer = setTimeout(resolve, CALL_MAX_MS);
+      timer = setTimeout(resolve, MCP_EXTERNAL_DRAIN_MAX_MS);
     });
     try {
       await idle;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /**
+   * The server's complete tool listing under ONE deadline. The SDK bounds each page of a paginated
+   * listing on its own and reads up to `listMaxPages` pages, so its own bound alone would let a
+   * slow server take that many times longer (CodeRabbit review 2026-12-12). The deadline ends as a
+   * typed `deadline-exceeded`; a caller's abort keeps its own error.
+   */
+  async #listWithin(
+    signal: AbortSignal,
+    deadlineMs: number,
+    cacheMode?: "bypass",
+  ): Promise<Awaited<ReturnType<Client["listTools"]>>> {
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort(new ManagedMcpError("deadline-exceeded"));
+    }, deadlineMs);
+    try {
+      return await this.#client.listTools(undefined, {
+        ...(cacheMode === undefined ? {} : { cacheMode }),
+        signal: AbortSignal.any([signal, deadline.signal]),
+        timeout: deadlineMs,
+        maxTotalTimeout: deadlineMs,
+      });
+    } catch (error) {
+      throw deadline.signal.aborted && !signal.aborted
+        ? new ManagedMcpError("deadline-exceeded")
+        : error;
     } finally {
       clearTimeout(timer);
     }
@@ -652,19 +793,14 @@ class ExternalClient implements ExternalMcpConnection {
     // A cancelled waiter releases its slot, but its successor still waits for every predecessor.
     this.#metadataTail = previous.then(() => slot);
     try {
-      await abortable(previous, signal);
+      await awaitDeclarationTurn(previous, signal);
       await this.readDeclarations(signal);
     } finally {
       release();
     }
   }
   private async readDeclarations(signal: AbortSignal): Promise<void> {
-    const listed = await this.#client.listTools(undefined, {
-      cacheMode: "bypass",
-      signal,
-      timeout: LIST_TIMEOUT_MS,
-      maxTotalTimeout: LIST_TIMEOUT_MS,
-    });
+    const listed = await this.#listWithin(signal, LIST_TIMEOUT_MS, "bypass");
     const fingerprint = listingFingerprint(listed.tools);
     if (fingerprint === this.#fingerprint) return;
     // A reordered but equal catalog must not retire the connection: compare the admitted digest.
@@ -687,13 +823,18 @@ class ExternalClient implements ExternalMcpConnection {
     await this.disconnect();
   }
   private async disconnect(): Promise<void> {
-    try {
-      await this.#client.close();
-      this.line("completed", "closed");
-    } catch {
+    // An attempt that ended inside the SDK's version probe never handed its transport to the
+    // client, so closing the client alone would leave that stream or process open. Both closes run
+    // even when the first fails, so a failed transport close never leaves the client open.
+    const closes = await Promise.allSettled([
+      this.#connected ? Promise.resolve() : this.#transport.close(),
+      this.#client.close(),
+    ]);
+    if (closes.some((close) => close.status === "rejected")) {
       this.line("failed", "closed");
       throw new ManagedMcpError("closed");
     }
+    this.line("completed", "closed");
   }
 }
 
@@ -736,6 +877,22 @@ function gatedOnce(
     },
   };
 }
+/**
+ * A failed attempt's cleanup is bounded too, so a transport that will not close never keeps the
+ * attempt pending; the close itself still runs to its end in the background.
+ */
+export const MCP_EXTERNAL_CLEANUP_MAX_MS = 10_000;
+async function boundedCleanup(client: ExternalClient): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const bound = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, MCP_EXTERNAL_CLEANUP_MAX_MS);
+  });
+  try {
+    await Promise.race([client.close().catch(() => undefined), bound]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 export async function connectExternalMcp(
   options: ExternalMcpClientOptions,
 ): Promise<ExternalMcpConnection> {
@@ -759,7 +916,7 @@ export async function connectExternalMcp(
         ...(options.serverDigest === undefined ? {} : { serverDigest: options.serverDigest }),
       },
     );
-    await client.close();
+    await boundedCleanup(client);
     throw new ManagedMcpError(
       reason === "deadline-exceeded" || reason === "aborted" ? reason : "protocol-error",
     );

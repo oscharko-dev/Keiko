@@ -627,6 +627,7 @@ const CODING_RUNTIME_EVENT_DROPPED_OPERATION = defineActivityLogOperation({
         "observation-streamed",
         "native-retry-changed",
         "native-subagents-changed",
+        "native-mcp-starting-changed",
         "native-agent-models-refused",
         "permission-requested",
         "diff-summarized",
@@ -902,8 +903,14 @@ export type RepositoryRemovalOutcome<T> =
 
 /** What refuses a task-workspace selection, by closed cause and the run that holds the slot. */
 export interface WorkspaceSelectionBlock {
-  readonly cause: "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
+  readonly cause:
+    "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
   readonly runId: string;
+  /**
+   * Set on a `runtime-slot-held` block whose settled run still keeps its undo window: a revert may
+   * still write to its workspace, so another Workbench must not move that workspace or checkout.
+   */
+  readonly undoWindowOpen?: true;
 }
 
 /**
@@ -955,7 +962,7 @@ const CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION = defineActivityLogOp
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["run-executing", "recovery-unacknowledged", "runtime-slot-held"],
+      values: ["run-starting", "run-executing", "recovery-unacknowledged", "runtime-slot-held"],
     },
     runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
   },
@@ -1496,6 +1503,13 @@ type StartScopeGap =
   | "no-principal"
   | "conversation-not-admitted"
   | "prior-run-missing"
+  // Another Workbench holds the continued task, live or still starting (#4681).
+  | "task-held-elsewhere"
+  // A Git Client branch switch is rewriting the checkout right now (#4681).
+  | "checkout-switching"
+  // A workspace selection admitted in this Workbench has not settled yet (#4681): the window
+  // re-reads and re-binds what it shows, exactly as after a selection elsewhere.
+  | "workspace-selecting"
   | "workspace-selection-mismatch"
   // The request states no repository (a stale window): the selection guard cannot run, so the start
   // stays refused.
@@ -1510,6 +1524,12 @@ function wakeModelSelection(modelId: string | undefined): { readonly modelId?: s
 function selectionMismatchDetail(expectedRoot: string, activeRoot: string): string {
   const digest = (root: string): string => sha256Hex(root).slice(0, 16);
   return `:expected=${digest(expectedRoot)}:active=${digest(activeRoot)}`;
+}
+
+// The two branches a branch mismatch compares, named in the log by digest only, like the roots.
+function branchMismatchDetail(expectedBranch: string, activeBranch: string): string {
+  const digest = (branch: string): string => sha256Hex(branch).slice(0, 16);
+  return `:expected-branch=${digest(expectedBranch)}:active-branch=${digest(activeBranch)}`;
 }
 
 // The start refusal `authority-resolution-failed` covers four different gaps; the operator's log
@@ -1537,9 +1557,18 @@ function recordStartScopeGap(
 
 function startScopeFailureCode(
   gap: StartScopeGap,
-): "expected-workspace-missing" | "workspace-selection-mismatch" | "authority-resolution-failed" {
+):
+  | "expected-workspace-missing"
+  | "workspace-selection-mismatch"
+  | "authority-resolution-failed"
+  | "active-run-conflict" {
   if (gap === "expected-workspace-missing") return "expected-workspace-missing";
-  if (gap === "workspace-selection-mismatch" || gap === "no-active-workspace")
+  if (gap === "task-held-elsewhere" || gap === "checkout-switching") return "active-run-conflict";
+  if (
+    gap === "workspace-selection-mismatch" ||
+    gap === "no-active-workspace" ||
+    gap === "workspace-selecting"
+  )
     return "workspace-selection-mismatch";
   return "authority-resolution-failed";
 }
@@ -2408,6 +2437,14 @@ const ABANDONED_START = {
 export class CodingRuntimeOrchestrator {
   private tail: Promise<void> = Promise.resolve();
   private activeRunId: string | undefined;
+  /**
+   * The start in preparation, from the turn its scope is captured until it is active or refused:
+   * its task is held and its workspace is busy before any run exists, so another Workbench can
+   * neither continue the same task nor switch the checkout under it.
+   */
+  private starting: { readonly runId: string; readonly taskId: string | undefined } | undefined;
+  // Admitted workspace selections still under way (see `admitWorkspaceSelection`).
+  private selectionReservations = 0;
   private startup:
     | {
         readonly runId: string;
@@ -2662,12 +2699,24 @@ export class CodingRuntimeOrchestrator {
    * Admits a task-workspace selection: the settled run's undo window ends first, on the serial lane
    * like the next run's start (r4368730403), because its held runtime would otherwise keep the slot
    * and refuse every switch. A staged undo is committed as at any close. A running run or an
-   * unacknowledged recovery still blocks the selection.
+   * unacknowledged recovery still blocks the selection (`undefined`).
+   *
+   * An admitted selection is reserved in the same serial turn and stays reserved until the caller
+   * runs the returned release: every start of this Workbench is refused meanwhile, so no run can
+   * begin on the old workspace while activation, the pointer change or a clear is still under way
+   * (parallel Workbenches, 2026-12-12). The release is idempotent; callers run it in `finally`.
    */
-  admitWorkspaceSelection(correlationId?: string): Promise<boolean> {
+  admitWorkspaceSelection(correlationId?: string): Promise<(() => void) | undefined> {
     return this.serial(async () => {
       await this.closeUndoWindow("workspace-selected");
-      return !this.workspaceSelectionRefused(correlationId);
+      if (this.workspaceSelectionRefused(correlationId)) return undefined;
+      this.selectionReservations += 1;
+      let released = false;
+      return (): void => {
+        if (released) return;
+        released = true;
+        this.selectionReservations -= 1;
+      };
     });
   }
 
@@ -2680,11 +2729,13 @@ export class CodingRuntimeOrchestrator {
    * settled run reaped; `runtimeKept` says when that failed and the slot stayed taken. A refused,
    * withdrawn (`commit` returned `undefined`) or failed removal
    * therefore keeps the undo window open (ADR-0137), and another repository's run, undo window or
-   * runtime slot is left exactly as it is.
+   * runtime slot is left exactly as it is. `commit` may also be the removal on a further Workbench's
+   * lane: this lane is then held until that one settled, so no run of the repository starts in
+   * either Workbench while the rows go.
    */
   removeRepository<T>(
     owns: (projectPath: string) => boolean,
-    commit: () => T | undefined,
+    commit: () => T | undefined | Promise<T | undefined>,
     correlationId?: string,
   ): Promise<RepositoryRemovalOutcome<T>> {
     return this.serial(async () => {
@@ -2695,7 +2746,7 @@ export class CodingRuntimeOrchestrator {
       }
       // Read while the repository's tasks exist: once they are gone every run of theirs is unknown.
       const ownsRuntime = this.repositoryOwnsRuntime(owns);
-      const committed = commit();
+      const committed = await commit();
       if (committed === undefined) return { admitted: false, withdrawn: true };
       if (!ownsRuntime) return { admitted: true, committed, runtimeKept: false };
       await this.closeUndoWindow("repository-removed");
@@ -2814,6 +2865,7 @@ export class CodingRuntimeOrchestrator {
    * recovery is not acknowledged, or a runtime slot the manager still holds without one.
    */
   workspaceSelectionBlock(): WorkspaceSelectionBlock | undefined {
+    if (this.starting !== undefined) return { cause: "run-starting", runId: this.starting.runId };
     const current = this.current();
     if (current !== undefined) {
       if (current.state !== "recovery-required")
@@ -2823,7 +2875,10 @@ export class CodingRuntimeOrchestrator {
     }
     const health = this.deps.manager.health();
     if (health.status === "stopped") return undefined;
-    return { cause: "runtime-slot-held", runId: health.activeRunId };
+    const runId = health.activeRunId;
+    return this.undoWindow.heldRunId() === runId
+      ? { cause: "runtime-slot-held", runId, undoWindowOpen: true }
+      : { cause: "runtime-slot-held", runId };
   }
   snapshot(): PublicSnapshot {
     const visibleRunId = this.activeRunId ?? this.settledRunId;
@@ -3565,8 +3620,9 @@ export class CodingRuntimeOrchestrator {
     const terminal = event.kind === "runtime-stopped" || event.kind === "failure-redacted";
     if (current.state !== "paused" || terminal) return undefined;
     // Pause gates new actions; it does not stop the sessions already working. The port reports a
-    // changed subagent count once, so an absorbed count would stay lost after Resume.
-    if (event.kind === "native-subagents-changed") {
+    // changed subagent or starting MCP server count once, so an absorbed count would stay lost
+    // after Resume.
+    if (event.kind === "native-subagents-changed" || event.kind === "native-mcp-starting-changed") {
       return this.publishOrRecover(current, event.kind, auxiliaryEventFacts(event));
     }
     // A run paused FOR a decision is resumed by that decision settling, so this one event is the
@@ -4884,6 +4940,8 @@ export class CodingRuntimeOrchestrator {
   private scheduledWakeBlock(): ScheduledWakeBlock | undefined {
     if (this.shuttingDown) return "shutting-down";
     if (this.activeRunId !== undefined || this.startup !== undefined) return "run-active";
+    // A selection still moving this Workbench's workspace: the wake waits, it is not missed.
+    if (this.selectionReservations > 0) return "run-active";
     return this.undoWindow.heldRunId() === undefined ? undefined : "undo-window";
   }
 
@@ -4897,8 +4955,11 @@ export class CodingRuntimeOrchestrator {
     );
   }
 
+  // A run whose undo window is closing still retains its session, so its task stays live until
+  // the stop finished; a schedule change accepted meanwhile would be overwritten.
   private liveTaskId(): string | undefined {
-    const runId = this.activeRunId ?? this.undoWindow.heldRunId();
+    if (this.starting?.taskId !== undefined) return this.starting.taskId;
+    const runId = this.activeRunId ?? this.undoWindow.heldRunId() ?? this.undoWindow.endingRunId();
     return runId === undefined ? undefined : this.deps.history?.forRun(runId)?.id;
   }
 
@@ -4966,7 +5027,6 @@ export class CodingRuntimeOrchestrator {
     recovery: ReleasedRecovery,
     correlationId?: string,
   ): Promise<CodingRuntimeStartResult> {
-    const predecessorRunId = recovery.runId;
     const parsed = parseCodingWorkbenchRuntimeStartRequest(input);
     if (!parsed.ok || this.activeRunId)
       return this.fail(parsed.ok ? "active-run-conflict" : "invalid-intent");
@@ -4975,9 +5035,34 @@ export class CodingRuntimeOrchestrator {
     // start cannot resolve right now — fail closed, never launch against an unproven workspace.
     const scope = this.historyStartScope(parsed.value, correlationId);
     if ("gap" in scope) return this.refuseStartScope(scope, correlationId);
+    const taskId = scope.request.conversationId;
+    // A selection admitted in this Workbench is still moving its workspace: checked in the same
+    // synchronous turn as the claim below, so no start slips in before the pointer settles.
+    if (this.selectionReservations > 0) {
+      return this.refuseStartScope({ gap: "workspace-selecting" }, correlationId);
+    }
+    // Checked and claimed in one synchronous turn: two Workbenches cannot both pass it.
+    if (taskId !== undefined && this.deps.taskHeldElsewhere?.(taskId) === true) {
+      return this.refuseStartScope({ gap: "task-held-elsewhere" }, correlationId);
+    }
+    const runId = this.newRunId();
+    this.starting = { runId, taskId };
+    try {
+      return await this.launchClaimedStart(scope, runId, recovery, correlationId);
+    } finally {
+      this.starting = undefined;
+    }
+  }
+
+  private async launchClaimedStart(
+    scope: Exclude<ReturnType<CodingRuntimeOrchestrator["historyStartScope"]>, { gap: unknown }>,
+    runId: string,
+    recovery: ReleasedRecovery,
+    correlationId: string | undefined,
+  ): Promise<CodingRuntimeStartResult> {
+    const predecessorRunId = recovery.runId;
     const { active, principal } = scope;
     let { request } = scope;
-    const runId = this.newRunId();
     const lineage = this.sameTaskRecovery(recovery, active, request);
     const issue = await this.admitIssue(request, active, runId, lineage);
     if (!issue.ok) return { ...issue, runId };
@@ -5210,16 +5295,12 @@ export class CodingRuntimeOrchestrator {
     );
   }
 
-  private historyStartScope(
+  /** The workspace a start runs in, or why it cannot: the person's view and the checkout must agree. */
+  private startWorkspaceScope(
     request: CodingWorkbenchRuntimeStartRequest,
-    correlationId?: string,
+    correlationId: string | undefined,
   ):
-    | {
-        readonly active: ActiveWorkspaceView;
-        readonly principal: string;
-        readonly request: CodingWorkbenchRuntimeStartRequest;
-        readonly unverifiedPredecessor?: boolean;
-      }
+    | { readonly active: ActiveWorkspaceView }
     | { readonly gap: StartScopeGap; readonly detail?: string } {
     const found = this.startActiveWorkspace(correlationId);
     if ("gap" in found) return found;
@@ -5242,6 +5323,37 @@ export class CodingRuntimeOrchestrator {
         ),
       };
     }
+    // Two Workbenches can share one Local checkout (#4681): when another window switched its branch
+    // since this one showed it, the run must not start on a branch the person never saw.
+    const expectedBranch = request.expectedWorkspace.branch;
+    if (expectedBranch !== undefined && expectedBranch !== active.instance.taskBranch) {
+      return {
+        gap: "workspace-selection-mismatch",
+        detail: branchMismatchDetail(expectedBranch, active.instance.taskBranch),
+      };
+    }
+    // The checkout the run executes in (the Local checkout, or a managed task's own worktree), not
+    // the repository it came from: a Git Client switch of the source leaves a worktree untouched.
+    if (this.deps.checkoutHeld?.(active.binding.activeRoot) === true) {
+      return { gap: "checkout-switching" };
+    }
+    return { active };
+  }
+
+  private historyStartScope(
+    request: CodingWorkbenchRuntimeStartRequest,
+    correlationId?: string,
+  ):
+    | {
+        readonly active: ActiveWorkspaceView;
+        readonly principal: string;
+        readonly request: CodingWorkbenchRuntimeStartRequest;
+        readonly unverifiedPredecessor?: boolean;
+      }
+    | { readonly gap: StartScopeGap; readonly detail?: string } {
+    const found = this.startWorkspaceScope(request, correlationId);
+    if ("gap" in found) return found;
+    const { active } = found;
     const principal = this.deps.serverPrincipal();
     if (!principal) return { gap: "no-principal" };
     if (request.conversationId === undefined) return { active, principal, request };

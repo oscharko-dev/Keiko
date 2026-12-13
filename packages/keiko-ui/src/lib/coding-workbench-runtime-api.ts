@@ -71,13 +71,13 @@ import {
 import type { ClientCodingRuntimeCall } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { ApiError } from "./api";
 import { bffFetchJson, bffRequestErrorKind, newClientCorrelationId } from "./http";
+import { withWorkbenchSlot } from "./workbench-slot";
 import {
   repairLocalCodingAppSessionWithEvidence,
   reportCodingAppSessionUnpairedRead,
 } from "./coding-app-session-client";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { reportCodingWorkbenchRequestTimeout } from "./coding-workbench-request-timeout";
-import { createSameOriginApiEventSource } from "./safe-event-source";
 import { runtimeIssueFailure, runtimeModelRefusal } from "./coding-workbench-issue-errors";
 import { secureRandomId } from "./secure-random";
 
@@ -372,14 +372,22 @@ function enrichRuntimeIssueFailure(error: ApiError, envelope: unknown): void {
   }
 }
 
+interface PostSnapshotOptions {
+  /** The Workbench the request belongs to; slot 0 sends none. */
+  readonly workbenchSlot?: number | undefined;
+  /** The caller repairs its own marked session refusal, so the shared client must not. */
+  readonly ownsSessionRepair?: boolean;
+}
+
 function postSnapshot<T>(
   call: ClientCodingRuntimeCall,
   path: string,
   body: T,
   signal?: AbortSignal,
   repairedCorrelationId?: string,
-  ownsSessionRepair = false,
+  options: PostSnapshotOptions = {},
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const { workbenchSlot, ownsSessionRepair = false } = options;
   // A replay after a repair, and a Start that repairs its own marked refusal, never let the shared
   // client start a second repair of the same refusal (#4673).
   const repairSession = repairedCorrelationId === undefined && !ownsSessionRepair;
@@ -389,7 +397,10 @@ function postSnapshot<T>(
     (deadline, correlationId) =>
       bffFetchJson(
         path,
-        { method: "POST", cache: "no-store", body: JSON.stringify(body), signal: deadline },
+        withWorkbenchSlot(
+          { method: "POST", cache: "no-store", body: JSON.stringify(body), signal: deadline },
+          workbenchSlot,
+        ),
         {
           validator: snapshotValidator,
           enrichError: enrichRuntimeIssueFailure,
@@ -418,6 +429,7 @@ async function retryStartAfterSessionRepair(
   input: CodingWorkbenchRuntimeStartRequest,
   denied: ApiError,
   signal: AbortSignal | undefined,
+  workbenchSlot: number | undefined,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   const repair = await repairLocalCodingAppSessionWithEvidence(signal);
   signal?.throwIfAborted();
@@ -445,6 +457,7 @@ async function retryStartAfterSessionRepair(
       input,
       signal,
       correlationId,
+      { workbenchSlot },
     );
     report("replayed");
     return snapshot;
@@ -482,24 +495,30 @@ export interface CodingWorkbenchRuntimeLifecycleBody {
 // Bounded like the status read (U-45): the read used to carry no deadline and shared one in-flight
 // request, so a first read that never settled stood in for every later one. A read with its own
 // signal is never shared, which is what keeps one hung request from answering the rest.
+// Readiness, status and start are the runtime calls that name no run, so they carry the Workbench
+// slot in a header (owner decision 2026-12-12): their routes accept no other query. A run's own
+// routes find their slot by the run.
 export function getCodingWorkbenchRuntimeReadiness(
   requestedMode: CodingWorkbenchMode,
+  workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeReadiness> {
   const query = new URLSearchParams({ requestedMode });
   return sendBounded("readiness", undefined, (signal, correlationId) =>
     bffFetchJson(
       `${RUNTIME_ROOT}/readiness?${query.toString()}`,
-      { cache: "no-store", signal },
+      withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
       { validator: readinessValidator, correlationId },
     ),
   );
 }
 
-export function getCodingWorkbenchRuntimeStatus(): Promise<CodingWorkbenchRuntimeSnapshot> {
+export function getCodingWorkbenchRuntimeStatus(
+  workbenchSlot?: number,
+): Promise<CodingWorkbenchRuntimeSnapshot> {
   return sendBounded("status", undefined, (signal, correlationId) =>
     bffFetchJson(
       `${RUNTIME_ROOT}/status`,
-      { cache: "no-store", signal },
+      withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
       { validator: snapshotValidator, correlationId },
     ),
   );
@@ -530,13 +549,17 @@ function runSnapshotPost<Body>(
 export async function startCodingWorkbenchRuntime(
   input: CodingWorkbenchRuntimeStartRequest,
   signal?: AbortSignal,
+  workbenchSlot?: number,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
   try {
     // Start owns the repair of its marked pre-body refusal: one repair, then at most one replay.
-    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal, undefined, true);
+    return await postSnapshot("start", `${RUNTIME_ROOT}/runs`, input, signal, undefined, {
+      workbenchSlot,
+      ownsSessionRepair: true,
+    });
   } catch (error) {
     if (!isPreBodyStartDenial(error)) throw error;
-    return retryStartAfterSessionRepair(input, error, signal);
+    return retryStartAfterSessionRepair(input, error, signal, workbenchSlot);
   }
 }
 
@@ -839,23 +862,6 @@ export const answerCodingWorkbenchRuntimeQuestion =
 
 export const rejectCodingWorkbenchRuntimeQuestion =
   runSnapshotPost<CodingWorkbenchRuntimeQuestionRejectBody>("question-reject", "/questions/reject");
-
-export function createCodingWorkbenchRuntimeEventSource(
-  runId: string,
-  cursor?: string,
-): EventSource {
-  const suffix =
-    cursor === undefined || cursor.length === 0
-      ? "/events"
-      : `/events?cursor=${encodeURIComponent(cursor)}`;
-  const source = createSameOriginApiEventSource(runPath(runId, suffix));
-  if (source !== null) return source;
-  throw new ApiError(
-    "CODING_RUNTIME_STREAM_UNAVAILABLE",
-    "The runtime event stream is unavailable in this browser context.",
-    0,
-  );
-}
 
 export function parseCodingWorkbenchRuntimeEvent(data: string): CodingWorkbenchRuntimeSseEvent {
   let value: unknown;

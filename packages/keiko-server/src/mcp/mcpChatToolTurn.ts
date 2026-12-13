@@ -20,7 +20,7 @@ import {
   type McpChatCatalogConsumer,
   type McpChatCatalogContext,
 } from "./mcpChatCatalogConsumer.js";
-import type { McpChatCatalog } from "./mcpChatCatalogRuntime.js";
+import { holdMcpChatCatalog, type McpChatCatalog } from "./mcpChatCatalogRuntime.js";
 import {
   mintAcceptedMcpChatAuthority,
   prepareAcceptedMcpChatAuthority,
@@ -77,6 +77,7 @@ export class McpChatToolTurn extends ChatToolTurn<McpChatCatalogContext> {
             context: () => context,
             tools: managed.tools,
             now: Date.now,
+            retired: managed.retired,
             ...this.consentPorts(),
           }),
         }),
@@ -134,29 +135,33 @@ export async function createMcpChatToolTurn(
   const managed = await deps.mcpChatCatalog?.get(
     correlation,
     deps.store.findChatById(message.chatId)?.mcpServers,
+    signal,
   );
   if (managed === undefined) return undefined;
-  const bound = mintAndBoundChatTurn<Accepted>(
-    deps,
-    modelId,
-    message,
-    correlation,
-    (turn) =>
-      deps.chatGitHubSupplement === undefined
-        ? mintAcceptedMcpChatAuthority(deps, turn)
-        : mintChatSourceWithGitHub(deps, turn, prepareAcceptedMcpChatAuthority(deps, turn)),
-    [signal, managed.signal],
-  );
-  requireDispatch(
-    bound.authority.envelope.subject.configurationDigest === managed.configurationDigest,
-    "denied",
-    "authority-invalid",
-  );
-  return new McpChatToolTurn({
-    deps,
-    message,
-    ...bound,
-    managed,
-    correlationId: correlation,
+  return holdMcpChatCatalog(managed, () => {
+    const bound = mintAndBoundChatTurn<Accepted>(
+      deps,
+      modelId,
+      message,
+      correlation,
+      (turn) =>
+        deps.chatGitHubSupplement === undefined
+          ? mintAcceptedMcpChatAuthority(deps, turn)
+          : mintChatSourceWithGitHub(deps, turn, prepareAcceptedMcpChatAuthority(deps, turn)),
+      // Only a settings change ends the turn; another server's drift retires just that server.
+      [signal, managed.revocation],
+    );
+    requireDispatch(
+      bound.authority.envelope.subject.configurationDigest === managed.configurationDigest,
+      "denied",
+      "authority-invalid",
+    );
+    return new McpChatToolTurn({
+      deps,
+      message,
+      ...bound,
+      managed,
+      correlationId: correlation,
+    });
   });
 }

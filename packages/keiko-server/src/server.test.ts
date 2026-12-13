@@ -19,8 +19,10 @@ import type {
 } from "@oscharko-dev/keiko-model-gateway";
 import { SDK_VERSION } from "@oscharko-dev/keiko-sdk";
 import {
+  DEFAULT_MODEL_SPEED_THRESHOLDS,
   isActivityLogReadinessSnapshot,
   isServerInstanceId,
+  parseParallelSessionLimit,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { SERVER_INSTANCE_ID } from "./server-instance.js";
 import {
@@ -218,6 +220,10 @@ describe("GET /api/health", () => {
       status: "ok",
       version: SDK_VERSION,
       diagnostics: currentActivityLogReadiness(),
+      // The fixture configures no limit, so health reports the product default.
+      parallelSessionLimit: parseParallelSessionLimit(undefined),
+      // ...and the default model speed thresholds (owner decision 2026-12-12).
+      modelSpeed: DEFAULT_MODEL_SPEED_THRESHOLDS,
     });
     expect(isServerInstanceId(instanceId)).toBe(true);
     expect(instanceId).toBe(SERVER_INSTANCE_ID);

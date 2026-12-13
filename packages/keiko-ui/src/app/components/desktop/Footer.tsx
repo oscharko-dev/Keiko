@@ -6,7 +6,7 @@ import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import styles from "./Footer.module.css";
 import type { BackendHealth } from "./hooks/useBackendHealth";
 import { Icons } from "./Icons";
-import { localizedWindowTitle, WIN_TYPES } from "./windows/WindowsRegistry";
+import { localizedWindowInstanceTitle, WIN_TYPES } from "./windows/WindowsRegistry";
 import { subText } from "./windows/connectionUtils";
 import type { AppWindow } from "./windows/types";
 
@@ -163,7 +163,7 @@ function FooterImpl({
             <div className="ft-window-list">
               {sortedWindows.map((win) => {
                 const def = WIN_TYPES[win.type];
-                const windowTitle = localizedWindowTitle(t, win.type);
+                const windowTitle = localizedWindowInstanceTitle(t, win);
                 const Icon = Icons[def.icon];
                 const sub = subText(win.type, win.cfg);
                 const stateLabel = windowStateLabel(win, t);

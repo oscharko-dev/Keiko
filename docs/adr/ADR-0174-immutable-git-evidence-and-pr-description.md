@@ -75,7 +75,11 @@ remain supported through local parsing against the identical closed schema.
 Repository content and refinement instructions are untrusted input, separated from trusted
 instructions by the existing prompt-segmentation mechanism. Every accepted claim references a
 supplied evidence id. Unknown fields, invalid evidence references, malformed output and unsafe
-content fail validation. Calls, tokens, input/output/chunk bytes and elapsed time are bounded.
+content fail validation. Calls, tokens, input/output/chunk bytes and elapsed time are bounded. A
+description written in a Git-connected Chat waits through a slow or briefly failing gateway like
+every Chat turn (owner decision 2026-12-12): its calls carry the Chat outage window, so the
+gateway's own end-to-end call budget bounds them instead of the fixed wall clock, the Chat shows
+its calm wait notice, and Stop still ends the generation at once.
 The renderer never converts changed test files into a claim that tests ran. A delivered pull
 request's check results are never the model's to state: the server-owned body lists them from
 Keiko's own verification evidence (ADR-0086 D9), and a narrative still cannot assert one.

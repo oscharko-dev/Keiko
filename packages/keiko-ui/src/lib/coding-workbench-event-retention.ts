@@ -5,16 +5,12 @@ import type {
   CodingWorkbenchRuntimeSseEvent,
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
+import { parseCodingWorkbenchRuntimeEvent } from "./coding-workbench-runtime-api";
+import { reserveInteractiveBrowserStreamCapacity } from "./browser-stream-capacity";
 import {
-  createCodingWorkbenchRuntimeEventSource,
-  parseCodingWorkbenchRuntimeEvent,
-} from "./coding-workbench-runtime-api";
-import {
-  admitDirectBrowserStream,
-  type DirectStreamAdmission,
-  type DirectStreamOptions,
-  reserveInteractiveBrowserStreamCapacity,
-} from "./browser-stream-capacity";
+  openMultiplexedRunEventSource,
+  workbenchStreamMultiplexer,
+} from "./workbench-stream-multiplexer";
 import { reportClientDiagnostic, sseStreamErrorDiagnostic } from "./client-diagnostics";
 
 export const CODING_WORKBENCH_EVENT_RETENTION_LIMIT = 500;
@@ -293,26 +289,8 @@ export function createCodingWorkbenchRuntimeStreamSession(
     runId,
     handlers,
     staleAfterMs,
-    options.createEventSource ?? createCodingWorkbenchRuntimeEventSource,
+    options.createEventSource ?? openMultiplexedRunEventSource,
   );
-}
-
-// Highest rank among the replayable streams: the run stream carries the run state and pending
-// approvals, so it is the last to give a slot up and the first to be given one.
-function runStreamAdmissionOptions(
-  handlersRef: { readonly current: CodingWorkbenchRuntimeStreamHandlers },
-  closeSession: () => void,
-): DirectStreamOptions {
-  return {
-    replayRank: 2,
-    onYield: (): void => {
-      closeSession();
-      // At once, not after the wait threshold: the run is not live while the stream is closed.
-      handlersRef.current.onReconnecting?.();
-    },
-    onWaiting: (waiting, elsewhere) =>
-      handlersRef.current.onCapacityWaiting?.(waiting, elsewhere === true),
-  };
 }
 
 function reportRuntimeStreamUnavailable(): void {
@@ -332,42 +310,33 @@ export function useCodingWorkbenchRuntimeEventStream(
   useEffect(() => {
     if (runId === undefined) return;
     const releaseInteractive = reserveInteractiveBrowserStreamCapacity();
+    // Every Workbench stream of the page shares one connection (parallel Workbenches, owner
+    // decision 2026-12-12): its slot, its yield to a visible tab and its wait for a free connection
+    // belong to that connection, which reports the wait to every run stream on it.
+    const stopWaiting = workbenchStreamMultiplexer().subscribeWaiting((waiting, elsewhere) => {
+      handlersRef.current.onCapacityWaiting?.(waiting, elsewhere);
+    });
     let session: CodingWorkbenchRuntimeStreamSession | undefined;
-    let admission: DirectStreamAdmission | undefined;
-    const openSession = (): void => {
-      if (session !== undefined) return;
-      try {
-        session = createCodingWorkbenchRuntimeStreamSession(
-          runId,
-          {
-            onOpen: () => handlersRef.current.onOpen(),
-            onEvents: (events, cursor, resnapshot) =>
-              handlersRef.current.onEvents(events, cursor, resnapshot),
-            onError: (error) => handlersRef.current.onError(error),
-            onReconnecting: () => handlersRef.current.onReconnecting?.(),
-            onReset: () => handlersRef.current.onReset(),
-          },
-          { staleAfterMs },
-        );
-      } catch (error) {
-        reportRuntimeStreamUnavailable();
-        queueMicrotask(() => admission?.release());
-        handlersRef.current.onError(error);
-      }
-    };
-    // The stream opens only once an origin-wide connection slot admits it. While this document is
-    // hidden it gives the slot to a visible tab's essential stream; it reopens (a fresh session
-    // snapshots the run) when the slot is granted again.
-    admission = admitDirectBrowserStream(
-      openSession,
-      runStreamAdmissionOptions(handlersRef, () => {
-        session?.close();
-        session = undefined;
-      }),
-    );
+    try {
+      session = createCodingWorkbenchRuntimeStreamSession(
+        runId,
+        {
+          onOpen: () => handlersRef.current.onOpen(),
+          onEvents: (events, cursor, resnapshot) =>
+            handlersRef.current.onEvents(events, cursor, resnapshot),
+          onError: (error) => handlersRef.current.onError(error),
+          onReconnecting: () => handlersRef.current.onReconnecting?.(),
+          onReset: () => handlersRef.current.onReset(),
+        },
+        { staleAfterMs },
+      );
+    } catch (error) {
+      reportRuntimeStreamUnavailable();
+      handlersRef.current.onError(error);
+    }
     return (): void => {
       session?.close();
-      admission?.release();
+      stopWaiting();
       releaseInteractive();
     };
   }, [epoch, runId, staleAfterMs]);

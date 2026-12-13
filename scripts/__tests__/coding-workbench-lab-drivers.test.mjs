@@ -581,7 +581,9 @@ describe("wb-ui.mjs: the change review of Ask for approval", () => {
     await answerGates(reject, "run-1", RUNNING, gates("none"));
     const headingId = /aria-labelledby="([^"]+)"/u.exec(apply.panels[0])?.[1];
     expect(headingId).toBeDefined();
-    expect(window).toContain(`aria-labelledby="${String(headingId)}"`);
+    // The lab drives the first Workbench, whose DOM ids are the unscoped ones; the source names the
+    // section's heading through WorkbenchSection, which scopes it for further Workbenches (#4681).
+    expect(window).toContain(`labelledBy="${String(headingId)}"`);
     expect(window).toContain(`id="${String(headingId)}"`);
     expect(labels).toContain(
       `"codingWorkbench.changesetReview.approve": "${apply.reviewButtons[0].name}"`,

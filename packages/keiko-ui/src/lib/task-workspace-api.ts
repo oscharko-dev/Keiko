@@ -9,6 +9,7 @@
 import { ApiError, fetchGitStatus } from "./api";
 import { runtimeIssueFailure } from "./coding-workbench-issue-errors";
 import { bffFetchJson } from "./http";
+import { withWorkbenchSlot } from "./workbench-slot";
 import type {
   TaskWorkspaceDriftMarker,
   CodingWorkbenchIssueBindingFailure,
@@ -59,8 +60,9 @@ async function taskWorkspaceFetch<T>(
   path: string,
   init?: RequestInit,
   correlationId?: string,
+  workbenchSlot?: number,
 ): Promise<T> {
-  return bffFetchJson<T>(path, init, {
+  return bffFetchJson<T>(path, withWorkbenchSlot(init, workbenchSlot), {
     ...(correlationId === undefined ? {} : { correlationId }),
     enrichError: (error, envelope) => {
       // A non-2xx body that parsed but is not the `{ error: { … } }` envelope (a proxy answering
@@ -88,21 +90,28 @@ export type TaskWorkspaceProvisionSource =
       };
     };
 
-export type TaskWorkspaceProvisionInput = TaskWorkspaceProvisionSource & {
-  readonly root: string;
-  readonly taskId: string;
-  readonly requestedBy: string;
-  readonly correlationId?: string;
-};
+/** The Coding Workbench a task-workspace request acts for; absent is the first one (slot 0). */
+export interface WorkbenchSlotScope {
+  readonly workbenchSlot?: number | undefined;
+}
+
+export type TaskWorkspaceProvisionInput = TaskWorkspaceProvisionSource &
+  WorkbenchSlotScope & {
+    readonly root: string;
+    readonly taskId: string;
+    readonly requestedBy: string;
+    readonly correlationId?: string;
+  };
 
 export async function provisionTaskWorkspace(
   input: TaskWorkspaceProvisionInput,
 ): Promise<WorkspaceMutationResult & { readonly created: boolean }> {
-  const { correlationId, ...body } = input;
+  const { correlationId, workbenchSlot, ...body } = input;
   return taskWorkspaceFetch(
     "/api/task-workspaces",
     { method: "POST", body: JSON.stringify(body) },
     correlationId,
+    workbenchSlot,
   );
 }
 
@@ -111,14 +120,17 @@ export async function provisionTaskWorkspace(
 // #446 exposes it so the workbench bootstrap can make a freshly hand-bound workspace startable without
 // an out-of-band API call: provisioning leaves `lastVerifiedHead` unstamped, and only this pass stamps
 // it. The report is inspected by the caller to gate activation on a verified, healthy workspace.
-export async function reconcileTaskWorkspaces(input: {
-  readonly root: string;
-  readonly correlationId?: string;
-}): Promise<WorkspaceReconciliationReport> {
+export async function reconcileTaskWorkspaces(
+  input: WorkbenchSlotScope & {
+    readonly root: string;
+    readonly correlationId?: string;
+  },
+): Promise<WorkspaceReconciliationReport> {
   const body = await taskWorkspaceFetch<{ report: WorkspaceReconciliationReport }>(
     "/api/task-workspaces/reconciliation",
     { method: "POST", body: JSON.stringify({ root: input.root }) },
     input.correlationId,
+    input.workbenchSlot,
   );
   return body.report;
 }
@@ -126,98 +138,137 @@ export async function reconcileTaskWorkspaces(input: {
 // Every managed workspace across repositories when no root is given — the switcher's inventory,
 // because the active pointer is global and a switch may target any repository — or one
 // repository's when a root is.
-export async function listTaskWorkspaces(root?: string): Promise<readonly WorkspaceInstance[]> {
+export async function listTaskWorkspaces(
+  root?: string,
+  workbenchSlot?: number,
+): Promise<readonly WorkspaceInstance[]> {
   const path =
     root === undefined
       ? "/api/task-workspaces"
       : `/api/task-workspaces?${new URLSearchParams({ root }).toString()}`;
-  const body = await taskWorkspaceFetch<{ instances: readonly WorkspaceInstance[] }>(path);
+  const body = await taskWorkspaceFetch<{ instances: readonly WorkspaceInstance[] }>(
+    path,
+    undefined,
+    undefined,
+    workbenchSlot,
+  );
   return body.instances;
 }
 
-export async function getActiveTaskWorkspace(): Promise<ActiveWorkspaceView | null> {
+export async function getActiveTaskWorkspace(
+  workbenchSlot?: number,
+): Promise<ActiveWorkspaceView | null> {
   const body = await taskWorkspaceFetch<{ active: ActiveWorkspaceView | null }>(
     "/api/task-workspaces/active",
+    undefined,
+    undefined,
+    workbenchSlot,
   );
   return body.active;
 }
 
-export async function setActiveTaskWorkspace(input: {
-  readonly workspaceId: string;
-  readonly requestedBy: string;
-  readonly acquireLock?: boolean;
-  readonly correlationId?: string;
-}): Promise<WorkspaceMutationResult> {
-  const { correlationId, ...body } = input;
+export async function setActiveTaskWorkspace(
+  input: WorkbenchSlotScope & {
+    readonly workspaceId: string;
+    readonly requestedBy: string;
+    readonly acquireLock?: boolean;
+    readonly correlationId?: string;
+  },
+): Promise<WorkspaceMutationResult> {
+  const { correlationId, workbenchSlot, ...body } = input;
   return taskWorkspaceFetch(
     "/api/task-workspaces/active",
     { method: "POST", body: JSON.stringify(body) },
     correlationId,
+    workbenchSlot,
   );
 }
 
-export async function selectLocalCheckout(input: {
-  readonly root: string;
-  readonly branch: string;
-  readonly requestedBy: string;
-  readonly correlationId?: string;
-}): Promise<ActiveWorkspaceView> {
-  const { correlationId, ...request } = input;
+export async function selectLocalCheckout(
+  input: WorkbenchSlotScope & {
+    readonly root: string;
+    readonly branch: string;
+    readonly requestedBy: string;
+    readonly correlationId?: string;
+  },
+): Promise<ActiveWorkspaceView> {
+  const { correlationId, workbenchSlot, ...request } = input;
   const body = await taskWorkspaceFetch<{ active: ActiveWorkspaceView }>(
     "/api/task-workspaces/local",
     { method: "POST", body: JSON.stringify(request) },
     correlationId,
+    workbenchSlot,
   );
   return body.active;
 }
 
 // Binds an ordinary folder that is not a Git repository, in place: no branch, no worktree (owner
 // decision 2026-10-30). The server refuses a folder that is a repository.
-export async function selectFolderWorkspace(input: {
-  readonly root: string;
-  readonly requestedBy: string;
-  readonly correlationId?: string;
-}): Promise<ActiveWorkspaceView> {
-  const { correlationId, ...request } = input;
+export async function selectFolderWorkspace(
+  input: WorkbenchSlotScope & {
+    readonly root: string;
+    readonly requestedBy: string;
+    readonly correlationId?: string;
+  },
+): Promise<ActiveWorkspaceView> {
+  const { correlationId, workbenchSlot, ...request } = input;
   const body = await taskWorkspaceFetch<{ active: ActiveWorkspaceView }>(
     "/api/task-workspaces/folder",
     { method: "POST", body: JSON.stringify(request) },
     correlationId,
+    workbenchSlot,
   );
   return body.active;
 }
 
-export async function clearActiveTaskWorkspace(): Promise<void> {
-  await taskWorkspaceFetch<{ active: null }>("/api/task-workspaces/active", { method: "DELETE" });
-}
-
-export async function pauseTaskWorkspace(input: {
-  readonly workspaceId: string;
-  readonly requestedBy: string;
-}): Promise<WorkspaceMutationResult> {
-  return taskWorkspaceFetch(`/api/task-workspaces/${encodeURIComponent(input.workspaceId)}/pause`, {
-    method: "POST",
-    body: JSON.stringify({ requestedBy: input.requestedBy }),
-  });
-}
-
-export async function resumeTaskWorkspace(input: {
-  readonly workspaceId: string;
-  readonly requestedBy: string;
-}): Promise<WorkspaceMutationResult> {
-  return taskWorkspaceFetch(
-    `/api/task-workspaces/${encodeURIComponent(input.workspaceId)}/resume`,
-    { method: "POST", body: JSON.stringify({ requestedBy: input.requestedBy }) },
+export async function clearActiveTaskWorkspace(workbenchSlot?: number): Promise<void> {
+  await taskWorkspaceFetch<{ active: null }>(
+    "/api/task-workspaces/active",
+    { method: "DELETE" },
+    undefined,
+    workbenchSlot,
   );
 }
 
-export async function prepareHandoffTaskWorkspace(input: {
-  readonly workspaceId: string;
-  readonly requestedBy: string;
-}): Promise<WorkspaceMutationResult> {
+export async function pauseTaskWorkspace(
+  input: WorkbenchSlotScope & {
+    readonly workspaceId: string;
+    readonly requestedBy: string;
+  },
+): Promise<WorkspaceMutationResult> {
+  return taskWorkspaceFetch(
+    `/api/task-workspaces/${encodeURIComponent(input.workspaceId)}/pause`,
+    { method: "POST", body: JSON.stringify({ requestedBy: input.requestedBy }) },
+    undefined,
+    input.workbenchSlot,
+  );
+}
+
+export async function resumeTaskWorkspace(
+  input: WorkbenchSlotScope & {
+    readonly workspaceId: string;
+    readonly requestedBy: string;
+  },
+): Promise<WorkspaceMutationResult> {
+  return taskWorkspaceFetch(
+    `/api/task-workspaces/${encodeURIComponent(input.workspaceId)}/resume`,
+    { method: "POST", body: JSON.stringify({ requestedBy: input.requestedBy }) },
+    undefined,
+    input.workbenchSlot,
+  );
+}
+
+export async function prepareHandoffTaskWorkspace(
+  input: WorkbenchSlotScope & {
+    readonly workspaceId: string;
+    readonly requestedBy: string;
+  },
+): Promise<WorkspaceMutationResult> {
   return taskWorkspaceFetch(
     `/api/task-workspaces/${encodeURIComponent(input.workspaceId)}/handoff`,
     { method: "POST", body: JSON.stringify({ requestedBy: input.requestedBy }) },
+    undefined,
+    input.workbenchSlot,
   );
 }
 
@@ -236,12 +287,14 @@ export interface WorkspaceRepairResult extends WorkspaceMutationResult {
 // Controlled, operator-approval-gated repair (#447). `operatorApproved` is the operator's explicit
 // consent — a click on a control that names the repair — and travels on the wire as such: the
 // server refuses every automatic strategy without it, and the browser never sets it on its own.
-export async function repairTaskWorkspace(input: {
-  readonly workspaceId: string;
-  readonly requestedBy: string;
-  readonly strategy: WorkspaceRecoveryStrategy;
-  readonly operatorApproved: boolean;
-}): Promise<WorkspaceRepairResult> {
+export async function repairTaskWorkspace(
+  input: WorkbenchSlotScope & {
+    readonly workspaceId: string;
+    readonly requestedBy: string;
+    readonly strategy: WorkspaceRecoveryStrategy;
+    readonly operatorApproved: boolean;
+  },
+): Promise<WorkspaceRepairResult> {
   return taskWorkspaceFetch(
     `/api/task-workspaces/${encodeURIComponent(input.workspaceId)}/repair`,
     {
@@ -252,6 +305,8 @@ export async function repairTaskWorkspace(input: {
         operatorApproved: input.operatorApproved,
       }),
     },
+    undefined,
+    input.workbenchSlot,
   );
 }
 

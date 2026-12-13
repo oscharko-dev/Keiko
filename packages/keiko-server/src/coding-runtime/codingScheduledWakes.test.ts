@@ -28,6 +28,7 @@ import {
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
 import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import { OPENCODE_PINNED_VERSION } from "./opencodeRuntimeVersions.js";
+import { wakeHostBesideOtherWorkbenches } from "./codingRuntimeControlPlane.js";
 import {
   createRetainedSessionStore,
   retainedSessionKey,
@@ -106,6 +107,8 @@ interface Harness {
     /** The rows the holding run's live database shows; `undefined` while no run holds the task. */
     liveRows: readonly RetainedSchedule[] | undefined;
     next: ScheduledWakeStart;
+    /** Tasks another Coding Workbench's run holds live or for undo. */
+    heldElsewhere: readonly string[];
   };
   readonly wakes: CodingScheduledWakes;
   retain(rows: readonly Row[], mode?: CodingWorkbenchMode): void;
@@ -122,6 +125,7 @@ function scriptedHost(
     taskAdmitted: (): boolean => state.admitted,
     taskOwned: (): boolean => state.owned,
     liveTaskId: (): string | undefined => state.live,
+    taskHeldElsewhere: (taskId: string): boolean => state.heldElsewhere.includes(taskId),
     liveSchedules: (): readonly RetainedSchedule[] | undefined => state.liveRows,
     start: (plan: ScheduledWakePlan): Promise<ScheduledWakeStart> => {
       starts.push(plan);
@@ -148,6 +152,7 @@ function harness(): Harness {
     admitted: true,
     owned: true,
     live: undefined,
+    heldElsewhere: [],
     liveRows: undefined,
     next: { ok: true, runId: "run-wake-1", mode: "supervised-coding" },
   };
@@ -271,6 +276,50 @@ describe("waking a task when its schedule is due", () => {
       ok: true,
       schedules: [{ id: "aut_a", wait }],
     });
+  });
+
+  // Review 4903528448: slot 0's listing reads the live rows of the Workbench that holds the task.
+  it("lists another Workbench's live rows for a task that Workbench holds", () => {
+    const h = harness();
+    h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+    const liveRows: readonly RetainedSchedule[] = [
+      {
+        id: "aut_a",
+        status: "done",
+        cadence: "at",
+        runCount: 1,
+        failures: 0,
+        prompt: PROMPT,
+        consentMode: "governed-assist",
+      },
+    ];
+    let holder: "slot-1" | "none" = "slot-1";
+    // Slot 0 holds nothing itself: its own live reader answers `undefined`.
+    const slotZero = wakeHostBesideOtherWorkbenches(scriptedHost(h.state, h.starts), {
+      liveTaskIdsElsewhere: () => (holder === "slot-1" ? [TASK] : []),
+      liveSchedulesElsewhere: (taskId: string) =>
+        holder === "slot-1" && taskId === TASK ? liveRows : undefined,
+    } as never);
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host: slotZero,
+    });
+
+    expect(wakes.list(TASK, "corr-list-slot-1")).toEqual({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "done", cadence: "at", runCount: 1 }],
+    });
+    holder = "none";
+    expect(wakes.list(TASK, "corr-list-slot-free")).toMatchObject({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "active", runCount: 0 }],
+    });
+    expect(lines(h, "coding-runtime.schedule.control").map((line) => line.scheduleSource)).toEqual([
+      "live",
+      "retained",
+    ]);
   });
 
   it("lists the holding run's live rows, not the copy retained before that run", () => {
@@ -725,6 +774,29 @@ describe("listing and controlling a task's schedules", () => {
     await expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-6")).resolves.toEqual({
       ok: false,
       reason: "run-active",
+    });
+  });
+
+  // Codex review of #4681: a second Workbench's run (or its undo window) retains its own session
+  // when it settles, so a change accepted meanwhile would be overwritten.
+  it("refuses a pause or delete while another Workbench holds the task, then accepts it", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_a" }]);
+    h.state.heldElsewhere = [TASK];
+    for (const action of ["pause", "delete"] as const) {
+      await expect(h.wakes.control(TASK, "aut_a", action, `corr-else-${action}`)).resolves.toEqual({
+        ok: false,
+        reason: "run-active",
+      });
+    }
+    expect(h.wakes.list(TASK, "corr-list-held")).toEqual({
+      ok: true,
+      schedules: [expect.objectContaining({ id: "aut_a", status: "active" })],
+    });
+    h.state.heldElsewhere = ["another-task"];
+    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-else-free")).resolves.toEqual({
+      ok: true,
+      status: "paused",
     });
   });
 

@@ -204,38 +204,50 @@ describe("smoke UI launch preparation", () => {
     expect(launch).toEqual({ mintAttestation: mint, port: 4242 });
   });
 
-  function controlledListener(address, order) {
-    return () => ({
+  // The close callback is held until the test releases it, so a promise that settles before its
+  // listener's close callback runs is reported as settled, not pending.
+  function controlledListener(address) {
+    const held = { closes: 0, release: undefined };
+    const createListener = () => ({
       once: () => undefined,
-      listen: (port, host, ready) => {
-        order.push(`listen:${String(port)}:${host}`);
-        ready();
-      },
+      listen: (_port, _host, ready) => ready(),
       address: () => address,
       close: (closed) => {
-        order.push("close");
-        globalThis.queueMicrotask(() => {
-          order.push("closed");
-          closed();
-        });
+        held.closes += 1;
+        held.release = closed;
       },
     });
+    return { held, createListener };
+  }
+
+  async function settlement(promise) {
+    const marker = Symbol("pending");
+    return await Promise.race([
+      promise.then(
+        (value) => ({ value }),
+        (error) => ({ error }),
+      ),
+      new Promise((resolveNext) => globalThis.setImmediate(() => resolveNext(marker))),
+    ]).then((outcome) => (outcome === marker ? "pending" : outcome));
   }
 
   it("resolves the reserved port only after its listener's own close callback", async () => {
-    const order = [];
-    const port = await reserveLoopbackPort({
-      createListener: controlledListener({ port: 4242, address: "127.0.0.1" }, order),
-    });
-    order.push(`resolved:${String(port)}`);
-    expect(order).toEqual(["listen:0:127.0.0.1", "close", "closed", "resolved:4242"]);
+    const { held, createListener } = controlledListener({ port: 4242, address: "127.0.0.1" });
+    const reserved = reserveLoopbackPort({ createListener });
+    expect(await settlement(reserved)).toBe("pending");
+    expect(held.closes).toBe(1);
+    held.release();
+    expect(await settlement(reserved)).toEqual({ value: 4242 });
   });
 
-  it("closes the listener and fails when no IPv4 port was bound", async () => {
-    const order = [];
-    await expect(
-      reserveLoopbackPort({ createListener: controlledListener("/tmp/socket", order) }),
-    ).rejects.toThrow(/could not reserve a loopback TCP port/u);
-    expect(order).toEqual(["listen:0:127.0.0.1", "close", "closed"]);
+  it("closes the listener before it fails when no IPv4 port was bound", async () => {
+    const { held, createListener } = controlledListener("/tmp/socket");
+    const reserved = reserveLoopbackPort({ createListener });
+    expect(await settlement(reserved)).toBe("pending");
+    expect(held.closes).toBe(1);
+    held.release();
+    const outcome = await settlement(reserved);
+    expect(outcome.error).toBeInstanceOf(Error);
+    expect(outcome.error.message).toMatch(/could not reserve a loopback TCP port/u);
   });
 });

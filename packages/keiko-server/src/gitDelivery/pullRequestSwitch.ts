@@ -15,6 +15,7 @@ import {
 import { recordWriteGateTimeout } from "../coding-runtime/opencodeRevert.js";
 import type { GitProcessResult } from "../gitRoutes.js";
 import { correlationIdOrUnknown } from "../correlation.js";
+import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
 import type { ChatGitWriteResult } from "./chatGitWritePlans.js";
 import { UNTRACKED_OVERWRITE_PHRASE } from "./syncIntegration.js";
 
@@ -166,12 +167,25 @@ export interface PullRequestSwitch {
 }
 
 /**
- * Switches to a new local branch `branch` at `sha`. The switch refuses to overwrite a file Git
- * ignores, and a timeout is reported as one, not as a refusal by Git.
+ * Switches to a new local branch `branch` at `sha`. The switch moves the HEAD of a checkout parallel
+ * Coding Workbenches may share, so it runs under the one shared-checkout claim and is refused as a
+ * conflict while a Workbench's run uses that checkout or another branch change holds it (owner
+ * decision 2026-12-12).
  */
 export async function switchToPullRequestBranch(
   request: PullRequestSwitch,
 ): Promise<ChatGitWriteResult> {
+  const switched = await withWorkbenchCheckoutClaim(request.root, request.correlationId, () =>
+    switchUnderClaim(request),
+  );
+  return switched === "refused" ? { outcome: "failed", reason: "conflict" } : switched;
+}
+
+/**
+ * The switch itself. It refuses to overwrite a file Git ignores, and a timeout is reported as one,
+ * not as a refusal by Git.
+ */
+async function switchUnderClaim(request: PullRequestSwitch): Promise<ChatGitWriteResult> {
   const { root, branch, sha, activityLog, correlationId } = request;
   const startedAt = performance.now();
   try {

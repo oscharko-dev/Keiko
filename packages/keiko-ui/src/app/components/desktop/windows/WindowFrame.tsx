@@ -41,6 +41,7 @@ import {
 } from "./connectionUtils";
 import {
   CHAT_MINI_W,
+  localizedWindowInstanceTitle,
   localizedWindowTitle,
   WIN_TYPES,
   type WindowCfgByType,
@@ -1440,7 +1441,7 @@ function WindowFrameImpl({
   );
 
   const sub = bodyMode === "full" ? subText(win.type, win.cfg) : null;
-  const windowTitle = localizedWindowTitle(t, win.type);
+  const windowTitle = localizedWindowInstanceTitle(t, win);
   const windowLabel = accessibleWindowLabel(windowTitle, sub, selected, t);
   const headerFocus = useHeaderFocusContinuity();
   const showHeaderZoom = headerShowsZoom(bodyMode === "full", zoom, win.w, ew);

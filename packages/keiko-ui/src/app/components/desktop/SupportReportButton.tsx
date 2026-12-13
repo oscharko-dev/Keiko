@@ -165,7 +165,7 @@ export function resetSupportReportOutcomesForTests(): void {
 type SupportReportFailure =
   ClientOnlySupportReportInput["failure"] | (() => ClientOnlySupportReportInput["failure"]);
 
-interface SupportReportButtonProps {
+export interface SupportReportButtonProps {
   readonly correlationId?: string | undefined;
   readonly errorKey?: string | undefined;
   readonly compact?: boolean;

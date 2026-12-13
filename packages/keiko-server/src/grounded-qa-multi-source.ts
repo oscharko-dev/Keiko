@@ -872,6 +872,7 @@ export interface MultiSourceAnswerer {
   readonly pendingSynthesisUsage?: GroundedSynthesisCallBudget["pendingUsage"];
   readonly takeFailedSynthesisUsage?: GroundedSynthesisCallBudget["takeUsage"];
   readonly reservedSynthesisOutputTokens?: GroundedSynthesisCallBudget["reservedOutputTokens"];
+  readonly logicalSynthesisOutputTokens?: GroundedSynthesisCallBudget["logicalOutputTokens"];
   readonly completedSynthesisCalls?: GroundedSynthesisCallBudget["completed"];
 }
 
@@ -930,6 +931,7 @@ export function createMultiSourceAnswerer(
       takeFailedSynthesisUsage: (): ReturnType<GroundedSynthesisCallBudget["takeUsage"]> =>
         ctx.synthesisBudget.takeUsage(),
       reservedSynthesisOutputTokens: (): number => ctx.synthesisBudget.reservedOutputTokens(),
+      logicalSynthesisOutputTokens: (): number => ctx.synthesisBudget.logicalOutputTokens(),
       completedSynthesisCalls: (): number => ctx.synthesisBudget.completed(),
       repair: (
         question: string,
