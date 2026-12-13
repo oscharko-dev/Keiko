@@ -2,7 +2,10 @@
 
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { isCodingWorkbenchBuiltInAgent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isCodingWorkbenchBuiltInAgent,
+  type CodingWorkbenchStartupMemoryWaitReason,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { isCodingWorkbenchDraftWindowId } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { anyToolStarted } from "./codingWorkbenchRecovery";
 import type {
@@ -40,6 +43,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -221,6 +225,7 @@ import {
   runFailureFact,
   runStateFact,
   startBlockedReason,
+  startupMemoryWaitLabel,
   visibleAlertFailure,
   visibleStatusNotice,
 } from "./codingWorkbenchLabels";
@@ -3832,39 +3837,42 @@ function RecoveryPanel({
   state,
   taskIntent,
   actions,
-  expectedRoot,
-  onNewTask,
-  newTaskPending,
-  anyToolStarted: toolStarted,
-  composerHandle,
+  ...presentation
 }: RecoveryPanelProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const titleId = useId();
   const snapshot = state.run.value;
+  const busy = state.mutation.status === "pending";
+  const retryPending = busy && state.mutation.kind === "retry";
+  const { retryButton, cancelRetry } = useRecoveryRetryControls(retryPending, actions.cancelStart);
   if (snapshot?.state !== "recovery-required") return null;
   const acknowledged = snapshot.recoveryAcknowledged === true;
   const intentEmpty = taskIntent.trim().length === 0;
-  const busy = state.mutation.status === "pending";
-  const retryPending = busy && state.mutation.kind === "retry";
   return (
     <section className={cx(styles.card, styles.recovery)} aria-labelledby={titleId}>
       <PanelTitle eyebrow={t("codingWorkbench.recovery.eyebrow")} id={titleId}>
         {t("codingWorkbench.recovery.title")}
       </PanelTitle>
-      <RecoverySummary titleId={titleId} toolStarted={toolStarted} retryPending={retryPending} />
       <RecoveryButtons
         actions={actions}
         acknowledged={acknowledged}
         busy={busy}
+        retryButton={retryButton}
         retryDisabled={busy || !state.canRetry || intentEmpty}
         retryIntent={taskIntent}
-        expectedRoot={expectedRoot}
-        composerHandle={composerHandle}
+        expectedRoot={presentation.expectedRoot}
+        composerHandle={presentation.composerHandle}
       />
-      <RecoveryNextAction
-        cancelRetry={retryPending ? actions.cancelStart : undefined}
-        onNewTask={onNewTask}
-        newTaskDisabled={busy || newTaskPending}
+      <RecoveryTaskActions
+        cancelRetry={cancelRetry}
+        onNewTask={presentation.onNewTask}
+        newTaskDisabled={busy || presentation.newTaskPending}
+      />
+      <RecoverySummary
+        titleId={titleId}
+        toolStarted={presentation.anyToolStarted}
+        retryPending={retryPending}
+        memoryWait={snapshot.startupMemoryWait}
       />
       {acknowledged && intentEmpty ? (
         <p className={styles.summary}>{t("codingWorkbench.recovery.retryHint")}</p>
@@ -3874,14 +3882,37 @@ function RecoveryPanel({
   );
 }
 
+function useRecoveryRetryControls(
+  retryPending: boolean,
+  cancelStart: () => void,
+): {
+  readonly retryButton: RefObject<HTMLButtonElement | null>;
+  readonly cancelRetry: (() => void) | undefined;
+} {
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (retryPending || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    retryButton.current?.focus();
+  }, [retryPending]);
+  const cancelRetry = (): void => {
+    restoreFocus.current = true;
+    cancelStart();
+  };
+  return { retryButton, cancelRetry: retryPending ? cancelRetry : undefined };
+}
+
 function RecoverySummary({
   titleId,
   toolStarted,
   retryPending,
+  memoryWait,
 }: {
   readonly titleId: string;
   readonly toolStarted: boolean | undefined;
   readonly retryPending: boolean;
+  readonly memoryWait: CodingWorkbenchStartupMemoryWaitReason | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const summary =
@@ -3890,12 +3921,14 @@ function RecoverySummary({
       : "codingWorkbench.recovery.summary";
   return (
     <output className={styles.summary} aria-atomic="true" aria-labelledby={titleId}>
-      {t(retryPending ? "codingWorkbench.recovery.retryPending" : summary)}
+      {retryPending
+        ? (startupMemoryWaitLabel(memoryWait, t) ?? t("codingWorkbench.recovery.retryPending"))
+        : t(summary)}
     </output>
   );
 }
 
-function RecoveryNextAction({
+function RecoveryTaskActions({
   cancelRetry,
   onNewTask,
   newTaskDisabled,
@@ -3906,18 +3939,35 @@ function RecoveryNextAction({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
-    <button
-      className={styles.button}
-      type="button"
-      disabled={cancelRetry === undefined && newTaskDisabled}
-      onClick={cancelRetry ?? onNewTask}
-    >
-      {t(
-        cancelRetry === undefined
-          ? "codingWorkbench.recovery.newTask"
-          : "codingWorkbench.recovery.cancelRetry",
-      )}
-    </button>
+    <>
+      <button
+        className={styles.button}
+        type="button"
+        disabled={newTaskDisabled}
+        onClick={onNewTask}
+      >
+        {t("codingWorkbench.recovery.newTask")}
+      </button>
+      {/* Keep the cancel hit area after it disappears. A repeated click leaves focus on Retry. */}
+      <span
+        className={styles.recoveryCancelSlot}
+        onPointerDown={(event) => {
+          if (cancelRetry === undefined) event.preventDefault();
+        }}
+      >
+        <button
+          className={cx(
+            styles.button,
+            cancelRetry === undefined && styles.recoveryCancelUnavailable,
+          )}
+          type="button"
+          disabled={cancelRetry === undefined}
+          onClick={cancelRetry}
+        >
+          {t("codingWorkbench.recovery.cancelRetry")}
+        </button>
+      </span>
+    </>
   );
 }
 
@@ -3936,6 +3986,7 @@ function RecoveryButtons({
   actions,
   acknowledged,
   busy,
+  retryButton,
   retryDisabled,
   retryIntent,
   expectedRoot,
@@ -3945,39 +3996,37 @@ function RecoveryButtons({
   readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
   readonly acknowledged: boolean;
   readonly busy: boolean;
+  readonly retryButton: RefObject<HTMLButtonElement | null>;
   readonly retryDisabled: boolean;
   readonly retryIntent: string;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  return (
-    <>
-      {acknowledged ? (
-        <button
-          className={cx(styles.button, styles.buttonPrimary)}
-          type="button"
-          disabled={retryDisabled || expectedRoot === null}
-          aria-busy={busy}
-          onClick={() => {
-            if (expectedRoot === null) return;
-            // The retry sends the draft the composer shows, with its `@` files and added files.
-            const composer = composerHandle?.current;
-            const references = composer ? composer.retryReferences() : [];
-            if (references !== undefined) void actions.retry(retryIntent, expectedRoot, references);
-          }}
-        >
-          {t("codingWorkbench.recovery.retry")}
-        </button>
-      ) : (
-        <button
-          className={styles.button}
-          type="button"
-          disabled={busy}
-          aria-busy={busy}
-          onClick={() => void actions.acknowledgeRecovery()}
-        >
-          {t("codingWorkbench.recovery.acknowledge")}
-        </button>
-      )}
-    </>
+  return acknowledged ? (
+    <button
+      ref={retryButton}
+      className={cx(styles.button, styles.buttonPrimary)}
+      type="button"
+      disabled={retryDisabled || expectedRoot === null}
+      aria-busy={busy}
+      onClick={() => {
+        if (expectedRoot === null) return;
+        // The retry sends the draft the composer shows, with its `@` files and added files.
+        const composer = composerHandle?.current;
+        const references = composer ? composer.retryReferences() : [];
+        if (references !== undefined) void actions.retry(retryIntent, expectedRoot, references);
+      }}
+    >
+      {t("codingWorkbench.recovery.retry")}
+    </button>
+  ) : (
+    <button
+      className={styles.button}
+      type="button"
+      disabled={busy}
+      aria-busy={busy}
+      onClick={() => void actions.acknowledgeRecovery()}
+    >
+      {t("codingWorkbench.recovery.acknowledge")}
+    </button>
   );
 }

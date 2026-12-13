@@ -116,6 +116,29 @@ describe("CodingWorkbenchRunStatus", () => {
     vi.useRealTimers();
   });
 
+  it("announces why Start is waiting and removes the reason when startup resumes", () => {
+    const queued = runState(snapshot("starting", { startupMemoryWait: "memory-pressure" }), []);
+    const mutation = {
+      status: "pending",
+      kind: "start",
+      requestId: "start-1",
+      error: null,
+    } as const;
+    const view = render(
+      <CodingWorkbenchRunStatus
+        state={{ ...queued, mutation }}
+        researchGrant={null}
+        phase={null}
+        starting
+      />,
+    );
+    const announcement = screen.getByTestId("coding-runtime-announcement");
+    expect(announcement).toHaveTextContent("Waiting for more free memory");
+
+    view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);
+    expect(announcement).not.toHaveTextContent("Waiting for more free memory");
+  });
+
   it("records human readiness disclosure activation without publishing its facts", () => {
     const writer = vi.fn<ClientDiagnosticWriter>();
     setClientDiagnosticWriter(writer);

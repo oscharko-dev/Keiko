@@ -491,10 +491,15 @@ export function getCodingWorkbenchRuntimeReadiness(
 
 export function getCodingWorkbenchRuntimeStatus(
   workbenchSlot?: number,
+  admissionRequestId?: string,
 ): Promise<CodingWorkbenchRuntimeSnapshot> {
+  const query =
+    admissionRequestId === undefined
+      ? ""
+      : `?${new URLSearchParams({ admission: admissionRequestId }).toString()}`;
   return sendRuntimeRequest("status", undefined, (signal, correlationId) =>
     bffFetchJson(
-      `${RUNTIME_ROOT}/status`,
+      `${RUNTIME_ROOT}/status${query}`,
       withWorkbenchSlot({ cache: "no-store", signal }, workbenchSlot),
       { validator: snapshotValidator, correlationId },
     ),

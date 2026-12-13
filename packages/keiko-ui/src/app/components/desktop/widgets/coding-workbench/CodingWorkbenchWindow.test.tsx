@@ -4735,6 +4735,26 @@ describe("CodingWorkbenchWindow", () => {
       expect(screen.getByText(/does not know whether the last action went through/)).toBeVisible();
     });
 
+    it("explains an unavailable host-memory reading while Retry waits", async () => {
+      const state = recoveryState(true);
+      if (state.run.value === null) throw new Error("expected recovery status");
+      renderWorkbench({
+        ...state,
+        run: {
+          ...state.run,
+          value: { ...state.run.value, startupMemoryWait: "observation-unavailable" },
+        },
+        mutation: { status: "pending", kind: "retry", requestId: "retry-1", error: null },
+      });
+
+      const panel = screen.getByRole("region", { name: "Reconcile before retrying" });
+      expect(
+        within(panel).getByRole("status", { name: "Reconcile before retrying" }),
+      ).toHaveTextContent("Available memory could not be measured. Waiting to retry.");
+      expect(within(panel).getByRole("button", { name: "Cancel retry" })).toBeEnabled();
+      expect(await axe(document.body)).toHaveNoViolations();
+    });
+
     // U-22a: the card claimed the last action may have gone through even when the run never started
     // a tool. The activity feed says so; when it cannot, the fail-safe wording stays.
     function recoveryFeed(
@@ -4880,6 +4900,8 @@ describe("CodingWorkbenchWindow", () => {
         .mockReturnValueOnce(abandoned.response)
         .mockReturnValueOnce(admitted.response);
       const stop = vi.spyOn(runtimeApi, "stopCodingWorkbenchRuntime");
+      const newTask = vi.fn(() => Promise.resolve());
+      taskSessionHookMock.mockReturnValue({ ...defaultTaskSession(), newTask });
       const base = actions();
       runtimeHookMock.mockImplementation(
         function useRetryRuntime(): UseCodingWorkbenchRuntimeResult {
@@ -4921,9 +4943,11 @@ describe("CodingWorkbenchWindow", () => {
         expect(screen.getAllByRole("button", { name: copy.cancel })).toEqual([cancel]);
         expect(cancel).toHaveTextContent(copy.cancel);
         expect(await axe(document.body)).toHaveNoViolations();
-        await user.click(cancel);
+        await user.dblClick(cancel);
         expect(retry.mock.calls[0]?.[2]?.aborted).toBe(true);
         expect(stop).not.toHaveBeenCalled();
+        expect(newTask).not.toHaveBeenCalled();
+        expect(screen.getByLabelText(copy.instructions)).toHaveValue("Run the checks");
 
         const successor = snapshot({ state: "running", runId: "run-2", revision: 2 });
         await act(() => {
@@ -4933,6 +4957,7 @@ describe("CodingWorkbenchWindow", () => {
         expect(within(card).queryByText(copy.status)).not.toBeInTheDocument();
         const retryButton = within(card).getByRole("button", { name: copy.retry });
         expect(retryButton).toBeEnabled();
+        expect(retryButton).toHaveFocus();
         await user.click(retryButton);
         await waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
         await act(() => {

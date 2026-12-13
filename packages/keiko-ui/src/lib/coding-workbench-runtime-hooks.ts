@@ -53,6 +53,7 @@ import {
 import { requestGatewayModelCatalogRefresh } from "@/app/components/desktop/widgets/shared/gatewaySetupBus";
 import {
   codingWorkbenchSourceFromManaged,
+  pendingCodingWorkbenchAdmission,
   type CodingWorkbenchMutationKind,
   type CodingWorkbenchRuntimeState,
   type CodingWorkbenchRuntimeStateAction,
@@ -398,6 +399,7 @@ function useRuntimeRefresh(
 function useRunRefresh(
   runSequence: RefObject<number>,
   runRefresh: RefObject<Promise<boolean> | null>,
+  stateRef: RefObject<CodingWorkbenchRuntimeState>,
   dispatch: RuntimeDispatch,
 ): (quiet?: boolean) => Promise<boolean> {
   const workbenchSlot = useWorkbenchSlot();
@@ -421,7 +423,12 @@ function useRunRefresh(
           runSequence.current += 1;
           admitted =
             await /* NOSONAR typescript:S9382 -- coalesced re-reads run one after another by design. */ readRun(
-              { sequence: runSequence.current, quiet: quietRead.current, workbenchSlot },
+              {
+                sequence: runSequence.current,
+                quiet: quietRead.current,
+                workbenchSlot,
+                admissionRequestId: pendingCodingWorkbenchAdmission(stateRef.current.mutation),
+              },
               runSequence,
               dispatch,
             );
@@ -434,22 +441,33 @@ function useRunRefresh(
       });
       return pending;
     },
-    [dispatch, runRefresh, runSequence, workbenchSlot],
+    [dispatch, runRefresh, runSequence, stateRef, workbenchSlot],
   );
 }
 
 // A quiet read is the background re-read when the person returns to the window: its failure is
 // recorded but never replaces what the window already shows with an error banner (U-14).
 async function readRun(
-  read: { readonly sequence: number; readonly quiet: boolean; readonly workbenchSlot: number },
+  read: {
+    readonly sequence: number;
+    readonly quiet: boolean;
+    readonly workbenchSlot: number;
+    readonly admissionRequestId: string | undefined;
+  },
   runSequence: RefObject<number>,
   dispatch: RuntimeDispatch,
 ): Promise<boolean> {
-  const { sequence, quiet } = read;
+  const { sequence, quiet, admissionRequestId } = read;
   try {
-    const snapshot = await getCodingWorkbenchRuntimeStatus(read.workbenchSlot);
+    const snapshot = await (admissionRequestId === undefined
+      ? getCodingWorkbenchRuntimeStatus(read.workbenchSlot)
+      : getCodingWorkbenchRuntimeStatus(read.workbenchSlot, admissionRequestId));
     if (runSequence.current !== sequence) return false;
-    dispatch({ kind: "run-set", snapshot });
+    dispatch({
+      kind: "run-set",
+      snapshot,
+      ...(admissionRequestId === undefined ? {} : { admissionRequestId }),
+    });
     return true;
   } catch (error) {
     if (runSequence.current !== sequence) return false;
@@ -484,7 +502,7 @@ export function useCodingWorkbenchRuntimeResources(
   const refreshSource = useSourceRefresh(sequences.source, stateRef, dispatch);
   const prepareCodexSetup = useCodexSetup(dispatch, refreshProfile);
   const refreshRuntime = useRuntimeRefresh(sequences.runtime, stateRef, dispatch);
-  const readRunState = useRunRefresh(sequences.run, sequences.runRefresh, dispatch);
+  const readRunState = useRunRefresh(sequences.run, sequences.runRefresh, stateRef, dispatch);
   const refreshRun = useCallback(
     async (quiet = false): Promise<void> => {
       await readRunState(quiet);

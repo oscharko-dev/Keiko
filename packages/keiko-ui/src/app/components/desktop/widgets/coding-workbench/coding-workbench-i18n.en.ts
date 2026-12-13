@@ -1167,6 +1167,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The approval no longer matches this proposal. Request a fresh review.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
+  "codingWorkbench.commitResult.reason.checkout-busy":
+    "Another Coding run or Git operation is using this checkout. Finish it or acknowledge its recovery, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Run the required verification before proposing this commit.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1390,6 +1392,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.cancelled": "Stopped",
   "codingWorkbench.runState.taken-over": "Taken over",
   "codingWorkbench.runState.recovery-required": "Recovery required",
+  "codingWorkbench.runStatus.memoryWait.memory-pressure": "Waiting for more free memory.",
+  "codingWorkbench.runStatus.memoryWait.in-flight-starts":
+    "Waiting for other runs to finish starting.",
+  "codingWorkbench.runStatus.memoryWait.observation-unavailable":
+    "Available memory could not be measured. Waiting to retry.",
   "codingWorkbench.runStatus.elapsed": "Elapsed {duration}",
   "codingWorkbench.runStatus.duration": "Took {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",

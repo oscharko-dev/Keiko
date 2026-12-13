@@ -1205,6 +1205,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Freigabe passt nicht mehr zu diesem Vorschlag. Fordere eine neue Prüfung an.",
   "codingWorkbench.commitResult.reason.authority-denied":
     "Die aktuelle Berechtigung erlaubt diesen Commit nicht.",
+  "codingWorkbench.commitResult.reason.checkout-busy":
+    "Ein anderer Coding-Lauf oder Git-Vorgang verwendet diesen Checkout. Beende ihn oder bestätige seine Wiederherstellung und versuche denselben Commit erneut.",
   "codingWorkbench.commitResult.reason.verification-missing":
     "Führe die erforderliche Verifizierung aus, bevor du diesen Commit vorschlägst.",
   "codingWorkbench.commitResult.reason.buffers-dirty":
@@ -1438,6 +1440,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runState.cancelled": "Angehalten",
   "codingWorkbench.runState.taken-over": "Übernommen",
   "codingWorkbench.runState.recovery-required": "Wiederherstellung erforderlich",
+  "codingWorkbench.runStatus.memoryWait.memory-pressure": "Wartet auf mehr freien Arbeitsspeicher.",
+  "codingWorkbench.runStatus.memoryWait.in-flight-starts":
+    "Wartet, bis die anderen Läufe gestartet sind.",
+  "codingWorkbench.runStatus.memoryWait.observation-unavailable":
+    "Der freie Arbeitsspeicher konnte nicht ermittelt werden. Die Messung wird wiederholt.",
   "codingWorkbench.runStatus.elapsed": "Läuft seit {duration}",
   "codingWorkbench.runStatus.duration": "Dauer {duration}",
   "codingWorkbench.runStatus.duration.seconds": "{seconds} s",

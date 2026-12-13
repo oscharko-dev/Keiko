@@ -1,4 +1,5 @@
 import { gatewayVerificationContradictsReadiness } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
+import type { CodingWorkbenchStartupMemoryWaitReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type {
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchMode,
@@ -225,6 +226,21 @@ function phaseAnnouncement(
   return withClosingPunctuation(t(`codingWorkbench.runStatus.phase.${phase}`));
 }
 
+export function startupMemoryWaitLabel(
+  reason: CodingWorkbenchStartupMemoryWaitReason | undefined,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  return reason === undefined ? undefined : t(`codingWorkbench.runStatus.memoryWait.${reason}`);
+}
+
+function startMemoryAnnouncement(
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (state.mutation.status !== "pending" || state.mutation.kind !== "start") return "";
+  return startupMemoryWaitLabel(state.run.value?.startupMemoryWait, t) ?? "";
+}
+
 /**
  * What the run itself is doing, for the live run status region: its state, its phase
  * when that is one the operator must hear (`runPhaseIsAnnounced`: a model gateway that is being
@@ -251,6 +267,7 @@ export function runStatusAnnouncement(
       : "";
   return joinedAnnouncements([
     runAnnouncement(state, t, awaits),
+    startMemoryAnnouncement(state, t),
     phaseAnnouncement(phase, t),
     recovery,
     researchAnnouncement(researchGrant, t),
