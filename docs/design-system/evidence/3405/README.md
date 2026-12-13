@@ -1382,3 +1382,10 @@ guide. The nine Chromium cases passed in the Linux gates image with Node 26.13.1
 were renewed from a clean clone of `0d0410a8c`, which also holds the wrapping Settings tabs. A pixel
 comparison of the 14 captures with the committed ones showed no visible change, so the committed
 ones were kept.
+
+## Window help merged with the parallel Workbenches — 2026-12-13 (#4656)
+
+The window help branch was merged with `dev` after #4681; the suite now uses the paired browser
+configuration of #4681. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
+The three records were renewed from a clean clone of `ed064b61c`. A pixel comparison of the 14
+captures with the committed ones showed no visible change, so the committed ones were kept.

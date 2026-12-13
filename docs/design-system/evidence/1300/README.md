@@ -869,3 +869,10 @@ producer changed. The checked-in PNGs retain their original capture provenance.
 All four original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of
 the signed head the records name, after the help answers were merged with the wrapping Settings
 tabs. No fixture or producer changed. The checked-in PNGs retain their original capture provenance.
+
+## Window help merged with the parallel Workbenches — 2026-12-13 (#4656)
+
+The window help branch was merged with `dev` after #4681, so `globals.css` and `package.json` now
+carry the changes of both. All four original producers passed in the Linux gates image (Node 26.13.1)
+on a clean checkout of the signed head the records name. No fixture or producer changed. The
+checked-in PNGs are those of #4681 and predate the help button.
