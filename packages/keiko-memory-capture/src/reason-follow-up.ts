@@ -16,7 +16,7 @@
 //
 // The person's words are read as tokens against closed word lists, so every check is linear.
 
-import { statesChoice } from "./decision-text.js";
+import { choicesIn, decisionClauses, statesChoice } from "./decision-text.js";
 import type { KnownFact } from "./fact-relation.js";
 import { isNegated } from "./fact-text.js";
 
@@ -308,10 +308,47 @@ function statesWhole(earlier: string, body: string): boolean {
   return false;
 }
 
+// The anchors a learned decision is found by in the person's words: the words it was learned from,
+// then its own wording.
+function anchorsOf(fact: KnownFact): readonly string[] {
+  return [fact.evidence, fact.body]
+    .map((text) => folded(text ?? ""))
+    .filter((text) => text.length > 0);
+}
+
+function statesFact(text: string, fact: KnownFact): boolean {
+  return anchorsOf(fact).some((anchor) => statesWhole(text, anchor));
+}
+
+// The parts of a message in which a choice may stand: its sentences, split where a further choice
+// opens ("I chose cork for the walls, and I picked oak for the floor").
+function choiceClausesOf(text: string): readonly string[] {
+  return text
+    .split(/[.!?;\n]+/u)
+    .flatMap((sentence) => decisionClauses(sentence))
+    .map((clause) => folded(clause))
+    .filter((clause) => clause.length > 0);
+}
+
+// The message states no choice besides the decision's: no clause apart from the decision's states
+// a choice, and the decision's clause states at most one ("I chose cork for the walls and oak for the
+// floor" states two). Where the decision's words reach over several clauses, the whole message may
+// state only one.
+function statesOnlyChoiceOf(clauses: readonly string[], fact: KnownFact): boolean {
+  const counts = clauses.map((clause) => choicesIn(clause));
+  const own = clauses.findIndex((clause) => statesFact(clause, fact));
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  if (own < 0) return total <= 1;
+  const ownCount = counts[own] ?? 0;
+  return ownCount <= 1 && total === ownCount;
+}
+
 /**
  * The one learned decision the person stated in their previous message, which a reason-only message
- * explains. Undefined when that message states none of them or several, or takes something back, so
- * a reason is never tied to a decision the person may not have meant.
+ * explains. The message must state no choice besides that decision, so a reason is never tied to a stored
+ * decision while the person may have meant another choice they made beside it; and that choice must
+ * be exactly one learned decision Keiko may change. Undefined otherwise, or when the message takes
+ * something back.
  */
 export function decisionStatedBefore(
   known: readonly KnownFact[],
@@ -320,25 +357,23 @@ export function decisionStatedBefore(
   if (previousUserText === undefined || takesBack(previousUserText)) return undefined;
   const earlier = folded(previousUserText);
   const stated = known.filter(
-    (fact) =>
-      fact.type === "decision" &&
-      fact.fixed !== true &&
-      folded(fact.body).length > 0 &&
-      statesWhole(earlier, folded(fact.body)),
+    (fact) => fact.type === "decision" && fact.fixed !== true && statesFact(earlier, fact),
   );
-  return stated.length === 1 ? stated[0] : undefined;
+  const [decision] = stated;
+  if (stated.length !== 1 || decision === undefined) return undefined;
+  return statesOnlyChoiceOf(choiceClausesOf(previousUserText), decision) ? decision : undefined;
 }
 
 // The words that only say a choice is made or holds: "I chose", "I keep", "I am sticking with",
 // "Ich wähle", "Ich bleibe bei", "Ich habe mich … entschieden", "nach wie vor". Two statements that
 // differ only in these words state one decision; every other word must be the same, in order.
 const DECISION_FRAME = wordSet(
-  "i i'm i'll am will ich still also now to on for with",
-  "keep keeping kept stick sticking stuck stay staying stayed remain remaining continue continuing",
+  "i i'm i'll am will ich still also now to on for with at as als auf",
+  "keep keeps keeping kept sticks stays remains stick sticking stuck stay staying stayed remain remaining continue continuing",
   "go going went chose choose chosen choosing decide decided opt opted pick picked select selected",
   "settle settled",
   "wähle wählte gewählt entscheide entschied entschieden beschlossen mich habe hab für",
-  "bleibe bleiben blieb bei dabei behalte behalten nehme nahm weiterhin immer noch nach wie vor auch",
+  "bleibe bleiben blieb bei dabei behalte behält behalten nehme nahm weiterhin immer noch nach wie vor auch",
 );
 
 // A negation or a near miss: "I don't keep", "I no longer keep", "I almost kept", "keinen Kork".
@@ -352,19 +387,97 @@ function negates(words: readonly string[]): boolean {
   );
 }
 
+// The verb a decision is made about is part of the frame too: "decided to set", "chose to use",
+// "beschlossen, … zu setzen". It sits after "decided to" or forms the "zu" infinitive of a German
+// decision.
+const DECIDING_VERBS = wordSet("decide decided decides chose choose opted opt");
+const GERMAN_DECIDING_VERBS = wordSet(
+  "entschieden entscheide entschied beschlossen beschließe beschloss",
+);
+
+function framedPositions(words: readonly string[]): ReadonlySet<number> {
+  const framed = new Set<number>();
+  const german = words.some((word) => GERMAN_DECIDING_VERBS.has(word));
+  for (const [index, word] of words.entries()) {
+    if (DECIDING_VERBS.has(word) && words[index + 1] === "to") framed.add(index + 1).add(index + 2);
+    if (german && word === "zu" && words[index + 1]?.endsWith("n") === true) {
+      framed.add(index).add(index + 1);
+    }
+  }
+  return framed;
+}
+
+// The words of a statement that say what was decided, without the verb of the decision frame.
+function unframedWords(text: string): readonly string[] {
+  const words = wordsOf(text);
+  const framed = framedPositions(words);
+  return words.filter((_word, index) => !framed.has(index));
+}
+
+function withoutFrame(words: readonly string[]): readonly string[] {
+  return words.filter((word) => !DECISION_FRAME.has(word));
+}
+
+// The word that joins what a decision is about to its value or purpose: "set the review interval
+// to two weeks", "cork for the walls", "das Intervall auf zwei Wochen".
+const HEAD_JOINS = wordSet("to at as on for als auf für");
+
+// What a decision is about, before its value or purpose: "the review interval" of "I decided to
+// set the review interval to two weeks", "cork" of "I chose cork for the walls". Empty when the
+// decision has no such join.
+function headOf(words: readonly string[]): readonly string[] {
+  const first = words.findIndex((word) => !DECISION_FRAME.has(word));
+  if (first < 0) return [];
+  const join = words.findIndex((word, index) => index > first && HEAD_JOINS.has(word));
+  return join < 0 ? [] : withoutFrame(words.slice(first, join));
+}
+
+function sameWords(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((word, index) => word === b[index]);
+}
+
+// The statement names only what the decision is about and leaves out its value or purpose: "I
+// keep the review interval" for "I decided to set the review interval to two weeks". It adds no
+// word of its own, and names more than pronouns and articles.
+function namesHeadOf(stated: readonly string[], storedWords: readonly string[]): boolean {
+  return (
+    stated.some((word) => !FUNCTION_WORDS.has(word)) &&
+    sameWords(withoutArticles(stated), withoutArticles(headOf(storedWords)))
+  );
+}
+
+// An article names nothing of its own: "I keep cork" names the head of "I chose the cork for …".
+const ARTICLES = wordSet("a an the der die das den dem des ein eine einen einem einer eines");
+
+function withoutArticles(words: readonly string[]): readonly string[] {
+  return words.filter((word) => !ARTICLES.has(word));
+}
+
 /**
  * Whether a statement says a stored decision again in other words: the same option and purpose,
- * in the same order, no negation or near miss, and nothing else.
+ * in the same order, or only what the decision is about without its value or purpose; no negation
+ * or near miss, and nothing else. Several decisions a statement may name stay apart through
+ * {@link decisionRestatedBy}.
  */
 export function restatesDecision(statement: string, decision: string): boolean {
   const statementWords = wordsOf(statement);
   if (negates(statementWords) || isNegated(statement)) return false;
-  const stated = statementWords.filter((word) => !DECISION_FRAME.has(word));
-  const stored = wordsOf(decision).filter((word) => !DECISION_FRAME.has(word));
+  const stated = withoutFrame(unframedWords(statement));
+  const storedWords = unframedWords(decision);
+  if (stated.length === 0) return false;
   return (
-    stated.length > 0 &&
-    stated.length === stored.length &&
-    stated.every((word, index) => word === stored[index])
+    sameWords(withoutArticles(stated), withoutArticles(withoutFrame(storedWords))) ||
+    namesHeadOf(stated, storedWords)
+  );
+}
+
+/**
+ * Whether a statement says a learned decision again, in the words Keiko stored it in or in the
+ * person's own words it was learned from.
+ */
+export function restatesKnownDecision(statement: string, fact: KnownFact): boolean {
+  return [fact.body, fact.evidence].some(
+    (text) => text !== undefined && restatesDecision(statement, text),
   );
 }
 
@@ -375,7 +488,7 @@ export function decisionRestatedBy(
 ): KnownFact | undefined {
   const restated = known.filter(
     (fact) =>
-      fact.type === "decision" && fact.fixed !== true && restatesDecision(statement, fact.body),
+      fact.type === "decision" && fact.fixed !== true && restatesKnownDecision(statement, fact),
   );
   return restated.length === 1 ? restated[0] : undefined;
 }

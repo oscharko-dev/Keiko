@@ -463,12 +463,17 @@ export function statesChoice(clause: string): boolean {
   return ENGLISH_CHOICE_VERB_RE.test(clause) || GERMAN_CHOICE_VERB_RE.test(clause);
 }
 
-// A choice that nearly happened chose nothing: "I almost chose cork", "Ich habe mich beinahe für
-// Kork entschieden", "… für Kork fast schon entschieden". A near-miss word bends the verb right after
-// it, or, before the "für" or "dafür" of a reflexive choice ("… mich fast für Kork …"), the verb of
-// that choice. Elsewhere it belongs to the option ("die fast neuen Möbel"), a habit ("almost always")
-// or a purpose ("…, fast für alle Räume"). A clause is a near miss only when every choice it states
-// is bent, so "I almost chose cork, but in the end I chose wool" still chose wool.
+// A choice that nearly happened chose nothing: "I almost chose cork", "Ich habe beinahe Kork
+// gewählt", "Ich habe mich fast schon fest für Kork entschieden". A near-miss word reaches over the
+// rest of its clause to the choice verb, whatever qualifies the choice or names the option on the
+// way ("almost firmly chose", "fast schon fest für Kork"); before the "für" or "dafür" of a
+// reflexive choice ("… mich fast für Kork …") it bends the verb of that choice. It never reaches
+// past a clause break, a conjunction or a subject. Inside a noun phrase, after an article or a
+// preposition with nothing but lowercase words between, it describes an option ("die fast neuen
+// Möbel", "für fast neue Möbel", "an almost new desk"); before a quantity or frequency it says how
+// often or how much ("almost always", "fast schon immer", "fast für alle Räume"). A clause is a near
+// miss only when every choice it states is bent, so "I almost chose cork, but in the end I chose
+// wool" still chose wool. Every scan below is one pass over the clause.
 const NEAR_MISS_WORDS: ReadonlySet<string> = new Set([
   "almost",
   "nearly",
@@ -477,85 +482,241 @@ const NEAR_MISS_WORDS: ReadonlySet<string> = new Set([
   "fast",
   "nahezu",
 ]);
-// Words that may stand between the near-miss word and what it bends: an auxiliary, or a qualifier
-// of the choice itself ("fast endgültig", "almost definitely").
-const NEAR_MISS_FILLERS: ReadonlySet<string> = new Set([
-  "have",
-  "had",
-  "schon",
-  "already",
-  "completely",
-  "definitely",
-  "entirely",
-  "finally",
-  "fully",
-  "really",
-  "definitiv",
-  "endgültig",
-  "ganz",
-  "komplett",
-  "sicher",
-  "wirklich",
-]);
 const REFLEXIVE_OPTION_WORDS: ReadonlySet<string> = new Set(["für", "fuer", "dafür", "dafuer"]);
 const CHOICE_PHRASES: ReadonlySet<string> = new Set(["went with", "went for", "settled on"]);
 // How far "mich" may stand before the near-miss word ("mich in diesem Projekt fast für").
 const REFLEXIVE_REACH = 4;
 
-function choiceVerbAt(words: readonly string[], index: number): boolean {
-  const word = words[index] ?? "";
-  return statesChoice(word) || CHOICE_PHRASES.has(`${word} ${words[index + 1] ?? ""}`);
+function closedClass(...lines: readonly string[]): ReadonlySet<string> {
+  return new Set(lines.join(" ").split(" "));
 }
 
-function afterFillers(words: readonly string[], index: number): number {
-  let next = index + 1;
-  while (NEAR_MISS_FILLERS.has(words[next] ?? "")) next += 1;
+// Closed word classes only, so no open list of qualifiers decides what a near-miss word reaches.
+const CLAUSE_JOINS = closedClass(
+  "and or but then when while because so that und oder aber sondern dann als wenn weil dass denn ob",
+);
+const SUBJECTS = closedClass("i we you he she they it ich wir du ihr er sie es man");
+const NOUN_PHRASE_OPENERS = closedClass(
+  "a an the this these those my our your his her their its",
+  "der die das den dem des ein eine einen einem einer eines mein meine meinen meinem unser unsere",
+  "dies diese diesen diesem dieser dieses",
+  "for with of in at on für fuer mit von im an am auf zum zur",
+);
+const QUANTITIES = closedClass(
+  "all always any each ever every everything everywhere never none nothing only twice",
+  "alle allen aller alles immer jede jedem jeden jeder jedes jedesmal nie niemals nichts nur stets",
+  "überall",
+);
+
+interface ClauseWord {
+  readonly word: string;
+  readonly breaksClause: boolean;
+  readonly capitalized: boolean;
+}
+
+function clauseWordsOf(clause: string): readonly ClauseWord[] {
+  return Array.from(clause.matchAll(/[\p{L}\p{N}-]+|[,;:–—]/gu), ([token]) => {
+    const word = token.toLowerCase();
+    return {
+      word,
+      breaksClause: !/\p{L}|\p{N}/u.test(token) || CLAUSE_JOINS.has(word),
+      capitalized: token !== word,
+    };
+  });
+}
+
+function choiceVerbAt(words: readonly ClauseWord[], index: number): boolean {
+  const word = words[index]?.word ?? "";
+  return statesChoice(word) || CHOICE_PHRASES.has(`${word} ${words[index + 1]?.word ?? ""}`);
+}
+
+// For each position, the next position at or after it where a kind of word stands, or the
+// clause's length: one pass from the end.
+function nextWhere(words: readonly ClauseWord[], test: (index: number) => boolean): number[] {
+  const next = new Array<number>(words.length + 1).fill(words.length);
+  for (let index = words.length - 1; index >= 0; index -= 1) {
+    next[index] = test(index) ? index : (next[index + 1] ?? words.length);
+  }
   return next;
 }
 
-// Where "mich" stands close before the near-miss word with no "für" between, or -1.
-function reflexiveBefore(words: readonly string[], index: number): number {
-  const from = Math.max(0, index - REFLEXIVE_REACH);
-  const mich = words.lastIndexOf("mich", index - 1);
-  if (mich < from) return -1;
-  return words.slice(mich, index).some((word) => REFLEXIVE_OPTION_WORDS.has(word)) ? -1 : mich;
+// For each position, whether it stands inside a noun phrase: after an article or a preposition with
+// only lowercase words between. One pass from the start.
+function insideNounPhrase(words: readonly ClauseWord[], verbs: ReadonlySet<number>): boolean[] {
+  const inside: boolean[] = [];
+  let open = false;
+  for (const [index, { word, breaksClause, capitalized }] of words.entries()) {
+    inside.push(open);
+    if (NOUN_PHRASE_OPENERS.has(word)) open = true;
+    else if (breaksClause || capitalized || SUBJECTS.has(word) || verbs.has(index)) open = false;
+  }
+  return inside;
+}
+
+interface ClauseScan {
+  readonly words: readonly ClauseWord[];
+  readonly verbs: ReadonlySet<number>;
+  readonly nextVerb: readonly number[];
+  readonly nextBreak: readonly number[];
+  readonly nextStop: readonly number[];
+  readonly nextQuantity: readonly number[];
+  readonly nextNounStart: readonly number[];
+  readonly nextOption: readonly number[];
+  readonly inNounPhrase: readonly boolean[];
+}
+
+function scanClause(clause: string): ClauseScan {
+  const words = clauseWordsOf(clause);
+  const verbs = new Set(
+    words.flatMap((_word, index) => (choiceVerbAt(words, index) ? [index] : [])),
+  );
+  const at = (index: number): ClauseWord | undefined => words[index];
+  return {
+    words,
+    verbs,
+    nextVerb: nextWhere(words, (index) => verbs.has(index)),
+    nextBreak: nextWhere(words, (index) => at(index)?.breaksClause === true),
+    nextStop: nextWhere(
+      words,
+      (index) => at(index)?.breaksClause === true || SUBJECTS.has(at(index)?.word ?? ""),
+    ),
+    nextQuantity: nextWhere(words, (index) => QUANTITIES.has(at(index)?.word ?? "")),
+    nextNounStart: nextWhere(
+      words,
+      (index) => NOUN_PHRASE_OPENERS.has(at(index)?.word ?? "") || at(index)?.capitalized === true,
+    ),
+    nextOption: nextWhere(words, (index) => REFLEXIVE_OPTION_WORDS.has(at(index)?.word ?? "")),
+    inNounPhrase: insideNounPhrase(words, verbs),
+  };
+}
+
+function nextAfter(next: readonly number[], index: number): number {
+  return next[index + 1] ?? Number.MAX_SAFE_INTEGER;
+}
+
+// Where a quantity or frequency stands after the near-miss word and before any option it names
+// ("fast schon immer für Tee", "Fast habe ich immer Kork gewählt"), or past the clause's end. A
+// quantity inside the option ("Fast habe ich Kork für alle Räume gewählt") says nothing of how near
+// the choice was.
+function quantityAfter(scan: ClauseScan, index: number): number {
+  const quantity = nextAfter(scan.nextQuantity, index);
+  return quantity < nextAfter(scan.nextNounStart, index) ? quantity : Number.MAX_SAFE_INTEGER;
+}
+
+// Where "mich" stands close before the near-miss word with no "für" or break between, or -1.
+function reflexiveBefore(words: readonly ClauseWord[], index: number): number {
+  for (let at = index - 1; at >= Math.max(0, index - REFLEXIVE_REACH); at -= 1) {
+    const word = words[at];
+    if (word === undefined || word.breaksClause || REFLEXIVE_OPTION_WORDS.has(word.word)) return -1;
+    if (word.word === "mich") return at;
+  }
+  return -1;
 }
 
 // A fronted German perfect: "Beinahe habe ich mich für Kork entschieden".
 const FRONTED_AUXILIARIES: ReadonlySet<string> = new Set(["habe", "hab", "hatte", "hätte"]);
 const INVERTED_SUBJECTS: ReadonlySet<string> = new Set(["ich", "wir"]);
 
-function frontsPerfect(words: readonly string[], index: number): boolean {
+function frontsPerfect(words: readonly ClauseWord[], index: number): boolean {
   return (
-    FRONTED_AUXILIARIES.has(words[index + 1] ?? "") && INVERTED_SUBJECTS.has(words[index + 2] ?? "")
+    FRONTED_AUXILIARIES.has(words[index + 1]?.word ?? "") &&
+    INVERTED_SUBJECTS.has(words[index + 2]?.word ?? "")
+  );
+}
+
+// The verb of a reflexive choice whose "für" the near-miss word stands before: "Ich entschied mich
+// beinahe für Kork" bends the verb just before "mich", "Ich habe mich fast für Kork entschieden"
+// the one after "für" within the clause. A verb between "mich" and the near-miss word ("mich
+// entschieden, fast für alle Räume") is a choice already made.
+function reflexiveVerb(scan: ClauseScan, mich: number, index: number, option: number): number {
+  if (nextAfter(scan.nextVerb, mich) < index) return -1;
+  if (scan.verbs.has(mich - 1)) return mich - 1;
+  const verb = nextAfter(scan.nextVerb, option);
+  return nextAfter(scan.nextBreak, option) < verb || verb >= scan.words.length ? -1 : verb;
+}
+
+// The "für" of a reflexive choice the near-miss word stands before, with no break, choice verb or
+// quantity between, or -1.
+function reflexiveOption(scan: ClauseScan, index: number): number {
+  const option = nextAfter(scan.nextOption, index);
+  const blocked = Math.min(
+    nextAfter(scan.nextBreak, index),
+    nextAfter(scan.nextVerb, index),
+    quantityAfter(scan, index),
+  );
+  return option < blocked && option < scan.words.length ? option : -1;
+}
+
+// The choice verb the near-miss word reaches over the rest of its clause, or -1.
+function verbInClause(scan: ClauseScan, index: number): number {
+  const verb = nextAfter(scan.nextVerb, index);
+  const stop = Math.min(nextAfter(scan.nextStop, index), quantityAfter(scan, index));
+  return verb < stop && verb < scan.words.length ? verb : -1;
+}
+
+// A fronted perfect bends the verb at its clause's end: "Beinahe habe ich mich für Kork
+// entschieden"; not past a break or a frequency ("Fast habe ich immer Kork gewählt").
+function frontedVerb(scan: ClauseScan, index: number): number {
+  const verb = nextAfter(scan.nextVerb, index);
+  const stop = Math.min(nextAfter(scan.nextBreak, index), quantityAfter(scan, index));
+  return verb < stop && verb < scan.words.length ? verb : -1;
+}
+
+// Right after the near-miss word, a preposition and a quantity are the option's scope: "fast für
+// alle Räume", "almost for every room".
+function scopesOption(words: readonly ClauseWord[], index: number): boolean {
+  return (
+    NOUN_PHRASE_OPENERS.has(words[index + 1]?.word ?? "") &&
+    QUANTITIES.has(words[index + 2]?.word ?? "")
   );
 }
 
 // The choice verb a near-miss word bends, if any.
-function bentVerb(words: readonly string[], verbs: readonly number[], index: number): number {
-  const next = afterFillers(words, index);
-  if (verbs.includes(next)) return next;
-  if (frontsPerfect(words, index)) return verbs.find((verb) => verb > index) ?? -1;
-  const mich = reflexiveBefore(words, index);
-  if (mich < 0 || !REFLEXIVE_OPTION_WORDS.has(words[next] ?? "")) return -1;
-  // "Ich entschied mich beinahe für Kork" bends the verb just before "mich", "Ich habe mich fast
-  // für Kork entschieden" the one after "für". A verb between "mich" and the near-miss word
-  // ("mich entschieden, fast für alle Räume") is a choice already made.
-  if (verbs.some((verb) => verb > mich && verb < index)) return -1;
-  if (verbs.includes(mich - 1)) return mich - 1;
-  return verbs.find((verb) => verb > next) ?? -1;
+function bentVerb(scan: ClauseScan, index: number): number {
+  if (scopesOption(scan.words, index)) return -1;
+  if (frontsPerfect(scan.words, index)) return frontedVerb(scan, index);
+  if (scan.inNounPhrase[index] === true) return -1;
+  const mich = reflexiveBefore(scan.words, index);
+  const option = mich < 0 ? -1 : reflexiveOption(scan, index);
+  return option < 0 ? verbInClause(scan, index) : reflexiveVerb(scan, mich, index, option);
 }
 
 /** Whether a clause says its choice nearly happened, so it chose nothing. */
 export function isNearMissChoice(clause: string): boolean {
-  const words = clause.toLowerCase().split(/[^\p{L}\p{N}-]+/u);
-  const verbs = words.flatMap((_word, index) => (choiceVerbAt(words, index) ? [index] : []));
+  const scan = scanClause(clause);
   const bent = new Set(
-    words.flatMap((word, index) =>
-      NEAR_MISS_WORDS.has(word) ? [bentVerb(words, verbs, index)] : [],
+    scan.words.flatMap(({ word }, index) =>
+      NEAR_MISS_WORDS.has(word) ? [bentVerb(scan, index)] : [],
     ),
   );
-  return verbs.length > 0 && verbs.every((verb) => bent.has(verb));
+  return scan.verbs.size > 0 && [...scan.verbs].every((verb) => bent.has(verb));
+}
+
+// Options one choice verb joins: "cork for the walls and oak for the floor", "Kork oder Filz". A
+// comma lists a further option only where that item names its own purpose ("cork for the walls,
+// oak for the floor"), so a closing word ("I chose oak, finally") or an aside ("cork, which is
+// cheap") adds none.
+const JOINED_OPTIONS = /\s(?:and|und|or|oder)\s/iu;
+
+function optionsListed(key: string): number {
+  return withoutAsides(key)
+    .split(JOINED_OPTIONS)
+    .reduce((sum, item) => {
+      const [, ...listed] = item.split(",");
+      return sum + 1 + listed.filter((part) => QUALIFIED_OPTION.test(` ${part.trim()} `)).length;
+    }, 0);
+}
+
+/**
+ * How many choices a clause states: one for each choice verb, or one for each option a single verb
+ * joins ("I chose cork for the walls and oak for the floor" states two). A choice that nearly
+ * happened states none.
+ */
+export function choicesIn(clause: string): number {
+  if (isNearMissChoice(clause)) return 0;
+  const verbs = scanClause(clause).verbs.size;
+  const option = chosenOption(clause);
+  return Math.max(verbs, option === undefined ? 0 : optionsListed(option.key));
 }
 
 /** Whether a choice holds only for this one occasion ("this time", "nur heute"). */

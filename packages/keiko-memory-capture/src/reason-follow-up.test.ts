@@ -90,6 +90,7 @@ describe("followUpReason", () => {
 
 describe("decisionStatedBefore", () => {
   const cork: KnownFact = { id: "m1", body: "I chose cork for the walls", type: "decision" };
+  const kork: KnownFact = { id: "m5", body: "Ich wähle Kork für die Wände", type: "decision" };
   const oak: KnownFact = { id: "m2", body: "I chose oak for the floor", type: "decision" };
 
   it("finds the one learned decision the previous message states", () => {
@@ -107,6 +108,16 @@ describe("decisionStatedBefore", () => {
     const short: KnownFact = { id: "m4", body: "I chose oak", type: "decision" };
     expect(decisionStatedBefore([short], "I chose oakwood planks for the shed.")).toBeUndefined();
     expect(decisionStatedBefore([short], "Well, I chose oak, finally.")).toBe(short);
+  });
+
+  it("finds a decision by the words it was learned from when its wording differs", () => {
+    const learned: KnownFact = {
+      id: "m6",
+      body: "Cork for the walls",
+      evidence: "I'm going with cork for the walls",
+      type: "decision",
+    };
+    expect(decisionStatedBefore([learned], "I'm going with cork for the walls.")).toBe(learned);
   });
 
   it("matches the decision in its composed Unicode form", () => {
@@ -131,6 +142,36 @@ describe("decisionStatedBefore", () => {
     ],
     ["a fact of unknown type", [{ id: "m1", body: cork.body }], "I chose cork for the walls."],
     ["an empty body", [{ ...cork, body: " . " }], "I chose cork for the walls."],
+    [
+      "two options a comma lists, one learned",
+      [cork],
+      "I chose cork for the walls, oak for the floor.",
+    ],
+    [
+      "two choices, one of them learned",
+      [cork],
+      "I chose cork for the walls and I chose oak for the floor.",
+    ],
+    [
+      "two options one verb chose, one learned",
+      [cork],
+      "I chose cork for the walls and oak for the floor.",
+    ],
+    [
+      "a second choice in another sentence",
+      [cork],
+      "I chose cork for the walls. I picked oak for the floor.",
+    ],
+    [
+      "two German choices, one of them learned",
+      [kork],
+      "Ich wähle Kork für die Wände und Eiche für den Boden.",
+    ],
+    [
+      "a second German choice in another sentence",
+      [kork],
+      "Ich wähle Kork für die Wände. Für den Boden habe ich Eiche gewählt.",
+    ],
   ])("ties nothing to %s", (_case, known, previous) => {
     expect(decisionStatedBefore(known, previous)).toBeUndefined();
   });
@@ -139,6 +180,8 @@ describe("decisionStatedBefore", () => {
 describe("restatesDecision", () => {
   const cork = "I chose cork for the walls";
   const kork = "Ich wähle Kork für die Wände";
+  const interval = "I decided to set the review interval to two weeks";
+  const intervall = "Ich habe entschieden, das Review-Intervall auf zwei Wochen zu setzen";
   it.each([
     ["I keep cork for the walls", cork],
     ["I'm keeping cork for the walls", cork],
@@ -149,6 +192,17 @@ describe("restatesDecision", () => {
     ["Ich bleibe dabei, Kork für die Wände", kork],
     ["Ich behalte Kork für die Wände", kork],
     ["Ich habe mich nach wie vor für Kork für die Wände entschieden", kork],
+    ["I keep cork", cork],
+    ["I keep cork", "I chose the cork for the walls"],
+    ["I keep the cork for the walls", cork],
+    ["Ich behalte Kreuzungen", "Ich habe mich für Kreuzungen entschieden"],
+    ["Ich behalte Kork", kork],
+    ["I keep the review interval", interval],
+    ["I still keep the review interval at two weeks", interval],
+    ["I decided to set the review interval to two weeks", interval],
+    ["Ich behalte das Review-Intervall", intervall],
+    ["Ich behalte das Review-Intervall auf zwei Wochen", intervall],
+    ["Ich habe entschieden, das Review-Intervall auf zwei Wochen zu setzen", intervall],
   ])("reads %j as the stored decision said again", (statement, decision) => {
     expect(restatesDecision(statement, decision)).toBe(true);
   });
@@ -159,13 +213,20 @@ describe("restatesDecision", () => {
     ["I no longer keep cork for the walls", cork],
     ["I almost kept cork for the walls", cork],
     ["I chose oak for the walls", cork],
-    ["I keep cork", cork],
     ["I keep cork for the walls and the floor", cork],
     ["I keep my keys in the drawer", cork],
     ["I hate cork for the walls", cork],
     ["Ich nehme keinen Kork für die Wände", kork],
     ["Ich bleibe nicht bei Kork für die Wände", kork],
     ["I keep", "I chose"],
+    ["I keep the walls", cork],
+    ["I keep the review interval short", interval],
+    ["I don't keep the review interval", interval],
+    ["I keep two weeks", interval],
+    ["I keep the interval", interval],
+    ["I keep it", interval],
+    ["Ich behalte das Review-Intervall nicht", intervall],
+    ["Ich behalte das Review-Intervall für Tests", intervall],
     [
       "I keep wool for the walls, cork for the floor",
       "I chose cork for the walls, wool for the floor",
@@ -181,6 +242,21 @@ describe("restatesDecision", () => {
     expect(decisionRestatedBy([{ ...wall, fixed: true }], statement)).toBeUndefined();
     expect(decisionRestatedBy([{ ...wall, type: "preference" }], statement)).toBeUndefined();
     expect(decisionRestatedBy([wall, { ...wall, id: "m2" }], statement)).toBeUndefined();
+  });
+
+  it("finds no decision by what it is about when two decisions are about the same thing", () => {
+    const twoWeeks: KnownFact = {
+      id: "m1",
+      body: "I decided to set the review interval to two weeks",
+      type: "decision",
+    };
+    const oneWeek: KnownFact = {
+      id: "m2",
+      body: "I decided to set the review interval to one week",
+      type: "decision",
+    };
+    expect(decisionRestatedBy([twoWeeks], "I keep the review interval")).toBe(twoWeeks);
+    expect(decisionRestatedBy([twoWeeks, oneWeek], "I keep the review interval")).toBeUndefined();
   });
 });
 

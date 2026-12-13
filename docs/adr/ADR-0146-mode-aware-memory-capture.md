@@ -287,13 +287,18 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   it. A decision keeps a reason that follows it as a sentence of its own in the same message ("I
   chose cork for the walls. Because …"), and a sentence that says a learned decision again in other
   words with its reason ("I keep cork for the walls because …", "Ich bleibe bei Kork für die Wände,
-  weil …") adds it too: the same option and purpose in the same order, only the words saying a
-  choice holds differ, and no negation or near miss. These are read from the person's words,
+  weil …") adds it too: the same option and purpose in the same order, or only what the decision
+  is about without its value ("I keep the review interval" after "I decided to set the review
+  interval to two weeks"), only the words saying a choice holds and the verb after "decided to"
+  differ, no negation or near miss, and exactly one changeable decision matches, by its stored
+  wording or the person's words it was learned from. These are read from the person's words,
   whatever a model labels the message, and a model's "same"
   for such a restatement adds the reason rather than dropping it as an unconfirmed repeat. The
   reason names this message as its source. A reason that makes a choice, opens a clause of its own
-  or gives none, a previous message that states no learned decision or several, and a decision
-  Keiko may not change are left as they are. A message another live, unexpired
+  or gives none, a message before the reason that states more than that one choice ("… cork for
+  the walls and oak for the floor", a second choice in another sentence), whatever the Vault
+  holds, a previous message that states no learned decision or several, and a decision Keiko may
+  not change are left as they are. A message another live, unexpired
   decision of the scope also rests on links the decisions stated together there: a confirmation never
   drops it, and a restatement drops it only after every other source. Keiko derives both directly from the
   person's words in the clause for that fact. A stated end that has passed means the fact is over,
@@ -456,8 +461,12 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   An ordinary action verb needs an unambiguous alternative or an admitted comparison. A choice
   that nearly happened ("I almost chose cork", "Ich habe mich beinahe für Kork entschieden") chose
   nothing and is dropped on every path, whatever type the model gives it, also with a qualifier
-  between ("fast endgültig für Kork", "I almost definitely chose") or a fronted perfect ("Beinahe
-  habe ich mich …"); a near-miss word that qualifies the option, a habit or a purpose stays. A
+  between ("fast schon fest für Kork", "I almost firmly chose"), the option between ("Ich habe
+  beinahe Kork gewählt") or a fronted perfect ("Beinahe habe ich mich …"): the near-miss word
+  reaches its choice verb over any word up to a clause break, conjunction or subject, decided by
+  closed word classes, not a list of qualifiers. A near-miss word inside the option's noun phrase
+  ("die fast neuen Möbel"), before a habit ("fast schon immer") or a quantity of the option ("fast
+  für alle Räume") stays. A
   Forget target never names a stored choice by an option that the statement chooses in a clause of
   its own, also in a perfect with its choosing verb at the end ("…, ich habe Wolle gewählt", "… und
   habe Wolle gewählt"); a clause that refuses ("… und entscheide mich gegen Schiefer") continues

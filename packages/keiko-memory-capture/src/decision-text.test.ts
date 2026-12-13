@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { comparisonIncludesOption } from "./decision-text.js";
+import {
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../../tests/support/property-testing.js";
+import { choicesIn, comparisonIncludesOption, isNearMissChoice } from "./decision-text.js";
 
 describe("comparisonIncludesOption", () => {
   it.each([
@@ -19,5 +24,53 @@ describe("comparisonIncludesOption", () => {
     ["Ich habe Kork, der billig ist, Filz und Wolle verglichen", "wolle"],
   ])("reads a list of three as no two-way comparison (%s)", (comparison, option) => {
     expect(comparisonIncludesOption(comparison, option)).toBe(false);
+  });
+});
+
+describe("isNearMissChoice", () => {
+  it.each([
+    ["Ich habe mich fast für Kork interessiert und mich dann für Tee entschieden", false],
+    ["Ich habe mich fast für Kork und dann für Tee entschieden", false],
+    ["Ich habe beinahe Kork gewählt", true],
+    ["Ich habe mich für die wirklich fast neuen Möbel entschieden", false],
+    ["Fast habe ich immer Kork gewählt", false],
+    ["Beinahe habe ich mich immer für Kork entschieden", false],
+    ["Ich habe mich fast für alle Räume entschieden", false],
+    ["Fast habe ich Kork für alle Räume gewählt", true],
+    ["Fast habe ich, nach langem Nachdenken, Kork gewählt", false],
+  ])("reads %j as a near miss: %s", (clause, nearMiss) => {
+    expect(isNearMissChoice(clause)).toBe(nearMiss);
+  });
+
+  it.each(["mich fast ", "I almost ", "fast schon fest für "])(
+    "reads a clause in linear time however many near-miss words it repeats (%j)",
+    (piece) => {
+      const scaling = measureScaling({
+        build: (size) => `${piece.repeat(Math.ceil(size / piece.length))}entschieden`,
+        run: (text) => isNearMissChoice(text),
+        size: 2_000,
+        maximumSize: 2_000,
+      });
+      expect(scaling.measurable, JSON.stringify(scaling)).toBe(true);
+      expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+    },
+  );
+});
+
+describe("choicesIn", () => {
+  it.each([
+    ["I chose cork for the walls", 1],
+    ["I decided to set the review interval to two weeks", 1],
+    ["I chose cork for the walls and oak for the floor", 2],
+    ["I chose cork for the walls, oak for the floor", 2],
+    ["I chose cork, felt and wool", 2],
+    ["I chose oak, finally", 1],
+    ["I chose cork for the walls, which is cheap", 1],
+    ["I chose cork for the walls and I chose oak for the floor", 2],
+    ["Ich wähle Kork für die Wände und Eiche für den Boden", 2],
+    ["I almost chose cork", 0],
+    ["I like tea", 0],
+  ])("counts the choices %j states", (clause, count) => {
+    expect(choicesIn(clause)).toBe(count);
   });
 });

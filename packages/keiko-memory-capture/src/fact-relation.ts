@@ -51,6 +51,8 @@ export type FactChangeBasis = (typeof FACT_CHANGE_BASES)[number];
 export interface KnownFact {
   readonly id: string;
   readonly body: string;
+  // The person's own words the fact was learned from, when Keiko learned it.
+  readonly evidence?: string;
   // A fact a learned one may confirm and never replace: what the person stated clearly, and anything
   // outside their private scope.
   readonly fixed?: boolean;

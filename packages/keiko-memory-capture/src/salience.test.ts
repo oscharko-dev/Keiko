@@ -831,6 +831,14 @@ describe("extractSalientMemories", () => {
     "I almost definitely chose cork.",
     "Beinahe habe ich mich für Kork entschieden.",
     "Fast hätte ich Kork gewählt.",
+    "Ich habe mich fast schon fest für Kork entschieden.",
+    "Ich entschied mich beinahe schon fest für Kork.",
+    "Ich habe mich für Kork fast schon fest entschieden.",
+    "Ich habe mich beinahe sehr bewusst für Kork entschieden.",
+    "I almost firmly chose cork.",
+    "I nearly very deliberately chose cork.",
+    "Ich habe beinahe Kork gewählt.",
+    "Ich hätte beinahe den teuren Kork gewählt.",
   ])("learns no choice that nearly happened, from any path (%s)", async (text) => {
     const claim = text.slice(0, -1);
     expect(await learn(text, [])).toEqual([]);
@@ -854,6 +862,15 @@ describe("extractSalientMemories", () => {
     ["Ich habe mich endgültig für die fast neuen Möbel entschieden.", "decision"],
     ["Ich habe mich fast immer für Tee entschieden.", "decision"],
     ["Ich habe mich entschieden, fast für alle Räume.", "decision"],
+    ["Ich habe mich fast jedes Mal für Tee entschieden.", "decision"],
+    ["Ich habe mich fest für die fast neuen Möbel entschieden.", "decision"],
+    ["Ich habe mich für fast neue Möbel entschieden.", "decision"],
+    ["I chose the almost new desk.", "decision"],
+    ["I firmly chose an almost new desk.", "decision"],
+    ["Ich habe mich fast schon immer für Tee entschieden.", "decision"],
+    ["Ich habe mich für den fast neuen tisch entschieden.", "decision"],
+    ["Ich habe mich für fast neue möbel entschieden.", "decision"],
+    ["Ich habe mich für die wirklich fast neuen Möbel entschieden.", "decision"],
   ])("keeps a near-miss word that belongs to the option or a habit (%s)", async (text, type) => {
     const claim = text.slice(0, -1);
     expect(bodies(await learn(text, [fact(claim, claim, { type })]))).toEqual([claim]);
@@ -2639,5 +2656,35 @@ describe("a decision whose reason follows as a sentence of its own (#4684)", () 
     const outcomes = await learn(text, [fact(said, said, { type: "decision" })]);
     const decision = candidates(outcomes).find((outcome) => outcome.proposal.body === said);
     expect(JSON.stringify(decision?.proposal.payload ?? null)).not.toContain('"reason"');
+  });
+
+  it.each([
+    [
+      "I chose cork for the walls and oak for the floor. Because it is quiet.",
+      ["I chose cork for the walls", "oak for the floor"],
+    ],
+    [
+      "I chose cork for the walls and I chose oak for the floor. Because it is quiet.",
+      ["I chose cork for the walls", "I chose oak for the floor"],
+    ],
+    [
+      "Ich wähle Kork für die Wände und Eiche für den Boden. Weil es leise ist.",
+      ["Ich wähle Kork für die Wände", "Eiche für den Boden"],
+    ],
+    [
+      "Ich wähle Kork für die Wände und ich wähle Eiche für den Boden. Weil es leise ist.",
+      ["Ich wähle Kork für die Wände", "ich wähle Eiche für den Boden"],
+    ],
+    [
+      "Ich wähle Eiche für den Boden. Ich wähle Kork für die Wände. Weil er Echos schluckt.",
+      ["Ich wähle Eiche für den Boden", "Ich wähle Kork für die Wände"],
+    ],
+  ])("ties a reason to neither of two choices before it (%j)", async (text, said) => {
+    const items = said.map((evidence) => fact(evidence, evidence, { type: "decision" }));
+    const outcomes = await learn(text, items);
+    expect(candidates(outcomes).length).toBeGreaterThan(0);
+    for (const outcome of candidates(outcomes)) {
+      expect(JSON.stringify(outcome.proposal.payload ?? null)).not.toContain('"reason"');
+    }
   });
 });

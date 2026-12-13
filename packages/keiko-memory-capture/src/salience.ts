@@ -17,6 +17,7 @@ import {
   chosenOption,
   comparisonIncludesOption,
   choiceAmbiguousAfter,
+  choicesIn,
   comparisonOptionsOf,
   type StatedComparison,
   isLimitOccasion,
@@ -59,7 +60,7 @@ import {
   decisionStatedBefore,
   followUpReason,
   reasonedClaims,
-  restatesDecision,
+  restatesKnownDecision,
 } from "./reason-follow-up.js";
 import type {
   CaptureContext,
@@ -452,13 +453,20 @@ function payloadDetails(payload: MemoryStructuredPayload | undefined): readonly 
 }
 
 // A decision whose reason follows as a sentence of its own: "I chose cork for the walls. Because it
-// absorbs echoes."
+// absorbs echoes." The message must state that one choice only, so a reason after "I chose cork
+// for the walls and oak for the floor" or after two choices in two sentences stays with neither.
 function followingReason(fact: AdmittedFact, turn: LearningTurn): string | null {
   const sentences = sentencesOf(turn.input.userText).map(withoutClosingStop);
   const at = sentences.findIndex((sentence) => sentence.includes(fact.evidence.trim()));
-  const next = at < 0 ? undefined : sentences[at + 1];
+  if (at < 0 || statesSeveralChoices(sentences)) return null;
+  const next = sentences[at + 1];
   const followUp = next === undefined ? null : followUpReason([next]);
   return followUp === null ? null : safeReason(followUp.reason, followUp.sentence, turn.policy);
+}
+
+function statesSeveralChoices(sentences: readonly string[]): boolean {
+  const clauses = sentences.flatMap((sentence) => decisionClauses(sentence));
+  return clauses.reduce((sum, clause) => sum + choicesIn(clause), 0) > 1;
 }
 
 // A reason that names another person, holds an identifier or that the policy refuses is not kept.
@@ -847,7 +855,7 @@ function restatedWithDetails(
     fact.type !== "decision" ||
     related.type !== "decision" ||
     related.fixed === true ||
-    !restatesDecision(claimClause(fact.body), related.body)
+    !restatesKnownDecision(claimClause(fact.body), related)
   ) {
     return null;
   }

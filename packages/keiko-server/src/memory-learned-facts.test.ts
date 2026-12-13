@@ -1203,10 +1203,13 @@ describe("what a pronoun and a team's decision become", () => {
     decision: string,
     explanation: string,
     secondTurn: (decision: string, explanation: string) => readonly ScriptedItem[],
+    storedBody = decision,
   ): Promise<{ vault: MemoryVaultStore; ctx: ConversationMemoryRuntimeContext }> {
     const vault = makeVault();
     const base = context();
-    let items: readonly ScriptedItem[] = [{ body: decision, evidence: decision, type: "decision" }];
+    let items: readonly ScriptedItem[] = [
+      { body: storedBody, evidence: decision, type: "decision" },
+    ];
     const deps = {
       ...makeDeps(vault, []),
       modelPortFactory: (): ModelPort => scriptedModel(items),
@@ -1302,6 +1305,22 @@ describe("what a pronoun and a team's decision become", () => {
           ],
         ] as const,
     ),
+    [
+      "the decision and its reason, both about a team",
+      (_decision: string, explanation: string): readonly ScriptedItem[] => [
+        {
+          body: explanation.split(/,? (?:because|weil) /u)[0] ?? explanation,
+          evidence: explanation.split(/,? (?:because|weil) /u)[0] ?? explanation,
+          about: "team",
+          type: "decision",
+        },
+        {
+          body: explanation.split(/,? (?:because|weil) /u)[1]?.slice(0, -1) ?? explanation,
+          evidence: explanation.slice(0, -1),
+          about: "team",
+        },
+      ],
+    ],
   ] as const;
   const restatedTurns = [
     [
@@ -1313,6 +1332,21 @@ describe("what a pronoun and a team's decision become", () => {
       "Ich wähle Kork für die Wände",
       "Ich bleibe bei Kork für die Wände, weil er Echos schluckt.",
       "er Echos schluckt",
+    ],
+    [
+      "I decided to set the review interval to two weeks",
+      "I keep the review interval because short cycles catch bugs early.",
+      "short cycles catch bugs early",
+    ],
+    [
+      "I decided to set the review interval to two weeks",
+      "I decided to set the review interval to two weeks because short cycles catch bugs early.",
+      "short cycles catch bugs early",
+    ],
+    [
+      "Ich habe entschieden, das Review-Intervall auf zwei Wochen zu setzen",
+      "Ich behalte das Review-Intervall, weil kurze Zyklen Fehler früh finden.",
+      "kurze Zyklen Fehler früh finden",
     ],
   ] as const;
 
@@ -1335,6 +1369,60 @@ describe("what a pronoun and a team's decision become", () => {
       expect(stored?.provenance.detailSources).toEqual([
         { detail: "reason", sourceMessageId: second },
       ]);
+    },
+  );
+
+  it.each([
+    [
+      "I decided to set the review interval to two weeks",
+      "Set the review interval to two weeks",
+      "I keep the review interval because short cycles catch bugs early.",
+      "short cycles catch bugs early",
+    ],
+    [
+      "Ich habe entschieden, das Review-Intervall auf zwei Wochen zu setzen",
+      "Review-Intervall auf zwei Wochen setzen",
+      "Ich behalte das Review-Intervall, weil kurze Zyklen Fehler früh finden.",
+      "kurze Zyklen Fehler früh finden",
+    ],
+  ])(
+    "adds the reason when the model worded the stored decision its own way (%s)",
+    async (decision, storedBody, explanation, reason) => {
+      const answer = restatedAnswers.at(-1)?.[1];
+      if (answer === undefined) throw new Error("expected a model answer");
+      const { vault, ctx } = await decideThenExplain(decision, explanation, answer, storedBody);
+      const [stored, ...others] = recordsWith(vault, ctx, "accepted");
+      expect(others).toEqual([]);
+      expect(stored?.payload).toEqual({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: stored?.body },
+          { key: "reason", value: reason },
+        ],
+      });
+    },
+  );
+
+  it.each([
+    [
+      "I decided to set the review interval to two weeks",
+      "I don't keep the review interval because it slows us down.",
+    ],
+    [
+      "I decided to set the review interval to two weeks",
+      "I keep the review interval short because short cycles catch bugs early.",
+    ],
+    [
+      "Ich habe entschieden, das Review-Intervall auf zwei Wochen zu setzen",
+      "Ich behalte das Review-Intervall nicht, weil es uns bremst.",
+    ],
+  ])(
+    "adds no reason to a decision the next message does not say again (%s / %s)",
+    async (decision, explanation) => {
+      const { vault, ctx } = await decideThenExplain(decision, explanation, () => []);
+      const live = recordsWith(vault, ctx, "accepted").filter((record) => record.body === decision);
+      expect(live.map((record) => record.payload ?? null)).toEqual([null]);
+      expect(recordsWith(vault, ctx, "superseded")).toEqual([]);
     },
   );
 
