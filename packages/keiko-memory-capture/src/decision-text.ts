@@ -191,7 +191,9 @@ const ENDING_ADVERBS: ReadonlySet<string> = new Set(
     " ",
   ),
 );
-const NON_NOUN_SUFFIX = /(?:ig|lich|isch|bar|sam|los|haft|weise|e|en|er|es|em)$/u;
+// The noun stands where the phrase ends, so a plural ending ("schrauben", "lampen") does not keep a
+// lowercase noun from being one; only a derivational adverb or adjective suffix does.
+const NON_NOUN_SUFFIX = /(?:ig|lich|isch|bar|sam|los|haft|weise)$/u;
 
 function namesNegatedAttribute(attribute: string, noun: string, capitalized: boolean): boolean {
   const lower = attribute.toLowerCase();

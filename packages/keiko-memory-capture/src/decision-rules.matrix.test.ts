@@ -190,6 +190,8 @@ const SOME: Record<string, readonly string[]> = {
     "Ich habe mich für nicht brennbare Möbel entschieden.",
     "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
     "Ich habe mich für die nicht brennbaren möbel entschieden.",
+    "Ich habe mich für die nicht beschichteten schrauben entschieden.",
+    "Ich habe mich für die nicht brennbaren lampen entschieden.",
   ],
   plain: ["I chose cork for the walls.", "Ich habe mich für Kork entschieden."],
   aside: [
@@ -228,6 +230,8 @@ describe("decision rule matrix (#4684)", () => {
     "Ich habe mich für nicht brennbare Möbel entschieden.",
     "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
     "Ich habe mich für nicht besonders gut isolierte Möbel entschieden.",
+    "Ich habe mich für die nicht beschichteten schrauben entschieden.",
+    "Ich habe mich für nicht brennbare lampen entschieden.",
   ])("learns the decision of %j on every path", async (text) => {
     const runs = await decisionsFromEveryPath(text);
     expect(runs.map((bodies) => bodies.length)).toEqual([1, 1, 1]);
