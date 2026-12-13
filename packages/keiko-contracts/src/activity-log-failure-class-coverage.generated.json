@@ -18457,6 +18457,12 @@
               "required": false
             },
             {
+              "name": "verificationDebtCarried",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "verificationGap",
               "type": "string",
               "dataClass": "closed-enum",

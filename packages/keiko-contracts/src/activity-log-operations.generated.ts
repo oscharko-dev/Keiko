@@ -17768,6 +17768,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["no-check-run", "check-failed", "check-not-started", "budget-exhausted"],
       },
+      verificationDebtCarried: {
+        type: "boolean",
+        dataClass: "closed-enum",
+        required: false,
+      },
       verificationGapDetail: {
         type: "string",
         dataClass: "closed-enum",
