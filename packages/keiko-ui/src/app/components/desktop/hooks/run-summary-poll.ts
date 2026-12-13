@@ -4,7 +4,11 @@ import { ApiError, fetchEvidenceManifest, fetchRunReport, patchChatMessage } fro
 import * as formatters from "@/lib/run-summary";
 import type { RunSummaryFallbackKind, TerminalRunSummary } from "@/lib/run-summary";
 import type { Chat, ChatMessage } from "@/lib/types";
-import { abortableSleep, runSummarySyncDelayMs } from "./abortable-sleep";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { correlationIdOf } from "@/lib/client-error-summary";
+import { bffRequestErrorKind } from "@/lib/http";
+import { runSummarySyncDelayMs, sleepUnlessAborted } from "./abortable-sleep";
 import type { RunSummarySyncResult } from "./useChatSession";
 
 const RUN_SUMMARY_SYNC_MAX_ATTEMPTS = 120;
@@ -19,6 +23,14 @@ type RunSummaryAttemptResult =
   | { readonly kind: "abort" };
 
 type RunSummaryFormatters = typeof formatters;
+
+function reportRunSummaryFailure(error: unknown): void {
+  reportClientDiagnostic("Chat run summary could not be read.", {
+    correlationId: correlationIdOf(error),
+    errorKind: bffRequestErrorKind(error),
+    errorEvidence: clientErrorEvidence(error),
+  });
+}
 
 async function runSummaryFromManifestFallback(
   runId: string,
@@ -39,8 +51,10 @@ async function runSummaryFromManifestFallback(
       kind: "summary",
       summary: { workflowStatus, shortResult: manifestSummary.shortResult },
     };
-  } catch {
-    // Evidence may not exist yet while the worker is still settling; keep polling.
+  } catch (error) {
+    // Evidence may not exist yet while the worker is still settling (404); keep polling. Any other
+    // failure is recorded, and the poll still keeps going until its attempts run out.
+    if (!(error instanceof ApiError) || error.status !== 404) reportRunSummaryFailure(error);
     return { kind: "retry" };
   }
 }
@@ -57,7 +71,10 @@ async function attemptRunSummaryFetch(
       ? { kind: "summary", summary: outcome.summary }
       : { kind: "retry" };
   } catch (error_) {
-    if (!(error_ instanceof ApiError) || error_.status !== 404) return { kind: "abort" };
+    if (!(error_ instanceof ApiError) || error_.status !== 404) {
+      reportRunSummaryFailure(error_);
+      return { kind: "abort" };
+    }
     return runSummaryFromManifestFallback(runId, fallbackKind, formatters);
   }
 }
@@ -91,13 +108,12 @@ export async function pollRunSummaryPatch(
       return { chatId: chat.id, messageId: message.id, message: patched.message };
     }
 
-    if (attempt < RUN_SUMMARY_SYNC_MAX_ATTEMPTS - 1) {
-      try {
-        await abortableSleep(runSummarySyncDelayMs(attempt), signal);
-      } catch {
-        // GEN-PERF-CHAT-011 — aborted mid-wait: park the loop instead of spinning to max attempts.
-        return undefined;
-      }
+    // GEN-PERF-CHAT-011 — aborted mid-wait: park the loop instead of spinning to max attempts.
+    if (
+      attempt < RUN_SUMMARY_SYNC_MAX_ATTEMPTS - 1 &&
+      !(await sleepUnlessAborted(runSummarySyncDelayMs(attempt), signal))
+    ) {
+      return undefined;
     }
   }
 

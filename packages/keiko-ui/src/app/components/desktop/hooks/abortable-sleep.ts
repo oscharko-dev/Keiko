@@ -26,6 +26,22 @@ export function abortableSleep(ms: number, signal: AbortSignal | undefined): Pro
   });
 }
 
+/** Waits `ms`; answers false at once when the signal aborts (or already has), never rejects. */
+export function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
+  if (signal?.aborted === true) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const timer = globalThis.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = (): void => {
+      globalThis.clearTimeout(timer);
+      resolve(false);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export const RUN_SUMMARY_SYNC_INTERVAL_MS = 1_000;
 const RUN_SUMMARY_SYNC_MAX_INTERVAL_MS = 15_000;
 

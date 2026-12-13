@@ -114,11 +114,12 @@ describe("parallel Coding Workbench slots", () => {
     }
   });
 
-  it("hands every Workbench a lifecycle and repair service behind the one write guard", () => {
+  it("hands every Workbench a lifecycle, repair and reconciliation service behind the one write guard", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
     for (const graph of [deps, ...(deps.workbenchSlotDeps?.values() ?? [])]) {
       expect(isWorkspaceWriteGuarded(graph.workspaceLifecycle)).toBe(true);
       expect(isWorkspaceWriteGuarded(graph.workspaceRepair)).toBe(true);
+      expect(isWorkspaceWriteGuarded(graph.workspaceReconciliation)).toBe(true);
     }
   });
 
@@ -130,6 +131,7 @@ describe("parallel Coding Workbench slots", () => {
     expect(slot?.gatewayConfig).toBe(deps.gatewayConfig);
     expect(slot?.codingWorkbenchEvidenceStore).toBe(deps.codingWorkbenchEvidenceStore);
     expect(slot?.workspaceProvisioning).toBe(deps.workspaceProvisioning);
+    expect(slot?.workspaceReconciliation).toBe(deps.workspaceReconciliation);
   });
 
   it("bounds the live activity streams of all Workbenches together, not per Workbench", () => {

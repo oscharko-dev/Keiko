@@ -1,6 +1,10 @@
 // The image upload and deletion of a Chat's staged attachments, loaded with the first attachment so
 // their code stays out of the first-load shell (Issue #1207 initial-page budget).
 import { deleteConversationAttachment, uploadConversationAttachment } from "@/lib/api";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { correlationIdOf } from "@/lib/client-error-summary";
+import { bffRequestErrorKind } from "@/lib/http";
 import type { Chat } from "@/lib/types";
 import type { AttachmentRejectionReason, PendingAttachment } from "./useChatSession";
 
@@ -50,7 +54,12 @@ export async function preparePendingImage(
   let previewUrl: string;
   try {
     previewUrl = URL.createObjectURL(file);
-  } catch {
+  } catch (error) {
+    reportClientDiagnostic("Attached image could not be previewed.", {
+      kind: "other",
+      errorKind: "validation-failed",
+      errorEvidence: clientErrorEvidence(error),
+    });
     return { ok: false, reason: "unsupported-type" };
   }
   if (activeChat === undefined) {
@@ -78,8 +87,13 @@ export async function preparePendingImage(
         chatId: activeChat.id,
       },
     };
-  } catch {
+  } catch (error) {
     URL.revokeObjectURL(previewUrl);
+    reportClientDiagnostic("Attached image upload failed.", {
+      correlationId: correlationIdOf(error),
+      errorKind: bffRequestErrorKind(error),
+      errorEvidence: clientErrorEvidence(error),
+    });
     return { ok: false, reason: "delivery-refused" };
   }
 }

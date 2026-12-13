@@ -49,6 +49,13 @@ export interface WorkspaceProvisionRequest {
    * requires `operatorApproved`.
    */
   readonly operatorApprovedRepair?: boolean | undefined;
+  /**
+   * The server's write guard for an existing row of this task: it runs inside the critical section
+   * before the reuse or drift write, and again after the provisionability check's last await before
+   * the row moves to `provisioning`. From then on the row is neither active nor free of its
+   * provisioning lock, so no run can start in it. A refusal leaves the row as it was.
+   */
+  readonly admit?: WorkspaceWriteAdmission | undefined;
 }
 
 export interface WorkspaceProvisionResult {
@@ -67,6 +74,12 @@ export interface WorkspaceActivateRequest {
   readonly expectedLifecycleState?: TaskWorkspaceLifecycleState | undefined;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
+  /**
+   * The server's write guard for the activated row: it runs inside the workspace's critical
+   * section, before the activation writes anything (a drift flag, the lock, the transition), and
+   * refuses by throwing, so a refused activation leaves the row as it was.
+   */
+  readonly admit?: (() => void) | undefined;
 }
 
 export interface WorkspaceActivateResult {
@@ -367,10 +380,13 @@ export interface WorkspaceReconciliationService {
   // the triggering HTTP request's own id (see WorkspaceProvisionRequest.correlationId), or a fresh
   // background-operation id at startup. `parentCorrelationId` joins that startup operation back to
   // the bootstrap that spawned it; request-driven calls omit it.
+  // `admit` is the server's write guard: a row it refuses (a Workbench's run uses that workspace)
+  // is carried forward unchanged and reported unverified for this pass.
   readonly reconcile: (
     repositoryRoot?: string,
     correlationId?: string,
     parentCorrelationId?: string,
+    admit?: WorkspaceWriteAdmission,
   ) => Promise<WorkspaceReconciliationReport>;
 }
 

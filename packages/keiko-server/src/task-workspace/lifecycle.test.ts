@@ -976,6 +976,44 @@ describe("identity proof before bindings and readiness", () => {
     },
   );
 
+  // Parallel Coding Workbenches (2026-12-12): the write guard runs before the identity proof could
+  // flag the row, so a workspace a run uses keeps its whole row; an idle one still gets the drift row.
+  it("guards a handoff before its identity proof could rewrite the row of a workspace a run uses", async () => {
+    const refusing = lifecycleWith(
+      fakeProvisioning(),
+      undefined,
+      capturingEvidence(),
+      () => "changed",
+    );
+    const inst = store.upsert(instance("a"));
+    const before = store.getById(inst.workspaceId);
+    const admit = vi.fn((): never => {
+      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+    });
+    await rejectsWithCode(
+      () => refusing.prepareHandoff({ workspaceId: inst.workspaceId, requestedBy: "op", admit }),
+      "RUN_ACTIVE",
+    );
+    expect(admit).toHaveBeenCalledWith({
+      kind: "workspace-transition",
+      workspaceId: inst.workspaceId,
+    });
+    expect(store.getById(inst.workspaceId)).toEqual(before);
+
+    const admitIdle = vi.fn();
+    await rejectsWithCode(
+      () =>
+        refusing.prepareHandoff({
+          workspaceId: inst.workspaceId,
+          requestedBy: "op",
+          admit: admitIdle,
+        }),
+      "POINTER_DRIFT",
+    );
+    expect(admitIdle).toHaveBeenCalledTimes(1);
+    expect(store.getById(inst.workspaceId)?.driftMarkers).toEqual(["gitdir-mismatch"]);
+  });
+
   // A proof that could not run is answered as the classified, retryable IDENTITY_PROOF_FAILED: the
   // read does not pretend the application is unbound (the pointer stays), and a readiness transition
   // neither flags nor moves the row (Cursor review on f50133b95).

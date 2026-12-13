@@ -50,6 +50,7 @@ import { lockIsLive, resolveLockTtl } from "./locks.js";
 import { workspaceKey } from "./mutex.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import {
+  logWorkspaceLifecycle,
   logWorkspaceLifecycleFailure,
   recordWorkspaceLifecycle,
   runWithWorkspaceLifecycleFailureLogging,
@@ -59,6 +60,7 @@ import { buildWorkspaceEvent, WORKSPACE_LIFECYCLE_EVIDENCE_KIND } from "./eviden
 import type {
   WorkspaceReconciliationService,
   WorkspaceReconciliationServiceDeps,
+  WorkspaceWriteAdmission,
 } from "./types.js";
 
 interface ReconcileCtx {
@@ -72,6 +74,8 @@ interface ReconcileCtx {
   // Present only when a detached operation was spawned by another operation, such as startup
   // reconciliation spawned by server bootstrap. It never leaks onto request-driven reconciliations.
   readonly parentCorrelationId?: string | undefined;
+  // The server's write guard (parallel Workbenches, 2026-12-12), when the pass runs on request.
+  readonly admit?: WorkspaceWriteAdmission | undefined;
 }
 
 // The result of reconciling a single instance: the freshly persisted record plus the pure outcome.
@@ -461,6 +465,9 @@ export async function reconcileSingleInstance(
   nowMs: number,
   actor?: string,
   correlationId?: string,
+  // The caller's write guard: runs after the last await, right before the reconciled row is stored,
+  // and refuses by throwing, so a refused caller leaves the row exactly as it was.
+  admitWrite?: () => void,
 ): Promise<ReconcileInstanceResult> {
   assertManagedWorkspaceInstance(instance);
   const ctx: ReconcileCtx = {
@@ -474,6 +481,7 @@ export async function reconcileSingleInstance(
     ctx.correlationId,
   );
   const gathered = await gatherFacts(ctx, adapter, worktrees, instance, nowMs, actor);
+  admitWrite?.();
   return reconcileWithContext(ctx, gathered, instance, nowMs, correlationId);
 }
 
@@ -811,10 +819,41 @@ async function reconcileOneOrCarryForward(
           // honestly: the carried entry reports health `unknown` — this pass could not verify the
           // row — without persisting a drift that was not observed (#3376 review).
           if (gathered === undefined) return carriedForward(fresh);
+          // A row a Workbench's run uses is not rewritten under it: it is carried forward unchanged.
+          if (!writeAdmitted(ctx, fresh, nowMs)) return carriedForward(fresh);
           return reconcileWithContext(ctx, gathered, fresh, nowMs, correlationId).instance;
         },
       ),
   );
+}
+
+/**
+ * Whether the server's write guard admits storing this row's classification. The guard runs after
+ * the fact gathering's last await, in the same synchronous turn as the write. A refusal (a
+ * Workbench's run uses the workspace) is a fact about this row, logged once, never a failed pass;
+ * any other error still fails the row.
+ */
+function writeAdmitted(ctx: ReconcileCtx, instance: WorkspaceInstance, nowMs: number): boolean {
+  if (ctx.admit === undefined) return true;
+  try {
+    ctx.admit({ kind: "workspace-transition", workspaceId: instance.workspaceId });
+    return true;
+  } catch (error) {
+    if (!(error instanceof TaskWorkspaceError) || error.code !== "RUN_ACTIVE") throw error;
+    logWorkspaceLifecycle(ctx.deps, {
+      operation: "reconcile",
+      outcome: "blocked",
+      workspaceId: instance.workspaceId,
+      taskId: instance.taskId,
+      correlationId: ctx.correlationId,
+      parentCorrelationId: ctx.parentCorrelationId,
+      attempt: 1,
+      durationMs: Math.max(0, ctx.deps.now() - nowMs),
+      worktreeCount: 1,
+      errorCode: error.code,
+    });
+    return false;
+  }
 }
 
 // The live facts of one row, or `undefined` once the failure to gather them is on the log: a
@@ -872,11 +911,13 @@ export function createWorkspaceReconciliationService(
   const ctxFor = (
     correlationId: string | undefined,
     parentCorrelationId?: string,
+    admit?: WorkspaceWriteAdmission,
   ): ReconcileCtx => ({
     deps,
     lockTtlMs,
     correlationId: correlationIdOrUnknown(correlationId),
     ...(parentCorrelationId === undefined ? {} : { parentCorrelationId }),
+    ...(admit === undefined ? {} : { admit }),
   });
   return {
     // Pure read over persisted rows — no child process, so no termination evidence to join.
@@ -886,7 +927,12 @@ export function createWorkspaceReconciliationService(
       repositoryRoot?: string,
       correlationId?: string,
       parentCorrelationId?: string,
+      admit?: WorkspaceWriteAdmission,
     ): Promise<WorkspaceReconciliationReport> =>
-      reconcileImpl(ctxFor(correlationId, parentCorrelationId), repositoryRoot, correlationId),
+      reconcileImpl(
+        ctxFor(correlationId, parentCorrelationId, admit),
+        repositoryRoot,
+        correlationId,
+      ),
   };
 }

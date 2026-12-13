@@ -3,10 +3,14 @@
 // under a run, or switches a shared checkout's branch passes ONE guard, in the same synchronous turn
 // as the write itself:
 //
-// - the lifecycle calls it right before its write, after its last await (inside the pointer's or
-//   the workspace's critical section);
-// - the server installs it on every Workbench's lifecycle and repair service it hands to routes and
-//   handlers (`installWorkspaceWriteGuards`), so no caller has to remember to pass it.
+// - every service that writes a workspace row or pointer (lifecycle, activation, provisioning,
+//   repair, reconciliation) calls it before its FIRST write and again before every write that
+//   follows an await (inside the pointer's or the workspace's critical section), so a refused
+//   operation leaves the complete row as it was;
+// - the server installs it on every Workbench's lifecycle, provisioning, repair and reconciliation
+//   service it hands to routes and handlers (`installWorkspaceWriteGuards`), so no caller has to
+//   remember to pass it. Cleanup needs none: it only accepts cleanup-eligible states (archived,
+//   merged, abandoned, failed, cleanup-pending), and leaving `active` already passed this guard.
 //
 // The asynchronous half is the selection reservation (`admitWorkspaceSelection`): it ends a settled
 // run's undo window and refuses every start of the selected Workbench until the write has settled.
@@ -15,6 +19,8 @@ import type { UiHandlerDeps } from "./deps.js";
 import { TaskWorkspaceError } from "./task-workspace/errors.js";
 import type {
   WorkspaceLifecycleService,
+  WorkspaceProvisioningService,
+  WorkspaceReconciliationService,
   WorkspaceRepairService,
   WorkspaceWrite,
   WorkspaceWriteAdmission,
@@ -32,6 +38,7 @@ type GuardView = Pick<
   | "workbenchSlotRoster"
   | "workspaceLifecycle"
   | "workspaceProvisioning"
+  | "workspaceReconciliation"
   | "workspaceRepair"
 >;
 
@@ -187,28 +194,129 @@ export function guardedWorkspaceRepair(
   return guarded;
 }
 
-/** Whether a lifecycle or repair service carries the guard (a composition test reads it). */
+/**
+ * A provision request for a task whose workspace already exists reuses or re-flags that row: the
+ * guard runs before that write, so a row a Workbench's run uses is never rewritten by it. A run's
+ * own provisioning goes through the composition's unguarded service, never through this one.
+ */
+export function guardedWorkspaceProvisioning(
+  provisioning: WorkspaceProvisioningService,
+  view: () => GuardView,
+): WorkspaceProvisioningService {
+  if ((provisioning as Guarded<WorkspaceProvisioningService>)[GUARDED] === true) {
+    return provisioning;
+  }
+  const guarded: Guarded<WorkspaceProvisioningService> = {
+    ...provisioning,
+    [GUARDED]: true,
+    provision: (request) =>
+      provisioning.provision({ ...request, admit: admissionFor(view, request.correlationId) }),
+    activate: (request) => {
+      const admit = admissionFor(view, request.correlationId);
+      return provisioning.activate({
+        ...request,
+        admit: (): void => {
+          admit({ kind: "workspace-transition", workspaceId: request.workspaceId });
+        },
+      });
+    },
+  };
+  return guarded;
+}
+
+/**
+ * A requested reconciliation pass stores a fresh classification per row: a row a Workbench's run
+ * uses is carried forward unchanged instead of being rewritten under it.
+ */
+export function guardedWorkspaceReconciliation(
+  reconciliation: WorkspaceReconciliationService,
+  view: () => GuardView,
+): WorkspaceReconciliationService {
+  if ((reconciliation as Guarded<WorkspaceReconciliationService>)[GUARDED] === true) {
+    return reconciliation;
+  }
+  const guarded: Guarded<WorkspaceReconciliationService> = {
+    ...reconciliation,
+    [GUARDED]: true,
+    reconcile: (repositoryRoot, correlationId, parentCorrelationId) =>
+      reconciliation.reconcile(
+        repositoryRoot,
+        correlationId,
+        parentCorrelationId,
+        admissionFor(view, correlationId),
+      ),
+  };
+  return guarded;
+}
+
+/** Whether a workspace service carries the guard (a composition test reads it). */
 export function isWorkspaceWriteGuarded(service: object | undefined): boolean {
   return service !== undefined && (service as Guarded<object>)[GUARDED] === true;
 }
 
 /**
- * Installs the guard on the server's own lifecycle and repair service and on every further
- * Workbench's view. Each guard reads its own view when a write runs, so the roster and runs it sees
- * are the current ones.
+ * Installs the guard on the server's own lifecycle, provisioning, repair and reconciliation
+ * services and on every further Workbench's view. Each guard reads its own view when a write runs,
+ * so the roster and runs it sees are the current ones.
  */
 export function installWorkspaceWriteGuards<Deps extends GuardView>(deps: Deps): Deps {
   const views = [
     deps,
     ...((deps as Partial<UiHandlerDeps>).workbenchSlotDeps?.values() ?? []),
   ] as GuardView[];
-  for (const view of views) installOn(view);
+  // Process-wide services stay ONE object for every Workbench: each is guarded once, and its guard
+  // reads the whole roster, so the primary view serves all of them.
+  const shared = {
+    provisioning: guardedOnce(deps.workspaceProvisioning, (service) =>
+      guardedWorkspaceProvisioning(service, () => deps),
+    ),
+    reconciliation: guardedOnce(deps.workspaceReconciliation, (service) =>
+      guardedWorkspaceReconciliation(service, () => deps),
+    ),
+  };
+  for (const view of views) installOn(view, deps, shared);
   return deps;
 }
 
-function installOn(view: GuardView): void {
+function guardedOnce<Service>(
+  service: Service | undefined,
+  guard: (service: Service) => Service,
+): { readonly raw: Service; readonly guarded: Service } | undefined {
+  return service === undefined ? undefined : { raw: service, guarded: guard(service) };
+}
+
+interface SharedGuarded {
+  readonly provisioning:
+    | { readonly raw: WorkspaceProvisioningService; readonly guarded: WorkspaceProvisioningService }
+    | undefined;
+  readonly reconciliation:
+    | {
+        readonly raw: WorkspaceReconciliationService;
+        readonly guarded: WorkspaceReconciliationService;
+      }
+    | undefined;
+}
+
+/** The shared guarded service where the view holds the shared one, else its own guarded copy. */
+function sharedOr<Service extends object>(
+  own: Service | undefined,
+  shared: { readonly raw: Service; readonly guarded: Service } | undefined,
+  guard: (service: Service) => Service,
+): Service | undefined {
+  if (own === undefined) return undefined;
+  if (shared !== undefined && (own === shared.raw || own === shared.guarded)) return shared.guarded;
+  return guard(own);
+}
+
+function installOn(view: GuardView, primary: GuardView, shared: SharedGuarded): void {
   const lifecycle = view.workspaceLifecycle;
   const repair = view.workspaceRepair;
+  const provisioning = sharedOr(view.workspaceProvisioning, shared.provisioning, (service) =>
+    guardedWorkspaceProvisioning(service, () => primary),
+  );
+  const reconciliation = sharedOr(view.workspaceReconciliation, shared.reconciliation, (service) =>
+    guardedWorkspaceReconciliation(service, () => primary),
+  );
   Object.assign(view, {
     ...(lifecycle === undefined
       ? {}
@@ -216,5 +324,7 @@ function installOn(view: GuardView): void {
     ...(repair === undefined
       ? {}
       : { workspaceRepair: guardedWorkspaceRepair(repair, () => view) }),
+    ...(provisioning === undefined ? {} : { workspaceProvisioning: provisioning }),
+    ...(reconciliation === undefined ? {} : { workspaceReconciliation: reconciliation }),
   });
 }

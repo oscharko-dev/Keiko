@@ -41,6 +41,7 @@ import {
 } from "./active-store.js";
 import { createWorkspaceProvisioningService } from "./provisioning.js";
 import { createWorkspaceReconciliationService } from "./reconciliation.js";
+import { TaskWorkspaceError } from "./errors.js";
 import type { WorkspaceProvisioningService, WorkspaceReconciliationService } from "./types.js";
 import { createWorkspaceMutexRegistry, workspaceKey } from "./mutex.js";
 
@@ -442,6 +443,41 @@ describe("external change surfaced as explicit recoverable state (AC2)", () => {
     expect(persisted?.health).toBe("missing");
     expect(persisted?.driftMarkers).toContain("worktree-missing");
     expect(evidence.some((e) => e.json.includes('"operation": "reconcile"'))).toBe(true);
+  });
+
+  // Parallel Coding Workbenches (2026-12-12): a requested pass runs the server's write guard per row
+  // after its facts are gathered; a row a Workbench's run uses is carried forward unchanged.
+  it("carries forward unchanged the row of a workspace a run uses when the write guard refuses", async () => {
+    const used = await provisionTask("t-used");
+    const idle = await provisionTask("t-idle");
+    rmSync(used.managedWorktreePath, { recursive: true, force: true });
+    rmSync(idle.managedWorktreePath, { recursive: true, force: true });
+    const before = store.getById(used.workspaceId);
+    const activityLog = createBufferedServerLogSink();
+    const admit = vi.fn((write: { readonly kind: string; readonly workspaceId?: string }) => {
+      if (write.workspaceId === used.workspaceId) {
+        throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still using this workspace.");
+      }
+    });
+    const report = await reconciliation(activityLog).reconcile(
+      undefined,
+      "guarded-pass-0001",
+      undefined,
+      admit,
+    );
+    expect(store.getById(used.workspaceId)).toEqual(before);
+    expect(report.entries.find((e) => e.workspaceId === used.workspaceId)?.status).not.toBe(
+      "healthy",
+    );
+    expect(store.getById(idle.workspaceId)?.lifecycleState).toBe("recovery-required");
+    const line = activityLog.events.find(
+      (event) => event.correlationId === "guarded-pass-0001" && event.extra?.outcome === "blocked",
+    );
+    expect(line?.extra).toMatchObject({
+      operation: "reconcile",
+      outcome: "blocked",
+      workspaceId: used.workspaceId,
+    });
   });
 
   it("flags an out-of-root (unmanaged) persisted path as unmanaged-path + recovery-required", async () => {

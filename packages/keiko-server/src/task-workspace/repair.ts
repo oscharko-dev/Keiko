@@ -75,6 +75,10 @@ interface RepairCtx {
   readonly correlationId: string;
   // When this repair began, so its evidence carries a measured duration (audit finding, 2026-09-03).
   readonly startedAtMs: number;
+  // The server's write guard for the repaired workspace (parallel Workbenches, 2026-12-12). It runs
+  // right before every write that follows an await: the reconciled row, the repair lock, and each
+  // strategy write after its own awaits, so a refused repair changes nothing a run uses.
+  readonly admit: () => void;
 }
 
 function isBoundedNonEmpty(value: unknown): value is string {
@@ -203,6 +207,7 @@ async function applyReleaseStaleLock(
   nowMs: number,
   correlationId: string | undefined,
 ): Promise<WorkspaceInstance> {
+  ctx.admit();
   const cleared = ctx.deps.store.upsert({ ...instance, lock: null, updatedAt: isoFrom(nowMs) });
   const reconciled = await reconcileSingleInstance(
     reconDeps(ctx.deps),
@@ -210,6 +215,7 @@ async function applyReleaseStaleLock(
     ctx.deps.now(),
     requestedBy,
     correlationId,
+    ctx.admit,
   );
   return reconciled.instance;
 }
@@ -283,6 +289,10 @@ async function applyProvisioningRepair(
     // Reaching here already required `operatorApproved`; this is what lets the re-materialization
     // reissue an identity that the ordinary provision path refuses.
     operatorApprovedRepair: true,
+    // The prune awaited: provisioning runs the guard again before it writes the row.
+    admit: (): void => {
+      ctx.admit();
+    },
   });
   return result.instance;
 }
@@ -380,6 +390,7 @@ async function applyAcceptMovedHead(
   assertMovedHeadAcceptable(acceptance);
   const remaining = instance.driftMarkers.filter((marker) => marker !== "head-moved");
   const iso = isoFrom(ctx.deps.now());
+  ctx.admit();
   return ctx.deps.store.upsert({
     ...instance,
     ...workspaceDriftBookkeeping(remaining, instance.lifecycleState),
@@ -590,6 +601,7 @@ async function repairLocked(
     nowMs,
     request.requestedBy,
     request.correlationId,
+    ctx.admit,
   );
 
   // No automatic mutation is safe: report the operator requirement without touching Git/filesystem.
@@ -602,9 +614,8 @@ async function repairLocked(
   // requiresLock:true). executeRepairAndFinalize persists its own terminal lock state and releases the
   // repair lock in a finally.
   const fromState = reconciled.lifecycleState;
-  // The write guard, after the last await and before the first write: no Workbench's run loses its
-  // workspace to the repair (parallel Workbenches, 2026-12-12).
-  request.admit?.({ kind: "workspace-transition", workspaceId: reconciled.workspaceId });
+  // The write guard again at the repair-lock acquisition (see RepairCtx.admit).
+  ctx.admit();
   const locked = ctx.deps.store.upsert({
     ...reconciled,
     lock: makeRepairLock(ctx, request.requestedBy, nowMs),
@@ -647,6 +658,12 @@ export function createWorkspaceRepairService(
               lockTtlMs,
               correlationId: correlationIdOrUnknown(request.correlationId),
               startedAtMs: deps.now(),
+              admit: (): void => {
+                request.admit?.({
+                  kind: "workspace-transition",
+                  workspaceId: request.workspaceId,
+                });
+              },
             },
             request,
           ),

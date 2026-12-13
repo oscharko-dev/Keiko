@@ -1,12 +1,14 @@
 // Parallel Coding Workbenches (owner decision 2026-12-12): every write that moves a Workbench's
 // active pointer, takes a workspace from under a run or switches a shared Local checkout passes the
-// one guard `installWorkspaceWriteGuards` puts on every Workbench's lifecycle and repair service.
+// one guard `installWorkspaceWriteGuards` puts on every Workbench's lifecycle, provisioning, repair
+// and reconciliation service.
 // One pin per write path; the route and lifecycle tests drive the same guard end to end.
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { UiHandlerDeps } from "./deps.js";
 import type {
   WorkspaceLifecycleService,
+  WorkspaceReconciliationService,
   WorkspaceRepairService,
   WorkspaceWrite,
   WorkspaceWriteAdmission,
@@ -52,6 +54,16 @@ function slot(fixture: SlotFixture): UiHandlerDeps & { readonly writes: string[]
   const repair = {
     repair: admitted("repair", transition),
   } as unknown as WorkspaceRepairService;
+  const provision = admitted("provision", transition);
+  const reconcileRow = admitted("reconcile", transition);
+  const reconciliation = {
+    reconcile: (
+      _root?: string,
+      _correlationId?: string,
+      _parent?: string,
+      admit?: WorkspaceWriteAdmission,
+    ): Promise<void> => reconcileRow({ admit }),
+  } as unknown as WorkspaceReconciliationService;
   const instance = {
     workspaceId: "ws-1",
     executionLocation: "local",
@@ -64,7 +76,11 @@ function slot(fixture: SlotFixture): UiHandlerDeps & { readonly writes: string[]
     writes,
     workspaceLifecycle: lifecycle,
     workspaceRepair: repair,
-    workspaceProvisioning: { getInstance: (id: string) => (id === "ws-1" ? instance : undefined) },
+    workspaceReconciliation: reconciliation,
+    workspaceProvisioning: {
+      getInstance: (id: string) => (id === "ws-1" ? instance : undefined),
+      provision,
+    },
     codingRuntimeOrchestrator: {
       workspaceSelectionBlock: () => block,
       workspaceSelectionRefused: () => block !== undefined,
@@ -113,6 +129,10 @@ describe("the workspace write guard on every Workbench", () => {
     expect(isWorkspaceWriteGuarded(deps.workspaceRepair)).toBe(true);
     expect(isWorkspaceWriteGuarded(other.workspaceLifecycle)).toBe(true);
     expect(isWorkspaceWriteGuarded(other.workspaceRepair)).toBe(true);
+    for (const view of [deps, other]) {
+      expect(isWorkspaceWriteGuarded(view.workspaceProvisioning)).toBe(true);
+      expect(isWorkspaceWriteGuarded(view.workspaceReconciliation)).toBe(true);
+    }
     const lifecycle = deps.workspaceLifecycle;
     installWorkspaceWriteGuards(deps);
     expect(deps.workspaceLifecycle).toBe(lifecycle);
@@ -183,6 +203,39 @@ describe("the workspace write guard on every Workbench", () => {
     const repair = deps.workspaceRepair;
     await expect(repair?.repair(REQUEST)).rejects.toMatchObject({ code: "RUN_ACTIVE" });
     expect(deps.writes).toEqual([]);
+  });
+
+  it("refuses a provision that would reuse the row of a workspace any Workbench's run uses", async () => {
+    const { deps } = compose({}, { activeId: "ws-1", runs: true });
+    await expect(
+      deps.workspaceProvisioning?.provision({
+        repositoryRequestPath: ROOT,
+        taskId: "t",
+        baseBranch: "main",
+        requestedBy: "u",
+      }),
+    ).rejects.toMatchObject({ code: "RUN_ACTIVE" });
+    expect(deps.writes).toEqual([]);
+  });
+
+  it("hands a requested reconciliation pass the guard, which refuses a row a run uses", async () => {
+    const { deps } = compose({}, { activeId: "ws-1", runs: true });
+    await expect(deps.workspaceReconciliation?.reconcile()).rejects.toMatchObject({
+      code: "RUN_ACTIVE",
+    });
+    expect(deps.writes).toEqual([]);
+  });
+
+  it("lets a provision and a reconciliation pass through when no run uses the workspace", async () => {
+    const { deps } = compose({});
+    await deps.workspaceProvisioning?.provision({
+      repositoryRequestPath: ROOT,
+      taskId: "t",
+      baseBranch: "main",
+      requestedBy: "u",
+    });
+    await deps.workspaceReconciliation?.reconcile();
+    expect(deps.writes).toEqual(["provision", "reconcile"]);
   });
 
   it("checks a stored Local activation's checkout like a direct Local selection", () => {

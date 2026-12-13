@@ -1588,7 +1588,12 @@ async function deliverCanonicalVoiceQueueItemLazily(
   let delivery: typeof import("./canonical-voice-queue-delivery");
   try {
     delivery = await import("./canonical-voice-queue-delivery");
-  } catch {
+  } catch (error) {
+    reportClientDiagnostic(clientErrorSummary(error), {
+      kind: "other",
+      errorKind: "unavailable",
+      errorEvidence: clientErrorEvidence(error),
+    });
     runtime.onDeliveryDelayed();
     return { kind: "suspended" };
   }

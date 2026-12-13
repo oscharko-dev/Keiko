@@ -319,7 +319,10 @@ function identityDriftOf(ctx: LifecycleCtx, instance: WorkspaceInstance): Manage
 // The admission order matters (#3376 review): legality first — a transition the contract forbids
 // (a terminal workspace cannot hand off) is refused as ILLEGAL_TRANSITION before any proof could move
 // the row; then the live lock — another actor's lock refuses as LOCK_CONTENTION before the proof
-// could flag the row and clear that lock; only then the identity proof.
+// could flag the row and clear that lock; then the Workbench write guard — a workspace a run uses
+// is refused before the identity proof could flag its row (parallel Workbenches, 2026-12-12); only
+// then the identity proof. All of it runs in one synchronous section, so nothing claims the
+// workspace between the guard and the transition's write.
 function admitTransition(
   ctx: LifecycleCtx,
   instance: WorkspaceInstance,
@@ -334,6 +337,7 @@ function admitTransition(
     );
   }
   const context = resolveTransitionContext(ctx, instance, request.requestedBy, nowMs);
+  request.admit?.({ kind: "workspace-transition", workspaceId: instance.workspaceId });
   assertIdentityCurrentFor(ctx, instance, spec, nowMs, request.correlationId);
   return context;
 }
@@ -512,9 +516,6 @@ function runDirectTransition(
       validation.reasons,
     );
   }
-  // The write guard's last check, with no await before the write: nothing can claim the workspace
-  // after it admits the transition.
-  request.admit?.({ kind: "workspace-transition", workspaceId: instance.workspaceId });
   const fromState = instance.lifecycleState;
   const persisted = ctx.deps.store.upsert({
     ...instance,
@@ -538,6 +539,16 @@ function runDirectTransition(
     correlationId: request.correlationId,
   });
   return { instance: persisted, binding: buildBinding(persisted) };
+}
+
+// The activation writes the target's row, so the guard checks that row too: a Workbench cannot
+// select a task workspace another Workbench's run works in (no Workbench starts a task another
+// Workbench holds live, owner decision 2026-12-12); the same repository stays open in several.
+function activationAdmission(request: SetActiveWorkspaceRequest): () => void {
+  return (): void => {
+    request.admit?.({ kind: "pointer" });
+    request.admit?.({ kind: "workspace-transition", workspaceId: request.workspaceId });
+  };
 }
 
 async function setActiveImpl(
@@ -567,6 +578,8 @@ async function setActiveImpl(
     requestedBy: request.requestedBy,
     acquireLock: request.acquireLock,
     correlationId: request.correlationId,
+    // The activation writes the target's row, so the guard also checks that row is free.
+    ...(request.admit === undefined ? {} : { admit: activationAdmission(request) }),
   });
   // The pointer flip is serialized per repository under the `active:` key so two concurrent switches in
   // the same repository cannot tear the singleton pointer write. Sequenced AFTER activate (whose `ws:`
@@ -598,6 +611,11 @@ async function setActiveImpl(
   return { instance: result.instance, binding: result.binding, pointer };
 }
 
+// The active read's self-healing writes (a drift flag, clearing the pointer) deliberately do not
+// pass the Workbench write guard: they are no action of another Workbench but the fail-closed answer
+// to a fact the read proved (the worktree is gone, its identity changed, its root cannot be
+// authorized). Exposing that root to a run instead would cross the trust boundary; the run's own
+// root-access check refuses the same root (parallel Workbenches, 2026-12-12).
 function getActiveImpl(
   ctx: LifecycleCtx,
   correlationId: string | undefined,

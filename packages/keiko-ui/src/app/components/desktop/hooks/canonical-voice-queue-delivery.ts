@@ -1,6 +1,10 @@
 // The queued canonical Voice delivery loop (ADR-0154), loaded on the first spoken turn so the Chat
 // session's first load does not carry it. Only types come from the session module.
-import { abortableSleep } from "./abortable-sleep";
+import { bffRequestErrorKind } from "@/lib/http";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { correlationIdOf } from "@/lib/client-error-summary";
+import { sleepUnlessAborted } from "./abortable-sleep";
 import {
   CANONICAL_VOICE_RECONCILE_INTERVAL_MS,
   canonicalVoiceOutcomeIsPersisted,
@@ -40,18 +44,21 @@ async function requestCanonicalVoiceQueueOutcome(
       optimisticMessage: item.optimistic,
       forceBuffered: true,
     });
-  } catch {
+  } catch (error) {
+    // A stopped delivery is no failure; any other refusal is recorded and the turn is retried.
+    if (!runtime.signal.aborted) {
+      reportClientDiagnostic("Voice turn delivery attempt failed; it is retried.", {
+        correlationId: correlationIdOf(error),
+        errorKind: bffRequestErrorKind(error),
+        errorEvidence: clientErrorEvidence(error),
+      });
+    }
     return undefined;
   }
 }
 
-async function waitForCanonicalVoiceRetry(signal: AbortSignal): Promise<boolean> {
-  try {
-    await abortableSleep(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, signal);
-    return true;
-  } catch {
-    return false;
-  }
+function waitForCanonicalVoiceRetry(signal: AbortSignal): Promise<boolean> {
+  return sleepUnlessAborted(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, signal);
 }
 
 interface CanonicalVoiceDeliveryProgress {
