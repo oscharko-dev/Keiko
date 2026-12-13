@@ -2973,7 +2973,8 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   be an ordinary answer is released in one frame, and a hold past 32 KiB is released unexamined. When
   prose already reached the runtime before the markup began, a retry would deliver that prose and
   then the retry's output, so the live turn is not retried (`retry-skipped`): it fails as an invalid
-  tool call like a spent recovery, the prose already shown stays, markup still held is dropped, and
+  tool call like a spent recovery, the prose already shown stays (markup that streamed after a
+  first line settled as prose is not recalled), markup still held is dropped, and
   nothing is ever duplicated. A textual tool call never passes through as an answer. The reasoning of a retried live attempt is not
   forwarded (the first attempt's was shown), a discarded attempt's usage is counted beside the final
   answer's (`discardedAttemptUsage`), and when a retry fails or is cancelled the discarded attempts'

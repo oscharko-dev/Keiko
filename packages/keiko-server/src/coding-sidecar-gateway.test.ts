@@ -13261,6 +13261,9 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     // The prose already shown stays and is not repeated; the turn ends with an error, not an answer.
     expect(liveText(body).startsWith(preface)).toBe(true);
     expect(liveText(body).split(preface)).toHaveLength(2);
+    // A long first line settles the attempt as prose, so its markup streamed and stays shown; the
+    // turn still fails instead of settling as an answer.
+    expect(liveText(body)).toContain("<shell");
     expect(body).not.toContain('"finish_reason":"stop"');
     expect(body).not.toContain('"tool_calls"');
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
@@ -13281,6 +13284,7 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
 
     expect(seq.requests).toHaveLength(1);
     expect(liveText(body).startsWith(preface)).toBe(true);
+    expect(liveText(body)).toContain("<shell");
     expect(body).not.toContain('"tool_calls"');
     expect(body).not.toContain('"finish_reason":"stop"');
     expect(lineOf(sink.events, "coding-sidecar.gateway.outcome")?.extra).toMatchObject({
