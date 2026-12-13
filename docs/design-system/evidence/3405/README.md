@@ -1371,3 +1371,11 @@ guide. The nine Chromium cases passed in the Linux gates image with Node 26.13.1
 were renewed from a clean clone of `0d0410a8c`, which also holds the wrapping Settings tabs. A pixel
 comparison of the 14 captures with the committed ones showed no visible change, so the committed
 ones were kept.
+
+## Keiko's voice and mascot in the help guides — 2026-12-13 (#4655)
+
+The optional widget catalogs gained the texts for Keiko's greeting, the microphone and a voice that
+failed. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three records
+were renewed from a clean clone of `1f62b94aa`; the Editor bundle record now counts the six files the
+static export gained. A pixel comparison of the 14 captures with the committed ones showed no
+visible change, so the committed ones were kept.

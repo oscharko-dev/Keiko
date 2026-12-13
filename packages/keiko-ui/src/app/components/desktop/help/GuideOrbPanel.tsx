@@ -74,9 +74,7 @@ export function GuideOrbPanel(props: GuideOrbPanelProps): ReactNode {
         onOpenModelSettings={props.onOpenModelSettings}
       />
       {session.voiceFailed ? (
-        <p className={styles.cmpNotice} role="status">
-          {t("help.orb.voice.failed")}
-        </p>
+        <output className={styles.cmpNotice}>{t("help.orb.voice.failed")}</output>
       ) : null}
       <ReadingControls t={t} status={reading.status} act={act} playRef={playRef} />
     </dialog>

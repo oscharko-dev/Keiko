@@ -53,7 +53,7 @@ async function collectJavaScriptFiles(dir) {
     rejectUiStaticSymlink(entry);
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...(await collectJavaScriptFiles(full)));
+      files.push(...(await collectJavaScriptFiles(full))); // NOSONAR javascript:S9382 -- the order of the reported files stays the directory's
       continue;
     }
     if (entry.name.endsWith(".js")) {
@@ -129,7 +129,7 @@ export async function checkUiStaticJavaScriptCompatibility(staticRoot = DEFAULT_
   const files = await collectJavaScriptFiles(trustedStaticRoot);
   const failures = [];
   for (const file of files) {
-    const source = await readFile(file, "utf8");
+    const source = await readFile(file, "utf8"); // NOSONAR javascript:S9382 -- one source and its syntax tree in memory at a time
     try {
       parseJavaScript(source, sourceTypeForStaticFile(file, trustedStaticRoot));
     } catch (error) {
