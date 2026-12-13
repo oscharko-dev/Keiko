@@ -40,6 +40,7 @@ import {
   NPM_LANE_RETIRED_EXECUTABLE_TREES,
   NPM_LANE_RUNTIME_APPROVALS,
   type NpmLaneRuntimeApproval,
+  type NpmLaneRuntimeSupervisorApproval,
 } from "./npmLaneRuntimeApprovals.js";
 import { ripgrepBinaryName, ripgrepTargetKeyForPortableTarget } from "./ripgrepRuntime.js";
 import { SECURE_WORKSPACE_TEXT_READ_MAX_BYTES } from "./secureWorkspaceTextReadProtocol.js";
@@ -253,9 +254,9 @@ export function discoverNpmLaneOpenCode(
 }
 
 /**
- * The Windows supervisor of the installed npm runtime package, located and structurally admitted
- * but NOT yet hashed: the caller attests the bytes it executes against `sha256` and `sizeBytes`,
- * both compiled into this server. A verification step runs only this supervisor, so it needs
+ * The Windows supervisor of the installed npm runtime package: the first installed copy whose
+ * layout is admitted and whose bytes match the compiled pin. The caller still attests the bytes it
+ * executes against `sha256` and `sizeBytes`, both compiled into this server, at the time of use. A verification step runs only this supervisor, so it needs
  * neither the OpenCode payload tree nor the secure-read helper, which the sidecar's own launch path
  * attests (#4491). `refused` is a present package whose layout is not the approved one.
  */
@@ -268,14 +269,21 @@ export type NpmLaneSupervisorDiscovery =
       readonly sizeBytes: number;
     };
 
+/** Whether the file's bytes are the compiled supervisor pin: its size first, then its digest. */
+function supervisorMatchesPin(path: string, pin: NpmLaneRuntimeSupervisorApproval): boolean {
+  return statSync(path).size === pin.sizeBytes && sha256FileSync(path) === pin.sha256;
+}
+
 function admittedSupervisorPath(
   runtimeRoot: string,
   target: DevLaneOpenCodeTarget,
+  pin: NpmLaneRuntimeSupervisorApproval,
 ): string | undefined {
   const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
   const admitted =
     isRegularFile(path) &&
-    trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)]);
+    trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)]) &&
+    supervisorMatchesPin(path, pin);
   return admitted ? path : undefined;
 }
 
@@ -291,10 +299,13 @@ export function discoverNpmLaneRuntimeSupervisor(
     if (packageRoots.length === 0) return { outcome: "inactive" };
     const pin = approval.runtimeSupervisor;
     if (pin === undefined) return { outcome: "refused" };
-    // Every installed copy carries the same compiled supervisor pin, so any copy whose supervisor is
-    // structurally admitted serves; a broken nearest copy never hides a later one that works.
+    // Every installed copy is judged against the same compiled supervisor pin, layout and bytes, so
+    // the first copy whose supervisor matches serves; a damaged nearest copy never hides a later
+    // one that matches. The step attests the bytes it executes again (time of use).
     const path = packageRoots
-      .map((packageRoot) => admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target))
+      .map((packageRoot) =>
+        admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin),
+      )
       .find((candidate) => candidate !== undefined);
     return path === undefined
       ? { outcome: "refused" }
@@ -535,9 +546,7 @@ function npmLaneRuntimeSupervisor(
   if (pin === undefined) return { ok: false, refusal: "payload-unapproved" };
   const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
   if (!isRegularFile(path)) return { ok: false, refusal: "payload-missing" };
-  if (statSync(path).size !== pin.sizeBytes || sha256FileSync(path) !== pin.sha256) {
-    return { ok: false, refusal: "payload-tampered" };
-  }
+  if (!supervisorMatchesPin(path, pin)) return { ok: false, refusal: "payload-tampered" };
   return { ok: true, supervisor: { path, sha256: pin.sha256 } };
 }
 

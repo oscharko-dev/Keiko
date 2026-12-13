@@ -548,8 +548,9 @@ describe("npm-lane OpenCode discovery on Windows", () => {
     expect(npmLanePackageRoot(discovery.runtime)).toBe(dirname(install.runtimeRoot));
   });
 
-  // #4491: a verification step runs only the supervisor, so its discovery locates that one file
-  // and leaves every byte of it, and of the OpenCode payload, to the caller's own attestation.
+  // #4491: a verification step runs only the supervisor, so its discovery locates that one file,
+  // matches its bytes against the compiled pin to choose among installed copies, and leaves the
+  // OpenCode payload, and the time-of-use attestation of the supervisor, to the caller.
   describe("locating only the supervisor for a verification step", () => {
     function locate(
       install: GlobalInstall,
@@ -564,7 +565,7 @@ describe("npm-lane OpenCode discovery on Windows", () => {
       });
     }
 
-    it("finds the supervisor with its compiled pin and reads none of its bytes", () => {
+    it("finds the supervisor with its compiled pin and refuses bytes that are not the pin", () => {
       const install = windowsInstall();
       expect(locate(install)).toEqual({
         outcome: "found",
@@ -572,8 +573,8 @@ describe("npm-lane OpenCode discovery on Windows", () => {
         sha256: sha256(SUPERVISOR),
         sizeBytes: SUPERVISOR.length,
       });
-      // Not the approved bytes: still found, because the caller attests them.
-      expect(locate(windowsInstall("supervisor-bin4ry"))).toMatchObject({ outcome: "found" });
+      // Not the approved bytes, at the same size: no copy matches the pin.
+      expect(locate(windowsInstall("supervisor-bin4ry"))).toEqual({ outcome: "refused" });
     });
 
     it("does not look at the OpenCode payload", () => {
@@ -605,6 +606,30 @@ describe("npm-lane OpenCode discovery on Windows", () => {
       );
       write(join(nested, "package.json"), JSON.stringify({ name: WINDOWS_PACKAGE }));
       write(join(nested, "runtime", "native", "keiko-secure-workspace-read.exe"), HELPER, 0o755);
+      expect(locate(install)).toEqual({
+        outcome: "found",
+        supervisorPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+        sha256: sha256(SUPERVISOR),
+        sizeBytes: SUPERVISOR.length,
+      });
+    });
+
+    it("skips a nearest copy whose supervisor bytes are damaged for a later copy that matches", () => {
+      const install = windowsInstall();
+      const keikoRoot = dirname(dirname(dirname(install.env.KEIKO_CLI_BIN_PATH ?? "")));
+      const nested = join(
+        keikoRoot,
+        "node_modules",
+        "@oscharko-dev",
+        "keiko-coding-runtime-win32-x64",
+      );
+      write(join(nested, "package.json"), JSON.stringify({ name: WINDOWS_PACKAGE }));
+      write(join(nested, "runtime", "native", "keiko-secure-workspace-read.exe"), HELPER, 0o755);
+      write(
+        join(nested, "runtime", "native", "keiko-runtime-supervisor.exe"),
+        "supervisor-bin4ry",
+        0o755,
+      );
       expect(locate(install)).toEqual({
         outcome: "found",
         supervisorPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),

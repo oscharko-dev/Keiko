@@ -302,6 +302,16 @@ function relayInvocationContext(
   };
 }
 
+/**
+ * The result goes to the client now: only from here, and only for a successful result, may its use
+ * be recorded. A structured error result (a managed host's refusal) drops the call's receipts.
+ */
+function settleReceipts(receipts: (() => void)[], result: CallToolResult): void {
+  const delivered = receipts.splice(0);
+  if (result.isError === true) return;
+  for (const receipt of delivered) receipt();
+}
+
 async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
   const { context } = input;
   assertCurrent(context, input.active, input.signal);
@@ -331,8 +341,7 @@ async function invokeRelayTool(input: RelayCall): Promise<CallToolResult> {
     }
     permit?.acknowledge();
     assertCurrent(context, input.active, invocation.signal);
-    // The result goes to the client now: only from here may its use be recorded.
-    for (const receipt of receipts.splice(0)) receipt();
+    settleReceipts(receipts, result);
     return result;
   } catch (error) {
     const { reason, effect } = failureOf(error);

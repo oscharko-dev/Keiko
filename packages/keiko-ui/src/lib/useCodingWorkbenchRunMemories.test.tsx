@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchRunMemoryEntry } from "@oscharko-dev/keiko-contracts";
 
 import {
+  RUN_MEMORIES_RETRY_MS,
   RUN_MEMORIES_REVALIDATE_MS,
+  runMemoriesRetryDelayMs,
   useCodingWorkbenchRunMemories,
 } from "./useCodingWorkbenchRunMemories";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
@@ -192,6 +194,62 @@ describe("useCodingWorkbenchRunMemories", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // A settled run gets no further refresh signal: a failed confirmation must not end the
+  // disclosure for the rest of the session once the channel recovers.
+  it("tries a failed read again after a bounded pause until the server confirms the list", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+      const { result } = renderHook(() =>
+        useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }),
+      );
+      await vi.waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+      fetchMock.mockRejectedValueOnce(new Error("network down"));
+      fetchMock.mockRejectedValueOnce(new Error("network down"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS);
+      });
+      // The excerpts stay cleared until the server confirms them again.
+      await vi.waitFor(() => expect(result.current.memories).toEqual([]));
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_RETRY_MS);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(result.current.memories).toEqual([]);
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(runMemoriesRetryDelayMs(2));
+      });
+      await vi.waitFor(() => expect(result.current.memories).toEqual([PRETTIER]));
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not retry a confirmed empty list", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValueOnce({ session: "active", memories: [] });
+      renderHook(() => useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }));
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RUN_MEMORIES_REVALIDATE_MS * 3);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doubles the retry pause up to the revalidation pause", () => {
+    expect(runMemoriesRetryDelayMs(1)).toBe(RUN_MEMORIES_RETRY_MS);
+    expect(runMemoriesRetryDelayMs(2)).toBe(RUN_MEMORIES_RETRY_MS * 2);
+    expect(runMemoriesRetryDelayMs(3)).toBe(RUN_MEMORIES_RETRY_MS * 4);
+    expect(runMemoriesRetryDelayMs(50)).toBe(RUN_MEMORIES_REVALIDATE_MS);
   });
 
   it("passes on that the server cut the run's list", async () => {

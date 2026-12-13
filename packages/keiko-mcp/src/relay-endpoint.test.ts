@@ -972,4 +972,18 @@ describe("delivery receipts", () => {
     expect(delivered).toHaveBeenCalledOnce();
     expect(refused).not.toHaveBeenCalled();
   });
+
+  // A managed host can turn a refusal into a structured error result after the tool registered
+  // its receipt: that result is delivered, but nothing was used.
+  it("drops the receipt of a call that answers with a structured error result", async () => {
+    const f = fixture();
+    const receipt = vi.fn();
+    f.call.mockImplementationOnce((_name, _args, invocation) => {
+      invocation.onDelivered?.(receipt);
+      return Promise.resolve({ isError: true, content: [{ type: "text", text: "refused" }] });
+    });
+    const result = await legacy(f, "tools/call", { name: "echo", arguments: { text: "hi" } });
+    expect(result.result?.isError).toBe(true);
+    expect(receipt).not.toHaveBeenCalled();
+  });
 });

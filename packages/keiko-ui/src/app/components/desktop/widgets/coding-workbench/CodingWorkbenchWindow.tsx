@@ -170,6 +170,7 @@ import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import {
   seededDraft,
   taskSeedGate,
+  type CodingWorkbenchTaskSeedNotice,
   useCodingWorkbenchTaskSeed,
   type CodingWorkbenchTaskSeed,
 } from "./codingWorkbenchTaskSeed";
@@ -1915,7 +1916,7 @@ interface WorkbenchContentProps {
   /** Another window of this installation holds the active run; the typed task was kept (U-14). */
   readonly activeRunElsewhere: boolean;
   /** A Chat answer handed to this window waits until the person leaves the run it shows. */
-  readonly taskSeedWaiting: boolean;
+  readonly taskSeedWaiting: CodingWorkbenchTaskSeedNotice;
   readonly focusRef: RefObject<HTMLHeadingElement | null>;
   readonly alert: string | null;
   /** The not-activated / failed-check fact about the Workbench's model, and the in-place action. */
@@ -2011,12 +2012,21 @@ function TaskBranchMovedNotice({ move }: { readonly move: TaskBranchMove | null 
   );
 }
 
-function TaskSeedWaitingNotice({ visible }: { readonly visible: boolean }): ReactNode {
+function TaskSeedWaitingNotice({
+  notice,
+}: {
+  readonly notice: CodingWorkbenchTaskSeedNotice;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  if (!visible) return null;
+  if (notice === null) return null;
   return (
     <output className={styles.alert}>
-      <span aria-hidden="true">!</span> {t("codingWorkbench.composer.taskSeedWaiting")}
+      <span aria-hidden="true">!</span>{" "}
+      {t(
+        notice === "held"
+          ? "codingWorkbench.composer.taskSeedWaiting"
+          : "codingWorkbench.composer.taskSeedUnread",
+      )}
     </output>
   );
 }
@@ -2745,7 +2755,7 @@ function WorkbenchColumns(
           <CodexSubscriptionAuthCard state={state} actions={actions} />
           <RunWorkspaceMismatchNotice visible={runIsActive && runWorkspace.mismatched} />
           <ActiveRunElsewhereNotice visible={activeRunElsewhere} />
-          <TaskSeedWaitingNotice visible={taskSeedWaiting} />
+          <TaskSeedWaitingNotice notice={taskSeedWaiting} />
           <TaskBranchMovedNotice move={taskBranchMove} />
           <DeploymentCeilingNotice state={state} />
           <EditorBridgeUnavailableNotice visible={editorBridge.bridgeUnavailable} />
