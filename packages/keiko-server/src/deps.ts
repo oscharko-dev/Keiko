@@ -539,10 +539,15 @@ import {
 import type {
   CodingRunHost,
   CodingWorkbenchRuntimeControl,
+  ResolvedCodingRun,
+  RunResolver,
 } from "./coding-runtime/codingRunHost.js";
 import {
   CodingScheduledWakes,
+  codingWakeCapacityBlock,
   codingWakeWorkbench,
+  type ScheduledWakeBlock,
+  type ScheduledWakeTaskControl,
   type ScheduledWakeWorkbench,
   type ScheduledWakeHost,
 } from "./coding-runtime/codingScheduledWakes.js";
@@ -962,12 +967,9 @@ interface AgentAuthorityRegistryDependency {
 interface CodingWorkbenchRunDependencies {
   /** Transport-neutral Workbench route port. */
   readonly codingRunHost?: CodingRunHost | undefined;
-  /** Exact local owner of a run for browser routes and synchronous server lifecycle consumers. */
-  readonly codingRunHostFor?: ((runId: string) => CodingRunHost | undefined) | undefined;
-  readonly codingRunControlFor?:
-    ((runId: string) => CodingWorkbenchRuntimeControl | undefined) | undefined;
-  readonly codingRunReadChannel?:
-    Pick<CodingAppSessionChannel, "answerPage" | "toolDetail"> | undefined;
+  /** Exact owner and durable scope of a coding run. */
+  readonly resolveCodingRun?: RunResolver | undefined;
+  readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]> | undefined;
   readonly codingHistoryCompletionBlocked?: ((taskId: string) => boolean) | undefined;
   readonly hasLiveCodingRun?: (() => boolean) | undefined;
   readonly removeCodingRepository?: CodingWorkbenchRuntimeControl["removeRepository"] | undefined;
@@ -5507,9 +5509,7 @@ interface UiHandlerRuntimeServices {
   readonly codingRuntimeControlPlane:
     ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
   readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
-  readonly codingRunReadChannel: UiHandlerDeps["codingRunReadChannel"];
-  readonly runControls: WorkbenchSlotSharedServices["runControls"];
-  readonly recoveryWindows: WorkbenchSlotSharedServices["recoveryWindows"];
+  readonly resolveCodingRun: RunResolver | undefined;
   readonly admission: CodingRunAdmission;
   readonly workspaceLifecycle: WorkspaceLifecycleService | undefined;
   // The other Workbench windows hold selection and admission state.
@@ -5747,7 +5747,7 @@ function codingRuntimeRunGuards(
     codingHistoryCompletionBlocked: (taskId): boolean => {
       if (services.admission.owner(taskId) !== undefined) return true;
       const runId = history?.previousRunId(taskId);
-      const run = runId === undefined ? undefined : runs?.get(runId);
+      const run = runId === undefined ? undefined : services.resolveCodingRun?.(runId)?.record;
       return run !== undefined && run.terminalAt === undefined && run.state !== "recovery-required";
     },
     workbenchWorkspaceInUse: (holds): boolean =>
@@ -5841,7 +5841,7 @@ function installCodingJiraPods(
   pods.attach({
     ...deps,
     refreshCodingHistoryForRun: (runId): Promise<void> =>
-      deps.codingRunControlFor?.(runId)?.refreshHistory(runId) ?? Promise.resolve(),
+      deps.resolveCodingRun?.(runId)?.orchestrator?.refreshHistory(runId) ?? Promise.resolve(),
     emailTemplateInspection: (signal) => jiraEmailTemplateInspection(deps, signal),
   });
   const previousDispose = deps.dispose;
@@ -6038,7 +6038,6 @@ function sharedCodingRuntimeServices(
     retireRunControl: (runId): void => {
       if (localHost?.retireController(runId) !== false) runControls.retire(runId);
     },
-    recoveryWindows: new Map(),
     wakeHosts: new Map(),
     eventHub: new CodingRuntimeEventHub({
       diagnostics: args.options.diagnostics ?? defaultServerDiagnosticSink,
@@ -6055,10 +6054,8 @@ function codingRunWindowFields(
   UiHandlerRuntimeServices,
   | "codingRuntimeControlPlane"
   | "codingAppSessionChannel"
-  | "codingRunReadChannel"
   | "admission"
-  | "runControls"
-  | "recoveryWindows"
+  | "resolveCodingRun"
   | "workspaceLifecycle"
   | "workbenchSlots"
   | "primaryRunWindow"
@@ -6067,13 +6064,24 @@ function codingRunWindowFields(
   const bootstrap = buildWorkbenchBootstrap(args, shared);
   const primary = buildWorkbenchWindow(args, bootstrap, shared, 0);
   const workbenchSlots = buildAdditionalWorkbenchViews(args, shared, bootstrap);
+  const content = codingAppSessionChannelFor(args, shared.channel, runProjection);
+  const resolveCodingRun = buildRunResolver(
+    args,
+    bootstrap,
+    shared,
+    [primary, ...workbenchSlots],
+    content,
+  );
   return {
-    codingRuntimeControlPlane: withProcessCodingWakes(args, primary, workbenchSlots),
+    codingRuntimeControlPlane: withProcessCodingWakes(
+      args,
+      primary,
+      workbenchSlots,
+      resolveCodingRun,
+    ),
     codingAppSessionChannel: primary.codingAppSessionChannel,
-    codingRunReadChannel: codingAppSessionChannelFor(args, shared.channel, runProjection),
     admission: shared.admission,
-    runControls: shared.runControls,
-    recoveryWindows: shared.recoveryWindows,
+    resolveCodingRun,
     workspaceLifecycle: primary.workspaceLifecycle,
     workbenchSlots,
     primaryRunWindow: primary,
@@ -6126,7 +6134,6 @@ interface WorkbenchSlotSharedServices {
   >;
   readonly retireRunControl: (runId: string) => void;
   readonly runControls: CodingRunControlDirectory<CodingWorkbenchRuntimeControl>;
-  readonly recoveryWindows: Map<string, CodingRunWindowView>;
   readonly wakeHosts: Map<number, ScheduledWakeHost>;
   readonly channel: CodingAppSessionChannelBase;
   attachActorSupport?: (
@@ -6200,7 +6207,6 @@ function createWorkbenchView(
   const hostView = shared.runtimeHost?.forView();
   const runView: CodingRunWindowView = createCodingRunWindowView({
     fallback: bootstrap.orchestrator,
-    controlForRun: shared.runControls.forRun,
     snapshots,
     projection: hostView?.projection,
     createActor: (durable) => {
@@ -6223,7 +6229,6 @@ function createWorkbenchView(
   });
   for (const { runId } of snapshots.listRecentActive(1)) {
     hostView?.restore(runId);
-    shared.recoveryWindows.set(runId, runView);
   }
   return runView;
 }
@@ -6356,11 +6361,17 @@ function withProcessCodingWakes(
   args: UiHandlerRuntimeAssemblyArgs,
   primary: WorkbenchSlotServices,
   other: readonly WorkbenchSlotServices[],
+  resolveCodingRun: RunResolver | undefined,
 ): WorkbenchSlotServices["codingRuntimeControlPlane"] {
   const control = primary.codingRuntimeControlPlane;
   const runs = args.bundle.codingRuntimeRunStore;
   const retained = args.codingSessionContinuity.store;
-  if (control?.runtimeHostQualified !== true || retained === undefined || runs === undefined)
+  if (
+    control?.runtimeHostQualified !== true ||
+    retained === undefined ||
+    runs === undefined ||
+    resolveCodingRun === undefined
+  )
     return control;
   const windows = [primary, ...other].flatMap(({ slot, wakeHost }) =>
     wakeHost === undefined ? [] : [{ workbenchSlot: slot, host: wakeHost }],
@@ -6371,20 +6382,40 @@ function withProcessCodingWakes(
     taskAdmissionPending: (taskId): boolean =>
       args.bundle.codingRunAdmission.owner(taskId) !== undefined,
     host: {
-      forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
-        codingWakeWorkbench(
-          taskId,
-          windows,
-          history?.previousRunId(taskId),
-          runs.workbenchSlotOf,
-          purpose,
-        ),
+      forTask: (taskId): ScheduledWakeWorkbench | undefined =>
+        codingWakeWorkbench(taskId, windows, history?.previousRunId(taskId), runs.workbenchSlotOf),
+      controlForTask: (taskId): ScheduledWakeTaskControl | undefined => {
+        const runId = history?.previousRunId(taskId);
+        return runId === undefined ? undefined : scheduledRunControl(resolveCodingRun, runId);
+      },
+      controlForRun: (runId): ScheduledWakeTaskControl | undefined =>
+        scheduledRunControl(resolveCodingRun, runId),
+      capacityBlock: (): ScheduledWakeBlock | undefined => codingWakeCapacityBlock(windows),
     },
     activityLog: processServerLogSink(),
   });
   control.orchestrator.attachScheduledWakes(wakes);
   wakes.start();
   return { ...control, codingScheduledWakes: wakes };
+}
+
+function scheduledRunControl(
+  resolveCodingRun: RunResolver | undefined,
+  runId: string,
+): ScheduledWakeTaskControl | undefined {
+  const resolved = resolveCodingRun?.(runId);
+  if (resolved?.record === undefined) return undefined;
+  const { record } = resolved;
+  return (
+    resolved.orchestrator?.scheduledWakeHost() ?? {
+      blocked: () => undefined,
+      liveTaskId: () => undefined,
+      recoveryPending: () =>
+        record.state === "recovery-required" &&
+        record.terminalAt === undefined &&
+        record.recoveryAcknowledgedAt === undefined,
+    }
+  );
 }
 
 function usesRunActors(args: UiHandlerRuntimeAssemblyArgs): boolean {
@@ -6960,9 +6991,8 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
   Pick<
     UiHandlerDeps,
     | "codingAppSessionChannel"
-    | "codingRunReadChannel"
-    | "codingRunHostFor"
-    | "codingRunControlFor"
+    | "resolveCodingRun"
+    | "codingHistory"
     | "hasLiveCodingRun"
     | "removeCodingRepository"
     | "launcherBrowser"
@@ -6987,8 +7017,8 @@ function buildRuntimeUiHandlerDeps(
   });
   return {
     codingAppSessionChannel: services.codingAppSessionChannel,
-    codingRunReadChannel: services.codingRunReadChannel,
-    ...codingRunDirectoryDeps(services, args.bundle.codingRuntimeSnapshotStore),
+    resolveCodingRun: services.resolveCodingRun,
+    codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
     removeCodingRepository: codingRepositoryRemoval(services),
     launcherBrowser:
@@ -7034,26 +7064,44 @@ function hasLiveCodingRun(
   });
 }
 
-function codingRunDirectoryDeps(
-  services: UiHandlerRuntimeServices,
-  snapshots: CodingRuntimeSnapshotStore | undefined,
-): Pick<UiHandlerDeps, "codingRunHostFor" | "codingRunControlFor"> {
-  const controlPlane = services.codingRuntimeControlPlane;
-  if (controlPlane === undefined || snapshots === undefined) return {};
-  return {
-    codingRunControlFor: services.runControls.forRun,
-    codingRunHostFor: (runId): CodingRunHost | undefined => {
-      const owner = services.runControls.forRun(runId);
-      if (owner !== undefined) return { operations: owner, events: controlPlane.eventHub };
-      if (snapshots.get(runId) === undefined) return undefined;
-      const view = services.recoveryWindows.get(runId) ?? services.primaryRunWindow.runView;
-      const operations =
-        view === undefined
-          ? controlPlane.orchestrator
-          : withLocalControl(controlPlane.orchestrator, { retry: view.control.retry });
-      return { operations, events: controlPlane.eventHub };
-    },
+function buildRunResolver(
+  args: UiHandlerRuntimeAssemblyArgs,
+  plane: WorkbenchSlotServices["codingRuntimeControlPlane"],
+  shared: WorkbenchSlotSharedServices,
+  windows: readonly WorkbenchSlotServices[],
+  content: ResolvedCodingRun["content"],
+): RunResolver | undefined {
+  const ledger = args.bundle.codingRuntimeRunStore ?? args.bundle.codingRuntimeSnapshotStore;
+  if (plane === undefined || ledger === undefined) return undefined;
+  const events = shared.eventHub;
+  return (runId) => {
+    const record = ledger.get(runId);
+    if (record === undefined) return undefined;
+    const orchestrator = shared.runControls.forRun(runId);
+    if (orchestrator !== undefined)
+      return { record, orchestrator, content, host: { operations: orchestrator, events } };
+    const operations = withLocalControl(plane.orchestrator, {
+      retry: (...invocation) =>
+        retryRetainedRun(windows, ledger.workbenchSlotOf?.(runId), invocation),
+    });
+    return { record, content, host: { operations, events } };
   };
+}
+
+function retryRetainedRun(
+  windows: readonly WorkbenchSlotServices[],
+  admissionSlot: number | undefined,
+  invocation: Parameters<CodingWorkbenchRuntimeControl["retry"]>,
+): ReturnType<CodingWorkbenchRuntimeControl["retry"]> {
+  const isAvailable = ({ runView, wakeHost }: WorkbenchSlotServices): boolean =>
+    runView !== undefined && wakeHost?.blocked() === undefined;
+  const lane = (
+    windows.find((window) => window.slot === admissionSlot && isAvailable(window)) ??
+    windows.find(isAvailable)
+  )?.runView;
+  return lane === undefined
+    ? Promise.resolve({ ok: false, failureCode: "active-run-conflict" })
+    : lane.control.retry(...invocation);
 }
 
 /**

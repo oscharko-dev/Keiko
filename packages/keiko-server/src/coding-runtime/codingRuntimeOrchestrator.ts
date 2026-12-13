@@ -2773,8 +2773,10 @@ export class CodingRuntimeOrchestrator {
       }
       if (!parseCodingWorkbenchRuntimeStartRequest(input).ok) return this.fail("invalid-intent");
       const prior = this.deps.snapshots.get(runId);
-      if (prior?.state !== "recovery-required" || !prior.recoveryAcknowledgedAt)
-        return this.fail("invalid-intent");
+      if (!isAcknowledgedRecovery(prior)) return this.fail("invalid-intent");
+      const workspace = this.snapshotWorkspace(prior);
+      if (workspace === undefined)
+        return this.refuseStartScope({ gap: "workspace-proof-changed" }, correlationId);
       const current = this.current();
       if (current !== undefined && current.runId !== runId) return this.fail("active-run-conflict");
       if (preparePrevious !== undefined && !(await preparePrevious())) {
@@ -2785,6 +2787,7 @@ export class CodingRuntimeOrchestrator {
         input,
         { runId, continuation: "retry" },
         correlationId,
+        workspace,
       );
     });
   }

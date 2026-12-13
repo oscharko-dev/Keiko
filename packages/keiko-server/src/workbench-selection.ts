@@ -29,17 +29,25 @@ export type WorkbenchSlotSelection =
 export type WorkbenchSlotRefusal = "malformed" | "not-open" | "run-owner-closed";
 
 const CODING_RUN_PATTERN = "/api/coding-workbench/runtime/runs/:runId";
-const RUN_CONTENT_PATTERNS: ReadonlySet<string> = new Set([
+// These routes are addressed by run, durable task or native custody rather than by a window.
+const RUN_SCOPE_PATTERNS: ReadonlySet<string> = new Set([
   "/api/coding-workbench/app-session/channel/answer",
   "/api/coding-workbench/app-session/channel/tool-detail",
+  "/api/coding-workbench/runtime/schedules",
+  "/api/coding-workbench/runtime/schedules/:scheduleId/:action",
+  "/api/coding-workbench/history",
+  "/api/coding-workbench/history/:id",
+  "/api/coding-workbench/history/:id/export",
+  "/api/atlassian-connectors/human-inputs/:requestId",
+  "/api/git-delivery/journey/refresh",
 ]);
 
 /** Use the matched route template so malformed inputs still reach the run route's own validation. */
-export function routesByCodingRun(pattern: string): boolean {
+export function usesRunOrTaskScope(pattern: string): boolean {
   return (
     pattern === CODING_RUN_PATTERN ||
     pattern.startsWith(`${CODING_RUN_PATTERN}/`) ||
-    RUN_CONTENT_PATTERNS.has(pattern)
+    RUN_SCOPE_PATTERNS.has(pattern)
   );
 }
 

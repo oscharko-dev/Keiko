@@ -29,7 +29,7 @@ import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { createInMemoryUiStore } from "./store/db.js";
 import { handleDeleteProject } from "./store-handlers.js";
-import { routesByCodingRun, selectWorkbenchRequest } from "./workbench-selection.js";
+import { usesRunOrTaskScope, selectWorkbenchRequest } from "./workbench-selection.js";
 import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
@@ -991,14 +991,14 @@ describe("parallel Coding Workbench slots", () => {
   it("routes explicit run and content templates independently of Workbench selection", () => {
     const runtime = "/api/coding-workbench/runtime";
     const channel = "/api/coding-workbench/app-session/channel";
-    expect(routesByCodingRun(`${runtime}/runs/:runId`)).toBe(true);
-    expect(routesByCodingRun(`${runtime}/runs/:runId/stop`)).toBe(true);
-    expect(routesByCodingRun(`${channel}/answer`)).toBe(true);
-    expect(routesByCodingRun(`${channel}/tool-detail`)).toBe(true);
-    expect(routesByCodingRun(`${runtime}/runs`)).toBe(false);
-    expect(routesByCodingRun(`${runtime}/status`)).toBe(false);
-    expect(routesByCodingRun(channel)).toBe(false);
-    expect(routesByCodingRun(`${channel}/stream`)).toBe(false);
-    expect(routesByCodingRun("/api/runs/:runId")).toBe(false);
+    expect(usesRunOrTaskScope(`${runtime}/runs/:runId`)).toBe(true);
+    expect(usesRunOrTaskScope(`${runtime}/runs/:runId/stop`)).toBe(true);
+    expect(usesRunOrTaskScope(`${channel}/answer`)).toBe(true);
+    expect(usesRunOrTaskScope(`${channel}/tool-detail`)).toBe(true);
+    expect(usesRunOrTaskScope(`${runtime}/runs`)).toBe(false);
+    expect(usesRunOrTaskScope(`${runtime}/status`)).toBe(false);
+    expect(usesRunOrTaskScope(channel)).toBe(false);
+    expect(usesRunOrTaskScope(`${channel}/stream`)).toBe(false);
+    expect(usesRunOrTaskScope("/api/runs/:runId")).toBe(false);
   });
 });

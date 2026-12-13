@@ -59,6 +59,11 @@ One local runtime host implements the transport-neutral run-host port. The host 
 capabilities, authorization, supervision, event delivery and evidence by run id. Gateway and tool
 facade requests retain their audience and run-binding checks. Per-run Activity Log correlations
 join events from the lifecycle, tools and runtime with the corresponding support timeline.
+The BFF resolves a run through one RunResolver. It uses the registered controller when present
+and the exact ledger row for retained runs. A recovery Retry re-proves the predecessor's workspace
+and uses an available admission lane, while its scope stays attached to the predecessor. Schedule
+controls use the task's owning run and wake settlement uses the run that started the wake. Coding
+History and run-linked custody requests bypass Workbench selection.
 Workbench windows keep selection and admission state and use the same public routes. The local
 host can be replaced at the port in a separate change.
 

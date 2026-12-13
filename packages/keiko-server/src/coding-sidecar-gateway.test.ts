@@ -134,6 +134,7 @@ import {
 import { observeGatewayPromptTokens } from "./coding-runtime/codingRuntimeContextUsageObservation.js";
 import { codingJiraCatalogAccounting } from "./coding-runtime/codingJiraCatalogBudget.js";
 import { CodingRuntimeEventHub } from "./coding-runtime/codingRuntimeEventHub.js";
+import type { CodingRunEvents, ResolvedCodingRun } from "./coding-runtime/codingRunHost.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -267,6 +268,18 @@ function depsValue(
     ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }),
     registry: createRunRegistry(),
     modelPortFactory: () => undefined,
+    resolveCodingRun(): ResolvedCodingRun | undefined {
+      const orchestrator = this.codingRuntimeOrchestrator;
+      if (orchestrator === undefined) return undefined;
+      const events: CodingRunEvents = this.codingRuntimeEventHub ?? {
+        subscribe: (): ReturnType<CodingRunEvents["subscribe"]> => ({
+          ok: false as const,
+          reason: "subscriber-capacity" as const,
+          snapshotNeeded: true,
+        }),
+      };
+      return { host: { operations: orchestrator, events }, orchestrator };
+    },
     store: createInMemoryUiStore(),
     ...(chatFactory === undefined ? {} : { codingSidecarGatewayChatFactory: chatFactory }),
     ...(options.modelSource === undefined
@@ -5760,7 +5773,10 @@ describe("coding sidecar gateway turn failure projection", () => {
         getSnapshot: primarySnapshot,
       } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
       codingRuntimeEventHub: hub,
-      codingRunControlFor: (id) => (id === runId ? secondary : undefined),
+      resolveCodingRun: (id) =>
+        id === runId
+          ? { host: { operations: secondary, events: hub }, orchestrator: secondary }
+          : undefined,
     };
     await handleCodingSidecarGatewayChatCompletions(
       routeContext({ messages: [{ role: "user", content: "synthetic" }] }),

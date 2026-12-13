@@ -1296,7 +1296,9 @@ user-level files are read.
 
 `coding-runtime.schedule.wake`, `coding-runtime.schedule.control` and `coding-runtime.schedule.lease`
 record scheduled continuations (#4271, ADR-0137). The scheduler inspects retained tasks across all
-Workbenches and re-proves the task's workspace from its prior run. The wake line records `started`, `waiting` (closed `wait`:
+Workbenches and re-proves the task's workspace from its prior run. Controls resolve the task's
+owning run, and pending wake observations use the exact run that started the wake. The wake line
+records `started`, `waiting` (closed `wait`:
 `run-active`, `workspace-inactive`, `retrying`; never for the task whose own wake run holds the
 slot, since that run fires its due schedules), `refused`, `fired`, `missed`, `auto-paused`,
 `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake run's id and mode,

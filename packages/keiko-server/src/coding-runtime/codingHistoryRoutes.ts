@@ -47,7 +47,7 @@ function unavailable(
 }
 
 export function listCodingHistory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const history = deps.codingRuntimeOrchestrator?.getHistory();
+  const history = deps.codingHistory;
   // Before pairing a 404 is routine (#4068 W9) and writes no history line.
   if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) return unavailable(ctx);
   if (history === undefined) return unavailable(ctx);
@@ -58,7 +58,7 @@ export function listCodingHistory(ctx: RouteContext, deps: UiHandlerDeps): Route
 }
 
 export function readCodingHistory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const history = deps.codingRuntimeOrchestrator?.getHistory();
+  const history = deps.codingHistory;
   // Before pairing a 404 is routine (#4068 W9) and writes no history line.
   if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) return unavailable(ctx);
   const detail = history?.detail(ctx.params.id ?? "", ctx.correlationId ?? UNKNOWN_CORRELATION_ID);
@@ -178,7 +178,7 @@ function exportOutcome(result: CodingTaskExportResult, ctx: RouteContext): Route
  * keeps no copy and sends nothing anywhere.
  */
 export function exportCodingHistory(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const history = deps.codingRuntimeOrchestrator?.getHistory();
+  const history = deps.codingHistory;
   if (history === undefined) return unavailable(ctx);
   const result = history.exportTask(
     {
@@ -272,7 +272,7 @@ export async function importCodingHistory(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const history = deps.codingRuntimeOrchestrator?.getHistory();
+  const history = deps.codingHistory;
   if (history === undefined) return unavailable(ctx);
   const result = await history.importTask(
     {
@@ -289,7 +289,7 @@ export async function updateCodingHistory(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  const history = deps.codingRuntimeOrchestrator?.getHistory();
+  const history = deps.codingHistory;
   // Before pairing a 404 is routine (#4068 W9) and writes no history line.
   if (resolveAppSessionReadAuthority(deps, ctx.req) === undefined) return unavailable(ctx);
   const id = ctx.params.id ?? "";
@@ -332,9 +332,7 @@ function updateBlocked(
   deps: UiHandlerDeps,
 ): RouteResult | undefined {
   if (raw.status !== "completed") return undefined;
-  const blocked =
-    deps.codingHistoryCompletionBlocked?.(taskId) ??
-    deps.codingRuntimeOrchestrator?.hasExecutingRun();
+  const blocked = deps.codingHistoryCompletionBlocked?.(taskId);
   if (blocked === true)
     return {
       status: 409,

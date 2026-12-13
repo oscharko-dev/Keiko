@@ -2818,11 +2818,7 @@ interface LiveRunSnapshot {
 // The run's state while it can still show a status: running or paused. Any other run (stopping,
 // settled, unknown) has none, and the gateway's own retry line is its record.
 function liveRunSnapshot(deps: UiHandlerDeps, runId: string): LiveRunSnapshot | undefined {
-  const owner =
-    deps.codingRunControlFor === undefined
-      ? deps.codingRuntimeOrchestrator
-      : deps.codingRunControlFor(runId);
-  const snapshot = owner?.getSnapshot(runId);
+  const snapshot = deps.resolveCodingRun?.(runId)?.orchestrator?.getSnapshot(runId);
   if (snapshot?.state !== "running" && snapshot?.state !== "paused") return undefined;
   return { state: snapshot.state, revision: snapshot.revision };
 }

@@ -175,6 +175,24 @@ function approvedSkillsFixture(): SkillDiscoveryResultV1 {
   return validated.value;
 }
 
+function fixtureRuntimeOwner(
+  this: UiHandlerDeps,
+): ReturnType<NonNullable<UiHandlerDeps["resolveCodingRun"]>> {
+  const orchestrator = this.codingRuntimeOrchestrator;
+  const events = this.codingRuntimeEventHub;
+  return orchestrator === undefined || events === undefined
+    ? undefined
+    : {
+        host: {
+          operations: orchestrator,
+          events: {
+            subscribe: (runId, cursor, subscriber) => events.subscribe(runId, cursor, subscriber),
+          },
+        },
+        orchestrator,
+      };
+}
+
 function runtime(
   overrides: Partial<Record<string, unknown>> = {},
   runtimeSnapshot: CodingWorkbenchRuntimeSnapshot = snapshot,
@@ -317,13 +335,16 @@ function runtime(
       return { ok: true as const, detach: () => undefined };
     },
   };
-  return {
+  const deps = {
     codingRuntimeOrchestrator: orchestrator,
     codingRuntimeEventHub: eventHub,
     __calls: calls,
     __correlationIds: correlationIds,
     ...overrides,
   } as unknown as UiHandlerDeps;
+  return deps.codingRuntimeOrchestrator === undefined || deps.codingRuntimeEventHub === undefined
+    ? deps
+    : { ...deps, resolveCodingRun: fixtureRuntimeOwner };
 }
 
 describe("coding runtime routes", () => {
@@ -2524,6 +2545,7 @@ function spyingRuntime(channel: UiHandlerDeps["codingAppSessionChannel"]): Spyin
   return {
     deps: {
       codingRuntimeOrchestrator: orchestrator,
+      resolveCodingRun: fixtureRuntimeOwner,
       codingRuntimeEventHub: { subscribe: () => ({ ok: false as const, reason: "unused" }) },
       codingAppSessionChannel: channel,
       codingScheduledWakes: {

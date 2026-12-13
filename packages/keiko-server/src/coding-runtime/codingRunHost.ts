@@ -9,6 +9,7 @@ import type {
   SkillDiscoveryResultV1,
 } from "@oscharko-dev/keiko-contracts";
 import type { CodingWorkbenchCommand } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { CodingAppSessionChannel } from "../coding-app-session/sessionChannel.js";
 import type { PrDescriptionDraftPreview } from "../gitDelivery/prDescriptionTypes.js";
 import type {
   CodingRuntimeEventHubSubscriber,
@@ -23,6 +24,7 @@ import type {
   CodingRuntimeQuestionOperationResult,
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
+import type { CodingRuntimeSnapshot } from "./codingRuntimeSnapshotStore.js";
 import type { CodingRuntimeRevertState } from "./codingRuntimeRevert.js";
 import type { CodingRuntimeMentionables } from "./opencodeCommands.js";
 
@@ -133,6 +135,16 @@ export interface CodingRunHost {
   readonly events: CodingRunEvents;
 }
 
+/** One authoritative lookup for run-scoped transport and local runtime consumers. */
+export type RunResolver = (runId: string) => ResolvedCodingRun | undefined;
+
+export interface ResolvedCodingRun {
+  readonly host: CodingRunHost;
+  readonly orchestrator?: CodingWorkbenchRuntimeControl | undefined;
+  readonly record?: CodingRuntimeSnapshot | undefined;
+  readonly content?: Pick<CodingAppSessionChannel, "answerPage" | "toolDetail"> | undefined;
+}
+
 type SynchronousRunOperations =
   | "status"
   | "getSnapshot"
@@ -153,6 +165,7 @@ export type CodingWorkbenchRuntimeControl = Omit<CodingRunOperations, Synchronou
     | "hasLiveRun"
     | "pruneRetainedSessions"
     | "refreshHistory"
+    | "scheduledWakeHost"
     | "removeRepository"
     | "shutdown"
     | "workspaceSelectionBlock"

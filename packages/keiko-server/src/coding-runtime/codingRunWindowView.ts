@@ -37,7 +37,6 @@ export interface CodingRunWindowView {
 
 export interface CodingRunWindowViewInput {
   readonly fallback: CodingRuntimeOrchestrator;
-  readonly controlForRun: (runId: string) => CodingWorkbenchRuntimeControl | undefined;
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly projection?: CodingSafeActivityProjection | undefined;
   readonly createActor: (durable: () => void) => CodingRunAdmissionActor<CodingRuntimeOrchestrator>;
@@ -49,10 +48,10 @@ export function createCodingRunWindowView(input: CodingRunWindowViewInput): Codi
     input.createActor,
     (actor) => actor.workspaceSelectionBlock()?.cause === "runtime-slot-held",
   );
-  const control = scopedWorkbenchControl(input, window);
+  const wakeHost = scheduledWindowControl(input, window);
   return {
-    control,
-    wakeHost: scheduledWindowControl(input, window),
+    control: scopedWorkbenchControl(input, window, wakeHost),
+    wakeHost,
     projection: input.projection,
     close: () => window.close(),
     withRepositoryRemoval: (owns, next, correlationId) =>
@@ -171,12 +170,14 @@ function interactiveWindowStarts(
 function scopedWorkbenchControl(
   input: CodingRunWindowViewInput,
   window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
+  wakeHost: ScheduledWakeHost,
 ): CodingWorkbenchRuntimeControl {
   const view: Pick<CodingWorkbenchRuntimeControl, WindowOperation> = {
     ...interactiveWindowStarts(window),
     status: (observation) =>
       input.fallback.withStartupMemoryWait(readViewStatus(input, window.current()), observation),
     getHistory: () => input.fallback.getHistory(),
+    scheduledWakeHost: () => wakeHost,
     pruneRetainedSessions: () => input.fallback.pruneRetainedSessions(),
     removeRepository: (owns, commit, correlationId) =>
       (window.current() ?? input.fallback).removeRepository(owns, commit, correlationId),
@@ -194,7 +195,7 @@ function scopedWorkbenchControl(
     },
     ...windowSelection(input, window),
   };
-  return withLocalControl(input.fallback, view, input.controlForRun);
+  return withLocalControl(input.fallback, view);
 }
 
 function windowSelection(
@@ -238,19 +239,13 @@ async function preparePrecedingActor(
 export function withLocalControl(
   control: CodingWorkbenchRuntimeControl,
   overrides: Partial<CodingWorkbenchRuntimeControl>,
-  controlForRun?: CodingRunWindowViewInput["controlForRun"],
 ): CodingWorkbenchRuntimeControl {
   return new Proxy(control, {
     get(target, key): unknown {
       if (Object.hasOwn(overrides, key)) return Reflect.get(overrides, key);
       const member: unknown = Reflect.get(target, key, target);
       if (typeof member !== "function") return member;
-      if (controlForRun === undefined || typeof key !== "string") return member.bind(target);
-      return (runId: string, ...args: unknown[]): unknown => {
-        const owner = controlForRun(runId) ?? target;
-        const operation = owner[key as keyof CodingWorkbenchRuntimeControl];
-        return Reflect.apply(operation, owner, [runId, ...args]) as unknown;
-      };
+      return member.bind(target);
     },
   });
 }

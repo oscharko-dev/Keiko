@@ -6,6 +6,7 @@
 // read authority the channel enforces on top. Every read fails closed to the byte-identical
 // content-free projection — never a 401/403 that would reveal whether protected content exists.
 
+import { resolveAppSessionReadAuthority } from "./appSessionReadAuthority.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   activityLogEvent,
@@ -695,7 +696,10 @@ function answerResponse(
   req: IncomingMessage,
   request: CodingAppSessionAnswerRequest | undefined,
 ): CodingAppSessionAnswerResponse {
-  const channel = deps.codingRunReadChannel ?? deps.codingAppSessionChannel;
+  const channel =
+    request === undefined || resolveAppSessionReadAuthority(deps, req) === undefined
+      ? undefined
+      : deps.resolveCodingRun?.(request.runId)?.content;
   if (channel === undefined || request === undefined) {
     return contentFreeCodingAppSessionAnswerResponse();
   }
@@ -787,7 +791,10 @@ function toolDetailResponse(
   req: IncomingMessage,
   request: CodingAppSessionToolDetailRequest | undefined,
 ): CodingAppSessionToolDetailResponse {
-  const channel = deps.codingRunReadChannel ?? deps.codingAppSessionChannel;
+  const channel =
+    request === undefined || resolveAppSessionReadAuthority(deps, req) === undefined
+      ? undefined
+      : deps.resolveCodingRun?.(request.runId)?.content;
   if (channel === undefined || request === undefined) {
     return contentFreeCodingAppSessionToolDetailResponse();
   }

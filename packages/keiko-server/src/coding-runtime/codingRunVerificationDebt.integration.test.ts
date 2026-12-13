@@ -230,7 +230,7 @@ function verificationScenario(
   };
   return {
     read,
-    hasLiveController: (runId) => deps.codingRunControlFor?.(runId) !== undefined,
+    hasLiveController: (runId) => deps.resolveCodingRun?.(runId)?.orchestrator !== undefined,
     recordVerifiedCommit: (runId): void => {
       recordFixtureVerifiedCommit(deps, runId);
     },

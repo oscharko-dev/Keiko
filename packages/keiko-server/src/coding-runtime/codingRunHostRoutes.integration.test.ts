@@ -38,8 +38,14 @@ import { UI_HOST } from "../server.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { runMigrations } from "../store/schema.js";
 import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
+import { CODING_RUNTIME_ROUTE_GROUP } from "./codingRuntimeRoutes.js";
 import { createCodingRuntimeRunStore } from "./codingRuntimeSnapshotStore.js";
-import type { CodingRunEvents, CodingRunHost, CodingRunOperations } from "./codingRunHost.js";
+import type {
+  CodingRunEvents,
+  CodingRunHost,
+  CodingRunOperations,
+  RunResolver,
+} from "./codingRunHost.js";
 import type { CodingRuntimeAdmissionAuthority } from "./codingRuntimeOrchestratorTypes.js";
 import type {
   CodingRuntimeEventHubSubscriber,
@@ -64,10 +70,53 @@ afterEach(() => {
   resetServerLogger();
 });
 
+const RUN_LINKED_ROOT_ROUTES = [
+  ["GET", "/api/coding-workbench/runtime/schedules?taskId=task-probe", 200],
+  ["POST", "/api/coding-workbench/runtime/schedules/aut_probe/pause", 503],
+  ["GET", "/api/coding-workbench/history", 404],
+  ["GET", "/api/coding-workbench/history/task-probe", 404],
+  ["PATCH", "/api/coding-workbench/history/task-probe", 404],
+  ["GET", "/api/coding-workbench/history/task-probe/export", 404],
+  ["GET", "/api/atlassian-connectors/human-inputs/input-probe", 404],
+  ["POST", "/api/atlassian-connectors/human-inputs/input-probe", 404],
+  ["DELETE", "/api/atlassian-connectors/human-inputs/input-probe", 404],
+  ["POST", "/api/git-delivery/journey/refresh", 200],
+] as const;
+
+it.each(RUN_LINKED_ROOT_ROUTES)(
+  "dispatches %s %s without selecting a Workbench",
+  async (method, path, status) => {
+    using db = new DatabaseSync(":memory:");
+    const deps = observedWorkbenchLookups(db);
+    await runThroughBff(
+      streamingHost(capacityEvents.subscribe),
+      async (base, cookie) => {
+        const headers = {
+          cookie,
+          [WORKBENCH_SLOT_HEADER]: "15",
+          "Content-Type": "application/json",
+          "X-Keiko-CSRF": "1",
+        };
+        const result = await fetch(new URL(path, base), {
+          method,
+          headers,
+          ...(method === "GET"
+            ? {}
+            : { body: JSON.stringify({ schemaVersion: "1", runId: RUN_ID }) }),
+        });
+        expect(deps.workbenchSelection).not.toHaveBeenCalled();
+        expect(result.status).toBe(status);
+        await result.text();
+      },
+      { deps },
+    );
+  },
+);
+
 interface RunBffOptions {
   readonly deps?: Pick<
     UiHandlerDeps,
-    "codingRunHostFor" | "workbenchSelection" | "codingRuntimeSnapshotStore" | "repositoryRelay"
+    "resolveCodingRun" | "workbenchSelection" | "codingRuntimeSnapshotStore" | "repositoryRelay"
   >;
   readonly contentSource?: CodingAppSessionContentSource;
   readonly sessionRegistry?: SessionRegistry;
@@ -113,8 +162,8 @@ async function runThroughBff(
         registry: createRunRegistry(),
         modelPortFactory: () => undefined,
         codingAppSessionChannel,
-        codingRunReadChannel,
         codingRunHost: host,
+        resolveCodingRun: () => ({ host, content: codingRunReadChannel }),
         ...options.deps,
       },
     });
@@ -244,7 +293,7 @@ it("keeps the ninth run-addressed Retry paired after its peers settle", async ()
         await vi.advanceTimersByTimeAsync(CODING_RUN_SESSION_LEASE_OBSERVATION_MS);
         expect(registry.inspectOperationCount(token)).toBe(0);
       },
-      { sessionRegistry: registry, deps: { codingRunHostFor: owners.hostFor } },
+      { sessionRegistry: registry, deps: { resolveCodingRun: resolveHost(owners.hostFor) } },
     );
   } finally {
     vi.useRealTimers();
@@ -541,6 +590,13 @@ it("refuses a run's npm bearer on another run's relay and requires pairing on Wo
   );
 });
 
+function resolveHost(hostFor: (runId: string) => CodingRunHost | undefined): RunResolver {
+  return (runId) => {
+    const host = hostFor(runId);
+    return host === undefined ? undefined : { host };
+  };
+}
+
 it("addresses live runtime reads, replay and mutations directly by run id", async () => {
   using db = new DatabaseSync(":memory:");
   const deps = observedWorkbenchLookups(db);
@@ -554,18 +610,18 @@ it("addresses live runtime reads, replay and mutations directly by run id", asyn
     ...rootHost,
     operations: { getSnapshot: () => SNAPSHOT, stop } as unknown as CodingRunOperations,
   };
-  const codingRunHostFor = vi.fn((id: string) => (id === RUN_ID ? host : undefined));
+  const resolveCodingRun = vi.fn(resolveHost((id) => (id === RUN_ID ? host : undefined)));
   await runThroughBff(
     rootHost,
     async (base, cookie) => {
       const headers = { cookie, [WORKBENCH_SLOT_HEADER]: "2" };
       const run = `${base}/runs/${RUN_ID}`;
       expect((await fetch(run, { headers: { [WORKBENCH_SLOT_HEADER]: "2" } })).status).toBe(401);
-      expect(codingRunHostFor).not.toHaveBeenCalled();
+      expect(resolveCodingRun).not.toHaveBeenCalled();
       const snapshot = await fetch(run, { headers });
       expect(snapshot.status).toBe(200);
       expect(await snapshot.json()).toEqual(SNAPSHOT);
-      expect(codingRunHostFor).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+      expect(resolveCodingRun).toHaveBeenCalledExactlyOnceWith(RUN_ID);
       const replay = await fetch(`${run}/events`, { headers });
       expect(replay.status).toBe(200);
       expect(await replay.text()).toContain('"reason":"subscriber-capacity"');
@@ -581,9 +637,9 @@ it("addresses live runtime reads, replay and mutations directly by run id", asyn
       expect(await missing.json()).toMatchObject({
         error: { code: "CODING_RUNTIME_RUN_NOT_FOUND" },
       });
-      expect(codingRunHostFor.mock.calls).toEqual([[RUN_ID], [RUN_ID], [RUN_ID], ["run-missing"]]);
+      expect(resolveCodingRun.mock.calls).toEqual([[RUN_ID], [RUN_ID], [RUN_ID], ["run-missing"]]);
     },
-    { deps: { ...deps, codingRunHostFor } },
+    { deps: { ...deps, resolveCodingRun } },
   );
   expect(rootGetSnapshot).not.toHaveBeenCalled();
   expect(deps.codingRuntimeSnapshotStore?.workbenchSlotOf).not.toHaveBeenCalled();
@@ -793,3 +849,51 @@ it("cancels the admission and detaches a late subscriber after the browser disco
     extra: { reason: "client-disconnected", frameCount: 1 },
   });
 });
+
+const runAddressedRoutes = CODING_RUNTIME_ROUTE_GROUP.filter(({ pattern }) =>
+  pattern.includes("/:runId"),
+).map(({ method, pattern }) => [`${method} ${pattern}`, method, pattern] as const);
+
+it.each(runAddressedRoutes)(
+  "resolves %s by run before touching any Workbench",
+  async (_label, method, pattern) => {
+    const rootLookup = vi.fn((): undefined => undefined);
+    const resolveCodingRun = vi.fn((): undefined => undefined);
+    const rootHost: CodingRunHost = {
+      events: capacityEvents,
+      operations: {
+        getSnapshot: rootLookup,
+        reviewDescriptionDraft: rootLookup,
+      } as unknown as CodingRunOperations,
+    };
+    await runThroughBff(
+      rootHost,
+      async (base, cookie) => {
+        const path = pattern.replace(":runId", RUN_ID);
+        const request = new URL(path, base);
+        if (path.endsWith("/description-draft")) {
+          request.searchParams.set("proposalId", "draft-1");
+          request.searchParams.set("snapshotDigest", "a".repeat(64));
+        }
+        const headers = { cookie, [WORKBENCH_SLOT_HEADER]: "unavailable-workbench" };
+        const response = await fetch(
+          request,
+          method === "GET"
+            ? { headers }
+            : {
+                method,
+                headers: { ...headers, "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+                body: JSON.stringify({ requestId: RUN_ID }),
+              },
+        );
+        expect(resolveCodingRun).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+        expect(response.status).toBe(404);
+        expect(await response.json()).toMatchObject({
+          error: { code: "CODING_RUNTIME_RUN_NOT_FOUND" },
+        });
+      },
+      { deps: { resolveCodingRun } },
+    );
+    expect(rootLookup).not.toHaveBeenCalled();
+  },
+);

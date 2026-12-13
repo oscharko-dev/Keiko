@@ -30,7 +30,7 @@ import {
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
 import {
   logWorkbenchSlotRefused,
-  routesByCodingRun,
+  usesRunOrTaskScope,
   selectWorkbenchRequest,
 } from "./workbench-selection.js";
 import {
@@ -342,7 +342,7 @@ async function runRoute(
 ): Promise<void> {
   const { req, res } = ctx;
   const selection =
-    match.definition.authority === "runtime" || routesByCodingRun(match.definition.pattern)
+    match.definition.authority === "runtime" || usesRunOrTaskScope(match.definition.pattern)
       ? { kind: "selected" as const, deps: handlerDeps }
       : selectWorkbenchRequest(handlerDeps, req);
   if (selection.kind === "unavailable") {

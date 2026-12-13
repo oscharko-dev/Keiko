@@ -353,6 +353,8 @@ interface FixtureOptions {
   // `proof-failed`: the identity proof could not run, which is not a missing pointer.
   readonly noActiveWorkspace?: boolean | "proof-failed" | undefined;
   readonly boundRoot?: (() => string | undefined) | undefined;
+  readonly activeWorkspace?: (() => BoundWorkspaceView | undefined) | undefined;
+  readonly boundWorkspace?: ((workspaceId: string) => BoundWorkspaceView | undefined) | undefined;
   readonly workspaceBranch?: (() => string) | undefined;
   readonly prepareLaunch?: CodingRuntimeLaunchResolver["prepare"];
   readonly reserveStartingWorkspace?: (
@@ -427,6 +429,45 @@ function fixture(
   });
 }
 
+function workspaceAt(root: string, workspaceId: string): BoundWorkspaceView {
+  const base = fixtureActiveWorkspace(undefined, root);
+  const repositoryId = githubIssueReaderRepositoryId(root);
+  if (base === undefined || repositoryId === undefined)
+    throw new Error("expected a proven workspace fixture");
+  return {
+    ...base,
+    instance: { ...base.instance, workspaceId, repositoryId, repositoryRoot: root },
+    binding: {
+      ...base.binding,
+      activeRoot: root,
+      workspaceId,
+      gitDeliveryRoot: root,
+      editorProjectRoot: root,
+    },
+  };
+}
+
+async function startAndAcknowledgeFixtureRecovery(
+  f: ReturnType<typeof fixtureFrom>,
+  snapshots: CodingRuntimeSnapshotStore,
+): Promise<{
+  readonly persisted: CodingRuntimeSnapshot;
+  readonly acknowledged: CodingRuntimeSnapshot;
+}> {
+  await f.orchestrator.start(start);
+  const persisted = snapshots.get("run-1");
+  if (persisted === undefined) throw new Error("expected the started run to be persisted");
+  await f.orchestrator.startupReconcile();
+  await f.orchestrator.acknowledgeRecovery("run-1", {
+    requestId: "run-1",
+    acknowledged: true,
+  });
+  const acknowledged = snapshots.get("run-1");
+  if (acknowledged === undefined) throw new Error("expected acknowledged recovery to persist");
+  expect(acknowledged.workspaceDigest).toBe(persisted.workspaceDigest);
+  return { persisted, acknowledged };
+}
+
 function fixtureLaunchResolver(prepareLaunch: CodingRuntimeLaunchResolver["prepare"]) {
   return {
     ...(prepareLaunch === undefined ? {} : { prepare: prepareLaunch }),
@@ -468,6 +509,8 @@ function fixtureFrom({
   runEffort,
   activeRoot = (): string => "/workspace",
   boundRoot,
+  activeWorkspace,
+  boundWorkspace,
   sessionContinuity,
   workspaceInventory,
   runtimeVersion,
@@ -686,9 +729,12 @@ function fixtureFrom({
       workspaceLifecycle: {
         getActive: (correlationId?: string) => {
           activeLookups.push(correlationId);
-          return fixtureActiveWorkspace(noActiveWorkspace, activeRoot(), workspaceBranch?.());
+          return activeWorkspace === undefined
+            ? fixtureActiveWorkspace(noActiveWorkspace, activeRoot(), workspaceBranch?.())
+            : activeWorkspace();
         },
         getBoundWorkspace: (workspaceId: string) => {
+          if (boundWorkspace !== undefined) return boundWorkspace(workspaceId);
           const root = (boundRoot ?? activeRoot)();
           return workspaceId === "workspace-1" && root !== undefined
             ? fixtureActiveWorkspace(undefined, root, workspaceBranch?.())
@@ -6159,6 +6205,60 @@ describe("CodingRuntimeOrchestrator", () => {
     expect(f.rows.get("run-1")?.terminalAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
+  it("keeps Retry bound to the recovered workspace after the active selection changes", async () => {
+    const rootA = ACTIVE_REPOSITORY_ROOT;
+    const rootB = mkdtempSync(join(realpathSync(tmpdir()), "keiko-retry-workspace-b-"));
+    const db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const snapshots = createCodingRuntimeSnapshotStore(db);
+    const workspaceA = workspaceAt(rootA, "workspace-1");
+    const workspaceB = workspaceAt(rootB, "workspace-b");
+    let activeWorkspace = workspaceA;
+    const workspaces = new Map([
+      [workspaceA.instance.workspaceId, workspaceA],
+      [workspaceB.instance.workspaceId, workspaceB],
+    ]);
+    let sequence = 0;
+    const f = fixtureFrom({
+      activeRoot: () => rootA,
+      activeWorkspace: () => activeWorkspace,
+      boundWorkspace: (workspaceId) => workspaces.get(workspaceId),
+      newRunId: () => {
+        sequence += 1;
+        return `run-${String(sequence)}`;
+      },
+      snapshotStore: snapshots,
+    });
+    try {
+      const { persisted, acknowledged } = await startAndAcknowledgeFixtureRecovery(f, snapshots);
+      activeWorkspace = workspaceB;
+      await expect(
+        f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "retry-in-b",
+          expectedWorkspace: { root: rootB },
+        }),
+      ).resolves.toEqual({ ok: false, failureCode: "workspace-selection-mismatch" });
+      expect(snapshots.get("run-1")).toEqual(acknowledged);
+      expect(snapshots.listAll().map(({ runId }) => runId)).toEqual(["run-1"]);
+      expect(activeWorkspace.instance.workspaceId).toBe("workspace-b");
+
+      // The persisted A binding is authoritative even while B remains the current selection.
+      const retried = successfulSnapshot(
+        await f.orchestrator.retry("run-1", {
+          ...start,
+          requestId: "retry-in-a",
+          expectedWorkspace: { root: rootA },
+        }),
+      );
+      expect(retried).toMatchObject({ runId: "run-2", state: "running" });
+      expect(snapshots.get("run-2")?.workspaceDigest).toBe(persisted.workspaceDigest);
+    } finally {
+      db.close();
+      rmSync(rootB, { recursive: true, force: true });
+    }
+  });
+
   // A Local checkout gives every task the same workspace task id: Coding History, not the workspace,
   // says whether a start continues the recovered task (#4667).
   it.each([
@@ -9507,7 +9607,6 @@ describe("CodingRuntimeOrchestrator — automatic description dispatch (#3401)",
     const workbench = createCodingRunWindowView({
       fallback: bootstrap.orchestrator,
       snapshots,
-      controlForRun: (id) => owners.get(id)?.orchestrator,
       createActor: (durable) => ({ actor: makeActor(durable).orchestrator }),
     });
     const control = useRunActors ? workbench.control : bootstrap.orchestrator;

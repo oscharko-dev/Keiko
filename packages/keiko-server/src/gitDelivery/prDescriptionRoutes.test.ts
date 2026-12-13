@@ -35,6 +35,7 @@ import { permittedGitDeliveryAuthority } from "./runBoundAuthority.test-support.
 import { createInMemoryGitDeliveryApprovalStore } from "./approvalStore.js";
 import type {
   ActiveGitDeliveryDescriptionAuthority,
+  ActiveGitDeliveryRunAuthority,
   GitDeliveryDescriptionAuthorityPort,
   GitDeliveryDescriptionAuthorityScope,
   GitDeliveryRunAuthorityPort,
@@ -1000,6 +1001,50 @@ describe("pr-description routes — preview/approve/apply round trip (#3399)", (
   // default (autonomous-delivery). FAILING BEFORE THE FIX: `modeDeps()`'s preview call returned 403
   // GIT_DELIVERY_AUTHORITY_DENIED at `admitDescription`'s `gitDeliveryAuthorityGate` call, never
   // reaching the service.
+  it("keeps model egress bound to the run admitted before authority selection changes", async () => {
+    const base = permittedGitDeliveryAuthority(
+      () => projectId,
+      () => fixture.root,
+      "autonomous-delivery",
+      {
+        headRef: "feature",
+        baseRef: "main",
+        allowDetachedHead: false,
+        allowedPrefixes: ["feature"],
+      },
+    ).current(new Date().toISOString());
+    if (base === undefined) throw new Error("expected a live run authority fixture");
+    const admittedRun: ActiveGitDeliveryRunAuthority = {
+      ...base,
+      runId: "run-a",
+      pullRequest: { ownerAndRepo: "owner/repo", prNumber: 123 },
+    };
+    const newlySelectedRun: ActiveGitDeliveryRunAuthority = {
+      ...base,
+      runId: "run-b",
+      envelopeDigest: sha256Hex("run-b-authority"),
+      pullRequest: { ownerAndRepo: "owner/repo", prNumber: 456 },
+    };
+    let implicitLookups = 0;
+    const lookupRunIds: (string | undefined)[] = [];
+    const authority: GitDeliveryRunAuthorityPort = {
+      current: (_nowIso, runId) => {
+        lookupRunIds.push(runId);
+        if (runId !== undefined) return runId === admittedRun.runId ? admittedRun : undefined;
+        return implicitLookups++ === 0 ? admittedRun : newlySelectedRun;
+      },
+    };
+    const previewHandler = createHandlePrDescriptionPreview(optionsWithFixtureService());
+
+    const result = await previewHandler(
+      ctxFor(PREVIEW, body({ language: "en" })),
+      deps({ gitDeliveryAuthority: authority }),
+    );
+
+    expect(result.status).toBe(200);
+    expect(lookupRunIds).toContain("run-a");
+  });
+
   it.each(["governed-assist", "supervised-coding"] as const)(
     "completes a preview -> approve -> apply round trip at %s",
     async (mode) => {

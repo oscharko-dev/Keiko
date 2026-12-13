@@ -246,13 +246,10 @@ function unavailable(correlationId?: string): RouteResult {
   };
 }
 
-function requireRuntime(
+function requireWindowRuntime(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
-  runId?: string,
 ): CodingRunHost | RouteResult {
-  if (runId !== undefined && deps.codingRunHostFor !== undefined)
-    return deps.codingRunHostFor(runId) ?? notFound(correlationId);
   if (deps.codingRunHost !== undefined) return deps.codingRunHost;
   const { codingRuntimeOrchestrator, codingRuntimeEventHub } = deps;
   if (!codingRuntimeOrchestrator || !codingRuntimeEventHub) return unavailable(correlationId);
@@ -263,6 +260,16 @@ function requireRuntime(
         codingRuntimeEventHub.subscribe(runId, cursor, subscriber),
     },
   };
+}
+
+function requireRunRuntime(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  runId: string | undefined,
+): CodingRunHost | RouteResult {
+  if (runId === undefined) return notFound(correlationId);
+  if (deps.resolveCodingRun === undefined) return unavailable(correlationId);
+  return deps.resolveCodingRun(runId)?.host ?? notFound(correlationId);
 }
 
 function isRouteResult(value: CodingRunHost | RunChannelRead | RouteResult): value is RouteResult {
@@ -289,7 +296,7 @@ async function runChannelRead(
   }
   const runId = ctx.params.runId;
   if (runId === undefined) return notFound(ctx.correlationId);
-  const required = requireRuntime(deps, ctx.correlationId, runId);
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
   if ((await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
@@ -599,7 +606,10 @@ async function mutation(
     logMutationRefusal(deps, ctx, operationName, undefined, "authority-resolution-failed");
     return denied;
   }
-  const required = requireRuntime(deps, ctx.correlationId, runId);
+  const required =
+    runId === undefined && operationName === "start"
+      ? requireWindowRuntime(deps, ctx.correlationId)
+      : requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) {
     if (required.status === 503)
       logMutationRefusal(deps, ctx, operationName, runId, "runtime-unavailable");
@@ -659,7 +669,7 @@ export async function handleCodingRuntimeStatus(
     (searchParams.size !== 1 || !isCodingWorkbenchRuntimeRequestId(requestId))
   )
     return failureResult("invalid-intent", ctx.correlationId);
-  const required = requireRuntime(deps, ctx.correlationId);
+  const required = requireWindowRuntime(deps, ctx.correlationId);
   return isRouteResult(required)
     ? required
     : {
@@ -811,7 +821,7 @@ export async function handleGetCodingRuntimeRun(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const runId = ctx.params.runId ?? "";
-  const required = requireRuntime(deps, ctx.correlationId, runId);
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
   const snapshot = await required.operations.getSnapshot(runId);
   return snapshot ? { status: 200, body: snapshot } : notFound(ctx.correlationId);
@@ -1033,7 +1043,7 @@ async function mcpAuthorizationRoute(
     logMutationRefusal(deps, ctx, "mcp-authorization", undefined, "authority-resolution-failed");
     return denied;
   }
-  const required = requireRuntime(deps, ctx.correlationId, runId);
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
   if (runId === undefined || (await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
@@ -1159,7 +1169,7 @@ export async function handleCodingRuntimeDescriptionDraft(
   if (runId === undefined || proposalId === null || snapshotDigest === null) {
     return notFound(ctx.correlationId);
   }
-  const required = requireRuntime(deps, ctx.correlationId, runId);
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
   const review = await required.operations.reviewDescriptionDraft(
     runId,
@@ -1193,7 +1203,7 @@ export async function handleCodingRuntimeEvents(
   deps: UiHandlerDeps,
 ): Promise<HandlerOutcome> {
   const runId = ctx.params.runId ?? "";
-  const required = requireRuntime(deps, ctx.correlationId, runId);
+  const required = requireRunRuntime(deps, ctx.correlationId, runId);
   if (isRouteResult(required)) return required;
   const snapshot = await readEventRun(ctx.res, required.operations, runId);
   if (ctx.res.destroyed || ctx.res.writableEnded) return STREAMING;

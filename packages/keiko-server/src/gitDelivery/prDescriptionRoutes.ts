@@ -356,20 +356,53 @@ function admittedForRunBoundPullRequest(
 }
 
 export function admitDescriptionModelEgress(
-  deps: Pick<UiHandlerDeps, "gitDeliveryAuthority" | "gitDeliveryDescriptionAuthority">,
+  deps: DescriptionAuthorityDependencies,
   request: BaseFields,
   nowIso: string,
+  scope: AdmittedScope,
 ): boolean {
-  const active = deps.gitDeliveryAuthority?.current(nowIso);
-  if (active !== undefined) return admittedForRunBoundPullRequest(active, request);
-  if (deps.gitDeliveryDescriptionAuthority === undefined || request.snapshotDigest === undefined) {
+  const authority = bindDescriptionAuthority(deps, scope);
+  if (scope.runId !== undefined) {
+    const active = authority.gitDeliveryAuthority?.current(nowIso);
+    return active !== undefined && admittedForRunBoundPullRequest(active, request);
+  }
+  if (
+    authority.gitDeliveryDescriptionAuthority === undefined ||
+    request.snapshotDigest === undefined
+  ) {
     return false;
   }
   return authorizeGitDeliveryModelEgress(
-    deps.gitDeliveryDescriptionAuthority,
+    authority.gitDeliveryDescriptionAuthority,
     descriptionScopeFor(request.ownerAndRepo, request.prNumber, request.snapshotDigest),
     nowIso,
   ).allowed;
+}
+
+type DescriptionAuthorityDependencies = Pick<
+  UiHandlerDeps,
+  "gitDeliveryAuthority" | "gitDeliveryDescriptionAuthority" | "resolveCodingRun"
+>;
+
+function bindDescriptionAuthority(
+  deps: DescriptionAuthorityDependencies,
+  scope: AdmittedScope,
+): DescriptionAuthorityDependencies {
+  const runId = scope.runId;
+  if (runId === undefined)
+    return { gitDeliveryDescriptionAuthority: deps.gitDeliveryDescriptionAuthority };
+  return {
+    gitDeliveryAuthority: {
+      current: (nowIso): ActiveGitDeliveryRunAuthority | undefined => {
+        if (deps.resolveCodingRun !== undefined && deps.resolveCodingRun(runId) === undefined)
+          return undefined;
+        const active = deps.gitDeliveryAuthority?.current(nowIso, runId);
+        return active?.runId === runId && active.envelopeDigest === scope.authorityDigest
+          ? active
+          : undefined;
+      },
+    },
+  };
 }
 
 // ─── Service cache ──────────────────────────────────────────────────────────────────────────────
@@ -530,6 +563,7 @@ function buildServiceOptions(
 interface PreparedPrDescriptionRequest<V extends BaseFields> {
   readonly value: V;
   readonly service: PrDescriptionApplicationService;
+  readonly scope: AdmittedScope;
 }
 
 // Builds the `context()` closure passed into the (possibly newly created) service: re-derives
@@ -613,7 +647,13 @@ function resolveServiceForRoute(
   input: Omit<DescriptionContextProviderOptions, "key" | "authorityScope">,
   options: PrDescriptionRouteOptions,
   seams: PrDescriptionRouteExecutionSeams,
-): PrDescriptionServiceResolution {
+):
+  | {
+      readonly ok: true;
+      readonly service: PrDescriptionApplicationService;
+      readonly scope: AdmittedScope;
+    }
+  | { readonly ok: false; readonly result: RouteResult } {
   const { ctx, deps, request, workspace, correlationId, logSink } = input;
   const held = heldDescriptionService(deps, request);
   if (held !== undefined) {
@@ -626,7 +666,7 @@ function resolveServiceForRoute(
       held.authorityScope,
     );
     return grant.allowed
-      ? { ok: true, service: held.service }
+      ? { ok: true, service: held.service, scope: grant.scope }
       : { ok: false, result: grant.result };
   }
   const admitted =
@@ -640,23 +680,26 @@ function resolveServiceForRoute(
   const contextProvider =
     admission === "reader"
       ? readerContextProvider({ deps, request, workspace, correlationId, logSink, key })
-      : descriptionContextProvider({ ...input, key });
+      : descriptionContextProvider({ ...input, key }, admitted.scope);
   const service = serviceFor(options, deps, seams, workspace, key, contextProvider);
   return service === undefined
     ? { ok: false, result: unavailableService() }
-    : { ok: true, service };
+    : { ok: true, service, scope: admitted.scope };
 }
 
-function descriptionContextProvider({
-  ctx,
-  deps,
-  request,
-  workspace,
-  correlationId,
-  logSink,
-  key,
-  authorityScope,
-}: DescriptionContextProviderOptions): () => PrDescriptionContext | undefined {
+function descriptionContextProvider(
+  {
+    ctx,
+    deps,
+    request,
+    workspace,
+    correlationId,
+    logSink,
+    key,
+    authorityScope,
+  }: DescriptionContextProviderOptions,
+  admitted: AdmittedScope,
+): () => PrDescriptionContext | undefined {
   // ONE object for this provider's whole lifetime (one prepared request), never rebuilt per call.
   // `PrDescriptionApplicationService.preview()`/`apply()` call `context()` more than once per
   // operation (`admittedContext()` then `current(context)`'s own re-fetch) and `sameDescriptionContext`
@@ -664,19 +707,25 @@ function descriptionContextProvider({
   // every call would make that comparison fail on the very first `preview()`/`apply()` invocation,
   // never only on a genuinely revoked authority.
   const accessScope = { key };
+  const authority = bindDescriptionAuthority(deps, admitted);
+  const reAdmit = (): AdmittedScope | undefined => {
+    const current = admitDescription(ctx, authority, request, workspace, logSink, authorityScope);
+    return current.allowed && current.scope.authorityDigest === admitted.authorityDigest
+      ? current.scope
+      : undefined;
+  };
   return (): PrDescriptionContext | undefined => {
-    const reAdmitted = admitDescription(ctx, deps, request, workspace, logSink, authorityScope);
-    if (!reAdmitted.allowed) return undefined;
+    const reAdmitted = reAdmit();
+    if (reAdmitted === undefined) return undefined;
     return {
       workspace,
       repository: request.ownerAndRepo,
       prNumber: request.prNumber,
       accessScope,
-      authorityDigest: reAdmitted.scope.authorityDigest,
+      authorityDigest: reAdmitted.authorityDigest,
       correlationId,
-      ...(reAdmitted.scope.runId === undefined ? {} : { runId: reAdmitted.scope.runId }),
-      stillAuthorized: (): boolean =>
-        admitDescription(ctx, deps, request, workspace, logSink, authorityScope).allowed,
+      ...(reAdmitted.runId === undefined ? {} : { runId: reAdmitted.runId }),
+      stillAuthorized: () => reAdmit() !== undefined,
     };
   };
 }
@@ -831,16 +880,19 @@ export function resolvePrDescriptionApplicationServiceForRequest(
   if (!admitted.allowed) return { ok: false, result: admitted.result };
   const authorityIdentity = `${admitted.scope.runId ?? DESCRIPTION_AUTHORITY_RUN_ID}:${admitted.scope.authorityDigest}`;
   const key = cacheKey(request, authorityIdentity);
-  const contextProvider = descriptionContextProvider({
-    ctx,
-    deps,
-    request,
-    workspace,
-    correlationId,
-    logSink,
-    key,
-    ...(authorityScope === undefined ? {} : { authorityScope }),
-  });
+  const contextProvider = descriptionContextProvider(
+    {
+      ctx,
+      deps,
+      request,
+      workspace,
+      correlationId,
+      logSink,
+      key,
+      ...(authorityScope === undefined ? {} : { authorityScope }),
+    },
+    admitted.scope,
+  );
   const service = serviceFor(options, deps, seams, workspace, key, contextProvider);
   return service === undefined
     ? { ok: false, result: unavailableService() }
@@ -929,7 +981,7 @@ async function prepare<V extends BaseFields>(
     seams,
   );
   return resolved.ok
-    ? { ok: true, value: { value: request, service: resolved.service } }
+    ? { ok: true, value: { value: request, service: resolved.service, scope: resolved.scope } }
     : resolved;
 }
 
@@ -1148,14 +1200,14 @@ export const createHandlePrDescriptionPreview = (
     const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
     const prepared = await prepare(ctx, deps, options, correlationId, validatePreview);
     if (!prepared.ok) return prepared.result;
-    const { value, service } = prepared.value;
+    const { value, service, scope } = prepared.value;
     // #3399 (epic #3384 correction 4): the description authority's SECOND admitted effect. The
     // "pull-request" admission `prepare()` already ran covers only the eventual body-only apply;
     // snapshot content is about to reach the Model Gateway (service.preview -> generatePrDescription),
     // so model egress is admitted separately and BEFORE that call — never after.
     const seams = options.execution ?? {};
     const nowIso = new Date((seams.now ?? Date.now)()).toISOString();
-    if (!admitDescriptionModelEgress(deps, value, nowIso)) {
+    if (!admitDescriptionModelEgress(deps, value, nowIso, scope)) {
       logModelEgressDenied(seams.activityLog ?? processServerLogSink(), correlationId);
       return errResult(403, "GIT_DELIVERY_PR_DESCRIPTION_MODEL_EGRESS_DENIED");
     }

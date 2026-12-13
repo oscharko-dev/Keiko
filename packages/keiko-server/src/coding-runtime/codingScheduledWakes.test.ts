@@ -29,6 +29,7 @@ import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support
 import { createCodingRunAdmission } from "./codingRunAdmission.js";
 import { CodingRunAdmissionWindow } from "./codingRunAdmissionWindow.js";
 import {
+  codingWakeCapacityBlock,
   codingWakeWorkbench,
   CodingScheduledWakes,
   MAX_MISSES,
@@ -63,6 +64,7 @@ const VERSION = OPENCODE_PINNED_VERSION;
 const NOW = 1_800_000_000_000;
 const WORKSPACE_KEY = createHash("sha256").update("workspace").digest("hex");
 const TASK = "task-1";
+const WAKE_RUN_ID = "run-wake-1";
 const PROMPT = "SECRET-SCHEDULED-PROMPT";
 
 const roots: string[] = [];
@@ -126,6 +128,7 @@ interface Harness {
   };
   readonly wakes: CodingScheduledWakes;
   retain(rows: readonly Row[], mode?: CodingWorkbenchMode, taskId?: string): void;
+  retainFromRun(runId: string, rows: readonly Row[]): void;
 }
 
 /** The orchestrator side of the service, scripted by the harness state. */
@@ -165,9 +168,33 @@ function harness(): Harness {
     owned: true,
     live: undefined,
     liveRows: undefined,
-    next: { ok: true, runId: "run-wake-1", mode: "supervised-coding" },
+    next: { ok: true, runId: WAKE_RUN_ID, mode: "supervised-coding" },
   };
   let sources = 0;
+  const retain = (
+    rows: readonly Row[],
+    mode: CodingWorkbenchMode = "supervised-coding",
+    taskId = TASK,
+    retainedByRunId?: string,
+  ): void => {
+    sources += 1;
+    const path = join(root, "run", `opencode-${String(sources)}.db`);
+    sourceDatabase(path, rows);
+    const result = store.retain({
+      binding: {
+        taskId,
+        workspaceKey: WORKSPACE_KEY,
+        runtimeVersion: VERSION,
+        maxInputTokens: 24_000,
+      },
+      sessionId: SESSION_ID,
+      directory: WORKSPACE,
+      sourceDatabase: path,
+      scheduleConsentMode: mode,
+      ...(retainedByRunId === undefined ? {} : { retainedByRunId }),
+    });
+    expect(result).toMatchObject({ ok: true });
+  };
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => store,
     activityLog: sink,
@@ -181,23 +208,9 @@ function harness(): Harness {
     starts,
     state,
     wakes,
-    retain(rows, mode = "supervised-coding", taskId = TASK): void {
-      sources += 1;
-      const path = join(root, "run", `opencode-${String(sources)}.db`);
-      sourceDatabase(path, rows);
-      const result = store.retain({
-        binding: {
-          taskId,
-          workspaceKey: WORKSPACE_KEY,
-          runtimeVersion: VERSION,
-          maxInputTokens: 24_000,
-        },
-        sessionId: SESSION_ID,
-        directory: WORKSPACE,
-        sourceDatabase: path,
-        scheduleConsentMode: mode,
-      });
-      expect(result).toMatchObject({ ok: true });
+    retain,
+    retainFromRun(runId, rows): void {
+      retain(rows, "supervised-coding", TASK, runId);
     },
   };
 }
@@ -226,9 +239,11 @@ async function deferAutomaticPause(h: Harness, wakes: CodingScheduledWakes): Pro
   const rows = [{ id: "aut_a", dueAt: NOW - 1 }];
   h.retain(rows);
   for (let attempt = 1; attempt <= MAX_MISSES; attempt += 1) {
+    const runId = `run-wake-${String(attempt)}`;
+    h.state.next = { ok: true, runId, mode: "supervised-coding" };
     await wakes.tick();
     h.clock.value += 1_000;
-    h.retain(rows);
+    h.retainFromRun(runId, rows);
     // The last wake run keeps its runtime for undo: the task is still live when it settles.
     if (attempt === MAX_MISSES) h.state.live = TASK;
     await wakes.tick();
@@ -276,6 +291,13 @@ function pendingStartHarness(): PendingStartHarness {
     host: {
       forTask: (taskId): ScheduledWakeWorkbench =>
         taskId === PEER_TASK || (taskId === TASK && movePrimary) ? peer : primary,
+      controlForTask: (taskId): ScheduledWakeHost =>
+        taskId === PEER_TASK ? peer.host : primary.host,
+      controlForRun: (runId): ScheduledWakeHost | undefined => {
+        if (runId === "run-later-peer") return peer.host;
+        return runId === "run-wake-1" ? primary.host : undefined;
+      },
+      capacityBlock: (): ScheduledWakeBlock | undefined => codingWakeCapacityBlock([primary, peer]),
     },
   });
   h.retain([{ id: "aut_slow", dueAt: NOW - 1 }]);
@@ -334,7 +356,12 @@ describe("process-wide scheduled wakes", () => {
       }),
     );
     const host: ScheduledWakeHosts = {
-      forTask: (taskId: string): ScheduledWakeWorkbench | undefined => workbenches.get(taskId),
+      forTask: (taskId): ScheduledWakeWorkbench | undefined => workbenches.get(taskId),
+      controlForTask: (taskId): ScheduledWakeHost | undefined => workbenches.get(taskId)?.host,
+      controlForRun: (runId): ScheduledWakeHost | undefined =>
+        workbenches.get(runId.replace("run-wake-", "task-"))?.host,
+      capacityBlock: (): ScheduledWakeBlock | undefined =>
+        codingWakeCapacityBlock([...workbenches.values()]),
     };
     const wakes = new CodingScheduledWakes({
       store: (): RetainedSessionStore => h.store,
@@ -459,8 +486,13 @@ describe("process-wide scheduled wakes", () => {
       activityLog: h.sink,
       now: (): number => h.clock.value,
       host: {
-        forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
-          codingWakeWorkbench(taskId, windows, "run-previous", () => 0, purpose),
+        forTask: (taskId): ScheduledWakeWorkbench | undefined =>
+          codingWakeWorkbench(taskId, windows, "run-previous", () => 0),
+        controlForTask: (taskId): ScheduledWakeHost | undefined =>
+          taskId === TASK || taskId === PEER_TASK ? windows[0]?.host : undefined,
+        controlForRun: (runId): ScheduledWakeHost | undefined =>
+          runId === "run-wake-1" || runId === "run-later-peer" ? windows[0]?.host : undefined,
+        capacityBlock: (): ScheduledWakeBlock | undefined => codingWakeCapacityBlock(windows),
       },
     });
     h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
@@ -478,7 +510,9 @@ describe("process-wide scheduled wakes", () => {
     });
     expect(wakeOutcomes(h)).not.toContain("retain-lost");
 
-    h.retain([{ id: "aut_due", dueAt: NOW + MIN_WAKE_INTERVAL_MS, runCount: 1 }]);
+    h.retainFromRun(WAKE_RUN_ID, [
+      { id: "aut_due", dueAt: NOW + MIN_WAKE_INTERVAL_MS, runCount: 1 },
+    ]);
     await wakes.tick();
     expect(lines(h, "coding-runtime.schedule.wake")).toContainEqual(
       expect.objectContaining({ outcome: "fired", taskDigest: retainedSessionKey(TASK) }),
@@ -493,13 +527,14 @@ describe("process-wide scheduled wakes", () => {
     });
   });
 
-  it("records a holding Workbench's read failure against its run and still wakes another task", async () => {
+  it("records the admitted wake's state read failure against that run and wakes another task", async () => {
     const h = harness();
     const otherTask = "task-2";
     let unreadable = false;
-    const first = scriptedHost(h.state, h.starts, {
+    const first = scriptedHost(h.state, h.starts);
+    const admittedWake = scriptedHost(h.state, h.starts, {
       blocked: (): undefined => {
-        if (unreadable) throw new Error("Workbench state is unavailable");
+        if (unreadable) throw new Error("Wake run state is unavailable");
         return undefined;
       },
     });
@@ -514,6 +549,10 @@ describe("process-wide scheduled wakes", () => {
       host: {
         forTask: (taskId): ScheduledWakeWorkbench =>
           taskId === TASK ? { host: first, workbenchSlot: 0 } : { host: other, workbenchSlot: 1 },
+        controlForTask: (taskId): ScheduledWakeHost => (taskId === TASK ? first : other),
+        controlForRun: (runId): ScheduledWakeHost | undefined =>
+          runId === "run-wake-1" ? admittedWake : undefined,
+        capacityBlock: (): undefined => undefined,
       },
     });
     h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
@@ -568,14 +607,165 @@ describe("process-wide scheduled wakes", () => {
     }
   });
 
+  it("reads and controls schedules through the exact owning run, independently of wake placement", () => {
+    const h = harness();
+    const actualOwner: Harness["state"] = {
+      ...h.state,
+      block: "run-active",
+      live: TASK,
+      liveRows: [
+        {
+          id: "aut_due",
+          status: "done",
+          cadence: "at",
+          runCount: 1,
+          failures: 0,
+          consentMode: "governed-assist",
+        },
+      ],
+    };
+    const unrelated = scriptedHost({ ...h.state, live: PEER_TASK, block: "run-active" }, h.starts);
+    const host = {
+      forTask: (): ScheduledWakeWorkbench => ({ workbenchSlot: 0, host: unrelated }),
+      controlForTask: (taskId: string): ScheduledWakeHost | undefined =>
+        taskId === TASK ? scriptedHost(actualOwner, h.starts) : undefined,
+      controlForRun: (): undefined => undefined,
+      capacityBlock: (): ScheduledWakeBlock => "run-active",
+    };
+    h.retain([{ id: "aut_due", dueAt: NOW + MIN_WAKE_INTERVAL_MS }]);
+    h.retain([{ id: "aut_peer", dueAt: NOW + MIN_WAKE_INTERVAL_MS }], "governed-assist", PEER_TASK);
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      now: (): number => h.clock.value,
+      host,
+    });
+
+    expect({
+      list: wakes.list(TASK, "owning-run-list"),
+      pause: wakes.control(TASK, "aut_due", "pause", "owning-run-pause"),
+      peer: wakes.list(PEER_TASK, "unresolved-peer-list"),
+    }).toMatchObject({
+      list: { ok: true, schedules: [{ id: "aut_due", status: "done", runCount: 1 }] },
+      pause: { ok: false, reason: "run-active" },
+      peer: { ok: false, reason: "not-found" },
+    });
+
+    Object.assign(actualOwner, { block: undefined, live: undefined, liveRows: undefined });
+    expect(wakes.control(TASK, "aut_due", "pause", "retired-run-pause")).toEqual({
+      ok: true,
+      status: "paused",
+    });
+    expect(h.starts).toEqual([]);
+  });
+
+  it("settles the admitted wake after a same-task successor takes its Workbench", async () => {
+    const h = harness();
+    const live = scriptedHost(h.state, h.starts);
+    const retired = scriptedHost({ ...h.state }, h.starts);
+    let admittedRun = live;
+    const host = {
+      forTask: (): ScheduledWakeWorkbench => ({ workbenchSlot: 0, host: live }),
+      controlForTask: (): ScheduledWakeHost => live,
+      controlForRun: (runId: string): ScheduledWakeHost | undefined =>
+        runId === "run-wake-1" ? admittedRun : undefined,
+      capacityBlock: (): ScheduledWakeBlock | undefined => h.state.block,
+    };
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host,
+    });
+    h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
+    await wakes.tick();
+    Object.assign(h.state, { live: TASK, block: "run-active" });
+    const inWake = wakes.list(TASK, "own-wake-list");
+    expect(inWake.ok && inWake.schedules[0]).not.toHaveProperty("wait");
+
+    admittedRun = retired;
+    const inSuccessor = wakes.list(TASK, "successor-list");
+    h.clock.value += 1;
+    h.retainFromRun(WAKE_RUN_ID, [
+      { id: "aut_due", dueAt: NOW + MIN_WAKE_INTERVAL_MS, runCount: 1 },
+    ]);
+    await wakes.tick();
+
+    expect({ inSuccessor, outcomes: wakeOutcomes(h) }).toMatchObject({
+      inSuccessor: { ok: true, schedules: [{ id: "aut_due", wait: "run-active" }] },
+      outcomes: ["started", "fired"],
+    });
+    expect(lines(h, "coding-runtime.schedule.wake")[1]).toMatchObject({
+      runId: "run-wake-1",
+      correlationId: "run-wake-1",
+    });
+    expect(h.starts).toHaveLength(1);
+  });
+
+  it("does not attribute a same-task successor's retained counters to the retired wake", async () => {
+    const h = harness();
+    const successorRunId = "run-manual-successor";
+    const original = scriptedHost(h.state, h.starts);
+    const successorState: Harness["state"] = { ...h.state, live: TASK, block: "run-active" };
+    const successor = scriptedHost(successorState, h.starts);
+    const controls = new Map([
+      [WAKE_RUN_ID, original],
+      [successorRunId, successor],
+    ]);
+    let taskOwner = original;
+    const host: ScheduledWakeHosts = {
+      forTask: (): ScheduledWakeWorkbench => ({ workbenchSlot: 0, host: taskOwner }),
+      controlForTask: (): ScheduledWakeHost => taskOwner,
+      controlForRun: (runId): ScheduledWakeHost | undefined => controls.get(runId),
+      capacityBlock: (): ScheduledWakeBlock | undefined => taskOwner.blocked(),
+    };
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host,
+    });
+
+    h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
+    await wakes.tick();
+    Object.assign(h.state, { block: "run-active", live: TASK });
+    expect(wakeOutcomes(h)).toEqual(["started"]);
+
+    // The wake retires without publishing a new retained entry. The successor then owns the task.
+    h.clock.value += 1;
+    Object.assign(h.state, { block: undefined, live: undefined });
+    taskOwner = successor;
+    await wakes.tick();
+    expect(wakeOutcomes(h)).not.toContain("fired");
+
+    h.clock.value += 15 * MIN_WAKE_INTERVAL_MS;
+    h.retainFromRun(successorRunId, [
+      { id: "aut_due", dueAt: h.clock.value + MIN_WAKE_INTERVAL_MS, runCount: 1 },
+    ]);
+    Object.assign(successorState, { block: undefined, live: undefined });
+    await wakes.tick();
+
+    const wakeLines = lines(h, "coding-runtime.schedule.wake").filter(
+      (line) => line.runId === WAKE_RUN_ID,
+    );
+    expect(wakeLines.map((line) => line.outcome)).toEqual(["started", "retain-lost", "missed"]);
+    expect(wakeLines[1]?.correlationId).toBe(WAKE_RUN_ID);
+    expect(h.starts).toHaveLength(1);
+  });
+
   it("serves retained schedules from a closed Workbench while the remaining Workbench is busy", async () => {
     const h = harness();
     h.state.block = "run-active";
     h.state.live = "unrelated-task";
     const windows = [{ host: scriptedHost(h.state, h.starts), workbenchSlot: 0 }];
+    const retired = scriptedHost({ ...h.state, live: undefined, block: undefined }, h.starts);
     const host: ScheduledWakeHosts = {
-      forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
-        codingWakeWorkbench(taskId, windows, "run-above-limit", () => 15, purpose),
+      forTask: (taskId): ScheduledWakeWorkbench | undefined =>
+        codingWakeWorkbench(taskId, windows, "run-above-limit", () => 15),
+      controlForTask: (taskId): ScheduledWakeHost | undefined =>
+        taskId === TASK ? retired : undefined,
+      controlForRun: (runId): ScheduledWakeHost | undefined =>
+        runId === "run-above-limit" ? retired : undefined,
+      capacityBlock: (): ScheduledWakeBlock | undefined => codingWakeCapacityBlock(windows),
     };
     h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
     const routes = await openScheduleRoutes(h, host, TASK);
@@ -628,7 +818,13 @@ describe("process-wide scheduled wakes", () => {
     });
     const routes = await openScheduleRoutes(
       h,
-      { forTask: () => previousWindow },
+      {
+        forTask: () => previousWindow,
+        controlForTask: (taskId): ScheduledWakeHost | undefined =>
+          taskId === TASK ? scriptedHost(h.state, h.starts) : undefined,
+        controlForRun: (): undefined => undefined,
+        capacityBlock: (): ScheduledWakeBlock | undefined => previousWindow.host.blocked(),
+      },
       TASK,
       (taskId) => admission.owner(taskId) !== undefined,
     );
@@ -737,8 +933,12 @@ function scheduleWorkbenches(
   return {
     other,
     host: {
-      forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
-        codingWakeWorkbench(taskId, windows, "run-latest", () => 0, purpose),
+      forTask: (taskId): ScheduledWakeWorkbench | undefined =>
+        codingWakeWorkbench(taskId, windows, "run-latest", () => 0),
+      controlForTask: (taskId): ScheduledWakeHost | undefined =>
+        taskId === otherTask ? windows[1]?.host : undefined,
+      controlForRun: (): undefined => undefined,
+      capacityBlock: (): ScheduledWakeBlock | undefined => codingWakeCapacityBlock(windows),
     },
   };
 }
@@ -1024,7 +1224,7 @@ describe("waking a task when its schedule is due", () => {
     expect(wakeOutcomes(h)).toEqual(["started"]);
 
     h.clock.value += 1_000;
-    h.retain([{ id: "aut_a", dueAt: NOW + 1_800_000, runCount: 1 }]);
+    h.retainFromRun(WAKE_RUN_ID, [{ id: "aut_a", dueAt: NOW + 1_800_000, runCount: 1 }]);
     await h.wakes.tick();
 
     expect(wakeOutcomes(h)).toEqual(["started", "fired"]);
@@ -1041,11 +1241,13 @@ describe("waking a task when its schedule is due", () => {
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
 
     for (let attempt = 1; attempt <= MAX_MISSES; attempt += 1) {
+      const runId = `run-wake-${String(attempt)}`;
+      h.state.next = { ok: true, runId, mode: "supervised-coding" };
       await h.wakes.tick();
       expect(h.starts).toHaveLength(attempt);
       // The run settled without firing: the entry is newer, the run count unchanged.
       h.clock.value += 1_000;
-      h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
+      h.retainFromRun(runId, [{ id: "aut_a", dueAt: NOW - 1 }]);
       await h.wakes.tick();
       // Backoff and the minimum interval keep the next attempt away until they pass.
       h.clock.value += 4 * 3_600_000;
@@ -1131,7 +1333,7 @@ describe("waking a task when its schedule is due", () => {
     await h.wakes.tick();
 
     h.clock.value += 1_000;
-    h.retain([{ id: "aut_b", dueAt: NOW + 3_600_000 }]);
+    h.retainFromRun(WAKE_RUN_ID, [{ id: "aut_b", dueAt: NOW + 3_600_000 }]);
     await h.wakes.tick();
 
     expect(wakeOutcomes(h)).toEqual(["started", "removed"]);
@@ -1188,7 +1390,7 @@ describe("waking a task when its schedule is due", () => {
     await h.wakes.tick();
 
     h.clock.value += 1_000;
-    h.retain([
+    h.retainFromRun(WAKE_RUN_ID, [
       { id: "aut_a", dueAt: NOW - 1 },
       { id: "aut_b", dueAt: NOW + 3_600_000, runCount: 1 },
     ]);
