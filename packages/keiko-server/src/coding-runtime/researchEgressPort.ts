@@ -387,7 +387,7 @@ async function followResearch(
         current = next;
         continue;
       }
-      return await finalizeResearch(ctx, fetched.response, state);
+      return await finalizeResearch(ctx, fetched.response, state); // NOSONAR typescript:S9382 -- each hop follows the redirect of the one before
     } finally {
       fetched.release();
     }
