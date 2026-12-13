@@ -52,6 +52,8 @@ export interface CodingRuntimeRunEffortRollUp extends CodingRuntimeHostRunEffort
 }
 
 export interface CodingRuntimeRunEffortRegistry {
+  readonly beginRun: (runId: string) => void;
+  readonly releaseRun: (runId: string) => void;
   readonly read: (runId: string) => CodingRuntimeHostRunEffort | undefined;
   /**
    * The run's model-gateway capability reserved the prompt estimate of a call it dispatches. Answers
@@ -189,13 +191,27 @@ export function createCodingRuntimeRunEffortRegistry(
   options: { readonly nowMs?: (() => number) | undefined } = {},
 ): CodingRuntimeRunEffortRegistry {
   const nowMs = options.nowMs ?? Date.now;
+  const live = new Map<string, HostEffortRecord>();
   const records = new Map<string, HostEffortRecord>();
   let nextModelCallId = 1;
+  const readRecord = (runId: string): HostEffortRecord | undefined =>
+    live.get(runId) ?? records.get(runId);
   const recordFor = (runId: string): HostEffortRecord =>
-    retained(records, runId, newHostRecord, MAX_RETAINED_RUNS);
+    live.get(runId) ?? retained(records, runId, newHostRecord, MAX_RETAINED_RUNS);
   return {
+    beginRun: (runId): void => {
+      live.set(runId, records.get(runId) ?? newHostRecord());
+      records.delete(runId);
+    },
+    releaseRun: (runId): void => {
+      const record = live.get(runId);
+      if (record === undefined) return;
+      live.delete(runId);
+      record.openModelCalls.length = 0;
+      retained(records, runId, () => record, MAX_RETAINED_RUNS);
+    },
     read: (runId): CodingRuntimeHostRunEffort | undefined => {
-      const record = records.get(runId);
+      const record = readRecord(runId);
       return record === undefined ? undefined : hostEffort(record);
     },
     modelCallReserved: (runId, reservedPromptTokens): number | undefined => {
@@ -208,7 +224,7 @@ export function createCodingRuntimeRunEffortRegistry(
       return id;
     },
     modelCallSettled: (runId, modelCallId, settledPromptTokens): void => {
-      const record = records.get(runId);
+      const record = readRecord(runId);
       if (record === undefined || modelCallId === undefined || !validCount(settledPromptTokens)) {
         return;
       }

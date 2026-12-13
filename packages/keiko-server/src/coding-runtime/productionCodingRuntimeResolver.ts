@@ -492,16 +492,16 @@ function composeRuntime(
   // mutable slot a run-bound closure reads through, filled in once by
   // `attachVerifiedHeadNotifier` right after the control plane builds its orchestrator.
   const verifiedHeadNotifier: { current: (runId: string) => void } = { current: () => undefined };
+  const shared = sharedRunComposition(input);
   const manager = createProductionRuntimeManager(
     runs,
     (runId) => authorities.running(runId),
     () => runtimeNow(input),
     (runId) => {
-      authorities.release(runId);
+      releaseResolvedRuntime(authorities, shared, runId);
     },
     input.backend.startupMemoryAdmission,
   );
-  const shared = sharedRunComposition(input);
   const { research, skillCatalog } = shared;
   return {
     createManager: (onRuntimeEvent): CodingRuntimeManager => {
@@ -537,6 +537,16 @@ function composeRuntime(
     ...lateBoundAttachers(verifiedHeadNotifier, shared),
     ...backendOptionalPorts(input.backend),
   };
+}
+
+function releaseResolvedRuntime(
+  authorities: RuntimeRunAuthorities,
+  shared: RunComposition,
+  runId: string,
+): void {
+  authorities.release(runId);
+  shared.contextUsage.releaseRun(runId);
+  shared.runEffort.releaseRun(runId);
 }
 
 function runtimeInteractionPorts(
@@ -800,48 +810,48 @@ function launchResolver(
 ): QualifiedProductionCodingRuntime["mintLaunch"] {
   const preparation = repositoryPreparationFor(input);
   const prepare = launchPreparation(input, preparation);
-  return {
-    ...(prepare === undefined ? {} : { prepare }),
-    resolve: (requested): ReturnType<QualifiedProductionCodingRuntime["mintLaunch"]["resolve"]> => {
-      const context = launchContext(input, preparation, requested);
-      // Before the one-use confirmation is consumed or authority minted: a refused agent leaves
-      // nothing to undo, and the operator's confirmation stays valid for the corrected request.
-      refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
-      refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
-      // The Pod the human chose is checked here too, and its identity joins the confirmation claim.
-      const jira = withBoundJiraPod(input, requested, context, shared.toolProfile);
-      const request = withBoundGitHubPod(input, jira, context, shared.toolProfile);
-      const nowIso = runtimeNow(input).toISOString();
-      const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
-      const authority = authorities.begin(request.runId);
-      try {
-        const minted = authority.mintConfirmedStartForRun(
-          request.runId,
-          startIntent(request, context),
-          context,
-          approvalDigest,
-          nowIso,
-        );
-        if (!minted.ok) throw new Error(minted.reason);
-        const record = createRunRecord({
-          input,
-          request,
-          context,
-          minted,
-          authority,
-          ...shared,
-          onRuntimeEvent,
-          notifyVerifiedHeadAdvanced,
-        });
-        runs.set(request.runId, record);
-        return launchRequest(record, context, minted);
-      } catch (error) {
-        authority.abandonUnlaunched(request.runId, runtimeNow(input).toISOString());
-        authorities.release(request.runId);
-        throw error;
-      }
-    },
+  const resolve: QualifiedProductionCodingRuntime["mintLaunch"]["resolve"] = (requested) => {
+    const context = launchContext(input, preparation, requested);
+    // Before the one-use confirmation is consumed or authority minted: a refused agent leaves
+    // nothing to undo, and the operator's confirmation stays valid for the corrected request.
+    refuseUnsupportedAgent(requested.agent, context.runtimeSource, shared.toolProfile);
+    refuseUnsupportedPromptInputs(requested, context.runtimeSource, shared.toolProfile);
+    // The Pod the human chose is checked here too, and its identity joins the confirmation claim.
+    const jira = withBoundJiraPod(input, requested, context, shared.toolProfile);
+    const request = withBoundGitHubPod(input, jira, context, shared.toolProfile);
+    const nowIso = runtimeNow(input).toISOString();
+    const approvalDigest = consumeStartConfirmation(input, request, context, nowIso);
+    const authority = authorities.begin(request.runId);
+    shared.contextUsage.beginRun(request.runId);
+    shared.runEffort.beginRun(request.runId);
+    try {
+      const minted = authority.mintConfirmedStartForRun(
+        request.runId,
+        startIntent(request, context),
+        context,
+        approvalDigest,
+        nowIso,
+      );
+      if (!minted.ok) throw new Error(minted.reason);
+      const record = createRunRecord({
+        input,
+        request,
+        context,
+        minted,
+        authority,
+        ...shared,
+        onRuntimeEvent,
+        notifyVerifiedHeadAdvanced,
+      });
+      runs.set(request.runId, record);
+      return launchRequest(record, context, minted);
+    } catch (error) {
+      authority.abandonUnlaunched(request.runId, runtimeNow(input).toISOString());
+      releaseResolvedRuntime(authorities, shared, request.runId);
+      throw error;
+    }
   };
+  return prepare === undefined ? { resolve } : { prepare, resolve };
 }
 
 /**

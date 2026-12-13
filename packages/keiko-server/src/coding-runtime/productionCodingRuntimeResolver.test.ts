@@ -42,6 +42,7 @@ import type { CodingJiraPodBinding, CodingJiraPodResolution } from "./codingJira
 import { createExplicitSkillInvocationTracker } from "./explicitSkillInvocation.js";
 import { createServerApprovedSkillCatalog } from "./skillCatalog.js";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
+import assert from "node:assert/strict";
 import {
   FOLDER_WORKSPACE_BRANCH,
   folderWorkspaceHead,
@@ -2384,6 +2385,90 @@ async function proveParallelCapabilityAndDelivery(
 }
 
 describe("parallel runs through the production resolver and local host", () => {
+  it("keeps live context and effort when a second Workbench turns over its runs", async () => {
+    const { fixture, authority, requests } = parallelWorkspaces(false);
+    const [firstRequest, peerRequest] = requests;
+    assert(firstRequest, "Missing initial checkout");
+    assert(peerRequest, "Missing peer checkout");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(fixture.nowMs());
+    const confirmations = confirmationFixture();
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+        workspaceAuthority: authority,
+      }),
+    );
+    assert(host, "Expected a qualified run host");
+    const local = createLocalCodingRunHost(host);
+    const firstView = local.forView();
+    const peerView = local.forView();
+    const ledger = host.runtimeCapabilityAuthenticator;
+    assert(ledger, "Missing gateway ledger");
+    assert(hasPromptSettlement(ledger), "Missing gateway prompt settlement");
+    const start = async (
+      view: typeof firstView,
+      request: typeof firstRequest,
+    ): Promise<ProductionRuntimeBackendInput> => {
+      const { host: scope, showAdmittedRun } = view.forRun();
+      confirmations.issue(resolveProductionRuntimeStartConfirmationClaim(authority, request));
+      const launch = scope.launchResolver.resolve(request);
+      showAdmittedRun();
+      expect(await scope.createManager(vi.fn()).start({ ...launch, ...request })).toMatchObject({
+        ok: true,
+      });
+      const backend = createRun.mock.lastCall?.[0];
+      if (backend === undefined) throw new Error("Missing runtime backend input");
+      backend.contextUsage?.bindGeometry(request.runId, {
+        capacityTokens: 128_000,
+        reservedOutputTokens: 8_000,
+      });
+      return backend;
+    };
+    const first = await start(firstView, firstRequest);
+    const runId = first.request.runId;
+    const usage = first.contextUsage;
+    assert(usage, "Missing live context usage");
+    const retainedUsage = host.contextUsage;
+    assert(retainedUsage, "Missing retained context usage");
+    const effort = host.runEffort;
+    assert(effort, "Missing run effort");
+    const capability = first.minted.modelGatewayCapability;
+    const conversation = { agentKey: "primary", headKey: "first", toolBearing: true };
+    const at = new Date(fixture.nowMs()).toISOString();
+    const call = ledger.admitModelCall?.(capability, 1_000);
+    expect(usage.recordGatewayPrompt(runId, conversation, "first", 2_000, at)).toMatchObject({
+      accepted: true,
+    });
+    for (let index = 0; index < 17; index += 1) {
+      const peerId = `run-${String(910_000 + index)}`;
+      const peer = await start(peerView, { ...peerRequest, runId: peerId });
+      const peerCapability = peer.minted.modelGatewayCapability;
+      const peerCall = ledger.admitModelCall?.(peerCapability, 300);
+      ledger.settlePromptTokens(peerCapability, 300, 400, modelCallIdOf(peerCall));
+      expect(usage.recordGatewayPrompt(peerId, conversation, "peer", 400, at)).toMatchObject({
+        accepted: true,
+      });
+      expect(await host.createManager(vi.fn()).stop(peerId)).toMatchObject({ ok: true });
+    }
+    expect(usage.recordGatewayPrompt(runId, conversation, "next", 2_500, at)).toMatchObject({
+      accepted: true,
+    });
+    expect(retainedUsage.read(runId)).toMatchObject({
+      usedInputTokens: 2_500,
+      cumulativePromptTokens: 4_500,
+    });
+    ledger.settlePromptTokens(capability, 1_000, 1_200, modelCallIdOf(call));
+    expect(effort.read(runId)).toMatchObject({
+      modelTurnCount: 1,
+      promptTokensTotal: 1_200,
+    });
+    expect(await host.createManager(vi.fn()).stop(runId)).toMatchObject({ ok: true });
+    expect(retainedUsage.read(runId)).toMatchObject({ usedInputTokens: 2_500 });
+  });
+
   it.each([
     ["separate checkouts", false],
     ["one shared checkout", true],
