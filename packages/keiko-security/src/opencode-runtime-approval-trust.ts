@@ -1,6 +1,12 @@
 import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 import { canonicalise } from "./hashing.js";
 import {
+  hasExactKeys,
+  isCanonicalInstant,
+  isCanonicalSignature,
+  isRecord,
+} from "./signed-document-shape.js";
+import {
   portableReleaseTrustKeyId,
   type PortableReleaseTrustedKey,
 } from "./portable-release-trust.js";
@@ -18,7 +24,6 @@ import {
 const ROLE = "keiko-opencode-runtime-approval";
 const ALGORITHM = "ed25519";
 const KEY_ID = /^[a-f0-9]{64}$/u;
-const BASE64_SIGNATURE = /^[A-Za-z0-9+/]{86}==$/u;
 const DOCUMENT_KEYS = ["approval", "trust"] as const;
 const TRUST_KEYS = [
   "algorithm",
@@ -69,40 +74,16 @@ interface ApprovalTrust {
   readonly signedAt: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value).sort((left, right) => left.localeCompare(right, "en-US"));
-  const expected = [...keys].sort((left, right) => left.localeCompare(right, "en-US"));
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
-}
-
-function canonicalInstant(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const instant = new Date(value);
-  return Number.isFinite(instant.valueOf()) && instant.toISOString() === value;
-}
-
-function canonicalSignature(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    BASE64_SIGNATURE.test(value) &&
-    Buffer.from(value, "base64").toString("base64") === value
-  );
-}
-
 function trustOf(value: unknown): ApprovalTrust | undefined {
-  if (!isRecord(value) || !exactKeys(value, TRUST_KEYS)) return undefined;
+  if (!isRecord(value) || !hasExactKeys(value, TRUST_KEYS)) return undefined;
   const valid =
     value.schemaVersion === 1 &&
     value.role === ROLE &&
     value.algorithm === ALGORITHM &&
     typeof value.keyId === "string" &&
     KEY_ID.test(value.keyId) &&
-    canonicalInstant(value.signedAt) &&
-    canonicalSignature(value.signature);
+    isCanonicalInstant(value.signedAt) &&
+    isCanonicalSignature(value.signature);
   return valid ? (value as unknown as ApprovalTrust) : undefined;
 }
 
@@ -135,7 +116,7 @@ export function signOpenCodeRuntimeApproval(
   approval: Readonly<Record<string, unknown>>,
   options: { readonly privateKeyPem: string; readonly signedAt: string },
 ): { readonly approval: Readonly<Record<string, unknown>>; readonly trust: ApprovalTrust } {
-  if (!canonicalInstant(options.signedAt)) {
+  if (!isCanonicalInstant(options.signedAt)) {
     throw new TypeError("runtime approval signing time must be a canonical ISO instant");
   }
   const privateKey = createPrivateKey(options.privateKeyPem);
@@ -164,7 +145,11 @@ export function verifyOpenCodeRuntimeApproval(
   document: unknown,
   trustedKeys: readonly OpenCodeRuntimeApprovalTrustedKey[],
 ): OpenCodeRuntimeApprovalTrustVerification {
-  if (!isRecord(document) || !exactKeys(document, DOCUMENT_KEYS) || !isRecord(document.approval)) {
+  if (
+    !isRecord(document) ||
+    !hasExactKeys(document, DOCUMENT_KEYS) ||
+    !isRecord(document.approval)
+  ) {
     return { ok: false, reason: "document-malformed" };
   }
   const trust = trustOf(document.trust);

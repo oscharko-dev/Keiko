@@ -22,7 +22,11 @@ import { KNOWLEDGE_DOCUMENTS_TOOL } from "../requirementsToolName.js";
 import type { RequirementsToolContext } from "../requirementsTool.js";
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import {
+  CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
+  CODING_RUN_TOOL_LOG_SHAPE,
   CodingRunToolRelay,
+  closeAllRuns,
+  closeBoundRun,
   codingRunToolServerDefinition,
   type CodingRunToolAuthority,
 } from "./codingRunToolRelay.js";
@@ -91,12 +95,6 @@ const CODING_KNOWLEDGE_POD_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["bind", "unbind"],
     },
-    outcome: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["completed", "refused"],
-    },
     reason: {
       type: "string",
       dataClass: "closed-enum",
@@ -105,16 +103,11 @@ const CODING_KNOWLEDGE_POD_OPERATION = defineActivityLogOperation({
     },
     // How many Knowledge Pods the run was bound to; never their ids or names.
     count: { type: "integer", dataClass: "count", required: false },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
+    ...CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
   },
-  causal: "correlation",
-  lifecycle: "end",
-  diagnosticWhen: [{ field: "outcome", values: ["refused"] }],
-  analyzerProjection: "timeline",
+  ...CODING_RUN_TOOL_LOG_SHAPE,
   failureClasses: ["coding-runtime-knowledge-pod"],
   proofIds: ["coding-runtime.knowledge-pod.body-free"],
-  releaseImpact: "minor",
 });
 
 function recordCodingKnowledgePod(
@@ -252,19 +245,14 @@ class CodingKnowledgePodService implements CodingKnowledgePods {
     return this.#relay.connections(base, binding, authority);
   }
 
-  async closeRun(runId: string): Promise<void> {
-    const wasBound = this.#bound.delete(runId);
-    try {
-      await this.#relay.closeRun(runId);
-    } finally {
-      if (wasBound) recordCodingKnowledgePod(this.#log, runId, "unbind", undefined);
-    }
+  closeRun(runId: string): Promise<void> {
+    return closeBoundRun(this.#relay, this.#bound, runId, () => {
+      recordCodingKnowledgePod(this.#log, runId, "unbind", undefined);
+    });
   }
 
-  async close(): Promise<void> {
-    this.#relay.markClosed();
-    const runIds = new Set([...this.#bound, ...this.#relay.liveRunIds]);
-    await Promise.all([...runIds].map((runId) => this.closeRun(runId)));
+  close(): Promise<void> {
+    return closeAllRuns(this.#relay, this.#bound, (runId) => this.closeRun(runId));
   }
 }
 

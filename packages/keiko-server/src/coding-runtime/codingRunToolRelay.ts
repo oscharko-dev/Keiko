@@ -288,3 +288,53 @@ export class CodingRunToolRelay<
     this.#closed = true;
   }
 }
+
+/**
+ * Ends one run's host for a Pod service and records its unbind once, after the host is gone, even
+ * when closing the host failed.
+ */
+export async function closeBoundRun(
+  relay: { readonly closeRun: (runId: string) => Promise<boolean> },
+  bound: Set<string>,
+  runId: string,
+  recordUnbind: () => void,
+): Promise<void> {
+  const wasBound = bound.delete(runId);
+  try {
+    await relay.closeRun(runId);
+  } finally {
+    if (wasBound) recordUnbind();
+  }
+}
+
+/** Refuses new runs, then ends every bound or live run of a Pod service. */
+export async function closeAllRuns(
+  relay: { readonly markClosed: () => void; readonly liveRunIds: readonly string[] },
+  bound: ReadonlySet<string>,
+  closeRun: (runId: string) => Promise<void>,
+): Promise<void> {
+  relay.markClosed();
+  const runIds = new Set([...bound, ...relay.liveRunIds]);
+  await Promise.all([...runIds].map((runId) => closeRun(runId)));
+}
+
+/** The outcome and completeness fields every run-tool Pod's activity-log line carries. */
+export const CODING_RUN_TOOL_LOG_OUTCOME_FIELDS = {
+  outcome: {
+    type: "string",
+    dataClass: "closed-enum",
+    required: true,
+    values: ["completed", "refused"],
+  },
+  completeness: { type: "string", dataClass: "completeness-state", required: true },
+  loss: { type: "string", dataClass: "loss-state", required: true },
+} as const;
+
+/** How every run-tool Pod's activity-log line is read: one end line, a refusal is diagnostic. */
+export const CODING_RUN_TOOL_LOG_SHAPE = {
+  causal: "correlation",
+  lifecycle: "end",
+  diagnosticWhen: [{ field: "outcome", values: ["refused"] }],
+  analyzerProjection: "timeline",
+  releaseImpact: "minor",
+} as const;

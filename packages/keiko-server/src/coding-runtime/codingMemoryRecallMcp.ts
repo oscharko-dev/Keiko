@@ -29,7 +29,11 @@ import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-
 import type { CodingJiraConnections } from "./codingJiraPodMcp.js";
 import type { CodingRuntimeProjectMemoryPort } from "./codingRuntimeOrchestratorTypes.js";
 import {
+  CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
+  CODING_RUN_TOOL_LOG_SHAPE,
   CodingRunToolRelay,
+  closeAllRuns,
+  closeBoundRun,
   codingRunToolServerDefinition,
   type CodingRunToolAuthority,
 } from "./codingRunToolRelay.js";
@@ -91,12 +95,6 @@ const CODING_MEMORY_RECALL_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["bind", "recall", "unbind"],
     },
-    outcome: {
-      type: "string",
-      dataClass: "closed-enum",
-      required: true,
-      values: ["completed", "refused"],
-    },
     reason: {
       type: "string",
       dataClass: "closed-enum",
@@ -105,16 +103,11 @@ const CODING_MEMORY_RECALL_OPERATION = defineActivityLogOperation({
     },
     // How many memories one recall returned; never their ids or text.
     count: { type: "integer", dataClass: "count", required: false },
-    completeness: { type: "string", dataClass: "completeness-state", required: true },
-    loss: { type: "string", dataClass: "loss-state", required: true },
+    ...CODING_RUN_TOOL_LOG_OUTCOME_FIELDS,
   },
-  causal: "correlation",
-  lifecycle: "end",
-  diagnosticWhen: [{ field: "outcome", values: ["refused"] }],
-  analyzerProjection: "timeline",
+  ...CODING_RUN_TOOL_LOG_SHAPE,
   failureClasses: ["coding-runtime-memory-recall"],
   proofIds: ["coding-runtime.memory-recall.body-free"],
-  releaseImpact: "minor",
 });
 
 function recordCodingMemoryRecall(
@@ -329,19 +322,14 @@ class CodingMemoryRecallService implements CodingMemoryRecall {
     }
   }
 
-  async closeRun(runId: string): Promise<void> {
-    const wasBound = this.#bound.delete(runId);
-    try {
-      await this.#relay.closeRun(runId);
-    } finally {
-      if (wasBound) recordCodingMemoryRecall(this.#log, runId, "unbind", undefined);
-    }
+  closeRun(runId: string): Promise<void> {
+    return closeBoundRun(this.#relay, this.#bound, runId, () => {
+      recordCodingMemoryRecall(this.#log, runId, "unbind", undefined);
+    });
   }
 
-  async close(): Promise<void> {
-    this.#relay.markClosed();
-    const runIds = new Set([...this.#bound, ...this.#relay.liveRunIds]);
-    await Promise.all([...runIds].map((runId) => this.closeRun(runId)));
+  close(): Promise<void> {
+    return closeAllRuns(this.#relay, this.#bound, (runId) => this.closeRun(runId));
   }
 }
 

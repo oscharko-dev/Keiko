@@ -13387,12 +13387,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["bind", "unbind"],
       },
-      outcome: {
-        type: "string",
-        dataClass: "closed-enum",
-        required: true,
-        values: ["completed", "refused"],
-      },
       reason: {
         type: "string",
         dataClass: "closed-enum",
@@ -13403,6 +13397,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      outcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["completed", "refused"],
       },
     },
     causal: "correlation",
@@ -13955,12 +13955,6 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: true,
         values: ["bind", "recall", "unbind"],
       },
-      outcome: {
-        type: "string",
-        dataClass: "closed-enum",
-        required: true,
-        values: ["completed", "refused"],
-      },
       reason: {
         type: "string",
         dataClass: "closed-enum",
@@ -13971,6 +13965,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "integer",
         dataClass: "count",
         required: false,
+      },
+      outcome: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: true,
+        values: ["completed", "refused"],
       },
     },
     causal: "correlation",

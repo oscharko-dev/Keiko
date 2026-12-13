@@ -285,6 +285,18 @@ function runChannelRead(
   return { orchestrator: required.orchestrator, runId };
 }
 
+/** One run's active channel projection, or the constant unpaired payload before any run lookup. */
+function activeRunChannel<P extends { readonly session: string }>(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  unpaired: () => unknown,
+  project: (read: RunChannelRead) => Omit<P, "session">,
+): RouteResult {
+  const read = runChannelRead(ctx, deps, unpaired);
+  if (isRouteResult(read)) return read;
+  return { status: 200, body: { session: "active", ...project(read) } };
+}
+
 function failureStatus(failureCode: CodingWorkbenchRuntimeStartFailureCode): number {
   if (failureCode === "active-run-conflict" || failureCode === "recovery-required") return 409;
   if (failureCode === "authority-resolution-failed") return 403;
@@ -1077,17 +1089,19 @@ export function handleCodingRuntimeQuestionList(
  * — never a distinct auth error or an existence oracle (ADR-0141 D6).
  */
 export function handleCodingRuntimeResearch(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeResearchChannelPayload);
-  if (isRouteResult(read)) return read;
-  const { orchestrator, runId } = read;
-  const pending = orchestrator.pendingResearchAsk(runId);
-  const grant = orchestrator.researchGrant(runId);
-  const payload: CodingWorkbenchRuntimeResearchChannelPayload = {
-    session: "active",
-    ...(pending === undefined ? {} : { pending }),
-    ...(grant === undefined ? {} : { grant }),
-  };
-  return { status: 200, body: payload };
+  return activeRunChannel<CodingWorkbenchRuntimeResearchChannelPayload>(
+    ctx,
+    deps,
+    unpairedCodingWorkbenchRuntimeResearchChannelPayload,
+    ({ orchestrator, runId }) => {
+      const pending = orchestrator.pendingResearchAsk(runId);
+      const grant = orchestrator.researchGrant(runId);
+      return {
+        ...(pending === undefined ? {} : { pending }),
+        ...(grant === undefined ? {} : { grant }),
+      };
+    },
+  );
 }
 
 /**
@@ -1098,15 +1112,15 @@ export function handleCodingRuntimeResearch(ctx: RouteContext, deps: UiHandlerDe
  * a composed runtime host simply carries no skills.
  */
 export function handleCodingRuntimeSkills(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRuntimeSkillsChannelPayload);
-  if (isRouteResult(read)) return read;
-  const { orchestrator, runId } = read;
-  const skills = orchestrator.approvedSkills(runId);
-  const payload: CodingWorkbenchRuntimeSkillsChannelPayload = {
-    session: "active",
-    ...(skills === undefined ? {} : { skills }),
-  };
-  return { status: 200, body: payload };
+  return activeRunChannel<CodingWorkbenchRuntimeSkillsChannelPayload>(
+    ctx,
+    deps,
+    unpairedCodingWorkbenchRuntimeSkillsChannelPayload,
+    ({ orchestrator, runId }) => {
+      const skills = orchestrator.approvedSkills(runId);
+      return skills === undefined ? {} : { skills };
+    },
+  );
 }
 
 /**
@@ -1115,13 +1129,12 @@ export function handleCodingRuntimeSkills(ctx: RouteContext, deps: UiHandlerDeps
  * runtime snapshot or the SSE projection; an unpaired caller gets the constant payload first.
  */
 export function handleCodingRuntimeMemories(ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
-  const read = runChannelRead(ctx, deps, unpairedCodingWorkbenchRunMemoriesChannelPayload);
-  if (isRouteResult(read)) return read;
-  const payload: CodingWorkbenchRunMemoriesChannelPayload = {
-    session: "active",
-    memories: read.orchestrator.memoriesUsed(read.runId),
-  };
-  return { status: 200, body: payload };
+  return activeRunChannel<CodingWorkbenchRunMemoriesChannelPayload>(
+    ctx,
+    deps,
+    unpairedCodingWorkbenchRunMemoriesChannelPayload,
+    ({ orchestrator, runId }) => ({ memories: orchestrator.memoriesUsed(runId) }),
+  );
 }
 
 /**
@@ -1136,19 +1149,15 @@ export function handleCodingRuntimeApprovalReview(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): RouteResult {
-  const read = runChannelRead(
+  return activeRunChannel<CodingWorkbenchRuntimeApprovalReviewChannelPayload>(
     ctx,
     deps,
     unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload,
+    ({ orchestrator, runId }) => {
+      const pending = orchestrator.pendingApprovalReview(runId);
+      return pending === undefined ? {} : { pending };
+    },
   );
-  if (isRouteResult(read)) return read;
-  const { orchestrator, runId } = read;
-  const pending = orchestrator.pendingApprovalReview(runId);
-  const payload: CodingWorkbenchRuntimeApprovalReviewChannelPayload = {
-    session: "active",
-    ...(pending === undefined ? {} : { pending }),
-  };
-  return { status: 200, body: payload };
 }
 
 export function handleCodingRuntimeDescriptionDraft(

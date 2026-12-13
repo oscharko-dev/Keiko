@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "11ea4d1774cedce6533f55ab822ee937f219b0614d1eeb3b44a2ed96eae9fbb4",
+    "catalogDigest": "f1da43c1deed995a1e6ecd7f9437879fad43fefbb0d999313750b8c95637b21e",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -13930,12 +13930,6 @@
             "required": true,
             "values": ["bind", "unbind"]
           },
-          "outcome": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": true,
-            "values": ["completed", "refused"]
-          },
           "reason": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -13946,6 +13940,12 @@
             "type": "integer",
             "dataClass": "count",
             "required": false
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused"]
           }
         },
         "causal": "correlation",
@@ -13957,11 +13957,11 @@
           }
         ],
         "analyzerProjection": "timeline",
+        "releaseImpact": "minor",
         "failureClasses": ["coding-runtime-knowledge-pod"],
         "proofIds": ["coding-runtime.knowledge-pod.body-free"],
-        "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:80",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:128"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:84",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:121"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -14518,12 +14518,6 @@
             "required": true,
             "values": ["bind", "recall", "unbind"]
           },
-          "outcome": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": true,
-            "values": ["completed", "refused"]
-          },
           "reason": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -14534,6 +14528,12 @@
             "type": "integer",
             "dataClass": "count",
             "required": false
+          },
+          "outcome": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": ["completed", "refused"]
           }
         },
         "causal": "correlation",
@@ -14545,11 +14545,11 @@
           }
         ],
         "analyzerProjection": "timeline",
+        "releaseImpact": "minor",
         "failureClasses": ["coding-runtime-memory-recall"],
         "proofIds": ["coding-runtime.memory-recall.body-free"],
-        "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:80",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:128"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:84",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:121"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -15642,7 +15642,7 @@
           }
         },
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:185",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:354"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:366"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -143539,7 +143539,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7388",
+      "site": "packages/keiko-server/src/deps.ts:7396",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -143740,14 +143740,14 @@
     {
       "op": "coding-runtime.knowledge-pod",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:225",
+      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:218",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.knowledge-pod",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:83",
+      "site": "packages/keiko-server/src/coding-runtime/codingKnowledgePodMcp.ts:87",
       "package": "keiko-server"
     },
     {
@@ -143796,14 +143796,14 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:321",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:314",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.memory-recall",
       "category": "security",
-      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:83",
+      "site": "packages/keiko-server/src/coding-runtime/codingMemoryRecallMcp.ts:87",
       "package": "keiko-server"
     },
     {
@@ -145162,7 +145162,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8030",
+      "site": "packages/keiko-server/src/deps.ts:8038",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
