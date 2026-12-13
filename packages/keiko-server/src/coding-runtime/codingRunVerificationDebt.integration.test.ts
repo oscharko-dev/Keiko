@@ -64,6 +64,7 @@ function fixtureRuntimeHost(
   register: (runId: string, complete: ActorRun["complete"]) => void,
   taskRefFor: (workspaceId: string) => string,
 ): runtimeControl.CodingRuntimeHost {
+  const pending = new Map<string, ActorRun["complete"]>();
   return {
     createManager: fixtureManager,
     launchResolver: {
@@ -91,8 +92,19 @@ function fixtureRuntimeHost(
       dispatch: ({ runId, origin }): Promise<CodingRuntimeTaskDispatchResult> => {
         if (origin === "verification-continuation") return Promise.resolve({ ok: false });
         const complete = deferred<CodingRuntimeTaskOutcome>();
+        pending.set(runId, complete);
         register(runId, complete);
-        return Promise.resolve({ ok: true, completion: complete.promise });
+        const completion = complete.promise.finally(() => {
+          pending.delete(runId);
+        });
+        return Promise.resolve({ ok: true, completion });
+      },
+      abort: ({ runId }): Promise<boolean> => {
+        const complete = pending.get(runId);
+        if (complete === undefined) return Promise.resolve(false);
+        pending.delete(runId);
+        complete.resolve("cancelled");
+        return Promise.resolve(true);
       },
     },
   };
@@ -108,11 +120,9 @@ function observeProductionActors(
     .mockImplementation((input) => {
       // Keep the production Workbench graph and actor creation. Supply just the deterministic runtime
       // adapter at the end of those ports so starting a fixture does not launch a native process.
-      let actor: CodingRuntimeOrchestrator | undefined;
       const runtimeHost = fixtureRuntimeHost(
         (runId, complete) => {
-          if (actor === undefined) throw new Error("The run did not have an owner");
-          runs.set(runId, { actor, complete });
+          runs.set(runId, { actor: plane.orchestrator, complete });
         },
         (workspaceId) => {
           const bound = input.workspaceLifecycle.getBoundWorkspace?.(workspaceId);
@@ -121,7 +131,6 @@ function observeProductionActors(
         },
       );
       const plane = create({ ...input, runtimeHost, activityLog });
-      actor = plane.orchestrator;
       return plane;
     });
   return (): void => {
@@ -375,7 +384,49 @@ const checks = [
   ["failed check in a new task", false, "failed", "succeeded"],
 ] as const;
 
+const ownEditRecoveryChecks = [
+  ["Start", false, "failed"],
+  ["Retry", false, "failed"],
+  ["Retry", false, "passed"],
+  ["Retry", true, "failed"],
+] as const;
+
 describe("verification debt across Workbench run actors", () => {
+  it.each(ownEditRecoveryChecks)(
+    "settles %s after the interrupted run's own edit (predecessor verified: %s, successor check: %s)",
+    async (next, predecessorVerified, successorCheck) => {
+      await runThroughWorkbench(async (scenario) => {
+        const interrupted = await scenario.start("own-edit-before-recovery");
+        const taskId = historyTaskId(interrupted);
+        interrupted.actor.observeEditOutcome(interrupted.runId, {
+          kind: "applied",
+          changedPaths: ["src/fixture.ts"],
+        });
+        if (predecessorVerified) await verify(interrupted, "passed");
+        await requireRecovery(scenario, interrupted);
+
+        const replacement =
+          next === "Start"
+            ? await scenario.start("start-after-own-edit", taskId)
+            : await scenario.retry(interrupted.runId, "retry-after-own-edit");
+        expect(replacement.actor).not.toBe(interrupted.actor);
+        expect(scenario.predecessor(replacement.runId)).toBe(interrupted.runId);
+        await verify(replacement, successorCheck);
+        const failed = !predecessorVerified && successorCheck === "failed";
+        expect(await scenario.settle(replacement)).toMatchObject(
+          failed
+            ? {
+                state: "failed",
+                failureCode: "verification-not-evidenced",
+                verificationGap: "check-failed",
+              }
+            : { state: "succeeded" },
+        );
+        expect(scenario.recoveryCarriedDebt(interrupted.runId)).toBe(!predecessorVerified);
+      });
+    },
+  );
+
   it("keeps a retained predecessor's verification debt after 65 unrelated runs", async () => {
     await runThroughWorkbench(async (scenario) => {
       const first = await leaveUncheckedEdit(scenario, "retained-unchecked-edit");

@@ -5401,7 +5401,7 @@ export class CodingRuntimeOrchestrator {
     { runId, scope }: PreparedRuntimeStart,
     reserved: boolean,
   ): StartRefusal | undefined {
-    if (reserved !== true) return { ok: false, failureCode: "runtime-unavailable" };
+    if (!reserved) return { ok: false, failureCode: "runtime-unavailable" };
     return this.matchesAdmittedWorkspace(scope.active, runId)
       ? undefined
       : this.refuseStartScope({ gap: "workspace-proof-changed" }, runId);
@@ -6106,8 +6106,7 @@ export class CodingRuntimeOrchestrator {
       runId,
     );
     return (
-      current !== undefined &&
-      current.binding.workspaceId === run.binding.workspaceId &&
+      current?.binding.workspaceId === run.binding.workspaceId &&
       current.binding.activeRoot === run.binding.activeRoot
     );
   }
@@ -6240,8 +6239,7 @@ export class CodingRuntimeOrchestrator {
         ? this.activeWorkspaceOrUndefined(runId)
         : lifecycle.getBoundWorkspace(admitted.instance.workspaceId, runId);
     return (
-      current !== undefined &&
-      current.instance.workspaceId === admitted.instance.workspaceId &&
+      current?.instance.workspaceId === admitted.instance.workspaceId &&
       current.binding.workspaceId === admitted.binding.workspaceId &&
       current.binding.activeRoot === admitted.binding.activeRoot &&
       current.instance.repositoryId === admitted.instance.repositoryId &&
@@ -6680,7 +6678,7 @@ export class CodingRuntimeOrchestrator {
   ): void {
     let verificationDebtCarried = false;
     if (state === "recovery-required") {
-      verificationDebtCarried = this.effort.retainInheritedVerificationDebt(next.runId);
+      verificationDebtCarried = this.effort.retainRecoveryVerificationDebt(next.runId);
       this.deps.safeActivityProjection?.markUnavailable(next.runId);
     } else if (!TERMINAL_STATES.has(state)) {
       return;

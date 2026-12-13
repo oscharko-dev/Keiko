@@ -332,11 +332,11 @@ export class CodingRuntimeRunEffortLedger {
     if (run !== undefined && unverifiedPredecessor) run.inheritedVerificationDebt = true;
   }
 
-  /** Whether the run inherited a verification debt and ended without a passing check for it. */
+  /** Whether the run has a retained or inherited obligation for the task's next run. */
   carriesVerificationDebt(runId: string): boolean {
+    if (this.settledDebts.has(runId)) return true;
     const run = this.runs.get(runId);
-    if (run === undefined) return this.settledDebts.has(runId);
-    return run.inheritedVerificationDebt && !everySelectedPassed(run);
+    return run?.inheritedVerificationDebt === true && !everySelectedPassed(run);
   }
 
   /**
@@ -519,14 +519,14 @@ export class CodingRuntimeRunEffortLedger {
     };
   }
 
-  retainInheritedVerificationDebt(runId: string): boolean {
-    if (!this.carriesVerificationDebt(runId)) return false;
+  retainRecoveryVerificationDebt(runId: string): boolean {
+    if (!this.carriesVerificationDebt(runId) && !this.needsVerification(runId)) return false;
     this.handVerificationDebtOn(runId);
     return true;
   }
 
   forget(runId: string): void {
-    this.retainInheritedVerificationDebt(runId);
+    if (this.carriesVerificationDebt(runId)) this.handVerificationDebtOn(runId);
     this.runs.delete(runId);
   }
 }

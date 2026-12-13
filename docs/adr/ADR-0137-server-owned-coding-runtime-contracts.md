@@ -419,8 +419,9 @@ generic "verification is not complete" request at the end of a run. Three facts 
   the `not-evidenced` continuation line; its task still hands the verification debt to the next
   follow-up. The next actor inherits the outstanding check by the predecessor's run ID. The
   same-process handoff follows the predecessor's retained snapshot across Workbenches and is
-  removed with that snapshot. Recovery carries forward an inherited obligation that has not been
-  verified. An explicit Retry follows its proven recovery predecessor even when the request omits
+  removed with that snapshot. Recovery carries forward an unpaid obligation from either the
+  interrupted run's own code changes or its predecessor. An explicit Retry follows its proven
+  recovery predecessor even when the request omits
   the conversation ID. A passing check clears the obligation. A different task or fork on the same
   checkout keeps its own verification state. The other gaps settle `failed` as above, and the settlement carries the concrete gap as
   the closed `verificationGap`: `check-failed`, `check-not-started` or `budget-exhausted` (a stored
