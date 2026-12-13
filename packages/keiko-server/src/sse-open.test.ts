@@ -125,6 +125,8 @@ describe("SSE stream open (U-23)", () => {
       "coding-runtime/opencodeV2HttpClient.ts",
       "coding-runtime/nativeWebSearch.ts",
       "coding-runtime/opencodeFunctionalHarness/_support.ts",
+      // The MCP test client that calls a run's managed tools asks for JSON or an event stream.
+      "coding-runtime/test-support/runToolRelay.ts",
     ]);
     const root = fileURLToPath(new URL(".", import.meta.url));
     const offenders: string[] = [];
