@@ -38,9 +38,11 @@ function SupportReportPlaceholder({
       >
         {t("supportReport.create")}
       </button>
-      <output className={styles.cmpFeedback} aria-live="polite" aria-atomic="true">
-        {failed ? t("supportReport.failed") : ""}
-      </output>
+      {failed ? (
+        <output className={styles.cmpFeedback} aria-live="polite" aria-atomic="true">
+          {t("supportReport.failed")}
+        </output>
+      ) : null}
     </span>
   );
 }
