@@ -1173,9 +1173,9 @@ A refusal is an open, owned gap, never parity evidence. Two facts found while ma
 
 | Disposition                             | Settings |
 | --------------------------------------- | -------- |
-| `keiko-set`                             | 96       |
+| `keiko-set`                             | 99       |
 | `keiko-operation`                       | 15       |
-| `refused`                               | 194      |
+| `refused`                               | 191      |
 | refused: `leaves-machine`               | 6        |
 | refused: `keiko-owns-workspace-binding` | 3        |
 | refused: `keiko-owns-authority`         | 10       |
