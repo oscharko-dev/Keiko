@@ -7,6 +7,8 @@ import {
   type UserId,
 } from "@oscharko-dev/keiko-contracts/memory";
 
+import type { KnownFact } from "./fact-relation.js";
+import { decisionStatedBefore, restatesDecision } from "./reason-follow-up.js";
 import { extractSalientMemories } from "./salience.js";
 import type {
   CaptureContext,
@@ -121,6 +123,9 @@ const NONE: Record<string, readonly string[]> = {
     "I have never chosen cork for the walls.",
     "Ich habe mich für das nicht entschieden.",
     "Ich habe mich für Kork nicht entschieden.",
+    "I have not, as yet, chosen cork.",
+    "I never explicitly chose cork for the walls.",
+    "Ich habe mich für das nicht wirklich entschieden.",
   ],
   modal: [
     "I would choose cork.",
@@ -180,6 +185,8 @@ const SOME: Record<string, readonly string[]> = {
     "I never hesitated to choose cork.",
     "Ich habe mich für die nicht brennbaren Möbel entschieden.",
     "Ich habe mich für nicht brennbare Möbel entschieden.",
+    "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
+    "Ich habe mich für die nicht brennbaren möbel entschieden.",
   ],
   plain: ["I chose cork for the walls.", "Ich habe mich für Kork entschieden."],
   aside: [
@@ -216,8 +223,95 @@ describe("decision rule matrix (#4684)", () => {
   it.each([
     "Ich habe mich für die nicht brennbaren Möbel entschieden.",
     "Ich habe mich für nicht brennbare Möbel entschieden.",
+    "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
+    "Ich habe mich für nicht besonders gut isolierte Möbel entschieden.",
   ])("learns the decision of %j on every path", async (text) => {
     const runs = await decisionsFromEveryPath(text);
     expect(runs.map((bodies) => bodies.length)).toEqual([1, 1, 1]);
+  });
+});
+
+// A reason is tied to a stored decision only in a clear case; every unclear case leaves it unattached,
+// because a lost reason costs less than a wrong one (#4684).
+const CLEAR_RESTATEMENTS: readonly (readonly [string, string])[] = [
+  ["I keep the review interval", "I decided to set the review interval to two weeks"],
+  ["I keep the review interval", "I decided to set the review interval at 14 days"],
+  ["Ich behalte das Intervall", "Ich habe entschieden, das Intervall auf zwei Wochen zu setzen"],
+  ["Ich behalte das Intervall", "Ich habe entschieden, das Intervall auf die zehn Tage zu setzen"],
+  ["I keep cork", "I chose cork for the walls"],
+  ["I keep the review interval", "I decided to set the review interval to twenty-one days"],
+  ["I keep the review interval", "I decided to set the review interval to 2.5 weeks"],
+  [
+    "Ich behalte das Intervall",
+    "Ich habe entschieden, das Intervall auf einundzwanzig Tage zu setzen",
+  ],
+];
+
+const UNCLEAR_RESTATEMENTS: Record<string, readonly (readonly [string, string])[]> = {
+  "a place, not a value": [
+    ["I keep the notes", "I decided to put the notes at desk 12"],
+    ["Ich behalte die Notizen", "Ich habe entschieden, die Notizen auf den Tisch 12 zu legen"],
+    ["I keep the notes", "I decided to put the notes at 12 desks"],
+    ["Ich behalte die Notizen", "Ich habe entschieden, die Notizen auf zwei Tische zu legen"],
+  ],
+  "a value that is no amount": [
+    ["Ich behalte das Intervall", "Ich habe entschieden, das Intervall auf Leipzig zu setzen"],
+    ["I keep the review interval", "I decided to set the review interval to sixty-something"],
+    ["I keep the theme", "I decided to set the theme to dark"],
+    ["Ich behalte das Thema", "Ich habe entschieden, das Thema auf dunkel zu stellen"],
+  ],
+  "more than the amount": [
+    ["I keep the interval", "I decided to set the interval to two weeks for the team"],
+    [
+      "Ich behalte das Intervall",
+      "Ich habe entschieden, das Intervall auf die bisherigen zwei Wochen zu setzen",
+    ],
+  ],
+  "an action of its own": [
+    ["I keep cork", "I decided to ban cork for the walls"],
+    ["Ich behalte Kork", "Ich habe entschieden, Kork zu verbieten"],
+  ],
+  "several options": [
+    ["I keep cork", "I chose cork for the walls and felt for the floor"],
+    ["Ich behalte Kork", "Ich wähle Kork für die Wände und Filz für den Boden"],
+  ],
+};
+
+const CLEAR_ASIDES: readonly string[] = [
+  "I chose cork for the walls (samples are in the shed).",
+  "Ich wähle Kork für die Wände (die Muster liegen im Schuppen).",
+];
+
+const UNCLEAR_ASIDES: readonly string[] = [
+  "I chose cork for the walls (oak for the floor).",
+  "I chose cork for the walls (see the notes for more details).",
+  "I chose cork for the walls (or oak).",
+  "Ich wähle Kork für die Wände (Eiche für den Boden).",
+  "Ich wähle Kork für die Wände (die Maße für die Wand stehen im Plan).",
+];
+
+describe("reason attachment rule (#4684)", () => {
+  it.each(CLEAR_RESTATEMENTS)("ties %j to %j", (statement, decision) => {
+    expect(restatesDecision(statement, decision)).toBe(true);
+  });
+
+  it.each(
+    Object.entries(UNCLEAR_RESTATEMENTS).flatMap(([cell, rows]) =>
+      rows.map(([statement, decision]) => [cell, statement, decision]),
+    ),
+  )("%s: ties %j to nothing in %j", (_cell, statement, decision) => {
+    expect(restatesDecision(statement, decision)).toBe(false);
+  });
+
+  const cork: KnownFact = { id: "m1", body: "I chose cork for the walls", type: "decision" };
+  const kork: KnownFact = { id: "m2", body: "Ich wähle Kork für die Wände", type: "decision" };
+  const known = (text: string): KnownFact => (text.startsWith("Ich") ? kork : cork);
+
+  it.each(CLEAR_ASIDES)("finds the one decision beside the aside in %j", (text) => {
+    expect(decisionStatedBefore([known(text)], text)).toBe(known(text));
+  });
+
+  it.each(UNCLEAR_ASIDES)("ties nothing where a bracket may name an option: %j", (text) => {
+    expect(decisionStatedBefore([known(text)], text)).toBeUndefined();
   });
 });

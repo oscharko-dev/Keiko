@@ -320,40 +320,48 @@ function statesFact(text: string, fact: KnownFact): boolean {
   return anchorsOf(fact).some((anchor) => statesWhole(text, anchor));
 }
 
-// A bracket sets off an aside. It counts as a choice of its own only when it makes one ("I chose cork
-// for the walls (I picked oak for the floor)") or adds an option ("(and oak for the floor)"); any
-// other aside ("(samples are in the shed)") names no choice and is left out. One pass over the text.
+// A bracket sets off an aside. A reason is tied to a choice only when the message clearly makes that
+// one choice, so a bracket that may name an option keeps it in the text: it makes a choice ("(I
+// picked oak for the floor)"), adds one ("(and oak for the floor)") or gives something a purpose
+// ("(oak for the floor)", also "(see the notes for details)"). Only a bracket with none of these
+// ("(samples are in the shed)") is an aside that is left out.
 const BRACKET_CLOSES: ReadonlyMap<string, string> = new Map([
   ["(", ")"],
   ["[", "]"],
 ]);
-const OPTION_COORDINATORS = wordSet("and or und oder sowie");
-// "(oak for the floor)": a short phrase that gives an option its purpose, as "cork for the walls".
-const PURPOSE_WORDS = wordSet("for für");
-const PURPOSE_REACH = 3;
+const OPTION_WORDS = wordSet("and or und oder sowie for für");
 
-// A bracket stays a part of the text when it may name another option. Reading an aside as one
-// keeps a reason from being tied to the wrong choice, so a doubtful bracket counts.
 function namesOption(content: string): boolean {
-  const words = wordsOf(content);
-  return (
-    OPTION_COORDINATORS.has(words[0] ?? "") ||
-    words.slice(1, PURPOSE_REACH + 1).some((word) => PURPOSE_WORDS.has(word)) ||
-    statesChoice(content)
-  );
+  return wordsOf(content).some((word) => OPTION_WORDS.has(word)) || statesChoice(content);
 }
 
 function bracketContent(content: string): string {
   return namesOption(content) ? ` , ${content} , ` : " ";
 }
 
+// For every position, where the next ")" and the next "]" stand: one pass from the end, so an
+// unclosed bracket costs nothing more than any other character.
+function nextClosings(text: string): ReadonlyMap<string, Int32Array> {
+  const closings = new Map(
+    [...BRACKET_CLOSES.values()].map((close) => [close, new Int32Array(text.length + 1).fill(-1)]),
+  );
+  for (const [close, positions] of closings) {
+    for (let at = text.length - 1; at >= 0; at -= 1) {
+      positions[at] = text.charAt(at) === close ? at : (positions[at + 1] ?? -1);
+    }
+  }
+  return closings;
+}
+
 export function withoutBrackets(text: string): string {
+  if (!text.includes("(") && !text.includes("[")) return text;
+  const closings = nextClosings(text);
   let plain = "";
   let from = 0;
   let at = 0;
   while (at < text.length) {
     const close = BRACKET_CLOSES.get(text.charAt(at));
-    const end = close === undefined ? -1 : text.indexOf(close, at + 1);
+    const end = close === undefined ? -1 : (closings.get(close)?.[at + 1] ?? -1);
     if (end < 0) {
       at += 1;
     } else {
@@ -453,17 +461,40 @@ function framedPositions(words: readonly string[]): ReadonlySet<number> {
 }
 
 // A decision that gives something a value: "set the review interval to two weeks", "das
-// Intervall auf zwei Wochen zu setzen". It is recognised by its action, one that gives a value,
-// together with the "to", "at" or "auf" that names that value; only there does the action say nothing
-// beyond the value, so "I keep the review interval" may restate it. "remove notes tied to the
-// trip", "die Notizen auf dem Tablet zu löschen", "ban cork" or "disable automatic updates" keep
-// their action, and a restatement must repeat it.
+// Intervall auf zwei Wochen zu setzen". Only there does the action say nothing beyond the value, so
+// "I keep the review interval" may restate it. It is read from the safe side: the action gives a
+// value, and what follows its "to", "at" or "auf" is that value and nothing else, an amount with at
+// most an article before it and a unit after it. "put the notes at desk 12", "auf den Tisch 12 zu
+// legen", "set the theme to dark", "remove notes tied to the trip" or "ban cork" give no such value,
+// and a restatement must repeat their action.
 const VALUE_JOINS = wordSet("to at auf");
-// A value names an amount: "auf die bisherigen zwei Wochen", "auf 14 Tage".
-const NUMBER_WORDS = wordSet(
-  "one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty hundred",
-  "eins ein zwei drei vier fünf sechs sieben acht neun zehn elf zwölf fünfzehn zwanzig dreißig",
-  "hundert halb halbe doppelt",
+// Number words: "two", "fourteen", "twenty"; "twenty one" is read as two of them.
+const ENGLISH_NUMBERS = wordSet(
+  "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen",
+  "seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred",
+  "thousand half",
+);
+const GERMAN_NUMBERS = wordSet(
+  "eins zwei drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn vierzehn fünfzehn",
+  "sechzehn siebzehn achtzehn neunzehn hundert tausend halb halbe halben doppelt doppelte",
+);
+const GERMAN_TENS = wordSet("zwanzig dreißig vierzig fünfzig sechzig siebzig achtzig neunzig");
+const GERMAN_ROOTS = wordSet("ein zwei drei vier fünf sechs sieben acht neun");
+
+// "einundzwanzig", "dreihundert": a number root joined to a ten, a hundred or a thousand.
+function isGermanNumber(word: string): boolean {
+  if (GERMAN_NUMBERS.has(word) || GERMAN_TENS.has(word)) return true;
+  const and = word.indexOf("und");
+  if (and > 0 && GERMAN_ROOTS.has(word.slice(0, and))) return GERMAN_TENS.has(word.slice(and + 3));
+  const scale = ["hundert", "tausend"].find((suffix) => word.endsWith(suffix));
+  return scale !== undefined && GERMAN_ROOTS.has(word.slice(0, -scale.length));
+}
+
+// The units a value may carry: "two weeks", "zehn Tage", "50 percent".
+const VALUE_UNITS = wordSet(
+  "day days week weeks month months year years hour hours minute minutes second seconds percent",
+  "tag tage tagen woche wochen monat monate monaten jahr jahre jahren stunde stunden minute minuten",
+  "sekunde sekunden prozent",
 );
 const VALUE_ACTIONS = wordSet(
   "set change switch move raise lower increase decrease reduce limit cap adjust update put fix",
@@ -480,22 +511,37 @@ function framedActions(words: readonly string[], framed: ReadonlySet<number>): r
   });
 }
 
-// The amount stands within a few words of its join: "auf die bisherigen zwei Wochen".
-const AMOUNT_REACH = 3;
-
-function namesAmount(words: readonly string[], join: number): boolean {
-  return words
-    .slice(join + 1, join + 1 + AMOUNT_REACH)
-    .some((word) => NUMBER_WORDS.has(word) || /\p{N}/u.test(word));
+function isAmount(word: string): boolean {
+  return /^\p{N}+(?:[.,]\p{N}+)?$/u.test(word) || ENGLISH_NUMBERS.has(word) || isGermanNumber(word);
 }
 
-// "to" names a value. "at" names one only before an amount ("at two weeks", not "at home"), and so
-// does "auf" before an article ("auf die bisherigen zwei Wochen", not "auf dem Tablet").
-function namesValue(words: readonly string[], index: number): boolean {
-  const word = words[index] ?? "";
-  if (!VALUE_JOINS.has(word)) return false;
-  const placeLike = word === "at" || (word === "auf" && ARTICLES.has(words[index + 1] ?? ""));
-  return !placeLike || namesAmount(words, index);
+// An amount may take two words: "twenty one", "2.5".
+const AMOUNT_WORDS = 2;
+
+// Where an amount of at most two words ends, or -1 if none starts at `from`.
+function amountEnd(words: readonly string[], from: number): number {
+  let at = from;
+  while (at - from < AMOUNT_WORDS && isAmount(words[at] ?? "")) at += 1;
+  return at === from ? -1 : at;
+}
+
+// Whether the words from `at` on are only the decision's own frame ("zu setzen").
+function onlyFrameFrom(words: readonly string[], at: number, framed: ReadonlySet<number>): boolean {
+  const rest = words.length - at;
+  if (rest > framed.size) return false;
+  return Array.from({ length: rest }, (_unused, offset) => at + offset).every((index) =>
+    framed.has(index),
+  );
+}
+
+// Whether the words after a join are a value and nothing more: an optional article, an amount, an
+// optional unit, then only the decision's own frame.
+function namesValue(words: readonly string[], join: number, framed: ReadonlySet<number>): boolean {
+  if (!VALUE_JOINS.has(words[join] ?? "")) return false;
+  const start = ARTICLES.has(words[join + 1] ?? "") ? join + 2 : join + 1;
+  const end = amountEnd(words, start);
+  if (end < 0) return false;
+  return onlyFrameFrom(words, VALUE_UNITS.has(words[end] ?? "") ? end + 1 : end, framed);
 }
 
 function assignsValue(words: readonly string[], framed: ReadonlySet<number>): boolean {
@@ -503,7 +549,7 @@ function assignsValue(words: readonly string[], framed: ReadonlySet<number>): bo
   return (
     actions.length > 0 &&
     actions.every((action) => VALUE_ACTIONS.has(action)) &&
-    words.some((_word, index) => !framed.has(index) && namesValue(words, index))
+    words.some((_word, index) => !framed.has(index) && namesValue(words, index, framed))
   );
 }
 

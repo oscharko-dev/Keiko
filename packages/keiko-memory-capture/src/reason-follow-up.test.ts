@@ -8,6 +8,7 @@ import {
 import type { KnownFact } from "./fact-relation.js";
 import {
   decisionRestatedBy,
+  withoutBrackets,
   decisionStatedBefore,
   followUpReason,
   reasonedClaims,
@@ -124,6 +125,20 @@ describe("decisionStatedBefore", () => {
     expect(decisionStatedBefore([known], previous)).toBe(known);
   });
 
+  it.each(["(", "[", "(a [b "])(
+    "reads a message full of unclosed brackets in linear time (%j)",
+    (opener) => {
+      const scaling = measureScaling({
+        build: (size) => `I chose cork for the walls ${opener.repeat(size / opener.length)}`,
+        run: (text) => withoutBrackets(text),
+        size: 4_000,
+        maximumSize: 4_000,
+      });
+      expect(scaling.measurable, JSON.stringify(scaling)).toBe(true);
+      expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+    },
+  );
+
   it("reads a long message without brackets in linear time", () => {
     const scaling = measureScaling({
       build: (size) => `I chose cork for the walls. ${"and the shed is quiet ".repeat(size / 22)}`,
@@ -190,6 +205,17 @@ describe("decisionStatedBefore", () => {
     ],
     ["a second option in brackets", [cork], "I chose cork for the walls (oak for the floor)."],
     ["a German option in brackets", [kork], "Ich wähle Kork für die Wände (Eiche für den Boden)."],
+    // A bracket that may give something a purpose is not read as a plain aside.
+    [
+      "a bracket that gives something a purpose",
+      [cork],
+      "I chose cork for the walls (see the notes for more details).",
+    ],
+    [
+      "a German bracket that gives something a purpose",
+      [kork],
+      "Ich wähle Kork für die Wände (die Maße für die Wand stehen im Plan).",
+    ],
     [
       "a second choice after an unclosed bracket",
       [cork],
@@ -242,9 +268,10 @@ describe("restatesDecision", () => {
     ["Ich behalte Kork", kork],
     ["I keep the review interval", interval],
     ["I keep the review interval", "I decided to set the review interval at two weeks"],
+    ["I keep the review interval", "I decided to set the review interval at fourteen days"],
     [
       "Ich behalte das Intervall",
-      "Ich habe entschieden, das Intervall auf die bisherigen zwei Wochen zu setzen",
+      "Ich habe entschieden, das Intervall auf die vierzehn Tage zu setzen",
     ],
     ["I still keep the review interval at two weeks", interval],
     ["I decided to set the review interval to two weeks", interval],
@@ -296,6 +323,18 @@ describe("restatesDecision", () => {
     ["I keep automatic updates", "I decided to disable automatic updates"],
     ["I keep the review interval", "I decided to remove the review interval"],
     ["I keep the notes", "I decided to put the notes at home"],
+    // Only an amount, with nothing beside it but an article and a unit, is a value.
+    ["I keep the notes", "I decided to put the notes at desk 12"],
+    ["Ich behalte die Notizen", "Ich habe entschieden, die Notizen auf den Tisch 12 zu legen"],
+    ["I keep the theme", "I decided to set the theme to dark"],
+    [
+      "I keep the review interval",
+      "I decided to set the review interval to two weeks for the team",
+    ],
+    [
+      "Ich behalte das Intervall",
+      "Ich habe entschieden, das Intervall auf die bisherigen zwei Wochen zu setzen",
+    ],
     ["I keep the notes", "I decided to put the notes at home, in the shed, about three times"],
     ["Ich behalte die Notizen", "Ich habe entschieden, die Notizen auf dem Tablet zu lassen"],
     ["Ich behalte Kork", "Ich habe entschieden, Kork zu verbieten"],
