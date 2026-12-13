@@ -190,22 +190,25 @@ export function useCodingWorkbenchRunMemories(input: {
   return shown;
 }
 
-/** Settles with `work`, or rejects once `signal` aborts first (the read's deadline or supersession). */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+/**
+ * Starts `start` only while `signal` is live and settles with it, or rejects once `signal` aborts
+ * first (the read's deadline or supersession). An already-aborted signal starts nothing, so no
+ * request is ever created whose rejection nobody handles.
+ */
+function untilAborted<T>(start: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  const aborted = (): Error =>
+    signal.reason instanceof Error ? signal.reason : new Error("run memories read aborted");
+  if (signal.aborted) return Promise.reject(aborted());
   return new Promise<T>((resolve, reject) => {
     const abort = (): void => {
-      reject(
-        signal.reason instanceof Error ? signal.reason : new Error("run memories read aborted"),
-      );
+      reject(aborted());
     };
-    if (signal.aborted) {
-      abort();
-      return;
-    }
     signal.addEventListener("abort", abort, { once: true });
-    work.then(resolve, reject).finally(() => {
-      signal.removeEventListener("abort", abort);
-    });
+    start()
+      .then(resolve, reject)
+      .finally(() => {
+        signal.removeEventListener("abort", abort);
+      });
   });
 }
 
@@ -224,9 +227,12 @@ async function readRunMemories(
   }, RUN_MEMORIES_READ_DEADLINE_MS);
   const signal = AbortSignal.any([superseded, deadline.signal]);
   try {
-    await untilAborted(codingAppSessionPairingSettled(), signal);
+    await untilAborted(() => codingAppSessionPairingSettled(), signal);
     // The request also ends at the deadline when a transport does not honour the signal.
-    const payload = await untilAborted(fetchCodingWorkbenchRunMemories(runId, { signal }), signal);
+    const payload = await untilAborted(
+      () => fetchCodingWorkbenchRunMemories(runId, { signal }),
+      signal,
+    );
     return { memories: payload.memories ?? [], partial: payload.partial === true };
   } catch (error) {
     if (superseded.aborted) return undefined;

@@ -303,6 +303,33 @@ describe("useCodingWorkbenchRunMemories", () => {
     expect(diagnostics).toEqual([]);
   });
 
+  // Pairing settles, then the view is superseded before the request would start: no request is
+  // created with an aborted signal, so none can reject unhandled.
+  it("starts no request once the read is superseded after pairing", async () => {
+    const startedAborted: boolean[] = [];
+    fetchMock.mockImplementation((_runId: string, init: { readonly signal: AbortSignal }) => {
+      startedAborted.push(init.signal.aborted);
+      return new Promise(() => undefined);
+    });
+    let settlePairing: (value: boolean) => void = () => undefined;
+    pairingSettledMock.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        settlePairing = resolve;
+      }),
+    );
+    const { unmount } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-1", refresh: "completed|" }),
+    );
+    await waitFor(() => expect(pairingSettledMock).toHaveBeenCalledTimes(1));
+    settlePairing(true);
+    await Promise.resolve();
+    unmount();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(startedAborted).not.toContain(true);
+    fetchMock.mockReset();
+  });
+
   it("enters the retry loop when the first read stalls", async () => {
     vi.useFakeTimers();
     try {
