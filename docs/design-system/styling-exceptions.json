@@ -370,7 +370,6 @@
       "source": "packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchWindow.module.css",
       "globalSelectors": [
         ".cmp-model-select",
-        ".cmp-model-select",
         ".ksel-trigger",
         ".sm-h",
         ".sm-inline-code",
@@ -418,7 +417,6 @@
         "composerContextChip",
         "composerDock",
         "composerMemoryChip",
-        "composerSubmitNotice",
         "contextBar",
         "contextItem",
         "contextLabel",
@@ -433,7 +431,6 @@
         "inlineActions",
         "label",
         "messageText",
-        "modelControl",
         "permission",
         "planCard",
         "planSteps",
