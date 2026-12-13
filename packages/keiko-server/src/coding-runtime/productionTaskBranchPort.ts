@@ -1,50 +1,12 @@
-import { createHash } from "node:crypto";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
-import { canonicalWorkspaceDirectory } from "../task-workspace/workspace-root-access.js";
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
+import {
+  checkoutReservation,
+  type ProductionTaskBranchCheckout,
+} from "../workbench-checkout.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
-import type {
-  CodingCheckoutRelease,
-  CodingRunAdmission,
-  CodingRunBranchCheckout,
-} from "./codingRunAdmission.js";
-
-export interface ProductionCheckoutMutationGuard {
-  readonly admission: Pick<CodingRunAdmission, "branchChangeBlocked" | "reserveBranchChange">;
-  readonly hasBlockingRun: (workspaceDigest: string, exceptRunId: string) => boolean;
-}
-
-interface ProductionTaskBranchCheckout
-  extends CodingRunBranchCheckout, ProductionCheckoutMutationGuard {}
-
-/** Physical checkout ownership shared by branch switching, commit and pull. */
-export function checkoutReservation(checkout: ProductionTaskBranchCheckout): {
-  readonly blocked: () => boolean;
-  readonly reserve: () => CodingCheckoutRelease | undefined;
-} {
-  const { admission, hasBlockingRun, runId, workspaceRoot } = checkout;
-  const availableOwner = (): CodingRunBranchCheckout | undefined => {
-    const canonicalRoot = canonicalWorkspaceDirectory(workspaceRoot);
-    if (canonicalRoot === undefined) return undefined;
-    const owner = { runId, workspaceRoot: canonicalRoot };
-    const workspaceDigest = createHash("sha256").update(canonicalRoot, "utf8").digest("hex");
-    return admission.branchChangeBlocked(owner) || hasBlockingRun(workspaceDigest, runId)
-      ? undefined
-      : owner;
-  };
-  return {
-    blocked: (): boolean => availableOwner() === undefined,
-    reserve: (): CodingCheckoutRelease | undefined => {
-      const owner = availableOwner();
-      if (owner === undefined) return undefined;
-      const release = admission.reserveBranchChange(owner);
-      return release === undefined
-        ? undefined
-        : Object.assign(release, { canonicalRoot: owner.workspaceRoot });
-    },
-  };
-}
+import type { CodingCheckoutRelease } from "./codingRunAdmission.js";
 
 /**
  * The workspace side of a governed task branch (`keiko_git_branch`, #3907), composed for one run.
@@ -70,6 +32,29 @@ export interface ProductionTaskBranchBinding {
   readonly authority: Pick<CodingRuntimeAuthorityService, "rebindGitDeliveryBranch">;
   readonly followHistory?: (runId: string, branch: string) => void;
   readonly checkout?: ProductionTaskBranchCheckout | undefined;
+  /**
+   * The shared-checkout claim of the run's workspace (workbench-checkout.ts), held for the whole
+   * branch step. The server's own composition always supplies it (deps.ts): parallel Workbenches may
+   * share one Local checkout, and a branch switch under another Workbench's run would move that
+   * run's checkout. Only a composition of one Workbench without the Git Client may leave it out.
+   */
+  readonly claimCheckout?: (
+    workspaceId: string,
+    correlationId: string | undefined,
+  ) => CodingCheckoutRelease | "refused";
+}
+
+function claimCheckoutOf(
+  binding: ProductionTaskBranchBinding,
+  reservation: ReturnType<typeof checkoutReservation> | undefined,
+): Pick<RuntimeGitTaskBranchPort, "claimCheckout" | "reserve"> {
+  const claim = binding.claimCheckout;
+  if (claim !== undefined) return { claimCheckout: (id) => claim(binding.workspaceId, id) };
+  if (reservation === undefined) return {};
+  return {
+    reserve: reservation.reserve,
+    claimCheckout: () => reservation.reserve() ?? "refused",
+  };
 }
 
 export function createProductionTaskBranchPort(
@@ -82,7 +67,7 @@ export function createProductionTaskBranchPort(
   return {
     admit: () =>
       reservation?.blocked() === true ? "preflight-block" : admitTaskBranch(binding.workspaceId),
-    ...(reservation === undefined ? {} : { reserve: reservation.reserve }),
+    ...claimCheckoutOf(binding, reservation),
     adopt: (adoption): boolean => {
       const undoAuthority = binding.authority.rebindGitDeliveryBranch(adoption.runId, {
         headRef: adoption.branch,

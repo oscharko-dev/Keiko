@@ -6,7 +6,11 @@ import { dirname, join, parse } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { buildHarnessArguments, runD12Comparison } from "../run-d12-perf-comparison.mjs";
+import {
+  buildHarnessArguments,
+  pairedRunSettings,
+  runD12Comparison,
+} from "../run-d12-perf-comparison.mjs";
 import { createD12RuntimeEnvironment } from "../d12-runtime-environment.mjs";
 
 const BASELINE_COMMIT = "18750d079e2a61c7d7044f3f6ec977a104b9884f";
@@ -621,5 +625,64 @@ describe("D12 performance comparison runner", () => {
       }),
     ).rejects.toThrow(/candidate package-lock\.json changed during dependency provisioning/u);
     expect(runHarness).not.toHaveBeenCalled();
+  });
+});
+
+// #4673: the candidate product needs a paired browser session; the pinned baseline predates it.
+describe("paired measured runs", () => {
+  const roots = [];
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
+  function candidateWithPairing() {
+    const root = mkdtempSync(join(tmpdir(), "d12-pairing-"));
+    roots.push(root);
+    mkdirSync(join(root, "tests", "e2e", "support"), { recursive: true });
+    writeFileSync(join(root, "tests", "e2e", "support", "paired-browser-state.ts"), "");
+    return root;
+  }
+
+  it("pairs the candidate run against the candidate's own global setup", () => {
+    const candidateRoot = candidateWithPairing();
+    const settings = pairedRunSettings({
+      revision: "candidate",
+      candidateRoot,
+      artifactsRoot: "/artifacts",
+      suffix: "candidate-1",
+      kind: "cap",
+    });
+    expect(settings).toEqual({
+      configModule: expect.stringMatching(/\/tests\/e2e\/support\/paired-browser-config\.ts$/u),
+      globalSetup: join(candidateRoot, "tests", "e2e", "support", "paired-browser-state.ts"),
+      storageState: join("/artifacts", "paired", "candidate-1-cap.json"),
+    });
+  });
+
+  it("keeps the pinned baseline's unpaired startup", () => {
+    const candidateRoot = candidateWithPairing();
+    expect(
+      pairedRunSettings({
+        revision: "baseline",
+        candidateRoot,
+        artifactsRoot: "/artifacts",
+        suffix: "baseline-1",
+        kind: "cap",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("leaves a harness without the pairing setup unpaired", () => {
+    const candidateRoot = mkdtempSync(join(tmpdir(), "d12-no-pairing-"));
+    roots.push(candidateRoot);
+    expect(
+      pairedRunSettings({
+        revision: "candidate",
+        candidateRoot,
+        artifactsRoot: "/artifacts",
+        suffix: "candidate-1",
+        kind: "common",
+      }),
+    ).toBeUndefined();
   });
 });

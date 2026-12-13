@@ -24,9 +24,8 @@
 // still held to the same rule.
 
 import { createHash } from "node:crypto";
-import { rmSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
-import { redact } from "@oscharko-dev/keiko-security";
+import { join, relative, sep } from "node:path";
+import { redact, type SecurityLogSink } from "@oscharko-dev/keiko-security";
 import {
   CommandCancelledError,
   CommandTimeoutError,
@@ -58,10 +57,13 @@ import { hostShellRefusal } from "./hostShellDependencies.js";
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
-  writeRegistryEgressUserconfig,
   type RegistryEgressCounts,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
+import {
+  writeRegistryEgressUserconfig,
+  type RegistryEgressUserconfig,
+} from "./registryEgressUserconfig.js";
 import { workspaceMemberRoots } from "./workspaceMembers.js";
 
 // Only `npm install` with lifecycle scripts disabled; the argument vector is fixed by this module
@@ -206,6 +208,8 @@ export interface DependencyBootstrapDeps {
   readonly onTerminated?: RunCommandDeps["onTerminated"];
   readonly sandboxAvailability?: RunCommandDeps["sandboxAvailability"];
   readonly platform?: RunCommandDeps["platform"];
+  /** Where Windows' DACL tool reports a refusal while the proxy credential is protected. */
+  readonly securityLogSink?: SecurityLogSink | undefined;
   // Starts the registry egress proxy the install runs behind; tests inject their own.
   readonly startEgressProxy?: (() => Promise<RegistryEgressProxy>) | undefined;
   readonly onFailure?:
@@ -1235,11 +1239,30 @@ async function installWithProxyCredential(
   proxy: RegistryEgressProxy,
   startedAt: number,
 ): Promise<DependencyBootstrapOutcome> {
-  const userconfig = writeRegistryEgressUserconfig(deps.workspace.root, proxy);
+  const userconfig = writeRegistryEgressUserconfig(deps.workspace.root, proxy, {
+    platform: deps.platform,
+    securityLogSink: deps.securityLogSink,
+  });
+  let outcome: DependencyBootstrapOutcome;
   try {
-    return await installBehindProxy(lockfile, deps, userconfig, startedAt);
-  } finally {
-    rmSync(dirname(userconfig), { recursive: true, force: true });
+    outcome = await installBehindProxy(lockfile, deps, userconfig.path, startedAt);
+  } catch (error) {
+    removeUserconfigAfterFailure(userconfig, error);
+    throw error;
+  }
+  userconfig.remove();
+  return outcome;
+}
+
+// The folder is removed only while it is still the one that was made; a removal that fails is
+// reported beside the install's failure, never in its place.
+function removeUserconfigAfterFailure(userconfig: RegistryEgressUserconfig, error: unknown): void {
+  try {
+    userconfig.remove();
+  } catch (cleanupError) {
+    throw new AggregateError([error, cleanupError], "registry-egress-userconfig-cleanup-failed", {
+      cause: cleanupError,
+    });
   }
 }
 

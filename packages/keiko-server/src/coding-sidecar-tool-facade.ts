@@ -385,6 +385,13 @@ export async function handleCodingSidecarToolFacade(
     };
   }
   const runId = authenticatedToolRunId(ctx, deps);
+  if (
+    runId === undefined &&
+    deps.runtimeCapabilityAuthenticator !== undefined &&
+    deps.toolFacadeBridge !== undefined
+  ) {
+    return toolFacadeRouteResult(ctx, { status: 401, body: "" }, undefined);
+  }
   const bridge = deps.toolFacadeBridge?.resolve(runId);
   if (bridge === undefined) {
     return unavailableToolFacadeRequest(ctx);

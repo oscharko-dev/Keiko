@@ -567,6 +567,33 @@ describe("dev-start app-session pairing launcher", () => {
     );
   });
 
+  // #4673: the launcher normalizes once; the runner hands the BFF the same value and the browser
+  // attestation is minted with it, so a padded operator secret pairs like a plain one.
+  it("mints the browser attestation with the value the runner hands the BFF", async () => {
+    const plain = "p".repeat(40);
+    const pairingSecret = resolveDevPairingSecret({
+      KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: `  ${plain}\n`,
+    });
+    expect(pairingSecret).toBe(plain);
+    const { takeLauncherSecret } = await import("../lib/dev-launcher-secret.mjs");
+    const handedToBff = takeLauncherSecret(
+      { KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET_CHANNEL: "stdin" },
+      () => pairingSecret,
+    );
+    expect(handedToBff).toBe(pairingSecret);
+    const url = await pairedDevBrowserUrl(pairingSecret, "http://localhost:1983");
+    const { decodeCodingAppSessionPairingFragment } =
+      await import("../../packages/keiko-contracts/dist/coding-app-session.js");
+    const { computeLauncherPairingClaim } =
+      await import("../../packages/keiko-server/dist/index.js");
+    const attestation = decodeCodingAppSessionPairingFragment(
+      url.slice("http://localhost:1983/".length),
+    );
+    expect(attestation.claim).toBe(
+      computeLauncherPairingClaim(handedToBff, attestation.requestId, attestation.issuedAtMs),
+    );
+  }, 60_000);
+
   it("opens the paired URL only when requested and fails closed on build errors", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);

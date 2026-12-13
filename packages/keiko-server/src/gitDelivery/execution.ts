@@ -57,6 +57,7 @@ import {
 import { withReservedCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
+import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { logGitCommitRefused } from "./commitRefusalLog.js";
 import { logGitIndexCleanupIncomplete } from "./indexCleanupLog.js";
@@ -460,6 +461,10 @@ export interface GitDeliveryExecutionSeams {
   // commit execution). Absent: each governed mutation opens a scope of its own. It never outlives
   // the operation that opened it, so an earlier verdict cannot authorize a later, riskier one.
   readonly readSession?: GitReadSession | undefined;
+  // Set by a caller that already holds the shared-checkout claim for this workspace across its
+  // whole operation (the Git Client's switch, a run's governed task branch): the kernel then takes
+  // no claim of its own. Absent, every branch switch takes the claim around its own Git process.
+  readonly checkoutClaimHeld?: true | undefined;
 }
 
 // projectId IS the workspace root path (mirrors the terminal execution manager). Resolving it through
@@ -1466,14 +1471,14 @@ export function executeGovernedMutation(
   // count in it and share one promisor verdict, which ends with this call (#4491).
   const scoped =
     seams.readSession === undefined ? { ...seams, readSession: createGitReadSession() } : seams;
-  const reserve = mutationCanMoveHead(command) ? deps.reserveCodingCheckoutMutation : undefined;
+  const reserve = scoped.checkoutClaimHeld === true ? undefined : reserveMutation(command, deps);
   return withReservedCodingCheckout(workspace.root, reserve, (admitted, effectRoot) =>
     executeCheckoutMutation({
       command,
       approval,
       workspace: effectRoot === workspace.root ? workspace : { ...workspace, root: effectRoot },
       deps,
-      seams: scoped,
+      seams: reserve !== undefined && admitted ? { ...scoped, checkoutClaimHeld: true } : scoped,
       correlationId,
       repoId: workspace.root,
       admitted,
@@ -1506,14 +1511,79 @@ function guardedAdapterFor(
   snapshot: GitWorktreeSnapshot,
   root: AdmittedMutationRoot,
 ): GitLocalMutationAdapter {
-  return authorityGuardedMutationAdapter(
-    adapterFor(workspace, seams, now, correlationId, snapshot.currentBranchName, {
-      branchName: snapshot.currentBranchName,
-    }),
-    root.stillAuthorized,
-    root.refusal,
+  return checkoutClaimingAdapter(
+    authorityGuardedMutationAdapter(
+      adapterFor(workspace, seams, now, correlationId, snapshot.currentBranchName, {
+        branchName: snapshot.currentBranchName,
+      }),
+      root.stillAuthorized,
+      root.refusal,
+    ),
+    workspace.root,
+    seams,
+    correlationId,
   );
 }
+
+/**
+ * True for every kernel command that moves the HEAD of a checkout parallel Coding Workbenches may
+ * share (owner decision 2026-12-12): a branch switch, a branch created from an unborn HEAD (it
+ * re-points HEAD instead of branching from a commit), an abort of an in-progress operation and a
+ * governed recovery (both reset HEAD or the tree). This one predicate decides which commands take
+ * the shared-checkout claim, in the kernel and in every route that holds it for the kernel.
+ */
+export function gitCommandMovesCheckoutHead(command: GitMutationCommand): boolean {
+  switch (command.kind) {
+    case "branch-switch":
+    case "abort":
+    case "recovery":
+      return true;
+    case "branch-create":
+      return isGitZeroObjectId(command.startPointRefHash);
+    default:
+      return false;
+  }
+}
+
+/**
+ * Every HEAD move the kernel runs (`gitCommandMovesCheckoutHead`) runs under the one
+ * shared-checkout claim, whoever asked for it: refused while a Workbench's run uses that checkout or
+ * another branch change holds it, and held until the Git process has ended. A caller that already
+ * holds the claim says so (`checkoutClaimHeld`). A refusal spawns nothing and fails as a conflict.
+ * The adapter methods mirror the predicate; regular branch creation from a commit, staging and
+ * commits leave HEAD where it is and stay unclaimed.
+ */
+function checkoutClaimingAdapter(
+  adapter: GitLocalMutationAdapter,
+  repositoryRoot: string,
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): GitLocalMutationAdapter {
+  if (seams.checkoutClaimHeld === true) return adapter;
+  const claimed = async (
+    write: () => Promise<GitDeliveryExecutionResult>,
+  ): Promise<GitDeliveryExecutionResult> => {
+    const result = await withWorkbenchCheckoutClaim(repositoryRoot, correlationId, write);
+    return result === "refused" ? CHECKOUT_IN_USE : result;
+  };
+  return {
+    ...adapter,
+    switchBranch: (request) => claimed(() => adapter.switchBranch(request)),
+    createBranch: (request) =>
+      request.fromUnbornBranch === undefined
+        ? adapter.createBranch(request)
+        : claimed(() => adapter.createBranch(request)),
+    abort: (request) => claimed(() => adapter.abort(request)),
+    recover: (request) => claimed(() => adapter.recover(request)),
+  };
+}
+
+const CHECKOUT_IN_USE: GitDeliveryExecutionResult = {
+  schemaVersion: GIT_DELIVERY_SCHEMA_VERSION,
+  outcome: "failed",
+  durationMs: 0,
+  errorCode: "conflict",
+};
 
 function admitMutationRoot(
   command: GitMutationCommand,
@@ -1541,20 +1611,13 @@ function admitMutationRoot(
   return { logging, stillAuthorized, refusal };
 }
 
-function mutationCanMoveHead(command: GitMutationCommand): boolean {
-  switch (command.kind) {
-    case "stage":
-    case "unstage":
-      return false;
-    case "branch-create":
-      return isGitZeroObjectId(command.startPointRefHash);
-    case "recovery":
-      return command.recoveryStrategyHint !== "restore-index";
-    case "abort":
-    case "branch-switch":
-    case "commit":
-      return true;
-  }
+function reserveMutation(
+  command: GitMutationCommand,
+  deps: GitDeliveryMutationDeps,
+): GitDeliveryMutationDeps["reserveCodingCheckoutMutation"] {
+  return command.kind === "commit" || gitCommandMovesCheckoutHead(command)
+    ? deps.reserveCodingCheckoutMutation
+    : undefined;
 }
 
 type RedeemGitDeliveryApproval = () => GitDeliveryApprovalRequirement | undefined;

@@ -21,6 +21,7 @@ import { withLocalCheckout } from "../task-workspace/local-checkout.js";
 import { buildWorkspaceInstanceStoreOverDatabase } from "../task-workspace/store.js";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
+import { guardedWorkspaceLifecycle } from "../workspace-write-guard.js";
 import { createCodingRunAdmission, type CodingRunAdmission } from "./codingRunAdmission.js";
 import {
   createCodingRuntimeRunStore,
@@ -180,7 +181,7 @@ function expectBranchCheckoutReserved(
   for (const branch of ["main", "feature/x"]) {
     expect(() => {
       select(branch);
-    }).toThrow(expect.objectContaining({ code: "RUN_ACTIVE" }));
+    }).toThrow(expect.objectContaining({ code: "LOCK_CONTENTION" }));
   }
   expectCheckoutAvailable(admission, "run-independent", {
     ...workspace,
@@ -249,7 +250,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
     uiStore.createProject(root, "journey");
     const instances = buildWorkspaceInstanceStoreOverDatabase(db);
     const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
-    const lifecycle = withLocalCheckout(
+    const local = withLocalCheckout(
       {
         list: (): readonly [] => [],
         listAll: (): readonly [] => [],
@@ -270,10 +271,12 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
         },
         redactString: (value): string => value,
         now: Date.now,
-        branchChangeInProgress: admission.branchChangeInProgress,
       },
     );
-    const selected = lifecycle.selectLocal({ root, branch: "main", requestedBy: "journey" });
+    const lifecycle = guardedWorkspaceLifecycle(local, () => ({}));
+    const { selectLocal } = lifecycle;
+    if (selectLocal === undefined) throw new Error("Local selection is unavailable");
+    const selected = selectLocal({ root, branch: "main", requestedBy: "journey" });
     const records = createGovernedTaskBranches();
     const runtime: ProductionWorkspaceAuthorityInput = {
       workspaceLifecycle: lifecycle,
@@ -326,7 +329,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       expectBranchCheckoutReserved(
         admission,
         (branch) => {
-          lifecycle.selectLocal({ root, branch, requestedBy: "journey-peer" });
+          selectLocal({ root, branch, requestedBy: "journey-peer" });
         },
         selected.instance,
       );

@@ -81,6 +81,12 @@ export interface ScheduledWakeHost {
   /** The task whose run is live or held for undo, if any: its retained entry is not edited. */
   readonly liveTaskId: () => string | undefined;
   /**
+   * Whether another Coding Workbench's run holds the task live or for undo (owner decision
+   * 2026-12-12): its retained entry is then not edited either, since that run retains its own
+   * session when it settles and would overwrite the change.
+   */
+  readonly taskHeldElsewhere?: ((taskId: string) => boolean) | undefined;
+  /**
    * The schedules in the live database of the run that holds the task's session, running or held
    * for undo; `undefined` when no run holds it (the retained entry is then current).
    */
@@ -799,10 +805,12 @@ export class CodingScheduledWakes {
   }
 
   private taskReserved(taskId: string): boolean {
+    return this.workingTasks.has(taskId) || this.admissionOrRetentionPending(taskId);
+  }
+
+  private admissionOrRetentionPending(taskId: string): boolean {
     return (
-      this.workingTasks.has(taskId) ||
-      this.pending.has(taskId) ||
-      this.options.taskAdmissionPending?.(taskId) === true
+      this.pending.has(taskId) || this.options.taskAdmissionPending?.(taskId) === true
     );
   }
 
@@ -1130,7 +1138,12 @@ export class CodingScheduledWakes {
   ): ScheduleControlOutcome {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
-    if (control.liveTaskId() === taskId || this.options.taskAdmissionPending?.(taskId) === true)
+    // The automatic pause runs under this scheduler's task claim.
+    if (
+      control.liveTaskId() === taskId ||
+      this.admissionOrRetentionPending(taskId) ||
+      this.heldElsewhere(taskId)
+    )
       return { ok: false, reason: "run-active" };
     return controlRetainedSchedule(store, taskId, scheduleId, "pause", this.now());
   }
@@ -1333,7 +1346,8 @@ export class CodingScheduledWakes {
     // until a look settles it, which waits for that window too, so the hold is named first.
     const live = control.liveTaskId() === taskId;
     if (live && control.blocked() === "undo-window") return { ok: false, reason: "undo-window" };
-    if (live || this.taskReserved(taskId)) return { ok: false, reason: "run-active" };
+    if (live || this.taskReserved(taskId) || this.heldElsewhere(taskId))
+      return { ok: false, reason: "run-active" };
     const outcome = controlRetainedSchedule(store, taskId, scheduleId, action, this.now());
     if (outcome.ok) {
       // Clear any background pause as part of the same retained mutation.
@@ -1343,5 +1357,10 @@ export class CodingScheduledWakes {
       this.deferredPauses.delete(key);
     }
     return outcome;
+  }
+
+  private heldElsewhere(taskId: string): boolean {
+    const host = this.options.host;
+    return !("forTask" in host) && host.taskHeldElsewhere?.(taskId) === true;
   }
 }

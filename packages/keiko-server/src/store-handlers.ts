@@ -989,6 +989,9 @@ function commitProjectRemoval(
   deps.store.deleteProject(
     scope.projectPath,
     () => (): void => {
+      // The database already ended its selections. An injected lifecycle can keep its own pointer.
+      // End that one only after commit, before any other cleanup can change it.
+      if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
       for (const chatId of deletedChatIds) interruptChatGenerations(deps, chatId);
       try {
         purge?.();
@@ -1041,9 +1044,6 @@ function writeProjectRemoval(
   );
   const scope = removedRepositoryScope(deps, repository, reportFailure);
   commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure);
-  // Injected lifecycles may keep their selection outside the UI database. Clear that pointer
-  // under the same runtime lane after the deletion commits too.
-  if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
   const codingHistoryRemoved = taskChatIds.length > 0;
   return { scope, deletedChatIds, codingHistoryRemoved, attachmentsUnreadable };
 }

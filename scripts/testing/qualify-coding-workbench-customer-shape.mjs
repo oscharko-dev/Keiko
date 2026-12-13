@@ -34,6 +34,7 @@ import {
   writeCustomerShapeGatewayConfig,
 } from "../lib/customer-shape-litellm-twin.mjs";
 import {
+  activityLogLines,
   completedTurnEvidence,
   completedToolRoundTripEvidence,
   customerShapeChooserClass,
@@ -120,19 +121,10 @@ function lifecycle(project, stateDir, port, configPath, pairingSecret) {
     });
 }
 
-function activityLines(stateDir) {
-  const logs = join(stateDir, "logs");
-  return readdirSync(logs)
-    .filter((name) => name.endsWith(".jsonl"))
-    .flatMap((name) => readFileSync(join(logs, name), "utf8").split("\n"))
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
-
 function reportQualificationFailure(stateDir, twin, firstRequest, phase) {
   let lines;
   try {
-    lines = activityLines(stateDir);
+    lines = activityLogLines(stateDir);
   } catch {
     process.stderr.write(`customer-shape ${phase}: Activity Log unavailable\n`);
     return;
@@ -218,7 +210,7 @@ async function awaitProjectedTurnFailure(stateDir, runId) {
     await expect
       .poll(
         () =>
-          activityLines(stateDir).some(
+          activityLogLines(stateDir).some(
             (line) =>
               line.op === "coding-sidecar.gateway.turn-failed" &&
               line.runId === runId &&
@@ -228,7 +220,7 @@ async function awaitProjectedTurnFailure(stateDir, runId) {
       )
       .toBe(true);
   } catch {
-    const lines = activityLines(stateDir);
+    const lines = activityLogLines(stateDir);
     const failures = lines.filter((line) => line.op === "coding-sidecar.gateway.turn-failed");
     const diagnostics = lines.filter((line) => line.op === "server.diagnostic.failure");
     const starts = lines.filter((line) => line.op === "coding-runtime.run.started");
@@ -243,7 +235,7 @@ async function awaitProjectedTurnFailure(stateDir, runId) {
 
 async function awaitSettledUsage(stateDir, runId) {
   await expect
-    .poll(() => completedTurnEvidence(activityLines(stateDir), runId), { timeout: 10_000 })
+    .poll(() => completedTurnEvidence(activityLogLines(stateDir), runId), { timeout: 10_000 })
     .toBe(true);
 }
 
@@ -652,7 +644,7 @@ async function assertPhaseEvidence(context, stateDir, firstRequest, runId, phase
   const expectFailure = phase === "failure-proof" || phase === "truncation-proof";
   if (expectFailure) await awaitProjectedTurnFailure(stateDir, runId);
   else await awaitSettledUsage(stateDir, runId);
-  const lines = activityLines(stateDir);
+  const lines = activityLogLines(stateDir);
   assertGatewayEvidence(twin, firstRequest, lines, runId, phase);
   if (phase === "tool-proof") assertToolRoundTrip(twin, firstRequest);
   if (expectFailure)

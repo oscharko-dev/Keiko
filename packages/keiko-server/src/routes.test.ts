@@ -17,6 +17,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { API_ROUTES, isApiPath, matchRoute, STREAMING, type RouteContext } from "./routes.js";
 import {
+  DEFAULT_MODEL_SPEED_THRESHOLDS,
   DEFAULT_PARALLEL_SESSION_LIMIT,
   isServerInstanceId,
   MAX_PARALLEL_SESSION_LIMIT,
@@ -723,6 +724,7 @@ describe("health handler", () => {
         diagnostics: currentActivityLogReadiness(),
         instanceId: SERVER_INSTANCE_ID,
         parallelSessionLimit: DEFAULT_PARALLEL_SESSION_LIMIT,
+        modelSpeed: DEFAULT_MODEL_SPEED_THRESHOLDS,
       },
     });
     expect(isServerInstanceId(SERVER_INSTANCE_ID)).toBe(true);

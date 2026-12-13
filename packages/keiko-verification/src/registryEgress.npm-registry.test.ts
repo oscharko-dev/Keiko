@@ -17,9 +17,9 @@ import { DEPENDENCY_APPROVED_REGISTRY, DEPENDENCY_INSTALL_ARGS } from "./depende
 import {
   registryEgressEnv,
   startRegistryEgressProxy,
-  writeRegistryEgressUserconfig,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
+import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
 
 const PACKAGE = "keiko-egress-fixture";
 const VERSION = "1.0.0";
@@ -152,7 +152,10 @@ async function startFixture(releases: Release[]): Promise<Fixture> {
     npm_config_update_notifier: "false",
     npm_config_fetch_retries: "0",
     npm_config_cafile: cafile,
-    ...registryEgressEnv(writeRegistryEgressUserconfig(root, proxy), DEPENDENCY_APPROVED_REGISTRY),
+    ...registryEgressEnv(
+      writeRegistryEgressUserconfig(root, proxy).path,
+      DEPENDENCY_APPROVED_REGISTRY,
+    ),
   };
   return { root, server, proxy, env, requests, dialled: () => dialled };
 }

@@ -9,13 +9,12 @@
 //
 // #4673 M-5: the proxy listens on loopback, which a native run's shell reaches too, so a CONNECT
 // must carry this install's random credential. npm reads it from an owner-only user configuration
-// (`writeRegistryEgressUserconfig`), never from its environment or arguments, which every process
-// of the same OS user can read; a native run is denied every `.npmrc` by name.
+// (`writeRegistryEgressUserconfig` in registryEgressUserconfig.ts), never from its environment or
+// arguments, which every process of the same OS user can read; a native run is denied every
+// `.npmrc` by name.
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
-import { join } from "node:path";
 
 // npm opens at most `maxsockets` (15) connections per origin; the ceiling leaves room for that and
 // refuses a flood rather than queueing it.
@@ -100,21 +99,6 @@ export function authenticatedProxyUrl(
   url.username = PROXY_USER;
   url.password = proxy.credential;
   return url.href;
-}
-
-/**
- * Writes the install's npm user configuration, owner-only, in a fresh owner-only folder under
- * `parent` (the install's execution root, the only place its step may read), and returns its path.
- */
-export function writeRegistryEgressUserconfig(
-  parent: string,
-  proxy: Pick<RegistryEgressProxy, "url" | "credential">,
-): string {
-  const directory = mkdtempSync(join(parent, ".keiko-npm-"));
-  const userconfig = join(directory, ".npmrc");
-  const url = authenticatedProxyUrl(proxy);
-  writeFileSync(userconfig, `proxy=${url}\nhttps-proxy=${url}\n`, { mode: 0o600, flag: "wx" });
-  return userconfig;
 }
 
 function proxyAuthorized(request: IncomingMessage, expected: Buffer): boolean {

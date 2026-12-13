@@ -148,6 +148,8 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly claimContinuingTask?:
     ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
+  readonly claimRecoveryRetry?:
+    ((predecessorRunId: string) => (() => void) | undefined) | undefined;
   /** Keeps checkout-changing operations out until the start has written its row or stopped. */
   readonly reserveStartingWorkspace?:
     ((runId: string, workspace: WorkspaceInstance) => (() => void) | undefined) | undefined;
@@ -207,6 +209,17 @@ export interface CodingRuntimeOrchestratorDeps {
    * settles under its closed cause; absent, a failed outcome settles `runtime-failed` as before.
    */
   readonly terminalFacts?: CodingRuntimeTerminalFacts | undefined;
+  /**
+   * Parallel Coding Workbenches (owner decision 2026-12-12): whether another Workbench holds this
+   * Coding History task, live or still starting. A start or wake of that task here is refused, so
+   * one task never runs in two Workbenches and one retained session is never saved twice.
+   */
+  readonly taskHeldElsewhere?: ((taskId: string) => boolean) | undefined;
+  /**
+   * Whether a Git Client branch switch is rewriting this Local checkout right now: a start there is
+   * refused until it finished, so a run never dispatches on another branch than it recorded.
+   */
+  readonly checkoutHeld?: ((repositoryRoot: string) => boolean) | undefined;
   /**
    * #3873: the run host's share of a run's effort (model calls, governed tool calls), read when the
    * run settles for the roll-up on its settlement line. Absent, those counts settle as zero for a

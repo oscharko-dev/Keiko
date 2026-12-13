@@ -15,6 +15,7 @@ export class CodingRunAdmissionWindow<Actor> {
   private blockedActor: CodingRunAdmissionActor<Actor> | undefined;
   private tail: Promise<void> = Promise.resolve();
   private closed = false;
+  private workspaceSelections = 0;
 
   constructor(
     private readonly createActor: (durable: () => void) => CodingRunAdmissionActor<Actor>,
@@ -33,14 +34,39 @@ export class CodingRunAdmissionWindow<Actor> {
     return this.attemptingActor !== undefined;
   }
 
+  selectionReserved(): boolean {
+    return this.workspaceSelections > 0;
+  }
+
+  private isClosed(): boolean {
+    return this.closed;
+  }
+
+  reserveSelection(prepare: () => boolean | Promise<boolean>): Promise<(() => void) | undefined> {
+    return this.serial(async () => {
+      if (this.isClosed() || !(await prepare())) return undefined;
+      // Shutdown can close the lane while selection preparation is pending.
+      if (this.isClosed()) return undefined;
+      this.workspaceSelections += 1;
+      let held = true;
+      return (): void => {
+        if (!held) return;
+        held = false;
+        this.workspaceSelections -= 1;
+      };
+    });
+  }
+
   /** A failed insert may retain only the actor needed to prove that its runtime has exited. */
   admit<Result>(
     unavailable: Result,
     start: (actor: Actor, previous: Actor | undefined) => Promise<Result>,
     cancellation?: QueuedCodingRunCancellation<Result>,
+    selectionRefusal = unavailable,
   ): Promise<Result> {
     const work = async (): Promise<Result> => {
-      if (this.closed) return unavailable;
+      if (this.isClosed()) return unavailable;
+      if (this.selectionReserved()) return selectionRefusal;
       const previous = this.current();
       const attempt = this.createActor(() => {
         this.latestActor = attempt.actor;

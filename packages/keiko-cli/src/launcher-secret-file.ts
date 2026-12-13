@@ -1,6 +1,7 @@
 import { closeSync, constants, openSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { CODING_APP_SESSION_LAUNCHER_SECRET_FILE_ENV } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
+import { isKeikoUiLaunchId } from "@oscharko-dev/keiko-contracts/runtime/ui-launch";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -41,9 +42,22 @@ const LAUNCHER_SECRET_CLEANUP_FAILED_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const LAUNCHER_SECRET_FILE_PREFIX = "launcher-secret-";
+
 /** The one place a launch's secret file lives; the BFF reads exactly this path and nothing else. */
 export function launcherSecretFilePath(stateDir: string, launchId: string): string {
-  return join(stateDir, `launcher-secret-${launchId}`);
+  return join(stateDir, `${LAUNCHER_SECRET_FILE_PREFIX}${launchId}`);
+}
+
+/**
+ * The writer's exact name rule: the prefix and a real launch id. Repair and uninstall recognize the
+ * file an interrupted launch left behind by it, and nothing else that merely looks similar.
+ */
+export function isLauncherSecretFileName(name: string): boolean {
+  return (
+    name.startsWith(LAUNCHER_SECRET_FILE_PREFIX) &&
+    isKeikoUiLaunchId(name.slice(LAUNCHER_SECRET_FILE_PREFIX.length))
+  );
 }
 
 function reportCleanupFailure(

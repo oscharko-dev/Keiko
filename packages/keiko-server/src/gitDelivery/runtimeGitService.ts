@@ -965,8 +965,8 @@ export class RuntimeGitService {
         execution,
         port: this.options.taskBranch,
         // An unborn head passes its all-zero object id: the branch step re-points HEAD (#4491).
-        headSha: async (): Promise<string> =>
-          verifiedHeadObjectId(await readVerifiedCommitFacts(context, execution)),
+        headSha: async (checkoutContext): Promise<string> =>
+          verifiedHeadObjectId(await readVerifiedCommitFacts(checkoutContext, execution)),
         branchName,
       });
     } catch (error) {

@@ -1,6 +1,6 @@
 import { request, type APIRequestContext, type FullConfig } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { rm, writeFile } from "node:fs/promises";
+import { chmod, rm, writeFile } from "node:fs/promises";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./file-history-2531.js";
 
 export async function pairBrowserWorkspace(
@@ -44,6 +44,8 @@ export default async function preparePairedBrowserState(
   try {
     const state = await pairBrowserWorkspace(context, origin);
     await writeFile(storagePath, JSON.stringify(state), { mode: 0o600 });
+    // The mode applies only to a new file: keep a reused path owner-only too.
+    await chmod(storagePath, 0o600);
   } finally {
     await context.dispose();
   }

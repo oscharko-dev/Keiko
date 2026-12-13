@@ -114,9 +114,12 @@ function useServerRestarted(
 export function BrowserApprovalNotice({
   compact = false,
   onConnected,
+  pending = null,
 }: {
   readonly compact?: boolean;
   readonly onConnected?: (() => void) | undefined;
+  /** Shown until the first connection check answers; nothing by default. */
+  readonly pending?: ReactNode;
 }): ReactNode {
   const { inventory, working, launchFailed, launchOpened, connect } = useBrowserConnection();
   useSessionAvailabilityChange(inventory.result?.state);
@@ -125,6 +128,7 @@ export function BrowserApprovalNotice({
   useEffect(() => {
     if (inventory.result?.state === "active") onConnected?.();
   }, [inventory.result?.state, onConnected]);
+  if (inventory.result === undefined && !inventory.failed) return pending;
   return (
     <>
       {unavailable || inventory.failed ? (

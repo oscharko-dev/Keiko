@@ -42,6 +42,7 @@ import {
   type FixtureAuthStatus,
   type RuntimeFixtureState,
 } from "./coding-workbench-live-runtime-fixtures.js";
+import { multiplexedRunStream, requestedRunStream } from "./workbench-streams.js";
 
 type RuntimeOptions = Required<
   Pick<
@@ -49,7 +50,10 @@ type RuntimeOptions = Required<
     "deploymentCeiling" | "disconnectStreamOnce" | "eventCount" | "runtimeAvailable"
   >
 > &
-  Pick<LiveRuntimeFixtureOptions, "executionLocations" | "startRefusalCode">;
+  Pick<
+    LiveRuntimeFixtureOptions,
+    "executionLocations" | "startRefusalCode" | "startingMcpServerCount"
+  >;
 
 const FIXTURE_BRIDGE_DECISION_CAPABILITY = "A".repeat(
   EDITOR_AGENT_BRIDGE_DECISION_CAPABILITY_ENCODED_CHARS,
@@ -350,21 +354,36 @@ async function handleRuntimeGet(
     await fulfillJson(route, approvalReview(fixture));
     return true;
   }
-  if (pathname.endsWith(`/runs/${FIXTURE_RUN_ID}/events`)) {
-    fixture.streamConnections += 1;
-    const disconnecting = options.disconnectStreamOnce && fixture.streamConnections === 1;
-    await route.fulfill({
-      status: 200,
-      contentType: "text/event-stream",
-      body: eventStream(disconnecting ? 0 : options.eventCount, disconnecting ? 10 : 60_000),
-    });
-    return true;
+  if (pathname === "/api/coding-workbench/streams") {
+    const served = await fulfillRunStream(route, options, fixture);
+    if (served) return true;
   }
   if (pathname.endsWith(`/runs/${FIXTURE_RUN_ID}`)) {
     await fulfillJson(route, snapshot(fixture));
     return true;
   }
   return false;
+}
+
+// The page's multiplexed connection asking for the fixture run's stream: the first connection may
+// drop at once (disconnectStreamOnce); a resumed stream carries only what follows its cursor.
+async function fulfillRunStream(
+  route: Route,
+  options: RuntimeOptions,
+  fixture: RuntimeFixtureState,
+): Promise<boolean> {
+  const runStream = requestedRunStream(route.request().url(), FIXTURE_RUN_ID);
+  if (runStream === undefined) return false;
+  fixture.streamConnections += 1;
+  const disconnecting = options.disconnectStreamOnce && fixture.streamConnections === 1;
+  const count = disconnecting || runStream.cursor !== undefined ? 0 : options.eventCount;
+  const starting = disconnecting ? undefined : options.startingMcpServerCount;
+  await route.fulfill({
+    status: 200,
+    contentType: "text/event-stream",
+    body: multiplexedRunStream(FIXTURE_RUN_ID, eventStream(count, undefined, starting)),
+  });
+  return true;
 }
 
 async function handleRunCommand(
@@ -485,6 +504,7 @@ export async function installRuntimeRoutes(
     runtimeAvailable: options.runtimeAvailable ?? true,
     executionLocations: options.executionLocations,
     startRefusalCode: options.startRefusalCode,
+    startingMcpServerCount: options.startingMcpServerCount,
   };
   const authStatus = options.authStatus ?? "connected";
   // #2386 fixed the product default at the supervised middle mode; the policy channel starts there

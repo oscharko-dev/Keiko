@@ -393,10 +393,10 @@ function ticketOf(outcome: VerificationTicketOutcome): object | undefined {
   return outcome.kind === "ticket" ? outcome.ticket : undefined;
 }
 
-async function verifiedProposal(): Promise<string> {
+async function verifiedProposal(workspaceRoot = root): Promise<string> {
   const ticket = ticketOf(await service.beginVerification());
   if (ticket === undefined) throw new Error("verification ticket unavailable");
-  expect(await service.completeVerification(ticket, report())).toBe(true);
+  expect(await service.completeVerification(ticket, { ...report(), workspaceRoot })).toBe(true);
   const proposal = await service.propose("feat: approved exact candidate");
   expect(proposal?.status).toBe("approval-required");
   if (proposal === undefined) throw new Error("proposal unavailable");
@@ -548,6 +548,44 @@ describe("verified commit ownership of a shared HEAD", () => {
     expectLastCommitSigned();
     expect(options.snapshots.get("run-1")?.verifiedCommitResult).toEqual(result);
     expect(held).toEqual([true, true]);
+    expect(shared.workspaceHeld()).toBe(false);
+  });
+
+  it("uses the owner-held checkout's canonical root without trying to acquire a second claim", async () => {
+    const shared = sharedHeadReservation();
+    const alias = join(signingRoot, "checkout-alias");
+    symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+    const runtimeContext = context();
+    const aliasedContext = {
+      ...runtimeContext,
+      workspace: { ...runtimeContext.workspace, root: alias },
+    };
+    const reserveOutsideRun = vi.fn(shared.reserveCheckoutMutation);
+    service = createVerifiedCommitService({
+      ...options,
+      context: () => aliasedContext,
+      mutationDeps: { ...options.mutationDeps, reserveCodingCheckoutMutation: reserveOutsideRun },
+      reserveCheckoutMutation: () => {
+        const release = shared.reserveCheckoutMutation();
+        return release === undefined ? undefined : Object.assign(release, { canonicalRoot: root });
+      },
+    });
+    const proposalId = await verifiedProposal(alias);
+    const approval = await claim(proposalId);
+    const actual = await vi.importActual<typeof import("./execution.js")>("./execution.js");
+    const dispatch: unknown[] = [];
+    vi.mocked(executeGovernedMutation).mockImplementationOnce((...args) => {
+      const [, , workspace, , seams] = args;
+      dispatch.push([workspace.root, seams.checkoutClaimHeld, shared.workspaceHeld()]);
+      return actual.executeGovernedMutation(...args);
+    });
+
+    await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+      status: "succeeded",
+    });
+    expect(dispatch).toEqual([[root, true, true]]);
+    expect(reserveOutsideRun).not.toHaveBeenCalled();
+    expectLastCommitSigned();
     expect(shared.workspaceHeld()).toBe(false);
   });
 });

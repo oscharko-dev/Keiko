@@ -50,7 +50,6 @@ import {
   EDITOR_SIDEBAR_MIN_WIDTH,
   EDITOR_SIDEBAR_PERSISTED_MAX_WIDTH,
 } from "../editorSidebarSizing";
-import { MAX_WORKSPACE_WINDOWS } from "./workspace-persistence";
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { connectedScopeFingerprint, isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
@@ -96,6 +95,12 @@ interface MutateArgs {
     ((type: WindowType, limit: number, cfg?: AppWindow["cfg"]) => void) | undefined;
   /** The live parallel-session limit (`/api/health`, default 5). */
   readonly parallelSessionLimit?: (() => number) | undefined;
+  /**
+   * Windows the canvas may still hold: the persisted-layout cap less the parked Chats the same
+   * layout carries (`workspaceWindowCapacity`, workspaceParking.ts). Required, so no way of opening
+   * a window can admit it against the bare cap and push a parked Chat off the saved layout.
+   */
+  readonly windowCapacity: () => number;
   readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
   readonly zc: RefObject<number>;
   readonly worldVP: () => ViewportWorld | null;
@@ -369,7 +374,7 @@ function makeMaximize(args: MutateArgs): WorkspaceApi["maximize"] {
 
 interface NewWindowAllocationArgs extends Pick<
   MutateArgs,
-  "onWindowAllocated" | "parallelSessionLimit"
+  "onWindowAllocated" | "parallelSessionLimit" | "windowCapacity"
 > {
   readonly cfg: AppWindow["cfg"] | undefined;
   readonly defaultH: number;
@@ -384,6 +389,23 @@ interface NewWindowAllocationArgs extends Pick<
 
 function parallelSessionLimitOf(args: Pick<MutateArgs, "parallelSessionLimit">): number {
   return args.parallelSessionLimit?.() ?? DEFAULT_PARALLEL_SESSION_LIMIT;
+}
+
+/**
+ * How many windows the canvas can hold right now: the layout's capacity less the parked Chats,
+ * which keep their places in it (see MutateArgs). The window-limit notice names this number, so
+ * it matches the open windows the person sees.
+ */
+function openWindowCapacity(args: Pick<MutateArgs, "windowCapacity">): number {
+  return args.windowCapacity();
+}
+
+/** Whether the canvas is full: every open window plus every parked Chat counts (see MutateArgs). */
+function canvasFull(
+  args: Pick<MutateArgs, "windowCapacity">,
+  openWindows: readonly AppWindow[],
+): boolean {
+  return openWindows.length >= openWindowCapacity(args);
 }
 
 /**
@@ -428,7 +450,7 @@ function allocatedIdentity(args: NewWindowAllocationArgs): {
 function allocateNewWindow(args: NewWindowAllocationArgs): WindowAllocation {
   // Keep live UI state inside the same trust boundary enforced by local persistence and the BFF.
   // Existing singleton/per-identity windows are focused before this allocation is attempted.
-  if (args.list.length >= MAX_WORKSPACE_WINDOWS) {
+  if (canvasFull(args, args.list)) {
     return { id: null, windows: args.list, refusal: "workspace-limit" };
   }
   if (reachedWindowTypeLimit(args.list, args.type, parallelSessionLimitOf(args)) !== null) {
@@ -560,8 +582,8 @@ function refusesNewWindow(
   cfg: AppWindow["cfg"] | undefined,
 ): boolean {
   if (reusesExistingWindow(currentWins, type, cfg)) return false;
-  if (currentWins.length >= MAX_WORKSPACE_WINDOWS) {
-    if (args.worldVP() !== null) args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+  if (canvasFull(args, currentWins)) {
+    if (args.worldVP() !== null) args.onWindowLimitReached?.(openWindowCapacity(args));
     return true;
   }
   const typeLimit = reachedWindowTypeLimit(currentWins, type, parallelSessionLimitOf(args));
@@ -576,7 +598,7 @@ function reportRefusal(
   cfg: AppWindow["cfg"] | undefined,
   refusal: "workspace-limit" | "type-limit" | undefined,
 ): void {
-  if (refusal === "workspace-limit") args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+  if (refusal === "workspace-limit") args.onWindowLimitReached?.(openWindowCapacity(args));
   if (refusal === "type-limit") {
     args.onWindowTypeLimitReached?.(type, parallelSessionLimitOf(args), cfg);
   }
@@ -638,6 +660,7 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
       const allocation = allocateNewWindow({
         onWindowAllocated: args.onWindowAllocated,
         parallelSessionLimit: args.parallelSessionLimit,
+        windowCapacity: args.windowCapacity,
         cfg,
         defaultH,
         defaultMinH,
@@ -711,8 +734,8 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
       });
       return result;
     }
-    if (currentWins.length >= MAX_WORKSPACE_WINDOWS) {
-      args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+    if (canvasFull(args, currentWins)) {
+      args.onWindowLimitReached?.(openWindowCapacity(args));
       return {
         ok: false,
         message: "Unable to open editor because the workspace window limit is reached.",
@@ -812,12 +835,13 @@ function applyToolMode(
 }
 
 function wouldExceedWindowLimit(
+  args: Pick<MutateArgs, "windowCapacity">,
   currentWins: readonly AppWindow[] | undefined,
   type: WindowType,
 ): boolean {
   return (
     currentWins !== undefined &&
-    currentWins.length >= MAX_WORKSPACE_WINDOWS &&
+    canvasFull(args, currentWins) &&
     !currentWins.some((window) => window.type === type)
   );
 }
@@ -833,8 +857,8 @@ function makeToolMutation(args: MutateArgs, mode: ToolMode): WorkspaceApi["toggl
     const unmeasured = worldVP() === null;
     let outcome: ToolToggleOutcome =
       unmeasured || currentWins === undefined ? "blocked" : classifyToolToggle(currentWins, type);
-    if (mode !== "close" && wouldExceedWindowLimit(currentWins, type)) {
-      if (!unmeasured) args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+    if (mode !== "close" && wouldExceedWindowLimit(args, currentWins, type)) {
+      if (!unmeasured) args.onWindowLimitReached?.(openWindowCapacity(args));
       return "blocked";
     }
     let windowLimitReached = false;
@@ -848,7 +872,7 @@ function makeToolMutation(args: MutateArgs, mode: ToolMode): WorkspaceApi["toggl
         return applyToolMode(list, existing, zc, mode);
       }
       if (mode === "close") return list;
-      if (list.length >= MAX_WORKSPACE_WINDOWS) {
+      if (canvasFull(args, list)) {
         windowLimitReached = true;
         return list;
       }
@@ -868,7 +892,7 @@ function makeToolMutation(args: MutateArgs, mode: ToolMode): WorkspaceApi["toggl
       if (currentWins === undefined) outcome = "open";
       return [...list, window];
     });
-    if (windowLimitReached) args.onWindowLimitReached?.(MAX_WORKSPACE_WINDOWS);
+    if (windowLimitReached) args.onWindowLimitReached?.(openWindowCapacity(args));
     return outcome;
   };
 }

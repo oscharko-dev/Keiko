@@ -30,6 +30,7 @@ import {
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { guardedWorkspaceLifecycle } from "../workspace-write-guard.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import {
   expectActivityLogProof,
@@ -72,10 +73,10 @@ function fixture(
   now: () => number = Date.now,
   evidenceStore: EvidenceStore = capturingEvidenceStore(),
   instances = buildWorkspaceInstanceStoreOverDatabase(db),
+  pointer = buildActiveWorkspacePointerStoreOverDatabase(db),
 ): ReturnType<typeof withLocalCheckout> {
   const uiStore = createInMemoryUiStore();
   uiStore.createProject(registeredRoot, "local-checkout-fixture");
-  const pointer = buildActiveWorkspacePointerStoreOverDatabase(db);
   const managed = {
     list: (): readonly [] => [],
     listAll: (): readonly [] => [],
@@ -205,6 +206,23 @@ describe("local checkout selection", () => {
     ).toBe(true);
   });
 
+  it("reports a new binding when the checkout is selected on another branch, not on the same", () => {
+    const service = fixture();
+    let changes = 0;
+    service.onBindingChange(() => {
+      changes += 1;
+    });
+    service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    expect(changes).toBe(1);
+    service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    expect(changes).toBe(1);
+    const switched = service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+    expect(switched.instance.taskBranch).toBe("feature");
+    expect(changes).toBe(2);
+    service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+    expect(changes).toBe(2);
+  });
+
   it("switches the real checkout and restores a durable active binding", () => {
     const service = fixture();
     const selected = service.selectLocal({ root, branch: "feature", requestedBy: "test" });
@@ -219,7 +237,8 @@ describe("local checkout selection", () => {
   });
 
   it("refuses to switch the checkout while a runtime revert write runs, and switches once it ended", async () => {
-    const service = fixture();
+    const selectLocal = guardedWorkspaceLifecycle(fixture(), () => ({})).selectLocal;
+    if (selectLocal === undefined) throw new Error("Missing guarded Local selection");
     let enter: () => void = () => undefined;
     const entered = new Promise<void>((resolve) => {
       enter = resolve;
@@ -238,7 +257,7 @@ describe("local checkout selection", () => {
     setServerLogger(createServerLogger({ sink, level: "debug" }));
     try {
       expect(() =>
-        service.selectLocal({
+        selectLocal({
           root,
           branch: "feature",
           requestedBy: "test",
@@ -261,7 +280,7 @@ describe("local checkout selection", () => {
     await native;
 
     // Positive control: the same switch succeeds once no runtime write runs.
-    service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+    selectLocal({ root, branch: "feature", requestedBy: "test" });
     expect(git("branch", "--show-current")).toBe("feature");
   });
 
@@ -578,6 +597,64 @@ describe("local checkout selection", () => {
     expect(() => service.selectLocal({ root, branch: "missing", requestedBy: "test" })).toThrow();
     expect(git("branch", "--show-current")).toBe("main");
     expect(service.getActive()?.instance.workspaceId).toBe(original.instance.workspaceId);
+  });
+
+  it.each([
+    [
+      "peer selection deletion",
+      `CREATE TRIGGER refuse_peer_selection_delete
+       BEFORE DELETE ON task_workspace_slot_pointer
+       WHEN OLD.slot = 2
+       BEGIN SELECT RAISE(ABORT, 'fixture peer selection deletion failed'); END`,
+    ],
+    [
+      "transaction commit",
+      `CREATE TABLE deferred_peer_effect (
+         workspace_id TEXT REFERENCES task_workspace_instances(workspace_id)
+         DEFERRABLE INITIALLY DEFERRED
+       );
+       CREATE TRIGGER refuse_peer_selection_commit
+       AFTER DELETE ON task_workspace_slot_pointer
+       WHEN OLD.slot = 2
+       BEGIN INSERT INTO deferred_peer_effect VALUES ('missing-rollback-workspace'); END`,
+    ],
+  ])("rolls back the Local selection when %s fails", (_phase, trigger) => {
+    git("switch", "feature");
+    writeFileSync(join(root, "README.md"), "feature content\n");
+    git("add", "README.md");
+    git("commit", "-qm", "feature content");
+    git("switch", "main");
+    const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+    const primary = buildActiveWorkspacePointerStoreOverDatabase(db);
+    const selecting = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    const peer = buildActiveWorkspacePointerStoreOverDatabase(db, 2);
+    const service = fixture(
+      undefined,
+      root,
+      Date.now,
+      capturingEvidenceStore(),
+      instances,
+      selecting,
+    );
+    const { pointer } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    const { workspaceId, setAt: atIso } = pointer;
+    primary.set({ workspaceId, atIso, setBy: "primary" });
+    peer.set({ workspaceId, atIso, setBy: "peer" });
+    const pointers = [primary, selecting, peer];
+    const before = pointers.map((current) => current.get());
+    const beforeInstance = instances.getById(workspaceId);
+    const changed = vi.fn();
+    for (const current of pointers) current.onBindingChange(changed);
+    const head = git("rev-parse", "HEAD");
+    db.exec(trigger);
+
+    expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow();
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe("fixture\n");
+    expect(instances.getById(workspaceId)).toEqual(beforeInstance);
+    expect(pointers.map((current) => current.get())).toEqual(before);
+    expect(changed).not.toHaveBeenCalled();
   });
 
   it("rejects a conflicting branch switch and keeps local changes", () => {

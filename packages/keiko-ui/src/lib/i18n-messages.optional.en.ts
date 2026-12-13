@@ -1,6 +1,28 @@
 import { EN_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 export const OPTIONAL_WIDGET_EN_MESSAGES = {
   ...EN_AUTONOMY_MODE_LABELS,
+  "rail.openCount.chat": "{count} of {limit} chats open",
+  "rail.openCount.coding": "{count} of {limit} Coding Workbenches open",
+  "rail.openCount.full": "Limit reached",
+  "workspace.typeLimit.chat.titleOne": "1 chat is open",
+  "workspace.typeLimit.chat.title": "{count} chats are open",
+  "workspace.typeLimit.chat.body":
+    "Keiko keeps up to {limit} chats open at the same time. Close one and your new chat opens in its place. A closed chat stays in Chat History.",
+  "workspace.typeLimit.coding.titleOne": "1 Coding Workbench is open",
+  "workspace.typeLimit.coding.title": "{count} Coding Workbenches are open",
+  "workspace.typeLimit.coding.body":
+    "Keiko runs up to {limit} Coding Workbenches at the same time. Close a workbench whose task is done, then open the new one.",
+  "workspace.typeLimit.chat.overBody":
+    "Keiko now keeps up to {limit} chats open at the same time. Close {close} of them, then open your new chat. A closed chat stays in Chat History.",
+  "workspace.typeLimit.coding.overBody":
+    "Keiko now runs up to {limit} Coding Workbenches at the same time. Close {close} workbenches whose tasks are done, then open the new one.",
+  "workspace.typeLimit.list": "Open windows of this kind",
+  "workspace.typeLimit.untitled": "{type} {index}",
+  "workspace.typeLimit.show": "Show",
+  "workspace.typeLimit.showNamed": "Show {title}",
+  "workspace.typeLimit.replace": "Close and open new",
+  "workspace.typeLimit.replaceNamed": "Close {title} and open the new chat",
+  "workspace.typeLimit.dismiss": "Not now",
   "atlassianConnectors.action.unlock-user-anonymization": "Request Jira anonymization unlock",
   "chat.jira.accountWrite.executingNode": "Observed task owner node",
   "chat.jira.accountWrite.unlockScope":
@@ -5432,6 +5454,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Your next message can be sent when this response is complete, or cancel the response first.",
   "chat.send.statusQueued": "Submitting your message…",
   "chat.send.statusContacting": "Preparing response…",
+  "chat.send.statusWaitingForConnection":
+    "Waiting for a free connection. Other chats and Workbenches are answering right now; this answer starts as soon as one finishes.",
   "chat.send.statusAwaitingDecision": "Waiting for your decision",
   "chat.send.statusStreaming": "Receiving response…",
   "chat.send.statusCancelled": "Response cancelled.",
@@ -7188,6 +7212,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "workspaceTrust.settings.description":
     "Review or revoke the execution trust assigned to registered workspace roots.",
   "workspaceTrust.settings.open": "Open Workspace Trust",
+  "modelSpeed.level.fast": "Fast",
+  "modelSpeed.level.moderate": "Moderate",
+  "modelSpeed.level.slow": "Slow",
+  "modelSpeed.rate": "{rate} tok/s",
+  "modelSpeed.details": "Model speed: {level}, about {rate} tokens per second.",
+  "modelSpeed.detailsWithFirst":
+    "Model speed: {level}, about {rate} tokens per second. First text after {firstToken}.",
+  "modelWait.slow": "The model is answering slowly right now. Keiko keeps waiting.",
+  "modelWait.retrying": "The model service is busy right now. Keiko keeps trying.",
+  "modelWait.elapsed": "waiting {elapsed}",
+  "modelWait.tool": "{tool} is still answering. Keiko keeps waiting.",
 } as const;
 
 export type OptionalWidgetMessageKey = keyof typeof OPTIONAL_WIDGET_EN_MESSAGES;

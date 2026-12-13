@@ -77,6 +77,7 @@ export async function createChatToolTurn(
   const mcp = await deps.mcpChatCatalog?.get(
     correlationIdOrUnknown(correlationId),
     chat.mcpServers,
+    signal,
   );
   return mcp === undefined
     ? createJiraChatToolTurn(turnDeps, modelId, message, signal, correlationId, (context) =>
@@ -135,6 +136,7 @@ async function createUnboundChatToolTurn(
   const mcp = await deps.mcpChatCatalog?.get(
     correlationIdOrUnknown(correlationId),
     chat?.mcpServers,
+    signal,
   );
   return mcp === undefined
     ? createKnowledgeChatToolTurn(deps, modelId, message, signal, correlationId)

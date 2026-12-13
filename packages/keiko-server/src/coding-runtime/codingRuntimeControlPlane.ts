@@ -2,6 +2,7 @@ import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import { CodingScheduledWakes, type ScheduledWakeHost } from "./codingScheduledWakes.js";
 import type { RetainedSessionStore } from "./opencodeSessionRetention.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import type { UiStore } from "../store/types.js";
 import type {
   CodingWorkbenchMode,
@@ -47,6 +48,7 @@ import type { CodingRuntimeIssueIntake } from "./codingRuntimeIssueIntake.js";
 import type { CodingRuntimeEditOutcomeObserver } from "./codingToolFacadePorts.js";
 import type { CodingSafeActivityRunScope } from "./codingSafeActivityRunDirectory.js";
 import type { SemanticSearchProvider } from "@oscharko-dev/keiko-workspace";
+import { workbenchCheckoutHeld } from "../workbench-checkout.js";
 
 /**
  * One opened repository semantic index, and the handle that closes it again (#3416). Structurally
@@ -226,6 +228,9 @@ export interface CodingRuntimeControlPlaneInput {
   readonly claimContinuingTask?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["claimContinuingTask"];
+  readonly claimRecoveryRetry?: Parameters<
+    typeof createCodingRuntimeOrchestrator
+  >[0]["claimRecoveryRetry"];
   readonly reserveStartingWorkspace?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["reserveStartingWorkspace"];
@@ -256,10 +261,17 @@ export interface CodingRuntimeControlPlaneInput {
    */
   readonly workbenchSlot?: number | undefined;
   /**
-   * The tasks further Workbenches hold live (slot 0 only): a scheduled wake never starts one of
-   * them here, which would run one task in two Workbenches at once.
+   * The tasks the other Workbenches hold live or are starting: neither a start nor slot 0's
+   * scheduled wake begins one of them here, which would run one task in two Workbenches at once.
    */
   readonly liveTaskIdsElsewhere?: (() => readonly string[]) | undefined;
+  /**
+   * The live schedule rows of the other Workbench whose run holds the task (live or for undo);
+   * `undefined` when none does. Slot 0's schedule listing reads them, so a task held elsewhere never
+   * shows the older retained copy.
+   */
+  readonly liveSchedulesElsewhere?:
+    ((taskId: string) => readonly RetainedSchedule[] | undefined) | undefined;
 }
 
 export interface CodingRuntimeControlPlane {
@@ -368,10 +380,25 @@ export function wakeHostBesideOtherWorkbenches(
   input: CodingRuntimeControlPlaneInput,
 ): ScheduledWakeHost {
   const elsewhere = input.liveTaskIdsElsewhere;
-  if (elsewhere === undefined) return own;
+  const schedulesElsewhere = input.liveSchedulesElsewhere;
+  if (elsewhere === undefined && schedulesElsewhere === undefined) return own;
+  // The holding run's live rows, in whichever Workbench holds the task; the retained copy only
+  // when no run holds it. Wakes still start from slot 0 alone.
+  const liveSchedules =
+    schedulesElsewhere === undefined
+      ? own.liveSchedules
+      : (taskId: string): readonly RetainedSchedule[] | undefined =>
+          own.liveSchedules?.(taskId) ?? schedulesElsewhere(taskId);
   return {
     ...own,
-    taskAdmitted: (taskId): boolean => own.taskAdmitted(taskId) && !elsewhere().includes(taskId),
+    liveSchedules,
+    ...(elsewhere === undefined
+      ? {}
+      : {
+          taskAdmitted: (taskId: string): boolean =>
+            own.taskAdmitted(taskId) && !elsewhere().includes(taskId),
+          taskHeldElsewhere: (taskId: string): boolean => elsewhere().includes(taskId),
+        }),
   };
 }
 
@@ -432,6 +459,7 @@ function createControlPlaneOrchestrator(
     eventHub,
     snapshots: input.snapshots,
     claimContinuingTask: input.claimContinuingTask,
+    claimRecoveryRetry: input.claimRecoveryRetry,
     reserveStartingWorkspace: input.reserveStartingWorkspace,
     isDetachedRecovery: input.isDetachedRecovery,
     evidence: input.evidence,
@@ -463,7 +491,27 @@ function createControlPlaneOrchestrator(
     ...hostRunFacts(input.runtimeHost),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
     ...(input.activityLog ? { activityLog: input.activityLog } : {}),
+    ...parallelWorkbenchGuards(input),
   });
+}
+
+// What keeps parallel Workbenches apart: one task in one Workbench, no start during a branch switch.
+function parallelWorkbenchGuards(
+  input: CodingRuntimeControlPlaneInput,
+): Pick<
+  Parameters<typeof createCodingRuntimeOrchestrator>[0],
+  "taskHeldElsewhere" | "checkoutHeld"
+> {
+  return {
+    taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
+    checkoutHeld: workbenchCheckoutHeld,
+  };
+}
+
+function taskHeldElsewhereOf(
+  elsewhere: (() => readonly string[]) | undefined,
+): ((taskId: string) => boolean) | undefined {
+  return elsewhere === undefined ? undefined : (taskId): boolean => elsewhere().includes(taskId);
 }
 
 /**

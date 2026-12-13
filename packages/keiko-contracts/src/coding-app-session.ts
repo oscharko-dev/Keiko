@@ -97,8 +97,24 @@ export const CODING_APP_SESSION_CHANNEL_MAX_UTF8_BYTES = 64 * 1_024;
 export const CODING_APP_SESSION_LAUNCHER_SECRET_ENV = "KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET";
 /** Minimum launcher-secret length before the server-side pairing port resolves (fail-closed). */
 export const CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS = 32;
-/** Maximum launcher-secret length a process accepts from its launcher channel. */
-export const CODING_APP_SESSION_LAUNCHER_SECRET_MAX_CHARS = 512;
+/** Maximum launcher-secret size, in UTF-8 bytes, on every channel and at both ends. */
+export const CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES = 512;
+
+/**
+ * The launcher pairing secret as both the launcher that signs with it and the process that verifies
+ * with it accept it: surrounding whitespace removed, at least the minimum number of characters and
+ * at most the maximum number of UTF-8 bytes. Any other value is `undefined` (fail closed). Both ends
+ * apply this one rule, so no transport verifies a value other than the one the launcher signed
+ * with (#4673).
+ */
+export function acceptedCodingAppSessionLauncherSecret(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const secret = value.trim();
+  if (secret.length < CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS) return undefined;
+  return new TextEncoder().encode(secret).byteLength <= CODING_APP_SESSION_LAUNCHER_SECRET_MAX_BYTES
+    ? secret
+    : undefined;
+}
 /**
  * Names how a launcher hands the pairing secret to the process it starts. Production launchers set
  * it to `stdin` and write the secret to the child's standard input instead of its environment:

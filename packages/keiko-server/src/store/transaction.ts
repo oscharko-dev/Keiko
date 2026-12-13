@@ -22,14 +22,15 @@ export function afterCommit(db: DatabaseSync, effect: () => void): void {
 /** Keep nested store operations in the caller's atomic write without committing its transaction. */
 export function withImmediateTransaction<T>(db: DatabaseSync, operation: () => T): T {
   const nested = db.isTransaction;
+  const pendingCount = afterOutermostCommit.get(db)?.length ?? 0;
   db.exec(nested ? "SAVEPOINT keiko_store_write" : "BEGIN IMMEDIATE");
+  let result: T;
   try {
-    const result = operation();
+    result = operation();
     db.exec(nested ? "RELEASE keiko_store_write" : "COMMIT");
-    if (!nested) runAfterCommit(db);
-    return result;
   } catch (error) {
     if (nested) {
+      afterOutermostCommit.get(db)?.splice(pendingCount);
       db.exec("ROLLBACK TO keiko_store_write");
       db.exec("RELEASE keiko_store_write");
     } else {
@@ -38,6 +39,8 @@ export function withImmediateTransaction<T>(db: DatabaseSync, operation: () => T
     }
     throw error;
   }
+  if (!nested) runAfterCommit(db);
+  return result;
 }
 
 function runAfterCommit(db: DatabaseSync): void {

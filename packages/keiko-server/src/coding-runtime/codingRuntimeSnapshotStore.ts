@@ -178,7 +178,37 @@ export interface CodingRuntimeSnapshotTransition {
 }
 
 /** A continuation can also replace a separate acknowledged recovery in its chosen Workbench. */
-export type CodingRuntimeRecoveryReleases = string | readonly [string, string];
+export type CodingRuntimeRecoveryReleases =
+  | string
+  | readonly [string, string]
+  | { readonly retryPredecessorRunId: string; readonly additionalRunId?: string | undefined };
+
+export function codingRuntimeRecoveryReleaseIds(
+  releases: CodingRuntimeRecoveryReleases | undefined,
+): readonly string[] {
+  if (typeof releases === "string") return [releases];
+  if (releases === undefined) return [];
+  if (!("retryPredecessorRunId" in releases)) return releases;
+  const { retryPredecessorRunId, additionalRunId } = releases;
+  return additionalRunId === undefined
+    ? [retryPredecessorRunId]
+    : [additionalRunId, retryPredecessorRunId];
+}
+
+export function requiredRetryPredecessor(
+  releases: CodingRuntimeRecoveryReleases | undefined,
+): string | undefined {
+  return typeof releases === "object" && "retryPredecessorRunId" in releases
+    ? releases.retryPredecessorRunId
+    : undefined;
+}
+
+export class CodingRuntimeRetryConflict extends Error {
+  constructor() {
+    super("retry predecessor recovery was no longer releasable");
+    this.name = "CodingRuntimeRetryConflict";
+  }
+}
 
 type HistoricalDraftScope = Pick<
   CodingRuntimeSnapshot,
@@ -422,9 +452,14 @@ export function createCodingRuntimeRunStore(
 
   const one = (runId: string): CodingRuntimeSnapshot | undefined =>
     map(get.get(runId) as Row | undefined);
-  const releaseAcknowledged = (runId: string, releasedAt: string): void => {
-    if (releaseRecovery.run(releasedAt, releasedAt, runId).changes !== 1)
-      throw new Error("acknowledged recovery runtime snapshot was not found");
+  const releaseAcknowledged = (
+    runId: string,
+    releasedAt: string,
+    requiredForRetry = false,
+  ): void => {
+    if (releaseRecovery.run(releasedAt, releasedAt, runId).changes === 1) return;
+    if (requiredForRetry) throw new CodingRuntimeRetryConflict();
+    throw new Error("acknowledged recovery runtime snapshot was not found");
   };
   const settlePredecessor = (runId: string, settledAt: string): void => {
     const predecessor = one(runId);
@@ -437,8 +472,13 @@ export function createCodingRuntimeRunStore(
     releases: CodingRuntimeRecoveryReleases | undefined,
     releasedAt: string,
   ): void => {
-    const runIds = typeof releases === "string" ? [releases] : (releases ?? []);
-    for (const runId of runIds) {
+    const retryPredecessor = requiredRetryPredecessor(releases);
+    for (const runId of codingRuntimeRecoveryReleaseIds(releases)) {
+      if (runId === retryPredecessor) {
+        // A named Retry must win the release in the same transaction that inserts its successor.
+        releaseAcknowledged(runId, releasedAt, true);
+        continue;
+      }
       const recovery = one(runId);
       if (recovery?.state !== "recovery-required" || recovery.recoveryAcknowledgedAt === undefined)
         throw new Error("acknowledged recovery runtime snapshot was not found");

@@ -2,6 +2,28 @@ import { DE_AUTONOMY_MODE_LABELS } from "@/lib/autonomy-mode-labels";
 import type { OptionalWidgetMessageCatalog } from "./i18n-messages.optional.en";
 export const OPTIONAL_WIDGET_DE_MESSAGES = {
   ...DE_AUTONOMY_MODE_LABELS,
+  "rail.openCount.chat": "{count} von {limit} Chats offen",
+  "rail.openCount.coding": "{count} von {limit} Coding Workbenches offen",
+  "rail.openCount.full": "Limit erreicht",
+  "workspace.typeLimit.chat.titleOne": "1 Chat ist geöffnet",
+  "workspace.typeLimit.chat.title": "{count} Chats sind geöffnet",
+  "workspace.typeLimit.chat.body":
+    "Keiko hält bis zu {limit} Chats gleichzeitig offen. Schließe einen, dann öffnet sich dein neuer Chat an seiner Stelle. Ein geschlossener Chat bleibt im Chatverlauf.",
+  "workspace.typeLimit.coding.titleOne": "1 Coding Workbench ist geöffnet",
+  "workspace.typeLimit.coding.title": "{count} Coding Workbenches sind geöffnet",
+  "workspace.typeLimit.coding.body":
+    "Keiko führt bis zu {limit} Coding Workbenches gleichzeitig aus. Schließe eine Workbench, deren Aufgabe erledigt ist, und öffne dann die neue.",
+  "workspace.typeLimit.chat.overBody":
+    "Keiko hält jetzt bis zu {limit} Chats gleichzeitig offen. Schließe {close} davon, dann öffne deinen neuen Chat. Ein geschlossener Chat bleibt im Chatverlauf.",
+  "workspace.typeLimit.coding.overBody":
+    "Keiko führt jetzt bis zu {limit} Coding Workbenches gleichzeitig aus. Schließe {close} Workbenches, deren Aufgabe erledigt ist, und öffne dann die neue.",
+  "workspace.typeLimit.list": "Geöffnete Fenster dieser Art",
+  "workspace.typeLimit.untitled": "{type} {index}",
+  "workspace.typeLimit.show": "Anzeigen",
+  "workspace.typeLimit.showNamed": "{title} anzeigen",
+  "workspace.typeLimit.replace": "Schließen und neu öffnen",
+  "workspace.typeLimit.replaceNamed": "{title} schließen und den neuen Chat öffnen",
+  "workspace.typeLimit.dismiss": "Jetzt nicht",
   "atlassianConnectors.action.unlock-user-anonymization":
     "Entsperren der Jira-Anonymisierung anfordern",
   "chat.jira.accountWrite.executingNode": "Beobachteter Eigentümerknoten des Auftrags",
@@ -5708,6 +5730,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Deine nächste Nachricht kann gesendet werden, sobald diese Antwort fertig ist – oder brich die Antwort zuerst ab.",
   "chat.send.statusQueued": "Nachricht wird gesendet…",
   "chat.send.statusContacting": "Antwort wird vorbereitet…",
+  "chat.send.statusWaitingForConnection":
+    "Wartet auf eine freie Verbindung. Andere Chats und Workbenches antworten gerade; diese Antwort beginnt, sobald eine davon fertig ist.",
   "chat.send.statusAwaitingDecision": "Deine Entscheidung steht aus",
   "chat.send.statusStreaming": "Antwort wird empfangen…",
   "chat.send.statusCancelled": "Antwort abgebrochen.",
@@ -7543,4 +7567,15 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "workspaceTrust.settings.description":
     "Prüfen oder widerrufen Sie das Ausführungsvertrauen registrierter Arbeitsbereichswurzeln.",
   "workspaceTrust.settings.open": "Arbeitsbereichsvertrauen öffnen",
+  "modelSpeed.level.fast": "Zügig",
+  "modelSpeed.level.moderate": "Mäßig",
+  "modelSpeed.level.slow": "Langsam",
+  "modelSpeed.rate": "{rate} Token/s",
+  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
+  "modelSpeed.detailsWithFirst":
+    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erster Text nach {firstToken}.",
+  "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
+  "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
+  "modelWait.elapsed": "wartet seit {elapsed}",
+  "modelWait.tool": "{tool} antwortet noch. Keiko wartet weiter.",
 } satisfies OptionalWidgetMessageCatalog;

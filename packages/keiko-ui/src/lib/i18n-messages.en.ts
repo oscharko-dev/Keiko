@@ -693,19 +693,6 @@ export const EN_MESSAGES = {
   "select.placeholder": "Select an option",
   "workspace.empty.newChat": "Start a new chat",
   "workspace.notice.dismiss": "Dismiss workspace notice",
-  "workspace.typeLimit.chat.title": "{limit} chats are open",
-  "workspace.typeLimit.chat.body":
-    "Keiko keeps up to {limit} chats open at the same time. Close one and your new chat opens in its place. A closed chat stays in Chat History.",
-  "workspace.typeLimit.coding.title": "{limit} Coding Workbenches are open",
-  "workspace.typeLimit.coding.body":
-    "Keiko runs up to {limit} Coding Workbenches at the same time. Close a workbench whose task is done, then open the new one.",
-  "workspace.typeLimit.list": "Open windows of this kind",
-  "workspace.typeLimit.untitled": "{type} {index}",
-  "workspace.typeLimit.show": "Show",
-  "workspace.typeLimit.showNamed": "Show {title}",
-  "workspace.typeLimit.replace": "Close and open new",
-  "workspace.typeLimit.replaceNamed": "Close {title} and open the new chat",
-  "workspace.typeLimit.dismiss": "Not now",
   "workspace.windowLimitReached":
     "The workspace already has {limit} open windows. Close a window and try again.",
   "workspace.empty.description": "Empty workspace. Open a window to start working.",

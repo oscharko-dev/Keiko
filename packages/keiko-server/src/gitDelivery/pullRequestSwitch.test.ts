@@ -9,6 +9,11 @@ import {
 } from "../../../../tests/support/buffered-server-log.js";
 import type { GitProcessResult } from "../gitRoutes.js";
 import { HumanWriteGateTimeoutError } from "../coding-runtime/nativeWriteGate.js";
+import {
+  holdWorkbenchCheckout,
+  registerWorkbenchRunCheckouts,
+  workbenchCheckoutHeld,
+} from "../workbench-checkout.js";
 import { PULL_REQUEST_SWITCH_TIMEOUT_MS, switchToPullRequestBranch } from "./pullRequestSwitch.js";
 
 const gate = vi.hoisted(() => ({ refuse: false }));
@@ -219,5 +224,48 @@ describe("the pull request switch", () => {
       SHA,
     ]);
     expect(HumanWriteGateTimeoutError).toBeDefined();
+  });
+});
+
+// Parallel Coding Workbenches (owner decision 2026-12-12) may share this checkout: the switch moves
+// its HEAD, so it runs under the one shared-checkout claim.
+describe("the pull request switch and the shared checkout", () => {
+  it("is refused as a conflict, without running Git, while another branch change holds it", async () => {
+    const release = holdWorkbenchCheckout("/work/repository");
+    const run = vi.fn(() => Promise.resolve(git({})));
+    try {
+      const result = await switchToPullRequestBranch(request(run));
+      expect(result).toEqual({ outcome: "failed", reason: "conflict" });
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      release?.();
+    }
+  });
+
+  it("is refused as a conflict while a Workbench's run uses the checkout", async () => {
+    const unregister = registerWorkbenchRunCheckouts(
+      (candidate) => candidate === "/work/repository",
+    );
+    const run = vi.fn(() => Promise.resolve(git({})));
+    try {
+      const result = await switchToPullRequestBranch(request(run));
+      expect(result).toEqual({ outcome: "failed", reason: "conflict" });
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
+  });
+
+  it("holds the claim while Git runs and gives it back afterwards", async () => {
+    let heldDuringRun = false;
+    const result = await switchToPullRequestBranch(
+      request(() => {
+        heldDuringRun = workbenchCheckoutHeld("/work/repository");
+        return Promise.resolve(git({}));
+      }),
+    );
+    expect(result).toEqual({ outcome: "completed" });
+    expect(heldDuringRun).toBe(true);
+    expect(workbenchCheckoutHeld("/work/repository")).toBe(false);
   });
 });

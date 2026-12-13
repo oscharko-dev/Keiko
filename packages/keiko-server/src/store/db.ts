@@ -20,7 +20,10 @@ import { isolateCodingHistory } from "./codingHistoryIsolation.js";
 
 import { DatabaseSync } from "node:sqlite";
 import { createCodingHistoryStore } from "./codingHistory.js";
-import { detachWorkspaceSelectionsForRepository } from "../task-workspace/active-store.js";
+import {
+  detachWorkspaceSelectionsForRepository,
+  publishWorkspacePointerChanges,
+} from "../task-workspace/active-store.js";
 import { existsSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -540,6 +543,7 @@ function deleteProjectRecord(
     db.exec("ROLLBACK");
     throw error;
   }
+  if (cleanup?.ownsTaskWorkspaceRepositoryRoot !== undefined) publishWorkspacePointerChanges(db);
   afterDelete?.();
 }
 

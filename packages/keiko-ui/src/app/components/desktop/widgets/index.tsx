@@ -1,4 +1,5 @@
 import dynamic from "next/dynamic";
+import { clientOnlyComponent } from "@/lib/client-only-component";
 import { isManagedTaskWorktreePath } from "../windows/managedTaskWorktreePath";
 import { gitObjectId } from "./gitObjectId";
 import { useEffect, useMemo, type ReactNode } from "react";
@@ -98,10 +99,6 @@ const UpdateWindow = dynamic(
 );
 const FilesWindowSessionHost = dynamic(
   () => import("./SelectionAwareWorkspaceHosts").then((mod) => mod.FilesWindowSessionHost),
-  { ssr: false, loading: windowChunkFallback },
-);
-const EditorWindowSessionHost = dynamic(
-  () => import("./SelectionAwareWorkspaceHosts").then((mod) => mod.EditorWindowSessionHost),
   { ssr: false, loading: windowChunkFallback },
 );
 const BrowserWidget = dynamic(
@@ -205,6 +202,13 @@ const MemoriaVivaWindow = dynamic(
 const ConnectorGraph = dynamic(
   () => import("../../../local-knowledge/connector-graph").then((mod) => mod.ConnectorGraph),
   { ssr: false, loading: windowChunkFallback },
+);
+
+// The editor open path renders without Suspense so an opening file never waits out React's
+// Suspense reveal throttle (D12 B4, #4673).
+const EditorWindowSessionHost = clientOnlyComponent(
+  () => import("./SelectionAwareWorkspaceHosts").then((mod) => mod.EditorWindowSessionHost),
+  { loading: windowChunkFallback },
 );
 
 function str(cfg: Record<string, unknown>, key: string): string | undefined {

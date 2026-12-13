@@ -1149,7 +1149,14 @@ function createProxyLifecycle(req, res, onSettled = () => undefined) {
     bindResponse: (value) => {
       upstreamResponse = value;
       value.once("end", settle);
-      value.once("aborted", abort);
+      // An upstream that disconnects before its end (the BFF ends an event stream when the browser
+      // session ends) also ends the browser-facing response, so the client reconnects instead of
+      // waiting on a stream that will never finish (#4673).
+      value.once("close", () => {
+        if (value.complete) return;
+        abort();
+        if (!res.writableEnded) res.destroy();
+      });
     },
     settle,
   };

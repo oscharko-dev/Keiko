@@ -16,9 +16,10 @@ import { runSyncExecute } from "../gitDelivery/syncExecution.js";
 import type { VerifiedCommitRunContext } from "../gitDelivery/verifiedCommitTypes.js";
 import { foreignOriginDigest } from "../gitDelivery/verifiedRepositoryIdentity.js";
 import { createInMemoryUiStore } from "../store/index.js";
-import type { BoundWorkspaceView } from "../task-workspace/types.js";
+import type { BoundWorkspaceView, WorkspaceLifecycleService } from "../task-workspace/types.js";
 import { withLocalCheckout } from "../task-workspace/local-checkout.js";
 import { createFunctionalTaskWorkspaceOwners } from "../test-support/functional-task-workspace.js";
+import { guardedWorkspaceLifecycle } from "../workspace-write-guard.js";
 import { createCodingRunAdmission, type CodingRunAdmission } from "./codingRunAdmission.js";
 import {
   createCodingRuntimeRunStore,
@@ -134,7 +135,7 @@ function createFixtureRun(
 
 interface CheckoutFixture {
   readonly workspace: BoundWorkspaceView;
-  readonly lifecycle: ReturnType<typeof withLocalCheckout>;
+  readonly lifecycle: WorkspaceLifecycleService;
   readonly ledger: CodingRuntimeRunStore;
 }
 
@@ -142,7 +143,6 @@ function localCheckout(
   root: string,
   managedRoot: string,
   evidenceStore: EvidenceStore,
-  admission: CodingRunAdmission,
 ): CheckoutFixture {
   mkdirSync(managedRoot);
   const workspaceOwners = createFunctionalTaskWorkspaceOwners(managedRoot, evidenceStore);
@@ -152,7 +152,7 @@ function localCheckout(
   const ledger = createCodingRuntimeRunStore(workspaceOwners.db);
   const projects = createInMemoryUiStore();
   projects.createProject(root, "journey");
-  const lifecycle = withLocalCheckout(
+  const local = withLocalCheckout(
     workspaceOwners.lifecycle,
     workspaceOwners.activePointerStore,
     projects,
@@ -161,10 +161,12 @@ function localCheckout(
       evidenceStore,
       redactString: (value): string => value,
       now: Date.now,
-      branchChangeInProgress: admission.branchChangeInProgress,
     },
   );
-  const workspace = lifecycle.selectLocal({ root, branch: "codex/task", requestedBy: "fixture" });
+  const lifecycle = guardedWorkspaceLifecycle(local, () => ({}));
+  const { selectLocal } = lifecycle;
+  if (selectLocal === undefined) throw new Error("Local selection is unavailable");
+  const workspace = selectLocal({ root, branch: "codex/task", requestedBy: "fixture" });
   return { workspace, lifecycle, ledger };
 }
 
@@ -277,7 +279,6 @@ function fixture(): Fixture {
     root,
     managedTaskWorkspaceRoot,
     evidenceStore,
-    admission,
   );
   const syncHeads = createGovernedSyncHeads();
   const authority: ProductionWorkspaceAuthorityInput = {

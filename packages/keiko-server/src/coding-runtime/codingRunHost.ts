@@ -17,7 +17,10 @@ import type {
 } from "./codingRuntimeEventHub.js";
 import type { CodingRuntimeInboxItems } from "./codingRuntimeInbox.js";
 import type { CodingRuntimeStartupObservation } from "./codingRuntimeManager.js";
-import type { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
+import type {
+  CodingRetainedRunRecords,
+  CodingRuntimeOrchestrator,
+} from "./codingRuntimeOrchestrator.js";
 import type {
   CodingRuntimeAdmissionAuthority,
   CodingRuntimeOrchestratorResult,
@@ -133,6 +136,98 @@ export interface CodingRunEvents {
 export interface CodingRunHost {
   readonly operations: CodingRunOperations;
   readonly events: CodingRunEvents;
+}
+
+interface RetainedCodingRunOperationsInput {
+  readonly runId: string;
+  readonly read: () => CodingRuntimeSnapshot | undefined;
+  readonly records: CodingRetainedRunRecords;
+  readonly retry: CodingRunOperations["retry"];
+  readonly purge?: ((runId: string) => void) | undefined;
+}
+
+const ACTOR_REQUIRED = { ok: false, failureCode: "invalid-intent" } as const;
+const unavailableRunMutation = (): Promise<typeof ACTOR_REQUIRED> =>
+  Promise.resolve(ACTOR_REQUIRED);
+const noActorRead = (): Promise<undefined> => Promise.resolve(undefined);
+const noActorProjection = (): undefined => undefined;
+
+const unavailableWithoutActor = {
+  start: (): Promise<CodingRuntimeStartResult> =>
+    Promise.resolve({ ok: false, failureCode: "runtime-unavailable" }),
+  decideApproval: unavailableRunMutation,
+  pause: unavailableRunMutation,
+  resume: unavailableRunMutation,
+  revokeResearch: unavailableRunMutation,
+  submitFollowUp: unavailableRunMutation,
+  submitRevert: unavailableRunMutation,
+  submitInboxAction: unavailableRunMutation,
+  listInbox: noActorRead,
+  revertState: noActorRead,
+  listCommands: noActorRead,
+  listMentions: noActorRead,
+  listMcpServers: noActorRead,
+  startMcpAuthorization: (): Promise<CodingWorkbenchMcpAuthorizationStart> =>
+    Promise.resolve({ outcome: "refused", reason: "unavailable" }),
+  mcpAuthorizationStatus: (): Promise<CodingWorkbenchMcpAuthorizationState> =>
+    Promise.resolve("unavailable"),
+  listQuestions: unavailableRunMutation,
+  answerQuestion: unavailableRunMutation,
+  rejectQuestion: unavailableRunMutation,
+  pendingResearchAsk: noActorProjection,
+  researchGrant: noActorProjection,
+  approvedSkills: noActorProjection,
+  pendingApprovalReview: noActorProjection,
+} satisfies Partial<CodingRunOperations>;
+
+/** The exact durable run remains readable after its actor retires. Live operations stay closed. */
+export function retainedCodingRunOperations({
+  runId,
+  read,
+  records,
+  retry,
+  purge,
+}: RetainedCodingRunOperationsInput): CodingRunOperations {
+  const recordFor = (requestedId: string): CodingRuntimeSnapshot | undefined => {
+    const record = requestedId === runId ? read() : undefined;
+    return record?.runId === runId ? record : undefined;
+  };
+  const end =
+    (kind: "stop" | "takeover"): RunMutation =>
+    (requestedId, input) => {
+      const record = recordFor(requestedId);
+      return Promise.resolve(
+        record === undefined ? ACTOR_REQUIRED : records.end(record, kind, input, purge),
+      );
+    };
+  return {
+    ...unavailableWithoutActor,
+    status: records.idle,
+    getSnapshot: (requestedId): CodingWorkbenchRuntimeSnapshot | undefined => {
+      const record = recordFor(requestedId);
+      return record === undefined ? undefined : records.snapshot(record);
+    },
+    retry: (...invocation) =>
+      recordFor(invocation[0]) === undefined ? unavailableRunMutation() : retry(...invocation),
+    acknowledgeRecovery: (requestedId, input): Promise<CodingRuntimeOrchestratorResult> => {
+      const record = recordFor(requestedId);
+      return Promise.resolve(
+        record === undefined ? ACTOR_REQUIRED : records.acknowledgeRecovery(record, input),
+      );
+    },
+    reviewDescriptionDraft: (
+      requestedId,
+      proposalId,
+      snapshotDigest,
+    ): PrDescriptionDraftPreview | undefined => {
+      const record = recordFor(requestedId);
+      return record === undefined
+        ? undefined
+        : records.reviewDescriptionDraft(record, proposalId, snapshotDigest);
+    },
+    stop: end("stop"),
+    takeover: end("takeover"),
+  };
 }
 
 /** One authoritative lookup for run-scoped transport and local runtime consumers. */

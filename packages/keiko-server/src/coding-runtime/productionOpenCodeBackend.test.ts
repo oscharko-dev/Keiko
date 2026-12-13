@@ -1780,6 +1780,27 @@ describe("production native retry projection", () => {
     }
   });
 
+  it("publishes the starting MCP server count of an armed run as a valid body-free runtime event", async () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-native-mcp-starting-"));
+    try {
+      const f = retryActivityFixture(root);
+      f.activity.observeStartingMcpServers?.(1);
+      expect(f.events).toEqual([]);
+      f.activity.arm();
+      f.activity.observeStartingMcpServers?.(2);
+      f.activity.observeStartingMcpServers?.(0);
+      expect(f.events).toMatchObject([
+        { kind: "native-mcp-starting-changed", startingMcpServerCount: 2 },
+        { kind: "native-mcp-starting-changed", startingMcpServerCount: 0 },
+      ]);
+      expect(new Set(f.events.map((event) => event.eventId)).size).toBe(2);
+      expect(f.events.every((event) => validateCodingWorkbenchRuntimeEvent(event).ok)).toBe(true);
+      await f.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("publishes the active subagent count as a valid body-free runtime event (U-52)", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-subagents-"));
     try {

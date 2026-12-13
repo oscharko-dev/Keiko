@@ -307,6 +307,10 @@ when the open Workbenches have no execution capacity. Retained schedule counters
 only when the retained entry identifies the same run as its producer.
 An acknowledged recovery stays addressable by run id and releases the workspace lifecycle guard.
 A Retry re-proves that run's workspace before launching its replacement.
+An explicit Retry can close an available Workbench lane's Undo window as part of admission.
+A scheduled continuation waits for the Undo window to end. Selection transactions publish binding
+changes after the workspace record and pointer are durable. A Local branch change invalidates
+other selections of the same workspace in that transaction.
 A retained Workbench PR description keeps its originating run's workspace proof and proposal
 state. Review and apply recheck the exact description grant and keep the existing approval binding.
 Grants for the same checkout and snapshot retain the producing run's mode and expiry independently.

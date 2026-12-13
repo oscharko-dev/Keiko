@@ -13,13 +13,12 @@ const WORK_IN = "Work in";
 async function openWorkbenchLauncher(page: Page): Promise<void> {
   const launcher = page.getByRole("button", { name: "Coding Workbench", exact: true });
   await expect(launcher).toBeVisible();
+  const heading = page.getByRole("heading", { name: "Coding Workbench", exact: true });
+  // The launcher opens one more Workbench per click, so it is clicked only while none is open.
   await expect(async () => {
-    if ((await launcher.getAttribute("aria-pressed")) !== "true") await launcher.click();
-    await expect(launcher).toHaveAttribute("aria-pressed", "true", { timeout: 2_000 });
+    if ((await heading.count()) === 0) await launcher.click();
+    await expect(heading).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "Coding Workbench", exact: true })).toBeVisible({
-    timeout: 15_000,
-  });
 }
 
 test("offers only a new worktree where the runtime confines no checkout @smoke", async ({
@@ -68,15 +67,20 @@ for (const refusal of [
       executionLocations: ["worktree"],
       startRefusalCode: refusal.code,
     });
+    // The draft store is shared with the other journeys of this server: typing starts only after
+    // the window's own first draft read settled, so a stored draft cannot land over the typed text.
+    const firstRead = page.waitForResponse((response) => isDraftResponse(response, "GET"));
     await fixture.open();
-    await page.getByLabel("Task instructions").fill("Investigate a failing test");
+    expect((await firstRead).status()).toBe(200);
+    const instructions = page.getByLabel("Task instructions");
+    await instructions.fill("Investigate a failing test");
     await page.getByRole("button", { name: "Start coding run" }).click();
 
     await expect(fixture.workbench.getByText(refusal.sentence)).toBeVisible();
     await expect(fixture.workbench.getByText(refusal.sentence)).toContainText(refusal.code);
     // The refusal comes before any run exists, and the typed task is kept for the corrected start.
     await expect(fixture.workbench).toHaveAttribute("data-state", "idle");
-    await expect(page.getByLabel("Task instructions")).toHaveValue("Investigate a failing test");
+    await expect(instructions).toHaveValue("Investigate a failing test");
     fixture.assertValidRequests();
   });
 }

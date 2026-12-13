@@ -1,7 +1,4 @@
 import { createHash } from "node:crypto";
-import { isNativeWorkspaceWriteRunning } from "../coding-runtime/nativeWriteGate.js";
-import type { ReserveCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
-import { recordWriteGateBusy } from "../coding-runtime/opencodeRevert.js";
 import type { TaskWorkspaceLifecycleState } from "@oscharko-dev/keiko-contracts";
 import { execFileSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
@@ -19,6 +16,7 @@ import type { UiStore } from "../store/types.js";
 import {
   readProductionWorkspaceGitState,
   readProductionWorkspaceHead,
+  type ProductionWorkspaceGitState,
 } from "../coding-runtime/productionWorkspaceHeadReader.js";
 import type { ActiveWorkspacePointerStore } from "./active-store.js";
 import { buildBinding } from "./binding.js";
@@ -46,16 +44,14 @@ import type { WorkspaceInstanceStore } from "./store.js";
 import type {
   ActiveWorkspaceView,
   BoundWorkspaceView,
+  LocalWorkspaceSelection,
   SetActiveWorkspaceRequest,
   TaskBranchAdmission,
   TaskBranchAdoption,
   WorkspaceLifecycleService,
 } from "./types.js";
 
-export interface LocalCheckoutEvidenceDeps extends WorkspaceSelectionEvidenceDeps {
-  readonly branchChangeInProgress?: ((workspaceRoot: string) => boolean) | undefined;
-  readonly reserveCheckout?: ReserveCodingCheckout | undefined;
-}
+export type LocalCheckoutEvidenceDeps = WorkspaceSelectionEvidenceDeps;
 
 const LOCAL_PREFIX = LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX;
 const GIT_TIMEOUT_MS = 5_000;
@@ -114,11 +110,17 @@ function gitOutput(
 
 // Never terminate a mutating switch because it exceeded a read command's buffer or deadline:
 // Git may have updated the index and worktree before moving HEAD. Suppress output entirely.
-function gitSwitch(root: string, branch: string): void {
+function gitSwitch(root: string, target: string, detached = false): void {
   const env = gitEnv();
   execFileSync(
     trustedGitExecutable(root, env),
-    trustedGitArgs(root, ["switch", "--quiet", "--no-guess", branch]),
+    trustedGitArgs(root, [
+      "switch",
+      "--quiet",
+      "--no-guess",
+      ...(detached ? ["--detach"] : []),
+      target,
+    ]),
     { env, timeout: 0, stdio: "ignore", windowsHide: true },
   );
 }
@@ -235,6 +237,23 @@ function gitDirectoryIdentity(root: string, gitdir: string): string {
   // directory by its filesystem ID. Windows can spell the same directory with a long path,
   // an 8.3 alias, or different casing between Git and Node's realpath implementation.
   return digest(`${root}\0${String(stat.dev)}\0${String(stat.ino)}`);
+}
+
+/** Proves the existing Local workspace ID and live branch without altering the checkout. */
+export function readLocalCheckoutBinding(
+  root: string,
+): { readonly workspaceId: string; readonly branch: string } | undefined {
+  try {
+    const state = readProductionWorkspaceGitState(root, root);
+    if (state?.branch === undefined) return undefined;
+    return {
+      workspaceId: `${LOCAL_PREFIX}${gitDirectoryIdentity(root, state.gitDir)}`,
+      branch: state.branch,
+    };
+  } catch {
+    // Checkout admission treats an unproved branch as a potential switch.
+    return undefined;
+  }
 }
 
 function localHead(root: string): string | undefined {
@@ -356,23 +375,26 @@ function requireAvailableBranchObjects(root: string, branch: string): void {
     );
 }
 
-function switchLocalBranch(request: LocalSelectionRequest): void {
-  const { root, branch, correlationId } = request;
-  if (currentBranch(root) === branch) return;
-  // The switch rewrites the worktree synchronously, so it cannot wait in the native-write gate: while
-  // a runtime revert write of this checkout is queued or running it refuses (retryable).
-  if (isNativeWorkspaceWriteRunning(root)) {
-    recordWriteGateBusy(undefined, correlationId);
-    throw new TaskWorkspaceError(
-      "BRANCH_CONFLICT",
-      "A Coding run is still writing these files. Try again in a moment.",
-    );
-  }
-  if (hasExecutableFilters(root))
-    throw new TaskWorkspaceError(
-      "BRANCH_CONFLICT",
-      "The checkout has executable Git filters; switch branches outside the Workbench.",
-    );
+function verifyLocalSelection(
+  store: UiStore,
+  { root, branch }: LocalWorkspaceSelection,
+  workspaceId: string | undefined,
+): void {
+  const identity = validatedLocalIdentity(store, root);
+  requireUnchangedWorkspaceIdentity(workspaceId, `${LOCAL_PREFIX}${identity}`);
+  requireLocalBranch(root, branch);
+  assertSwitchFiltersSafe(root, branch);
+}
+
+function switchLocalBranch(
+  request: LocalSelectionRequest,
+  prior: ProductionWorkspaceGitState,
+): void {
+  const { root, branch } = request;
+  assertSwitchFiltersSafe(root, branch);
+  const live = readProductionWorkspaceGitState(root, root);
+  if (live?.gitDir !== prior.gitDir || live.head !== prior.head || live.branch !== prior.branch)
+    throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout changed during selection.");
   try {
     gitSwitch(root, branch);
   } catch (error) {
@@ -381,6 +403,15 @@ function switchLocalBranch(request: LocalSelectionRequest): void {
       "Git could not switch this checkout to the selected branch.",
       [],
       { cause: error },
+    );
+  }
+}
+
+function assertSwitchFiltersSafe(root: string, branch: string): void {
+  if (currentBranch(root) !== branch && hasExecutableFilters(root)) {
+    throw new TaskWorkspaceError(
+      "BRANCH_CONFLICT",
+      "The checkout has executable Git filters; switch branches outside the Workbench.",
     );
   }
 }
@@ -461,38 +492,88 @@ function activateLocalCheckout(
   pointerStore: ActiveWorkspacePointerStore,
   getActive: (correlationId?: string) => ActiveWorkspaceView | undefined,
 ): ActiveWorkspaceView {
-  // An unborn branch has no tree to hydrate and nothing to switch to: the checkout already stands
-  // on it and its first commit is made through the verified-commit lane (#4491).
-  if (!isUnbornCurrentBranch(request.root, request.branch)) {
-    requireAvailableBranchObjects(request.root, request.branch);
-    switchLocalBranch(request);
-  }
-  const head = verifiedLocalHead(request.root, identity);
+  const { root, branch } = request;
+  const prior = readProductionWorkspaceGitState(root, root);
+  if (prior === undefined || gitDirectoryIdentity(root, prior.gitDir) !== identity)
+    throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout changed during selection.");
+  const head = localSelectionHead(root, branch, prior);
   const atIso = new Date().toISOString();
   const workspaceId = `${LOCAL_PREFIX}${identity}`;
   const previous = instances.getById(workspaceId);
-  if (previous !== undefined && previous.taskBranch !== request.branch)
-    pointerStore.clearPeerSelections?.(workspaceId);
-  instances.upsert(localInstance(request, identity, head, atIso, previous));
-  pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso });
-  const active = getActive(request.correlationId);
-  if (active === undefined)
-    throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout could not be verified.");
-  return active;
+  const rebinds = previous !== undefined && previous.taskBranch !== request.branch;
+  const effect = { switched: false };
+  try {
+    return pointerStore.transaction(() => {
+      instances.upsert(localInstance(request, identity, head, atIso, previous));
+      pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso, rebinds });
+      if (rebinds) pointerStore.clearPeerSelections?.(workspaceId);
+      if (prior.branch !== branch) {
+        switchLocalBranch(request, prior);
+        effect.switched = true;
+      }
+      const active = getActive(request.correlationId);
+      if (active?.instance.lastVerifiedHead !== head)
+        throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout could not be verified.");
+      return active;
+    });
+  } catch (error) {
+    if (effect.switched) restoreLocalSelection(root, identity, branch, head, prior, error);
+    throw error;
+  }
 }
 
-function reserveLocalBranchSwitch(
-  request: LocalSelectionRequest,
-  reserveCheckout: LocalCheckoutEvidenceDeps["reserveCheckout"],
-): ReturnType<ReserveCodingCheckout> {
-  if (reserveCheckout === undefined || currentBranch(request.root) === request.branch)
-    return undefined;
-  const release = reserveCheckout(request.root);
-  if (release !== undefined) return release;
-  throw new TaskWorkspaceError(
-    "RUN_ACTIVE",
-    "A coding run in another Workbench is still using this workspace.",
-  );
+function localSelectionHead(
+  root: string,
+  branch: string,
+  prior: ProductionWorkspaceGitState,
+): string {
+  // An unborn branch has no objects to hydrate, and the checkout already stands on it (#4491).
+  if (prior.headState !== "unborn" || prior.branch !== branch)
+    requireAvailableBranchObjects(root, branch);
+  return prior.branch === branch ? prior.head : localBranchHead(root, branch);
+}
+
+function localBranchHead(root: string, branch: string): string {
+  return git(root, "rev-parse", "--verify", `refs/heads/${branch}`);
+}
+
+function restoreLocalSelection(
+  root: string,
+  identity: string,
+  branch: string,
+  head: string,
+  prior: ProductionWorkspaceGitState,
+  selectionError: unknown,
+): void {
+  try {
+    const current = readProductionWorkspaceGitState(root, root);
+    if (current === undefined || gitDirectoryIdentity(root, current.gitDir) !== identity)
+      throw new Error("Checkout identity changed");
+    if (current.branch === prior.branch && current.head === prior.head) return;
+    if (current.branch !== branch || current.head !== head)
+      throw new Error("Checkout state changed");
+    restoreLocalHead(root, identity, prior);
+  } catch (cause) {
+    throw new TaskWorkspaceError(
+      "POINTER_DRIFT",
+      "The checkout could not safely return to its previous Git state. Review the checkout before selecting it again.",
+      [],
+      { cause: new AggregateError([selectionError, cause], "Local selection rollback failed") },
+    );
+  }
+}
+
+function restoreLocalHead(
+  root: string,
+  identity: string,
+  prior: ProductionWorkspaceGitState,
+): void {
+  if (prior.headState === "unborn") throw new Error("Original branch was unborn");
+  if (prior.branch !== undefined && localBranchHead(root, prior.branch) !== prior.head)
+    throw new Error("Original branch moved");
+  gitSwitch(root, prior.branch ?? prior.head, prior.branch === undefined);
+  if (verifiedLocalHead(root, identity) !== prior.head || currentBranch(root) !== prior.branch)
+    throw new Error("Original checkout could not be verified");
 }
 
 function selectLocalCheckout(
@@ -506,23 +587,12 @@ function selectLocalCheckout(
   const startedAt = deps.now();
   let identity = digest(request.root);
   let fromState: TaskWorkspaceLifecycleState | undefined;
-  let releaseCheckout: ReturnType<ReserveCodingCheckout>;
   try {
     identity = validatedLocalIdentity(store, request.root);
     requireUnchangedWorkspaceIdentity(request.expectedWorkspaceId, `${LOCAL_PREFIX}${identity}`);
     fromState = instances.getById(`${LOCAL_PREFIX}${identity}`)?.lifecycleState;
-    // Selecting the new branch before adoption would also overwrite the Local workspace's base.
-    if (deps.branchChangeInProgress?.(request.root) === true)
-      throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
     requireLocalBranch(request.root, request.branch);
-    releaseCheckout = reserveLocalBranchSwitch(request, deps.reserveCheckout);
-    const active = activateLocalCheckout(
-      { ...request, root: releaseCheckout?.canonicalRoot ?? request.root },
-      identity,
-      instances,
-      pointerStore,
-      getActive,
-    );
+    const active = activateLocalCheckout(request, identity, instances, pointerStore, getActive);
     recordLocalSelection(deps, request, identity, {
       startedAt,
       fromState,
@@ -541,8 +611,6 @@ function selectLocalCheckout(
           );
     recordLocalSelection(deps, request, identity, { startedAt, fromState, error });
     throw error;
-  } finally {
-    releaseCheckout?.();
   }
 }
 
@@ -587,30 +655,21 @@ function adoptLocalTaskBranch(
     throw new TaskWorkspaceError("BRANCH_CONFLICT", "The local checkout is not on the new branch.");
   const head = verifiedLocalHead(root, instance.gitdirIdentity);
   const atIso = new Date().toISOString();
-  pointerStore.clearPeerSelections?.(request.workspaceId);
-  instances.upsert({
-    ...instance,
-    taskBranch: request.branch,
-    baseBranch: request.baseBranch,
-    updatedAt: atIso,
-    lastVerifiedAt: atIso,
-    lastVerifiedHead: head,
+  return pointerStore.transaction(() => {
+    instances.upsert({
+      ...instance,
+      taskBranch: request.branch,
+      baseBranch: request.baseBranch,
+      updatedAt: atIso,
+      lastVerifiedAt: atIso,
+      lastVerifiedHead: head,
+    });
+    const workspace = getBoundWorkspace(request.workspaceId, request.correlationId);
+    if (workspace === undefined)
+      throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout could not be verified.");
+    pointerStore.clearPeerSelections?.(request.workspaceId);
+    return workspace;
   });
-  // The record goes back on its base branch with the checkout the caller restores, whether the
-  // adopted checkout reads as inactive or the read itself fails, so a run that rolled back can ask
-  // for its task branch again (#4170 review).
-  let workspace: BoundWorkspaceView | undefined;
-  try {
-    workspace = getBoundWorkspace(request.workspaceId, request.correlationId);
-  } catch (error) {
-    instances.upsert(instance);
-    throw error;
-  }
-  if (workspace === undefined) {
-    instances.upsert(instance);
-    throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout could not be verified.");
-  }
-  return workspace;
 }
 
 function logInvalidatedLocalWorkspace(
@@ -658,38 +717,28 @@ function setActiveWithLocal(
       "LOCK_CONTENTION",
       "Local checkouts do not acquire managed locks.",
     );
-  if (instance.workspaceKind === "folder") {
-    return Promise.resolve(
-      selectFolderWorkspace(
-        {
+  // The write guard's last check: nothing awaits between it and the in-place selection.
+  request.admit?.(
+    instance.workspaceKind === "folder"
+      ? { kind: "pointer" }
+      : {
+          kind: "local-checkout",
           root: instance.repositoryRoot,
-          requestedBy: request.requestedBy,
-          expectedWorkspaceId: request.workspaceId,
-          ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
+          branch: instance.taskBranch,
+          checkoutRelease: request.checkoutRelease,
         },
-        store,
-        instances,
-        pointerStore,
-        getActive,
-        activityLog,
-      ),
-    );
-  }
+  );
+  const selection = {
+    root: instance.repositoryRoot,
+    requestedBy: request.requestedBy,
+    expectedWorkspaceId: request.workspaceId,
+    ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
+  };
+  const deps = [store, instances, pointerStore, getActive, activityLog] as const;
   return Promise.resolve(
-    selectLocalCheckout(
-      {
-        root: instance.repositoryRoot,
-        branch: instance.taskBranch,
-        requestedBy: request.requestedBy,
-        expectedWorkspaceId: request.workspaceId,
-        ...(request.correlationId === undefined ? {} : { correlationId: request.correlationId }),
-      },
-      store,
-      instances,
-      pointerStore,
-      getActive,
-      activityLog,
-    ),
+    instance.workspaceKind === "folder"
+      ? selectFolderWorkspace(selection, ...deps)
+      : selectLocalCheckout({ ...selection, branch: instance.taskBranch }, ...deps),
   );
 }
 
@@ -855,6 +904,8 @@ export function withLocalCheckout(
   const getBoundWorkspace = boundViewReader(managed, store, instances, activityLog);
   return {
     ...managed,
+    // Local and folder selections write this pointer, so its observers are the binding's observers.
+    onBindingChange: pointerStore.onBindingChange,
     activeWorkspaceId: (): string | undefined => pointerStore.get()?.workspaceId,
     activeRepositoryRoot: (): string | undefined => {
       const pointer = pointerStore.get();
@@ -876,6 +927,9 @@ export function withLocalCheckout(
       admitLocalTaskBranch(instances, workspaceId),
     adoptTaskBranch: (request): BoundWorkspaceView =>
       adoptLocalTaskBranch(request, instances, pointerStore, getBoundWorkspace),
+    verifyLocalSelection: (request, workspaceId): void => {
+      verifyLocalSelection(store, request, workspaceId);
+    },
     selectLocal: (request): ActiveWorkspaceView =>
       selectLocalCheckout(request, store, instances, pointerStore, getActive, activityLog),
     selectFolder: (request): ActiveWorkspaceView =>

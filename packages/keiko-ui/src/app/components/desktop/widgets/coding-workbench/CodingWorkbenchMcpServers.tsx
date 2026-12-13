@@ -5,6 +5,7 @@ import type {
   CodingWorkbenchMcpServer,
   CodingWorkbenchMcpServerStatus,
 } from "@oscharko-dev/keiko-contracts";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   useCodingWorkbenchMcp,
   type CodingWorkbenchMcpAuthorization,
@@ -59,6 +60,8 @@ export function CodingWorkbenchMcpServers({
 
 export function McpServersView({ mcp }: { readonly mcp: UseCodingWorkbenchMcpResult }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  // Several Workbenches are open at once: the label id is this Workbench's own (#4681).
+  const labelId = useWorkbenchDomId()(MCP_LABEL_ID);
   // #3880: an unpaired window cannot read the channel; the run status sentence says why.
   const held = useHeldNotice("mcp", mcp.status === "unavailable");
   if (held) return null;
@@ -75,11 +78,11 @@ export function McpServersView({ mcp }: { readonly mcp: UseCodingWorkbenchMcpRes
   if (mcp.servers.length === 0) return null;
   return (
     <details className={styles["cmp-skills-disclosure"]} open={needsAttention(mcp)}>
-      <summary className={styles["cmp-skills-summary"]} id={MCP_LABEL_ID}>
+      <summary className={styles["cmp-skills-summary"]} id={labelId}>
         {t("codingWorkbench.mcp.summary", { count: mcp.servers.length })}
         <DisclosureChevron />
       </summary>
-      <ul className={styles["cmp-skills-list"]} aria-labelledby={MCP_LABEL_ID}>
+      <ul className={styles["cmp-skills-list"]} aria-labelledby={labelId}>
         {mcp.servers.map((server) => (
           <ServerRow key={server.name} server={server} mcp={mcp} t={t} />
         ))}

@@ -97,6 +97,7 @@ import {
   type McpRelayMethod,
 } from "../mcp/mcpCredentialRelay.js";
 import { bindNativeMcpRelays } from "./opencodeNativeMcpRelay.js";
+import { awaitOpenCodeMcpReadiness } from "./opencodeNativeMcpReadiness.js";
 import {
   holdSchedulerLease,
   releaseSchedulerLease,
@@ -3972,6 +3973,49 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
       });
     },
     120_000,
+  );
+
+  // Codex review #6: a server that is slow to start (a cold spawn, a busy Confluence) still reaches
+  // the run's FIRST turn, because Keiko reads the runtime's public MCP status before it posts the
+  // first prompt (`awaitOpenCodeMcpReadiness`, as `armAndPostTurn` does).
+  it.skipIf(skip)(
+    "gives the first turn the tools of a server that takes 20 s to start",
+    async () => {
+      const slow = MCP_FIXTURE_SERVER.replace(
+        'createInterface({ input: process.stdin }).on("line", (line) => {',
+        'const started = Date.now();\ncreateInterface({ input: process.stdin }).on("line", async (line) => {\n  if (Date.now() - started < 20000) await new Promise((r) => setTimeout(r, 20000 - (Date.now() - started)));',
+      );
+      expect(slow).not.toBe(MCP_FIXTURE_SERVER);
+      const launch = mcpLaunch("autonomous-delivery", true);
+      await withRun(
+        { ...launch, files: { ...launch.files, "mcp-server.cjs": slow } },
+        async (run) => {
+          const statuses: string[] = [];
+          const outcome = await awaitOpenCodeMcpReadiness({
+            runId: "real-mcp-readiness",
+            servers: ["fixture"],
+            listServers: async (signal) => {
+              const listed = await run.client.mcpServers(run.fixture.workspace, signal);
+              statuses.push(listed.find((server) => server.name === "fixture")?.status ?? "absent");
+              return listed;
+            },
+            signal: new AbortController().signal,
+            activityLog: undefined,
+          });
+          expect(outcome).toBe("ready");
+          // Positive control: the server was still starting when the wait began.
+          expect(statuses[0]).not.toBe("connected");
+          expect(statuses.at(-1)).toBe("connected");
+          // The run's first turn: its Code Mode already lists the slow server's tools.
+          const first = await scriptedTurn(
+            run,
+            viaCodeMode("return Object.keys(tools).join(',');"),
+          );
+          expect(first).toContain("fixture");
+        },
+      );
+    },
+    180_000,
   );
 
   // C02/C04, #3903 AC3: an admitted server's prompt is one of the runtime's own commands, and it

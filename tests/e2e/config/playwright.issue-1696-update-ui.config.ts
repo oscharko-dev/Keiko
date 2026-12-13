@@ -11,10 +11,16 @@ import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "../support/file-histor
 
 const root = process.cwd();
 const publicPort = Number(process.env.KEIKO_E2E_UI_PORT ?? "32201");
-const stateId = process.env.GITHUB_RUN_ID ?? `issue-3405-update-ui-${String(process.pid)}`;
+// Workers load this config again in their own processes; the runner's id travels to them through
+// the environment, so every process names the same state directory (and paired browser state).
+process.env.KEIKO_E2E_UPDATE_UI_STATE_ID ??=
+  process.env.GITHUB_RUN_ID ?? `issue-3405-update-ui-${String(process.pid)}`;
+const stateId = process.env.KEIKO_E2E_UPDATE_UI_STATE_ID;
 const stateDir = e2eStateDir(stateId);
 const fixtureConfigPath = join(root, "tests", "e2e", "fixtures", "keiko.e2e.config.json");
 const runtimeConfigPath = join(stateDir, "keiko.e2e.config.json");
+// #4673: the workspace routes the fixtures seed through need a launcher-paired browser session.
+const browserStorageState = join(stateDir, "paired-browser.json");
 const prepareRuntimeConfig = [
   "const fs = require('node:fs');",
   `fs.mkdirSync(${JSON.stringify(stateDir)}, { recursive: true });`,
@@ -22,6 +28,7 @@ const prepareRuntimeConfig = [
 ].join(" ");
 
 export default defineConfig({
+  globalSetup: join(root, "tests", "e2e", "support", "paired-browser-state.ts"),
   testDir: join(root, "tests", "e2e"),
   testMatch: "update-ui-1696.spec.ts",
   fullyParallel: false,
@@ -33,6 +40,7 @@ export default defineConfig({
   reporter: process.env.CI ? [["github"], ["line"]] : "line",
   use: {
     baseURL: `http://127.0.0.1:${String(publicPort)}`,
+    storageState: browserStorageState,
     permissions: ["clipboard-write"],
     trace: "off",
     video: "off",

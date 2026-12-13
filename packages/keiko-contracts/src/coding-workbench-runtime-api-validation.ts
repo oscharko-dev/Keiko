@@ -91,6 +91,7 @@ export function sseEventKeys(kind: unknown): readonly string[] {
         "verificationSummary",
         "nativeRetry",
         "activeSubagentCount",
+        "startingMcpServerCount",
         "refusedAgentModelCount",
       ]
     : [...common, "verificationGap"];
@@ -118,6 +119,7 @@ export function validateSseEventFields(
   validateSseVerificationSummary(value, errors);
   validateSseNativeRetry(value, errors);
   validateSseCountFact(value, errors, "native-subagents-changed", "activeSubagentCount");
+  validateSseCountFact(value, errors, "native-mcp-starting-changed", "startingMcpServerCount");
   validateSseCountFact(value, errors, "native-agent-models-refused", "refusedAgentModelCount");
 }
 

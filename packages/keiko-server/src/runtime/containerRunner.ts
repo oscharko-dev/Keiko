@@ -41,6 +41,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/container-runtime";
 import { DEFAULT_RETENTION, type EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import { ContainerRunnerError } from "./containerRunner-errors.js";
+import { abortRunnerExecution } from "./runner-lifecycle.js";
 import {
   appendContainerRunEvidence,
   buildContainerRunEvidenceEntry,
@@ -383,13 +384,7 @@ class ContainerRunnerManagerImpl implements ContainerRunnerManager {
     };
   };
 
-  public readonly abort = (runId: string): boolean => {
-    const entry = this.runs.get(runId);
-    if (entry === undefined) return false;
-    entry.cancelledByUser = true;
-    entry.controller.abort();
-    return true;
-  };
+  public readonly abort = (runId: string): boolean => abortRunnerExecution(this.runs.get(runId));
 
   public readonly capability = (projectId: string): Promise<ContainerCapabilityResponse> => {
     return this.resolveCapability(projectId);

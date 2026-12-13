@@ -280,6 +280,7 @@ function liveHistoryControl(
       getActive: () => undefined,
       activeWorkspaceId: () => undefined,
       activeRepositoryRoot: () => undefined,
+      onBindingChange: () => () => undefined,
       setActive: unexpectedWorkspaceMutation,
       clearActive: unexpectedWorkspaceMutation,
       pause: unexpectedWorkspaceMutation,

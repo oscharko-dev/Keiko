@@ -197,7 +197,7 @@ import {
   resolveExistingAllowedWorkspaceRealRoot,
 } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import type { RunRegistry } from "./runs.js";
@@ -227,6 +227,16 @@ import {
 } from "./diagnostics-log.js";
 import { evidenceRetentionObserver } from "./evidence-retention-log.js";
 import { newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { activityAwareWorkspaceLifecycle } from "./workspace-activity-purge.js";
+import { installWorkspaceWriteGuards } from "./workspace-write-guard.js";
+import {
+  checkoutReservation,
+  registerWorkbenchRunCheckouts,
+  type ProductionCheckoutMutationGuard,
+  runUsesWorkspace,
+  sameCheckout,
+  type WorkbenchCheckoutUse,
+} from "./workbench-checkout.js";
 import {
   activatedModelsOf,
   createModelActivationMemory,
@@ -278,6 +288,7 @@ import {
 } from "./editor/verificationRunner.js";
 import { timedNetworkIsolationProbe } from "./editor/verificationExecution.js";
 import {
+  canonicalWorkspaceDirectory,
   createOrdinaryWorkspaceRootAccess,
   grantedWorkspaceRootAccess,
   requiresConfiguredManagedWorkspaceAuthority,
@@ -413,6 +424,7 @@ import { createWorkspaceProvisioningService } from "./task-workspace/provisionin
 import { createWorkspaceLifecycleService } from "./task-workspace/lifecycle.js";
 import { isRegisteredLocalRoot } from "./task-workspace/canonical-root.js";
 import {
+  readLocalCheckoutBinding,
   withLocalCheckout,
   type LocalCheckoutEvidenceDeps,
 } from "./task-workspace/local-checkout.js";
@@ -517,10 +529,6 @@ import {
   type CodingRunAdmission,
   type ReserveCodingCheckout,
 } from "./coding-runtime/codingRunAdmission.js";
-import {
-  checkoutReservation,
-  type ProductionCheckoutMutationGuard,
-} from "./coding-runtime/productionTaskBranchPort.js";
 import { bindDepsRoot } from "./request-deps-root.js";
 import { boundSnapshotWorkspace } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
 import {
@@ -536,11 +544,12 @@ import {
   createCodingRuntimeVerificationDebt,
   type CodingRuntimeVerificationDebt,
 } from "./coding-runtime/codingRuntimeRunEffort.js";
-import type {
-  CodingRunHost,
-  CodingWorkbenchRuntimeControl,
-  ResolvedCodingRun,
-  RunResolver,
+import {
+  retainedCodingRunOperations,
+  type CodingRunHost,
+  type CodingWorkbenchRuntimeControl,
+  type ResolvedCodingRun,
+  type RunResolver,
 } from "./coding-runtime/codingRunHost.js";
 import {
   CodingScheduledWakes,
@@ -625,6 +634,7 @@ import type { CodingRuntimeStartConfirmationConsumer } from "./coding-runtime/co
 import { createAuthenticatedSessionStartConfirmationPlane } from "./coding-runtime/codingRuntimeStartConfirmationPlane.js";
 import {
   createCodingAppSessionChannel,
+  createLiveSubscriptionAdmission,
   type CodingAppSessionChannel,
   type CodingAppSessionContentSource,
 } from "./coding-app-session/sessionChannel.js";
@@ -1011,6 +1021,11 @@ export interface UiHandlerDeps
   readonly mcpConnections?: ConfiguredMcpConnections;
   /** Server-only, request-scoped revalidation of the paired session using a private skill. */
   readonly markdownSkillAuthority?: (() => boolean) | undefined;
+  /**
+   * Server-only, request-scoped: whether the browser session ingress admitted this Chat request
+   * on has ended. Checked again at every provider dispatch (ADR-0141, #4673).
+   */
+  readonly chatTurnBrowserSessionEnded?: (() => boolean) | undefined;
   // The resolved gateway config, or undefined when no config file was provided / it failed to load.
   readonly config: GatewayConfig | undefined;
   /** Encrypted, bounded local custody for browser-uploaded conversation images. */
@@ -1476,6 +1491,7 @@ export interface UiHandlerDeps
   /** Prevents workspace mutations while another run owns the bound workspace. */
   readonly workbenchWorkspaceInUse?:
     ((holds: (instance: WorkspaceInstance) => boolean) => boolean) | undefined;
+  readonly workbenchCheckoutInUse?: WorkbenchCheckoutUse | undefined;
   /** Repository guards can also identify a restored run through Coding History. */
   readonly codingRepositoryInUse?:
     ((owns: (projectPath: string) => boolean, correlationId?: string) => boolean) | undefined;
@@ -4793,7 +4809,6 @@ function composePersistenceTaskWorkspaceServices(
   resolvedUiDbPath: string,
   evidenceStore: EvidenceStore,
   redactString: (value: string) => string,
-  codingRunAdmission: CodingRunAdmission,
 ): {
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
   readonly services: TaskWorkspaceServices &
@@ -4812,14 +4827,7 @@ function composePersistenceTaskWorkspaceServices(
     redactString,
     mutex,
   });
-  const evidence = {
-    ...localCheckoutEvidence(options, evidenceStore, redactString),
-    branchChangeInProgress: codingRunAdmission.branchChangeInProgress,
-    reserveCheckout: reserveOutsideCodingRun({
-      codingRuntimeRunStore: persistence.codingRuntimeRunStore,
-      codingRunAdmission,
-    }),
-  };
+  const evidence = localCheckoutEvidence(options, evidenceStore, redactString);
   return {
     workspaceScriptTrust,
     services: composeWorkspaceSelectionServices(services, {
@@ -4951,7 +4959,6 @@ function buildPersistenceBundle(
       resolvedUiDbPath,
       evidenceStore,
       redactString,
-      codingRunAdmission,
     );
     return {
       uiStore: persistence.store,
@@ -5442,60 +5449,6 @@ function gatewayOutcomeFailureCode(
   return {};
 }
 
-// A selection (Local checkout, folder) ends the previous workspace's safe activity like any switch.
-function purgingSelection<Request, Result>(
-  select: ((request: Request) => Result) | undefined,
-  purge: () => void,
-): ((request: Request) => Result) | undefined {
-  return select === undefined
-    ? undefined
-    : (request): Result => {
-        purge();
-        return select(request);
-      };
-}
-
-function activityAwareWorkspaceLifecycle(
-  lifecycle: WorkspaceLifecycleService | undefined,
-  projection: CodingSafeActivityProjection | undefined,
-): WorkspaceLifecycleService | undefined {
-  if (lifecycle === undefined || projection === undefined) return lifecycle;
-  const purge = (): void => {
-    projection.purgeAll("workspace-switch");
-  };
-  return {
-    list: lifecycle.list,
-    listAll: lifecycle.listAll,
-    selectable: lifecycle.selectable,
-    getActive: lifecycle.getActive,
-    getBoundWorkspace: lifecycle.getBoundWorkspace,
-    activeWorkspaceId: lifecycle.activeWorkspaceId,
-    activeRepositoryRoot: lifecycle.activeRepositoryRoot,
-    selectLocal: purgingSelection(lifecycle.selectLocal, purge),
-    selectFolder: purgingSelection(lifecycle.selectFolder, purge),
-    setActive: (request): ReturnType<WorkspaceLifecycleService["setActive"]> => {
-      purge();
-      return lifecycle.setActive(request);
-    },
-    clearActive: (): void => {
-      purge();
-      lifecycle.clearActive();
-    },
-    pause: (request): ReturnType<WorkspaceLifecycleService["pause"]> => {
-      purge();
-      return lifecycle.pause(request);
-    },
-    resume: (request): ReturnType<WorkspaceLifecycleService["resume"]> => {
-      purge();
-      return lifecycle.resume(request);
-    },
-    prepareHandoff: (request): ReturnType<WorkspaceLifecycleService["prepareHandoff"]> => {
-      purge();
-      return lifecycle.prepareHandoff(request);
-    },
-  };
-}
-
 interface UiHandlerRuntimeServices {
   readonly gitChangeSnapshotService: GitChangeSnapshotService;
   readonly dapRuntime: DapRuntimeReference;
@@ -5510,6 +5463,7 @@ interface UiHandlerRuntimeServices {
     ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
   readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
   readonly resolveCodingRun: RunResolver | undefined;
+  readonly runControls: WorkbenchSlotSharedServices["runControls"];
   readonly admission: CodingRunAdmission;
   readonly workspaceLifecycle: WorkspaceLifecycleService | undefined;
   // The other Workbench windows hold selection and admission state.
@@ -5715,6 +5669,20 @@ function installWorkbenchSelections(
   deps: UiHandlerDeps,
 ): UiHandlerDeps {
   Object.assign(deps, codingRuntimeRunGuards(runs, services, deps));
+  installWorkspaceWriteGuards(deps);
+  if (runs !== undefined && deps.workbenchCheckoutInUse !== undefined) {
+    const unregister = registerWorkbenchRunCheckouts(deps.workbenchCheckoutInUse);
+    const dispose = deps.dispose;
+    Object.assign(deps, {
+      dispose: async (): Promise<void> => {
+        try {
+          await dispose?.();
+        } finally {
+          unregister();
+        }
+      },
+    });
+  }
   if (services.workbenchSlots.length === 0) return deps;
   const views = new Map<number, WorkbenchUiFields>();
   for (const slot of services.workbenchSlots) {
@@ -5722,7 +5690,9 @@ function installWorkbenchSelections(
   }
   const workbenchSelection = (slot: number): UiHandlerDeps | undefined => {
     const fields = views.get(slot);
-    return fields === undefined ? undefined : bindDepsRoot({ ...deps, ...fields }, deps);
+    return fields === undefined
+      ? undefined
+      : bindDepsRoot(installWorkspaceWriteGuards({ ...deps, ...fields }), deps);
   };
   return Object.assign(deps, { workbenchSelection });
 }
@@ -5733,7 +5703,10 @@ function codingRuntimeRunGuards(
   deps: Pick<UiHandlerDeps, "activityLog" | "store" | "workspaceProvisioning">,
 ): Pick<
   UiHandlerDeps,
-  "codingHistoryCompletionBlocked" | "workbenchWorkspaceInUse" | "codingRepositoryInUse"
+  | "codingHistoryCompletionBlocked"
+  | "workbenchWorkspaceInUse"
+  | "workbenchCheckoutInUse"
+  | "codingRepositoryInUse"
 > {
   const history = services.codingRuntimeControlPlane?.orchestrator.getHistory();
   const holdingRuns = (): readonly CodingRuntimeSnapshot[] =>
@@ -5743,6 +5716,15 @@ function codingRuntimeRunGuards(
     );
   const boundInstance = ({ workspaceId }: CodingRuntimeSnapshot): WorkspaceInstance | undefined =>
     workspaceId === undefined ? undefined : deps.workspaceProvisioning?.getInstance(workspaceId);
+  const holdingCheckout = (): readonly CodingRuntimeSnapshot[] =>
+    checkoutRunRecords(holdingRuns(), services);
+  const matchesCheckout: WorkbenchCheckoutUse = (root, exceptRunId, branch) =>
+    guardedCheckoutInUse(root, exceptRunId, branch, {
+      admission: services.admission,
+      holdingCheckout,
+      boundInstance,
+      getInstance: deps.workspaceProvisioning?.getInstance,
+    });
   return {
     codingHistoryCompletionBlocked: (taskId): boolean => {
       if (services.admission.owner(taskId) !== undefined) return true;
@@ -5752,27 +5734,83 @@ function codingRuntimeRunGuards(
     },
     workbenchWorkspaceInUse: (holds): boolean =>
       services.admission.startingWorkspaceOwner(holds) !== undefined ||
-      holdingRuns().some((run) => {
+      holdingCheckout().some((run) => {
         const instance = boundInstance(run);
         return instance !== undefined && holds(instance);
       }),
-    codingRepositoryInUse: (owns, correlationId): boolean => {
-      const owner = services.admission.startingWorkspaceOwner((instance) =>
-        owns(instance.repositoryRoot),
-      );
-      const block =
-        owner === undefined
-          ? blockingRepositoryRun(holdingRuns(), deps.store, services.workspaceLifecycle, owns)
-          : { runId: owner, cause: "runtime-slot-held" as const };
-      if (block === undefined) return false;
-      recordWorkspaceSelectionRefusal(
-        deps.activityLog ?? processServerLogSink(),
-        block,
-        correlationId,
-      );
-      return true;
-    },
+    workbenchCheckoutInUse: matchesCheckout,
+    codingRepositoryInUse: repositoryRunGuard(holdingRuns, services, deps),
   };
+}
+
+function repositoryRunGuard(
+  holdingRuns: () => readonly CodingRuntimeSnapshot[],
+  services: Pick<UiHandlerRuntimeServices, "admission" | "workspaceLifecycle">,
+  deps: Pick<UiHandlerDeps, "activityLog" | "store">,
+): NonNullable<UiHandlerDeps["codingRepositoryInUse"]> {
+  return (owns, correlationId): boolean => {
+    const owner = services.admission.startingWorkspaceOwner((instance) =>
+      owns(instance.repositoryRoot),
+    );
+    const block =
+      owner === undefined
+        ? blockingRepositoryRun(holdingRuns(), deps.store, services.workspaceLifecycle, owns)
+        : { runId: owner, cause: "runtime-slot-held" as const };
+    if (block === undefined) return false;
+    recordWorkspaceSelectionRefusal(
+      deps.activityLog ?? processServerLogSink(),
+      block,
+      correlationId,
+    );
+    return true;
+  };
+}
+
+function checkoutRunRecords(
+  durable: readonly CodingRuntimeSnapshot[],
+  services: UiHandlerRuntimeServices,
+): readonly CodingRuntimeSnapshot[] {
+  const records = new Map(durable.map((run) => [run.runId, run]));
+  for (const [runId, controller] of services.runControls.entries()) {
+    const block = controller.workspaceSelectionBlock();
+    if (block?.runId !== runId || !runUsesWorkspace(block) || records.has(runId)) continue;
+    const record = services.resolveCodingRun?.(runId)?.record;
+    if (record !== undefined) records.set(runId, record);
+  }
+  return [...records.values()];
+}
+
+function guardedCheckoutInUse(
+  root: string,
+  exceptRunId: string | undefined,
+  branch: string | undefined,
+  input: {
+    readonly admission: CodingRunAdmission;
+    readonly holdingCheckout: () => readonly CodingRuntimeSnapshot[];
+    readonly boundInstance: (run: CodingRuntimeSnapshot) => WorkspaceInstance | undefined;
+    readonly getInstance: WorkspaceProvisioningService["getInstance"] | undefined;
+  },
+): boolean {
+  const canonical = canonicalWorkspaceDirectory(root) ?? resolve(root);
+  const digest = createHash("sha256").update(canonical, "utf8").digest("hex");
+  const matches = (instance: WorkspaceInstance): boolean =>
+    (branch === undefined || instance.taskBranch !== branch) &&
+    sameCheckout(instance.managedWorktreePath, canonical);
+  if (input.admission.startingWorkspaceOwner(matches, exceptRunId) !== undefined) return true;
+  return input.holdingCheckout().some((run) => {
+    if (run.runId === exceptRunId) return false;
+    const instance = input.boundInstance(run);
+    if (instance !== undefined) return matches(instance);
+    if (run.workspaceDigest !== digest) return false;
+    if (branch === undefined) return true;
+    const binding = readLocalCheckoutBinding(canonical);
+    if (binding?.branch !== branch) return true;
+    const workspaceIdDigest = createHash("sha256").update(binding.workspaceId).digest("hex");
+    return (
+      run.bindingDigest !== workspaceIdDigest ||
+      input.getInstance?.(binding.workspaceId)?.taskBranch !== branch
+    );
+  });
 }
 
 function blockingRepositoryRun(
@@ -6056,6 +6094,7 @@ function codingRunWindowFields(
   | "codingAppSessionChannel"
   | "admission"
   | "resolveCodingRun"
+  | "runControls"
   | "workspaceLifecycle"
   | "workbenchSlots"
   | "primaryRunWindow"
@@ -6071,6 +6110,7 @@ function codingRunWindowFields(
     shared,
     [primary, ...workbenchSlots],
     content,
+    runProjection,
   );
   return {
     codingRuntimeControlPlane: withProcessCodingWakes(
@@ -6082,6 +6122,7 @@ function codingRunWindowFields(
     codingAppSessionChannel: primary.codingAppSessionChannel,
     admission: shared.admission,
     resolveCodingRun,
+    runControls: shared.runControls,
     workspaceLifecycle: primary.workspaceLifecycle,
     workbenchSlots,
     primaryRunWindow: primary,
@@ -6274,6 +6315,7 @@ function buildWorkbenchControlPlane(
       settledFacts: shared.settledFacts,
       retireRunControl: actor ? shared.retireRunControl : undefined,
       claimContinuingTask: claimContinuingCodingTask(shared, slot),
+      claimRecoveryRetry: shared.admission.claimRecoveryRetry,
       reserveStartingWorkspace: reserveWorkbenchStart(args.bundle, shared.admission),
       isDetachedRecovery: (runId): boolean => shared.runControls.forRun(runId) === undefined,
       actor,
@@ -6479,6 +6521,8 @@ function codingAppSessionChannelBase(args: UiHandlerDepsAssemblyArgs): CodingApp
     // of being silently swallowed. #3099 P2: default to the stderr sink when no custom sink is
     // wired, so the normal composition records SSE fan-out failures.
     diagnostics: args.options.diagnostics ?? defaultServerDiagnosticSink,
+    // One live-stream bound for the process: every Workbench slot's channel counts against it.
+    liveAdmission: createLiveSubscriptionAdmission(),
   };
 }
 
@@ -6518,6 +6562,7 @@ interface ControlPlaneSlot {
   readonly settledFacts: WorkbenchSlotSharedServices["settledFacts"];
   readonly retireRunControl: ((runId: string) => void) | undefined;
   readonly claimContinuingTask: CodingRunAdmission["claim"];
+  readonly claimRecoveryRetry: CodingRunAdmission["claimRecoveryRetry"];
   readonly reserveStartingWorkspace: CodingRunAdmission["reserveStartingWorkspace"];
   readonly actor?: boolean;
   readonly isDetachedRecovery: NonNullable<
@@ -6571,6 +6616,7 @@ function buildUiCodingRuntimeControlPlane(
     settledFacts: slot.settledFacts,
     retireRunControl: slot.retireRunControl,
     claimContinuingTask: slot.claimContinuingTask,
+    claimRecoveryRetry: slot.claimRecoveryRetry,
     reserveStartingWorkspace: slot.reserveStartingWorkspace,
     workbenchSlot: slot.workbenchSlot,
     startupSnapshots: slot.actor === true ? undefined : args.bundle.codingRuntimeRunStore,
@@ -7070,19 +7116,26 @@ function buildRunResolver(
   shared: WorkbenchSlotSharedServices,
   windows: readonly WorkbenchSlotServices[],
   content: ResolvedCodingRun["content"],
+  runProjection: Pick<CodingSafeActivityProjection, "purge"> | undefined,
 ): RunResolver | undefined {
   const ledger = args.bundle.codingRuntimeRunStore ?? args.bundle.codingRuntimeSnapshotStore;
   if (plane === undefined || ledger === undefined) return undefined;
   const events = shared.eventHub;
+  const records = plane.orchestrator.retainedRunRecords();
   return (runId) => {
     const record = ledger.get(runId);
     if (record === undefined) return undefined;
     const orchestrator = shared.runControls.forRun(runId);
     if (orchestrator !== undefined)
       return { record, orchestrator, content, host: { operations: orchestrator, events } };
-    const operations = withLocalControl(plane.orchestrator, {
+    const operations = retainedCodingRunOperations({
+      runId,
+      records,
+      // Body reads may yield long enough for an actor to claim the run after resolution.
+      read: () => (shared.runControls.forRun(runId) === undefined ? ledger.get(runId) : undefined),
       retry: (...invocation) =>
         retryRetainedRun(windows, ledger.workbenchSlotOf?.(runId), invocation),
+      purge: (id) => runProjection?.purge(id, "stop"),
     });
     return { record, content, host: { operations, events } };
   };
@@ -7093,8 +7146,8 @@ function retryRetainedRun(
   admissionSlot: number | undefined,
   invocation: Parameters<CodingWorkbenchRuntimeControl["retry"]>,
 ): ReturnType<CodingWorkbenchRuntimeControl["retry"]> {
-  const isAvailable = ({ runView, wakeHost }: WorkbenchSlotServices): boolean =>
-    runView !== undefined && wakeHost?.blocked() === undefined;
+  const isAvailable = ({ runView }: WorkbenchSlotServices): boolean =>
+    runView?.canAdmitInteractiveRetry() === true;
   const lane = (
     windows.find((window) => window.slot === admissionSlot && isAvailable(window)) ??
     windows.find(isAvailable)
@@ -7482,6 +7535,24 @@ async function shutdownCodingRuntime(
   if (orchestrators.size === 0) return "not-applicable";
   const outcomes = await shutdownCodingRunActors(orchestrators, correlationId);
   return outcomes.every((outcome) => outcome.ok) ? "ended" : "refused";
+}
+
+/**
+ * Every Workbench's run stops, concurrently; one refusal among them makes the whole stop refused.
+ * A stop that throws never cuts the others short: every stop settles first, because the shared
+ * services (MCP connections, the store) close only after this returns, and a Workbench still
+ * stopping may need them. The first fault is rethrown once all have settled.
+ */
+export async function stopEveryWorkbench(
+  stops: readonly (() => Promise<{ readonly ok: boolean }>)[],
+): Promise<Exclude<RuntimeShutdownOutcome, "faulted">> {
+  if (stops.length === 0) return "not-applicable";
+  const settled = await Promise.allSettled(stops.map((stop) => stop()));
+  const fault = settled.find((result) => result.status === "rejected");
+  if (fault !== undefined) throw asTeardownError(fault.reason);
+  return settled.every((result) => result.status === "fulfilled" && result.value.ok)
+    ? "ended"
+    : "refused";
 }
 
 function createUiHandlerDispose(
@@ -8061,6 +8132,7 @@ function runtimeStartConfirmationConsumer(
   return activated ? createAuthenticatedSessionStartConfirmationPlane() : undefined;
 }
 
+// The primary Workbench's slot input, shared rather than rebuilt per call.
 function productionRuntimeResolver(
   args: UiHandlerRuntimeAssemblyArgs,
   commandRunner: PeripheralManagers["commandRunner"],

@@ -1,4 +1,8 @@
 import {
+  checkoutReservation,
+  type ProductionCheckoutMutationGuard,
+} from "../workbench-checkout.js";
+import {
   CodingRuntimeAgentUnsupportedError,
   CodingRuntimeGitHubPodRefusedError,
   CodingRuntimeInputsUnsupportedError,
@@ -22,11 +26,7 @@ import type {
 import type { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
-import {
-  checkoutReservation,
-  createProductionTaskBranchPort,
-  type ProductionCheckoutMutationGuard,
-} from "./productionTaskBranchPort.js";
+import { createProductionTaskBranchPort } from "./productionTaskBranchPort.js";
 import type { GitDeliveryDescriptionAuthorityMintRequest } from "../gitDelivery/runBoundAuthority.js";
 import { createProductionCiObservationService } from "./productionCiObservationRuntime.js";
 import { createProductionCiRepairBudget } from "./productionCiRepairRuntime.js";
@@ -518,7 +518,7 @@ function composeRuntime(
       },
       verifiedHeadNotifier,
     ),
-    ...runtimeInteractionPorts(runs, authorities, input.diagnostics),
+    ...runtimeInteractionPorts(runs, input.diagnostics),
     // The approved `research` action mints its grant here — the one seam that sees both the
     // manager's approval issuance (approval digest + expiry) and the retained approved URL.
     approvalAuthority: researchIssuingApprovalAuthority(manager, research, () => runtimeNow(input)),
@@ -551,7 +551,6 @@ function releaseResolvedRuntime(
 
 function runtimeInteractionPorts(
   runs: Map<string, ResolverRunRecord>,
-  authorities: RuntimeRunAuthorities,
   diagnostics: ServerDiagnosticSink | undefined,
 ): Pick<
   QualifiedProductionCodingRuntime,
@@ -559,7 +558,7 @@ function runtimeInteractionPorts(
 > {
   return {
     toolFacadeBridge: {
-      resolve: (runId = authorities.soleRun()): OpenCodeToolBridge | undefined =>
+      resolve: (runId): OpenCodeToolBridge | undefined =>
         runId === undefined ? undefined : runs.get(runId)?.toolBridge,
     },
     taskDispatcher: createProductionRuntimeTaskDispatcher(runs, diagnostics),

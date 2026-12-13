@@ -707,6 +707,11 @@ interface VerifiedCommitRecordExtras {
   readonly proofAgeMs?: number | undefined;
 }
 
+interface VerifiedCommitCheckout {
+  readonly context: VerifiedCommitRunContext;
+  readonly claimHeld: boolean;
+}
+
 class VerifiedCommitController implements VerifiedCommitService {
   // Weak, body-free log identities survive invalidation without retaining any authority or facts.
   private readonly ticketIdentities = new WeakMap<object, VerificationTicketIdentity>();
@@ -1124,9 +1129,9 @@ class VerifiedCommitController implements VerifiedCommitService {
     this.executing = true;
     const governed = guardedProposal(proposal, guard);
     try {
-      return await this.withCheckout(governed, () => {
+      return await this.withCheckout(governed, (checkout) => {
         this.executionLeases.delete(lease);
-        return this.executeConsumed(governed, consumed.claim);
+        return this.executeConsumed(governed, consumed.claim, checkout);
       });
     } catch (error) {
       return this.admissionFailure(governed, error);
@@ -1135,8 +1140,11 @@ class VerifiedCommitController implements VerifiedCommitService {
     }
   }
 
-  private async current(proposal: VerifiedCommitProposal): Promise<boolean> {
-    const facts = await this.facts(proposal.context);
+  private async current(
+    proposal: VerifiedCommitProposal,
+    context = proposal.context,
+  ): Promise<boolean> {
+    const facts = await this.facts(context);
     return (
       (facts.clean || this.admitsUntracked(proposal.context, facts)) &&
       verifiedHeadObjectId(facts) === proposal.binding.parentSha &&
@@ -1185,9 +1193,10 @@ class VerifiedCommitController implements VerifiedCommitService {
   // legitimate blocker clears — no forced re-propose/re-approve round trip for a false block.
   private async preflightBlock(
     proposal: VerifiedCommitProposal,
+    context = proposal.context,
   ): Promise<VerifiedCommitResult | undefined> {
-    const { context, binding } = proposal;
-    if (!(await this.current(proposal)))
+    const { binding } = proposal;
+    if (!(await this.current(proposal, context)))
       return this.record(context, binding, "drift", "candidate-drift");
     const seams = this.options.execution ?? {};
     const markers = await readStagedConflictMarkerFileCountFor(
@@ -1205,25 +1214,32 @@ class VerifiedCommitController implements VerifiedCommitService {
   ): Promise<VerifiedCommitResult> {
     const blocked = await this.preflightBlock(proposal);
     if (blocked !== undefined) return blocked;
-    return this.withCheckout(proposal, () => this.consumeAndExecute(proposal, approval));
+    return this.withCheckout(proposal, (checkout) =>
+      this.consumeAndExecute(proposal, approval, checkout),
+    );
   }
 
   private withCheckout(
     proposal: VerifiedCommitProposal,
-    execute: () => Promise<VerifiedCommitResult> | VerifiedCommitResult,
+    execute: (
+      checkout: VerifiedCommitCheckout,
+    ) => Promise<VerifiedCommitResult> | VerifiedCommitResult,
   ): Promise<VerifiedCommitResult> {
     const { context, binding } = proposal;
-    return withReservedCodingCheckout(
-      context.workspace.root,
-      this.options.reserveCheckoutMutation,
-      (admitted) =>
-        admitted ? execute() : this.record(context, binding, "blocked", "checkout-busy"),
-    );
+    const reserve = this.options.reserveCheckoutMutation;
+    return withReservedCodingCheckout(context.workspace.root, reserve, (admitted, root) => {
+      if (!admitted) return this.record(context, binding, "blocked", "checkout-busy");
+      return execute({
+        context: { ...context, workspace: { ...context.workspace, root } },
+        claimHeld: reserve !== undefined,
+      });
+    });
   }
 
   private consumeAndExecute(
     proposal: VerifiedCommitProposal,
     approval: GitDeliveryApprovalClaim | undefined,
+    checkout: VerifiedCommitCheckout,
   ): Promise<VerifiedCommitResult> | VerifiedCommitResult {
     const { context, binding } = proposal;
     if (!this.contextIsCurrent(context))
@@ -1236,24 +1252,25 @@ class VerifiedCommitController implements VerifiedCommitService {
           ? { passed: false, verificationEvidenceId: binding.verificationEvidenceId }
           : {}),
       });
-      return this.executeConsumed(proposal, { required: false });
+      return this.executeConsumed(proposal, { required: false }, checkout);
     }
     const lease = this.consumeApproval(binding.proposalId, approval);
     const claim = lease === undefined ? undefined : this.executionLeases.get(lease)?.claim;
     if (lease !== undefined) this.executionLeases.delete(lease);
     if (claim === undefined) return this.record(context, binding, "blocked", "approval-invalid");
-    return this.executeConsumed(proposal, claim);
+    return this.executeConsumed(proposal, claim, checkout);
   }
 
   private async executeConsumed(
     proposal: VerifiedCommitProposal,
     claim: GitDeliveryApprovalRequirement,
+    checkout: VerifiedCommitCheckout,
   ): Promise<VerifiedCommitResult> {
     const { context, binding } = proposal;
     // Re-checked here (not only in executeOne) because executeApproved's already-consumed lease
     // reaches this method directly — this is that path's only preflight, and a race between the
-    // caller's own checks and this call still gets one last live look before the effect.
-    const blocked = await this.preflightBlock(proposal);
+    // caller's own checks and this call still gets one last live look at the reserved checkout.
+    const blocked = await this.preflightBlock(proposal, checkout.context);
     if (blocked !== undefined) return blocked;
     if (!this.proposalIsCurrent(proposal))
       return this.record(context, binding, "blocked", "authority-denied");
@@ -1277,7 +1294,7 @@ class VerifiedCommitController implements VerifiedCommitService {
     // post-preflight block (no restore/re-issue — it is already a one-use claim).
     const notRecorded = this.recordWriteAhead(context, binding);
     if (notRecorded !== undefined) return notRecorded;
-    return await this.mutate(proposal, claim);
+    return await this.mutate(proposal, claim, checkout);
   }
 
   private proposalIsCurrent({ context, binding }: VerifiedCommitProposal): boolean {
@@ -1315,22 +1332,24 @@ class VerifiedCommitController implements VerifiedCommitService {
   private async mutate(
     proposal: VerifiedCommitProposal,
     claim: GitDeliveryApprovalRequirement,
+    checkout: VerifiedCommitCheckout,
   ): Promise<VerifiedCommitResult> {
     const { context, binding } = proposal;
     try {
       const result = await executeGovernedMutation(
         proposal.command,
         claim,
-        context.workspace,
+        checkout.context.workspace,
         this.options.mutationDeps,
         {
           ...this.options.execution,
+          checkoutClaimHeld: checkout.claimHeld ? true : undefined,
           signal: context.signal,
           ...(context.readSession === undefined ? {} : { readSession: context.readSession }),
           beforeCommitRefUpdate: () => this.contextIsCurrent(context),
           snapshotReader: () =>
             readGitRawWorktreeSnapshotAtHead(
-              runtimeGitReadDeps(context, this.options.execution ?? {}),
+              runtimeGitReadDeps(checkout.context, this.options.execution ?? {}),
             ),
         },
         context.correlationId,

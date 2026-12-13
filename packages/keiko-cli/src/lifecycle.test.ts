@@ -1116,11 +1116,17 @@ describe("runLifecycleCli", () => {
     expect(resolveExternalOpener(url, "linux")).toEqual({ command: "xdg-open", args: [url] });
   });
 
-  it("honors an operator-provisioned launcher secret for the spawned BFF", async () => {
+  // #4673: the launcher applies the BFF's own acceptance rule, so a padded value is handed over
+  // (and signed with) exactly as the BFF verifies it.
+  it.each([
+    { name: "plain", pad: "" },
+    { name: "padded", pad: "  \n" },
+  ])("honors a $name operator-provisioned launcher secret for the spawned BFF", async ({ pad }) => {
     const root = makeRoot();
     const c = makeIo();
     const { child, written } = stdinCapturingChild();
-    const provided = "operator".padEnd(CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS, "x");
+    const secret = "operator".padEnd(CODING_APP_SESSION_LAUNCHER_SECRET_MIN_CHARS, "x");
+    const provided = `${pad}${secret}${pad}`;
     const spawnedEnvs: (NodeJS.ProcessEnv | undefined)[] = [];
 
     const code = await runLifecycle(
@@ -1150,7 +1156,7 @@ describe("runLifecycleCli", () => {
     );
 
     expect(code).toBe(0);
-    expect(expectSecretOnlyOnStdin(spawnedEnvs[0], written)).toBe(provided);
+    expect(expectSecretOnlyOnStdin(spawnedEnvs[0], written)).toBe(secret);
   });
 
   it("delegates browser pairing to the running launcher without exposing its secret", async () => {

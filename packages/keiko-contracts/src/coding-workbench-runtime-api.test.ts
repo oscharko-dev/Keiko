@@ -80,6 +80,11 @@ describe("Coding Workbench runtime API contracts", () => {
       value: { ...start, expectedWorkspace },
     });
     expect(parseCodingWorkbenchRuntimeStartRequest(start)).toMatchObject({ ok: false });
+    // The branch the window showed the checkout on (#4681): optional, and kept as stated.
+    const onBranch = { root: "/work/repository-b", branch: "main" };
+    expect(
+      parseCodingWorkbenchRuntimeStartRequest({ ...start, expectedWorkspace: onBranch }),
+    ).toEqual({ ok: true, value: { ...start, expectedWorkspace: onBranch } });
     for (const bad of [
       {},
       { root: "" },
@@ -88,6 +93,9 @@ describe("Coding Workbench runtime API contracts", () => {
       { root: "/a\0b" },
       { root: "/".padEnd(4097, "x") },
       { root: "/work/b", workspaceId: "ws-1" },
+      { root: "/work/b", branch: "" },
+      { root: "/work/b", branch: 7 },
+      { root: "/work/b", branch: "a\0b" },
     ]) {
       expect(
         parseCodingWorkbenchRuntimeStartRequest({ ...start, expectedWorkspace: bad }),
@@ -2768,6 +2776,32 @@ describe("the native subagent count fact (U-52)", () => {
     expect(
       validateCodingWorkbenchRuntimeSseEvent({ ...fact, eventKind: "runtime-health" }).ok,
     ).toBe(false);
+  });
+});
+
+describe("the starting MCP server count fact (slow MCP servers, 2026-12-12)", () => {
+  const fact = {
+    schemaVersion: "1",
+    cursor: "run-1:3",
+    sequence: 3,
+    occurredAt: "2026-12-12T18:00:00.000Z",
+    kind: "runtime-event",
+    runId: "run-1",
+    state: "running",
+    revision: 4,
+    eventKind: "native-mcp-starting-changed",
+    startingMcpServerCount: 1,
+  };
+
+  it("admits a count on its own kind only", () => {
+    const valid = (value: unknown): boolean => validateCodingWorkbenchRuntimeSseEvent(value).ok;
+    expect(valid(fact)).toBe(true);
+    expect(valid({ ...fact, startingMcpServerCount: 0 })).toBe(true);
+    expect(valid({ ...fact, startingMcpServerCount: -1 })).toBe(false);
+    expect(valid({ ...fact, startingMcpServerCount: "1" })).toBe(false);
+    const { startingMcpServerCount: _count, ...withoutCount } = fact;
+    expect(valid(withoutCount)).toBe(false);
+    expect(valid({ ...fact, eventKind: "native-subagents-changed" })).toBe(false);
   });
 });
 

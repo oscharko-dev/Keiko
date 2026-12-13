@@ -135,7 +135,7 @@ base branch):
    local package before first mount; the wrapper's default CDN loader is never used.
 3. **ESM worker wiring; no webpack plugin.** `monaco-editor-webpack-plugin` is forbidden (incompatible
    with Turbopack). Workers load via `new Worker(new URL("…", import.meta.url), { type: "module" })`
-   in a `MonacoEnvironment.getWorker` factory, behind a client-only dynamic import (`ssr: false`),
+   in a `MonacoEnvironment.getWorker` factory, behind a client-only dynamic import (loaded in the browser only, never prerendered),
    following the existing client-only-guard pattern (`registerSw.ts`).
 4. **CSP unchanged.** The server CSP already sets `worker-src 'self'`, `script-src 'self'` with inline
    SHA-256 hashes (no `unsafe-inline`), `connect-src 'self'`, and `style-src 'self' 'unsafe-inline'`

@@ -93,10 +93,12 @@ import type {
   CodingRuntimeManager,
   CodingRuntimeStartupObservation,
 } from "./codingRuntimeManager.js";
-import type {
-  CodingRuntimeRecoveryReleases,
-  CodingRuntimeSnapshot,
-  CodingRuntimeSnapshotStore,
+import {
+  codingRuntimeRecoveryReleaseIds,
+  CodingRuntimeRetryConflict,
+  type CodingRuntimeRecoveryReleases,
+  type CodingRuntimeSnapshot,
+  type CodingRuntimeSnapshotStore,
 } from "./codingRuntimeSnapshotStore.js";
 import {
   DRAFT_DELIVERY_RECOVERY_MAX_PREDECESSORS,
@@ -647,6 +649,7 @@ const CODING_RUNTIME_EVENT_DROPPED_OPERATION = defineActivityLogOperation({
         "observation-streamed",
         "native-retry-changed",
         "native-subagents-changed",
+        "native-mcp-starting-changed",
         "native-agent-models-refused",
         "permission-requested",
         "diff-summarized",
@@ -932,8 +935,14 @@ export function finishRepositoryRemoval<T>(
 
 /** What refuses a task-workspace selection, by closed cause and the run that holds the slot. */
 export interface WorkspaceSelectionBlock {
-  readonly cause: "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
+  readonly cause:
+    "run-starting" | "run-executing" | "recovery-unacknowledged" | "runtime-slot-held";
   readonly runId: string;
+  /**
+   * Set on a `runtime-slot-held` block whose settled run still keeps its undo window: a revert may
+   * still write to its workspace, so another Workbench must not move that workspace or checkout.
+   */
+  readonly undoWindowOpen?: true;
 }
 
 /**
@@ -985,7 +994,7 @@ const CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION = defineActivityLogOp
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["run-executing", "recovery-unacknowledged", "runtime-slot-held"],
+      values: ["run-starting", "run-executing", "recovery-unacknowledged", "runtime-slot-held"],
     },
     runId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
   },
@@ -1544,6 +1553,13 @@ type StartScopeGap =
   | "conversation-not-admitted"
   | "prior-run-missing"
   | "recovery-acknowledgement-required"
+  // Another Workbench holds the continued task, live or still starting (#4681).
+  | "task-held-elsewhere"
+  // A Git Client branch switch is rewriting the checkout right now (#4681).
+  | "checkout-switching"
+  // A workspace selection admitted in this Workbench has not settled yet (#4681): the window
+  // re-reads and re-binds what it shows, exactly as after a selection elsewhere.
+  | "workspace-selecting"
   | "workspace-selection-mismatch"
   | "workspace-proof-changed"
   // The request states no repository (a stale window): the selection guard cannot run, so the start
@@ -1595,6 +1611,12 @@ function selectionMismatchDetail(expectedRoot: string, activeRoot: string): stri
   return `:expected=${digest(expectedRoot)}:active=${digest(activeRoot)}`;
 }
 
+// The two branches a branch mismatch compares, named in the log by digest only, like the roots.
+function branchMismatchDetail(expectedBranch: string, activeBranch: string): string {
+  const digest = (branch: string): string => sha256Hex(branch).slice(0, 16);
+  return `:expected-branch=${digest(expectedBranch)}:active-branch=${digest(activeBranch)}`;
+}
+
 // The start refusal `authority-resolution-failed` covers four different gaps; the operator's log
 // names which one, so a customer report locates it without a reproduction (#4492: a recreated
 // repository had invalidated the active workspace, and nothing said so).
@@ -1626,11 +1648,13 @@ function startScopeFailureCode(
   | "workspace-selection-mismatch"
   | "authority-resolution-failed" {
   if (gap === "recovery-acknowledgement-required") return "active-run-conflict";
+  if (gap === "task-held-elsewhere" || gap === "checkout-switching") return "active-run-conflict";
   if (gap === "expected-workspace-missing") return "expected-workspace-missing";
   if (
     gap === "workspace-selection-mismatch" ||
     gap === "workspace-proof-changed" ||
-    gap === "no-active-workspace"
+    gap === "no-active-workspace" ||
+    gap === "workspace-selecting"
   )
     return "workspace-selection-mismatch";
   return "authority-resolution-failed";
@@ -1871,11 +1895,19 @@ function recordRuntimeProjectMemoryFailure(
   });
 }
 
-/** The acknowledged recovery a start releases, and whether the person retried it by name. */
-interface ReleasedRecovery {
-  readonly runId: string | undefined;
-  readonly continuation: "retry" | "start";
-}
+/** An explicit retry observes whether its predecessor still needs to be released. */
+type ReleasedRecovery =
+  | {
+      readonly continuation: "start";
+      readonly runId: string | undefined;
+      readonly takeRetryClaim?: never;
+    }
+  | {
+      readonly continuation: "retry";
+      readonly runId: string;
+      readonly requireRelease: boolean;
+      readonly takeRetryClaim: () => (() => void) | undefined;
+    };
 
 function awaitingRecoveryAcknowledgement(snapshot: CodingRuntimeSnapshot | undefined): boolean {
   return (
@@ -1896,8 +1928,16 @@ function isAcknowledgedRecovery(
 
 function recoveryReleases(
   predecessor: string | undefined,
-  slot: string | undefined,
+  recovery: ReleasedRecovery,
 ): CodingRuntimeRecoveryReleases | undefined {
+  if (recovery.continuation === "retry" && recovery.requireRelease) {
+    const { runId } = recovery;
+    return {
+      retryPredecessorRunId: runId,
+      additionalRunId: predecessor === runId ? undefined : predecessor,
+    };
+  }
+  const slot = recovery.runId;
   if (predecessor === undefined) return slot;
   return slot === undefined || slot === predecessor ? predecessor : [predecessor, slot];
 }
@@ -2439,6 +2479,27 @@ function isTerminalRuntimeState(
   return TERMINAL_STATES.has(state);
 }
 
+/** Record-only projections and recovery transitions for a run without a live controller. */
+export interface CodingRetainedRunRecords {
+  readonly snapshot: (record: CodingRuntimeSnapshot) => PublicSnapshot;
+  readonly idle: () => PublicSnapshot;
+  readonly end: (
+    record: CodingRuntimeSnapshot,
+    kind: "stop" | "takeover",
+    input: unknown,
+    purge?: (runId: string) => void,
+  ) => CodingRuntimeOrchestratorResult;
+  readonly acknowledgeRecovery: (
+    record: CodingRuntimeSnapshot,
+    input: unknown,
+  ) => CodingRuntimeOrchestratorResult;
+  readonly reviewDescriptionDraft: (
+    record: CodingRuntimeSnapshot,
+    proposalId: string,
+    snapshotDigest: string,
+  ) => PrDescriptionDraftPreview | undefined;
+}
+
 /**
  * Server-owned lifetime of one approval challenge.
  *
@@ -2544,6 +2605,14 @@ const INACTIVE_START_AUTHORITY = { ok: false, failureCode: "authority-resolution
 export class CodingRuntimeOrchestrator {
   private tail: Promise<void> = Promise.resolve();
   private activeRunId: string | undefined;
+  /**
+   * The start in preparation, from the turn its scope is captured until it is active or refused:
+   * its task is held and its workspace is busy before any run exists, so another Workbench can
+   * neither continue the same task nor switch the checkout under it.
+   */
+  private starting: { readonly runId: string; readonly taskId: string | undefined } | undefined;
+  // Admitted workspace selections still under way (see `admitWorkspaceSelection`).
+  private selectionReservations = 0;
   private startup:
     | {
         readonly runId: string;
@@ -2779,17 +2848,40 @@ export class CodingRuntimeOrchestrator {
         return this.refuseStartScope({ gap: "workspace-proof-changed" }, correlationId);
       const current = this.current();
       if (current !== undefined && current.runId !== runId) return this.fail("active-run-conflict");
+      return this.startClaimedRetry(prior, input, workspace, correlationId, preparePrevious);
+    });
+  }
+
+  private async startClaimedRetry(
+    prior: Pick<CodingRuntimeSnapshot, "runId" | "terminalAt">,
+    input: unknown,
+    workspace: BoundWorkspaceView,
+    correlationId: string | undefined,
+    preparePrevious: (() => Promise<boolean>) | undefined,
+  ): Promise<CodingRuntimeStartResult> {
+    const { runId, terminalAt } = prior;
+    const claim = this.deps.claimRecoveryRetry;
+    let releaseClaim = claim?.(runId);
+    if (claim !== undefined && releaseClaim === undefined) return this.fail("active-run-conflict");
+    const takeRetryClaim = (): (() => void) | undefined => {
+      const release = releaseClaim;
+      releaseClaim = undefined;
+      return release;
+    };
+    try {
       if (preparePrevious !== undefined && !(await preparePrevious())) {
         return this.fail("active-run-conflict");
       }
       await this.closeUndoWindow("next-run");
-      return this.startFreshAgainstPredecessor(
+      return await this.startFreshAgainstPredecessor(
         input,
-        { runId, continuation: "retry" },
+        { runId, continuation: "retry", requireRelease: terminalAt === undefined, takeRetryClaim },
         correlationId,
         workspace,
       );
-    });
+    } finally {
+      releaseClaim?.();
+    }
   }
 
   /**
@@ -2843,16 +2935,37 @@ export class CodingRuntimeOrchestrator {
     return this.serial(() => this.closeUndoWindow("next-run"));
   }
 
+  /** Ends the current actor's Undo window before its admission lane reserves a selection. */
+  prepareWorkspaceSelection(correlationId?: string): Promise<boolean> {
+    return this.serial(() => this.canSelectWorkspace(correlationId));
+  }
+
+  private async canSelectWorkspace(correlationId: string | undefined): Promise<boolean> {
+    await this.closeUndoWindow("workspace-selected");
+    return !this.workspaceSelectionRefused(correlationId);
+  }
+
   /**
    * Admits a task-workspace selection: the settled run's undo window ends first, on the serial lane
    * like the next run's start (r4368730403), because its held runtime would otherwise keep the slot
    * and refuse every switch. A staged undo is committed as at any close. A running run or an
-   * unacknowledged recovery still blocks the selection.
+   * unacknowledged recovery still blocks the selection (`undefined`).
+   *
+   * An admitted selection is reserved in the same serial turn and stays reserved until the caller
+   * runs the returned release: every start of this Workbench is refused meanwhile, so no run can
+   * begin on the old workspace while activation, the pointer change or a clear is still under way
+   * (parallel Workbenches, 2026-12-12). The release is idempotent; callers run it in `finally`.
    */
-  admitWorkspaceSelection(correlationId?: string): Promise<boolean> {
+  admitWorkspaceSelection(correlationId?: string): Promise<(() => void) | undefined> {
     return this.serial(async () => {
-      await this.closeUndoWindow("workspace-selected");
-      return !this.workspaceSelectionRefused(correlationId);
+      if (!(await this.canSelectWorkspace(correlationId))) return undefined;
+      this.selectionReservations += 1;
+      let released = false;
+      return (): void => {
+        if (released) return;
+        released = true;
+        this.selectionReservations -= 1;
+      };
     });
   }
 
@@ -2864,14 +2977,23 @@ export class CodingRuntimeOrchestrator {
    * settled run reaped; `runtimeKept` says when that failed and the slot stayed taken. A refused,
    * withdrawn (`commit` returned `undefined`) or failed removal
    * therefore keeps the undo window open (ADR-0137), and another repository's run, undo window or
-   * runtime slot is left exactly as it is.
+   * runtime slot is left exactly as it is. `commit` may also be the removal on a further Workbench's
+   * lane: this lane is then held until that one settled, so no run of the repository starts in
+   * either Workbench while the rows go.
    */
   removeRepository<T>(
     owns: (projectPath: string) => boolean,
-    commit: () => T | undefined,
+    commit: () => T | undefined | Promise<T | undefined>,
     correlationId?: string,
   ): Promise<RepositoryRemovalOutcome<T>> {
-    return this.withRepositoryRemoval(owns, () => finishRepositoryRemoval(commit), correlationId);
+    return this.withRepositoryRemoval(
+      owns,
+      async () => {
+        const committed = await commit();
+        return finishRepositoryRemoval(() => committed);
+      },
+      correlationId,
+    );
   }
 
   /** Only a settled runtime of the removed repository needs its lane through cleanup. */
@@ -3031,6 +3153,7 @@ export class CodingRuntimeOrchestrator {
   workspaceSelectionBlock(): WorkspaceSelectionBlock | undefined {
     if (this.pendingStartCleanup !== undefined)
       return { cause: "runtime-slot-held", runId: this.pendingStartCleanup.runId };
+    if (this.starting !== undefined) return { cause: "run-starting", runId: this.starting.runId };
     const current = this.current();
     if (current !== undefined) {
       if (current.state !== "recovery-required")
@@ -3040,7 +3163,10 @@ export class CodingRuntimeOrchestrator {
     }
     const health = this.deps.manager.health();
     if (health.status === "stopped") return undefined;
-    return { cause: "runtime-slot-held", runId: health.activeRunId };
+    const runId = health.activeRunId;
+    return this.undoWindow.heldRunId() === runId
+      ? { cause: "runtime-slot-held", runId, undoWindowOpen: true }
+      : { cause: "runtime-slot-held", runId };
   }
   snapshot(): PublicSnapshot {
     const active = this.current();
@@ -3063,6 +3189,25 @@ export class CodingRuntimeOrchestrator {
   getSnapshot(runId: string): PublicSnapshot | undefined {
     const snapshot = this.deps.snapshots.get(runId);
     return snapshot ? this.publicSnapshotWithDescription(snapshot) : undefined;
+  }
+
+  retainedRunRecords(): CodingRetainedRunRecords {
+    return {
+      snapshot: (record) => this.publicSnapshotWithDescription(record),
+      idle: () => this.projection.idle(),
+      end: (record, kind, input, purge): CodingRuntimeOrchestratorResult => {
+        const parsed = this.parseEndRequest(kind, input);
+        if (!this.isEndRequestConsistent(parsed, record.runId, undefined))
+          return this.fail("invalid-intent");
+        return this.settledEndResult(kind === "stop" ? record : undefined, purge);
+      },
+      acknowledgeRecovery: (record, input) =>
+        record.terminalAt === undefined
+          ? this.acknowledgeRecoveryRecord(record.runId, input, record)
+          : this.fail("invalid-intent"),
+      reviewDescriptionDraft: (record, proposalId, snapshotDigest) =>
+        this.reviewSnapshotDescriptionDraft(record, proposalId, snapshotDigest),
+    };
   }
 
   /** Durable private-input metadata changed; publish only the live run's existing status. */
@@ -3683,29 +3828,33 @@ export class CodingRuntimeOrchestrator {
     return this.end("takeover", runId, input);
   }
   acknowledgeRecovery(runId: string, input: unknown): Promise<CodingRuntimeOrchestratorResult> {
-    return this.serialValue(() => {
-      const parsed = parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest(input);
-      const current = this.recoveryAcknowledgementTarget(runId);
-      if (
-        !parsed.ok ||
-        current?.runId !== runId ||
-        parsed.value.requestId !== runId ||
-        current.state !== "recovery-required"
-      )
-        return this.fail("invalid-intent");
-      const acknowledged = this.deps.snapshots.acknowledgeRecovery(
-        current.runId,
-        this.now().toISOString(),
-      );
-      this.deps.activityLog?.write(
-        activityLogEvent(
-          CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION,
-          { correlationId: runtimeDiagnosticCorrelationId(acknowledged.runId) },
-          { runId: acknowledged.runId, revision: acknowledged.revision },
-        ),
-      );
-      return { ok: true, snapshot: this.publicSnapshotWithDescription(acknowledged) };
-    });
+    return this.serialValue(() =>
+      this.acknowledgeRecoveryRecord(runId, input, this.recoveryAcknowledgementTarget(runId)),
+    );
+  }
+
+  private acknowledgeRecoveryRecord(
+    runId: string,
+    input: unknown,
+    current: CodingRuntimeSnapshot | undefined,
+  ): CodingRuntimeOrchestratorResult {
+    const parsed = parseCodingWorkbenchRuntimeRecoveryAcknowledgementRequest(input);
+    if (
+      !parsed.ok ||
+      current?.runId !== runId ||
+      parsed.value.requestId !== runId ||
+      current.state !== "recovery-required"
+    )
+      return this.fail("invalid-intent");
+    const acknowledged = this.deps.snapshots.acknowledgeRecovery(runId, this.now().toISOString());
+    this.deps.activityLog?.write(
+      activityLogEvent(
+        CODING_RUNTIME_RECOVERY_ACKNOWLEDGED_OPERATION,
+        { correlationId: runtimeDiagnosticCorrelationId(acknowledged.runId) },
+        { runId: acknowledged.runId, revision: acknowledged.revision },
+      ),
+    );
+    return { ok: true, snapshot: this.publicSnapshotWithDescription(acknowledged) };
   }
 
   private recoveryAcknowledgementTarget(runId: string): CodingRuntimeSnapshot | undefined {
@@ -3801,8 +3950,9 @@ export class CodingRuntimeOrchestrator {
     const terminal = event.kind === "runtime-stopped" || event.kind === "failure-redacted";
     if (current.state !== "paused" || terminal) return undefined;
     // Pause gates new actions; it does not stop the sessions already working. The port reports a
-    // changed subagent count once, so an absorbed count would stay lost after Resume.
-    if (event.kind === "native-subagents-changed") {
+    // changed subagent or starting MCP server count once, so an absorbed count would stay lost
+    // after Resume.
+    if (event.kind === "native-subagents-changed" || event.kind === "native-mcp-starting-changed") {
       return this.publishOrRecover(current, event.kind, auxiliaryEventFacts(event));
     }
     // A run paused FOR a decision is resumed by that decision settling, so this one event is the
@@ -5107,7 +5257,6 @@ export class CodingRuntimeOrchestrator {
   private pendingStartAdmission: PendingStartAdmission | undefined;
   // Set only while a scheduled wake starts in the serial lane (`startScheduledWake`).
   private startOrigin: CodingRuntimeTurnOrigin | undefined;
-  private startingTaskId: string | undefined;
   private pendingStartCleanup: { readonly runId: string; readonly release: () => void } | undefined;
   private shuttingDown = false;
   // The cause Keiko's own shutdown gives the cancellation of the live run it ends (U-31). A person's
@@ -5146,14 +5295,18 @@ export class CodingRuntimeOrchestrator {
 
   private scheduledWakeBlock(): ScheduledWakeBlock | undefined {
     if (this.shuttingDown) return "shutting-down";
-    if (this.startup !== undefined || this.pendingStartCleanup !== undefined) return "run-active";
-    if (this.wakeRunId() !== undefined) return "run-active";
     if (
-      this.deps.manager.health().status !== "stopped" &&
-      this.undoWindow.heldRunId() === undefined
+      this.starting !== undefined ||
+      this.startup !== undefined ||
+      this.pendingStartCleanup !== undefined ||
+      this.selectionReservations > 0
     )
       return "run-active";
-    return this.undoWindow.heldRunId() === undefined ? undefined : "undo-window";
+    if (this.wakeRunId() !== undefined) return "run-active";
+    const runtimeHeld = this.deps.manager.health().status !== "stopped";
+    if (this.undoWindow.heldRunId() !== undefined || this.undoWindow.endingRunId() !== undefined)
+      return "undo-window";
+    return runtimeHeld ? "run-active" : undefined;
   }
 
   private scheduledTaskAdmitted(taskId: string): boolean {
@@ -5192,9 +5345,11 @@ export class CodingRuntimeOrchestrator {
     }
   }
 
+  // A run whose undo window is closing still retains its session, so its task stays live until
+  // the stop finished; a schedule change accepted meanwhile would be overwritten.
   private liveTaskId(): string | undefined {
-    if (this.startingTaskId !== undefined) return this.startingTaskId;
-    const runId = this.wakeRunId() ?? this.undoWindow.heldRunId();
+    if (this.starting?.taskId !== undefined) return this.starting.taskId;
+    const runId = this.wakeRunId() ?? this.undoWindow.heldRunId() ?? this.undoWindow.endingRunId();
     return runId === undefined ? undefined : this.deps.history?.forRun(runId)?.id;
   }
 
@@ -5205,7 +5360,7 @@ export class CodingRuntimeOrchestrator {
 
   // While a run holds the task's session its live rows are the schedules; the retained copy is older.
   private liveSchedules(taskId: string): readonly RetainedSchedule[] | undefined {
-    const runId = this.wakeRunId() ?? this.undoWindow.heldRunId();
+    const runId = this.wakeRunId() ?? this.undoWindow.heldRunId() ?? this.undoWindow.endingRunId();
     if (runId === undefined || this.deps.history?.forRun(runId)?.id !== taskId) return undefined;
     return this.deps.taskDispatcher.schedules?.(runId);
   }
@@ -5292,13 +5447,29 @@ export class CodingRuntimeOrchestrator {
     recovery: ReleasedRecovery,
     correlationId: string | undefined,
   ): Promise<CodingRuntimeStartResult> {
-    const runId = this.newRunId();
     const taskId = scope.request.conversationId;
+    // A selection admitted in this Workbench is still moving its workspace; no start may capture
+    // the old pointer while that reservation remains open.
+    if (this.selectionReservations > 0) {
+      return this.refuseStartScope({ gap: "workspace-selecting" }, correlationId);
+    }
+    const runId = this.newRunId();
     const claim = this.deps.claimContinuingTask;
-    let releaseTask = taskId === undefined ? undefined : claim?.(taskId, runId);
+    const releaseTask = taskId === undefined ? undefined : claim?.(taskId, runId);
     if (taskId !== undefined && claim !== undefined && releaseTask === undefined)
       return this.fail("active-run-conflict");
+    return this.startWithWorkspaceReservation(scope, recovery, runId, releaseTask, correlationId);
+  }
+
+  private async startWithWorkspaceReservation(
+    scope: AdmittedStartScope,
+    recovery: ReleasedRecovery,
+    runId: string,
+    taskReservation: (() => void) | undefined,
+    correlationId: string | undefined,
+  ): Promise<CodingRuntimeStartResult> {
     const reserveWorkspace = this.deps.reserveStartingWorkspace;
+    let releaseTask = taskReservation;
     let releaseWorkspace: (() => void) | undefined;
     const finishWorkspaceReservation = (proved: boolean): void => {
       const release = releaseWorkspace;
@@ -5309,11 +5480,13 @@ export class CodingRuntimeOrchestrator {
       }
       const releaseContinuation = releaseTask;
       releaseTask = undefined;
+      const releaseRetry = recovery.takeRetryClaim?.();
       this.pendingStartCleanup = {
         runId,
         release: (): void => {
           release?.();
           releaseContinuation?.();
+          releaseRetry?.();
         },
       };
     };
@@ -5321,7 +5494,7 @@ export class CodingRuntimeOrchestrator {
       releaseWorkspace = reserveWorkspace?.(runId, { ...scope.active.instance });
       if (reserveWorkspace !== undefined && releaseWorkspace === undefined)
         return this.fail("active-run-conflict");
-      this.startingTaskId = taskId;
+      this.starting = { runId, taskId: scope.request.conversationId };
       return await this.startInBoundWorkspace(
         scope,
         runId,
@@ -5330,7 +5503,7 @@ export class CodingRuntimeOrchestrator {
         finishWorkspaceReservation,
       );
     } finally {
-      this.startingTaskId = undefined;
+      if (this.starting?.runId === runId) this.starting = undefined;
       finishWorkspaceReservation(true);
       releaseTask?.();
     }
@@ -5376,7 +5549,7 @@ export class CodingRuntimeOrchestrator {
       lineage,
       retryPredecessorRunId: recovery.continuation === "retry" ? recovery.runId : undefined,
       finishWorkspaceReservation,
-      releases: recoveryReleases(taskRecovery, recovery.runId),
+      releases: recoveryReleases(taskRecovery, recovery),
     };
     const refused = await this.handoffPreparedStart(prepared, recovery, admission);
     if (refused !== undefined) return refused;
@@ -5501,7 +5674,7 @@ export class CodingRuntimeOrchestrator {
       scope,
       finishWorkspaceReservation,
     );
-    if (!persisted.ok) return { ok: false, failureCode: "runtime-failed", runId };
+    if (!persisted.ok) return { ...persisted, runId };
     finishWorkspaceReservation(true);
     this.runIdentity = startedRunIdentity(runId, request);
     this.activateStartedRun(runId, launch, persisted.selection, request.taskIntent);
@@ -5554,17 +5727,16 @@ export class CodingRuntimeOrchestrator {
         readonly selection: PredecessorSelection;
         readonly snapshot: CodingRuntimeSnapshot;
       }
-    | { readonly ok: false }
+    | { readonly ok: false; readonly failureCode: "runtime-failed" | "active-run-conflict" }
   > {
     try {
       const initial = buildSnapshot();
       this.assertContinuedRecoveryScope(scope);
       // Read in the same synchronous turn as the write: only a recovery row this write settles is
       // logged as released. An earlier start may have settled it, and the write leaves it as is.
-      const releaseIds = typeof releases === "string" ? [releases] : (releases ?? []);
-      const [releasedRecoveryRunId, releasedSlotRecoveryRunId] = releaseIds.filter(
-        (runId) => this.deps.snapshots.get(runId)?.terminalAt === undefined,
-      );
+      const [releasedRecoveryRunId, releasedSlotRecoveryRunId] = codingRuntimeRecoveryReleaseIds(
+        releases,
+      ).filter((runId) => this.deps.snapshots.get(runId)?.terminalAt === undefined);
       const selection = {
         ...this.selectStartPredecessor(initial, lineage, scope.request.conversationId),
         releasedRecoveryRunId,
@@ -5575,7 +5747,11 @@ export class CodingRuntimeOrchestrator {
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "snapshot-create", error);
       finishWorkspaceReservation(await this.stopForSettlement(runId, "failed"));
-      return { ok: false };
+      return {
+        ok: false,
+        failureCode:
+          error instanceof CodingRuntimeRetryConflict ? "active-run-conflict" : "runtime-failed",
+      };
     }
   }
 
@@ -5776,11 +5952,12 @@ export class CodingRuntimeOrchestrator {
     );
   }
 
-  private historyStartScope(
+  /** The workspace a start runs in, or why it cannot: the person's view and the checkout must agree. */
+  private startWorkspaceScope(
     request: CodingWorkbenchRuntimeStartRequest,
     correlationId?: string,
     workspace?: BoundWorkspaceView,
-  ): AdmittedStartScope | StartScopeRefusal {
+  ): Pick<AdmittedStartScope, "active"> | StartScopeRefusal {
     const found = this.startActiveWorkspace(correlationId, workspace);
     if ("gap" in found) return found;
     const { active } = found;
@@ -5802,6 +5979,31 @@ export class CodingRuntimeOrchestrator {
         ),
       };
     }
+    // Two Workbenches can share one Local checkout (#4681): when another window switched its branch
+    // since this one showed it, the run must not start on a branch the person never saw.
+    const expectedBranch = request.expectedWorkspace.branch;
+    if (expectedBranch !== undefined && expectedBranch !== active.instance.taskBranch) {
+      return {
+        gap: "workspace-selection-mismatch",
+        detail: branchMismatchDetail(expectedBranch, active.instance.taskBranch),
+      };
+    }
+    // The checkout the run executes in (the Local checkout, or a managed task's own worktree), not
+    // the repository it came from: a Git Client switch of the source leaves a worktree untouched.
+    if (this.deps.checkoutHeld?.(active.binding.activeRoot) === true) {
+      return { gap: "checkout-switching" };
+    }
+    return { active };
+  }
+
+  private historyStartScope(
+    request: CodingWorkbenchRuntimeStartRequest,
+    correlationId?: string,
+    workspace?: BoundWorkspaceView,
+  ): AdmittedStartScope | StartScopeRefusal {
+    const found = this.startWorkspaceScope(request, correlationId, workspace);
+    if ("gap" in found) return found;
+    const { active } = found;
     const principal = this.deps.serverPrincipal();
     if (!principal) return { gap: "no-principal" };
     // (a fork has no conversation id: it begins a new task, see `beginHistory`)
@@ -6546,10 +6748,16 @@ export class CodingRuntimeOrchestrator {
     runId: string,
   ): CodingRuntimeOrchestratorResult {
     const settled = kind === "stop" ? this.deps.snapshots.get(runId) : undefined;
-    if (settled === undefined || !TERMINAL_STATES.has(settled.state)) {
-      return { ok: true, snapshot: this.projection.idle() };
-    }
-    this.deps.safeActivityProjection?.purge(runId, "stop");
+    return this.settledEndResult(settled, (id) =>
+      this.deps.safeActivityProjection?.purge(id, "stop"),
+    );
+  }
+
+  private settledEndResult(
+    settled: CodingRuntimeSnapshot | undefined,
+    purge: ((runId: string) => void) | undefined,
+  ): CodingRuntimeOrchestratorResult {
+    if (settled !== undefined && TERMINAL_STATES.has(settled.state)) purge?.(settled.runId);
     return { ok: true, snapshot: this.projection.idle() };
   }
 
@@ -6869,11 +7077,20 @@ export class CodingRuntimeOrchestrator {
     proposalId: string,
     snapshotDigest: string,
   ): PrDescriptionDraftPreview | undefined {
+    const snapshot = this.deps.snapshots.get(runId);
+    return snapshot === undefined
+      ? undefined
+      : this.reviewSnapshotDescriptionDraft(snapshot, proposalId, snapshotDigest);
+  }
+
+  private reviewSnapshotDescriptionDraft(
+    snapshot: CodingRuntimeSnapshot,
+    proposalId: string,
+    snapshotDigest: string,
+  ): PrDescriptionDraftPreview | undefined {
     const support = this.description;
     if (support === undefined) return undefined;
-    const snapshot = this.deps.snapshots.get(runId);
-    if (snapshot === undefined) return undefined;
-    const status = support.jobs.current(runId);
+    const status = support.jobs.current(snapshot.runId);
     if (!matchesDescriptionProposal(status, proposalId, snapshotDigest)) return undefined;
     const scope = this.descriptionScope(snapshot);
     if (scope === undefined || scope.applicationTarget !== undefined) return undefined;

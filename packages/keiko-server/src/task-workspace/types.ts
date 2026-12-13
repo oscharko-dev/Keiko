@@ -49,6 +49,13 @@ export interface WorkspaceProvisionRequest {
    * requires `operatorApproved`.
    */
   readonly operatorApprovedRepair?: boolean | undefined;
+  /**
+   * The server's write guard for an existing row of this task: it runs inside the critical section
+   * before the reuse or drift write, and again after the provisionability check's last await before
+   * the row moves to `provisioning`. From then on the row is neither active nor free of its
+   * provisioning lock, so no run can start in it. A refusal leaves the row as it was.
+   */
+  readonly admit?: WorkspaceWriteAdmission | undefined;
 }
 
 export interface WorkspaceProvisionResult {
@@ -67,6 +74,19 @@ export interface WorkspaceActivateRequest {
   readonly expectedLifecycleState?: TaskWorkspaceLifecycleState | undefined;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
+  /**
+   * The server's write guard for the activated row: it runs inside the workspace's critical
+   * section, before the activation writes anything (a drift flag, the lock, the transition), and
+   * refuses by throwing, so a refused activation leaves the row as it was.
+   */
+  readonly admit?: (() => void) | undefined;
+  /**
+   * Joins activation to its selection write. Invoked synchronously under the workspace mutex
+   * once readiness is proved. The caller commits both writes or neither.
+   */
+  readonly commitActivation?:
+    | (<T extends WorkspaceActivateResult>(current: WorkspaceInstance, activate: () => T) => T)
+    | undefined;
 }
 
 export interface WorkspaceActivateResult {
@@ -201,13 +221,44 @@ export interface ActiveWorkspaceView extends BoundWorkspaceView {
   readonly pointer: ActiveWorkspacePointer;
 }
 
+/**
+ * One write that moves a Workbench's active pointer, takes a workspace from under a run, or switches
+ * a shared Local checkout's branch (parallel Workbenches, owner decision 2026-12-12).
+ */
+export type WorkspaceWrite =
+  // The pointer moves or clears (activation, resume, a folder selection, clearing).
+  | { readonly kind: "pointer" }
+  // The pointer moves onto a Local checkout, which is switched to `branch` in place.
+  | ({ readonly kind: "local-checkout" } & LocalWorkspaceSelection)
+  // A workspace changes state under whoever uses it (pause, handoff, repair).
+  | { readonly kind: "workspace-transition"; readonly workspaceId: string };
+
+/**
+ * The server's one guard of a workspace write (`workspace-write-guard.ts`); it throws to refuse the
+ * write. The lifecycle calls it in the same synchronous turn as the write, after its last await.
+ */
+export type WorkspaceWriteAdmission = (write: WorkspaceWrite) => void;
+
+export interface LocalWorkspaceSelection {
+  readonly root: string;
+  readonly branch: string;
+  readonly checkoutRelease?: (() => void) | undefined;
+}
+
 export interface SetActiveWorkspaceRequest {
   readonly workspaceId: string;
   readonly requestedBy: string;
   // When true, the activation acquires the workspace lock for the actor (cross-actor exclusivity).
   readonly acquireLock: boolean;
+  readonly checkoutRelease?: (() => void) | undefined;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
+  /**
+   * The server's write guard. It runs before anything changes and again inside the active pointer's
+   * critical section, in the same synchronous turn as the pointer write (or as a Local checkout's
+   * in-place switch), so a run that starts while the activation awaits still keeps its pointer.
+   */
+  readonly admit?: WorkspaceWriteAdmission | undefined;
 }
 
 export interface WorkspaceLifecycleActionRequest {
@@ -215,6 +266,12 @@ export interface WorkspaceLifecycleActionRequest {
   readonly requestedBy: string;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
+  /**
+   * The server's write guard. A pause or handoff runs it inside the workspace's critical section, a
+   * resume inside the active pointer's, each in the same synchronous turn as its write, so a run
+   * that starts while the action awaits a lock is still seen (parallel Workbenches, 2026-12-12).
+   */
+  readonly admit?: WorkspaceWriteAdmission | undefined;
 }
 
 export interface WorkspaceLifecycleActionResult {
@@ -246,13 +303,15 @@ export interface WorkspaceLifecycleService {
   readonly adoptTaskBranch?: ((request: TaskBranchAdoption) => BoundWorkspaceView) | undefined;
   // Ordinary checkout selection is available only when the production lifecycle composes the
   // registered-project Git validator. Test lifecycles and managed-only deployments omit it.
+  readonly verifyLocalSelection?:
+    ((selection: LocalWorkspaceSelection, workspaceId?: string) => void) | undefined;
   readonly selectLocal?:
-    | ((request: {
-        readonly root: string;
-        readonly branch: string;
-        readonly requestedBy: string;
-        readonly correlationId?: string;
-      }) => ActiveWorkspaceView)
+    | ((
+        request: LocalWorkspaceSelection & {
+          readonly requestedBy: string;
+          readonly correlationId?: string;
+        },
+      ) => ActiveWorkspaceView)
     | undefined;
   // Binds an ordinary folder that is not a Git repository, in place (owner decision 2026-10-30).
   readonly selectFolder?:
@@ -289,8 +348,12 @@ export interface WorkspaceLifecycleService {
   // The repository root of the workspace the stored pointer names, proven or not: undefined without
   // a pointer or when its instance is gone. A repository's removal detaches by it (#4667).
   readonly activeRepositoryRoot: () => string | undefined;
+  // Observes every change of the bound workspace, from whichever path committed it (selection,
+  // switch, pause, clear, repair, reconciliation, cleanup): the pointer store reports it inside the
+  // write that changed it (`active-store.ts`). Returns the unsubscribe.
+  readonly onBindingChange: (listener: () => void) => () => void;
   // Clear the pointer → unbound mode. Does not change any instance lifecycle state. Idempotent.
-  readonly clearActive: () => void;
+  readonly clearActive: (options?: { readonly correlationId?: string | undefined }) => void;
   // active → paused. Clears the pointer iff the paused workspace was the active one.
   readonly pause: (
     request: WorkspaceLifecycleActionRequest,
@@ -346,10 +409,13 @@ export interface WorkspaceReconciliationService {
   // the triggering HTTP request's own id (see WorkspaceProvisionRequest.correlationId), or a fresh
   // background-operation id at startup. `parentCorrelationId` joins that startup operation back to
   // the bootstrap that spawned it; request-driven calls omit it.
+  // `admit` is the server's write guard: a row it refuses (a Workbench's run uses that workspace)
+  // is carried forward unchanged and reported unverified for this pass.
   readonly reconcile: (
     repositoryRoot?: string,
     correlationId?: string,
     parentCorrelationId?: string,
+    admit?: WorkspaceWriteAdmission,
   ) => Promise<WorkspaceReconciliationReport>;
 }
 
@@ -383,6 +449,9 @@ export interface WorkspaceRepairRequest {
   readonly operatorApproved: boolean;
   // See WorkspaceProvisionRequest.correlationId.
   readonly correlationId?: string | undefined;
+  // The server's write guard, run inside the workspace's critical section right before the repair
+  // changes the workspace, so it never repairs a workspace from under a Workbench's run.
+  readonly admit?: WorkspaceWriteAdmission | undefined;
 }
 
 export interface WorkspaceRepairResult {

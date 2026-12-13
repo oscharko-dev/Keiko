@@ -39,7 +39,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
-import { createServer as createNetServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
@@ -56,7 +55,12 @@ import {
   LAUNCHER_SECRET_STDIN_CHANNEL,
   writeLauncherSecret,
 } from "./lib/dev-launcher-secret.mjs";
-import { pairSmokeBrowser, unpairedRefusalProblem } from "./lib/smoke-browser-pairing.mjs";
+import {
+  pairSmokeBrowser,
+  prepareSmokeUiLaunch,
+  reserveLoopbackPort,
+  unpairedRefusalProblem,
+} from "./lib/smoke-browser-pairing.mjs";
 import {
   PINNED_YARN,
   PINNED_YARN_NAME,
@@ -2653,27 +2657,6 @@ function assertInstalledRootTypeSurface(tmp) {
   }
 }
 
-async function reserveUiPort() {
-  return await new Promise((resolvePort, reject) => {
-    const server = createNetServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (address === null || typeof address === "string") {
-        reject(new Error("could not reserve a loopback TCP port for keiko ui"));
-        return;
-      }
-      server.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolvePort(address.port);
-      });
-    });
-  });
-}
-
 async function waitForHealth(
   baseUrl,
   child,
@@ -2911,11 +2894,11 @@ async function assertUiLaunchProject(baseUrl, tmp, uiFetch) {
 }
 
 /** Proves the product API refuses an unpaired request, then pairs like the launcher. */
-async function pairedSmokeFetch(baseUrl, pairingSecret) {
+async function pairedSmokeFetch(baseUrl, pairingSecret, mintAttestation) {
   const unpaired = await unpairedRefusalProblem(baseUrl, "/api/projects");
   if (unpaired !== undefined) throw smokeGateFailure(`keiko ui ${unpaired}`);
   try {
-    return await pairSmokeBrowser(baseUrl, pairingSecret, repoRoot);
+    return await pairSmokeBrowser(baseUrl, pairingSecret, mintAttestation);
   } catch (error) {
     // The phase and the transport cause stay attached for the report after cleanup.
     throw smokeGateFailure(error instanceof Error ? error.message : String(error), {
@@ -2924,8 +2907,7 @@ async function pairedSmokeFetch(baseUrl, pairingSecret) {
   }
 }
 
-export async function assertPackagedUi(tmp) {
-  const packageRoot = join(tmp, "node_modules", "@oscharko-dev", "keiko");
+function assertPackagedUiAssets(packageRoot) {
   const staticRoot = join(packageRoot, "dist", "ui", "static");
   const hashesFile = join(packageRoot, "dist", "ui", "csp-hashes.json");
   if (!existsSync(staticRoot)) {
@@ -2937,8 +2919,15 @@ export async function assertPackagedUi(tmp) {
   if (!existsSync(hashesFile)) {
     throw smokeGateFailure(`installed tarball missing packaged UI CSP hashes at ${hashesFile}`);
   }
+}
+
+export async function assertPackagedUi(tmp) {
+  const packageRoot = join(tmp, "node_modules", "@oscharko-dev", "keiko");
+  assertPackagedUiAssets(packageRoot);
   const bin = join(packageRoot, "dist", "cli", "index.js");
-  const port = await reserveUiPort();
+  // The minter loads before the UI starts: no module evaluation may stall this process between
+  // requests that share a keep-alive socket with the launched server (#4673).
+  const { mintAttestation, port } = await prepareSmokeUiLaunch(repoRoot);
   const baseUrl = `http://127.0.0.1:${String(port)}`;
   const stdoutChunks = [];
   const stderrChunks = [];
@@ -2960,7 +2949,7 @@ export async function assertPackagedUi(tmp) {
   child.stderr?.on("data", (chunk) => stderrChunks.push(String(chunk)));
   try {
     await waitForHealth(baseUrl, child, stdoutChunks, stderrChunks);
-    const uiFetch = await pairedSmokeFetch(baseUrl, pairingSecret);
+    const uiFetch = await pairedSmokeFetch(baseUrl, pairingSecret, mintAttestation);
     await assertUiLaunchProject(baseUrl, tmp, uiFetch);
     await assertQiRouteReachable(baseUrl, uiFetch);
     await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
@@ -3111,7 +3100,7 @@ function assertLifecycleStatusStopped(runLifecycle) {
 export async function assertPackagedLifecycleCommands(tmp, { packageStart = false } = {}) {
   const packageRoot = join(tmp, "node_modules", "@oscharko-dev", "keiko");
   const bin = join(packageRoot, "dist", "cli", "index.js");
-  const port = await reserveUiPort();
+  const port = await reserveLoopbackPort();
   // The runtime state / UI data dir MUST live outside the workspace (the lifecycle cwd = tmp): keiko
   // rejects a state dir inside the current workspace so the UI DB can never overlap a selected
   // repository (packages/keiko-server/src/store/paths.ts). It must also live INSIDE the user's home

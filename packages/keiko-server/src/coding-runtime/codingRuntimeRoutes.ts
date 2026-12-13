@@ -521,9 +521,11 @@ function admittedMutation(
   operations: CodingRunOperations,
   snapshot: CodingWorkbenchRuntimeSnapshot,
 ): RouteResult {
-  holdAppSessionForCodingRun(deps, ctx.req, snapshot, (id, signal) =>
-    operations.getSnapshot(id, signal),
-  );
+  const resolve = deps.resolveCodingRun;
+  holdAppSessionForCodingRun(deps, ctx.req, snapshot, (id, signal) => {
+    const owner = resolve === undefined ? operations : resolve(id)?.host.operations;
+    return owner?.getSnapshot(id, signal);
+  });
   return { status: 200, body: snapshot };
 }
 

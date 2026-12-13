@@ -57,6 +57,7 @@ npm run arch:check
 npm run arch:check:negative
 npm run check:version-consistency
 npm run check:qi-supply-chain
+npm run build:packages && npm run build:ui
 npx playwright test --config tests/e2e/config/playwright.config.ts --project=chromium -g "diagnostics and hover"
 npm test
 ```

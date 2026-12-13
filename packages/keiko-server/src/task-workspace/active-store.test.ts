@@ -4,6 +4,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { runMigrations } from "../store/schema.js";
 import { buildWorkspaceInstanceStoreOverDatabase } from "./store.js";
 import {
@@ -175,5 +182,151 @@ describe("per-slot workspace pointers for parallel Coding Workbenches", () => {
         )
         .run(),
     ).toThrow();
+  });
+});
+
+describe("binding changes of a pointer", () => {
+  const set = (target: ActiveWorkspacePointerStore, workspaceId: string): void => {
+    target.set({ workspaceId, setBy: "op", atIso: "2026-06-26T00:00:00.000Z" });
+  };
+
+  function observed(target: ActiveWorkspacePointerStore): { readonly count: () => number } {
+    let changes = 0;
+    target.onBindingChange(() => {
+      changes += 1;
+    });
+    return { count: () => changes };
+  }
+
+  it("reports a set to another workspace and a clear of a bound pointer, once each", () => {
+    const changes = observed(store);
+    set(store, "ws-1");
+    expect(changes.count()).toBe(1);
+    set(store, "ws-2");
+    expect(changes.count()).toBe(2);
+    store.clear();
+    expect(changes.count()).toBe(3);
+  });
+
+  it("reports nothing for a re-set of the bound workspace or a clear of an unbound pointer", () => {
+    const changes = observed(store);
+    store.clear();
+    set(store, "ws-1");
+    set(store, "ws-1");
+    expect(changes.count()).toBe(1);
+  });
+
+  it("reports a re-set of the bound workspace that rebinds it in place", () => {
+    set(store, "ws-1");
+    const changes = observed(store);
+    store.set({
+      workspaceId: "ws-1",
+      setBy: "op",
+      atIso: "2026-06-26T00:00:00.000Z",
+      rebinds: true,
+    });
+    expect(changes.count()).toBe(1);
+    store.set({
+      workspaceId: "ws-1",
+      setBy: "op",
+      atIso: "2026-06-26T00:00:00.000Z",
+      rebinds: false,
+    });
+    expect(changes.count()).toBe(1);
+  });
+
+  it("reports a pointer the database removed with its instance at the next read", () => {
+    set(store, "ws-1");
+    const changes = observed(store);
+    buildWorkspaceInstanceStoreOverDatabase(db).delete("ws-1");
+    expect(store.get()).toBeUndefined();
+    expect(changes.count()).toBe(1);
+    expect(store.get()).toBeUndefined();
+    expect(changes.count()).toBe(1);
+  });
+
+  it("invalidates only matching SQLite peer selections and publishes each live binding once", () => {
+    const sameWorkspacePeer = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    const sameWorkspaceOtherPeer = buildActiveWorkspacePointerStoreOverDatabase(db, 3);
+    const unrelated = buildActiveWorkspacePointerStoreOverDatabase(db, 2);
+    set(store, "ws-1");
+    set(sameWorkspacePeer, "ws-1");
+    set(sameWorkspaceOtherPeer, "ws-1");
+    set(unrelated, "ws-2");
+
+    const changes = (target: ActiveWorkspacePointerStore): (() => number) => {
+      let count = 0;
+      target.onBindingChange(() => {
+        count += 1;
+      });
+      return () => count;
+    };
+    const primaryChanges = changes(store);
+    const ownerChanges = changes(sameWorkspacePeer);
+    const matchingPeerChanges = changes(sameWorkspaceOtherPeer);
+    const unrelatedChanges = changes(unrelated);
+
+    sameWorkspacePeer.set({
+      workspaceId: "ws-1",
+      setBy: "op",
+      atIso: "2026-12-13T00:01:00.000Z",
+      rebinds: true,
+    });
+    expect(ownerChanges()).toBe(1);
+    sameWorkspacePeer.clearPeerSelections?.("ws-1");
+
+    expect(store.get()).toBeUndefined();
+    expect(sameWorkspacePeer.get()?.workspaceId).toBe("ws-1");
+    expect(sameWorkspaceOtherPeer.get()).toBeUndefined();
+    expect(unrelated.get()?.workspaceId).toBe("ws-2");
+    expect(primaryChanges()).toBe(1);
+    expect(ownerChanges()).toBe(1);
+    expect(matchingPeerChanges()).toBe(1);
+    expect(unrelatedChanges()).toBe(0);
+    expect(
+      db.prepare("SELECT workspace_id FROM task_workspace_slot_pointer WHERE slot = 2").get(),
+    ).toEqual({ workspace_id: "ws-2" });
+  });
+
+  it("reports the change of a Workbench slot's pointer to that slot's observers only", () => {
+    const slot = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+    const primary = observed(store);
+    const other = observed(slot);
+    set(slot, "ws-2");
+    expect(other.count()).toBe(1);
+    expect(primary.count()).toBe(0);
+  });
+
+  it("stops reporting once the observer unsubscribed", () => {
+    let changes = 0;
+    const unsubscribe = store.onBindingChange(() => {
+      changes += 1;
+    });
+    unsubscribe();
+    set(store, "ws-1");
+    expect(changes).toBe(0);
+  });
+
+  it("keeps the committed binding and reports an observer failure without its details", () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      store.onBindingChange(() => {
+        throw new Error("local observer detail");
+      });
+      const next = observed(store);
+      store.transaction(() => set(store, "ws-1"));
+      expect(store.get()?.workspaceId).toBe("ws-1");
+      expect(next.count()).toBe(1);
+      const failed = sink.events.find(
+        (event) => event.op === "task-workspace.binding-observer.failed",
+      );
+      if (failed === undefined) throw new Error("Missing durable binding observer diagnostic");
+      const line = formatActivityLogProofLine(failed);
+      expectActivityLogProof("task-workspace.binding-observer.failed.line", line);
+      expect(line).not.toContain("local observer detail");
+    } finally {
+      resetServerLogger();
+    }
   });
 });

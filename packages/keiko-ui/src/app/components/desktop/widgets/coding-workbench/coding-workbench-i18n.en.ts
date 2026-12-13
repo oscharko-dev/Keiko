@@ -1406,6 +1406,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.runStatus.nativeRetry": "OpenCode attempt {attempt} scheduled for {scheduledAt}",
   "codingWorkbench.runStatus.phase.subagents": "Waiting for {count} subagents",
   "codingWorkbench.runStatus.phase.subagents.one": "Waiting for 1 subagent",
+  "codingWorkbench.runStatus.phase.mcp": "Waiting for {count} MCP servers to start",
+  "codingWorkbench.runStatus.phase.mcp.one": "Waiting for 1 MCP server to start",
   "codingWorkbench.runStatus.phase.gateway": "Model gateway unavailable, retrying",
   "codingWorkbench.runStatus.phase.verifier": "Running a verifier",
   "codingWorkbench.runStatus.phase.tool": "Running a tool",
@@ -1472,6 +1474,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.event.failure-redacted": "Failure reported",
   "codingWorkbench.event.native-retry-changed": "OpenCode retry state updated",
   "codingWorkbench.event.native-subagents-changed": "Subagent activity updated",
+  "codingWorkbench.event.native-mcp-starting-changed": "MCP server start updated",
   "codingWorkbench.event.native-agent-models-refused": "Agent model settings not used",
   "codingWorkbench.event.agentModelsRefused":
     "{count} agent model settings in the configuration were not used: either an agent name is invalid, or a setting names a model that Keiko's gateway does not serve. Those agents keep the model another setting or the run gives them.",

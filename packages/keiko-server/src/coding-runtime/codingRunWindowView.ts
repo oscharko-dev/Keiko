@@ -30,6 +30,7 @@ const CLOSED_WAKE = { ok: false, refusal: "active-run-conflict" } as const;
 export interface CodingRunWindowView {
   readonly control: CodingWorkbenchRuntimeControl;
   readonly wakeHost: ScheduledWakeHost;
+  readonly canAdmitInteractiveRetry: () => boolean;
   readonly projection?: CodingSafeActivityProjection | undefined;
   readonly withRepositoryRemoval: CodingRuntimeOrchestrator["withRepositoryRemoval"];
   readonly close: () => readonly CodingRuntimeOrchestrator[];
@@ -52,6 +53,10 @@ export function createCodingRunWindowView(input: CodingRunWindowViewInput): Codi
   return {
     control: scopedWorkbenchControl(input, window, wakeHost),
     wakeHost,
+    canAdmitInteractiveRetry: (): boolean => {
+      const block = wakeHost.blocked();
+      return block === undefined || block === "undo-window";
+    },
     projection: input.projection,
     close: () => window.close(),
     withRepositoryRemoval: (owns, next, correlationId) =>
@@ -63,14 +68,16 @@ export function createCodingRunWindowView(input: CodingRunWindowViewInput): Codi
 export function removeRepositoryThroughRunWindows<T>(
   windows: readonly Pick<CodingRunWindowView, "withRepositoryRemoval">[],
   owns: (projectPath: string) => boolean,
-  commit: () => T | undefined,
+  commit: () => T | undefined | Promise<T | undefined>,
   correlationId?: string,
 ): Promise<RepositoryRemovalOutcome<T>> {
+  const distinct = [...new Set(windows)];
   const throughWindow = async (index: number): Promise<RepositoryRemovalOutcome<T>> => {
-    const window = windows[index];
-    return window === undefined
-      ? finishRepositoryRemoval(commit)
-      : window.withRepositoryRemoval(owns, () => throughWindow(index + 1), correlationId);
+    const window = distinct[index];
+    if (window !== undefined)
+      return window.withRepositoryRemoval(owns, () => throughWindow(index + 1), correlationId);
+    const committed = await commit();
+    return finishRepositoryRemoval(() => committed);
   };
   return throughWindow(0);
 }
@@ -154,6 +161,7 @@ function interactiveWindowStarts(
           return actor.start(body, correlationId, abandoned, authority);
         },
         queuedAdmissionCancellation(abandoned, authority),
+        CONFLICTING_START,
       ),
     retry: (runId, body, correlationId, abandoned, authority) =>
       window.admit<CodingRuntimeStartResult>(
@@ -163,6 +171,7 @@ function interactiveWindowStarts(
             preparePrecedingActor(previous),
           ),
         queuedAdmissionCancellation(abandoned, authority),
+        CONFLICTING_START,
       ),
   };
 }
@@ -220,9 +229,9 @@ function windowSelection(
     workspaceSelectionBlock: block,
     workspaceSelectionRefused: selectionRefused,
     admitWorkspaceSelection: (correlationId) =>
-      window.serial(
+      window.reserveSelection(
         () =>
-          window.current()?.admitWorkspaceSelection(correlationId) ??
+          window.current()?.prepareWorkspaceSelection(correlationId) ??
           !selectionRefused(correlationId),
       ),
   };
@@ -257,7 +266,8 @@ function scheduledWindowControl(
   const read = input.fallback.scheduledWakeHost();
   const current = (): ScheduledWakeHost | undefined => window.current()?.scheduledWakeHost();
   const blocked: ScheduledWakeHost["blocked"] = () => {
-    if (window.starting() || unacknowledgedRecovery(input)) return "run-active";
+    if (window.selectionReserved() || window.starting() || unacknowledgedRecovery(input))
+      return "run-active";
     return current()?.blocked();
   };
   return {

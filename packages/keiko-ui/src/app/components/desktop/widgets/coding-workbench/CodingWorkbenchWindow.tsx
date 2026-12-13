@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import {
@@ -68,6 +69,7 @@ import type {
   CodingWorkbenchRuntimeApprovalDecision,
   CodingWorkbenchRuntimePendingPermission,
   CodingWorkbenchAgent,
+  CodingWorkbenchPromptReference,
   CodingWorkbenchRuntimeStateName,
   ModelCapability,
 } from "@oscharko-dev/keiko-contracts";
@@ -179,6 +181,7 @@ import {
   type ComposerHandle,
   type DraftSettlement,
 } from "./CodingWorkbenchSections";
+import { WorkbenchSection } from "./CodingWorkbenchPanelTitle";
 import {
   CodingWorkbenchSetup,
   type CodingWorkbenchSetupRuntimePosture,
@@ -2311,11 +2314,14 @@ function WorkbenchColumns(
   }, [repositoryRoot]);
   const onProposeReady = useMarkReadyPropose(journey.outcome, repositoryRoot);
   const promptDelivery = usePromptDeliveryNotice(state.mutation, runId);
+  // The branch the window shows the root on: a start or retry states it (#4681).
+  const expectedBranch = boundCheckoutBranch(activeWorkspace, repositoryRoot);
   const taskActions = useTaskComposerActions({
     actions,
     issueIntake,
     runWorkspace,
     expectedRoot: repositoryRoot,
+    expectedBranch,
     promptDelivery,
     projectMemoryEnabled,
     jiraPodId: connectors.jiraPodId,
@@ -2527,6 +2533,7 @@ function WorkbenchColumns(
               composerHandle={composerHandle}
               actions={actions}
               expectedRoot={repositoryRoot}
+              expectedBranch={expectedBranch}
               onNewTask={() => void history.newTask()}
               newTaskPending={history.pending}
               anyToolStarted={anyToolStarted(
@@ -2984,6 +2991,7 @@ function RuntimeControls({
   onResumeModeChange,
 }: RuntimeControlsProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  const wid = useWorkbenchDomId();
   const busy = state.mutation.status === "pending";
   if (
     state.run.value?.state !== "paused" ||
@@ -2994,15 +3002,15 @@ function RuntimeControls({
   return (
     <div className={styles.runtimeControls}>
       <div className={styles.resumeModeControl}>
-        <label className={styles.resumeModeLabel} htmlFor="coding-workbench-resume-mode">
+        <label className={styles.resumeModeLabel} htmlFor={wid("coding-workbench-resume-mode")}>
           {t("codingWorkbench.controls.resumeMode.label")}
         </label>
         <select
           className={styles.resumeModeSelect}
-          id="coding-workbench-resume-mode"
+          id={wid("coding-workbench-resume-mode")}
           value={resumeMode ?? undefined}
           disabled={busy}
-          aria-describedby="coding-workbench-resume-mode-help"
+          aria-describedby={wid("coding-workbench-resume-mode-help")}
           onChange={(event): void => {
             if (isCodingWorkbenchMode(event.target.value)) {
               onResumeModeChange(event.target.value);
@@ -3015,7 +3023,7 @@ function RuntimeControls({
             </option>
           ))}
         </select>
-        <span className="sr-only" id="coding-workbench-resume-mode-help">
+        <span className="sr-only" id={wid("coding-workbench-resume-mode-help")}>
           {t("codingWorkbench.controls.resumeMode.help")}
         </span>
       </div>
@@ -3124,7 +3132,7 @@ function PermissionPrompt({
   // Less is more (#3907, owner): the card leads with what the agent wants to do and the decision.
   // Every bounded policy fact stays one click away in the collapsed details, never off the card.
   return (
-    <section className={cx(styles.card, styles.permission)} aria-labelledby="permission-title">
+    <WorkbenchSection labelledBy="permission-title" className={cx(styles.card, styles.permission)}>
       <PanelTitle eyebrow={approvalEyebrow(request, t)} id="permission-title" focusable>
         {approvalTitle(request, native ? approvalReview.review : null, branchOf(approvalReview), t)}
       </PanelTitle>
@@ -3146,7 +3154,7 @@ function PermissionPrompt({
         t={t}
       />
       <ApprovalDetails request={request} native={native} t={t} />
-    </section>
+    </WorkbenchSection>
   );
 }
 
@@ -3323,10 +3331,12 @@ function ApprovalDecisionControls({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const { approve, deny } = usePermissionButtonLabels(github, t);
+  // Several Workbenches are open at once: the note id is this Workbench's own (#4681).
+  const noteId = useWorkbenchDomId()(APPROVAL_EVIDENCE_NOTE_ID);
   return (
     <>
       {evidenceBound ? null : (
-        <output className={styles.helpText} id={APPROVAL_EVIDENCE_NOTE_ID}>
+        <output className={styles.helpText} id={noteId}>
           {t(unboundNoteKey)}
         </output>
       )}
@@ -3336,7 +3346,7 @@ function ApprovalDecisionControls({
           type="button"
           disabled={busy || !evidenceBound}
           aria-busy={busy}
-          {...(evidenceBound ? {} : { "aria-describedby": APPROVAL_EVIDENCE_NOTE_ID })}
+          {...(evidenceBound ? {} : { "aria-describedby": noteId })}
           onClick={() => onDecision("approved")}
         >
           {approve}
@@ -3377,9 +3387,9 @@ export function ChangesetReviewPanel({
   const labels = diffLabels(t);
   const failureCode = review.deliveryFailure?.code;
   return (
-    <section
+    <WorkbenchSection
+      labelledBy="changeset-review-title"
       className={cx(styles.card, styles.permission)}
-      aria-labelledby="changeset-review-title"
     >
       <PanelTitle
         eyebrow={t("codingWorkbench.changesetReview.eyebrow")}
@@ -3430,7 +3440,7 @@ export function ChangesetReviewPanel({
           {t("codingWorkbench.changesetReview.deny")}
         </button>
       </div>
-    </section>
+    </WorkbenchSection>
   );
 }
 
@@ -3829,6 +3839,8 @@ type RecoveryPanelProps = LiveSectionProps & {
   readonly taskIntent: string;
   /** The repository the Workbench shows; a retry states it like a start. */
   readonly expectedRoot: string | null;
+  /** The branch the Workbench shows that repository on, when its binding names one (#4681). */
+  readonly expectedBranch: string | null;
   readonly onNewTask: () => void;
   readonly newTaskPending: boolean;
 };
@@ -3861,6 +3873,7 @@ function RecoveryPanel({
         retryDisabled={busy || !state.canRetry || intentEmpty}
         retryIntent={taskIntent}
         expectedRoot={presentation.expectedRoot}
+        expectedBranch={presentation.expectedBranch}
         composerHandle={presentation.composerHandle}
       />
       <RecoveryTaskActions
@@ -3982,6 +3995,33 @@ function RecoverySupportReport({ runId }: { readonly runId: string | undefined }
 
 // The ways forward from Recovery required: acknowledge, then retry as a fresh run with the
 // person's own description, or leave with a new task. Nothing here sends the unknown write again.
+// A retry states the branch the window shows (#4681) only when its binding names one.
+function retryOnShownCheckout(
+  actions: CodingWorkbenchRuntimeActions,
+  shown: {
+    readonly retryIntent: string;
+    readonly expectedRoot: string;
+    readonly expectedBranch: string | null;
+  },
+  references: readonly CodingWorkbenchPromptReference[],
+): void {
+  const { retryIntent, expectedRoot, expectedBranch } = shown;
+  void (expectedBranch === null
+    ? actions.retry(retryIntent, expectedRoot, references)
+    : actions.retry(retryIntent, expectedRoot, references, expectedBranch));
+}
+
+type RecoveryButtonsProps = Pick<LiveSectionProps, "actions"> & {
+  readonly expectedRoot: string | null;
+  readonly expectedBranch: string | null;
+  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
+  readonly acknowledged: boolean;
+  readonly busy: boolean;
+  readonly retryButton: RefObject<HTMLButtonElement | null>;
+  readonly retryDisabled: boolean;
+  readonly retryIntent: string;
+};
+
 function RecoveryButtons({
   actions,
   acknowledged,
@@ -3990,43 +4030,45 @@ function RecoveryButtons({
   retryDisabled,
   retryIntent,
   expectedRoot,
+  expectedBranch,
   composerHandle,
-}: Pick<LiveSectionProps, "actions"> & {
-  readonly expectedRoot: string | null;
-  readonly composerHandle?: RefObject<ComposerHandle | null> | undefined;
-  readonly acknowledged: boolean;
-  readonly busy: boolean;
-  readonly retryButton: RefObject<HTMLButtonElement | null>;
-  readonly retryDisabled: boolean;
-  readonly retryIntent: string;
-}): ReactNode {
+}: RecoveryButtonsProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  return acknowledged ? (
-    <button
-      ref={retryButton}
-      className={cx(styles.button, styles.buttonPrimary)}
-      type="button"
-      disabled={retryDisabled || expectedRoot === null}
-      aria-busy={busy}
-      onClick={() => {
-        if (expectedRoot === null) return;
-        // The retry sends the draft the composer shows, with its `@` files and added files.
-        const composer = composerHandle?.current;
-        const references = composer ? composer.retryReferences() : [];
-        if (references !== undefined) void actions.retry(retryIntent, expectedRoot, references);
-      }}
-    >
-      {t("codingWorkbench.recovery.retry")}
-    </button>
-  ) : (
-    <button
-      className={styles.button}
-      type="button"
-      disabled={busy}
-      aria-busy={busy}
-      onClick={() => void actions.acknowledgeRecovery()}
-    >
-      {t("codingWorkbench.recovery.acknowledge")}
-    </button>
+  return (
+    <>
+      {acknowledged ? (
+        <button
+          ref={retryButton}
+          className={cx(styles.button, styles.buttonPrimary)}
+          type="button"
+          disabled={retryDisabled || expectedRoot === null}
+          aria-busy={busy}
+          onClick={() => {
+            if (expectedRoot === null) return;
+            // The retry sends the draft the composer shows, with its `@` files and added files.
+            const composer = composerHandle?.current;
+            const references = composer ? composer.retryReferences() : [];
+            if (references === undefined) return;
+            retryOnShownCheckout(
+              actions,
+              { retryIntent, expectedRoot, expectedBranch },
+              references,
+            );
+          }}
+        >
+          {t("codingWorkbench.recovery.retry")}
+        </button>
+      ) : (
+        <button
+          className={styles.button}
+          type="button"
+          disabled={busy}
+          aria-busy={busy}
+          onClick={() => void actions.acknowledgeRecovery()}
+        >
+          {t("codingWorkbench.recovery.acknowledge")}
+        </button>
+      )}
+    </>
   );
 }

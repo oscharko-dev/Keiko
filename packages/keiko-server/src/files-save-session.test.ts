@@ -4,7 +4,10 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { IncomingMessage } from "node:http";
 import { buildRedactor, type UiHandlerDeps } from "./deps.js";
+import { hasManagedRootReadAuthority } from "./files.js";
+import type { RouteContext } from "./routes.js";
 import { createRunRegistry } from "./runs.js";
 import { UI_HOST } from "./server.js";
 import { createInMemoryUiStore } from "./store/index.js";
@@ -74,5 +77,26 @@ describe("Files save session activity (ADR-0141)", () => {
       await closeUiTestServer(server);
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  // A managed-worktree watch re-proves its root through the same check on every rescan. That
+  // re-proof is passive: it must not keep an otherwise idle browser session alive (#4673).
+  it("never renews inactivity when a managed-root authority check passes", () => {
+    let now = 0;
+    const { channel, cookie } = createPairedBrowserFixture({
+      now: () => now,
+      idleTtlMs: IDLE_TTL_MS,
+    });
+    const deps = { codingAppSessionChannel: channel } as unknown as UiHandlerDeps;
+    const ctx = {
+      req: { headers: { cookie }, socket: {} } as unknown as IncomingMessage,
+    } as unknown as RouteContext;
+    now = 50_000;
+    expect(hasManagedRootReadAuthority(deps, ctx)).toBe(true);
+    now = IDLE_TTL_MS - 1;
+    expect(hasManagedRootReadAuthority(deps, ctx)).toBe(true);
+    // The checks at 50 s and 59.999 s renewed nothing: the session expires at its first deadline.
+    now = IDLE_TTL_MS;
+    expect(hasManagedRootReadAuthority(deps, ctx)).toBe(false);
   });
 });

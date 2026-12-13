@@ -11,6 +11,7 @@ import {
   readGitLocalBranchTip,
   readGitWorktreeSnapshot,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import type { CodingCheckoutRelease } from "../coding-runtime/codingRunAdmission.js";
 import {
   executeGovernedMutation,
   KEIKO_DEFAULT_PROTECTED_BRANCH_PATTERNS,
@@ -51,14 +52,20 @@ export interface RuntimeGitTaskBranchAdoption {
 export interface RuntimeGitTaskBranchPort {
   /** Whether the run's workspace is a Local checkout standing on its own base branch. */
   readonly admit: () => RuntimeGitTaskBranchAdmission;
-  /** Keep a shared checkout stable through the Git work, adoption and any rollback. */
-  readonly reserve?: () => (() => void) | undefined;
+  readonly reserve?: () => CodingCheckoutRelease | undefined;
   /**
    * Makes the branch the run's own: the workspace instance, the run's record and its Git delivery
    * authority all move together. False, or a throw naming the cause, when any of them could not;
    * nothing stays half-moved either way.
    */
   readonly adopt: (adoption: RuntimeGitTaskBranchAdoption) => boolean;
+  /**
+   * Holds the run's shared Local checkout for the whole step (create, switch, adopt or switch back)
+   * and returns its release, or `"refused"` while another Workbench's run uses that checkout or
+   * another branch change holds it (workbench-checkout.ts). A port without it serves a workspace no
+   * other Workbench can share.
+   */
+  readonly claimCheckout?: (correlationId: string | undefined) => CodingCheckoutRelease | "refused";
 }
 
 export interface RuntimeGitBranchInput {
@@ -334,26 +341,35 @@ async function adoptOrRestore(input: RuntimeGitBranchInput): Promise<CodingRunti
  */
 export async function runTaskBranch(
   input: Omit<RuntimeGitBranchInput, "headSha"> & {
-    readonly headSha: string | (() => Promise<string>);
+    readonly headSha: string | ((context: VerifiedCommitRunContext) => Promise<string>);
   },
 ): Promise<CodingRuntimeGitBranch> {
   const name = input.branchName;
   const refusal = taskBranchAskRefusal(input);
   if (refusal !== undefined) return branchResult("blocked", refusal, name);
-  const reserve = input.port?.reserve;
-  const release = reserve?.();
-  if (reserve !== undefined && release === undefined)
-    return branchResult("blocked", "preflight-block", name);
+  const claim = input.port?.claimCheckout?.(input.context.correlationId);
+  if (claim === "refused") return branchResult("blocked", "preflight-block", name);
   try {
     // The verified head read and all resulting Git effects share one checkout reservation.
-    const headSha = typeof input.headSha === "string" ? input.headSha : await input.headSha();
-    const prepared = { ...input, headSha };
+    const context = taskBranchCheckoutContext(input.context, claim);
+    const headSha = typeof input.headSha === "string" ? input.headSha : await input.headSha(context);
+    const execution: GitDeliveryExecutionSeams =
+      claim === undefined ? input.execution : { ...input.execution, checkoutClaimHeld: true };
+    const prepared = { ...input, context, headSha, execution };
     const existing = await existingBranch(prepared);
     if (existing === "elsewhere") return branchResult("blocked", "branch-exists", name);
     const stepped = await createAndSwitch(prepared, existing);
     if (!stepped.done) return stepped.result;
     return await adoptOrRestore(prepared);
   } finally {
-    release?.();
+    claim?.();
   }
+}
+
+function taskBranchCheckoutContext(
+  context: VerifiedCommitRunContext,
+  claim: CodingCheckoutRelease | undefined,
+): VerifiedCommitRunContext {
+  const root = claim?.canonicalRoot;
+  return root === undefined ? context : { ...context, workspace: { ...context.workspace, root } };
 }

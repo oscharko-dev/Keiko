@@ -106,3 +106,53 @@ it("settles an abandoned admission without waiting for or releasing the active l
   expect(obsolete).not.toHaveBeenCalled();
   expect(next).toHaveBeenCalledOnce();
 });
+
+it("reserves an empty lane against interactive and background starts until idempotent release", async () => {
+  type AdmissionResult = "unavailable" | "selection-reserved" | "started";
+  const { create, window } = fixture();
+  const entered = deferred<undefined>();
+  const finishSelection = deferred<boolean>();
+  const reservation = window.reserveSelection(async () => {
+    entered.resolve(undefined);
+    return finishSelection.promise;
+  });
+  const interactive = vi.fn(async (actor: Actor): Promise<AdmissionResult> => {
+    actor.durable();
+    return "started";
+  });
+  const background = vi.fn(async (actor: Actor): Promise<AdmissionResult> => {
+    actor.durable();
+    return "started";
+  });
+  const admit = (start: typeof interactive): Promise<AdmissionResult> =>
+    window.admit<AdmissionResult>(
+      "unavailable",
+      start,
+      undefined,
+      "selection-reserved",
+    );
+
+  await entered.promise;
+  const interactiveDuringPrepare = admit(interactive);
+  const backgroundDuringPrepare = admit(background);
+  expect(interactive).not.toHaveBeenCalled();
+  expect(background).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+
+  finishSelection.resolve(true);
+  const release = await reservation;
+  expect(release).toBeDefined();
+  expect(await interactiveDuringPrepare).toBe("selection-reserved");
+  expect(await backgroundDuringPrepare).toBe("selection-reserved");
+  expect(window.selectionReserved()).toBe(true);
+  expect(create).not.toHaveBeenCalled();
+
+  release?.();
+  release?.();
+  expect(window.selectionReserved()).toBe(false);
+  await expect(admit(interactive)).resolves.toBe("started");
+  await expect(admit(background)).resolves.toBe("started");
+  expect(interactive).toHaveBeenCalledOnce();
+  expect(background).toHaveBeenCalledOnce();
+  expect(create).toHaveBeenCalledTimes(2);
+});

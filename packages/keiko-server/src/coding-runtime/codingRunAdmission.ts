@@ -1,4 +1,10 @@
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
+import {
+  claimWorkbenchCheckout,
+  createWorkbenchStartingCheckouts,
+  sameCheckout,
+  workbenchCheckoutHeld,
+} from "../workbench-checkout.js";
 
 export interface CodingRunBranchCheckout {
   readonly runId: string;
@@ -8,6 +14,8 @@ export interface CodingRunBranchCheckout {
 export interface CodingRunAdmission {
   /** Claim a task before async admission. The caller releases it when the session is free. */
   readonly claim: (taskId: string, runId: string) => (() => void) | undefined;
+  /** One explicit Retry may prepare a successor for a recovered run across all Workbenches. */
+  readonly claimRecoveryRetry: (predecessorRunId: string) => (() => void) | undefined;
   readonly owner: (taskId: string) => string | undefined;
   readonly reserveStartingWorkspace: (
     runId: string,
@@ -15,9 +23,9 @@ export interface CodingRunAdmission {
   ) => (() => void) | undefined;
   readonly startingWorkspaceOwner: (
     holds: (workspace: WorkspaceInstance) => boolean,
+    exceptRunId?: string,
   ) => string | undefined;
   readonly branchChangeInProgress: (workspaceRoot: string) => boolean;
-  readonly branchChangeBlocked: (checkout: CodingRunBranchCheckout) => boolean;
   readonly reserveBranchChange: (checkout: CodingRunBranchCheckout) => (() => void) | undefined;
 }
 
@@ -56,30 +64,27 @@ function reserve<Value>(
 /** Admission ownership while a run prepares its durable snapshot. */
 export function createCodingRunAdmission(): CodingRunAdmission {
   const tasks = new Map<string, { readonly runId: string }>();
-  const workspaces = new Map<string, WorkspaceInstance>();
-  const branchChanges = new Map<string, CodingRunBranchCheckout>();
-  const branchChangeBlocked = ({ runId, workspaceRoot }: CodingRunBranchCheckout): boolean =>
-    branchChanges.has(workspaceRoot) ||
-    [...workspaces].some(
-      ([pendingId, workspace]) =>
-        pendingId !== runId && workspace.managedWorktreePath === workspaceRoot,
-    );
+  const recoveryRetries = new Map<string, symbol>();
+  const starting = createWorkbenchStartingCheckouts();
+  const startingInCheckout = ({ runId, workspaceRoot }: CodingRunBranchCheckout): boolean =>
+    starting.owner(
+      (workspace) => sameCheckout(workspace.managedWorktreePath, workspaceRoot),
+      runId,
+    ) !== undefined;
   return {
     claim: (taskId, runId) => reserve(tasks, taskId, { runId }),
+    claimRecoveryRetry: (predecessorRunId) => reserve(recoveryRetries, predecessorRunId, Symbol()),
     owner: (taskId) => tasks.get(taskId)?.runId,
-    reserveStartingWorkspace: (runId, workspace) =>
-      branchChanges.has(workspace.managedWorktreePath)
-        ? undefined
-        : reserve(workspaces, runId, { ...workspace }),
-    startingWorkspaceOwner: (holds): string | undefined => {
-      for (const [runId, workspace] of workspaces) if (holds(workspace)) return runId;
-      return undefined;
+    reserveStartingWorkspace: starting.reserve,
+    startingWorkspaceOwner: starting.owner,
+    branchChangeInProgress: workbenchCheckoutHeld,
+    reserveBranchChange: (checkout): (() => void) | undefined => {
+      const release = claimWorkbenchCheckout(
+        checkout.workspaceRoot,
+        () => startingInCheckout(checkout),
+        checkout.runId,
+      );
+      return release === "refused" ? undefined : release;
     },
-    branchChangeInProgress: (workspaceRoot) => branchChanges.has(workspaceRoot),
-    branchChangeBlocked,
-    reserveBranchChange: (checkout) =>
-      branchChangeBlocked(checkout)
-        ? undefined
-        : reserve(branchChanges, checkout.workspaceRoot, { ...checkout }),
   };
 }

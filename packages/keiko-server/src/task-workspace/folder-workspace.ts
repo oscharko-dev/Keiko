@@ -201,13 +201,15 @@ function activateFolder(
 ): ActiveWorkspaceView {
   const atIso = new Date().toISOString();
   const workspaceId = folderWorkspaceId(identity);
-  instances.upsert(folderInstance(request.root, identity, atIso, instances.getById(workspaceId)));
-  pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso });
-  const active = getActive();
-  if (active === undefined) {
-    throw new TaskWorkspaceError("POINTER_DRIFT", "The folder could not be verified.");
-  }
-  return active;
+  return pointerStore.transaction(() => {
+    instances.upsert(folderInstance(request.root, identity, atIso, instances.getById(workspaceId)));
+    pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso });
+    const active = getActive();
+    if (active === undefined) {
+      throw new TaskWorkspaceError("POINTER_DRIFT", "The folder could not be verified.");
+    }
+    return active;
+  });
 }
 
 /** Binds a registered ordinary folder as the active workspace, in place and without Git. */

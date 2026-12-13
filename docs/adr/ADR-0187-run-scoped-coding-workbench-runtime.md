@@ -35,6 +35,16 @@ rechecks the captured workspace identity and branch. The first durable run row t
 reservation. If the row cannot be written, the runtime must prove cleanup before releasing a
 reservation for which authority was already minted.
 
+Every selection reserves its Workbench's admission lane until its final pointer write. The
+workspace write guard checks the selected lane and the owners recorded by the run host just before
+the owning service writes. `workbench-checkout.ts` owns physical checkout claims for Local
+selection, Git Client operations and run-owned writes. An interactive Local selection validates
+and holds its target before finalizing the selected lane's Undo window. It rechecks admission in
+the same synchronous turn as the checkout and selection changes. A shared selection can reuse a
+peer run's branch only when the live HEAD proves that the selection does not move it. A run can claim its checkout for an
+admitted effect while excluding only its own run ID from the occupancy check. Multi-step Git
+effects hold that claim through the verified read, mutation, adoption or rollback.
+
 An embedded host that implements only selection lookup can recheck the selected workspace
 before admission. The production host rechecks the workspace by ID. When that lookup cannot
 prove the captured binding, admission is refused. Live run operations use the admitted binding.
@@ -61,9 +71,12 @@ facade requests retain their audience and run-binding checks. Per-run Activity L
 join events from the lifecycle, tools and runtime with the corresponding support timeline.
 The BFF resolves a run through one RunResolver. It uses the registered controller when present
 and the exact ledger row for retained runs. A recovery Retry re-proves the predecessor's workspace
-and uses an available admission lane, while its scope stays attached to the predecessor. Schedule
-controls use the task's owning run and wake settlement uses the run that started the wake. Coding
-History and run-linked custody requests bypass Workbench selection.
+and uses an available admission lane, while its scope stays attached to the predecessor. Across
+all lanes, only one explicit Retry prepares a successor for a recovered run. The ledger admits that
+successor for an open acknowledged predecessor only when the same transaction releases the
+predecessor. Retry can also continue a predecessor already released before admission began.
+Schedule controls use the task's owning run and wake settlement uses the run that started the wake.
+Coding History and run-linked custody requests bypass Workbench selection.
 Workbench windows keep selection and admission state and use the same public routes. The local
 host can be replaced at the port in a separate change.
 
@@ -120,7 +133,9 @@ Acknowledgement releases the workspace lifecycle and scheduling guards. The ledg
 acknowledged predecessor and retains its task lineage in the transaction that creates the successor.
 An unacknowledged recovery holds its physical checkout for admissions from every Workbench, even
 when the interrupted run has only its persisted checkout digest. Changing the branch of a shared
-Local checkout clears peer selections before the new branch becomes the recorded binding.
+Local checkout writes the new binding and clears matching peer selections in one SQLite transaction.
+Folder selection and managed activation also commit the workspace row and the pointer together.
+Managed activation includes the advisory lock in that write. Selection observers run after commit.
 Repository removal checks pending admissions and live or unacknowledged recovery runs, including
 retired windows. Durable Coding History or a re-proven binding identifies the repository. An
 unresolved owning repository blocks removal until the run settles or recovery is acknowledged.

@@ -4,7 +4,7 @@ import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
 import type { AppWindow, WindowCfgValue } from "../windows/types";
 import { clampWorkspaceGroupOrigin } from "../windowRecovery";
 import type { ViewportWorld } from "./useWorkspace.types";
-import { MAX_WORKSPACE_WINDOWS, sanitizePersistedWindows } from "./workspace-persistence";
+import { sanitizePersistedWindows } from "./workspace-persistence";
 import { DEFAULT_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 
 const WORKSPACE_CLIPBOARD_KIND = "keiko.workspace.windows";
@@ -37,6 +37,8 @@ export interface DuplicateWorkspaceClipboardArgs {
   readonly pasteOffsetPx: number;
   /** The live parallel-session limit; a paste never opens a limited type past it (2026-12-12). */
   readonly parallelSessionLimit?: number;
+  /** Windows the canvas may still hold: the persisted cap less the parked Chats (required). */
+  readonly windowCapacity: number;
 }
 
 export interface DuplicateWorkspaceClipboardResult {
@@ -248,31 +250,59 @@ function clampPastedWindows(
   return wins.map((win) => ({ ...win, x: win.x + dx, y: win.y + dy }));
 }
 
-// The descriptors a paste may open: limited types only up to their remaining room, then the
-// workspace-wide capacity.
-function admittedDescriptors(
+// The windows a paste or a cut restore may open: limited types only up to their remaining room,
+// then the workspace-wide capacity. Order is kept, so what is refused can stay where it was.
+export function admitWorkspaceWindows<T extends { readonly type: WindowType }>(
   wins: readonly AppWindow[],
-  descriptors: readonly WorkspaceClipboardWindowDescriptor[],
+  candidates: readonly T[],
   parallelSessionLimit: number,
+  windowCapacity: number,
 ): {
-  readonly admitted: readonly WorkspaceClipboardWindowDescriptor[];
+  readonly admitted: readonly T[];
   readonly typeLimitReached?: WindowType;
 } {
   const open = new Map<WindowType, number>();
   for (const win of wins) open.set(win.type, (open.get(win.type) ?? 0) + 1);
   let typeLimitReached: WindowType | undefined;
-  const withinTypeLimit = descriptors.filter((descriptor) => {
-    if (WIN_TYPES[descriptor.type].parallelLimited !== true) return true;
-    const count = open.get(descriptor.type) ?? 0;
+  const withinTypeLimit = candidates.filter((candidate) => {
+    if (WIN_TYPES[candidate.type].parallelLimited !== true) return true;
+    const count = open.get(candidate.type) ?? 0;
     if (count >= parallelSessionLimit) {
-      typeLimitReached ??= descriptor.type;
+      typeLimitReached ??= candidate.type;
       return false;
     }
-    open.set(descriptor.type, count + 1);
+    open.set(candidate.type, count + 1);
     return true;
   });
-  const admitted = withinTypeLimit.slice(0, Math.max(0, MAX_WORKSPACE_WINDOWS - wins.length));
+  // The canvas holds at most `windowCapacity` windows: the persisted cap less the parked Chats,
+  // which the same persisted layout still carries (workspaceParking.ts).
+  const admitted = withinTypeLimit.slice(0, Math.max(0, windowCapacity - wins.length));
   return typeLimitReached === undefined ? { admitted } : { admitted, typeLimitReached };
+}
+
+// The windows of an already open layout (a restored or synced snapshot, or a lowered limit) that
+// exceed the parallel-session limit of their type: the most recent (highest z) stay, the rest are
+// returned in layout order. A Coding Workbench is bound to its slot, which the server refuses above
+// the limit with its own in-place notice, so only slot-free types are counted here.
+export function windowsOverParallelLimit(
+  wins: readonly AppWindow[],
+  parallelSessionLimit: number,
+): { readonly excess: readonly AppWindow[]; readonly typeLimitReached?: WindowType } {
+  const byRecency = wins
+    .filter((win) => WIN_TYPES[win.type].parallelLimited === true && win.type !== "coding")
+    .sort((a, b) => b.z - a.z);
+  const open = new Map<WindowType, number>();
+  const over = new Set<string>();
+  let typeLimitReached: WindowType | undefined;
+  for (const win of byRecency) {
+    const count = open.get(win.type) ?? 0;
+    open.set(win.type, count + 1);
+    if (count < parallelSessionLimit) continue;
+    over.add(win.id);
+    typeLimitReached ??= win.type;
+  }
+  const excess = wins.filter((win) => over.has(win.id));
+  return typeLimitReached === undefined ? { excess } : { excess, typeLimitReached };
 }
 
 export function duplicateWorkspaceClipboardWindows({
@@ -283,10 +313,11 @@ export function duplicateWorkspaceClipboardWindows({
   nowMs,
   pasteOffsetPx,
   parallelSessionLimit = DEFAULT_PARALLEL_SESSION_LIMIT,
+  windowCapacity,
 }: DuplicateWorkspaceClipboardArgs): DuplicateWorkspaceClipboardResult | null {
   const descriptors = parseWorkspaceClipboardPayload(payload);
   if (descriptors.length === 0 || !Number.isFinite(pasteOffsetPx)) return null;
-  const admission = admittedDescriptors(wins, descriptors, parallelSessionLimit);
+  const admission = admitWorkspaceWindows(wins, descriptors, parallelSessionLimit, windowCapacity);
   const acceptedDescriptors = admission.admitted;
   const typeLimit =
     admission.typeLimitReached === undefined

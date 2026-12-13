@@ -27,10 +27,13 @@ import {
 } from "./approvalStore.js";
 import {
   executeGovernedMutation,
+  gitCommandMovesCheckoutHead,
   gitDeliveryMutationResponse,
   resolveProjectWorkspace,
   type GitDeliveryExecutionSeams,
+  type GitDeliveryMutationResponseBody,
 } from "./execution.js";
+import { claimWorkbenchCheckout, workbenchRunsInCheckout } from "../workbench-checkout.js";
 import {
   gitDeliveryAuthorityDenial,
   logGitDeliveryAuthorityAdmission,
@@ -413,17 +416,60 @@ export const createHandleLocalMutation = (
       seams,
     });
     if (authorityDenial !== undefined) return authorityDenial;
-    return executeLocalMutationRoute({
-      deps,
-      projectId,
-      workspace,
-      command,
-      approval,
-      seams,
-      correlationId: ctx.correlationId,
-    });
+    const hold = holdCheckoutForHeadMove(deps, workspace.root, command, ctx.correlationId);
+    if (hold === "refused") return checkoutInUseResult(command);
+    try {
+      return await executeLocalMutationRoute({
+        deps,
+        projectId,
+        workspace,
+        command,
+        approval,
+        // The route holds the claim across the whole HEAD move, so the kernel takes none of its own.
+        seams: hold === undefined ? seams : { ...seams, checkoutClaimHeld: true },
+        correlationId: ctx.correlationId,
+      });
+    } finally {
+      hold?.();
+    }
   };
 };
+
+/**
+ * A command that moves HEAD (`gitCommandMovesCheckoutHead`: a branch switch, or a branch created
+ * from an unborn HEAD) rewrites the shared Local checkout, so it is refused while a Workbench runs or
+ * starts there and holds the checkout until it has finished, so no Workbench starts in it meanwhile
+ * (owner decision 2026-12-12). Other local mutations leave HEAD where it is and need no hold.
+ */
+function holdCheckoutForHeadMove(
+  deps: UiHandlerDeps,
+  repositoryRoot: string,
+  command: GitMutationCommand,
+  correlationId: string | undefined,
+): (() => void) | "refused" | undefined {
+  // The composed kernel claims before redeeming approval and retains the proved effect root.
+  if (deps.reserveCodingCheckoutMutation !== undefined || !gitCommandMovesCheckoutHead(command))
+    return undefined;
+  return claimWorkbenchCheckout(
+    repositoryRoot,
+    (root) => workbenchRunsInCheckout(deps, root),
+    correlationId,
+  );
+}
+
+// The Git Client's own closed answer for "another operation uses this repository": a failed local
+// action with `conflict`, which it explains in words, and nothing was executed.
+function checkoutInUseResult(command: GitMutationCommand): RouteResult {
+  const body: GitDeliveryMutationResponseBody = {
+    schemaVersion: "1",
+    status: "failed",
+    actionKind: command.kind,
+    phaseReached: "preflight",
+    policyOutcome: "allowed",
+    executionErrorCode: "conflict",
+  };
+  return { status: 200, body };
+}
 
 export const createGitDeliveryLocalMutationRouteGroup = (
   options: GitDeliveryLocalRouteOptions = {},

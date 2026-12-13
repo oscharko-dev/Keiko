@@ -572,6 +572,7 @@ describe("runStatusAnnouncement run phase", () => {
   const PHASES = {
     decision: true,
     gateway: true,
+    mcp: true,
     verifier: true,
     tool: true,
     subagents: true,

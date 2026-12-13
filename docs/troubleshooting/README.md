@@ -82,6 +82,11 @@ context, instead of resuming the retained native session, are covered in
 [Coding Workbench task continues with context only](coding-workbench-session-not-resumed.md),
 including the closed reasons on the `coding-runtime.session-continuity` line.
 
+Returning to one Coding Workbench, or reverting to a build from before parallel Workbenches whose
+local UI database V95 already migrated, is covered in
+[Returning to One Coding Workbench](parallel-workbenches-rollback.md), including the
+`UI_STORE_SCHEMA_NEWER` refusal of an older build.
+
 Coding Workbench runs whose Maven or npm build cannot resolve dependencies from an internal
 repository are covered in
 [Coding Workbench run cannot resolve dependencies from an internal repository](coding-workbench-repository-dependencies.md),

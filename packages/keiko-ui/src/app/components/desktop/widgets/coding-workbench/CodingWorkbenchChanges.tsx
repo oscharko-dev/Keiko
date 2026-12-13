@@ -1,6 +1,7 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The virtualized file list and diff are named keyboard-scrollable regions. */
 "use client";
 
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useMemo, useState, type ReactNode, type UIEvent } from "react";
 import type { GitChangedFile } from "@oscharko-dev/keiko-contracts";
 
@@ -68,6 +69,11 @@ export function CodingWorkbenchChangesView({
   );
 }
 
+const UNPAIRED_CAUSES: ReadonlySet<UseCodingWorkbenchChangesResult["status"]> = new Set([
+  "binding-lost",
+  "unavailable",
+]);
+
 function ChangesContent({
   changes,
   pairing,
@@ -81,16 +87,18 @@ function ChangesContent({
   if (changes.status === "loading") {
     return <ChangesMessage role="status" text={t("codingWorkbench.changes.loading")} />;
   }
-  if (changes.status === "binding-lost") {
-    return <ChangesMessage role="alert" text={t("codingWorkbench.changes.bindingLost")} />;
-  }
   // F-08: an UNAVAILABLE read while the window is confirmed unpaired has one real cause — the
   // missing paired session — so name it instead of the ambiguous denial; retry cannot help until
   // the window is re-opened through the launcher. The deny decision itself stays server-side and
-  // content-free (ADR-0141 D6). An ERROR result is a transport/validation failure that CAN recover
-  // on its own, so it keeps the retry control even while unpaired (#2843 review).
-  if (changes.status === "unavailable" && pairing === "unpaired") {
+  // content-free (ADR-0141 D6). An unpaired window cannot read its workspace binding either
+  // (#4673), so a binding that went missing while unpaired names the same cause. An ERROR result
+  // is a transport/validation failure that CAN recover on its own, so it keeps the retry control
+  // even while unpaired (#2843 review).
+  if (pairing === "unpaired" && UNPAIRED_CAUSES.has(changes.status)) {
     return <ChangesMessage role="status" text={t("codingWorkbench.changes.unpaired")} />;
+  }
+  if (changes.status === "binding-lost") {
+    return <ChangesMessage role="alert" text={t("codingWorkbench.changes.bindingLost")} />;
   }
   if (changes.status === "unavailable" || changes.status === "error") {
     const text = t(
@@ -223,21 +231,22 @@ function ChangedFileList({
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const wid = useWorkbenchDomId();
   const window = useFileWindow(changes.files);
   return (
     <div className={styles.changesFiles}>
-      <p className={styles.changesPaneTitle} id="coding-workbench-changed-files-title">
+      <p className={styles.changesPaneTitle} id={wid("coding-workbench-changed-files-title")}>
         {changedFilesText(changes.files.length, t, changes.totalFiles)}
       </p>
       {window.virtual ? (
-        <p className={styles.helpText} id="coding-workbench-changes-list-help">
+        <p className={styles.helpText} id={wid("coding-workbench-changes-list-help")}>
           {t("codingWorkbench.changes.virtualInstructions")}
         </p>
       ) : null}
       <ul
         className={styles.changesFileList}
-        aria-labelledby="coding-workbench-changed-files-title"
-        aria-describedby={window.virtual ? "coding-workbench-changes-list-help" : undefined}
+        aria-labelledby={wid("coding-workbench-changed-files-title")}
+        aria-describedby={window.virtual ? wid("coding-workbench-changes-list-help") : undefined}
         tabIndex={window.virtual ? 0 : undefined}
         onScroll={window.onScroll}
       >

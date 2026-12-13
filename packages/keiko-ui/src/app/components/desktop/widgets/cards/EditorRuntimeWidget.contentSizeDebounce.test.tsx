@@ -84,6 +84,11 @@ vi.mock("./editorHotExitStore", () => ({
 
 const surface: { props: EditorSurfaceProps | null } = { props: null };
 
+// Lazily loaded editor chunks reach the `next/dynamic` stand-ins below in declaration order.
+vi.mock(
+  "@/lib/client-only-component",
+  () => import("@/test-utils/client-only-component-via-dynamic"),
+);
 vi.mock("next/dynamic", () => ({
   default: () =>
     function DynamicProbe(props: Record<string, unknown>): ReactElement | null {

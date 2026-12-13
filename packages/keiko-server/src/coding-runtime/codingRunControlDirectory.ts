@@ -2,6 +2,7 @@ import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js
 
 export interface CodingRunControlDirectory<Control> {
   readonly forRun: (runId: string) => Control | undefined;
+  readonly entries: () => Iterable<readonly [string, Control]>;
   readonly retire: (runId: string) => void;
   readonly restore: (snapshots: CodingRuntimeSnapshotStore, control: Control) => void;
   readonly track: (
@@ -22,6 +23,7 @@ export function createCodingRunControlDirectory<Control>(
   };
   return {
     forRun: (runId) => runs.get(runId),
+    entries: () => runs.entries(),
     retire: (runId): void => {
       runs.delete(runId);
     },

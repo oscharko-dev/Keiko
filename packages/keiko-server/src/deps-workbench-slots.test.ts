@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as runtimeControl from "./coding-runtime/codingRuntimeControlPlane.js";
 import { CodingRunAdmissionWindow } from "./coding-runtime/codingRunAdmissionWindow.js";
+import { CodingRuntimeOrchestrator } from "./coding-runtime/codingRuntimeOrchestrator.js";
 import type { CodingRuntimeManager } from "./coding-runtime/codingRuntimeManager.js";
 import type { CodingRuntimeTaskOutcome } from "./coding-runtime/productionCodingRuntimeHost.js";
 import {
@@ -21,8 +22,15 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "./coding-app-session/_support.js";
+import { CODING_APP_SESSION_MAX_LIVE_STREAMS } from "./coding-app-session/sessionChannel.js";
 import { buildCspHeader } from "./csp.js";
 import { buildUiHandlerDeps, type UiHandlerDeps } from "./deps.js";
+import * as workspaceProvisioningFactory from "./task-workspace/provisioning.js";
+import type { CodingRunOperations, ResolvedCodingRun } from "./coding-runtime/codingRunHost.js";
 import { depsRoot } from "./request-deps-root.js";
 import { UI_HOST } from "./server.js";
 import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
@@ -30,16 +38,13 @@ import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import { createInMemoryUiStore } from "./store/db.js";
 import { handleDeleteProject } from "./store-handlers.js";
 import { usesRunOrTaskScope, selectWorkbenchRequest } from "./workbench-selection.js";
+import { isWorkspaceWriteGuarded } from "./workspace-write-guard.js";
 import type {
   CodingRuntimeSnapshot,
   CodingRuntimeSnapshotStore,
 } from "./coding-runtime/codingRuntimeSnapshotStore.js";
 import { runtimeWorkspaceBindingFacts } from "./coding-runtime/codingRuntimeWorkspaceBinding.js";
 import { updateCodingHistory } from "./coding-runtime/codingHistoryRoutes.js";
-import {
-  createFakeSessionPairingPort,
-  fakePairingRequestBody,
-} from "./coding-app-session/_support.js";
 import { APP_SESSION_COOKIE_NAME } from "./coding-app-session/sessionCookie.js";
 import { deferred, mockRequest, mockResponse } from "./_support.js";
 import { handleSetActiveTaskWorkspace } from "./task-workspace/routes.js";
@@ -265,6 +270,7 @@ function seedRetiredLocalSnapshot(
   snapshots.create({
     ...liveRun(RETIRED_LOCAL_RUN),
     ...binding,
+    taskDigest: createHash("sha256").update(bound.instance.taskId).digest("hex"),
     ...(retainWorkspaceId ? { workspaceId } : {}),
   });
   return retainWorkspaceId ? workspaceId : undefined;
@@ -492,6 +498,63 @@ function repositoryRuntimeHost(
   };
 }
 
+function pauseFirstRetainedRetry(
+  root: string,
+  entered: () => void,
+  release: Promise<void>,
+): () => void {
+  const create = runtimeControl.createCodingRuntimeControlPlane;
+  let first = true;
+  const spy = vi
+    .spyOn(runtimeControl, "createCodingRuntimeControlPlane")
+    .mockImplementation((input) => {
+      const runtimeHost = repositoryRuntimeHost(
+        input,
+        "none",
+        () => undefined,
+        Promise.resolve(undefined),
+      );
+      return create({
+        ...input,
+        runtimeHost: {
+          ...runtimeHost,
+          launchResolver: {
+            ...runtimeHost.launchResolver,
+            prepare: ({ workspaceRoot }): Promise<void> => {
+              if (workspaceRoot !== root || !first) return Promise.resolve();
+              first = false;
+              entered();
+              return release;
+            },
+          },
+        },
+      });
+    });
+  return (): void => {
+    spy.mockRestore();
+  };
+}
+
+function startUnrelatedLocalRun(
+  deps: UiHandlerDeps,
+  root: string,
+): ReturnType<NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>["start"]> {
+  const peer = deps.workbenchSelection?.(2);
+  const selected = peer?.workspaceLifecycle?.selectLocal?.({
+    root,
+    branch: "main",
+    requestedBy: TEST_OPERATOR,
+  });
+  if (selected === undefined || peer?.codingRuntimeOrchestrator === undefined)
+    throw new Error("Missing the unrelated Workbench");
+  return peer.codingRuntimeOrchestrator.start({
+    requestId: "start-unrelated-during-retry",
+    taskIntent: "Start the unrelated task",
+    requestedMode: "supervised-coding",
+    expectedWorkspace: { root },
+  });
+}
+
 function startRemovalFixtureRun(
   deps: UiHandlerDeps,
   slot: number,
@@ -524,6 +587,260 @@ function manageWorkspaceActivation(deps: UiHandlerDeps, workspaceId: string): Pr
 
 async function disposeComposedWorkbenches(): Promise<void> {
   await Promise.all(open.splice(0).map((deps) => Promise.resolve(deps.dispose?.())));
+}
+
+async function disposeComposedWorkbench(deps: UiHandlerDeps): Promise<void> {
+  const index = open.indexOf(deps);
+  if (index >= 0) open.splice(index, 1);
+  await deps.dispose?.();
+}
+
+function requireWorkbenchDeps(deps: UiHandlerDeps, slot: number): UiHandlerDeps {
+  const selected = deps.workbenchSelection?.(slot);
+  if (selected === undefined) throw new Error(`Missing Workbench slot ${String(slot)}`);
+  return selected;
+}
+
+function requireResolvedRun(deps: UiHandlerDeps, runId: string): ResolvedCodingRun {
+  const resolved = deps.resolveCodingRun?.(runId);
+  if (resolved === undefined) throw new Error(`Missing Coding run ${runId}`);
+  return resolved;
+}
+
+function requireRunOperations(deps: UiHandlerDeps, runId: string): CodingRunOperations {
+  return requireResolvedRun(deps, runId).host.operations;
+}
+
+type CodingTaskCompletion = ReturnType<typeof deferred<CodingRuntimeTaskOutcome>>;
+type TestRuntimeStop = () => Promise<{ readonly ok: true; readonly status: "stopped" }>;
+type TestRuntimeHold = () => Promise<{ readonly ok: true; readonly status: "held" }>;
+
+interface UndoRetryRuntimeFixture {
+  readonly stop: ReturnType<typeof vi.fn<TestRuntimeStop>>;
+  readonly hold: ReturnType<typeof vi.fn<TestRuntimeHold>>;
+  readonly restore: () => void;
+}
+
+function installUndoRetryRuntime(completion: CodingTaskCompletion): UndoRetryRuntimeFixture {
+  const stop = vi.fn<TestRuntimeStop>(() => Promise.resolve({ ok: true, status: "stopped" }));
+  const hold = vi.fn<TestRuntimeHold>(() => Promise.resolve({ ok: true, status: "held" }));
+  const create = runtimeControl.createCodingRuntimeControlPlane;
+  const runtime = vi
+    .spyOn(runtimeControl, "createCodingRuntimeControlPlane")
+    .mockImplementation((input) => {
+      const base = repositoryRuntimeHost(
+        input,
+        "none",
+        (): void => undefined,
+        Promise.resolve(undefined),
+      );
+      return create({
+        ...input,
+        runtimeHost: {
+          ...base,
+          createManager: () => ({
+            ...fixtureRepositoryManager(),
+            stop,
+            hold,
+            result: (): ReturnType<ReturnType<typeof fixtureRepositoryManager>["result"]> =>
+              hold.mock.calls.length > 0
+                ? {
+                    status: "succeeded",
+                    exitCode: null,
+                    output: { byteCount: 0, lineCount: 0, sha256: digest, truncated: false },
+                    error: { byteCount: 0, lineCount: 0, sha256: digest, truncated: false },
+                  }
+                : undefined,
+          }),
+          taskDispatcher: {
+            dispatch: () => Promise.resolve({ ok: true, completion: completion.promise }),
+            abort: () => {
+              completion.resolve("cancelled");
+              return Promise.resolve(true);
+            },
+            commitRevert: () => Promise.resolve("none"),
+            revertState: () =>
+              Promise.resolve({ staged: false, fileCount: 1, additions: 1, deletions: 0 }),
+          },
+        },
+      });
+    });
+  return {
+    stop,
+    hold,
+    restore: (): void => {
+      runtime.mockRestore();
+    },
+  };
+}
+
+interface RetainedRetryUndoState {
+  readonly root: string;
+  readonly restarted: UiHandlerDeps;
+  readonly prior: CodingRunOperations;
+  readonly unrelatedRunId: string;
+}
+
+async function prepareRetainedRetryUndoState(
+  state: string,
+  completion: CodingTaskCompletion,
+  stop: UndoRetryRuntimeFixture["stop"],
+): Promise<RetainedRetryUndoState> {
+  const { root, unrelated, restarted } = await restartRetiredLocalRun(
+    state,
+    true,
+    false,
+    undefined,
+  );
+  const control = restarted.codingRuntimeOrchestrator;
+  if (control === undefined) throw new Error("Missing retained recovery controller");
+  const prior = requireRunOperations(restarted, RETIRED_LOCAL_RUN);
+  await expect(
+    prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
+      requestId: RETIRED_LOCAL_RUN,
+      acknowledged: true,
+    }),
+  ).resolves.toMatchObject({ ok: true });
+  expect(
+    restarted.workspaceLifecycle?.selectLocal?.({
+      root: unrelated,
+      branch: "main",
+      requestedBy: TEST_OPERATOR,
+    }),
+  ).toBeDefined();
+  const started = await control.start({
+    requestId: "start-before-retained-retry",
+    taskIntent: "Finish the unrelated task",
+    requestedMode: "supervised-coding",
+    expectedWorkspace: { root: unrelated },
+  });
+  if (!started.ok) throw new Error(JSON.stringify(started));
+  completion.resolve("succeeded");
+  await vi.waitFor(() => {
+    expect(control.scheduledWakeHost().blocked()).toBe("undo-window");
+  });
+  expect(stop).not.toHaveBeenCalled();
+  return { root, restarted, prior, unrelatedRunId: started.snapshot.runId };
+}
+
+async function assertRetainedRetrySuccessor(
+  state: RetainedRetryUndoState,
+  stop: UndoRetryRuntimeFixture["stop"],
+): Promise<void> {
+  const result = await state.prior.retry(RETIRED_LOCAL_RUN, {
+    requestId: "retry-retained-from-undo",
+    taskIntent: "Continue interrupted task",
+    requestedMode: "supervised-coding",
+    expectedWorkspace: { root: state.root },
+  });
+  if (!result.ok || result.snapshot.runId === undefined) throw new Error(JSON.stringify(result));
+  expect(requireResolvedRun(state.restarted, result.snapshot.runId).record?.predecessorRunId).toBe(
+    RETIRED_LOCAL_RUN,
+  );
+  expect(stop).toHaveBeenCalledWith(state.unrelatedRunId, "succeeded");
+}
+
+async function verifyClosedActivitySlotKeepsRunOwnership(uiDbPath: string): Promise<void> {
+  const wide = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" }, false, uiDbPath);
+  const slotTwo = requireWorkbenchDeps(wide, 2).codingRuntimeSnapshotStore;
+  if (slotTwo === undefined) throw new Error("Missing slot-2 snapshot store");
+  slotTwo.create(liveRun("run-in-slot-2"));
+  wide.codingRuntimeSnapshotStore?.create(liveRun("run-in-slot-0"));
+  await disposeComposedWorkbench(wide);
+
+  for (const limit of ["2", "1"]) {
+    const narrowed = compose({ [PARALLEL_SESSION_LIMIT_ENV]: limit }, false, uiDbPath);
+    expect(selectWorkbenchRequest(narrowed, request({ [WORKBENCH_SLOT_HEADER]: "2" }))).toEqual({
+      kind: "unavailable",
+      reason: "not-open",
+    });
+    expect(requireResolvedRun(narrowed, "run-in-slot-2").record?.runId).toBe("run-in-slot-2");
+    expect(requireResolvedRun(narrowed, "run-in-slot-0").record?.runId).toBe("run-in-slot-0");
+    await disposeComposedWorkbench(narrowed);
+  }
+}
+
+interface ExclusiveRetryFixture {
+  readonly restarted: UiHandlerDeps;
+  readonly prior: CodingRunOperations;
+  readonly first: ReturnType<CodingRunOperations["retry"]>;
+  readonly entered: ReturnType<typeof deferred<undefined>>;
+  readonly release: ReturnType<typeof deferred<undefined>>;
+  readonly restore: () => void;
+  readonly root: string;
+  readonly unrelated: string;
+}
+
+async function prepareExclusiveRetryFixture(uiDbPath: string): Promise<ExclusiveRetryFixture> {
+  const root = join(uiDbPath, "protected");
+  const unrelated = join(uiDbPath, "unrelated");
+  await seedRetiredLocalRun(join(uiDbPath, "keiko-ui.db"), [root, unrelated], true);
+  const entered = deferred<undefined>();
+  const release = deferred<undefined>();
+  const restore = pauseFirstRetainedRetry(
+    root,
+    () => {
+      entered.resolve(undefined);
+    },
+    release.promise,
+  );
+  const restarted = compose(
+    { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "3" },
+    false,
+    join(uiDbPath, "keiko-ui.db"),
+  );
+  const prior = requireRunOperations(restarted, RETIRED_LOCAL_RUN);
+  await expect(
+    prior.acknowledgeRecovery(RETIRED_LOCAL_RUN, {
+      requestId: RETIRED_LOCAL_RUN,
+      acknowledged: true,
+    }),
+  ).resolves.toMatchObject({ ok: true });
+  const first = prior.retry(RETIRED_LOCAL_RUN, {
+    taskIntent: "Continue interrupted task",
+    requestedMode: "supervised-coding",
+    expectedWorkspace: { root },
+    requestId: "retry-first",
+  });
+  return { restarted, prior, first, entered, release, restore, root, unrelated };
+}
+
+async function assertRetryAdmissionIsExclusive(fixture: ExclusiveRetryFixture): Promise<void> {
+  await expect(Promise.race([fixture.entered.promise, fixture.first])).resolves.toBeUndefined();
+  await expect(startUnrelatedLocalRun(fixture.restarted, fixture.unrelated)).resolves.toMatchObject(
+    {
+      ok: true,
+    },
+  );
+  const duplicate = await fixture.prior.retry(RETIRED_LOCAL_RUN, {
+    taskIntent: "Continue interrupted task",
+    requestedMode: "supervised-coding",
+    expectedWorkspace: { root: fixture.root },
+    requestId: "retry-duplicate",
+  });
+  expect(duplicate).toMatchObject({ ok: false, failureCode: "active-run-conflict" });
+}
+
+async function finishExclusiveRetry(fixture: ExclusiveRetryFixture): Promise<void> {
+  const successor = await fixture.first;
+  if (!successor.ok || successor.snapshot.runId === undefined)
+    throw new Error(JSON.stringify(successor));
+  expect(
+    requireResolvedRun(fixture.restarted, successor.snapshot.runId).record?.predecessorRunId,
+  ).toBe(RETIRED_LOCAL_RUN);
+}
+
+async function verifyExclusiveRetainedRetryAdmission(state: string): Promise<void> {
+  const fixture = await prepareExclusiveRetryFixture(state);
+  try {
+    await assertRetryAdmissionIsExclusive(fixture);
+  } finally {
+    fixture.release.resolve(undefined);
+    await fixture.first;
+    fixture.restore();
+    await disposeComposedWorkbenches();
+  }
+  await finishExclusiveRetry(fixture);
 }
 
 afterEach(disposeComposedWorkbenches);
@@ -644,6 +961,16 @@ describe("parallel Coding Workbench slots", () => {
     },
   );
 
+  it("hands every Workbench a lifecycle, repair and reconciliation service behind the one write guard", () => {
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+    for (const graph of [deps, deps.workbenchSelection?.(1), deps.workbenchSelection?.(2)]) {
+      if (graph === undefined) throw new Error("Missing configured Workbench");
+      expect(isWorkspaceWriteGuarded(graph.workspaceLifecycle)).toBe(true);
+      expect(isWorkspaceWriteGuarded(graph.workspaceRepair)).toBe(true);
+      expect(isWorkspaceWriteGuarded(graph.workspaceReconciliation)).toBe(true);
+    }
+  });
+
   it("shares the process-wide services instead of copying them", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "2" });
     const slot = deps.workbenchSelection?.(1);
@@ -653,6 +980,37 @@ describe("parallel Coding Workbench slots", () => {
     expect(slot?.codingWorkbenchEvidenceStore).toBe(deps.codingWorkbenchEvidenceStore);
     expect(slot?.workspaceProvisioning).toBe(deps.workspaceProvisioning);
     expect(slot === undefined ? undefined : depsRoot(slot)).toBe(deps);
+    expect(slot?.workspaceReconciliation).toBe(deps.workspaceReconciliation);
+  });
+
+  it("bounds the live activity streams of all Workbenches together, not per Workbench", () => {
+    const content = { kind: "probe", body: "bounded-canary-payload" } as const;
+    const deps = buildUiHandlerDeps({
+      configPath: undefined,
+      evidenceDir: tmp("ev-workbench-slots-"),
+      env: { [PARALLEL_SESSION_LIMIT_ENV]: "2" },
+      uiDbPath: join(tmp("ui-workbench-slots-"), "keiko-ui.db"),
+      sessionPairingPort: createFakeSessionPairingPort(),
+      codingAppSessionContentSource: {
+        contentFor: () => content,
+        subscribeContent: () => ({ admitted: true, detach: (): void => undefined }),
+      },
+    });
+    open.push(deps);
+    const first = deps.codingAppSessionChannel;
+    const second = deps.workbenchSelection?.(1)?.codingAppSessionChannel;
+    if (first === undefined || second === undefined) throw new Error("expected two channels");
+    const paired = first.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new Error("expected pairing");
+    const admitted = Array.from({ length: CODING_APP_SESSION_MAX_LIVE_STREAMS }, () =>
+      first.subscribe(paired.cookieToken, () => true),
+    );
+    expect(admitted.every((subscription) => subscription.live)).toBe(true);
+
+    expect(second.subscribe(paired.cookieToken, () => true).live).toBe(false);
+    admitted[0]?.detach();
+    expect(second.subscribe(paired.cookieToken, () => true).live).toBe(true);
+    for (const subscription of admitted) subscription.detach();
   });
 
   it("starts every further Workbench idle, with no workspace and no run", () => {
@@ -783,46 +1141,63 @@ describe("parallel Coding Workbench slots", () => {
   it("refuses to publish a managed selection after a concurrent repository removal", async () => {
     const directory = tmp("workbench-removal-activation-");
     mkdirSync(join(directory, "state"));
-    const deps = compose(
-      { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" },
-      false,
-      join(directory, "state", "keiko-ui.db"),
-    );
     const activated = deferred<undefined>();
     const finish = deferred<undefined>();
+    let gatedWorkspaceId: string | undefined;
+    const createProvisioning = workspaceProvisioningFactory.createWorkspaceProvisioningService;
+    const factory = vi
+      .spyOn(workspaceProvisioningFactory, "createWorkspaceProvisioningService")
+      .mockImplementation((options) => {
+        const service = createProvisioning(options);
+        return {
+          ...service,
+          activate: async (request): Promise<Awaited<ReturnType<typeof service.activate>>> => {
+            if (request.workspaceId === gatedWorkspaceId) {
+              activated.resolve(undefined);
+              await finish.promise;
+            }
+            return service.activate(request);
+          },
+        };
+      });
     try {
+      const deps = compose(
+        { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" },
+        false,
+        join(directory, "state", "keiko-ui.db"),
+      );
       const root = join(directory, "removed");
       const id = await seedManagedRemovalSelection(deps, root);
       const secondary = deps.workbenchSelection?.(1);
+      if (secondary === undefined) throw new Error("Missing fixture");
       const provisioning = deps.workspaceProvisioning;
-      if (secondary === undefined || provisioning === undefined) throw new Error("Missing fixture");
-      const activate = provisioning.activate;
-      const gate = vi.spyOn(provisioning, "activate").mockImplementation(async (request) => {
-        const result = await activate(request);
-        activated.resolve(undefined);
-        await finish.promise;
-        return result;
-      });
+      if (provisioning === undefined) throw new Error("Missing fixture");
+      const priorInstance = provisioning.getInstance(id);
+      gatedWorkspaceId = id;
       const selection = manageWorkspaceActivation(secondary, id);
       try {
         await Promise.race([
           activated.promise,
-          selection.then(() => {
-            throw new Error("Expected pending native activation");
+          selection.then((result) => {
+            throw new Error(
+              `Expected pending native activation, received ${JSON.stringify(result)}`,
+            );
           }),
         ]);
         const removed = await removeFixtureProject(deps, root);
         expect(removed.status).toBe(204);
       } finally {
         finish.resolve(undefined);
-        gate.mockRestore();
       }
       expect(await selection).toMatchObject({
         status: 400,
         body: { error: { code: "MISSING_REPOSITORY" } },
       });
       expect(secondary.workspaceLifecycle?.activeWorkspaceId()).toBeUndefined();
+      expect(provisioning.getInstance(id)).toEqual(priorInstance);
     } finally {
+      finish.resolve(undefined);
+      factory.mockRestore();
       await disposeComposedWorkbenches();
       rmSync(directory, { recursive: true, force: true });
     }
@@ -843,7 +1218,23 @@ describe("parallel Coding Workbench slots", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
     const named = (slot: string): ReturnType<typeof selectWorkbenchRequest> =>
       selectWorkbenchRequest(deps, request({ [WORKBENCH_SLOT_HEADER]: slot }));
-    expect(named("2")).toEqual({ kind: "selected", deps: deps.workbenchSelection?.(2), slot: 2 });
+    const second = named("2");
+    expect(second).toMatchObject({ kind: "selected", slot: 2 });
+    if (second.kind !== "selected") throw new Error("Expected the second Workbench");
+    const expectedSecond = deps.workbenchSelection?.(2);
+    expect(expectedSecond).toBeDefined();
+    expect(depsRoot(second.deps)).toBe(deps);
+    expect(second.deps.codingRuntimeOrchestrator).toBe(expectedSecond?.codingRuntimeOrchestrator);
+    const workspaceRoot = tmp("selected-workbench-slot-");
+    deps.store.createProject(workspaceRoot);
+    const selected = expectedSecond?.workspaceLifecycle?.selectFolder?.({
+      root: workspaceRoot,
+      requestedBy: "test-operator",
+    });
+    expect(selected).toBeDefined();
+    expect(second.deps.workspaceLifecycle?.activeWorkspaceId()).toBe(
+      selected?.instance.workspaceId,
+    );
     expect(named("0")).toEqual({ kind: "selected", deps, slot: 0 });
     expect(named("3")).toEqual({ kind: "unavailable", reason: "not-open" });
     expect(named("two")).toEqual({ kind: "unavailable", reason: "malformed" });
@@ -856,7 +1247,12 @@ describe("parallel Coding Workbench slots", () => {
       deps,
       request({ authorization: "Bearer not-a-capability", [WORKBENCH_SLOT_HEADER]: "2" }),
     );
-    expect(selection).toEqual({ kind: "selected", deps: deps.workbenchSelection?.(2), slot: 2 });
+    expect(selection).toMatchObject({ kind: "selected", slot: 2 });
+    if (selection.kind !== "selected") throw new Error("Expected the second Workbench");
+    expect(depsRoot(selection.deps)).toBe(deps);
+    expect(selection.deps.codingRuntimeOrchestrator).toBe(
+      deps.workbenchSelection?.(2)?.codingRuntimeOrchestrator,
+    );
   });
 
   it("answers a request for a Workbench that is not open with a closed refusal", async () => {
@@ -964,6 +1360,71 @@ describe("parallel Coding Workbench slots", () => {
       );
     },
   );
+
+  it("refuses closed activity slots while resolving durable runs by their exact run ID", async () => {
+    await verifyClosedActivitySlotKeepsRunOwnership(
+      join(tmp("ui-workbench-slots-lowered-"), "keiko-ui.db"),
+    );
+  });
+
+  it("answers a detached run without calling the primary controller", async () => {
+    const directory = tmp("keiko-detached-run-control-");
+    const uiDbPath = join(directory, "keiko-ui.db");
+    const runId = "run-detached-control";
+    await seedInterruptedWorkbench(uiDbPath, runId);
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }, false, uiDbPath);
+    const unrelated = "run-unrelated-active";
+    const stop = vi.spyOn(CodingRuntimeOrchestrator.prototype, "stop");
+    const listCommands = vi.spyOn(CodingRuntimeOrchestrator.prototype, "listCommands");
+    try {
+      deps.codingRuntimeSnapshotStore?.create(liveRun(unrelated));
+      const resolved = deps.resolveCodingRun?.(runId);
+      if (resolved === undefined) throw new Error("Missing detached run");
+      expect(resolved.orchestrator).toBeUndefined();
+      const { operations } = resolved.host;
+      expect(await operations.getSnapshot(runId)).toMatchObject({
+        runId,
+        state: "recovery-required",
+      });
+      const stopped = await operations.stop(runId, { requestId: runId });
+      const wrongStop = await operations.stop(runId, { requestId: unrelated });
+      const commands = await operations.listCommands(runId);
+      expect(stop).not.toHaveBeenCalled();
+      expect(listCommands).not.toHaveBeenCalled();
+      expect(stopped).toMatchObject({ ok: true, snapshot: { state: "idle" } });
+      expect(wrongStop).toEqual({ ok: false, failureCode: "invalid-intent" });
+      expect(commands).toBeUndefined();
+      expect(await operations.getSnapshot(unrelated)).toBeUndefined();
+    } finally {
+      listCommands.mockRestore();
+      stop.mockRestore();
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("allows explicit Retry of a retained recovery with only an Undo window occupying the sole lane", async () => {
+    const state = tmp("keiko-retained-retry-undo-");
+    const completion = deferred<CodingRuntimeTaskOutcome>();
+    const runtime = installUndoRetryRuntime(completion);
+    try {
+      const retryState = await prepareRetainedRetryUndoState(state, completion, runtime.stop);
+      await assertRetainedRetrySuccessor(retryState, runtime.stop);
+    } finally {
+      await disposeComposedWorkbenches();
+      runtime.restore();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
+  it("admits only one explicit Retry of a retained recovery across available windows", async () => {
+    const state = tmp("keiko-retained-retry-exclusive-");
+    try {
+      await verifyExclusiveRetainedRetryAdmission(state);
+    } finally {
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
 
   it("keeps one live run per Workbench and never shows a run to another Workbench", () => {
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
