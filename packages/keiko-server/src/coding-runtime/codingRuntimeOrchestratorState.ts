@@ -24,6 +24,7 @@ export interface AuxiliaryEventFacts {
   readonly verificationSummary?: CodingWorkbenchRuntimeEvent["verificationSummary"];
   readonly nativeRetry?: CodingWorkbenchRuntimeEvent["nativeRetry"];
   readonly activeSubagentCount?: CodingWorkbenchRuntimeEvent["activeSubagentCount"];
+  readonly startingMcpServerCount?: CodingWorkbenchRuntimeEvent["startingMcpServerCount"];
   readonly refusedAgentModelCount?: CodingWorkbenchRuntimeEvent["refusedAgentModelCount"];
 }
 
@@ -40,6 +41,7 @@ type MutableAuxiliaryEventFacts = {
 const FORWARDED_AUXILIARY_FACTS: readonly (keyof AuxiliaryEventFacts)[] = [
   "nativeRetry",
   "activeSubagentCount",
+  "startingMcpServerCount",
   "refusedAgentModelCount",
   "auxiliaryOutcome",
   "contentTrust",

@@ -7,6 +7,7 @@ import { RepositoryReferenceInline } from "../repositoryReferences";
 import { WindowFrame } from "./WindowFrame";
 import { registerWindowRender } from "./WindowsRegistry";
 import type { AppWindow } from "./types";
+import { MAX_WORKSPACE_WINDOWS } from "../hooks/workspace-persistence";
 
 function testWindow(id: string, type: AppWindow["type"]): AppWindow {
   return {
@@ -35,7 +36,13 @@ function SourceActivationHarness({ reuse }: { readonly reuse: boolean }): ReactN
   const api = useMemo(
     () =>
       workspaceApiFixture(
-        makeMutations({ setWins, zc, winsRef, worldVP: () => ({ x: 0, y: 0, w: 1200, h: 900 }) }),
+        makeMutations({
+          windowCapacity: () => MAX_WORKSPACE_WINDOWS,
+          setWins,
+          zc,
+          winsRef,
+          worldVP: () => ({ x: 0, y: 0, w: 1200, h: 900 }),
+        }),
       ),
     [],
   );

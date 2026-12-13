@@ -17,7 +17,7 @@ import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
  * as a slow generation).
  */
 export type CodingWorkbenchRunPhase =
-  "decision" | "gateway" | "verifier" | "tool" | "subagents" | "model";
+  "decision" | "gateway" | "mcp" | "verifier" | "tool" | "subagents" | "model";
 
 export interface CodingWorkbenchRunPhaseInput {
   readonly snapshot: CodingWorkbenchRuntimeSnapshot | null;
@@ -114,6 +114,35 @@ export function activeSubagentCount(
 }
 
 /**
+ * How many of the MCP servers selected for the run are still starting while Keiko holds the run's
+ * first prompt for their tools: the newest `native-mcp-starting-changed` fact of the running run,
+ * zero without one. Keiko keeps waiting for a slow server (owner decision 2026-12-12), so the run
+ * is not waiting for the model then.
+ */
+export function startingMcpServerCount(
+  snapshot: CodingWorkbenchRuntimeSnapshot | null,
+  events: readonly CodingWorkbenchRuntimeSseEvent[],
+): number {
+  if (snapshot?.state !== "running" || snapshot.runId === undefined) return 0;
+  return runStartingMcpServers(events, snapshot.runId);
+}
+
+/** The newest starting MCP server count the events report for `runId`; zero without one. */
+export function runStartingMcpServers(
+  events: readonly CodingWorkbenchRuntimeSseEvent[],
+  runId: string | undefined,
+): number {
+  if (runId === undefined) return 0;
+  const fact = events.findLast(
+    (event) =>
+      event.runId === runId &&
+      event.kind === "runtime-event" &&
+      event.eventKind === "native-mcp-starting-changed",
+  );
+  return fact?.kind === "runtime-event" ? (fact.startingMcpServerCount ?? 0) : 0;
+}
+
+/**
  * True for a Build run that settled successfully although the model never used a tool: the feed of
  * the run is whole and holds no tool call and no plan, so no file was edited and no command ran. A
  * display fact over counts the run already has, never a change to its outcome. The agent is the
@@ -146,6 +175,7 @@ export function runPhase(input: CodingWorkbenchRunPhaseInput): CodingWorkbenchRu
   if (awaitsDecision(input)) return "decision";
   if (input.snapshot?.state !== "running") return null;
   if (modelGatewayRetrying(input.events, input.snapshot.runId)) return "gateway";
+  if (startingMcpServerCount(input.snapshot, input.events) > 0) return "mcp";
   const tool = unsettledTool(input);
   if (tool === undefined) {
     return activeSubagentCount(input.snapshot, input.events) > 0 ? "subagents" : "model";

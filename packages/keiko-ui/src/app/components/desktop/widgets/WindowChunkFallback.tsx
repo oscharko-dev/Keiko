@@ -1,4 +1,4 @@
-import { SupportReportButton } from "../SupportReportButton";
+import { LazySupportReportButton } from "../LazySupportReportButton";
 import { useState, type ReactNode } from "react";
 import { useTranslate } from "@/lib/i18n";
 import { StagePlaceholder } from "./StagePlaceholder";
@@ -42,7 +42,7 @@ export function createWindowChunkFallback(
             <button type="button" className="lk-btn" onClick={reload}>
               {t("shell.error.reload")}
             </button>
-            <SupportReportButton />
+            <LazySupportReportButton />
           </>
         ) : null}
       </>

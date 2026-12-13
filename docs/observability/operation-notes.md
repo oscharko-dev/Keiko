@@ -1311,6 +1311,35 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 `attribute-encoding`, `attribute-ident`, `attribute-line-ending`, `attribute-unreadable` or
 `content-conversion`) that names which check refused, never a path, an attribute value or a setting.
 
+## Parallel Chats and Coding Workbenches (2026-12-12)
+
+A refused further Chat or Coding Workbench window is recorded as the client stage `chat window
+limit` or `workbench window limit`: `started` when the notice opens, `settled` with how the person
+resolved it, under one correlation id, with no title, id or content. A request that finds no
+Coding Workbench to serve it is answered `409 WORKBENCH_SLOT_UNAVAILABLE` and records
+`coding-runtime.workbench-slot.refused` with the closed `reason`: `malformed` (the named slot cannot
+be read), `not-open` (it names a Workbench this server has not opened) or `run-owner-closed` (the
+run it is about lives in such a Workbench, for example after the limit was lowered); the slot number
+itself is never logged. A pause, handoff or Local branch switch of a workspace another Workbench's
+run executes in, or is starting in, is refused as `RUN_ACTIVE` on the task-workspace route lines. A
+Git Client branch switch of such a checkout answers the closed local failure `conflict` and records
+`coding-runtime.workbench-checkout.refused` with the closed `reason` `workbench-run-active` (a
+Workbench runs or starts there) or `git-mutation-in-flight` (another switch still holds it); while a
+switch runs, a Workbench start in that checkout is refused as `active-run-conflict`, a Workbench's
+Local selection of that checkout is refused as `LOCK_CONTENTION` with the same
+`git-mutation-in-flight` line. A run's governed task branch (`keiko_git_branch`) takes the same
+claim for its whole step: it is refused as `preflight-block` with the same refusal line while
+another Workbench's run uses the checkout or a switch holds it. A start that
+continues a task another Workbench holds is refused the same way (`stage=start-scope` diagnostic
+reasons `checkout-switching` and `task-held-elsewhere`). A governed commit that
+meets a held index lock records the closed commit refusal cause `index-locked` (class `conflict`).
+
+Startup reconciliation runs in every open Workbench, each for its own runs. Known limits of the
+per-slot copies, tracked for the run-scoped follow-up (ADR-0187, #4682): scheduled wakes run in the
+first Workbench only (a wake never starts a task another Workbench holds live), and a run left in a
+Workbench above a lowered limit stays unsettled, and is not reconciled after a restart, until the
+limit is raised again.
+
 ## Coding Workbench request deadlines, Editor and window binding
 
 `client.coding-workbench.request-timed-out` records, at warn on the failure budget, a runtime
@@ -1710,6 +1739,46 @@ The same finish reaches the Coding Workbench timeline as a closed fact on the as
 (`outputLimitReached`), read from the runtime message's finish, never from its text. The Workbench's
 "The model answered without using any tools" line is a display fact over the run's own feed (a
 settled Build run with no tool call) and writes nothing new.
+
+## Chat waiting for a busy model service
+
+`chat.stream.model-status` records each status frame a Chat turn sends while the gateway retries
+under the outage window: `state` is `retrying` (once per outage, `trigger` `retry-scheduled` or
+`admission-wait`, with the gateway's `attempt`) or `recovered` (the answer arrived after a retry).
+`delivery` says where the state went: `stream-frame` for a streamed turn's `model-status` frame,
+whose `written` says whether the frame reached the browser (a detached or cancelled turn records
+`false` instead of writing). The gateway settles a streamed call when it ends, so a `recovered` line
+can come after the answer's first tokens. A buffered send, regeneration or knowledge-grounded answer
+records `delivery` `polled-status`: the state is stored under the random status key the Chat window
+sent with that request (`x-keiko-chat-status-key`), `written` says it was stored, and the window
+reads it from `GET /api/desktop/chat/model-status?statusKey=` while the request is open. A stored
+state is not a transmitted one: an outage that clears between two polls is never shown. A settled
+call clears it, and a second request for the same chat never reads another request's state. The
+line carries no prompt, answer, endpoint or model name.
+
+`chat.stream.queued` records a streamed turn that still waited after `waitedMs` (10 s), behind the
+same chat's running turn or for the model's readiness, and therefore opened its stream early with
+the usual heartbeat so the browser's 60 s header watchdog never drops it. `state` is always
+`opened`. Every later outcome of that turn ends on the opened stream: the answer, a refusal as an
+`error` frame with the code its status would have carried, a cancellation, or a redacted `error`
+frame for a failure before the turn's own stream started. The browser keeps the buffered fallback
+for a `STREAMING_UNSUPPORTED` frame that arrives before any output.
+
+`coding-runtime.mcp-readiness` records how a native Workbench run's first prompt waited for the
+MCP servers its binding admitted, read through the runtime's public `GET /api/mcp` status. The
+turn is accepted at once and its prompt is posted after the wait, so no request is held meanwhile;
+the wait is bounded only by the runtime's own MCP start plus listing bounds (`mcp.timeout`), and
+each status read by the time left. `outcome` is `ready` (no admitted server pending), `timed-out`
+(the runtime's own bounds passed and the prompt went on; a server still starting joins a later
+prompt), `cancelled` (Stop ended the wait; the prompt is never posted and the next turn waits
+again) or `unavailable` (the runtime answered that it has no such status, refused it or answered it
+malformed, with `frames` and `causeChain`; the prompt went on). A status read that failed for a
+moment (no loopback connection, a 5xx, 408 or 429 answer) is read again after the usual pause within
+the same bound and keeps the last known pending count; `failedReadCount` counts those reads and is
+present only when one happened. `serverCount` and `pendingCount` are counts and `waitedMs` the wait;
+no server name, URL or status text. While servers start, the run's event stream carries
+`native-mcp-starting-changed` with `startingMcpServerCount` (a count only), and 0 once the wait
+ended; a server set that was ready at once is never announced.
 
 ## Reasoning, tool arguments and answer repair
 

@@ -10,6 +10,7 @@ import type {
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts";
 import { bffInternalDispatchFetch } from "../bff-internal-dispatch.js";
+import { withWorkbenchSlot } from "../workbench-slots.js";
 import { KEIKO_RUNTIME_PORT_ENV } from "../runtime-loopback.js";
 import {
   createFetchEditorAgentHttpTransport,
@@ -257,6 +258,13 @@ export interface ProductionOpenCodeActivationInput {
   readonly editorAgentClient?:
     ProductionCodingRuntimeResolverInput["editorAgentClient"] | undefined;
   readonly fetch?: typeof globalThis.fetch | undefined;
+  /** The Coding Workbench slot this runtime serves; its Editor bridge calls name it (default 0). */
+  readonly workbenchSlot?: number | undefined;
+  /**
+   * The installation discovery every Workbench slot of one server shares (Codex review of #4681):
+   * absent, this activation discovers the runtime itself. Each launch still verifies the runtime.
+   */
+  readonly runtimeDiscovery?: OpenCodeRuntimeDiscovery | undefined;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   /** Body-free lifecycle evidence for the chosen dev-lane outcome. */
   readonly activityLog?: ServerLogSink | undefined;
@@ -458,11 +466,20 @@ function activatedPorts(
       new EditorAgentHttpClient({
         baseUrl: endpoints.bffOrigin,
         // The BFF's own human Editor routes, reached without a browser (bff-internal-dispatch).
-        transport: createFetchEditorAgentHttpTransport(
-          bffInternalDispatchFetch(endpoints.bffOrigin, input.fetch ?? fetch),
-        ),
+        transport: createFetchEditorAgentHttpTransport(editorDispatchFetch(input, endpoints)),
       }),
   };
+}
+
+// The Editor bridge's own BFF calls, naming the Workbench slot this runtime serves.
+function editorDispatchFetch(
+  input: Pick<ProductionOpenCodeActivationInput, "fetch" | "workbenchSlot">,
+  endpoints: { readonly bffOrigin: string },
+): typeof fetch {
+  return bffInternalDispatchFetch(
+    endpoints.bffOrigin,
+    withWorkbenchSlot(input.fetch ?? fetch, input.workbenchSlot ?? 0),
+  );
 }
 
 /**
@@ -477,7 +494,7 @@ export function resolveProductionOpenCodeActivation(
   if (codingSidecarDisabledByPolicy(input.env)) {
     return { unavailableReason: "runtime-disabled" };
   }
-  const runtime = resolveRuntime(input);
+  const runtime = (input.runtimeDiscovery ?? resolveRuntime)(input);
   if (runtime.unavailableReason !== undefined) {
     return { unavailableReason: runtime.unavailableReason };
   }
@@ -548,12 +565,28 @@ type ResolvedRuntime =
       readonly unavailableReason: CodingWorkbenchRuntimeUnavailableReason;
     };
 
-function resolveRuntime(
-  input: Pick<
-    ProductionOpenCodeActivationInput,
-    "env" | "platform" | "arch" | "diagnostics" | "activityLog"
-  >,
-): ResolvedRuntime {
+type RuntimeDiscoveryHost = Pick<
+  ProductionOpenCodeActivationInput,
+  "env" | "platform" | "arch" | "diagnostics" | "activityLog"
+>;
+
+/** Finds the installed OpenCode runtime, or the content-free reason there is none. */
+export type OpenCodeRuntimeDiscovery = (host: RuntimeDiscoveryHost) => ResolvedRuntime;
+
+/**
+ * One installation discovery for every Workbench slot of a server: the first slot discovers (and
+ * verifies the runtime's files), the others reuse that read-only answer instead of hashing the same
+ * executable again on the synchronous startup path. Launch-time checks stay per run.
+ */
+export function createSharedOpenCodeRuntimeDiscovery(): OpenCodeRuntimeDiscovery {
+  let discovered: ResolvedRuntime | undefined;
+  return (host) => {
+    discovered ??= resolveRuntime(host);
+    return discovered;
+  };
+}
+
+function resolveRuntime(input: RuntimeDiscoveryHost): ResolvedRuntime {
   const host = {
     env: input.env,
     platform: input.platform,

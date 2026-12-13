@@ -1,0 +1,77 @@
+/* Model speed indicator and calm wait notice (owner decision 2026-12-12). Component-scoped: colour
+   comes only from the design tokens, and every level also differs by its gauge needle and its word. */
+
+.cmpSpeed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: 1px;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border-subtle, var(--line));
+  border-radius: 999px;
+  color: var(--text-secondary, var(--fg-dim));
+  font-size: var(--text-caption, 12px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    color 400ms ease,
+    border-color 400ms ease;
+}
+
+.cmpSpeed[data-level="fast"] {
+  border-color: color-mix(in oklch, var(--feedback-success) 45%, transparent);
+}
+
+.cmpSpeed[data-level="fast"] .cmpGauge {
+  color: var(--feedback-success);
+}
+
+.cmpSpeed[data-level="moderate"] {
+  border-color: color-mix(in oklch, var(--feedback-warning) 45%, transparent);
+}
+
+.cmpSpeed[data-level="moderate"] .cmpGauge {
+  color: var(--feedback-warning);
+}
+
+.cmpSpeed[data-level="slow"] {
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+}
+
+.cmpSpeed[data-level="slow"] .cmpGauge {
+  color: var(--feedback-danger);
+}
+
+.cmpGauge {
+  flex: none;
+  transition: color 400ms ease;
+}
+
+.cmpGaugeNeedle {
+  transition: transform 400ms ease;
+  transform-origin: 8px 11px;
+}
+
+.cmpWait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  color: var(--text-secondary, var(--fg-dim));
+  font-size: var(--text-body-sm, 13px);
+}
+
+.cmpWaitClock {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary, var(--fg-faint));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpSpeed,
+  .cmpGauge,
+  .cmpGaugeNeedle {
+    transition: none;
+  }
+}

@@ -4,6 +4,7 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const RESEARCH_LABEL_ID = "coding-workbench-research-label";
@@ -25,10 +26,12 @@ export function ResearchGrantChip({
   readonly onRevoke: () => void;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  // Several Workbenches are open at once: the label id is this Workbench's own (#4681).
+  const labelId = useWorkbenchDomId()(RESEARCH_LABEL_ID);
   if (grant === undefined) return null;
   return (
-    <fieldset className={styles.researchGrant} aria-labelledby={RESEARCH_LABEL_ID}>
-      <p id={RESEARCH_LABEL_ID} className={styles.statusBadge}>
+    <fieldset className={styles.researchGrant} aria-labelledby={labelId}>
+      <p id={labelId} className={styles.statusBadge}>
         <span aria-hidden="true">●</span>
         {t("codingWorkbench.research.chipLabel")}
       </p>

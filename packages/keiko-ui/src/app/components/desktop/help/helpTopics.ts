@@ -3,7 +3,11 @@ import {
   type ClientWindowHelpTopic,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { I18nTranslate } from "@/lib/i18n";
-import { localizedWindowTitle, type WindowType } from "../windows/WindowsRegistry";
+import {
+  localizedWindowInstanceTitle as registryWindowInstanceTitle,
+  localizedWindowTitle,
+  type WindowType,
+} from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
 
 /**
@@ -79,8 +83,9 @@ export function helpTopicForWindow(type: WindowType): HelpTopic | null {
 }
 
 /**
- * The title one open window shows: its type's title, except a Help window, which names the window
- * its guide explains ("Help · Chat") so open guides stay apart in the header and the window list.
+ * The title one open window shows: the registry's title for it, except a Help window, which names
+ * the window its guide explains ("Help · Chat") so open guides stay apart in the header and the
+ * window list.
  */
 export function localizedWindowInstanceTitle(
   t: I18nTranslate,
@@ -89,5 +94,5 @@ export function localizedWindowInstanceTitle(
   const topic = win.type === "help" ? win.cfg["topic"] : undefined;
   return isHelpTopic(topic)
     ? t("help.window.title", { label: localizedWindowTitle(t, topic) })
-    : localizedWindowTitle(t, win.type);
+    : registryWindowInstanceTitle(t, win);
 }

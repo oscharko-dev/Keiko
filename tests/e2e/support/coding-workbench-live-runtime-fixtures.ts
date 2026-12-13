@@ -195,7 +195,29 @@ export function codexSetupPlan(
   return plan;
 }
 
-export function eventStream(count: number, retryMs = 60_000): string {
+// The run's starting MCP server count (slow MCP servers, 2026-12-12), as the server publishes it.
+function startingMcpEvent(sequence: number, startingMcpServerCount: number): string {
+  const event: CodingWorkbenchRuntimeSseEvent = {
+    schemaVersion: "1",
+    cursor: `cursor-${String(sequence)}`,
+    sequence,
+    occurredAt: AT,
+    kind: "runtime-event",
+    runId: FIXTURE_RUN_ID,
+    state: "running",
+    revision: sequence,
+    eventKind: "native-mcp-starting-changed",
+    startingMcpServerCount,
+  };
+  expect(validateCodingWorkbenchRuntimeSseEvent(event).ok).toBe(true);
+  return `event: runtime-event\ndata: ${JSON.stringify(event)}\n\n`;
+}
+
+export function eventStream(
+  count: number,
+  retryMs = 60_000,
+  startingMcpServerCount?: number,
+): string {
   const events = Array.from({ length: count }, (_, index) => {
     const sequence = index + 1;
     const event: CodingWorkbenchRuntimeSseEvent = {
@@ -212,7 +234,9 @@ export function eventStream(count: number, retryMs = 60_000): string {
     expect(validateCodingWorkbenchRuntimeSseEvent(event).ok).toBe(true);
     return `event: runtime-event\ndata: ${JSON.stringify(event)}\n\n`;
   }).join("");
-  return `retry: ${String(retryMs)}\n\n${events}`;
+  const starting =
+    startingMcpServerCount === undefined ? "" : startingMcpEvent(count + 1, startingMcpServerCount);
+  return `retry: ${String(retryMs)}\n\n${events}${starting}`;
 }
 
 export function snapshot(fixture: RuntimeFixtureState): CodingWorkbenchRuntimeSnapshot {

@@ -189,6 +189,10 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       loading: value.loading,
       sending: value.sending,
       sendStatus: value.sendStatus,
+      ...(value.modelServiceRetrying === undefined
+        ? {}
+        : { modelServiceRetrying: value.modelServiceRetrying }),
+      ...(value.modelProgress === undefined ? {} : { modelProgress: value.modelProgress }),
       groundingScopeTransition: value.groundingScopeTransition,
       canonicalVoiceTurnRequiresRetry: value.canonicalVoiceTurnRequiresRetry,
       regeneratingMessageId: value.regeneratingMessageId,
@@ -219,6 +223,8 @@ export function ChatSessionProvider({ value, children }: ChatSessionProviderProp
       value.loading,
       value.sending,
       value.sendStatus,
+      value.modelServiceRetrying,
+      value.modelProgress,
       value.groundingScopeTransition,
       value.canonicalVoiceTurnRequiresRetry,
       value.regeneratingMessageId,

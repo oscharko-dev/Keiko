@@ -2937,12 +2937,6 @@
     },
     {
       "path": "packages/keiko-server/src/deps.ts",
-      "owner": "dispose",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/deps.ts",
       "owner": "disposeRuntimeServicesRecorded",
       "kind": "unregistered-catch",
       "count": 1
@@ -6837,31 +6831,7 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "attemptRunSummaryFetch",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "pollRunSummaryPatch",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
       "owner": "preparePendingAttachment",
-      "kind": "unregistered-catch",
-      "count": 2
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "requestCanonicalVoiceQueueOutcome",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "runSummaryFromManifestFallback",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -6870,12 +6840,6 @@
       "owner": "useChatSession",
       "kind": "unregistered-catch",
       "count": 7
-    },
-    {
-      "path": "packages/keiko-ui/src/app/components/desktop/hooks/useChatSession.ts",
-      "owner": "waitForCanonicalVoiceRetry",
-      "kind": "unregistered-catch",
-      "count": 1
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/hooks/useRealtimeVoice.ts",

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import type { Server } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { installWorkspaceWriteGuards } from "../workspace-write-guard.js";
 import type {
   WorkspaceHealthReport,
   WorkspaceInfo,
@@ -131,7 +132,7 @@ function baseDeps(override: Partial<UiHandlerDeps> = {}): UiHandlerDeps {
 
 async function rebuild(override: Partial<UiHandlerDeps> = {}): Promise<void> {
   await closeServer();
-  deps = baseDeps(override);
+  deps = installWorkspaceWriteGuards(baseDeps(override));
   const built = await buildServer(deps);
   server = built.server;
   port = built.port;
@@ -163,7 +164,7 @@ beforeEach(async () => {
   runMigrations(db);
   idCounter = 0;
   buildServices();
-  deps = baseDeps();
+  deps = installWorkspaceWriteGuards(baseDeps());
   const built = await buildServer(deps);
   server = built.server;
   port = built.port;

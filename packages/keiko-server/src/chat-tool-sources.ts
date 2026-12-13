@@ -291,6 +291,8 @@ interface AdmissionOptions {
     signal: AbortSignal,
   ) => Promise<void>;
   readonly reviewableWrite: (action: SourceAction) => boolean;
+  /** An MCP server's retirement ends its consent cards still waiting (Codex review #7). */
+  readonly retired?: (serverName: string) => AbortSignal;
   readonly draftItemRefs?: (action: SourceAction) => readonly string[] | undefined;
   /** Jira's review preparation stays with its source; external MCP approvals keep their own ports. */
   readonly jiraReview?: JiraChatTurnReviewPorts;

@@ -451,3 +451,21 @@ describe("unknown pending review notice", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 });
+
+// Codex review of #4681: the #1300 browser evidence counts visible error notices by one stable
+// marker, so a notice styled with another class (the Chat lookup's `lk-alert`) is never missed.
+describe("ErrorNoticeFromError — stable error notice marker", () => {
+  it.each([
+    ["the default styling", undefined],
+    ["a caller's own styling class", "lk-alert"],
+  ])("marks a notice with %s as an error notice", (_label, className) => {
+    const { container } = render(
+      <I18nProvider>
+        <ErrorNoticeFromError error="failed" fallback="Could not open." className={className} />
+      </I18nProvider>,
+    );
+    const notices = container.querySelectorAll("[data-error-notice]");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toHaveClass(className ?? "ui-error-notice");
+  });
+});

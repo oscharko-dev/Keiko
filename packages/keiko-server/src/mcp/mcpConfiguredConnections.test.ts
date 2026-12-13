@@ -8,7 +8,11 @@ import {
   type McpServerDefinition,
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { ManagedMcpError, type ExternalMcpClientOptions } from "@oscharko-dev/keiko-mcp";
+import {
+  localDeadlineError,
+  ManagedMcpError,
+  type ExternalMcpClientOptions,
+} from "@oscharko-dev/keiko-mcp";
 import {
   createConfiguredMcpConnections,
   type ConfiguredMcpConnections,
@@ -474,6 +478,36 @@ describe("a hung or crashing server (finding 4)", () => {
     expect(second).not.toBe(first);
     expect(connect).toHaveBeenCalledTimes(2);
     await expect(second.call("probe", {}, context())).resolves.toEqual({ content: [] });
+  });
+
+  // Codex review #10: calls that expired in Keiko's own declaration queue never asked the server,
+  // so three of them do not recycle a connection whose dispatched call is still making progress.
+  it("does not recycle on deadlines spent in Keiko's own queue", async () => {
+    const f = fixture();
+    let release: (value: { content: [] }) => void = () => undefined;
+    const dispatched = new Promise<{ content: [] }>((resolve) => {
+      release = resolve;
+    });
+    const calls = [
+      (): Promise<{ content: [] }> => dispatched,
+      (): Promise<{ content: [] }> => Promise.reject(localDeadlineError()),
+      (): Promise<{ content: [] }> => Promise.reject(localDeadlineError()),
+      (): Promise<{ content: [] }> => Promise.reject(localDeadlineError()),
+    ];
+    const busy = mortal(() =>
+      (calls.shift() ?? ((): Promise<never> => Promise.reject(new Error("unexpected"))))(),
+    );
+    const manager = managerFor(f, () => Promise.resolve(busy.connection));
+    const connection = await manager.connect("notes", "test");
+    const running = connection.call("probe", {}, context());
+    for (let queued = 0; queued < 3; queued++)
+      await expect(connection.call("probe", {}, context())).rejects.toMatchObject({
+        reason: "deadline-exceeded",
+        effect: "none",
+      });
+    expect(busy.closed()).toBe(0);
+    release({ content: [] });
+    await expect(running).resolves.toEqual({ content: [] });
   });
 
   it("does not recycle when a success separates the timeouts", async () => {

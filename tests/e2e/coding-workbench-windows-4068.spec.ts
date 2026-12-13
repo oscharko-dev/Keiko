@@ -13,13 +13,12 @@ const WORK_IN = "Work in";
 async function openWorkbenchLauncher(page: Page): Promise<void> {
   const launcher = page.getByRole("button", { name: "Coding Workbench", exact: true });
   await expect(launcher).toBeVisible();
+  const heading = page.getByRole("heading", { name: "Coding Workbench", exact: true });
+  // The launcher opens one more Workbench per click, so it is clicked only while none is open.
   await expect(async () => {
-    if ((await launcher.getAttribute("aria-pressed")) !== "true") await launcher.click();
-    await expect(launcher).toHaveAttribute("aria-pressed", "true", { timeout: 2_000 });
+    if ((await heading.count()) === 0) await launcher.click();
+    await expect(heading).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 15_000 });
-  await expect(page.getByRole("heading", { name: "Coding Workbench", exact: true })).toBeVisible({
-    timeout: 15_000,
-  });
 }
 
 test("offers only a new worktree where the runtime confines no checkout @smoke", async ({

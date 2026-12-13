@@ -26,6 +26,15 @@ import {
   type RuntimeGitTaskBranchPort,
 } from "./runtimeGitBranch.js";
 import { RuntimeGitService } from "./runtimeGitService.js";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
+import {
+  claimWorkbenchCheckout,
+  holdWorkbenchCheckout,
+  sameCheckout,
+  workbenchCheckoutHeld,
+} from "../workbench-checkout.js";
 import type { VerifiedCommitRunContext } from "./verifiedCommitTypes.js";
 
 // #3907 (owner decision 2026-10-31): the coding runtime creates and switches to a task branch
@@ -899,5 +908,135 @@ describe("the paths governed staging records for the turn's undo", () => {
     });
     expect(governedIndexRecord("run-branch").paths).toEqual([]);
     expect(git(root, ["diff", "--cached", "--name-only"])).toBe("");
+  });
+});
+
+// #4681 (owner decision 2026-12-12): parallel Workbenches may share one Local checkout. A run's
+// governed task branch switches that checkout, so it takes the same claim as the Git Client's branch
+// switch: refused while another Workbench's run uses the checkout or another branch change holds
+// it, and held for the whole step so nothing starts in, selects or switches the checkout meanwhile.
+describe("a governed task branch in a checkout other Workbenches share (#4681)", () => {
+  // The Local checkouts the other Workbenches' runs use, as the production slot readers report them.
+  let peerCheckouts: string[];
+
+  function sharedCheckoutPort(onAdopt?: () => void): RuntimeGitTaskBranchPort {
+    const inner = port();
+    return {
+      ...inner,
+      adopt: (adoption): boolean => {
+        onAdopt?.();
+        return inner.adopt(adoption);
+      },
+      claimCheckout: (correlationId) =>
+        claimWorkbenchCheckout(
+          root,
+          (repositoryRoot) => peerCheckouts.some((peer) => sameCheckout(peer, repositoryRoot)),
+          correlationId,
+        ),
+    };
+  }
+
+  async function refusedLines(step: () => Promise<unknown>): Promise<readonly unknown[]> {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      await step();
+    } finally {
+      resetServerLogger();
+    }
+    return sink.events
+      .filter((event) => event.op === "coding-runtime.workbench-checkout.refused")
+      .map((line) =>
+        expectActivityLogProof(
+          "coding-runtime.workbench-checkout.refused.line",
+          formatActivityLogProofLine(line),
+        ),
+      );
+  }
+
+  beforeEach(() => {
+    peerCheckouts = [];
+  });
+
+  it("refuses while another Workbench's run uses the checkout, and HEAD stays where the peer left it", async () => {
+    peerCheckouts = [root];
+    const gitService = service(sharedCheckoutPort());
+    let result: unknown;
+    const lines = await refusedLines(async () => {
+      result = await branch(gitService, "feature/shared");
+    });
+    expect(result).toEqual({
+      kind: "branch",
+      status: "blocked",
+      reason: "preflight-block",
+      branch: "feature/shared",
+    });
+    expect(lines).toMatchObject([
+      { reason: "workbench-run-active", correlationId: "runtime-git-branch-test" },
+    ]);
+    expect(git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("main");
+    expect(localBranches()).toBe("main");
+    expect(adoptions).toEqual([]);
+    expect(workbenchCheckoutHeld(root)).toBe(false);
+  });
+
+  it("refuses while the Git Client's branch switch holds the checkout", async () => {
+    const release = holdWorkbenchCheckout(root);
+    if (release === undefined) throw new Error("the fixture could not hold the checkout");
+    try {
+      let result: unknown;
+      const lines = await refusedLines(async () => {
+        result = await branch(service(sharedCheckoutPort()), "feature/shared");
+      });
+      expect(result).toMatchObject({ status: "blocked", reason: "preflight-block" });
+      expect(lines).toMatchObject([{ reason: "git-mutation-in-flight" }]);
+    } finally {
+      release();
+    }
+    expect(git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("main");
+    expect(adoptions).toEqual([]);
+  });
+
+  it("switches when no other Workbench uses the checkout, holding it until the step has settled", async () => {
+    // While the step runs, a start or a Local selection in this checkout reads the hold, and the Git
+    // Client's switch (the same claim) is refused: nothing can start between the switch and adoption.
+    const duringStep: { held: boolean; clientClaim: string }[] = [];
+    const gitService = service(
+      sharedCheckoutPort(() => {
+        const clientClaim = claimWorkbenchCheckout(root, () => false, undefined);
+        if (typeof clientClaim === "function") clientClaim();
+        duringStep.push({
+          held: workbenchCheckoutHeld(root),
+          clientClaim: typeof clientClaim === "function" ? "held" : clientClaim,
+        });
+      }),
+    );
+    await expect(branch(gitService, "feature/shared")).resolves.toMatchObject({
+      status: "succeeded",
+    });
+    expect(duringStep).toEqual([{ held: true, clientClaim: "refused" }]);
+    expect(git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("feature/shared");
+    expect(workbenchCheckoutHeld(root)).toBe(false);
+  });
+
+  it("releases the checkout when the adoption throws and the checkout is put back", async () => {
+    adoptResult = new Error("adoption fault");
+    await expect(branch(service(sharedCheckoutPort()), "feature/shared")).resolves.toMatchObject({
+      status: "failed",
+      reason: "rebind-failed",
+    });
+    expect(git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("main");
+    expect(workbenchCheckoutHeld(root)).toBe(false);
+  });
+
+  it("allows a peer run in a separate worktree of the same repository", async () => {
+    const worktree = join(base, "peer-worktree");
+    git(root, ["worktree", "add", "-q", "-b", "peer", worktree]);
+    peerCheckouts = [worktree];
+    await expect(branch(service(sharedCheckoutPort()), "feature/shared")).resolves.toMatchObject({
+      status: "succeeded",
+    });
+    expect(git(root, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("feature/shared");
+    expect(git(worktree, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("peer");
   });
 });

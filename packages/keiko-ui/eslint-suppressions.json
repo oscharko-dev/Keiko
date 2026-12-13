@@ -470,7 +470,7 @@
       "count": 3
     },
     "max-lines-per-function": {
-      "count": 8
+      "count": 6
     }
   },
   "src/app/components/desktop/hooks/workspaceClipboard.ts": {

@@ -27,6 +27,7 @@ import {
   type GroundedSynthesisPurpose,
 } from "./grounded-plural-synthesis.js";
 import { currentContentRedactor, withChatContentPolicy } from "./content-redactor.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
 import { DEFAULT_CONTEXT_PROFILE } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 import { withMarkdownSkillAdmission } from "./markdown-skill-admission.js";
 import {
@@ -1802,7 +1803,7 @@ function resolveModel(
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   return withConversationReadinessAdmission(
-    withChatContentPolicy(deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(deps, resolvedModel)),
     modelId,
     readinessAdmission,
     deps,

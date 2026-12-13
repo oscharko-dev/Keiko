@@ -51,6 +51,11 @@ export interface McpChatAdmissionOptions {
     signal: AbortSignal,
   ) => Promise<void>;
   readonly reviewableWrite: (action: McpChatCatalogAction) => boolean;
+  /**
+   * The action's server retired (its tool list moved): a consent card still waiting ends, so a
+   * write is never dispatched on a retired connection. Other servers' cards keep waiting.
+   */
+  readonly retired?: (serverName: string) => AbortSignal;
 }
 type Ports = Pick<CatalogToolBinderInput<McpChatCatalogConsumer>, "authorityPort" | "approvalPort">;
 const DENIED = { ok: false, reason: "authority-invalid" } as const;
@@ -198,6 +203,15 @@ function preview(
 function reviewable(options: McpChatAdmissionOptions, action: McpChatCatalogAction): boolean {
   return action.risk === "read" || options.reviewableWrite(action);
 }
+/** A consent card waits for the turn and for its own server: a retired server's card ends. */
+function consentSignal(
+  options: McpChatAdmissionOptions,
+  action: McpChatCatalogAction,
+  context: McpChatCatalogContext,
+): AbortSignal {
+  const retired = options.retired?.(action.serverName);
+  return retired === undefined ? context.signal : AbortSignal.any([context.signal, retired]);
+}
 async function requestConsent(
   options: McpChatAdmissionOptions,
   action: McpChatCatalogAction,
@@ -205,6 +219,7 @@ async function requestConsent(
 ): Promise<McpChatCatalogAction | undefined> {
   const permission = preview(options, context.authority, action);
   if (permission.ok) return action;
+  const signal = consentSignal(options, action, context);
   if (permission.reason !== "approval-required" || !reviewable(options, action)) return undefined;
   const read = requestMcpChatReadGrant(
     options.deps,
@@ -214,7 +229,7 @@ async function requestConsent(
     context.correlationId,
   );
   if (read.kind === "denied") return undefined;
-  if (read.kind === "review-required") await options.requestReadConsent(read.grant, context.signal);
+  if (read.kind === "review-required") await options.requestReadConsent(read.grant, signal);
   if (!readPermission(options).ok) return undefined;
   if (action.risk === "write") {
     const write = requestMcpChatWriteApproval(
@@ -225,8 +240,7 @@ async function requestConsent(
       new Date(options.now()).toISOString(),
       context.correlationId,
     );
-    if (write.kind === "review-required")
-      await options.requestWriteConsent(write.approval, context.signal);
+    if (write.kind === "review-required") await options.requestWriteConsent(write.approval, signal);
   }
   return preview(options, context.authority, action).ok ? action : undefined;
 }

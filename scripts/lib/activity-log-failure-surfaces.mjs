@@ -90,6 +90,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "chat-activity", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-message-projection", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-scope-update-log", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "chat-model-wait", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-tool-turn-ending", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "chat-compaction-model-summary", surface: "bff" },
   {
@@ -246,6 +247,9 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "run-handlers", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "run-patch-refusal-log", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "server", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "workbench-slots", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "workbench-checkout", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "workbench-stream-multiplex", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "sse-write", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "store", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "store-handlers", surface: "bff" },

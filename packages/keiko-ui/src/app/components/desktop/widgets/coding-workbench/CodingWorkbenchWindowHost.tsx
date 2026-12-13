@@ -17,6 +17,8 @@ import {
 } from "../../context/ActiveWorkspaceContext";
 import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
 import { CodingWorkbenchWindow, type CodingWorkbenchGitTarget } from "./CodingWorkbenchWindow";
+import { CodingWorkbenchSlotScope } from "./CodingWorkbenchSlotScope";
+import { codingWindowSlot, NEW_WORKBENCH_CFG_KEY } from "../../hooks/codingWorkbenchSlots";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import {
   ConnectorWindowsProvider,
@@ -230,6 +232,33 @@ export function CodingWorkbenchWindowHost({
   readonly cfg: WindowCfgRecord;
   readonly context: WindowRenderContext;
 }): ReactNode {
+  return (
+    <CodingWorkbenchSlotScope slot={codingWindowSlot({ cfg })}>
+      <CodingWorkbenchSlotWindow cfg={cfg} context={context} />
+    </CodingWorkbenchSlotScope>
+  );
+}
+
+// The windows a Workbench opens beside itself: Coding History, a further Workbench, Settings.
+function windowNavigation(context: WindowRenderContext): {
+  readonly onOpenHistory: () => void;
+  readonly onOpenWorkbench: () => void;
+  readonly onOpenSettings: () => void;
+} {
+  return {
+    onOpenHistory: () => context.openWindow("codingHistory"),
+    onOpenWorkbench: () => context.openWindow("coding", { [NEW_WORKBENCH_CFG_KEY]: true }),
+    onOpenSettings: () => context.openWindow("settings", { initialTab: "models" }),
+  };
+}
+
+function CodingWorkbenchSlotWindow({
+  cfg,
+  context,
+}: {
+  readonly cfg: WindowCfgRecord;
+  readonly context: WindowRenderContext;
+}): ReactNode {
   const { root, activationTrigger, forgetRepository } = useWindowRepository(cfg, context);
   const historySelection =
     typeof cfg.historySelection === "string" ? cfg.historySelection : undefined;
@@ -243,8 +272,7 @@ export function CodingWorkbenchWindowHost({
         draftKey={context.windowId}
         historySelection={historySelection}
         onHistorySelectionHandled={() => context.updateCfg(handledHistoryPatch(restoringHistory))}
-        onOpenHistory={() => context.openWindow("codingHistory")}
-        onOpenSettings={() => context.openWindow("settings", { initialTab: "models" })}
+        {...windowNavigation(context)}
         leftRun={typeof cfg.leftRunId === "string" ? cfg.leftRunId : undefined}
         onLeftRun={(leftRunId) => context.updateCfg({ leftRunId })}
         activationTrigger={activationTrigger}

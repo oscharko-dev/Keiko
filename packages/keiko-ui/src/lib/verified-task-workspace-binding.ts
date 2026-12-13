@@ -15,6 +15,7 @@ import {
   repairTaskWorkspace,
   setActiveTaskWorkspace,
   type TaskWorkspaceProvisionInput,
+  type WorkbenchSlotScope,
 } from "./task-workspace-api";
 import type {
   TaskWorkspaceDriftMarker,
@@ -135,17 +136,24 @@ async function repairOfferFor(
 
 // Reconcile, then activate only a workspace the pass reports healthy. Shared by the first bind and
 // the post-repair bind so the two cannot drift into different trust postures.
+interface ActivationTarget extends WorkbenchSlotScope {
+  readonly root: string;
+  readonly workspaceId: string;
+  readonly requestedBy: string;
+  readonly correlationId?: string | undefined;
+}
+
 async function verifyAndActivate(
-  root: string,
-  workspaceId: string,
-  requestedBy: string,
-  correlationId?: string,
+  target: ActivationTarget,
 ): Promise<VerifiedTaskWorkspaceBindResult> {
+  const { root, workspaceId, requestedBy, correlationId, workbenchSlot } = target;
+  // The request scope both calls carry: the trace and the Workbench the binding is for.
+  const scope = {
+    ...(correlationId === undefined ? {} : { correlationId }),
+    ...(workbenchSlot === undefined ? {} : { workbenchSlot }),
+  };
   try {
-    const report = await reconcileTaskWorkspaces({
-      root,
-      ...(correlationId === undefined ? {} : { correlationId }),
-    });
+    const report = await reconcileTaskWorkspaces({ root, ...scope });
     const entry = report.entries.find((item) => item.workspaceId === workspaceId);
     if (entry?.status !== "healthy") {
       // The same closed, content-free verdict the restore path names. Without it a repair that
@@ -163,11 +171,7 @@ async function verifyAndActivate(
     return boundedBindFailure("verify", error);
   }
   try {
-    await setActiveTaskWorkspace({
-      workspaceId,
-      requestedBy,
-      ...(correlationId === undefined ? {} : { correlationId }),
-    });
+    await setActiveTaskWorkspace({ workspaceId, requestedBy, ...scope });
     return { ok: true };
   } catch (error) {
     warnBindStage("activate", error);
@@ -186,6 +190,7 @@ export async function bindVerifiedTaskWorkspace(
       ...(input.source === undefined ? { baseBranch: input.baseBranch } : { source: input.source }),
       requestedBy: input.requestedBy,
       ...(input.correlationId === undefined ? {} : { correlationId: input.correlationId }),
+      ...(input.workbenchSlot === undefined ? {} : { workbenchSlot: input.workbenchSlot }),
     });
     workspaceId = provisioned.instance.workspaceId;
   } catch (error) {
@@ -201,10 +206,16 @@ export async function bindVerifiedTaskWorkspace(
   } catch (error) {
     warnBindStage("provision-callback", error);
   }
-  return verifyAndActivate(input.root, workspaceId, input.requestedBy, input.correlationId);
+  return verifyAndActivate({
+    root: input.root,
+    workspaceId,
+    requestedBy: input.requestedBy,
+    correlationId: input.correlationId,
+    workbenchSlot: input.workbenchSlot,
+  });
 }
 
-export interface VerifiedTaskWorkspaceRepairInput {
+export interface VerifiedTaskWorkspaceRepairInput extends WorkbenchSlotScope {
   readonly root: string;
   readonly workspaceId: string;
   readonly strategy: WorkspaceRecoveryStrategy;
@@ -227,6 +238,7 @@ export async function repairAndBindVerifiedTaskWorkspace(
       requestedBy: input.requestedBy,
       strategy: input.strategy,
       operatorApproved: true,
+      ...(input.workbenchSlot === undefined ? {} : { workbenchSlot: input.workbenchSlot }),
     });
     if (!result.applied) {
       return {
@@ -248,5 +260,10 @@ export async function repairAndBindVerifiedTaskWorkspace(
   } catch (error) {
     warnBindStage("repair-callback", error);
   }
-  return verifyAndActivate(input.root, input.workspaceId, input.requestedBy);
+  return verifyAndActivate({
+    root: input.root,
+    workspaceId: input.workspaceId,
+    requestedBy: input.requestedBy,
+    workbenchSlot: input.workbenchSlot,
+  });
 }
