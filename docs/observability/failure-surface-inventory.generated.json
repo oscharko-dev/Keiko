@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "d8a8ddbd6cf24c9be8d3be2e403e432d100c48d2424a2137594400a1380d7609"
+    "catalogDigest": "9ab347f4824fcdd7d6e37734a364503d7d3a56f5959359633906d268b203e9aa"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -2307,7 +2307,8 @@
       "packages/keiko-server/src/coding-runtime/secureWorkspaceTextRead.test.ts"
     ],
     "coding-runtime.workspace-selection.refused.emitted-line": [
-      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts"
+      "packages/keiko-server/src/coding-runtime/codingRuntimeOrchestrator.test.ts",
+      "packages/keiko-server/src/deps-workbench-slots.test.ts"
     ],
     "coding-sidecar.gateway.outcome.line": [
       "packages/keiko-server/src/coding-sidecar-gateway.test.ts"

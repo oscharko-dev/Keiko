@@ -44,13 +44,16 @@ If the caller leaves during gateway preparation, admission ends before authority
 Closing a Workbench or cancelling its pending request ends that admission. Closing a window
 with an admitted run leaves the run available. While a recovery Retry is pending, the recovery
 card announces that a fresh run is starting and offers Cancel retry. Cancelling leaves the
-acknowledged predecessor available for another attempt. A native recovery Retry reserves host
+acknowledged predecessor available for another attempt. The pending admission signal reaches the
+bound issue and its linked-context reads. A native recovery Retry reserves host
 capacity before replacing the predecessor in the ledger. It reuses that reservation through
 native startup. An ordinary Start publishes its starting state while waiting for capacity. If its
 caller cancels during that wait, the host releases the prepared run and records it as cancelled.
 An unproven process-tree exit during startup leaves the run in recovery. When Start or Retry
 replaces an acknowledged predecessor, shutdown waits for the successor or the restoration of the
 predecessor before closing the ledger.
+If shutdown overtakes an ordinary launch before it writes a run row, shutdown waits for the
+minted backend to release. The refused start launches no process.
 
 One local runtime host implements the transport-neutral run-host port. The host resolves
 capabilities, authorization, supervision, event delivery and evidence by run id. Gateway and tool
@@ -58,6 +61,12 @@ facade requests retain their audience and run-binding checks. Per-run Activity L
 join events from the lifecycle, tools and runtime with the corresponding support timeline.
 Workbench windows keep selection and admission state and use the same public routes. The local
 host can be replaced at the port in a separate change.
+
+Run controllers remain addressable while their process tree, Undo or Restore window, or an active
+description dispatch needs them. When that work finishes, durable run and history reads use the
+shared control plane. The process retains the accepted description mode and public run identity for
+the retained ledger row. Live context and effort accounting stay attached to their own run while
+recent settled observations have a separate bounded retention policy.
 
 Each run owns its process tree and the existing run duration, tool-call, context and evidence
 bounds. The default duration is 480 minutes and the tool-call allowance is 10,000. Shared command
@@ -68,7 +77,7 @@ allocates a quarter of host physical memory and up to 1,024 live processes to on
 | Native runtime       | Accounting and outcome                                                                                                                                                                                                                                                                                                                                                |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Windows Workbench    | Before launch, Windows sets hard Job Object limits on the aggregate virtual memory commitment and the number of live processes. The supervisor attributes memory exhaustion through the owning Job's notification-limit and peak commit accounting. It samples the owning Job's process count once a second and ends the run when the observed count reaches the cap. |
-| macOS Workbench      | The supervisor observes the process count and sum of resident bytes for the run's verified members. A memory page counted by several members contributes to each member's RSS. Polls are scheduled a second apart after sampling. A sampled excess or unavailable observation ends the affected tree. Short peaks between readings can go unobserved.                 |
+| macOS Workbench      | The host enumerates fresh PID candidates once per sampling round. Each enrolled run proves membership and samples its process count and resident bytes separately. A memory page counted by several members contributes to each member's RSS. Rounds are scheduled a second apart while runs are ready to sample. A sampled excess or unavailable observation ends the affected tree. Short peaks between readings can go unobserved. |
 | Linux community tier | The existing qualified namespace runtime confines and reaps its process tree. Native resource accounting and enforcement for this policy are unavailable on that platform (ADR-0183).                                                                                                                                                                                 |
 
 Windows accounts for the run's committed virtual memory. The memory notification threshold is
@@ -82,9 +91,11 @@ their own limits and settlement paths.
 
 On macOS and Windows the local host admits starts from one ordered queue. At admission it checks
 that OS-available memory leaves one quarter of physical memory for the system and other work, plus
-one sixteenth of the remaining budget for each in-flight start. A start waits when the sample
-shows insufficient headroom or observation is unavailable. Stop, shutdown, or a disconnected
-start request can cancel the wait. The reservation ends when startup settles, and later samples
+one sixteenth of the remaining budget for each in-flight start. A start waits while available
+memory is too low, other starts reserve capacity or the host cannot observe available memory.
+The requesting Workbench shows the current reason on Start and Retry until the queue admits or
+cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
+The reservation ends when startup settles, and later samples
 account for memory then visible to the OS. On Windows this startup sample measures physical
 availability while the per-tree Job Object accounts for committed memory. Growth after admission
 and other OS activity can still put the machine under pressure.
@@ -92,15 +103,24 @@ and other OS activity can still put the machine under pressure.
 A process-wide scheduler resolves each retained task through its latest run and its re-proven
 workspace. A due continuation waits for available admission and for the task's current run or
 undo window to end. While one admission waits, later polls can start newly due tasks on free
-Workbenches. The scheduler reserves the task across a pending start or schedule mutation, even when
-its selected Workbench changes. Operators can read and manage retained schedules while all open Workbenches
-are busy with other tasks. Startup reconciliation and orphan-state retention consult the whole
-run ledger.
+Workbenches. A wake's pending retention proof holds its task after the Workbench becomes free.
+The scheduler checks the task's live session and process-wide admission claim in the same
+synchronous operation that mutates its retained schedule. Operators can read and manage retained
+schedules while all open Workbenches are busy with other tasks. Startup reconciliation and orphan
+state retention consult the whole run ledger.
 An interrupted run from a Workbench above a lowered limit reports `recovery-required` until
 the required proof of process-tree exit is available. The run remains addressable by id. Manual
 and scheduled continuations consult the same predecessor record and wait for acknowledgement.
 Acknowledgement releases the workspace lifecycle and scheduling guards. The ledger releases the
 acknowledged predecessor and retains its task lineage in the transaction that creates the successor.
+An unacknowledged recovery holds its physical checkout for admissions from every Workbench, even
+when the interrupted run has only its persisted checkout digest. Changing the branch of a shared
+Local checkout clears peer selections before the new branch becomes the recorded binding.
+Repository removal checks pending admissions and live or unacknowledged recovery runs, including
+retired windows. Durable Coding History or a re-proven binding identifies the repository. An
+unresolved owning repository blocks removal until the run settles or recovery is acknowledged.
+An unrelated admission leaves removal available. The final admission check runs in the same
+synchronous step as the SQLite removal, and the repository's undo window closes after commit.
 
 ## Consequences
 
@@ -117,10 +137,10 @@ acknowledged predecessor and retains its task lineage in the transaction that cr
   Governed branch changes, verified commits and pulls reserve the checkout through adoption or
   rollback. A preparing, live or unreaped peer blocks a HEAD change in that checkout. A new run
   cannot enter while the reservation is held. Registered aliases resolve to the same physical
-  checkout, and Git acts on that proved directory. A checkout refusal leaves an ordinary Git
-  Client commit's unused approval and a verified commit's proposal and approval eligible for retry
-  while they remain valid. Git reads and operations on other checkouts remain available. Git also
-  enforces its index lock.
+  checkout, and Git acts on that proved directory. Pull rechecks its branch and upstream while
+  holding the reservation. Checkout contention reports the retryable `checkout-busy` outcome and
+  preserves any valid unused Git Client approval and any verified commit proposal. Git reads and
+  operations on other checkouts remain available. Git also enforces its index lock.
   Worktree creation remains an explicit action.
 
 ## Verification

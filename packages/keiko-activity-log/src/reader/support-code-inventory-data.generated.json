@@ -4467,6 +4467,7 @@
     "WorkspaceShortcutReservedError",
     "WorkspaceStateBodyTooLarge",
     "WorkspaceTrustRequiredError",
+    "WorkspaceWriteWaitCancelledError",
     "YamlDepthRefusal",
     "YamlSyntaxRefusal"
   ],
