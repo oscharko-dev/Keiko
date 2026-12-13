@@ -45,6 +45,7 @@ import {
 import {
   createGitReadSession,
   createNodeGitMutationAdapter,
+  isGitZeroObjectId,
   readGitStagedDraft,
   type GitCommitSigningReadFailureReport,
   type GitReadSession,
@@ -1471,11 +1472,32 @@ function guardedAdapterFor(
 }
 
 /**
- * Every branch switch the kernel runs moves the HEAD of a checkout that parallel Coding Workbenches
- * may share (owner decision 2026-12-12), so it runs under the one shared-checkout claim: refused
- * while a Workbench's run uses that checkout or another branch change holds it, and held until the
- * switch's Git process has ended. A caller that already holds the claim says so (`checkoutClaimHeld`).
- * A refusal spawns nothing and fails as a conflict.
+ * True for every kernel command that moves the HEAD of a checkout parallel Coding Workbenches may
+ * share (owner decision 2026-12-12): a branch switch, a branch created from an unborn HEAD (it
+ * re-points HEAD instead of branching from a commit), an abort of an in-progress operation and a
+ * governed recovery (both reset HEAD or the tree). This one predicate decides which commands take
+ * the shared-checkout claim, in the kernel and in every route that holds it for the kernel.
+ */
+export function gitCommandMovesCheckoutHead(command: GitMutationCommand): boolean {
+  switch (command.kind) {
+    case "branch-switch":
+    case "abort":
+    case "recovery":
+      return true;
+    case "branch-create":
+      return isGitZeroObjectId(command.startPointRefHash);
+    default:
+      return false;
+  }
+}
+
+/**
+ * Every HEAD move the kernel runs (`gitCommandMovesCheckoutHead`) runs under the one
+ * shared-checkout claim, whoever asked for it: refused while a Workbench's run uses that checkout or
+ * another branch change holds it, and held until the Git process has ended. A caller that already
+ * holds the claim says so (`checkoutClaimHeld`). A refusal spawns nothing and fails as a conflict.
+ * The adapter methods mirror the predicate; regular branch creation from a commit, staging and
+ * commits leave HEAD where it is and stay unclaimed.
  */
 function checkoutClaimingAdapter(
   adapter: GitLocalMutationAdapter,
@@ -1484,14 +1506,21 @@ function checkoutClaimingAdapter(
   correlationId: string | undefined,
 ): GitLocalMutationAdapter {
   if (seams.checkoutClaimHeld === true) return adapter;
+  const claimed = async (
+    write: () => Promise<GitDeliveryExecutionResult>,
+  ): Promise<GitDeliveryExecutionResult> => {
+    const result = await withWorkbenchCheckoutClaim(repositoryRoot, correlationId, write);
+    return result === "refused" ? CHECKOUT_IN_USE : result;
+  };
   return {
     ...adapter,
-    switchBranch: async (request): Promise<GitDeliveryExecutionResult> => {
-      const switched = await withWorkbenchCheckoutClaim(repositoryRoot, correlationId, () =>
-        adapter.switchBranch(request),
-      );
-      return switched === "refused" ? CHECKOUT_IN_USE : switched;
-    },
+    switchBranch: (request) => claimed(() => adapter.switchBranch(request)),
+    createBranch: (request) =>
+      request.fromUnbornBranch === undefined
+        ? adapter.createBranch(request)
+        : claimed(() => adapter.createBranch(request)),
+    abort: (request) => claimed(() => adapter.abort(request)),
+    recover: (request) => claimed(() => adapter.recover(request)),
   };
 }
 

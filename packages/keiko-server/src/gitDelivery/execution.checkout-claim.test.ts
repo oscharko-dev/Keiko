@@ -17,7 +17,12 @@ import {
   registerWorkbenchRunCheckouts,
   workbenchCheckoutHeld,
 } from "../workbench-checkout.js";
-import { executeGovernedMutation, type GitDeliveryExecutionSeams } from "./execution.js";
+import type { GitMutationCommand } from "@oscharko-dev/keiko-tools";
+import {
+  executeGovernedMutation,
+  gitCommandMovesCheckoutHead,
+  type GitDeliveryExecutionSeams,
+} from "./execution.js";
 
 const ALLOW_LOCAL: GitDeliveryRepoPolicyPack = {
   schemaVersion: GIT_DELIVERY_POLICY_SCHEMA_VERSION,
@@ -58,18 +63,34 @@ function deps(): {
   return { evidenceStore, redactor: buildRedactor({}) };
 }
 
-function switchTo(
-  branchName: string,
+function run(
+  command: GitMutationCommand,
   seams: GitDeliveryExecutionSeams = SEAMS,
 ): ReturnType<typeof executeGovernedMutation> {
   return executeGovernedMutation(
-    { kind: "branch-switch", branchName },
+    command,
     { required: false },
     workspace(),
     deps(),
     seams,
     undefined,
   );
+}
+
+function switchTo(
+  branchName: string,
+  seams: GitDeliveryExecutionSeams = SEAMS,
+): ReturnType<typeof executeGovernedMutation> {
+  return run({ kind: "branch-switch", branchName }, seams);
+}
+
+const ZERO_OID = "0".repeat(40);
+
+function errorCodeOf(result: Awaited<ReturnType<typeof executeGovernedMutation>>): unknown {
+  // The kernel's taxonomy files a `conflict` as recovery-required: re-resolve and try again.
+  return result.outcome.status === "recovery-required"
+    ? result.outcome.executionResult.errorCode
+    : result.outcome.status;
 }
 
 beforeEach(() => {
@@ -142,5 +163,169 @@ describe("the Git kernel's branch switch takes the shared-checkout claim", () =>
     } finally {
       release?.();
     }
+  });
+});
+
+describe("one predicate names every HEAD move that takes the claim", () => {
+  it.each<[string, GitMutationCommand, boolean]>([
+    ["a branch switch", { kind: "branch-switch", branchName: "feature" }, true],
+    [
+      "a branch created from an unborn HEAD",
+      {
+        kind: "branch-create",
+        branchName: "x",
+        baseBranchName: "main",
+        startPointRefHash: ZERO_OID,
+      },
+      true,
+    ],
+    [
+      "a branch created from a commit",
+      {
+        kind: "branch-create",
+        branchName: "x",
+        baseBranchName: "main",
+        startPointRefHash: "a".repeat(40),
+      },
+      false,
+    ],
+    ["an abort", { kind: "abort", operationToAbort: "merge", preserveIndexChanges: false }, true],
+    [
+      "a recovery",
+      {
+        kind: "recovery",
+        recoveryStrategyHint: "mixed-reset",
+        targetRefHash: "a".repeat(40),
+        affectedPathspecs: [],
+      },
+      true,
+    ],
+    ["staging", { kind: "stage", pathspecs: ["README.md"], includeUntracked: false }, false],
+  ])("%s", (_name, command, moves) => {
+    expect(gitCommandMovesCheckoutHead(command)).toBe(moves);
+  });
+});
+
+describe("a branch created from an unborn HEAD takes the shared-checkout claim", () => {
+  beforeEach(() => {
+    rmSync(root, { recursive: true, force: true });
+    root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-gd-unborn-")));
+    vi.stubEnv("HOME", root);
+    vi.stubEnv("XDG_CONFIG_HOME", root);
+    git(["init", "-q", "-b", "main"]);
+  });
+
+  const createFromUnborn = (
+    seams: GitDeliveryExecutionSeams = SEAMS,
+  ): ReturnType<typeof executeGovernedMutation> =>
+    run(
+      {
+        kind: "branch-create",
+        branchName: "work",
+        baseBranchName: "main",
+        startPointRefHash: ZERO_OID,
+      },
+      seams,
+    );
+
+  it("refuses while a Workbench's run uses the checkout and leaves HEAD on the unborn branch", async () => {
+    const unregister = registerWorkbenchRunCheckouts(new Map([[1, (): string => root]]));
+    try {
+      const result = await createFromUnborn();
+      expect(errorCodeOf(result)).toBe("conflict");
+      expect(git(["symbolic-ref", "HEAD"])).toBe("refs/heads/main");
+    } finally {
+      unregister();
+    }
+  });
+
+  it("re-points HEAD when nothing holds the checkout and gives the claim back", async () => {
+    const result = await createFromUnborn();
+    expect(result.outcome.status).toBe("succeeded");
+    expect(git(["symbolic-ref", "HEAD"])).toBe("refs/heads/work");
+    expect(workbenchCheckoutHeld(root)).toBe(false);
+  });
+
+  it("takes no claim of its own for a caller that already holds it", async () => {
+    const release = holdWorkbenchCheckout(root);
+    try {
+      const result = await createFromUnborn({ ...SEAMS, checkoutClaimHeld: true });
+      expect(result.outcome.status).toBe("succeeded");
+      expect(git(["symbolic-ref", "HEAD"])).toBe("refs/heads/work");
+    } finally {
+      release?.();
+    }
+  });
+});
+
+describe("a branch created from a commit stays independent of the claim", () => {
+  it("creates the branch while a Workbench's run uses the checkout and leaves HEAD alone", async () => {
+    const unregister = registerWorkbenchRunCheckouts(new Map([[1, (): string => root]]));
+    try {
+      const head = git(["rev-parse", "HEAD"]);
+      const result = await run({
+        kind: "branch-create",
+        branchName: "other",
+        baseBranchName: "main",
+        startPointRefHash: head,
+      });
+      expect(result.outcome.status).toBe("succeeded");
+      expect(git(["rev-parse", "--abbrev-ref", "HEAD"])).toBe("main");
+      expect(git(["rev-parse", "other"])).toBe(head);
+    } finally {
+      unregister();
+    }
+  });
+});
+
+describe("a governed recovery takes the shared-checkout claim", () => {
+  const ALLOW_RECOVERY: GitDeliveryExecutionSeams = {
+    policyPacks: {
+      repoPack: {
+        ...ALLOW_LOCAL,
+        defaultRule: {
+          decision: "constrained",
+          constraints: [{ kind: "risk-class-ceiling", maxRiskClass: "recovery-or-rewrite" }],
+        },
+      },
+    },
+  };
+  let before = "";
+  let tip = "";
+
+  beforeEach(() => {
+    before = git(["rev-parse", "HEAD"]);
+    writeFileSync(join(root, "README.md"), "# second\n");
+    git(["commit", "-q", "-am", "second"]);
+    tip = git(["rev-parse", "HEAD"]);
+  });
+
+  const resetTo = (target: string): ReturnType<typeof executeGovernedMutation> =>
+    run(
+      {
+        kind: "recovery",
+        recoveryStrategyHint: "soft-reset",
+        targetRefHash: target,
+        affectedPathspecs: [],
+      },
+      ALLOW_RECOVERY,
+    );
+
+  it("refuses while a Workbench's run uses the checkout and resets nothing", async () => {
+    const unregister = registerWorkbenchRunCheckouts(new Map([[1, (): string => root]]));
+    try {
+      const result = await resetTo(before);
+      expect(errorCodeOf(result)).toBe("conflict");
+      expect(git(["rev-parse", "HEAD"])).toBe(tip);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("resets when nothing holds the checkout and gives the claim back", async () => {
+    const result = await resetTo(before);
+    expect(result.outcome.status).toBe("succeeded");
+    expect(git(["rev-parse", "HEAD"])).toBe(before);
+    expect(workbenchCheckoutHeld(root)).toBe(false);
   });
 });
