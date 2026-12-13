@@ -333,18 +333,6 @@ const WindowTypeLimitNotice = dynamic(
   { ssr: false },
 );
 
-// The readiness notice and the global failure's report action speak only once something failed, so
-// their Support report code loads after the first page (Issue #1207 initial-page budget). A failed
-// chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
-const DiagnosticReadinessNotice = dynamic(
-  () => import("./DiagnosticReadinessNotice").then((mod) => mod.DiagnosticReadinessNotice),
-  { ssr: false },
-);
-const GlobalSupportReportAction = dynamic(
-  () => import("./SupportReportButton").then((mod) => mod.GlobalSupportReportAction),
-  { ssr: false },
-);
-
 // Preserve the navigation's layout slot while the client shell loads its existing controls.
 // A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
 const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail), {
@@ -360,6 +348,14 @@ const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail),
 const NewWindowDialog = dynamic(
   () => import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
   { ssr: false, loading: () => null },
+);
+
+// The readiness notice and the global failure's report action speak only once something failed, so
+// they and their Support report code load after the first page (Issue #1207 initial-page budget).
+// A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
+const ShellFailureNotices = dynamic(
+  () => import("./ShellFailureNotices").then((mod) => mod.ShellFailureNotices),
+  { ssr: false },
 );
 
 function unavailableStartupNotice(
@@ -3428,8 +3424,7 @@ function AppShellInner(): ReactNode {
                             {windowTypeLimit.refused === null ? null : (
                               <WindowTypeLimitNotice state={windowTypeLimit} wins={ws.wins} />
                             )}
-                            <DiagnosticReadinessNotice health={backendHealth} />
-                            <GlobalSupportReportAction />
+                            <ShellFailureNotices health={backendHealth} />
                             {sourceConnectionNotice !== null && (
                               <div className="source-limit-alert" role="alert">
                                 <span>{sourceConnectionNotice}</span>
