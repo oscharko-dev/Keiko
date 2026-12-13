@@ -333,8 +333,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     question mark, whatever follows it), or evidence the person marked as a quote (quotation marks,
     code, a `>` line), adds nothing. The person, not the model's number, must tell which decision it
     explains: the option names no other learned changeable decision, and either the reason's own
-    sentence names it, or the whole message is that one sentence, it says nothing but the reason
-    behind at most one joining word (a count of words, not a list), the answer holds nothing else and
+    sentence names it in the clause that holds the reason (a sentence that names the option binds
+    only this way; when that fails, nothing binds), or the whole message is that one sentence of one
+    clause, names no option, says nothing but the reason behind at most one joining word (a count
+    of words, not a list), the answer holds nothing else and
     the decision is the one Keiko learned last in this conversation, which the prompt marks as such (decisions learned in one turn
     share their time, so a tie names none). The latest decision is always among the facts the model
     is shown. Competing reasons (two for one decision, one for two) add nothing

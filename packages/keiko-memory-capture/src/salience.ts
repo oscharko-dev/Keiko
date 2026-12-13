@@ -567,12 +567,17 @@ function decisionCheck(
     : { ...check, reason: null };
 }
 
+// The clauses of one sentence, split where a semicolon joins two statements.
+function clausesOf(sentence: string): readonly string[] {
+  return sentence.split(/[;；]/u);
+}
+
 // A reason belongs to a choice only inside the one clause that carries it: a semicolon closes a
 // clause, so words beyond it belong to what follows. The anchor (a decision's admitted words, or the
 // option a later reason names) must stand in exactly one clause, and the reason in that same clause;
 // otherwise which choice the reason explains cannot be told.
 function oneClauseHolds(sentence: string, anchor: string, reason: string): boolean {
-  const holding = sentence.split(/[;；]/u).filter((clause) => isQuotedFrom(anchor, [clause]));
+  const holding = clausesOf(sentence).filter((clause) => isQuotedFrom(anchor, [clause]));
   return holding.length === 1 && isQuotedFrom(reason, holding);
 }
 
@@ -878,8 +883,10 @@ function isChangeableOwnDecision(known: KnownFact): boolean {
 
 // Which decision a reason explains must be settled by the person, not by the model's number. It is
 // a decision of this conversation whose option names no other decision the model was shown, and
-// either the reason's own sentence names it, or the whole message is that one sentence, the answer
-// holds nothing else, and it is the one decision Keiko learned last in this conversation.
+// either the reason's own sentence names it in the clause that holds the reason, or the whole
+// message is that one single-clause sentence naming no option, the answer holds nothing else, and
+// it is the one decision Keiko learned last in this conversation. A sentence that names the option
+// binds only explicitly: when that binding fails, nothing binds.
 function isDistinguished(
   claim: { readonly option: string; readonly reason: string },
   known: KnownFact,
@@ -897,12 +904,18 @@ function isDistinguished(
     (other) => isQuotedFrom(option, [other.body]) || isQuotedFrom(other.body, [sentence]),
   );
   if (shared) return false;
-  if (oneClauseHolds(sentence, option, reason)) return true;
-  const alone =
+  if (isQuotedFrom(option, [sentence])) return oneClauseHolds(sentence, option, reason);
+  return known.latestInConversation === true && isReasonAloneInTurn(sentence, reason, turn);
+}
+
+// The one item of a one-sentence message whose single clause says nothing but the reason.
+function isReasonAloneInTurn(sentence: string, reason: string, turn: LearningTurn): boolean {
+  return (
     turn.itemCount === 1 &&
     turn.sentences.filter((s) => s.length > 0).length === 1 &&
-    isReasonAlone(sentence, reason);
-  return alone && known.latestInConversation === true;
+    clausesOf(sentence).length === 1 &&
+    isReasonAlone(sentence, reason)
+  );
 }
 
 // The sentence says nothing but the reason, at most behind one joining word ("Weil …", "Because

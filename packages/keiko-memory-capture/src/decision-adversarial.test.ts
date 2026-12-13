@@ -1420,6 +1420,52 @@ describe("third review round on #4699: strict rules, not single cases", () => {
     }
   });
 
+  it("G21 a sentence that names the option binds only explicitly; a failed binding is final", async () => {
+    const cork = "I chose cork for my floor";
+    const known = [dec("d-1", cork, { latestInConversation: true })];
+    const later = async (text: string, words: string): Promise<readonly Mutation[]> => {
+      const item = fact(cork, words, {
+        type: "decision",
+        relation: "update",
+        related: await numberOf(text, known, cork),
+        ...chose("cork", words),
+      });
+      return supersedes(await learn(text, [item], { knownFacts: known }));
+    };
+    const both = "I chose cork for my floor; it is quieter";
+    expect(await later(`${both}.`, both)).toEqual([]);
+    const rival = "I chose cork for my floor; I chose felt for my wall because it is cheaper";
+    expect(await later(`${rival}.`, rival)).toEqual([]);
+    // Positive controls: the same reason alone, and the option and reason in one clause.
+    expect(await later("Because it is quieter.", "it is quieter")).toEqual([
+      expect.objectContaining({ memoryId: "d-1", reason: "it is quieter" }),
+    ]);
+    expect(await later("I keep cork because it is quieter.", "it is quieter")).toEqual([
+      expect.objectContaining({ memoryId: "d-1", reason: "it is quieter" }),
+    ]);
+  });
+
+  it("G22 a reason keeps its update when another clause names an unrelated date", async () => {
+    const floor = "Ich nehme Kork für den Boden";
+    const known = [dec("d-1", floor, { latestInConversation: true })];
+    const text = "Kork ist leise; ich miete die Wohnung bis zum 1. Januar 2098.";
+    const item = fact(floor, "Kork ist leise", {
+      type: "decision",
+      relation: "update",
+      related: await numberOf(text, known, floor),
+      ...chose("Kork", "Kork ist leise"),
+    });
+    const out = await learn(text, [item], { knownFacts: known });
+    expect(supersedes(out)).toEqual([
+      expect.objectContaining({
+        memoryId: "d-1",
+        basis: "details-added",
+        reason: "Kork ist leise",
+      }),
+    ]);
+    expect(candidates(out)).toEqual([]);
+  });
+
   it("G17 a choice not made blocks every spelling of its words", async () => {
     const text = "I prefer cork for this sample. I  prefer cork for this sample.";
     const items = [
