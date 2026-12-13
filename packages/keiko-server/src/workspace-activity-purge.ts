@@ -1,44 +1,44 @@
-// A Workbench's safe activity belongs to the workspace it was recorded in. Every write that moves the
-// Workbench to another workspace ends it, but only once the server's workspace write guard
-// (`workspace-write-guard.ts`) admitted the write: a refused switch keeps the activity it found.
+// A Workbench's safe activity belongs to the workspace binding it was recorded in. It ends only when
+// that binding actually changes: after a successful write that moved the Workbench's active
+// workspace (another workspace, another Local checkout or folder, or none). A refused or failed
+// write, a pause or handoff of a workspace that is not the selected one, and a re-selection of the
+// same binding keep the activity. This is a post-write effect, independent of the server's write
+// guard (`workspace-write-guard.ts`).
 import type { CodingSafeActivityProjection } from "./coding-runtime/codingSafeActivityProjection.js";
-import type {
-  WorkspaceLifecycleService,
-  WorkspaceWrite,
-  WorkspaceWriteAdmission,
-} from "./task-workspace/types.js";
+import type { WorkspaceLifecycleService } from "./task-workspace/types.js";
 
-// A selection (Local checkout, folder) ends the previous workspace's safe activity like any switch.
-function purgingSelection<Request, Result>(
-  select: ((request: Request) => Result) | undefined,
+/** The Workbench's current binding: the active workspace and the root it binds. */
+function bindingOf(lifecycle: WorkspaceLifecycleService): string {
+  return `${lifecycle.activeWorkspaceId() ?? ""}\0${lifecycle.activeRepositoryRoot() ?? ""}`;
+}
+
+/** Runs a synchronous write and ends the activity when the binding changed. */
+function purgingSync<Request, Result>(
+  lifecycle: WorkspaceLifecycleService,
+  write: ((request: Request) => Result) | undefined,
   purge: () => void,
 ): ((request: Request) => Result) | undefined {
-  return select === undefined
+  return write === undefined
     ? undefined
     : (request): Result => {
-        purge();
-        return select(request);
+        const before = bindingOf(lifecycle);
+        const result = write(request);
+        if (bindingOf(lifecycle) !== before) purge();
+        return result;
       };
 }
 
-/**
- * A write ends the previous workspace's safe activity only once the server's write guard admitted
- * it, so a refused selection keeps the activity. An unguarded call (no `admit`) purges at once.
- */
-export function purgingOnAdmission<
-  Request extends { readonly admit?: WorkspaceWriteAdmission | undefined },
->(request: Request, purge: () => void): Request {
-  const admit = request.admit;
-  if (admit === undefined) {
-    purge();
-    return request;
-  }
-  return {
-    ...request,
-    admit: (write: WorkspaceWrite): void => {
-      admit(write);
-      purge();
-    },
+/** Runs an asynchronous write and ends the activity once it settled with a changed binding. */
+function purgingAsync<Request, Result>(
+  lifecycle: WorkspaceLifecycleService,
+  write: (request: Request) => Promise<Result>,
+  purge: () => void,
+): (request: Request) => Promise<Result> {
+  return async (request): Promise<Result> => {
+    const before = bindingOf(lifecycle);
+    const result = await write(request);
+    if (bindingOf(lifecycle) !== before) purge();
+    return result;
   };
 }
 
@@ -57,20 +57,14 @@ export function activityAwareWorkspaceLifecycle(
     getActive: lifecycle.getActive,
     activeWorkspaceId: lifecycle.activeWorkspaceId,
     activeRepositoryRoot: lifecycle.activeRepositoryRoot,
-    // The guarded lifecycle around this one checks a synchronous selection before calling it.
-    selectLocal: purgingSelection(lifecycle.selectLocal, purge),
-    selectFolder: purgingSelection(lifecycle.selectFolder, purge),
-    setActive: (request): ReturnType<WorkspaceLifecycleService["setActive"]> =>
-      lifecycle.setActive(purgingOnAdmission(request, purge)),
+    selectLocal: purgingSync(lifecycle, lifecycle.selectLocal, purge),
+    selectFolder: purgingSync(lifecycle, lifecycle.selectFolder, purge),
+    setActive: purgingAsync(lifecycle, lifecycle.setActive, purge),
     clearActive: (options): void => {
-      purge();
-      lifecycle.clearActive(options);
+      purgingSync(lifecycle, lifecycle.clearActive, purge)?.(options);
     },
-    pause: (request): ReturnType<WorkspaceLifecycleService["pause"]> =>
-      lifecycle.pause(purgingOnAdmission(request, purge)),
-    resume: (request): ReturnType<WorkspaceLifecycleService["resume"]> =>
-      lifecycle.resume(purgingOnAdmission(request, purge)),
-    prepareHandoff: (request): ReturnType<WorkspaceLifecycleService["prepareHandoff"]> =>
-      lifecycle.prepareHandoff(purgingOnAdmission(request, purge)),
+    pause: purgingAsync(lifecycle, lifecycle.pause, purge),
+    resume: purgingAsync(lifecycle, lifecycle.resume, purge),
+    prepareHandoff: purgingAsync(lifecycle, lifecycle.prepareHandoff, purge),
   };
 }
