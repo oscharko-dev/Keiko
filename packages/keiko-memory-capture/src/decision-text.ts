@@ -181,11 +181,11 @@ const GERMAN_CLOSING_VERBS: ReadonlySet<string> = new Set([
   "beschlossen",
 ]);
 
-// The noun-phrase evidence after such a "nicht" is structural: the word right before the phrase's
-// last word is an inflected attribute ("brennbaren", "isolierte", "erhitzten"), so that last word is
-// the noun whatever its ending ("Möbel", "schrauben", "honig"). An uninflected word there ("nicht
-// wieder endgültig", "nicht so richtig") or an adverb that happens to end like an attribute
-// ("wieder", "immer") is no attribute, and the negation denies the choice.
+// The noun-phrase evidence after such a "nicht", read from the safe side: the phrase ends in a
+// capitalized noun and the word right before it is an inflected attribute that is not an adverb
+// ("die nicht brennbaren Möbel", "nicht besonders gut isolierte Möbel"). A lowercase last word
+// cannot be told from an adverb ("nicht vollkommen endgültig", "nicht wieder endgültig"), so the
+// negation then denies the choice: a lost decision costs less than a wrong one.
 const ATTRIBUTE_ENDING = /(?:e|en|er|es|em)$/u;
 const ENDING_ADVERBS: ReadonlySet<string> = new Set(
   "wieder immer später früher eher lieber mehr weiter ferner gerne gerade aber oder außer daher bisher vorher nachher seither sehr ganz".split(
@@ -193,9 +193,9 @@ const ENDING_ADVERBS: ReadonlySet<string> = new Set(
   ),
 );
 
-function isInflectedAttribute(word: string): boolean {
-  const lower = word.toLowerCase();
-  return ATTRIBUTE_ENDING.test(lower) && !ENDING_ADVERBS.has(lower);
+function attributesNoun(attribute: string, nounCapitalized: boolean): boolean {
+  const lower = attribute.toLowerCase();
+  return nounCapitalized && ATTRIBUTE_ENDING.test(lower) && !ENDING_ADVERBS.has(lower);
 }
 
 function negatedAttribute(rest: string): boolean {
@@ -204,7 +204,7 @@ function negatedAttribute(rest: string): boolean {
   return (
     words[0]?.toLowerCase() === "nicht" &&
     words.length > 2 &&
-    isInflectedAttribute(words.at(-2) ?? "")
+    attributesNoun(words.at(-2) ?? "", /^\p{Lu}/u.test(words.at(-1) ?? ""))
   );
 }
 
@@ -835,7 +835,10 @@ function qualifiesNoun(scan: ClauseScan, at: number): boolean {
     nextAfter(scan.nextBreak, at),
     scan.words.length,
   );
-  return end - at > 2 && isInflectedAttribute(scan.words[end - 2]?.word ?? "");
+  return (
+    end - at > 2 &&
+    attributesNoun(scan.words[end - 2]?.word ?? "", scan.words[end - 1]?.capitalized === true)
+  );
 }
 
 function germanDeniesAt(scan: ClauseScan, at: number): boolean {

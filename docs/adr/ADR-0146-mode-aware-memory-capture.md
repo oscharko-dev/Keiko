@@ -472,7 +472,17 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   a near-miss word inside the aside belongs to it), decided by
   closed word classes, not a list of qualifiers. A near-miss word inside the option's noun phrase
   ("die fast neuen Möbel"), before a habit ("fast schon immer") or a quantity of the option ("fast
-  für alle Räume") stays. A
+  für alle Räume") stays. Where the words are ambiguous, capture fails closed, because a lost
+  decision or reason costs less than a wrong one (#4684, owner-side decision 2026-12-13): a
+  negation before the choice verb in its stretch denies the choice across adverbs and comma asides
+  ("I have not, as yet, chosen cork"), unless the choice is the "to" infinitive of "hesitate"; a
+  German "nicht" inside the option ("für die nicht brennbaren Möbel") is an attribute only before a
+  capitalized noun with an inflected, non-adverb word right before it, so a lowercase last word
+  ("nicht vollkommen endgültig", also "nicht brennbaren möbel") denies the choice; a reason is tied
+  to a stored value decision only when the value is an amount (digits or a number word, an
+  optional article and closed amount qualifier before it, an optional closed unit after it), and
+  not when a bracket in the message holds "for"/"für", "or"/"oder", an opening "and"/"und" or a
+  choice, since such a bracket may name a second option. A
   Forget target never names a stored choice by an option that the statement chooses in a clause of
   its own, also in a perfect with its choosing verb at the end ("…, ich habe Wolle gewählt", "… und
   habe Wolle gewählt"); a clause that refuses ("… und entscheide mich gegen Schiefer") continues

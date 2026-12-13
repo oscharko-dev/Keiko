@@ -128,6 +128,12 @@ const NONE: Record<string, readonly string[]> = {
     "Ich habe mich für das nicht wirklich entschieden.",
     "Ich habe mich für das nicht wieder endgültig entschieden.",
     "Ich habe mich für das nicht wirklich endgültig entschieden.",
+    "Ich habe mich für das nicht vollkommen endgültig entschieden.",
+    "Ich habe mich für das nicht vollkommen verbindlich entschieden.",
+    // A lowercase word after the negation cannot be told from an adverb, so it fails closed.
+    "Ich habe mich für die nicht brennbaren möbel entschieden.",
+    "Ich habe mich für den nicht erhitzten honig entschieden.",
+    "Ich habe mich für nicht brennbare lampen entschieden.",
     "I never managed to choose cork.",
     "I never got to choose cork for the walls.",
   ],
@@ -190,11 +196,6 @@ const SOME: Record<string, readonly string[]> = {
     "Ich habe mich für die nicht brennbaren Möbel entschieden.",
     "Ich habe mich für nicht brennbare Möbel entschieden.",
     "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
-    "Ich habe mich für die nicht brennbaren möbel entschieden.",
-    "Ich habe mich für die nicht beschichteten schrauben entschieden.",
-    "Ich habe mich für die nicht brennbaren lampen entschieden.",
-    "Ich habe mich für den nicht erhitzten honig entschieden.",
-    "Ich habe mich für den nicht gefilterten essig entschieden.",
   ],
   plain: ["I chose cork for the walls.", "Ich habe mich für Kork entschieden."],
   aside: [
@@ -233,10 +234,6 @@ describe("decision rule matrix (#4684)", () => {
     "Ich habe mich für nicht brennbare Möbel entschieden.",
     "Ich habe mich für die nicht besonders gut isolierten Möbel entschieden.",
     "Ich habe mich für nicht besonders gut isolierte Möbel entschieden.",
-    "Ich habe mich für die nicht beschichteten schrauben entschieden.",
-    "Ich habe mich für nicht brennbare lampen entschieden.",
-    "Ich habe mich für den nicht erhitzten honig entschieden.",
-    "Ich habe mich für nicht gefilterten essig entschieden.",
   ])("learns the decision of %j on every path", async (text) => {
     const runs = await decisionsFromEveryPath(text);
     expect(runs.map((bodies) => bodies.length)).toEqual([1, 1, 1]);
