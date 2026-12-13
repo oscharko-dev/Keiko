@@ -106,6 +106,20 @@ function trustedPublicKey(
   return createPublicKey(candidate.publicKeyPem);
 }
 
+// A document's approval is untrusted JSON: a value JSON accepts but canonical JSON refuses (a
+// number outside the finite range) makes the document malformed, never an exception.
+function documentSigningPayload(
+  approval: Readonly<Record<string, unknown>>,
+  trust: Omit<ApprovalTrust, "signature">,
+): Buffer | undefined {
+  try {
+    return signingPayload(approval, trust);
+  } catch (error) {
+    if (error instanceof TypeError) return undefined;
+    throw error;
+  }
+}
+
 /** The key id an approval names: SHA-256 of the public key's SPKI DER, as for release keys. */
 export function openCodeRuntimeApprovalKeyId(publicKeyPem: string): string {
   return portableReleaseTrustKeyId(publicKeyPem);
@@ -139,7 +153,8 @@ export function signOpenCodeRuntimeApproval(
 /**
  * Verifies a parsed approval document `{ approval, trust }`. A document of any other shape is
  * malformed, a key outside `trustedKeys` is untrusted, and a signature that does not cover the exact
- * canonical approval is invalid; none of these throws. Only a defective `trustedKeys` entry (a PEM
+ * canonical approval is invalid; none of these throws, an approval canonical JSON cannot represent
+ * included. Only a defective `trustedKeys` entry (a PEM
  * that does not parse) throws, because that list is compiled in, never read from a document.
  */
 export function verifyOpenCodeRuntimeApproval(
@@ -158,12 +173,9 @@ export function verifyOpenCodeRuntimeApproval(
   const publicKey = trustedPublicKey(trust.keyId, trustedKeys);
   if (publicKey === undefined) return { ok: false, reason: "key-untrusted" };
   const { signature, ...unsigned } = trust;
-  const valid = verify(
-    null,
-    signingPayload(document.approval, unsigned),
-    publicKey,
-    Buffer.from(signature, "base64"),
-  );
+  const payload = documentSigningPayload(document.approval, unsigned);
+  if (payload === undefined) return { ok: false, reason: "document-malformed" };
+  const valid = verify(null, payload, publicKey, Buffer.from(signature, "base64"));
   return valid
     ? { ok: true, keyId: trust.keyId, approval: document.approval }
     : { ok: false, reason: "signature-invalid" };

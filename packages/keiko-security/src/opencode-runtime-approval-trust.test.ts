@@ -130,6 +130,21 @@ describe("OpenCode runtime approval trust", () => {
     }
   });
 
+  it("refuses, never throws on, an approval canonical JSON cannot hold", () => {
+    const owner = keyPair();
+    const signed = signOpenCodeRuntimeApproval(APPROVAL, {
+      privateKeyPem: owner.privateKeyPem,
+      signedAt: SIGNED_AT,
+    });
+    const parsed = JSON.parse(
+      JSON.stringify(signed).replace('"approval":{', '"approval":{"extra":1e999,'),
+    ) as unknown;
+    expect(verifyOpenCodeRuntimeApproval(parsed, [owner.trustedKey])).toEqual({
+      ok: false,
+      reason: "document-malformed",
+    });
+  });
+
   it("signs only with an Ed25519 key at a canonical instant", () => {
     expect(() =>
       signOpenCodeRuntimeApproval(APPROVAL, {

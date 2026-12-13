@@ -410,6 +410,23 @@ describe("owner-signed OpenCode runtime admission", () => {
     expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
   });
 
+  it("refuses an approval canonical JSON cannot hold as malformed, before its signature", () => {
+    const signer = owner();
+    const target = install();
+    const document = signed(signer.privateKeyPem) as { approval: object; trust: unknown };
+    // JSON accepts 1e999 (Infinity); the signature's canonical form refuses it.
+    const text = JSON.stringify(document).replace('"approval":{', '"approval":{"extra":1e999,');
+    write(join(target.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE), text);
+    const log = createBufferedServerLogSink();
+    expect(discover(target, [signer.key], log)).toEqual({
+      outcome: "refused",
+      reason: "payload-tampered",
+    });
+    expect(admissionLines(log)).toMatchObject([
+      { outcome: "refused", reason: "approval-malformed" },
+    ]);
+  });
+
   it("refuses an approval that is not a bounded regular JSON file", () => {
     const signer = owner();
     for (const plant of [

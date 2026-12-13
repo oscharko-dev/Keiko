@@ -330,7 +330,14 @@ type VerifiedBody =
   | { readonly ok: true; readonly body: OpenCodeRuntimeApprovalBody }
   | { readonly ok: false; readonly reason: OpenCodeRuntimeAdmissionRefusal };
 
+// The body is validated BEFORE its signature is checked: the fixed-depth body parser bounds what
+// the signature verifier canonicalises, so a malformed optional approval is refused as such and the
+// compiled approval stays, never an exception that would leave a pinned runtime unavailable.
 function verifiedBody(input: OpenCodeRuntimeAdmissionInput, document: unknown): VerifiedBody {
+  const claimed = recordOf(document, ["approval", "trust"]);
+  if (claimed !== undefined && parseOpenCodeRuntimeApprovalBody(claimed.approval) === undefined) {
+    return { ok: false, reason: "approval-malformed" };
+  }
   const trust = verifyOpenCodeRuntimeApproval(
     document,
     input.trustedKeys ?? KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS,
