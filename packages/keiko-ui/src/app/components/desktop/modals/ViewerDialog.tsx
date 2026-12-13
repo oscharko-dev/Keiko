@@ -62,6 +62,27 @@ function useInitialFocus(
   );
 }
 
+/**
+ * A viewer whose content loads after it opened (a file preview, a Files Git diff) mounts its scroll
+ * region only then, after the modal lock already focused the frame. When the region appears and the
+ * focus is still on the frame, it moves into the region, so the arrow and page keys scroll at once;
+ * a focus the person already moved elsewhere stays where it is.
+ */
+function useFocusLateScrollRegion(dialog: RefObject<HTMLDialogElement | null>): void {
+  useEffect(() => {
+    const frame = dialog.current;
+    if (frame === null) return;
+    const observer = new MutationObserver(() => {
+      if (frame.ownerDocument.activeElement !== frame) return;
+      frame.querySelector<HTMLElement>("[data-viewer-scroll]")?.focus({ preventScroll: true });
+    });
+    observer.observe(frame, { childList: true, subtree: true });
+    return (): void => {
+      observer.disconnect();
+    };
+  }, [dialog]);
+}
+
 /** The header every viewer shares: icon, name and meta on the left, actions and close on the right. */
 function ViewerHeader({
   titleId,
@@ -116,6 +137,7 @@ export function ViewerDialog({
   useDialogTabTrap(dialog);
   const initialFocusRef = useInitialFocus(dialog);
   useModalInteractionLock({ initialFocusRef });
+  useFocusLateScrollRegion(dialog);
   return createPortal(
     // A click beside the window closes it, as every other modal of the product does.
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions

@@ -65,7 +65,10 @@ export interface DiffLineComment {
 export type DiffLineSide = "new" | "old";
 
 const DiffLineCommentContext = createContext<{
+  /** The file's current path: an added line's number counts in it. */
   readonly path: string;
+  /** The path before a rename (else the current one): a removed line's number counts in it. */
+  readonly oldPath: string;
   readonly target: DiffLineComment;
 } | null>(null);
 
@@ -83,7 +86,8 @@ function LineNumber({
   if (scope === null || typeof number !== "number" || !commentable) {
     return <span className={className}>{number ?? ""}</span>;
   }
-  const label = scope.target.label(scope.path, side, number);
+  const path = side === "new" ? scope.path : scope.oldPath;
+  const label = scope.target.label(path, side, number);
   return (
     <span className={className}>
       <button
@@ -91,7 +95,7 @@ function LineNumber({
         className={lineCommentStyles["cmp-diff-line-comment"]}
         aria-label={label}
         title={label}
-        onClick={() => scope.target.comment(scope.path, side, number)}
+        onClick={() => scope.target.comment(path, side, number)}
       >
         {number}
       </button>
@@ -304,8 +308,11 @@ export function DiffFileSection({
 }: DiffFileSectionProps): ReactNode {
   const hunks = windowHunks ?? file.hunks;
   const lineComments = useMemo(
-    () => (commentLine === undefined ? null : { path: file.path, target: commentLine }),
-    [commentLine, file.path],
+    () =>
+      commentLine === undefined
+        ? null
+        : { path: file.path, oldPath: file.oldPath ?? file.path, target: commentLine },
+    [commentLine, file.path, file.oldPath],
   );
   const fileLabel = useTranslate(translate);
   const cf = changedFiles.find((c) => c.path === file.path);

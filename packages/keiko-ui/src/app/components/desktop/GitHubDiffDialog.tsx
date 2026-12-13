@@ -284,6 +284,29 @@ function soleFile(subject: GitHubDiffSubject, diff: ParsedDiff): DiffFile | unde
   return subject.path !== undefined && !diff.raw && diff.files.length === 1 ? only : undefined;
 }
 
+/** The parsed diff's scroll owner: the viewer starts the keyboard here, so arrow and page keys scroll. */
+function DiffScrollPane({
+  titled,
+  children,
+}: {
+  readonly titled: string;
+  readonly children: ReactNode;
+}): ReactNode {
+  const t = useOptionalWidgetTranslate();
+  return (
+    <section
+      className={`${styles.cmpDiffBody ?? ""}${titled}`}
+      aria-label={t("githubResults.diffChanges")}
+      // A long diff must be scrollable without a pointer.
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      {...VIEWER_SCROLL_REGION}
+    >
+      {children}
+    </section>
+  );
+}
+
 function DiffBody({
   subject,
   diff,
@@ -313,7 +336,7 @@ function DiffBody({
   return (
     <div className={styles.cmpDiffColumns}>
       {diff.files.length > 1 ? <FileList files={diff.files} onJump={jump} /> : null}
-      <div className={`${styles.cmpDiffBody ?? ""}${titled}`}>
+      <DiffScrollPane titled={titled}>
         {diff.files.map((file, index) => (
           <Fragment key={`${file.path}:${String(index)}`}>
             <DiffFileSection
@@ -330,7 +353,7 @@ function DiffBody({
             <FileModeNote path={file.path} mode={diff.modes.get(file.path)} />
           </Fragment>
         ))}
-      </div>
+      </DiffScrollPane>
     </div>
   );
 }

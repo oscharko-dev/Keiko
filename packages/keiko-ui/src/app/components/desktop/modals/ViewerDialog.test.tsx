@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
-import { ViewerDialog, viewerActionClassName } from "./ViewerDialog";
+import { useEffect, useState, type ReactNode } from "react";
+import { VIEWER_SCROLL_REGION, ViewerDialog, viewerActionClassName } from "./ViewerDialog";
 
 function renderViewer(onClose = vi.fn()): { readonly onClose: ReturnType<typeof vi.fn> } {
   render(
@@ -71,5 +72,70 @@ describe("ViewerDialog", () => {
       await userEvent.tab();
       expect(viewer.contains(document.activeElement)).toBe(true);
     }
+  });
+
+  it("moves the focus into a scroll region that mounts after the window opened", async () => {
+    let finish: () => void = () => undefined;
+    function LatePreview(): ReactNode {
+      const [loaded, setLoaded] = useState(false);
+      useEffect(() => {
+        finish = (): void => {
+          setLoaded(true);
+        };
+      }, []);
+      return loaded ? (
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        <section aria-label="File preview: late.ts" tabIndex={0} {...VIEWER_SCROLL_REGION}>
+          content
+        </section>
+      ) : (
+        <p>Loading</p>
+      );
+    }
+    render(
+      <ViewerDialog title="late.ts" closeLabel="Close preview" onClose={vi.fn()}>
+        <LatePreview />
+      </ViewerDialog>,
+    );
+    const viewer = screen.getByRole("dialog", { name: "late.ts" });
+    await waitFor(() => {
+      expect(viewer).toHaveFocus();
+    });
+    finish();
+    await waitFor(() => {
+      expect(screen.getByRole("region", { name: "File preview: late.ts" })).toHaveFocus();
+    });
+  });
+
+  it("leaves a focus the person already moved when the scroll region mounts late", async () => {
+    let finish: () => void = () => undefined;
+    function LatePreview(): ReactNode {
+      const [loaded, setLoaded] = useState(false);
+      useEffect(() => {
+        finish = (): void => {
+          setLoaded(true);
+        };
+      }, []);
+      return loaded ? (
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        <section aria-label="File preview: late.ts" tabIndex={0} {...VIEWER_SCROLL_REGION}>
+          content
+        </section>
+      ) : null;
+    }
+    render(
+      <ViewerDialog title="late.ts" closeLabel="Close preview" onClose={vi.fn()}>
+        <LatePreview />
+      </ViewerDialog>,
+    );
+    const viewer = screen.getByRole("dialog", { name: "late.ts" });
+    await waitFor(() => {
+      expect(viewer).toHaveFocus();
+    });
+    const close = within(viewer).getByRole("button", { name: "Close preview" });
+    close.focus();
+    finish();
+    await screen.findByRole("region", { name: "File preview: late.ts" });
+    expect(close).toHaveFocus();
   });
 });

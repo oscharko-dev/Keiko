@@ -11,6 +11,19 @@ import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
 // adds a reference to the composer and moves the focus there. The person writes the comment and
 // sends it as any follow-up or new task, in the mode they chose; nothing is sent from the diff.
 
+/**
+ * The exact text as one Markdown code span (CommonMark 6.1): its delimiter is a backtick run longer
+ * than any run inside, and a space pads text that begins or ends with a backtick, so a Git path
+ * with backticks reaches the task verbatim.
+ */
+export function markdownCodeSpan(text: string): string {
+  let longest = 0;
+  for (const run of text.match(/`+/gu) ?? []) longest = Math.max(longest, run.length);
+  const fence = "`".repeat(longest + 1);
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
 /** Adds a line reference to the composer's draft. */
 export type AddLineReference = (reference: string) => void;
 
@@ -26,13 +39,12 @@ export function useCodingWorkbenchLineComment(
   const t = useCodingWorkbenchTranslate();
   return useMemo(() => {
     if (add === null) return undefined;
-    // A path is shown inside inline code; a backtick in it would end that span early.
-    const reference = (rawPath: string, side: DiffLineSide, line: number): string => {
-      const path = rawPath.replaceAll("`", "'");
-      return side === "new"
-        ? t("codingWorkbench.diff.lineReference.added", { path, line })
-        : t("codingWorkbench.diff.lineReference.removed", { path, line });
-    };
+    const reference = (path: string, side: DiffLineSide, line: number): string =>
+      side === "new"
+        ? t("codingWorkbench.diff.lineReference.added", {
+            code: markdownCodeSpan(`${path}:${String(line)}`),
+          })
+        : t("codingWorkbench.diff.lineReference.removed", { code: markdownCodeSpan(path), line });
     return {
       label: (path, side, line): string =>
         side === "new"

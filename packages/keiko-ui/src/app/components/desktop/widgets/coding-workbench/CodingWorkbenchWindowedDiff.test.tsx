@@ -745,7 +745,7 @@ describe("referring to a changed line in the next message", () => {
     expect(add.mock.calls).toEqual([["`src/a.ts:11`"], ["`src/a.ts` (removed line 11)"]]);
   });
 
-  it("keeps a backtick in a path from ending the reference's inline code", async () => {
+  it("keeps a path with backticks exact, in a code span its backticks cannot end", async () => {
     const user = userEvent.setup();
     const add = vi.fn<(reference: string) => void>();
     render(
@@ -759,7 +759,40 @@ describe("referring to a changed line in the next message", () => {
       </CodingWorkbenchLineCommentProvider>,
     );
     await user.click(screen.getByRole("button", { name: "Comment on line 11 of src/a`b.ts" }));
-    expect(add.mock.calls).toEqual([["`src/a'b.ts:11`"]]);
+    expect(add.mock.calls).toEqual([["``src/a`b.ts:11``"]]);
+  });
+
+  it("names a removed line of a renamed file by the path it had before the rename", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn<(reference: string) => void>();
+    const renamed = [
+      "diff --git a/src/old.ts b/src/new.ts",
+      "similarity index 80%",
+      "rename from src/old.ts",
+      "rename to src/new.ts",
+      "--- a/src/old.ts",
+      "+++ b/src/new.ts",
+      "@@ -20,2 +20,2 @@",
+      " const kept = 1;",
+      "-const old = 2;",
+      "+const fresh = 2;",
+      "",
+    ].join("\n");
+    render(
+      <CodingWorkbenchLineCommentProvider value={add}>
+        <CodingWorkbenchDiffFiles
+          surface="run-changes"
+          files={parse(renamed).files}
+          idPrefix="t-rename"
+          labels={labels}
+        />
+      </CodingWorkbenchLineCommentProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Comment on line 21 of src/new.ts" }));
+    await user.click(
+      screen.getByRole("button", { name: "Comment on removed line 21 of src/old.ts" }),
+    );
+    expect(add.mock.calls).toEqual([["`src/new.ts:21`"], ["`src/old.ts` (removed line 21)"]]);
   });
 
   it("offers no button for a context line or without a composer", () => {

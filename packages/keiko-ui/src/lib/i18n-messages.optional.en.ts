@@ -3210,6 +3210,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.diffLayoutUnified": "One column",
   "githubResults.diffLayoutSplit": "Side by side",
   "githubResults.diffFiles": "Files in this diff",
+  "githubResults.diffChanges": "Changes",
   "githubResults.diffRawText": "Diff text",
   "githubResults.diffFileMode": "The file mode of {path} changed from {from} to {to}.",
   "githubResults.diffRefused":

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
@@ -1744,6 +1744,10 @@ describe("GitHub tool receipts in Chat history", () => {
     expect(window).toHaveTextContent("removed line");
     expect(dialog.getByText(PARTIAL_DIFF)).toBeVisible();
     expect(dialog.getByRole("button", { name: "Copy shown part" })).toBeVisible();
+    // The keyboard starts in the diff's own scroll pane, so the arrow and page keys scroll it.
+    await waitFor(() => {
+      expect(dialog.getByRole("region", { name: "Changes" })).toHaveFocus();
+    });
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(open).toHaveFocus();
