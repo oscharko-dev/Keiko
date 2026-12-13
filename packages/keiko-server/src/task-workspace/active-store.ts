@@ -32,6 +32,11 @@ export interface ActiveWorkspacePointerStore {
     readonly workspaceId: string;
     readonly setBy: string;
     readonly atIso: string;
+    /**
+     * The write binds the same workspace anew (a Local checkout selected on another branch keeps
+     * its workspace id): observers hear a change although the id stays. Not persisted.
+     */
+    readonly rebinds?: boolean;
   }) => ActiveWorkspacePointer;
   /** Delete the singleton row → unbound mode. Idempotent. */
   readonly clear: () => void;
@@ -39,7 +44,8 @@ export interface ActiveWorkspacePointerStore {
    * Observes every change of the bound workspace: a `set` to another workspace, or a `clear` of a
    * bound pointer. The listener runs synchronously inside the write that changed it, so it is
    * attributed to the one write that committed the change, never to a concurrent one. A re-`set` of
-   * the same workspace and a `clear` of an unbound pointer are no change. Returns the unsubscribe.
+   * the same workspace (unless it `rebinds` it) and a `clear` of an unbound pointer are no change.
+   * Returns the unsubscribe.
    */
   readonly onBindingChange: (listener: () => void) => () => void;
 }
@@ -58,10 +64,10 @@ const UNOBSERVED = Symbol("unobserved");
 function observedPointerStore(writes: PointerWrites): ActiveWorkspacePointerStore {
   const listeners = new Set<() => void>();
   let seen: string | undefined | typeof UNOBSERVED = UNOBSERVED;
-  const settle = (current: string | undefined): void => {
+  const settle = (current: string | undefined, rebinds = false): void => {
     const previous = seen;
     seen = current;
-    if (previous === UNOBSERVED || previous === current) return;
+    if (previous === UNOBSERVED || (previous === current && !rebinds)) return;
     for (const listener of listeners) listener();
   };
   const get = (): ActiveWorkspacePointer | undefined => {
@@ -74,7 +80,7 @@ function observedPointerStore(writes: PointerWrites): ActiveWorkspacePointerStor
     set: (input): ActiveWorkspacePointer => {
       get();
       const pointer = writes.set(input);
-      settle(pointer.workspaceId);
+      settle(pointer.workspaceId, input.rebinds === true);
       return pointer;
     },
     clear: (): void => {

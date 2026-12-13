@@ -465,8 +465,16 @@ function activateLocalCheckout(
   const head = verifiedLocalHead(request.root, identity);
   const atIso = new Date().toISOString();
   const workspaceId = `${LOCAL_PREFIX}${identity}`;
-  instances.upsert(localInstance(request, identity, head, atIso, instances.getById(workspaceId)));
-  pointerStore.set({ workspaceId, setBy: request.requestedBy, atIso });
+  const previous = instances.getById(workspaceId);
+  instances.upsert(localInstance(request, identity, head, atIso, previous));
+  // One checkout keeps its workspace id across branches; selecting another branch is still a new
+  // binding, so the pointer reports it as one. A re-selection of the same branch is not.
+  pointerStore.set({
+    workspaceId,
+    setBy: request.requestedBy,
+    atIso,
+    rebinds: previous !== undefined && previous.taskBranch !== request.branch,
+  });
   const active = getActive(request.correlationId);
   if (active === undefined)
     throw new TaskWorkspaceError("POINTER_DRIFT", "The local checkout could not be verified.");
@@ -756,6 +764,8 @@ export function withLocalCheckout(
   const getActive = activeViewReader(managed, pointerStore, store, instances, activityLog);
   return {
     ...managed,
+    // Local and folder selections write this pointer, so its observers are the binding's observers.
+    onBindingChange: pointerStore.onBindingChange,
     activeWorkspaceId: (): string | undefined => pointerStore.get()?.workspaceId,
     activeRepositoryRoot: (): string | undefined => {
       const pointer = pointerStore.get();

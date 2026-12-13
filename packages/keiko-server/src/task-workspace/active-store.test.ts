@@ -209,6 +209,25 @@ describe("binding changes of a pointer", () => {
     expect(changes.count()).toBe(1);
   });
 
+  it("reports a re-set of the bound workspace that rebinds it in place", () => {
+    set(store, "ws-1");
+    const changes = observed(store);
+    store.set({
+      workspaceId: "ws-1",
+      setBy: "op",
+      atIso: "2026-06-26T00:00:00.000Z",
+      rebinds: true,
+    });
+    expect(changes.count()).toBe(1);
+    store.set({
+      workspaceId: "ws-1",
+      setBy: "op",
+      atIso: "2026-06-26T00:00:00.000Z",
+      rebinds: false,
+    });
+    expect(changes.count()).toBe(1);
+  });
+
   it("reports a pointer the database removed with its instance at the next read", () => {
     set(store, "ws-1");
     const changes = observed(store);
