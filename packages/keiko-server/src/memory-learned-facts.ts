@@ -17,6 +17,8 @@ import {
 import { standingProfileSuccession } from "@oscharko-dev/keiko-memory-retrieval";
 import type { MemoryGraphPrecondition, MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 
+import { exactCaptureSuppressionReason } from "./memory-suppression.js";
+
 const LEARNED_SUPERSESSION_REASON = "A newer statement by the person replaced this fact.";
 
 export interface LearnedSupersession {
@@ -43,21 +45,19 @@ function unchangedSince(predecessor: MemoryRecord, seen: SeenFact): MemoryGraphP
   return { id: predecessor.id, expectedStatus: seen.status, expectedUpdatedAt: seen.updatedAt };
 }
 
-// A successor that restates its predecessor with only another end date keeps what the predecessor
-// carried beyond its words: a decision's reason, with the decision's words as the successor states
-// them, and the messages it rests on, so forgetting any of them still finds it (#4697).
-function restatedRecord(record: MemoryRecord, predecessor: MemoryRecord): MemoryRecord {
-  const earlier = predecessor.payload;
-  const payload =
-    record.payload ??
-    (earlier?.kind === "key-value"
-      ? {
-          ...earlier,
-          entries: earlier.entries.map((entry) =>
-            entry.key === "decision" ? { ...entry, value: record.body } : entry,
-          ),
-        }
-      : earlier);
+// A successor that restates its predecessor with only another end date, in the same conversation,
+// keeps what the predecessor carried beyond its words: a decision's reason, with the decision's words
+// as the successor states them, and the messages it rests on, so forgetting any of them, or the
+// conversation, still finds it (#4697). A reason the person forgot or rejected is never carried on.
+function restatedRecord(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): MemoryRecord {
+  const sameConversation =
+    predecessor.provenance.sourceConversationId === record.provenance.sourceConversationId;
+  if (!sameConversation) return record;
+  const payload = record.payload ?? inheritedPayload(vault, record, predecessor);
   const sources = [
     ...new Set([
       ...(predecessor.provenance.sourceMessageIds ?? []),
@@ -71,6 +71,26 @@ function restatedRecord(record: MemoryRecord, predecessor: MemoryRecord): Memory
       ...record.provenance,
       ...(sources.length === 0 ? {} : { sourceMessageIds: sources }),
     },
+  };
+}
+
+function inheritedPayload(
+  vault: MemoryVaultStore,
+  record: MemoryRecord,
+  predecessor: MemoryRecord,
+): MemoryRecord["payload"] {
+  const earlier = predecessor.payload;
+  if (earlier?.kind !== "key-value") return earlier;
+  const reason = earlier.entries.find((entry) => entry.key === "reason")?.value;
+  const refused =
+    reason !== undefined &&
+    exactCaptureSuppressionReason(vault, { ...record, body: reason }) !== null;
+  if (refused) return undefined;
+  return {
+    ...earlier,
+    entries: earlier.entries.map((entry) =>
+      entry.key === "decision" ? { ...entry, value: record.body } : entry,
+    ),
   };
 }
 
@@ -90,7 +110,7 @@ export function supersedeMemoryFact(
   const nowMs = record.createdAt;
   const validity = supersededValidity(predecessor, nowMs);
   const edgeId = randomUUID() as MemoryEdgeId;
-  const restated = options.restates === true ? restatedRecord(record, predecessor) : record;
+  const restated = options.restates === true ? restatedRecord(vault, record, predecessor) : record;
   // The new fact takes the old one's place in the standing profile, or its removal from it.
   const successor = { ...restated, ...standingProfileSuccession(predecessor, restated) };
   const mutation = vault.applyGraphMutation({

@@ -1416,6 +1416,60 @@ describe("what a pronoun and a team's decision become", () => {
     expect(record?.provenance.sourceMessageIds).toEqual(["m-1", "m-2", "m-3"]);
   });
 
+  it("carries no rejected reason, and no reason across conversations, into a dated restatement", async () => {
+    const dated = `${decided} bis zum 14. März 2099`;
+    const learnWithReason = async (
+      vault: MemoryVaultStore,
+      ctx: ConversationMemoryRuntimeContext,
+    ): Promise<void> => {
+      await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+      await sourceLearner(
+        vault,
+        ctx,
+        "Weil Kork leiser ist.",
+        "m-2",
+      )([reasonFor("Kork", "Weil Kork leiser ist", "Kork leiser ist")]);
+    };
+    const restate = (
+      vault: MemoryVaultStore,
+      ctx: ConversationMemoryRuntimeContext,
+    ): Promise<unknown> =>
+      sourceLearner(
+        vault,
+        ctx,
+        `${dated}.`,
+        "m-3",
+      )([{ ...decisionItem, relation: "same", related: 1 }]);
+
+    const rejectedVault = makeVault();
+    const ctx = context();
+    await learnWithReason(rejectedVault, ctx);
+    const [stored] = recordsWith(rejectedVault, ctx, "accepted");
+    if (stored === undefined) throw new Error("expected the decision");
+    const { payload: _payload, ...withoutPayload } = stored;
+    const refused = rejectedVault.insertMemory({
+      ...withoutPayload,
+      id: "rejected-reason" as MemoryId,
+      body: "Kork leiser ist",
+    });
+    rejectedVault.updateMemory(refused.id, { status: "rejected", staleReason: "no" }, Date.now());
+    await restate(rejectedVault, ctx);
+    const [successor] = recordsWith(rejectedVault, ctx, "accepted").filter(
+      (record) => record.validity.validUntil !== undefined,
+    );
+    expect(successor?.payload).toBeUndefined();
+
+    const otherVault = makeVault();
+    await learnWithReason(otherVault, ctx);
+    await restate(otherVault, { ...ctx, conversationId: "chat-2" as ConversationId });
+    for (const record of recordsWith(otherVault, ctx, "accepted")) {
+      if (record.provenance.sourceConversationId === "chat-2") {
+        expect(record.payload).toBeUndefined();
+        expect(record.provenance.sourceMessageIds).toEqual(["m-3"]);
+      }
+    }
+  });
+
   it("adds no reason to a decision whose validity ended while the reason was classified", async () => {
     const vault = makeVault();
     const ctx = context();
