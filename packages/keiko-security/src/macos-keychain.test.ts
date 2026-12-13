@@ -678,4 +678,23 @@ describe("createMacosKeychainSecret", () => {
       createMacosKeychainSecret("svc", "acct", "secret", { ...options(STORES), platform: "linux" }),
     ).toBe("failed");
   });
+
+  it("records a refusal as the body-free fallback line, and an existing item as nothing", (context) => {
+    requirePosixShellStandIn(context);
+    const events: SecurityLogEvent[] = [];
+    const sink: SecurityLogSink = {
+      write: (event): void => {
+        events.push(event);
+      },
+    };
+    const duplicate = fakeSecurity("cat >/dev/null; exit 45");
+    createMacosKeychainSecret("svc", "acct", "secret", { ...options(duplicate), sink });
+    expect(events).toEqual([]);
+    createMacosKeychainSecret("svc", "acct", "SENTINEL-SECRET", { ...options(DENIES), sink });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ op: "security.keychain.fallback" });
+    const logged = JSON.stringify(events);
+    expect(logged).not.toContain("SENTINEL-SECRET");
+    expect(logged).not.toContain("svc");
+  });
 });

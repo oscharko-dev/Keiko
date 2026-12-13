@@ -384,6 +384,7 @@ export function createMacosKeychainSecret(
   const spawn = resolveSpawn(options);
   if (!spawn.darwin || spawn.withheld !== undefined) return "failed";
   memoFor(spawn, options)?.forget(service, account);
+  const elapsedMs = startSecurityLogTimer();
   try {
     // The secret goes over stdin twice, as for `writeMacosKeychainSecret`; without `-U` an
     // existing item makes `security` refuse.
@@ -396,9 +397,11 @@ export function createMacosKeychainSecret(
     });
     return "created";
   } catch (error) {
-    return (error as { readonly status?: unknown }).status === DUPLICATE_ITEM_STATUS
-      ? "exists"
-      : "failed";
+    // An existing item is the create-only answer, not a failure; any other refusal is the same
+    // body-free fallback line a failed read writes.
+    if ((error as { readonly status?: unknown }).status === DUPLICATE_ITEM_STATUS) return "exists";
+    emitKeychainFallback(options.sink, error, elapsedMs);
+    return "failed";
   }
 }
 
