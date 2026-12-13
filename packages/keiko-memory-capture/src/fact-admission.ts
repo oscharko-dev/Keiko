@@ -415,11 +415,20 @@ const PRESENT_STATE_PARTICIPLES: ReadonlySet<string> = new Set([
   "erkannt",
   "entdeckt",
   "gelernt",
+  // "Ich habe mich an Listen gewöhnt" is a habit now.
+  "gewöhnt",
+  "gewoehnt",
 ]);
+
+// Adverbs and adjectives shaped like a participle: "Ich habe mich ganz bewusst für Kork entschieden"
+// is a decision made, not something over.
+const PARTICIPLE_LOOKALIKES: ReadonlySet<string> = new Set(["bewusst", "gezielt"]);
 
 function hasPastParticiple(claim: string): boolean {
   for (const match of claim.matchAll(PAST_PARTICIPLE_RE)) {
-    if (!PRESENT_STATE_PARTICIPLES.has(match[0])) return true;
+    if (!PRESENT_STATE_PARTICIPLES.has(match[0]) && !PARTICIPLE_LOOKALIKES.has(match[0])) {
+      return true;
+    }
   }
   return false;
 }

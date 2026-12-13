@@ -849,6 +849,8 @@ describe("extractSalientMemories", () => {
     ["I chose cork and almost picked wool too.", "decision"],
     ["Ich habe mich endgültig für Kork entschieden.", "decision"],
     ["Ich habe mich ganz für Kork entschieden.", "decision"],
+    ["Ich habe mich ganz bewusst für Kork entschieden.", "decision"],
+    ["Ich habe mich gezielt für Kork entschieden.", "decision"],
     ["Ich habe mich endgültig für die fast neuen Möbel entschieden.", "decision"],
     ["Ich habe mich fast immer für Tee entschieden.", "decision"],
     ["Ich habe mich entschieden, fast für alle Räume.", "decision"],
