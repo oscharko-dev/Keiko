@@ -19198,6 +19198,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "target-mismatch",
           "qualification-mismatch",
           "not-newer",
+          "package-unverified",
         ],
       },
     },

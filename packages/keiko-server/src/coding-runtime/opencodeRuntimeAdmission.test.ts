@@ -1,6 +1,7 @@
 // #4679: an owner-signed approval inside a runtime package admits a newer OpenCode release that
 // keeps this build's protocol surface, without a Keiko rebuild. Every other approval changes
 // nothing: the package is judged against the compiled approval exactly as before.
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import {
   chmodSync,
@@ -19,7 +20,7 @@ import {
   signOpenCodeRuntimeApproval,
   type OpenCodeRuntimeApprovalTrustedKey,
 } from "@oscharko-dev/keiko-security/opencode-runtime-approval-trust";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import {
@@ -48,6 +49,21 @@ import {
   openCodeRuntimeVersionPin,
   runsUnderPinnedContracts,
 } from "./opencodeRuntimeVersions.js";
+
+// Lets a test make the helper's hashing throw mid-verification; every other read is the real one.
+const hashing = vi.hoisted(() => ({ failHelper: false }));
+vi.mock("../file-sha256.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../file-sha256.js")>();
+  return {
+    ...actual,
+    sha256FileSync: (path: string): string => {
+      if (hashing.failHelper && path.endsWith("keiko-secure-workspace-read")) {
+        throw new Error("helper vanished during hashing");
+      }
+      return actual.sha256FileSync(path);
+    },
+  };
+});
 
 const PACKAGE_NAME = "@oscharko-dev/keiko-coding-runtime-darwin-arm64";
 const COMPILED_EXECUTABLE = "#!/bin/sh\necho opencode pinned\n";
@@ -189,6 +205,7 @@ function admissionLines(log: ReturnType<typeof createBufferedServerLogSink>): un
 }
 
 afterEach(() => {
+  hashing.failHelper = false;
   forgetSignedOpenCodeRuntimes();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -239,11 +256,43 @@ describe("owner-signed OpenCode runtime admission", () => {
     const signer = owner();
     const target = install("#!/bin/sh\necho planted\n");
     placeApproval(target, signed(signer.privateKeyPem));
-    expect(discover(target, [signer.key])).toEqual({
+    const log = createBufferedServerLogSink();
+    expect(discover(target, [signer.key], log)).toEqual({
       outcome: "refused",
       reason: "payload-tampered",
     });
-    // A signature alone never makes a version approved: its bytes must verify too.
+    // A signature alone never makes a version approved: its bytes must verify too, and the
+    // evidence says so instead of recording an admission the package never earned.
+    expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
+    expect(admissionLines(log)).toMatchObject([
+      { correlationId: "discover-1", outcome: "refused", reason: "package-unverified" },
+    ]);
+  });
+
+  it("approves nothing when the package's verification throws after the signature held", () => {
+    const signer = owner();
+    const target = install();
+    placeApproval(target, signed(signer.privateKeyPem));
+    hashing.failHelper = true;
+    const log = createBufferedServerLogSink();
+    expect(discover(target, [signer.key], log)).toEqual({
+      outcome: "refused",
+      reason: "payload-tampered",
+    });
+    expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
+    expect(admissionLines(log)).toMatchObject([
+      { outcome: "refused", reason: "package-unverified" },
+    ]);
+  });
+
+  it("forgets a signed version once its package is no longer installed", () => {
+    const signer = owner();
+    const target = install();
+    placeApproval(target, signed(signer.privateKeyPem));
+    expect(discover(target, [signer.key]).outcome).toBe("activated");
+    expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(true);
+    rmSync(dirname(target.runtimeRoot), { recursive: true, force: true });
+    expect(discover(target, [signer.key])).toEqual({ outcome: "inactive" });
     expect(isApprovedOpenCodeRuntimeVersion(NEWER_VERSION)).toBe(false);
   });
 
@@ -375,6 +424,14 @@ describe("owner-signed OpenCode runtime admission", () => {
         write(real, JSON.stringify(signed(signer.privateKeyPem)));
         symlinkSync(real, path);
       },
+      // A FIFO with no writer would block a blocking open forever; it must be refused at once.
+      ...(process.platform === "win32"
+        ? []
+        : [
+            (path: string): void => {
+              execFileSync("mkfifo", [path]);
+            },
+          ]),
     ]) {
       const target = install();
       plant(join(target.runtimeRoot, OPENCODE_RUNTIME_APPROVAL_FILE));

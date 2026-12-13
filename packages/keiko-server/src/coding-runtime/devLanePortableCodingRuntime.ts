@@ -26,10 +26,12 @@ import type { PortableSidecarRuntimeVerification } from "../update-portable-side
 import {
   forgetSignedOpenCodeRuntimes,
   openCodeRuntimeVersionPin,
+  type OpenCodeRuntimeVersionPin,
 } from "./opencodeRuntimeVersions.js";
 import {
   npmLaneApprovalForPackage,
-  rememberVerifiedSignedRuntime,
+  settleSignedRuntimeAdmission,
+  type NpmLanePackageApproval,
 } from "./opencodeRuntimeAdmission.js";
 import {
   NPM_LANE_RETIRED_EXECUTABLE_TREES,
@@ -203,10 +205,15 @@ const NPM_LANE_RUNTIME_DIR = "runtime";
 export function discoverNpmLaneOpenCode(
   input: DevLaneOpenCodeDiscoveryInput,
 ): DevLaneOpenCodeDiscovery {
+  // The latest discovery decides: a version admitted earlier stays approved only while the
+  // package that carries it still verifies, so every discovery, a missing package's included,
+  // starts from the compiled pin alone.
+  forgetSignedOpenCodeRuntimes();
   const target = targetFromDiscoveryInput(input);
   if (target === undefined) return { outcome: "inactive" };
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
+  const log = input.activityLog ?? processServerLogSink();
   try {
     const packageRoot = npmLaneRuntimePackageRoot(input.env, approval.packageName);
     if (packageRoot === undefined) return { outcome: "inactive" };
@@ -217,23 +224,12 @@ export function discoverNpmLaneOpenCode(
       runtimeRoot,
       target,
       compiled: approval,
-      log: input.activityLog ?? processServerLogSink(),
+      log,
       correlationId: input.correlationId,
       diagnostics: input.diagnostics,
       trustedKeys: input.runtimeApprovalTrustedKeys,
     });
-    // The latest discovery decides: a version admitted earlier stays approved only while the
-    // package that carries it still verifies.
-    forgetSignedOpenCodeRuntimes();
-    if (admitted.signedPin !== undefined) rememberVerifiedSignedRuntime(admitted.signedPin);
-    const discovery = discoverNpmLanePackage(
-      runtimeRoot,
-      target,
-      admitted.approval,
-      input.npmLaneRetiredTrees,
-    );
-    if (discovery.outcome !== "activated") forgetSignedOpenCodeRuntimes();
-    return discovery;
+    return judgedNpmLanePackage({ runtimeRoot, target, admitted, input, log });
   } catch (error) {
     // A verification that cannot be completed (an unreadable file, a directory that changed under
     // the walk) is a refusal, and the reason it could not be completed is evidence of its own.
@@ -336,13 +332,51 @@ function npmLaneRuntimePackageRoot(
   return manifest === undefined ? undefined : realpathSync(dirname(manifest));
 }
 
+/**
+ * Judges the package by the approval it was admitted under. The verifier is handed the signed
+ * candidate pin, and the process-wide version lookup learns that pin, and the admission is recorded
+ * as admitted, only after the package verified completely; a refusal or a verification that threw
+ * settles it as refused.
+ */
+function judgedNpmLanePackage(judged: {
+  readonly runtimeRoot: string;
+  readonly target: DevLaneOpenCodeTarget;
+  readonly admitted: NpmLanePackageApproval;
+  readonly input: DevLaneOpenCodeDiscoveryInput;
+  readonly log: ServerLogSink;
+}): DevLaneOpenCodeDiscovery {
+  const { signedPin } = judged.admitted;
+  let packageVerified = false;
+  try {
+    const discovery = discoverNpmLanePackage(
+      judged.runtimeRoot,
+      judged.target,
+      judged.admitted.approval,
+      judged.input.npmLaneRetiredTrees,
+      signedPin,
+    );
+    packageVerified = discovery.outcome === "activated";
+    return discovery;
+  } finally {
+    if (signedPin !== undefined) {
+      settleSignedRuntimeAdmission({
+        log: judged.log,
+        correlationId: judged.input.correlationId,
+        pin: signedPin,
+        packageVerified,
+      });
+    }
+  }
+}
+
 function discoverNpmLanePackage(
   runtimeRoot: string,
   target: DevLaneOpenCodeTarget,
   approval: NpmLaneRuntimeApproval,
   retiredTrees?: ReadonlySet<string>,
+  signedPin?: OpenCodeRuntimeVersionPin,
 ): DevLaneOpenCodeDiscovery {
-  const selected = selectNpmLanePackage(runtimeRoot, target, approval, retiredTrees);
+  const selected = selectNpmLanePackage(runtimeRoot, target, approval, retiredTrees, signedPin);
   if (!selected.ok) return refused(selected.refusal);
   const { helper, helperPath, payload } = selected;
   // The supervisor belongs to the same coherent approval as the payload and helper it launches.
@@ -422,9 +456,16 @@ function selectNpmLanePackage(
   target: DevLaneOpenCodeTarget,
   approval: NpmLaneRuntimeApproval,
   retiredTrees?: ReadonlySet<string>,
+  signedPin?: OpenCodeRuntimeVersionPin,
 ): SelectedNpmLanePackage {
   const helperPath = join(runtimeRoot, helperRelativePath(target));
-  const payload = verifiedPayload(join(runtimeRoot, SIDECAR_NAME), target, approval, retiredTrees);
+  const payload = verifiedPayload(
+    join(runtimeRoot, SIDECAR_NAME),
+    target,
+    approval,
+    retiredTrees,
+    signedPin,
+  );
   if (!payload.ok) return { ok: false, refusal: payload.refusal };
   if (!isRegularFile(helperPath)) return { ok: false, refusal: "secure-read-helper-missing" };
   const helperMatches =
@@ -700,6 +741,7 @@ function verifiedPayload(
   target: DevLaneOpenCodeTarget,
   approved: ApprovedDevLaneSidecar,
   retiredTrees: ReadonlySet<string> = NPM_LANE_RETIRED_EXECUTABLE_TREES,
+  signedPin?: OpenCodeRuntimeVersionPin,
 ): VerifiedDevLanePayload {
   const executablePath = `payload/bin/${target === "windows-x64" ? "opencode.exe" : "opencode"}`;
   const licensePath = "payload/evidence/LICENSE";
@@ -723,7 +765,11 @@ function verifiedPayload(
   if (mismatch !== undefined) return { ok: false, refusal: mismatch };
   // The approved version selects its own producer-derived handshake identity (#3908); the raw
   // schema digest stays the catalog's, which the approvals validator pins to the same version.
-  const pin = openCodeRuntimeVersionPin(approved.upstreamVersion);
+  // A signed candidate counts only for the version it names; everything else is the lookup's.
+  const pin =
+    signedPin?.version === approved.upstreamVersion
+      ? signedPin
+      : openCodeRuntimeVersionPin(approved.upstreamVersion);
   if (pin === undefined) return { ok: false, refusal: "payload-unapproved" };
   return {
     ok: true,

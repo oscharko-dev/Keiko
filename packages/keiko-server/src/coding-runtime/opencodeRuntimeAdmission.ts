@@ -53,6 +53,7 @@ const ADMISSION_REFUSALS = [
   "target-mismatch",
   "qualification-mismatch",
   "not-newer",
+  "package-unverified",
 ] as const;
 export type OpenCodeRuntimeAdmissionRefusal = (typeof ADMISSION_REFUSALS)[number];
 
@@ -263,14 +264,19 @@ function readApprovalDocument(path: string): unknown {
   let descriptor: number;
   try {
     // No link is followed, and the bound is enforced on the bytes actually read.
-    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK keeps a FIFO or device planted under the approval's name from blocking the open;
+    // the regular-file check below then refuses it. Where a platform lacks a flag, `|` reads it as 0.
+    descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
   try {
-    if (!fstatSync(descriptor).isFile())
-      throw new TypeError("runtime approval is not a regular file");
+    const stat = fstatSync(descriptor);
+    if (!stat.isFile()) throw new TypeError("runtime approval is not a regular file");
+    if (stat.size > OPENCODE_RUNTIME_APPROVAL_MAX_BYTES) {
+      throw new TypeError("runtime approval exceeds its bound");
+    }
     const buffer = Buffer.alloc(OPENCODE_RUNTIME_APPROVAL_MAX_BYTES + 1);
     const length = readSync(descriptor, buffer, 0, buffer.length, 0);
     if (length > OPENCODE_RUNTIME_APPROVAL_MAX_BYTES) {
@@ -335,8 +341,8 @@ export interface NpmLanePackageApproval {
  * one. A signed approval that holds replaces only the OpenCode identity (version, payload, license,
  * SBOM, raw schema) and keeps every compiled helper pin; one that does not hold is logged and the
  * compiled approval stays, so the package is judged exactly as before. The signed pin is returned,
- * not remembered: only a package whose bytes then verify may make its version approved
- * ({@link rememberVerifiedSignedRuntime}).
+ * not remembered and not yet recorded as admitted: only a package whose bytes then verify may make
+ * its version approved ({@link settleSignedRuntimeAdmission}).
  */
 export function npmLaneApprovalForPackage(
   input: OpenCodeRuntimeAdmissionInput,
@@ -353,7 +359,6 @@ export function npmLaneApprovalForPackage(
   }
   const { body } = verified;
   const compiledPin = openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION);
-  recordAdmission(input.log, input.correlationId, undefined);
   return {
     approval: {
       ...input.compiled,
@@ -376,7 +381,21 @@ export function npmLaneApprovalForPackage(
   };
 }
 
-/** Makes a signed version approved once the package carrying it verified completely. */
-export function rememberVerifiedSignedRuntime(pin: OpenCodeRuntimeVersionPin): void {
-  rememberSignedOpenCodeRuntime(pin, OPENCODE_PINNED_VERSION);
+/**
+ * Settles a signed admission once the package that carries it was judged: only a package whose
+ * bytes verified makes its version approved and is recorded as admitted; any other outcome, a
+ * verification that threw included, is recorded as refused and approves nothing.
+ */
+export function settleSignedRuntimeAdmission(input: {
+  readonly log: ServerLogSink;
+  readonly correlationId?: string | undefined;
+  readonly pin: OpenCodeRuntimeVersionPin;
+  readonly packageVerified: boolean;
+}): void {
+  if (input.packageVerified) rememberSignedOpenCodeRuntime(input.pin, OPENCODE_PINNED_VERSION);
+  recordAdmission(
+    input.log,
+    input.correlationId,
+    input.packageVerified ? undefined : "package-unverified",
+  );
 }
