@@ -40,6 +40,16 @@ export function PacedText({ text, leadIn, running, onRead }: PacedTextProps): Re
       window.clearTimeout(timer);
     };
   }, [running, ended, position, leadInMs, onRead]);
+  return <MarkedWords words={words} position={position} />;
+}
+
+function MarkedWords({
+  words,
+  position,
+}: {
+  readonly words: readonly string[];
+  readonly position: number;
+}): ReactNode {
   return (
     <p className={styles.cmpText}>
       <span className={styles.cmpRead}>{words.slice(0, position).join(" ")}</span>{" "}
@@ -47,4 +57,23 @@ export function PacedText({ text, leadIn, running, onRead }: PacedTextProps): Re
       {words.slice(position + 1).join(" ")}
     </p>
   );
+}
+
+/**
+ * Shows `text` with the word the voice has come to, at `progress` (0 to 1) of everything it says.
+ * That is `text` at the end of `spoken`, which also names the step before it.
+ */
+export function SpokenText({
+  text,
+  spoken,
+  progress,
+}: {
+  readonly text: string;
+  readonly spoken: string;
+  readonly progress: number;
+}): ReactNode {
+  const words = wordsOf(text);
+  const total = wordsOf(spoken).length;
+  const position = Math.floor(progress * total) - (total - words.length);
+  return <MarkedWords words={words} position={Math.max(0, position)} />;
 }

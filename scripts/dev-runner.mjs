@@ -1050,6 +1050,7 @@ export function normalizeUpstreamLocation(
 //   `style-src 'self' 'unsafe-inline'` — Fast Refresh writes style tags for CSS module updates.
 //   `connect-src 'self' ws: wss:` — the HMR web socket used to signal a rebuild.
 //   `img-src 'self' data: blob:` — Studio and Fast Refresh both source images from data: URIs.
+//   `media-src 'self' blob:` — production's own directive: spoken text plays from an object URL.
 // Every other production directive (`default-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`,
 // `base-uri 'self'`, `form-action 'self'`) is kept unchanged.
 const DEV_SECURITY_HEADERS = Object.freeze({
@@ -1059,6 +1060,7 @@ const DEV_SECURITY_HEADERS = Object.freeze({
     "style-src 'self' 'unsafe-inline'; " +
     "connect-src 'self' ws: wss:; " +
     "img-src 'self' data: blob:; " +
+    "media-src 'self' blob:; " +
     "font-src 'self' data:; " +
     "object-src 'none'; " +
     "base-uri 'self'; " +

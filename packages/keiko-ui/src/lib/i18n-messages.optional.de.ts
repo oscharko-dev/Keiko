@@ -7557,6 +7557,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "help.orb.state.listening": "Keiko hört zu",
   "help.orb.state.thinking": "Keiko überlegt",
   "help.orb.state.speaking": "Keiko spricht",
+  "help.orb.greeting":
+    "Hallo, ich bin Keiko. Ich lese dir diese Anleitung vor. Frag mich einfach, wenn du etwas wissen willst.",
+  "help.orb.voice.failed":
+    "Die Sprachausgabe hat nicht geklappt. Keiko zeigt dir die Anleitung als Text.",
+  "help.orb.mic.start": "Mit Keiko sprechen",
+  "help.orb.mic.stop": "Mikrofon ausschalten",
+  "help.orb.mic.denied":
+    "Keiko darf das Mikrofon nicht benutzen. Erlaube es im Browser oder tippe deine Frage ein.",
+  "help.orb.mic.failed":
+    "Das Mikrofon hat nicht funktioniert. Versuch es noch einmal oder tippe deine Frage ein.",
   "help.orb.introduction": "Einleitung",
   "help.orb.step": "Schritt {number} von {count}",
   "help.orb.ready": "Starte das Vorlesen, um die Anleitung Schritt für Schritt durchzugehen.",

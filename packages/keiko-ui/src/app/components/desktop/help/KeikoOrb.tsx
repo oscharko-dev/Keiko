@@ -1,7 +1,9 @@
 import type { ReactNode, Ref } from "react";
+import { KeikoAvatar } from "./KeikoAvatar";
+import type { KeikoPresence } from "./keikoGestures";
 import styles from "./KeikoOrb.module.css";
 
-/** What Keiko is doing; every state has its own motion, and the panel names it in words. */
+/** What Keiko is doing; he moves to fit it, and the panel names it in words. */
 export type KeikoOrbState = "idle" | "reading" | "listening" | "thinking" | "speaking";
 
 function OrbSphere(): ReactNode {
@@ -13,28 +15,22 @@ function OrbSphere(): ReactNode {
   );
 }
 
-/** The large Keiko orb in the workspace. Decorative: its panel carries the state as text. */
+/** Keiko himself, standing on his panel. Decorative: the panel carries the state as text. */
 export function KeikoOrb({
-  state,
+  presence,
   orbRef,
 }: {
-  readonly state: KeikoOrbState;
+  readonly presence: KeikoPresence;
   readonly orbRef: Ref<HTMLDivElement>;
 }): ReactNode {
   return (
-    <div ref={orbRef} className={styles.cmpOrb} data-orb-state={state} aria-hidden="true">
-      <div className={styles.cmpFloat}>
-        <span className={styles.cmpRing} />
-        <span className={styles.cmpRing} />
-        <span className={styles.cmpRing} />
-        <OrbSphere />
-        <span className={styles.cmpSpark} />
-      </div>
+    <div ref={orbRef} className={styles.cmpOrb} data-orb-state={presence.state} aria-hidden="true">
+      <KeikoAvatar presence={presence} />
     </div>
   );
 }
 
-/** The small orb inside the button; its place stays empty while the orb is out in the workspace. */
+/** The small orb inside the button; its place stays empty while Keiko is out in the workspace. */
 export function MiniOrb({
   away,
   orbRef,
