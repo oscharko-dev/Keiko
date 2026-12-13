@@ -1,4 +1,10 @@
 import { describe, expect, it } from "vitest";
+
+import {
+  LINEAR_RATIO_MAX,
+  measureScaling,
+  scalingRatio,
+} from "../../../tests/support/property-testing.js";
 import type { KnownFact } from "./fact-relation.js";
 import {
   decisionRestatedBy,
@@ -110,6 +116,25 @@ describe("decisionStatedBefore", () => {
     expect(decisionStatedBefore([short], "Well, I chose oak, finally.")).toBe(short);
   });
 
+  it.each([
+    [cork, "I chose cork for the walls (samples are in the shed)."],
+    [kork, "Ich wähle Kork für die Wände (die Muster liegen im Schuppen)."],
+    [cork, "I chose cork for the walls [see the photo]."],
+  ])("finds the decision beside a bracketed aside that makes no choice (%#)", (known, previous) => {
+    expect(decisionStatedBefore([known], previous)).toBe(known);
+  });
+
+  it("reads a long message without brackets in linear time", () => {
+    const scaling = measureScaling({
+      build: (size) => `I chose cork for the walls. ${"and the shed is quiet ".repeat(size / 22)}`,
+      run: (text) => decisionStatedBefore([cork], text),
+      size: 2_000,
+      maximumSize: 2_000,
+    });
+    expect(scaling.measurable, JSON.stringify(scaling)).toBe(true);
+    expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+  });
+
   it("finds a decision by the words it was learned from when its wording differs", () => {
     const learned: KnownFact = {
       id: "m6",
@@ -156,12 +181,19 @@ describe("decisionStatedBefore", () => {
     [
       "a second own choice in brackets",
       [cork],
-      "I chose cork for the walls (I took oak for the floor).",
+      "I chose cork for the walls (I picked oak for the floor).",
     ],
     [
       "a second German choice in brackets",
       [kork],
       "Ich wähle Kork für die Wände (und Eiche für den Boden).",
+    ],
+    ["a second option in brackets", [cork], "I chose cork for the walls (oak for the floor)."],
+    ["a German option in brackets", [kork], "Ich wähle Kork für die Wände (Eiche für den Boden)."],
+    [
+      "a second choice after an unclosed bracket",
+      [cork],
+      "I chose cork for the walls (note [I picked oak for the floor].",
     ],
     [
       "two options one verb chose, one learned",
@@ -209,6 +241,11 @@ describe("restatesDecision", () => {
     ["Ich behalte Kreuzungen", "Ich habe mich für Kreuzungen entschieden"],
     ["Ich behalte Kork", kork],
     ["I keep the review interval", interval],
+    ["I keep the review interval", "I decided to set the review interval at two weeks"],
+    [
+      "Ich behalte das Intervall",
+      "Ich habe entschieden, das Intervall auf die bisherigen zwei Wochen zu setzen",
+    ],
     ["I still keep the review interval at two weeks", interval],
     ["I decided to set the review interval to two weeks", interval],
     ["Ich behalte das Review-Intervall", intervall],
@@ -258,6 +295,9 @@ describe("restatesDecision", () => {
     ["I keep cork", "I decided to ban cork for the walls"],
     ["I keep automatic updates", "I decided to disable automatic updates"],
     ["I keep the review interval", "I decided to remove the review interval"],
+    ["I keep the notes", "I decided to put the notes at home"],
+    ["I keep the notes", "I decided to put the notes at home, in the shed, about three times"],
+    ["Ich behalte die Notizen", "Ich habe entschieden, die Notizen auf dem Tablet zu lassen"],
     ["Ich behalte Kork", "Ich habe entschieden, Kork zu verbieten"],
     ["I keep the review interval short", interval],
     ["I don't keep the review interval", interval],

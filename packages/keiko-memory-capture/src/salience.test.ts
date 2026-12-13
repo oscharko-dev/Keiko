@@ -2652,6 +2652,32 @@ describe("a decision whose reason follows as a sentence of its own (#4684)", () 
   });
 
   it.each([
+    [
+      "I chose cork for the walls (samples are in the shed). Because it absorbs noise.",
+      "it absorbs noise",
+    ],
+    [
+      "Ich wähle Kork für die Wände (die Muster liegen im Schuppen). Weil er Geräusche schluckt.",
+      "er Geräusche schluckt",
+    ],
+  ])(
+    "keeps the reason beside a bracketed aside that makes no choice (%j)",
+    async (text, reason) => {
+      const said = text.slice(0, text.indexOf(" ("));
+      const outcomes = await learn(text, [fact(said, said, { type: "decision" })]);
+      const decision = candidates(outcomes).find((outcome) => outcome.proposal.type === "decision");
+      expect(decision?.proposal.body.startsWith(said)).toBe(true);
+      expect(decision?.proposal.payload).toEqual({
+        kind: "key-value",
+        entries: [
+          { key: "decision", value: decision?.proposal.body },
+          { key: "reason", value: reason },
+        ],
+      });
+    },
+  );
+
+  it.each([
     "I chose cork for the walls. Because I don't want it.",
     "I chose cork for the walls. Because my wife likes it.",
     "I chose cork for the walls. I use Vim because it is fast.",

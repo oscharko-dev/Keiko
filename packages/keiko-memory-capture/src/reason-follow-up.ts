@@ -320,10 +320,49 @@ function statesFact(text: string, fact: KnownFact): boolean {
   return anchorsOf(fact).some((anchor) => statesWhole(text, anchor));
 }
 
-// A bracket sets off an aside like a comma does, so a choice inside it is counted: "I chose cork for
-// the walls (and oak for the floor)".
+// A bracket sets off an aside. It counts as a choice of its own only when it makes one ("I chose cork
+// for the walls (I picked oak for the floor)") or adds an option ("(and oak for the floor)"); any
+// other aside ("(samples are in the shed)") names no choice and is left out. One pass over the text.
+const BRACKET_CLOSES: ReadonlyMap<string, string> = new Map([
+  ["(", ")"],
+  ["[", "]"],
+]);
+const OPTION_COORDINATORS = wordSet("and or und oder sowie");
+// "(oak for the floor)": a short phrase that gives an option its purpose, as "cork for the walls".
+const PURPOSE_WORDS = wordSet("for für");
+const PURPOSE_REACH = 3;
+
+// A bracket stays a part of the text when it may name another option. Reading an aside as one
+// keeps a reason from being tied to the wrong choice, so a doubtful bracket counts.
+function namesOption(content: string): boolean {
+  const words = wordsOf(content);
+  return (
+    OPTION_COORDINATORS.has(words[0] ?? "") ||
+    words.slice(1, PURPOSE_REACH + 1).some((word) => PURPOSE_WORDS.has(word)) ||
+    statesChoice(content)
+  );
+}
+
+function bracketContent(content: string): string {
+  return namesOption(content) ? ` , ${content} , ` : " ";
+}
+
 export function withoutBrackets(text: string): string {
-  return ["(", ")", "[", "]"].reduce((plain, bracket) => plain.replaceAll(bracket, " , "), text);
+  let plain = "";
+  let from = 0;
+  let at = 0;
+  while (at < text.length) {
+    const close = BRACKET_CLOSES.get(text.charAt(at));
+    const end = close === undefined ? -1 : text.indexOf(close, at + 1);
+    if (end < 0) {
+      at += 1;
+    } else {
+      plain += text.slice(from, at) + bracketContent(text.slice(at + 1, end));
+      from = end + 1;
+      at = from;
+    }
+  }
+  return plain + text.slice(from);
 }
 
 // The parts of a message in which a choice may stand: its sentences, split where a further choice
@@ -415,11 +454,17 @@ function framedPositions(words: readonly string[]): ReadonlySet<number> {
 
 // A decision that gives something a value: "set the review interval to two weeks", "das
 // Intervall auf zwei Wochen zu setzen". It is recognised by its action, one that gives a value,
-// together with the "to" or "auf" that names that value; only there does the action say nothing
+// together with the "to", "at" or "auf" that names that value; only there does the action say nothing
 // beyond the value, so "I keep the review interval" may restate it. "remove notes tied to the
 // trip", "die Notizen auf dem Tablet zu löschen", "ban cork" or "disable automatic updates" keep
 // their action, and a restatement must repeat it.
-const VALUE_JOINS = wordSet("to auf");
+const VALUE_JOINS = wordSet("to at auf");
+// A value names an amount: "auf die bisherigen zwei Wochen", "auf 14 Tage".
+const NUMBER_WORDS = wordSet(
+  "one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty hundred",
+  "eins ein zwei drei vier fünf sechs sieben acht neun zehn elf zwölf fünfzehn zwanzig dreißig",
+  "hundert halb halbe doppelt",
+);
 const VALUE_ACTIONS = wordSet(
   "set change switch move raise lower increase decrease reduce limit cap adjust update put fix",
   "setzen stellen einstellen umstellen ändern erhöhen senken reduzieren begrenzen festlegen",
@@ -435,10 +480,22 @@ function framedActions(words: readonly string[], framed: ReadonlySet<number>): r
   });
 }
 
-// "auf" before an article names a place, not a value: "Kork auf den Wänden".
+// The amount stands within a few words of its join: "auf die bisherigen zwei Wochen".
+const AMOUNT_REACH = 3;
+
+function namesAmount(words: readonly string[], join: number): boolean {
+  return words
+    .slice(join + 1, join + 1 + AMOUNT_REACH)
+    .some((word) => NUMBER_WORDS.has(word) || /\p{N}/u.test(word));
+}
+
+// "to" names a value. "at" names one only before an amount ("at two weeks", not "at home"), and so
+// does "auf" before an article ("auf die bisherigen zwei Wochen", not "auf dem Tablet").
 function namesValue(words: readonly string[], index: number): boolean {
   const word = words[index] ?? "";
-  return VALUE_JOINS.has(word) && !(word === "auf" && ARTICLES.has(words[index + 1] ?? ""));
+  if (!VALUE_JOINS.has(word)) return false;
+  const placeLike = word === "at" || (word === "auf" && ARTICLES.has(words[index + 1] ?? ""));
+  return !placeLike || namesAmount(words, index);
 }
 
 function assignsValue(words: readonly string[], framed: ReadonlySet<number>): boolean {
