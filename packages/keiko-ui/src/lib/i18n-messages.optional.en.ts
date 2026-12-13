@@ -3898,7 +3898,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.confirm.branchSwitch.action": "Switch branch",
   "gitClientWindow.confirm.pull.title": "Confirm pull",
   "gitClientWindow.confirm.pull.body":
-    "Pull remote changes into the working tree? Open editor buffers will be reconciled after Git succeeds.",
+    "Pull changes from {upstream} into {branch}? Open editor buffers will be reconciled after Git succeeds.",
   "gitClientWindow.confirm.pull.action": "Pull changes",
   "gitClientWindow.confirm.cancel": "Cancel",
   "gitClientWindow.branch.createdPendingSwitch":
