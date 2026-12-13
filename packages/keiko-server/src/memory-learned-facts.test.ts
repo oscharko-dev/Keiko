@@ -1116,6 +1116,43 @@ describe("what a pronoun and a team's decision become", () => {
     expect(liveBodies(vault, ctx)).toEqual([body]);
   });
 
+  it("adds a reason given in the next message to the decision it explains (#4697)", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const decided = "Ich nehme Kork für den Boden";
+    await say(vault, ctx, `${decided}.`, [
+      {
+        body: decided,
+        type: "decision",
+        decision: { status: "chosen", option: "Kork", reason: null },
+      },
+    ]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    expect(first?.payload).toBeUndefined();
+
+    await say(vault, ctx, "Weil Kork leiser ist.", [
+      {
+        body: decided,
+        evidence: "Weil Kork leiser ist",
+        type: "decision",
+        relation: "update",
+        related: 1,
+        decision: { status: "chosen", option: "Kork", reason: "Kork leiser ist" },
+      },
+    ]);
+
+    const [record, ...rest] = recordsWith(vault, ctx, "accepted");
+    expect(rest).toEqual([]);
+    expect(record?.body).toBe(decided);
+    expect(record?.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: decided },
+        { key: "reason", value: "Kork leiser ist" },
+      ],
+    });
+  });
+
   it("stores a team's decision in the project", async () => {
     const vault = makeVault();
     const ctx = context();

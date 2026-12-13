@@ -148,6 +148,14 @@ interface KnownFactSnapshot {
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
 }
 
+// A learned decision's stored reason, so a reason the person gives later is added only once.
+function storedReason(record: MemoryRecord): { readonly reason?: string } {
+  const payload = record.payload;
+  if (payload?.kind !== "key-value") return {};
+  const reason = payload.entries.find((entry) => entry.key === "reason")?.value;
+  return reason === undefined ? {} : { reason };
+}
+
 function gatherKnownFacts(
   vault: MemoryVaultStore,
   context: ConversationMemoryRuntimeContext,
@@ -169,6 +177,8 @@ function gatherKnownFacts(
         // Only what Keiko learned, in the person's own scope, gives way to what it learns next.
         fixed: record.provenance.evidenceSpan === undefined || record.scope.kind !== "user",
         scopeKind: record.scope.kind,
+        type: record.type,
+        ...storedReason(record),
         ...(record.validity.validUntil === undefined
           ? {}
           : { validUntil: record.validity.validUntil }),

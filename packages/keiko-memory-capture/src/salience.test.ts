@@ -115,8 +115,8 @@ describe("SALIENCE_SYSTEM_PROMPT", () => {
     expect(SALIENCE_SYSTEM_PROMPT).toContain("anything the assistant said");
     expect(SALIENCE_SYSTEM_PROMPT).not.toContain("LIBERALLY");
     // A deliberate design change (#4697, ADR-0146): the decision classification grew the prompt
-    // from about 990 to 1377 characters; the bound keeps a small margin above that.
-    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(1400);
+    // from about 990 to 1470 characters; the bound keeps a small margin above that.
+    expect(SALIENCE_SYSTEM_PROMPT.length).toBeLessThan(1500);
   });
 
   it("offers the labels that mark a fact standing, so the model can emit them (#4228)", () => {
@@ -1197,5 +1197,84 @@ describe("a decision learned from the model's verified classification", () => {
       await learn("Ich mag Tabellen.", [fact("Mag Tabellen", "Ich mag Tabellen")]),
     );
     expect(learned?.proposal.type).toBe("preference");
+  });
+});
+
+// A reason given later for a decision Keiko learned before (#4697): the model names the decision by
+// number, quotes its option from it and the reason from this message; capture verifies both.
+describe("a reason for a decision Keiko learned before", () => {
+  const stored = "Ich nehme Kork für den Boden";
+  const later = "Weil Kork leiser ist.";
+  const knownDecision = [{ id: "d-1", body: stored, type: "decision" as const }];
+
+  function reasonItem(overrides: object = {}): object {
+    return fact(stored, "Weil Kork leiser ist", {
+      type: "decision",
+      relation: "update",
+      related: 1,
+      ...chose("Kork", "Kork leiser ist"),
+      ...overrides,
+    });
+  }
+
+  it("replaces the decision with one that carries the reason, in its stored words", async () => {
+    const [learned] = await learn(later, [reasonItem()], { knownFacts: knownDecision });
+    expect(learned).toMatchObject({
+      kind: "candidate",
+      relation: { kind: "supersede", memoryId: "d-1", basis: "details-added" },
+    });
+    const proposal = learned?.kind === "candidate" ? learned.proposal : undefined;
+    expect(proposal?.body).toBe(stored);
+    expect(proposal?.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: stored },
+        { key: "reason", value: "Kork leiser ist" },
+      ],
+    });
+  });
+
+  it("only confirms a decision that already holds that reason", async () => {
+    const [learned] = await learn(later, [reasonItem()], {
+      knownFacts: [{ ...knownDecision[0], id: "d-1", reason: "Kork leiser ist" }],
+    });
+    expect(learned).toMatchObject({ kind: "confirmation", memoryId: "d-1" });
+  });
+
+  it.each([
+    ["an invented reason", chose("Kork", "Kork billiger ist")],
+    ["a reason taken back", { decision: { status: "retracted", option: "Kork", reason: null } }],
+  ])("changes nothing for %s", async (_, overrides) => {
+    const outcomes = await learn(later, [reasonItem(overrides)], { knownFacts: knownDecision });
+    expect(candidates(outcomes)).toEqual([]);
+  });
+
+  it("changes nothing when the words giving the reason are not the person's", async () => {
+    const outcomes = await learn(later, [reasonItem({ evidence: "Weil Kork billiger ist" })], {
+      knownFacts: knownDecision,
+    });
+    expect(candidates(outcomes)).toEqual([]);
+  });
+
+  it("never replaces a decision Keiko may not change", async () => {
+    const outcomes = await learn(later, [reasonItem()], {
+      knownFacts: [{ ...knownDecision[0], id: "d-1", fixed: true }],
+    });
+    expect(
+      outcomes.filter(
+        (outcome) => outcome.kind === "candidate" && outcome.relation.kind === "supersede",
+      ),
+    ).toEqual([]);
+  });
+
+  it("never adds a reason to a known fact that is no decision", async () => {
+    const outcomes = await learn(later, [reasonItem()], {
+      knownFacts: [{ id: "d-1", body: stored, type: "preference" }],
+    });
+    expect(
+      outcomes.filter(
+        (outcome) => outcome.kind === "candidate" && outcome.relation.kind === "supersede",
+      ),
+    ).toEqual([]);
   });
 });
