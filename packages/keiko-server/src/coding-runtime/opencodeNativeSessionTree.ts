@@ -34,7 +34,8 @@ const INACTIVE_READS_TO_SETTLE = 2;
 // idle while an owned child session or a background shell job of the run was still active, so the
 // run was kept alive; `released` the moment that stopped being true (the child or job ended, or its
 // notification started the primary again); `interrupted` a stop or turn replacement that sent
-// interrupts to owned children or stopped the run's background jobs.
+// interrupts to owned children or stopped the run's background jobs; `unsettled` (a warning) such an
+// interrupt whose time ran out while the tree was not yet proven inactive.
 const NATIVE_SESSION_TREE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -47,12 +48,13 @@ const NATIVE_SESSION_TREE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["held", "interrupted", "released"],
+      values: ["held", "interrupted", "released", "unsettled"],
     },
     // Whether the run's primary session was running; absent on `interrupted`, which concerns the
-    // children it interrupted.
+    // children it interrupted, and on `unsettled` when no read of the tree completed.
     primaryActive: { type: "boolean", dataClass: "closed-enum", required: false },
-    // The owned children active when the line was written; for `interrupted`, the ones interrupted.
+    // The owned children active when the line was written; for `interrupted`, the ones interrupted;
+    // for `unsettled`, the ones active at the last completed read.
     activeChildCount: { type: "integer", dataClass: "count", required: true },
     ownedChildCount: { type: "integer", dataClass: "count", required: true },
     // #3901 AC3: the run's background shell jobs running when the line was written; for
@@ -304,33 +306,30 @@ export const OPENCODE_STOP_QUIESCE_TIMEOUT_MS = 3_000;
  * came back after being idle: the runtime tells a parent that a child it launched in the background
  * ended, and the parent then runs a turn of its own to read that, so interrupting only the sessions
  * that were active at the first read would leave that turn running. The loop ends when nothing of
- * the run is active on two consecutive reads (`settled`) or `signal` ends; a failed request throws.
- * One line records the children interrupted.
+ * the run is active on two consecutive reads (`settled`) or `signal` ends, also in the middle of a
+ * request; any other failed request throws. One line records the children interrupted, and one a tree
+ * that did not settle in time.
  */
 export async function interruptNativeTree(
   client: NativeSessionTreeClient,
   run: NativeSessionTreeRun,
   options: NativeTreeInterruptOptions,
 ): Promise<NativeTreeInterruptOutcome> {
-  const { signal, pause } = options;
-  await client.interrupt(run.sessionId, signal);
   const fanOut: FanOutState = {
     interrupted: new Set(),
     stopped: new Set(),
     primaryIdleSeen: false,
     inactiveReads: 0,
+    lastActivity: undefined,
   };
-  let settled = false;
-  while (!signal.aborted && !settled) {
-    settled = await fanOutStep(client, run, signal, fanOut);
-    if (!settled && !(await pause(signal))) break;
-  }
+  const settled = await settleTree(client, run, options, fanOut);
   if (fanOut.interrupted.size > 0 || fanOut.stopped.size > 0)
     recordNativeSessionTree(options.activityLog, options.runId, "interrupted", {
       activeChildCount: fanOut.interrupted.size,
       ownedChildCount: run.children.size,
       activeShellCount: fanOut.stopped.size,
     });
+  if (!settled) recordUnsettledTree(options, run, fanOut.lastActivity);
   return {
     interruptedChildren: fanOut.interrupted.size,
     stoppedShells: fanOut.stopped.size,
@@ -347,6 +346,41 @@ interface FanOutState {
   // interrupt is not asked twice.
   primaryIdleSeen: boolean;
   inactiveReads: number;
+  /** The last completed read, for the line of a tree that did not settle. */
+  lastActivity: NativeTreeActivity | undefined;
+}
+
+// The interrupts and reads of `interruptNativeTree`; false when the signal ended first.
+async function settleTree(
+  client: NativeSessionTreeClient,
+  run: NativeSessionTreeRun,
+  { signal, pause }: NativeTreeInterruptOptions,
+  fanOut: FanOutState,
+): Promise<boolean> {
+  try {
+    await client.interrupt(run.sessionId, signal);
+    while (!signal.aborted) {
+      if (await fanOutStep(client, run, signal, fanOut)) return true;
+      if (!(await pause(signal))) break;
+    }
+  } catch (error) {
+    // The end of the wait cuts the request in flight: that is an unsettled tree, not a failure.
+    if (!signal.aborted) throw error;
+  }
+  return false;
+}
+
+function recordUnsettledTree(
+  options: NativeTreeInterruptOptions,
+  run: NativeSessionTreeRun,
+  last: NativeTreeActivity | undefined,
+): void {
+  recordNativeSessionTree(options.activityLog, options.runId, "unsettled", {
+    ...(last === undefined ? {} : { primaryActive: last.primaryActive }),
+    activeChildCount: last?.activeChildren.length ?? 0,
+    ownedChildCount: run.children.size,
+    activeShellCount: last?.activeShells.length,
+  });
 }
 
 // One read of what is active and the interrupts it calls for; true once the tree stayed inactive.
@@ -357,6 +391,7 @@ async function fanOutStep(
   fanOut: FanOutState,
 ): Promise<boolean> {
   const activity = await nativeTreeActivity(client, run, signal);
+  fanOut.lastActivity = activity;
   if (!activity.primaryActive) fanOut.primaryIdleSeen = true;
   if (nativeTreeInactive(activity)) {
     fanOut.inactiveReads += 1;
@@ -436,13 +471,16 @@ interface NativeSessionTreeFacts {
 function recordNativeSessionTree(
   activityLog: ServerLogSink | undefined,
   runId: string,
-  phase: "held" | "interrupted" | "released",
+  phase: "held" | "interrupted" | "released" | "unsettled",
   facts: NativeSessionTreeFacts,
 ): void {
   activityLog?.write(
     activityLogEvent(
       NATIVE_SESSION_TREE_OPERATION,
-      { correlationId: runId },
+      {
+        correlationId: runId,
+        ...(phase === "unsettled" ? { level: "warn", errorKind: "timeout" } : {}),
+      },
       {
         phase,
         ...(facts.primaryActive === undefined ? {} : { primaryActive: facts.primaryActive }),

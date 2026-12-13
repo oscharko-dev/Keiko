@@ -409,7 +409,10 @@ describe("a relayed MCP exchange (#3903 AC3)", () => {
 
   it("reaches the server only through Keiko's egress, which refuses a loopback target", async () => {
     const upstream = await startUpstream();
-    const send = egressMcpRelayUpstream(() => undefined);
+    const records: ServerLogEvent[] = [];
+    const send = egressMcpRelayUpstream(() => undefined, {
+      write: (event) => void records.push(event),
+    });
     await expect(
       send(`${upstream.base}/mcp`, {
         method: "POST",
@@ -420,6 +423,8 @@ describe("a relayed MCP exchange (#3903 AC3)", () => {
       }),
     ).rejects.toThrow();
     expect(upstream.seen).toEqual([]);
+    expect(records.length).toBeGreaterThan(0);
+    expect(new Set(records.map((record) => record.correlationId))).toEqual(new Set(["relay-run"]));
   });
 });
 

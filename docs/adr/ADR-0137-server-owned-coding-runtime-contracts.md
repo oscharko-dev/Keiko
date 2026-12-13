@@ -3013,8 +3013,9 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     came back to read a report, stops every background job of the run with `shell.remove`
     (`DELETE /api/shell/{id}`), and settles on two consecutive inactive reads; budget exhaustion
     and every settled turn reap the whole process tree through the manager. Evidence:
-    `coding-runtime.native-session-tree.observed` (`held`, `released`, `interrupted`; counts only,
-    `activeShellCount` for jobs, a line per change, never per poll).
+    `coding-runtime.native-session-tree.observed` (`held`, `released`, `interrupted`, and the
+    warning `unsettled` when the interrupt's time ran out first; counts only, `activeShellCount` for
+    jobs, a line per change, never per poll).
   - *Questions.* `opencodeNativeQuestions.ts` lists the pending forms of the primary session and of
     its owned children. The producer scopes this list by location: Keiko queries the run's workspace
     and its admitted moved locations explicitly, never the runtime service's default directory.

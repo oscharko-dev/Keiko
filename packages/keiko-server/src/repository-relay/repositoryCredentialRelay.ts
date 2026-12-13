@@ -48,7 +48,6 @@ import {
   type RepositoryCredential,
   type RepositoryEcosystem,
 } from "./repositoryRelayTargets.js";
-import { processServerLogSink } from "../process-log-sink.js";
 
 /**
  * Repository credentials of a native coding run, kept out of the run (#4522). A run builds a Maven
@@ -205,6 +204,7 @@ export type RepositoryRelayUpstream = (
  */
 export function egressRepositoryRelayUpstream(
   egress: () => OutboundHttpEgressConfig | undefined,
+  log: ServerLogSink,
 ): RepositoryRelayUpstream {
   return (url, request) =>
     gatewayFetch(url, {
@@ -221,7 +221,7 @@ export function egressRepositoryRelayUpstream(
       // The ceiling; the relay's own watchdog ends an upstream that goes quiet long before it.
       timeoutMs: REPOSITORY_RELAY_UPSTREAM_TOTAL_MS,
       signal: request.signal,
-      log: processServerLogSink(),
+      log,
       logContext: { correlationId: request.correlationId },
     });
 }

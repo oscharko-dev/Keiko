@@ -5454,8 +5454,9 @@ function mcpRelayDeps(args: UiHandlerDepsAssemblyArgs): Pick<UiHandlerDeps, "mcp
   return {
     mcpRelay: {
       relay: args.mcpCredentialRelay,
-      upstream: egressMcpRelayUpstream(() =>
-        resolveOutboundHttpEgressConfig(undefined, args.options.env),
+      upstream: egressMcpRelayUpstream(
+        () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+        args.options.activityLog ?? processServerLogSink(),
       ),
     },
   };
@@ -5470,8 +5471,9 @@ function repositoryRelayDeps(
   return {
     repositoryRelay: {
       relay: args.repositoryCredentialRelay,
-      upstream: egressRepositoryRelayUpstream(() =>
-        resolveOutboundHttpEgressConfig(undefined, args.options.env),
+      upstream: egressRepositoryRelayUpstream(
+        () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+        args.options.activityLog ?? processServerLogSink(),
       ),
     },
   };

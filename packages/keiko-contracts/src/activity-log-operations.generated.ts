@@ -14206,7 +14206,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["held", "interrupted", "released"],
+        values: ["held", "interrupted", "released", "unsettled"],
       },
       primaryActive: {
         type: "boolean",

@@ -798,6 +798,8 @@ interface StartBridgeControl {
   readonly pluginEntries?: (launch: RuntimeSupervisorLaunchRequest | undefined) => unknown[];
   readonly canSpawnRuntime?: (request: Parameters<CodingRuntimeManager["start"]>[0]) => boolean;
   readonly onSpawn?: (() => void) | undefined;
+  /** Called when the runtime's process tree is first told to end. */
+  readonly onTreeSignal?: (() => void) | undefined;
   readonly stdinLifetime?: {
     readonly supports: true;
     readonly launches: RuntimeSupervisorLaunchRequest[];
@@ -1470,7 +1472,7 @@ async function startBridgeFixture(
           onTreeExit: (): void => undefined,
         };
       },
-      signalTree: (): void => undefined,
+      signalTree: (): void => control?.onTreeSignal?.(),
       waitForCompleteTreeExit: (): Promise<true> => {
         stderr.end();
         return Promise.resolve(true);
@@ -3541,8 +3543,22 @@ describe("private OpenCode run control", () => {
         ...Array.from({ length: 2_000 }, () => ({ ses_tool: { type: "busy" } })),
       ] as unknown[],
     };
-    const fixture = await startBridgeFixture(facade, undefined, { runControl });
+    const activityLog = createBufferedServerLogSink();
+    const order: string[] = [];
+    const fixture = await startBridgeFixture(facade, undefined, {
+      runControl,
+      activityLog,
+      onTreeSignal: () => void order.push("process-ended"),
+      historyResponseFactory: () =>
+        Promise.resolve(v2Envelope(completedTurnHistory().slice(0, 1).reverse())),
+    });
     try {
+      await expect(
+        fixture.runtime.runPort.submitTask(FIXTURE_RUN_ID, "a task that never settles"),
+      ).resolves.toBe(true);
+      const waiting = fixture.runtime.runPort
+        .waitForTerminal(FIXTURE_RUN_ID, new AbortController().signal)
+        .then(() => order.push("wait-released"));
       const unread = runControl.statusResponses.length;
       const timeouts = vi.spyOn(AbortSignal, "timeout");
       await expect(fixture.runtime.manager.stop(FIXTURE_RUN_ID)).resolves.toMatchObject({
@@ -3551,6 +3567,16 @@ describe("private OpenCode run control", () => {
       // It kept asking while the turn was busy, then gave up: the stop above resolved all the same.
       expect(runControl.statusResponses.length).toBeLessThan(unread - 1);
       expect(timeouts).toHaveBeenCalledWith(OPENCODE_STOP_QUIESCE_TIMEOUT_MS);
+      await waiting;
+      expect(order.slice(0, 2)).toEqual(["wait-released", "process-ended"]);
+      expect(activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "coding-runtime.native-session-tree.observed",
+          level: "warn",
+          correlationId: FIXTURE_RUN_ID,
+          extra: expect.objectContaining({ phase: "unsettled", primaryActive: true }) as unknown,
+        }),
+      );
       expect(runControl.statusResponses.length).toBeGreaterThan(1);
     } finally {
       await fixture.stop();

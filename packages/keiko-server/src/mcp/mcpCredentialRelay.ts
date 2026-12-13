@@ -21,7 +21,6 @@ import {
   type ActivityCountFields,
 } from "../activity-line-fields.js";
 import { RelayCapabilityStore, relayCredentialSpellings } from "../relay/relayCapabilityStore.js";
-import { processServerLogSink } from "../process-log-sink.js";
 
 /**
  * Static credentials of a remote MCP server (#3903 AC3), kept out of the runtime. A registry entry
@@ -299,6 +298,7 @@ export type McpRelayUpstream = (url: string, request: McpUpstreamRequest) => Pro
 /** The production upstream: Keiko's egress, no redirect, loopback and private targets refused. */
 export function egressMcpRelayUpstream(
   egress: () => OutboundHttpEgressConfig | undefined,
+  log: ServerLogSink,
 ): McpRelayUpstream {
   return (url, request) =>
     gatewayFetch(url, {
@@ -309,7 +309,7 @@ export function egressMcpRelayUpstream(
       egress: { ...egress(), denyLoopback: true, pinProxiedConnectTarget: true },
       maxResponseBytes: MCP_RELAY_RESPONSE_MAX_BYTES,
       signal: request.signal,
-      log: processServerLogSink(),
+      log,
       logContext: { correlationId: request.correlationId },
     });
 }

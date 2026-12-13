@@ -2139,6 +2139,8 @@ function lifecycleAdapter(
  * Interrupts the native turn a Stop found in flight, across the run's session tree, and waits for
  * it to settle for at most `OPENCODE_STOP_QUIESCE_TIMEOUT_MS`. Messages still queued in the inbox
  * stay there: the retention audit then refuses the session rather than hand them to a later turn.
+ * Whoever waited for the turn is released before this runs: the shutdown barrier disposes the run's
+ * monitor, which cancels the turn, so a wait that runs out needs no cancel of its own.
  */
 async function quiesceStoppingRun(
   run: PreparedRun | undefined,
