@@ -60,6 +60,22 @@ describe("selected coding-runtime release gate", () => {
     expect(failures[1]).toContain(`${X64}@1.1.4 carries OpenCode 2.1.4`);
   });
 
+  // #4679: the OpenCode 2.5.1 pin lands before runtime 1.1.10 is published and selected, so a
+  // product release from that tree must stop until the manifest and lockfile select 1.1.10.
+  it("refuses a release that still selects the reviewed 1.1.9 runtimes after the 2.5.1 pin", () => {
+    const reviewed = JSON.parse(
+      readFileSync(join(REPO_ROOT, CODING_RUNTIME_RELEASES_FILE), "utf8"),
+    );
+    const selection = {
+      optionalDependencies: Object.fromEntries(
+        reviewedRelease(reviewed, "1.1.9").map((runtime) => [runtime.name, "1.1.9"]),
+      ),
+    };
+    const failures = selectedCodingRuntimeFailures(selection, reviewed, "2.5.1");
+    expect(failures).toHaveLength(3);
+    for (const failure of failures) expect(failure).toContain("@1.1.9 carries OpenCode 2.4.2");
+  });
+
   it("refuses an unreviewed, missing or malformed runtime selection", () => {
     expect(
       selectedCodingRuntimeFailures(manifest("1.1.6"), document("1.1.5", "2.2.5"), "2.2.5"),
