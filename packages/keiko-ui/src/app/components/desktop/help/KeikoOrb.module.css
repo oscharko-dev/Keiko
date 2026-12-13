@@ -5,10 +5,10 @@
   /* In front of the panel's upper edge, which he stands on. */
   z-index: 1;
   flex: none;
-  width: var(--keiko-size);
-  height: var(--keiko-size);
+  width: var(--keiko-size, 150px);
+  height: var(--keiko-size, 150px);
   /* His feet end at 95 % of the picture: they meet the lower side of the panel's 1px border. */
-  margin-bottom: calc(var(--keiko-size) * -0.05 - 1px);
+  margin-bottom: calc(var(--keiko-size, 150px) * -0.05 - 1px);
 }
 
 .cmpAvatar {

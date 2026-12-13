@@ -5,7 +5,7 @@
   --keiko-size: clamp(150px, 32vh, 290px);
 
   position: absolute;
-  top: max(8px, calc(50% - 130px - var(--keiko-size) * 0.7));
+  top: max(8px, calc(50% - 130px - var(--keiko-size, 150px) * 0.7));
   left: 50%;
   z-index: 73;
   display: flex;
