@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "19b1a16b54ef174d559e26f28fcd015db6c7e4f33535058c1fb1df01ad269735",
+    "catalogDigest": "e8e8a92911183684a87c2435a716509fc34ee3c5e49f85577333e5c178216c7c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -9612,10 +9612,10 @@
         "failureClasses": ["coding-app-session-channel"],
         "proofIds": ["coding-app-session.answer-page.read.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:104",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:105",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:741",
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:757"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:755",
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:771"
         ]
       },
       {
@@ -9775,9 +9775,9 @@
         "failureClasses": ["coding-app-session-channel"],
         "proofIds": ["coding-app-session.channel.closed.duration"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:186",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:187",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:511"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:512"
         ]
       },
       {
@@ -9810,9 +9810,9 @@
         "failureClasses": ["coding-app-session-channel"],
         "proofIds": ["coding-app-session.channel.opened.live"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:83",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:84",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:503"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:504"
         ]
       },
       {
@@ -9936,9 +9936,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.local-session.confirmed.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:232",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:233",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:639"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:640"
         ]
       },
       {
@@ -10037,9 +10037,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.local-session.denied.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:269",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:270",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:357"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:358"
         ]
       },
       {
@@ -10100,9 +10100,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.local-session.refused.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:302",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:303",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:339"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:340"
         ]
       },
       {
@@ -10219,9 +10219,9 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.paired.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:202",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:203",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:603"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:604"
         ]
       },
       {
@@ -10382,9 +10382,9 @@
         "failureClasses": ["coding-app-session-rotation"],
         "proofIds": ["coding-app-session.rotated.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:423",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:424",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1028"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1031"
         ]
       },
       {
@@ -10451,9 +10451,9 @@
         "failureClasses": ["coding-app-session-sign-out"],
         "proofIds": ["coding-app-session.signed-out.request"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:442",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:443",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1048"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:1051"
         ]
       },
       {
@@ -10528,10 +10528,10 @@
         "failureClasses": ["coding-app-session-channel"],
         "proofIds": ["coding-app-session.tool-detail.read.outcome"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:146",
+        "registrationSite": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:147",
         "emitterSites": [
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:847",
-          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:857"
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:850",
+          "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:860"
         ]
       },
       {
@@ -32646,8 +32646,8 @@
         "failureClasses": ["git-delivery-authority-gap"],
         "proofIds": ["git.delivery.authority.admitted.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:111",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:381"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:119",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:530"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -32717,8 +32717,8 @@
         "failureClasses": ["git-delivery-authority"],
         "proofIds": ["git.delivery.authority.denied.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:75",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:361"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:83",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:510"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -33524,8 +33524,8 @@
         "failureClasses": ["git-pr-mark-ready-drift"],
         "proofIds": ["git.delivery.pr-mark-ready.drift.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:207",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:842"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:199",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:784"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -33599,8 +33599,8 @@
         "failureClasses": ["git-pr-mark-ready-execution"],
         "proofIds": ["git.delivery.pr-mark-ready.executed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:191",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:843"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:183",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:785"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -33663,8 +33663,8 @@
         "failureClasses": ["git-pr-mark-ready-refresh"],
         "proofIds": ["git.delivery.pr-mark-ready.readiness-refreshed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:147",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:540"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:139",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:482"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -34009,8 +34009,8 @@
         "failureClasses": ["git-delivery-repository-binding"],
         "proofIds": ["git.delivery.repository.mismatch.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:137",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:604"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:145",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/requestPreparation.ts:753"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -141135,7 +141135,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:472",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:473",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -141655,21 +141655,21 @@
     {
       "op": "POST /api/git-delivery/pr/mark-ready/execute",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:622",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:564",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/git-delivery/pr/mark-ready/execute",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:751",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:693",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "POST /api/git-delivery/pr/mark-ready/execute",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:898",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:840",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -142427,7 +142427,7 @@
     {
       "op": "coding-app-session.answer-page.read",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:107",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:108",
       "package": "keiko-server"
     },
     {
@@ -142445,13 +142445,13 @@
     {
       "op": "coding-app-session.channel.closed",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:189",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:190",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.channel.opened",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:86",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:87",
       "package": "keiko-server"
     },
     {
@@ -142483,26 +142483,26 @@
     {
       "op": "coding-app-session.local-session.confirmed",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:235",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:236",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.local-session.denied",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:272",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:273",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.local-session.denied",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:395",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:396",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.local-session.refused",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:305",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:306",
       "package": "keiko-server"
     },
     {
@@ -142521,7 +142521,7 @@
     {
       "op": "coding-app-session.paired",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:205",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:206",
       "package": "keiko-server"
     },
     {
@@ -142539,7 +142539,7 @@
     {
       "op": "coding-app-session.rotated",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:426",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:427",
       "package": "keiko-server"
     },
     {
@@ -142551,13 +142551,13 @@
     {
       "op": "coding-app-session.signed-out",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:445",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:446",
       "package": "keiko-server"
     },
     {
       "op": "coding-app-session.tool-detail.read",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:149",
+      "site": "packages/keiko-server/src/coding-app-session/codingAppSessionRoutes.ts:150",
       "package": "keiko-server"
     },
     {
@@ -144704,13 +144704,13 @@
     {
       "op": "git.delivery.authority.admitted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:114",
+      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:122",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.authority.denied",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:78",
+      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:86",
       "package": "keiko-server"
     },
     {
@@ -144782,7 +144782,7 @@
     {
       "op": "git.delivery.pr-mark-ready.approval.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:681",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:623",
       "package": "keiko-server"
     },
     {
@@ -144794,25 +144794,25 @@
     {
       "op": "git.delivery.pr-mark-ready.approval.required",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:937",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:878",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.pr-mark-ready.drift",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:210",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:202",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.pr-mark-ready.executed",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:194",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:186",
       "package": "keiko-server"
     },
     {
       "op": "git.delivery.pr-mark-ready.readiness-refreshed",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:150",
+      "site": "packages/keiko-server/src/gitDelivery/prMarkReadyExecution.ts:142",
       "package": "keiko-server"
     },
     {
@@ -144824,7 +144824,7 @@
     {
       "op": "git.delivery.pr.approval.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prRoutes.ts:629",
+      "site": "packages/keiko-server/src/gitDelivery/prRoutes.ts:550",
       "package": "keiko-server"
     },
     {
@@ -144836,7 +144836,7 @@
     {
       "op": "git.delivery.pr.approval.required",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/prRoutes.ts:562",
+      "site": "packages/keiko-server/src/gitDelivery/prRoutes.ts:483",
       "package": "keiko-server"
     },
     {
@@ -144848,7 +144848,7 @@
     {
       "op": "git.delivery.push.approval.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/pushRoutes.ts:534",
+      "site": "packages/keiko-server/src/gitDelivery/pushRoutes.ts:456",
       "package": "keiko-server"
     },
     {
@@ -144860,7 +144860,7 @@
     {
       "op": "git.delivery.push.approval.required",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/pushRoutes.ts:430",
+      "site": "packages/keiko-server/src/gitDelivery/pushRoutes.ts:352",
       "package": "keiko-server"
     },
     {
@@ -144878,7 +144878,7 @@
     {
       "op": "git.delivery.repository.mismatch",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:140",
+      "site": "packages/keiko-server/src/gitDelivery/requestPreparation.ts:148",
       "package": "keiko-server"
     },
     {
@@ -144890,7 +144890,7 @@
     {
       "op": "git.delivery.sync.approval.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/syncRoutes.ts:360",
+      "site": "packages/keiko-server/src/gitDelivery/syncRoutes.ts:323",
       "package": "keiko-server"
     },
     {

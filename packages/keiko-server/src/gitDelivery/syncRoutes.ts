@@ -51,18 +51,18 @@ import {
   isNonEmptyString,
   isPlainObject,
   isSafeGitRef,
-  scanForbiddenStrings,
-  scanUnsafeFormatChars,
 } from "./requestGuards.js";
 import {
+  createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
   logGitDeliveryAuthorityAdmission,
   prepareGitDeliveryRequest,
+  scanGitDeliveryWorktreeRequest,
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityGate as GitDeliveryAuthorityGateResult,
   type GitDeliveryAuthorityIdentity,
-  type GitDeliveryRequestErrors,
+  type GitDeliveryWorktreeErrorCode,
 } from "./requestPreparation.js";
 import {
   buildClientPullPreview,
@@ -75,33 +75,9 @@ import { persistGitSyncResult } from "./syncEvidence.js";
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
 
-export type GitDeliverySyncErrorCode =
-  | "GIT_DELIVERY_SYNC_BAD_REQUEST"
-  | "GIT_DELIVERY_SYNC_PAYLOAD_TOO_LARGE"
-  | "GIT_DELIVERY_SYNC_FORBIDDEN_PAYLOAD"
-  | "GIT_DELIVERY_SYNC_UNKNOWN_PROJECT"
-  | "GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE";
+export type GitDeliverySyncErrorCode = GitDeliveryWorktreeErrorCode<"SYNC">;
 
-const SAFE_MESSAGES: Readonly<Record<GitDeliverySyncErrorCode, string>> = {
-  GIT_DELIVERY_SYNC_BAD_REQUEST: "The request body is not a valid git sync request.",
-  GIT_DELIVERY_SYNC_PAYLOAD_TOO_LARGE: "The git sync request exceeds the maximum size.",
-  GIT_DELIVERY_SYNC_FORBIDDEN_PAYLOAD:
-    "The request contained a forbidden field. Requests may not carry credentials, headers, or URLs.",
-  GIT_DELIVERY_SYNC_UNKNOWN_PROJECT: "The requested project is not a known workspace.",
-  GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE:
-    "The repository worktree could not be inspected. Confirm the project is a Git repository.",
-};
-
-const errResult = (status: number, code: GitDeliverySyncErrorCode): RouteResult => ({
-  status,
-  body: { error: { code, message: SAFE_MESSAGES[code] } },
-});
-
-const SYNC_REQUEST_ERRORS: GitDeliveryRequestErrors = {
-  tooLarge: errResult(413, "GIT_DELIVERY_SYNC_PAYLOAD_TOO_LARGE"),
-  badRequest: errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST"),
-  unknownProject: errResult(404, "GIT_DELIVERY_SYNC_UNKNOWN_PROJECT"),
-};
+const SYNC_REQUEST_ERRORS = createGitDeliveryWorktreeRequestErrors("SYNC");
 
 // ─── Options ────────────────────────────────────────────────────────────────────────────────
 
@@ -130,30 +106,18 @@ type Validation =
   | { readonly kind: "ok"; readonly value: ValidatedRequest }
   | { readonly kind: "err"; readonly result: RouteResult };
 
-// The credential-shape + unsafe-format-char boundary scans. Returns the typed error RouteResult or
-// undefined when the payload is clean.
-function scanError(parsed: Record<string, unknown>): RouteResult | undefined {
-  if (scanForbiddenStrings(parsed)) {
-    return errResult(400, "GIT_DELIVERY_SYNC_FORBIDDEN_PAYLOAD");
-  }
-  if (scanUnsafeFormatChars(parsed)) {
-    return errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST");
-  }
-  return undefined;
-}
-
 function isValidUserInitiatedMarker(value: unknown): boolean {
   return value === undefined || value === true;
 }
 
 function validate(parsed: unknown, executing?: GitSyncOperation): Validation {
-  const bad: Validation = { kind: "err", result: errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST") };
+  const bad: Validation = { kind: "err", result: SYNC_REQUEST_ERRORS.badRequest };
   if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
   if (parsed.schemaVersion !== GIT_SYNC_SCHEMA_VERSION || !isNonEmptyString(parsed.projectId)) {
     return bad;
   }
   if (!isValidUserInitiatedMarker(parsed.userInitiated)) return bad;
-  const scanErr = scanError(parsed);
+  const scanErr = scanGitDeliveryWorktreeRequest(parsed, SYNC_REQUEST_ERRORS);
   if (scanErr !== undefined) return { kind: "err", result: scanErr };
   const dispatch = validateSyncDispatch(parsed, executing);
   if (dispatch === undefined) return bad;
@@ -204,7 +168,7 @@ export const createHandleSyncPreview = (
         : buildSyncPreview(operation, workspace.root, remote, seams));
       return { status: 200, body: deps.redactor(preview) };
     } catch {
-      return errResult(409, "GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE");
+      return SYNC_REQUEST_ERRORS.worktreeUnavailable;
     }
   };
 };
@@ -282,8 +246,7 @@ async function dispatchSync(input: SyncDispatchInput): Promise<SyncDispatchResul
   const beforeRemoteDispatch = (): boolean => {
     const continuous = authorityGuard();
     const allowed = continuous && input.redeemApproval();
-    if (continuous && !allowed)
-      denialCapture.result = errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST");
+    if (continuous && !allowed) denialCapture.result = SYNC_REQUEST_ERRORS.badRequest;
     if (!allowed) {
       logGitDeliveryNoSpawnRefusal(activityLog, input.operation, input.seams.correlationId);
     }
@@ -583,7 +546,7 @@ async function handleSyncExecute(
   try {
     before = await buildSyncPreview(operation, workspace.root, remote, seams);
   } catch {
-    return errResult(409, "GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE");
+    return SYNC_REQUEST_ERRORS.worktreeUnavailable;
   }
   return finishSyncExecute({
     ctx,

@@ -25,6 +25,7 @@ import {
 import type { UiHandlerDeps } from "../deps.js";
 import type {
   CodingAppSessionAnswerRequest,
+  CodingAppSessionChannel,
   CodingAppSessionToolDetailRequest,
 } from "./sessionChannel.js";
 import {
@@ -691,19 +692,26 @@ function isTextPart(value: string): value is CodingSafeActivityTextPart {
   return (CODING_SAFE_ACTIVITY_TEXT_PARTS as readonly string[]).includes(value);
 }
 
-function answerResponse(
+type RunContent = Pick<CodingAppSessionChannel, "answerPage" | "toolDetail">;
+
+function readRunContent<Request extends { readonly runId: string }, Response>(
   deps: UiHandlerDeps,
   req: IncomingMessage,
-  request: CodingAppSessionAnswerRequest | undefined,
-): CodingAppSessionAnswerResponse {
-  const channel =
-    request === undefined || resolveAppSessionReadAuthority(deps, req) === undefined
-      ? undefined
-      : deps.resolveCodingRun?.(request.runId)?.content;
-  if (channel === undefined || request === undefined) {
-    return contentFreeCodingAppSessionAnswerResponse();
-  }
-  return channel.answerPage(readSessionCookie(req), request, {
+  request: Request | undefined,
+  unavailable: () => Response,
+  select: (
+    channel: RunContent,
+  ) => (
+    cookie: string | undefined,
+    request: Request,
+    observation: { correlationId: string },
+  ) => Response,
+): Response {
+  if (request === undefined || resolveAppSessionReadAuthority(deps, req) === undefined)
+    return unavailable();
+  const channel = deps.resolveCodingRun?.(request.runId)?.content;
+  if (channel === undefined) return unavailable();
+  return select(channel).call(channel, readSessionCookie(req), request, {
     correlationId: resolveCorrelationId(req),
   });
 }
@@ -718,7 +726,13 @@ export function handleCodingAppSessionAnswerPage(
   deps: UiHandlerDeps,
 ): RouteResult {
   const request = answerRequest(ctx.url);
-  const response = answerResponse(deps, ctx.req, request);
+  const response = readRunContent(
+    deps,
+    ctx.req,
+    request,
+    contentFreeCodingAppSessionAnswerResponse,
+    (channel) => channel.answerPage,
+  );
   writeAnswerPageLine(deps, response.page, request, ctx.correlationId);
   return { status: 200, body: response };
 }
@@ -786,23 +800,6 @@ function toolDetailRequest(url: URL): CodingAppSessionToolDetailRequest | undefi
   return { runId, callId };
 }
 
-function toolDetailResponse(
-  deps: UiHandlerDeps,
-  req: IncomingMessage,
-  request: CodingAppSessionToolDetailRequest | undefined,
-): CodingAppSessionToolDetailResponse {
-  const channel =
-    request === undefined || resolveAppSessionReadAuthority(deps, req) === undefined
-      ? undefined
-      : deps.resolveCodingRun?.(request.runId)?.content;
-  if (channel === undefined || request === undefined) {
-    return contentFreeCodingAppSessionToolDetailResponse();
-  }
-  return channel.toolDetail(readSessionCookie(req), request, {
-    correlationId: resolveCorrelationId(req),
-  });
-}
-
 /**
  * GET /channel/tool-detail — the texts of one call whose row the feed shed, for a paired session.
  * Fail closed: an unpaired caller, a malformed query and a call there is no detail of read the same
@@ -812,7 +809,13 @@ export function handleCodingAppSessionToolDetail(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): RouteResult {
-  const response = toolDetailResponse(deps, ctx.req, toolDetailRequest(ctx.url));
+  const response = readRunContent(
+    deps,
+    ctx.req,
+    toolDetailRequest(ctx.url),
+    contentFreeCodingAppSessionToolDetailResponse,
+    (channel) => channel.toolDetail,
+  );
   writeToolDetailLine(deps, response.detail, ctx.correlationId);
   return { status: 200, body: response };
 }
