@@ -1789,18 +1789,22 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
   const [verifiedManualTargetVersion, setVerifiedManualTargetVersion] = useState<string>();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const focusedRef = useRef(false);
+  const refreshGeneration = useRef(0);
   const readyStateRef = useRef<Extract<LoadState, { status: "ready" }> | undefined>(undefined);
   const remediationProjectionRef = useRef<RemediationProjection | undefined>(undefined);
   const remediationRefreshRequiredRef = useRef(true);
 
   const refresh = useCallback(
     async (source: "initial" | "manual" | "poll"): Promise<void> => {
+      const generation = (refreshGeneration.current += 1);
+      const isCurrent = (): boolean => generation === refreshGeneration.current;
       const manual = source === "manual";
       setBusy(manual ? "checking" : undefined);
       setCheckFeedback(manual ? t("updates.check.checking") : undefined);
       try {
         const previousManualTarget = computePreviousManualTarget(manual, readyStateRef.current);
         const report = manual ? await api.checkPreflight() : await api.fetchPreflight();
+        if (!isCurrent()) return;
         const { session, remediation } = await loadRefreshProjection(
           api,
           source,
@@ -1808,6 +1812,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
           remediationProjectionRef.current,
           remediationRefreshRequiredRef.current,
         );
+        if (!isCurrent()) return;
         const remediationKey = remediationProjectionKey(report, session);
         remediationProjectionRef.current = { key: remediationKey, report: remediation };
         remediationRefreshRequiredRef.current = false;
@@ -1839,6 +1844,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
           setCheckFeedback(checkFeedbackMessage(report, session, manualInstallState, t));
         }
       } catch (error) {
+        if (!isCurrent()) return;
         if (
           source === "poll" &&
           readyStateRef.current !== undefined &&
@@ -1856,7 +1862,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         setCheckFeedback(undefined);
         setState({ status: "error", message: errorMessage(error, t) });
       } finally {
-        setBusy(undefined);
+        if (isCurrent()) setBusy(undefined);
       }
     },
     [api, t],

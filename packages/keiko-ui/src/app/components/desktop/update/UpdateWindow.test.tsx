@@ -222,6 +222,22 @@ function apiFor(
   };
 }
 
+function redeemUpdateWindowPairing(applySession: () => void): Promise<boolean> {
+  return redeemCodingAppSessionPairingNavigation({
+    readFragment: (): string =>
+      encodeCodingAppSessionPairingFragment({
+        requestId: "req_update-repair",
+        issuedAtMs: 1,
+        claim: "e".repeat(64),
+      }),
+    stripFragment: (): void => undefined,
+    postPairing: (): Promise<unknown> => {
+      applySession();
+      return Promise.resolve({ schemaVersion: "1" });
+    },
+  });
+}
+
 function setClipboard(writeText: (text: string) => Promise<void>): PropertyDescriptor | undefined {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   Object.defineProperty(navigator, "clipboard", {
@@ -2498,21 +2514,53 @@ describe("UpdateWindow", () => {
       expect(screen.queryByRole("progressbar", { name: "Update progress" })).toBeNull();
       expect(api.fetchSessionStatus).toHaveBeenCalledTimes(2);
       await act(async () => {
-        await redeemCodingAppSessionPairingNavigation({
-          readFragment: () =>
-            encodeCodingAppSessionPairingFragment({
-              requestId: "req_update-repair",
-              issuedAtMs: 1,
-              claim: "e".repeat(64),
-            }),
-          stripFragment: (): void => undefined,
-          postPairing: (): Promise<unknown> => {
-            vi.mocked(api.fetchSessionStatus).mockResolvedValue(recovered);
-            return Promise.resolve({ schemaVersion: "1" });
-          },
+        await redeemUpdateWindowPairing(() => {
+          vi.mocked(api.fetchSessionStatus).mockResolvedValue(recovered);
         });
       });
       expect(screen.getByText("Recovery verified by the local Keiko backend.")).toBeVisible();
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores an old unauthorized poll that arrives after the paired status", async () => {
+    vi.useFakeTimers();
+    const running = sessionStatus({ activeSession: session() });
+    const recovered = sessionStatus({
+      lastSession: session({
+        phase: "succeeded",
+        message: "Recovery verified by the newly paired backend.",
+        cancelable: false,
+      }),
+    });
+    let rejectOldPoll: (error: ApiError) => void = () => undefined;
+    const oldPoll = new Promise<UpdateSessionStatus>((_resolve, reject) => {
+      rejectOldPoll = reject;
+    });
+    const api = apiFor({ status: running });
+    vi.mocked(api.fetchSessionStatus).mockResolvedValueOnce(running).mockReturnValueOnce(oldPoll);
+    try {
+      render(<UpdateWindow api={api} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_500);
+      });
+      expect(api.fetchSessionStatus).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        await redeemUpdateWindowPairing(() => {
+          vi.mocked(api.fetchSessionStatus).mockResolvedValue(recovered);
+        });
+      });
+      expect(screen.getByText("Recovery verified by the newly paired backend.")).toBeVisible();
+      await act(async () => {
+        rejectOldPoll(new ApiError("BROWSER_SESSION_REQUIRED", "Pairing required.", 401));
+        await Promise.resolve();
+      });
+      expect(screen.getByText("Recovery verified by the newly paired backend.")).toBeVisible();
       expect(screen.queryByRole("alert")).toBeNull();
     } finally {
       vi.useRealTimers();
