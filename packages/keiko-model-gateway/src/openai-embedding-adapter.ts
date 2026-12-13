@@ -1562,7 +1562,7 @@ async function requestScalarWithinInputLimit(
     if (outcome.ok || !isInputSizeRejection(outcome, text.length)) break;
     if (deadlineAt - Date.now() <= 0) break;
     text = truncateInput(text, Math.max(MIN_TRUNCATED_INPUT_CHARS, Math.floor(text.length / 2)));
-    outcome = await send(text);
+    outcome = await send(text); // NOSONAR typescript:S9382 -- each attempt shortens the text the previous one was refused for
   }
   if (!outcome.ok || text.length === full.length) return { outcome, sentChars: text.length };
   return await confirmInputSizeLimit(request, { full, shortened: text, outcome }, send, deadlineAt);
