@@ -335,8 +335,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     explains: the option names no other learned changeable decision, and either the reason's own
     sentence names it in the clause that holds the reason (a sentence that names the option binds
     only this way; when that fails, nothing binds), or the whole message is that one sentence of one
-    clause, names no option, says nothing but the reason behind at most one joining word (a count
-    of words, not a list), the answer holds nothing else and
+    clause, names no option and no word that sets another learned changeable decision apart from
+    this one (a set difference of the two decisions' words, letter case ignored, not a list), says
+    nothing but the reason to the sentence's end behind at most one leading word (a position, not a
+    list), the answer holds nothing else and
     the decision is the one Keiko learned last in this conversation, which the prompt marks as such (decisions learned in one turn
     share their time, so a tie names none). The latest decision is always among the facts the model
     is shown. Competing reasons (two for one decision, one for two) add nothing
@@ -354,8 +356,10 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     reason's message becomes a source of the decision, forgetting that message forgets the decision
     too, as for any memory resting on it. A reason given together with a new end date replaces the
     decision, in its stored words, through the governed validity change by one that carries both.
-    The end date is the one admission derives from the decision's own clause: a date elsewhere in
-    the sentence, or the end the decision already has, only adds the reason in place. When the
+    The end date is the one admission derives from the clause that names the option and holds the
+    reason, and only from the part of it between two marks (comma, colon, dash, bracket) that names
+    the option: a date in another clause or part, a sentence that names no option, or the end the
+    decision already has only adds the reason in place. When the
     person later only gives the decision another end date in the same conversation, the replacement
     keeps the reason and the messages it rests on, unless the person forgot or rejected that reason;
     in another conversation it carries neither. Every such replacement keeps the person's pin, and
@@ -363,7 +367,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     turn was learned, or whose validity ended meanwhile, stores nothing (`refused`), immediately
     before the write. The write itself applies the same rule under its own status and revision
     precondition and never stores a restatement beside a predecessor that is gone, whatever other
-    writer changed it.
+    writer changed or deleted it; a predecessor deleted inside the write window fails that
+    precondition, and the turn settles only that candidate. A restatement too weak to replace its
+    predecessor writes nothing (`unconfirmed-dropped`).
   - _Request._ The salience call waits for a slow gateway like a coding turn (the coding timeout
     floors and outage window), and a newer turn's abort ends it. The gateway may still end the call
     on a provider failure or when its outage budget is spent; the turn then learns nothing. A model that samples

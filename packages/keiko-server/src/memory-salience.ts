@@ -87,6 +87,7 @@ import {
 } from "./memory-capture-policy.js";
 import {
   applyLearnedSupersession,
+  WeakRestatementError,
   isLivePredecessor,
   isReplaceable,
   type SeenFact,
@@ -914,6 +915,11 @@ async function settleCandidate(
   try {
     return await persistCandidate(deps, outcome, vault, trace);
   } catch (error: unknown) {
+    if (error instanceof WeakRestatementError) {
+      // A restatement too weak to replace its fact wrote nothing; only this candidate settles.
+      recordRelation(outcome, "unconfirmed-dropped", trace);
+      return { action: null, disposition: "none" };
+    }
     if (!(error instanceof MemoryStoragePreconditionError) || outcome.kind === "confirmation") {
       throw error;
     }

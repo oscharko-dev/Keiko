@@ -861,19 +861,34 @@ function knownDecisionNamed(
   return named ? { known, decision } : undefined;
 }
 
-// The end date the decision's own clause states, as admission derives it, at the message's own time;
-// null when the words state none or do not stand as the person's statement. No side effect: a reason
-// whose words cannot carry a new end date is still judged on its own.
-function statedDecisionEnd(item: RawSalienceItem, turn: LearningTurn): number | null {
+// The end date the decision's own words state, as admission derives it, at the message's own time;
+// null when the words state none or do not stand as the person's statement. Only the clause that
+// names the option and holds the reason speaks for the decision, and inside it only the part between
+// two marks (comma, colon, dash, bracket) that names the option: a date in any other part, or in a
+// sentence that names no option, may belong to something else, and the reason is then added in
+// place. Marks are positions, not words. No side effect: a reason whose words cannot carry a new end
+// date is still judged on its own.
+function statedDecisionEnd(
+  item: RawSalienceItem,
+  claim: { readonly option: string; readonly reason: string },
+  turn: LearningTurn,
+): number | null {
   const { userText, previousUserText } = turn.input;
   const admission = admitProposedFact(withOriginalSpan(item, userText), userText, {
     previousUserText,
   });
   if (!admission.admitted) return null;
-  return statedDateEnd(
-    admission.validityClause,
-    turn.input.sourceTimestampMs ?? turn.context.nowMs,
-  );
+  const clause = admission.validityClause;
+  if (!isQuotedFrom(claim.option, [clause]) || !isQuotedFrom(claim.reason, [clause])) return null;
+  const at = turn.input.sourceTimestampMs ?? turn.context.nowMs;
+  const parts = clause.split(/[,:;()\u2013\u2014]/u).map((part) => ({
+    names: isQuotedFrom(claim.option, [part]),
+    end: statedDateEnd(part, at),
+  }));
+  // A date stated beside the option's own part leaves which one is meant open: none is taken.
+  if (parts.some((part) => !part.names && part.end !== null)) return null;
+  const ends = parts.flatMap((part) => (part.end === null ? [] : [part.end]));
+  return ends.length === 1 ? (ends[0] ?? null) : null;
 }
 
 // A decision Keiko learned in the person's own scope and may change.
@@ -884,9 +899,10 @@ function isChangeableOwnDecision(known: KnownFact): boolean {
 // Which decision a reason explains must be settled by the person, not by the model's number. It is
 // a decision of this conversation whose option names no other decision the model was shown, and
 // either the reason's own sentence names it in the clause that holds the reason, or the whole
-// message is that one single-clause sentence naming no option, the answer holds nothing else, and
-// it is the one decision Keiko learned last in this conversation. A sentence that names the option
-// binds only explicitly: when that binding fails, nothing binds.
+// message is that one single-clause sentence naming no option and no word that sets another decision
+// apart, the answer holds nothing else, and it is the one decision Keiko learned last in this
+// conversation. A sentence that names the option binds only explicitly: when that binding fails,
+// nothing binds.
 function isDistinguished(
   claim: { readonly option: string; readonly reason: string },
   known: KnownFact,
@@ -905,7 +921,30 @@ function isDistinguished(
   );
   if (shared) return false;
   if (isQuotedFrom(option, [sentence])) return oneClauseHolds(sentence, option, reason);
-  return known.latestInConversation === true && isReasonAloneInTurn(sentence, reason, turn);
+  // Words that name no option bind only when they hold no word that sets another decision apart.
+  return (
+    known.latestInConversation === true &&
+    !others.some((other) => namesApart(sentence, other.body, known.body)) &&
+    isReasonAloneInTurn(sentence, reason, turn)
+  );
+}
+
+// Whether the sentence holds a word of another decision that this decision's own words lack, such
+// as that decision's option: a set difference of the two decisions' words, not a list of words.
+// Letter case is ignored, so a capitalised sentence start still counts; that only refuses more.
+function namesApart(sentence: string, otherBody: string, ownBody: string): boolean {
+  const said = wordsOf(sentence);
+  const own = wordsOf(ownBody);
+  return [...wordsOf(otherBody)].some((word) => !own.has(word) && said.has(word));
+}
+
+function wordsOf(text: string): ReadonlySet<string> {
+  return new Set(
+    normalized(text)
+      .toLocaleLowerCase()
+      .split(/[^\p{L}\p{N}\p{M}#+_]+/u)
+      .filter((word) => word.length > 0),
+  );
 }
 
 // The one item of a one-sentence message whose single clause says nothing but the reason.
@@ -918,11 +957,14 @@ function isReasonAloneInTurn(sentence: string, reason: string, turn: LearningTur
   );
 }
 
-// The sentence says nothing but the reason, at most behind one joining word ("Weil …", "Because
-// …"): a count of words, not a list of them. A sentence that names a choice of its own says more.
+// The sentence says nothing but the reason, to its very end, at most behind one leading word
+// ("Weil …", "Because …"): a position, not a list of words. A word after the reason, such as a time
+// qualifier, or a choice of its own says more.
 function isReasonAlone(sentence: string, reason: string): boolean {
-  const words = (text: string): number => normalized(text).split(" ").length;
-  return words(withoutClosingStop(sentence)) - words(reason) <= 1;
+  const said = normalized(withoutClosingStop(sentence));
+  const wanted = normalized(reason);
+  const firstSpace = said.indexOf(" ");
+  return said === wanted || (firstSpace > 0 && said.slice(firstSpace + 1) === wanted);
 }
 
 // The words that give the reason must stand word for word in one sentence of this message, hold the
@@ -941,9 +983,14 @@ function reasonDrop(
   // What punctuation alone shows the model may not overrule: copied material and a question.
   const marked = markedSpanDrop(turn.input.userText, evidence, sentence);
   if (marked !== null) return marked;
-  const option = item.decision === null || item.decision === "invalid" ? "" : item.decision.option;
+  const option = chosenOption(item);
   if (!isDistinguished({ option, reason }, known, sentence, turn)) return "decision-ambiguous";
   return isDeniedContent([evidence], turn.policy) ? "denied-content" : null;
+}
+
+// The option the model names for the item's decision; none for a malformed or missing decision.
+function chosenOption(item: RawSalienceItem): string {
+  return item.decision === null || item.decision === "invalid" ? "" : item.decision.option;
 }
 
 function markedSpanDrop(
@@ -999,7 +1046,7 @@ function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutco
     turn.drop("denied-content");
     return null;
   }
-  const end = statedDecisionEnd(item, turn);
+  const end = statedDecisionEnd(item, { option: chosenOption(item), reason }, turn);
   if (end !== null && end !== known.validUntil) return datedDecision(later, payload, turn);
   return reasonOutcome(later, payload, evidence, turn);
 }

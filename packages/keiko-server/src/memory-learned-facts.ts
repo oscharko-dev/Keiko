@@ -32,6 +32,19 @@ export interface LearnedSupersession {
   readonly edgeId?: MemoryEdgeId;
 }
 
+// A restatement too weak to replace the fact it restates. A restatement is never kept beside that
+// fact, so nothing is written for it: the turn settles this one candidate as unconfirmed and goes on
+// with the rest. Not a storage failure.
+export class WeakRestatementError extends Error {
+  public readonly memoryId: MemoryId;
+
+  public constructor(memoryId: MemoryId) {
+    super("A restatement too weak to replace its predecessor was not stored.");
+    this.name = "WeakRestatementError";
+    this.memoryId = memoryId;
+  }
+}
+
 // How a stored fact stood when the learner read it, before the model call. The capture runs in the
 // background, so the person may rewrite or decide on that fact meanwhile; a replacement is checked
 // against this, never against a fresh read taken just before the write.
@@ -188,15 +201,11 @@ export function applyLearnedSupersession(
   }
   const strength = effectiveStrength(record, undefined, record.createdAt);
   if (strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength) {
-    // A weak restatement is kept beside its predecessor as unconfirmed, but only while that
-    // predecessor still stands as seen, in the same transaction.
-    const mutation = vault.applyGraphMutation({
-      preconditions: [unchangedSince(predecessor, seen)],
-      inserts: [{ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }],
-      updates: [],
-      edges: [],
-    });
-    return { record: mutation.inserted[0] ?? record };
+    // A weak ordinary update brings its own words and is kept on its own, unconfirmed: it replaces
+    // nothing, so it needs no precondition on the earlier record (a restatement never takes this path).
+    return {
+      record: vault.insertMemory({ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }),
+    };
   }
   return supersedeMemoryFact(
     vault,
@@ -210,10 +219,11 @@ export function applyLearnedSupersession(
 
 // A restatement is the same fact with another end date, so it is never stored beside the fact it
 // restates: it replaces the live predecessor the turn saw, under the write's own status and revision
-// precondition, or nothing is written. Another writer, the CLI or the person in a second window may
-// archive, forget or edit it until that transaction runs. Eligibility is judged at the write's own
-// clock, and a predecessor that is gone fails as the transaction's own precondition would, so the
-// turn settles this one candidate and goes on with the rest.
+// precondition, or nothing is written; one too weak to replace it writes nothing either. Another
+// writer, the CLI or the person in a second window may archive, forget or edit it until that
+// transaction runs. Eligibility is judged at the write's own clock, and a predecessor that is gone
+// fails as the transaction's own precondition would, so the turn settles this one candidate and
+// goes on with the rest.
 function restatePredecessor(
   vault: MemoryVaultStore,
   record: MemoryRecord,
@@ -224,17 +234,11 @@ function restatePredecessor(
   if (seen === undefined || !isLivePredecessor(predecessor, Date.now())) {
     throw new MemoryStoragePreconditionError("status", predecessor?.id);
   }
-  const strength = effectiveStrength(record, undefined, record.createdAt);
-  if (strength < MEMORY_MAINTENANCE_DEFAULTS.promoteStrength) {
-    // A weak restatement is kept beside its predecessor as unconfirmed, but only while that
-    // predecessor still stands as seen, in the same transaction.
-    const mutation = vault.applyGraphMutation({
-      preconditions: [unchangedSince(predecessor, seen)],
-      inserts: [{ ...record, staleReason: UNCONFIRMED_MEMORY_UPDATE_REASON }],
-      updates: [],
-      edges: [],
-    });
-    return { record: mutation.inserted[0] ?? record };
+  if (
+    effectiveStrength(record, undefined, record.createdAt) <
+    MEMORY_MAINTENANCE_DEFAULTS.promoteStrength
+  ) {
+    throw new WeakRestatementError(predecessor.id);
   }
   return supersedeMemoryFact(
     vault,

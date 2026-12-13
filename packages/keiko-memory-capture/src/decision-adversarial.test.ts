@@ -1466,6 +1466,122 @@ describe("third review round on #4699: strict rules, not single cases", () => {
     expect(candidates(out)).toEqual([]);
   });
 
+  it("G23 only the clause that names the option and holds the reason sets a new end date", async () => {
+    const cork = "I chose cork for my floor";
+    const known = [dec("d-1", cork, { latestInConversation: true })];
+    const later = async (text: string, reason: string): Promise<readonly SalienceOutcome[]> => {
+      const item = fact(cork, text.slice(0, -1), {
+        type: "decision",
+        relation: "update",
+        related: await numberOf(text, known, cork),
+        ...chose("cork", reason),
+      });
+      return learn(text, [item], { knownFacts: known });
+    };
+    const rented = await later(
+      "I rent the flat until 2099-03-01, and cork is quieter.",
+      "cork is quieter",
+    );
+    expect(supersedes(rented)).toEqual([
+      expect.objectContaining({
+        memoryId: "d-1",
+        basis: "details-added",
+        reason: "cork is quieter",
+      }),
+    ]);
+    expect(candidates(rented)).toEqual([]);
+    for (const text of [
+      "I rent the flat until 2099-03-01, cork is quieter.",
+      "I rent the flat until 2099-03-01 \u2013 cork is quieter.",
+      "I rent the flat until 2099-03-01: cork is quieter.",
+      "I rent the flat (until 2099-03-01) because cork is quieter.",
+    ]) {
+      expect(supersedes(await later(text, "cork is quieter"))).toEqual([
+        expect.objectContaining({ memoryId: "d-1", basis: "details-added" }),
+      ]);
+    }
+    // Positive control: the option's own clause states the end date.
+    const own = await later(
+      "I keep cork until 2099-03-01 because cork is quieter.",
+      "cork is quieter",
+    );
+    expect(supersedes(own)).toEqual([
+      expect.objectContaining({ memoryId: "d-1", basis: "validity-changed" }),
+    ]);
+  });
+
+  it("G26 a German date beside the option's own part does not re-date the decision", async () => {
+    const floor = "Ich nehme Kork für den Boden";
+    const known = [dec("d-1", floor, { latestInConversation: true })];
+    const later = async (text: string): Promise<readonly Mutation[]> => {
+      const item = fact(floor, text.slice(0, -1), {
+        type: "decision",
+        relation: "update",
+        related: await numberOf(text, known, floor),
+        ...chose("Kork", "Kork leiser ist"),
+      });
+      return supersedes(await learn(text, [item], { knownFacts: known }));
+    };
+    for (const text of [
+      "Ich miete die Wohnung bis 2099-03-01 \u2013 Kork bleibt, weil Kork leiser ist.",
+      "Ich miete die Wohnung bis 2099-03-01, ich behalte Kork, weil Kork leiser ist.",
+    ]) {
+      expect(await later(text)).toEqual([
+        expect.objectContaining({ memoryId: "d-1", basis: "details-added" }),
+      ]);
+    }
+    // Positive control: the option's own part states the date.
+    expect(await later("Ich behalte Kork bis 2099-03-01, weil Kork leiser ist.")).toEqual([
+      expect.objectContaining({ memoryId: "d-1", basis: "validity-changed" }),
+    ]);
+  });
+
+  it("G24 a reason alone reaches the end of its sentence; a trailing word says more", async () => {
+    const cork = "I chose cork for my floor";
+    const known = [dec("d-1", cork, { latestInConversation: true })];
+    const later = async (text: string, reason: string): Promise<readonly Mutation[]> => {
+      const item = fact(cork, text.slice(0, -1), {
+        type: "decision",
+        relation: "update",
+        related: await numberOf(text, known, cork),
+        ...chose("cork", reason),
+      });
+      return supersedes(await learn(text, [item], { knownFacts: known }));
+    };
+    expect(await later("It is quieter now.", "It is quieter")).toEqual([]);
+    expect(await later("Because it is quieter now.", "it is quieter")).toEqual([]);
+    // Positive controls: the whole sentence, and the sentence after one leading word.
+    expect(await later("It is quieter.", "It is quieter")).toEqual([
+      expect.objectContaining({ memoryId: "d-1", reason: "It is quieter" }),
+    ]);
+    expect(await later("Because it is quieter.", "it is quieter")).toEqual([
+      expect.objectContaining({ memoryId: "d-1", reason: "it is quieter" }),
+    ]);
+  });
+
+  it("G25 the latest decision does not explain a reason that names another decision's option", async () => {
+    const cork = "I chose cork for my floor";
+    const known = [
+      dec("d-1", cork, { latestInConversation: true }),
+      dec("d-2", "I chose felt for my wall"),
+    ];
+    const later = async (text: string, reason: string): Promise<readonly Mutation[]> => {
+      const item = fact(cork, text.slice(0, -1), {
+        type: "decision",
+        relation: "update",
+        related: await numberOf(text, known, cork),
+        ...chose("cork", reason),
+      });
+      return supersedes(await learn(text, [item], { knownFacts: known }));
+    };
+    expect(await later("Because felt is quieter.", "felt is quieter")).toEqual([]);
+    expect(await later("Felt is quieter.", "Felt is quieter")).toEqual([]);
+    // Positive control: a reason that names no option still explains the latest decision.
+    expect(await later("Because it is quieter.", "it is quieter")).toEqual([
+      expect.objectContaining({ memoryId: "d-1", reason: "it is quieter" }),
+    ]);
+  });
+
   it("G17 a choice not made blocks every spelling of its words", async () => {
     const text = "I prefer cork for this sample. I  prefer cork for this sample.";
     const items = [

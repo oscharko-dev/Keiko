@@ -54,7 +54,11 @@ import {
 } from "./memory-conversation-context.js";
 import { handleRunMaintenance } from "./memory-maintenance-handlers.js";
 import { applyMemoryRetention } from "./memory-retention.js";
-import { applyLearnedSupersession, type SeenFact } from "./memory-learned-facts.js";
+import {
+  applyLearnedSupersession,
+  WeakRestatementError,
+  type SeenFact,
+} from "./memory-learned-facts.js";
 import {
   MEMORY_LEARN_CHANGE_BASES,
   MEMORY_LEARN_DROP_REASONS,
@@ -1471,17 +1475,21 @@ describe("what a pronoun and a team's decision become", () => {
     const [first] = recordsWith(vault, ctx, "accepted");
     if (first === undefined) throw new Error("expected the decision");
     const said = `${decided} bis zum 14. März 2099, weil Kork leiser ist`;
-    const item = reasonFor("Kork", said, "Kork leiser ist");
-    await learnStoredTurn(
+    const items = [reasonFor("Kork", said, "Kork leiser ist"), stated("Ich trinke gern Tee")];
+    const learned = await learnStoredTurn(
       {
-        ...makeDeps(vault, [item]),
+        ...makeDeps(vault, items),
         modelPortFactory: () =>
-          changingDuringCall(scriptedModel([item]), () => {
+          changingDuringCall(scriptedModel(items), () => {
             vault.updateMemory(first.id, { status: "archived" }, first.updatedAt + 1);
           }),
       },
       {
-        request: { content: `${said}.`, sourceMessageId: "m-2", memory: { enabled: true } },
+        request: {
+          content: `${said}. Ich trinke gern Tee.`,
+          sourceMessageId: "m-2",
+          memory: { enabled: true },
+        },
         context: ctx,
         modelId: "gpt-test",
         assistantText: "ok",
@@ -1492,8 +1500,56 @@ describe("what a pronoun and a team's decision become", () => {
       },
       new AbortController().signal,
     );
-    expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
+    // Only the restatement is refused: the turn goes on and learns its unrelated fact.
+    expect(learned.outcome).toBe("learned");
+    expect(liveBodies(vault, ctx)).toEqual(["Ich trinke gern Tee"]);
     expect(vault.getMemory(first.id)?.status).toBe("archived");
+  });
+
+  it("settles a restatement alone when its predecessor is deleted inside the write window", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    const [first] = recordsWith(vault, ctx, "accepted");
+    if (first === undefined) throw new Error("expected the decision");
+    // Every read the learner makes still finds the decision; the row is gone when the write runs.
+    const staleRead: MemoryVaultStore = {
+      ...vault,
+      getMemory: (id) => (id === first.id ? first : vault.getMemory(id)),
+    };
+    const said = `${decided} bis zum 14. März 2099, weil Kork leiser ist`;
+    const items = [reasonFor("Kork", said, "Kork leiser ist"), stated("Ich trinke gern Tee")];
+    const learned = await learnStoredTurn(
+      {
+        ...makeDeps(staleRead, items),
+        modelPortFactory: () =>
+          changingDuringCall(scriptedModel(items), () => {
+            vault.deleteMemory(first.id, {
+              tombstone: false,
+              forgetterSurface: "test",
+              nowMs: first.updatedAt + 1,
+            });
+          }),
+      },
+      {
+        request: {
+          content: `${said}. Ich trinke gern Tee.`,
+          sourceMessageId: "m-2",
+          memory: { enabled: true },
+        },
+        context: ctx,
+        modelId: "gpt-test",
+        assistantText: "ok",
+        surface: "desktop",
+        correlationId: "m-2",
+        parentCorrelationId: "source-replay-pass",
+        sourcePosition: { timestamp: Date.now(), rowid: 2 },
+      },
+      new AbortController().signal,
+    );
+    expect(learned.outcome).toBe("learned");
+    expect(liveBodies(vault, ctx)).toEqual(["Ich trinke gern Tee"]);
+    expect(vault.getMemory(first.id)).toBeUndefined();
   });
 
   it("restates only a live predecessor at the write itself, never beside one that is gone", async () => {
@@ -1541,7 +1597,7 @@ describe("what a pronoun and a team's decision become", () => {
     expect(recordsWith(vault, ctx, "accepted")).toEqual([]);
   });
 
-  it("keeps a weak restatement only while its predecessor stands, in the same transaction", async () => {
+  it("writes nothing for a weak restatement, and keeps a weak ordinary update as unconfirmed", async () => {
     const vault = makeVault();
     const ctx = context();
     await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
@@ -1558,20 +1614,24 @@ describe("what a pronoun and a team's decision become", () => {
       provenance: { ...first.provenance, confidence: 0.1 },
       validity: { ...first.validity, validUntil: now + 86_400_000 },
     });
-    // Positive control: a standing predecessor keeps the weak restatement as unconfirmed.
-    const kept = applyLearnedSupersession(vault, weak("w-1"), first.id, seen, { restates: true });
+    expect(() =>
+      applyLearnedSupersession(vault, weak("w-1"), first.id, seen, { restates: true }),
+    ).toThrow(WeakRestatementError);
+    expect(vault.getMemory("w-1" as MemoryId)).toBeUndefined();
+    expect(vault.getMemory(first.id)).toEqual(first);
+    // Positive control: an ordinary weak update is still kept beside its predecessor, unconfirmed.
+    const kept = applyLearnedSupersession(vault, weak("w-2"), first.id, seen);
     expect(kept.record.staleReason).toBeDefined();
     expect(vault.getMemory(first.id)?.status).toBe("accepted");
-    // Another writer archives it after this learner's last read, which still returns the old record.
+    // It replaces nothing, so an archive after the learner's last read does not refuse it.
     vault.updateMemory(first.id, { status: "archived" }, first.updatedAt + 1);
     const staleRead: MemoryVaultStore = {
       ...vault,
       getMemory: (id) => (id === first.id ? first : vault.getMemory(id)),
     };
-    expect(() =>
-      applyLearnedSupersession(staleRead, weak("w-2"), first.id, seen, { restates: true }),
-    ).toThrow(MemoryStoragePreconditionError);
-    expect(vault.getMemory("w-2" as MemoryId)).toBeUndefined();
+    const independent = applyLearnedSupersession(staleRead, weak("w-3"), first.id, seen);
+    expect(vault.getMemory(independent.record.id)?.staleReason).toBeDefined();
+    expect(vault.getMemory(first.id)?.status).toBe("archived");
   });
 
   it("takes the end date only from the decision's own words, and repeats nothing already stored", async () => {

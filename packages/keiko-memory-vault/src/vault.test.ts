@@ -853,6 +853,38 @@ describe("atomic graph mutations", () => {
     vault.close();
   });
 
+  it("rejects a graph precondition on a memory that is gone as a precondition failure", () => {
+    const dir = freshDir();
+    const events: MemoryEvent[] = [];
+    const vault = openVault(dir, events);
+    const gone = makeMemory({ id: "m-gone" as MemoryId });
+    const added = makeMemory({ id: "m-added" as MemoryId, body: "added" });
+    vault.insertMemory(gone);
+    vault.deleteMemory(gone.id, {
+      tombstone: false,
+      forgetterSurface: "test",
+      nowMs: gone.updatedAt + 1,
+    });
+    events.length = 0;
+
+    expectPreconditionFailure(
+      () =>
+        vault.applyGraphMutation({
+          preconditions: [
+            { id: gone.id, expectedStatus: gone.status, expectedUpdatedAt: gone.updatedAt },
+          ],
+          inserts: [added],
+          updates: [],
+          edges: [],
+        }),
+      "status",
+    );
+
+    expect(vault.getMemory(added.id)).toBeUndefined();
+    expect(events).toEqual([]);
+    vault.close();
+  });
+
   it("rejects a stale graph version precondition before mutation", () => {
     const dir = freshDir();
     const events: MemoryEvent[] = [];
