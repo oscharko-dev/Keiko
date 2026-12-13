@@ -1,9 +1,14 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingWorkbenchRunMemoryEntry } from "@oscharko-dev/keiko-contracts";
 
 import { useCodingWorkbenchRunMemories } from "./useCodingWorkbenchRunMemories";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "./client-diagnostics";
+import {
+  reportCodingAppSessionUnpairedRead,
+  settleCodingAppSessionUnpairedReport,
+} from "./coding-app-session-client";
+import { notifyMemoryVaultViewChange } from "./memory-vault-view-changes";
 
 const fetchMock = vi.hoisted(() => vi.fn());
 const pairingSettledMock = vi.hoisted(() => vi.fn());
@@ -61,7 +66,7 @@ describe("useCodingWorkbenchRunMemories", () => {
     expect(fetchMock).toHaveBeenCalledWith("run-1", expect.anything());
   });
 
-  it("shows nothing for an unpaired window and keeps the last list when a read fails", async () => {
+  it("shows nothing for an unpaired window and drops the list when a read fails", async () => {
     const diagnostics: string[] = [];
     setClientDiagnosticWriter((message) => {
       diagnostics.push(message);
@@ -80,8 +85,60 @@ describe("useCodingWorkbenchRunMemories", () => {
     fetchMock.mockRejectedValueOnce(new Error("network down"));
     rerender({ runId: "run-1", revision: 3 });
     await waitFor(() => expect(diagnostics.join("\n")).toContain("run memories read failed"));
-    expect(result.current).toEqual([PRETTIER]);
+    // Text the server could not confirm again is not shown.
+    expect(result.current).toEqual([]);
     rerender({ runId: "run-2", revision: 3 });
     expect(result.current).toEqual([]);
+  });
+
+  it("drops a settled run's list at once when a memory is forgotten, then reads it again", async () => {
+    fetchMock.mockResolvedValueOnce({ session: "active", memories: [PRETTIER, RECALLED] });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-settled", revision: 7 }),
+    );
+    await waitFor(() => expect(result.current).toEqual([PRETTIER, RECALLED]));
+    let answer: (value: unknown) => void = () => undefined;
+    fetchMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "removed", ids: [PRETTIER.memoryId] });
+    });
+    // The forgotten text is gone before the server answers, and the server decides what stays.
+    expect(result.current).toEqual([]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    act(() => {
+      answer({ session: "active", memories: [RECALLED] });
+    });
+    await waitFor(() => expect(result.current).toEqual([RECALLED]));
+  });
+
+  it("drops the list when memory is switched off or the session is lost, then reads it again", async () => {
+    fetchMock.mockResolvedValue({ session: "active", memories: [PRETTIER] });
+    const { result } = renderHook(() =>
+      useCodingWorkbenchRunMemories({ runId: "run-settled", revision: 7 }),
+    );
+    await waitFor(() => expect(result.current).toEqual([PRETTIER]));
+    fetchMock.mockResolvedValue({ session: "active", memories: [] });
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    expect(result.current).toEqual([]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    fetchMock.mockResolvedValue({ session: "active", memories: [PRETTIER] });
+    act(() => {
+      notifyMemoryVaultViewChange({ kind: "invalidated", ids: [] });
+    });
+    await waitFor(() => expect(result.current).toEqual([PRETTIER]));
+    fetchMock.mockResolvedValue({ session: "unpaired" });
+    act(() => {
+      reportCodingAppSessionUnpairedRead();
+    });
+    expect(result.current).toEqual([]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    expect(result.current).toEqual([]);
+    settleCodingAppSessionUnpairedReport();
   });
 });
