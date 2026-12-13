@@ -14,8 +14,8 @@ import { SECURE_WORKSPACE_TEXT_READ_MAX_BYTES } from "./secureWorkspaceTextReadP
 export type NpmLaneOpenCodeTarget = "macos-arm64" | "macos-x64" | "windows-x64";
 
 /**
- * The Job Object supervisor a Windows package carries (#4068). Windows runs are launched through it
- * and confined by the installed D18 broker, which is pinned to this digest (ADR-0043 D19).
+ * The Job Object supervisor a Windows package carries (#4068). The BFF checks this digest before
+ * launching a relay-supervised native run (ADR-0043 D19).
  */
 export interface NpmLaneRuntimeSupervisorApproval {
   readonly sha256: string;
@@ -94,13 +94,13 @@ const HELPER_WINDOWS_X64 = {
   helperSourceCommit: "d88ac1cb81652776af37590014afb8482d3cb764",
 } as const;
 
-// CI run 45790698055 of windows-gateway-confinement.yml (artifact relay-runtime-supervisor-windows-x64)
-// on 75d78002a: the step-mode supervisor whose step ends with its root (#4496). Run 45773380160 built
-// the same source into the same bytes.
+// CI run 49164660964 of windows-gateway-confinement.yml at 2318f69bf built and qualified the
+// resource-bounded relay supervisor (#4682, artifact 16696669701). Run 49161818643 at fbc4adcc7
+// built and qualified the same bytes.
 const RUNTIME_SUPERVISOR_WINDOWS_X64: NpmLaneRuntimeSupervisorApproval = Object.freeze({
-  sha256: "88dfffdcf4c9b3a2123109e9fb60a18a9e0e051988d84572b3f50b772057802b",
-  sizeBytes: 255_488,
-  sourceTreeSha256: "02e4e49bcfc95adfaf751048e072c067530397c1326350c136f5de6a4dc66b2d",
+  sha256: "b5a1fc8cb8a0b77bdd214a9bc67210652436aff9bf4001e9e1883c6a42e78e20",
+  sizeBytes: 257_024,
+  sourceTreeSha256: "c9d6f773269fd4f06e3fb5d6ff1ef8f0e7c247d076835337dc1a0566453ab385",
 });
 
 // CI run 45788444328 of windows-step-node.yml at 18449b133 (artifact
@@ -164,10 +164,9 @@ export const NPM_LANE_RUNTIME_APPROVALS: Readonly<
  * The Windows desktop artifact set (#4404), independently authenticated with the existing
  * portable-release key. Its supervisor, secure-read image and OpenCode are the same approved bytes
  * as the npm lane (one set of Windows native bytes for both install kinds, 2026-11-17).
- * Source: v1.5.4/windows-x64-portable-manifest.json, commit
- * d88ac1cb81652776af37590014afb8482d3cb764. The release build refuses to stage helpers that differ
- * from these pins. These pins permit the existing functional broker lane; they are not Authenticode
- * or platform-qualification evidence.
+ * The secure-read helper comes from v1.5.4/windows-x64-portable-manifest.json at commit
+ * d88ac1cb81652776af37590014afb8482d3cb764. The release build requires the exact pinned bytes.
+ * Authenticode and platform-qualification evidence are collected separately.
  */
 export const WINDOWS_PORTABLE_RUNTIME_APPROVAL: CodingRuntimeArtifactApproval = Object.freeze({
   ...SHARED,
