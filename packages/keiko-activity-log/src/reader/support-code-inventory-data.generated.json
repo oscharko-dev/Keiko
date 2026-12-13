@@ -3168,6 +3168,7 @@
     "keiko-ui/app/components/desktop/hooks/workspace-storage",
     "keiko-ui/app/components/desktop/hooks/workspaceActions",
     "keiko-ui/app/components/desktop/hooks/workspaceClipboard",
+    "keiko-ui/app/components/desktop/hooks/workspaceParking",
     "keiko-ui/app/components/desktop/hooks/workspaceScopeIdentity",
     "keiko-ui/app/components/desktop/hooks/workspaceWindowSizing",
     "keiko-ui/app/components/desktop/install/InstallBanner",

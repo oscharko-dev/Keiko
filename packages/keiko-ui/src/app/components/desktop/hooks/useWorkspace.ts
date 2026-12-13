@@ -39,10 +39,17 @@ import {
 import {
   WORKSPACE_CLIPBOARD_PASTE_OFFSET_PX,
   admitWorkspaceWindows,
-  windowsOverParallelLimit,
   buildWorkspaceClipboardPayload,
   duplicateWorkspaceClipboardWindows,
 } from "./workspaceClipboard";
+import {
+  NO_PARKED_WORKSPACE,
+  mergeParkedWorkspace,
+  parkOverLimit,
+  reopenParked,
+  splitParkedWorkspace,
+  type ParkedWorkspace,
+} from "./workspaceParking";
 import {
   classifyToolToggle,
   boundGitChangeRelationshipIdOf,
@@ -1170,6 +1177,7 @@ function usePanZoom({
 
 interface UseHydrateArgs {
   readonly storageScope: string | undefined;
+  readonly setParked: (parked: ParkedWorkspace) => void;
   readonly retireAutomaticGeometry: () => void;
   readonly worldVP: () => ViewportWorld | null;
   readonly wsRef: RefObject<HTMLElement | null>;
@@ -1604,54 +1612,87 @@ function fitSnapshotMaximized(
   return { ...snapshot, wins };
 }
 
+interface WorkspaceLayoutSetters {
+  readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
+  readonly setConns: Dispatch<SetStateAction<Connection[]>>;
+  readonly setParked: (parked: ParkedWorkspace) => void;
+}
+
+// Applies a persisted layout: its open windows go on the canvas, its parked Chats to the parked
+// list. Returns the layout in its persisted order (open, then parked), the shape every later save
+// of this state serializes, so the echo guards compare like with like.
 function applyPersistedWorkspaceSnapshot(
   snapshot: { readonly wins: AppWindow[]; readonly conns: Connection[] },
-  setWins: Dispatch<SetStateAction<AppWindow[] | null>>,
-  setConns: Dispatch<SetStateAction<Connection[]>>,
+  setters: WorkspaceLayoutSetters,
   zc: CurrentRef<number>,
   vp: ViewportWorld | null,
 ): WorkspaceSnapshot {
   const fitted = fitSnapshotMaximized(snapshot, vp);
   zc.current = fitted.wins.reduce((maxZ, win) => Math.max(maxZ, win.z), 1);
-  setWins(fitted.wins);
-  setConns(fitted.conns);
-  return fitted;
+  const { open, parked } = splitParkedWorkspace(fitted);
+  setters.setWins(open.wins);
+  setters.setConns(open.conns);
+  setters.setParked(parked);
+  return mergeParkedWorkspace(open.wins, open.conns, parked);
 }
 
-interface UseParallelLimitClampArgs {
+interface UseParallelLimitParkingArgs {
   readonly wins: readonly AppWindow[] | null;
+  readonly parked: ParkedWorkspace;
   readonly parallelSessionLimit: number;
+  readonly connsRef: CurrentRef<readonly Connection[]>;
   readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
-  readonly cutBufferRef: CurrentRef<readonly AppWindow[] | null>;
+  readonly setConns: Dispatch<SetStateAction<Connection[]>>;
+  readonly setParked: (parked: ParkedWorkspace) => void;
+  readonly zc: CurrentRef<number>;
   readonly onTypeLimitRef: CurrentRef<((type: WindowType, limit: number) => void) | undefined>;
 }
 
+function applyParkingChange(
+  change: NonNullable<ReturnType<typeof parkOverLimit>>,
+  args: UseParallelLimitParkingArgs,
+): void {
+  const { parkedIds, reopened } = change;
+  args.setParked(change.parked);
+  if (parkedIds.size > 0) {
+    args.setWins((current) => current?.filter((win) => !parkedIds.has(win.id)) ?? current);
+    args.setConns((current) =>
+      current.filter((conn) => !parkedIds.has(conn.a) && !parkedIds.has(conn.b)),
+    );
+  }
+  if (reopened.wins.length === 0) return;
+  args.zc.current = reopened.wins.reduce((maxZ, win) => Math.max(maxZ, win.z), args.zc.current);
+  args.setWins((current) => {
+    if (current === null) return current;
+    const open = new Set(current.map((win) => win.id));
+    return [...current, ...reopened.wins.filter((win) => !open.has(win.id))];
+  });
+  args.setConns((current) => [...current, ...reopened.conns]);
+}
+
 // Every interactive open is admitted against the parallel-session limit, but a restored or synced
-// layout (saved before the limit, under a higher limit, or by another tab) and a limit that arrives
-// lower than the open layout are not opens. Their excess Chats leave the canvas for the cut buffer,
-// with the type-limit notice, so a paste brings them back once a Chat closes; none is dropped.
-function useParallelLimitClamp({
-  wins,
-  parallelSessionLimit,
-  setWins,
-  cutBufferRef,
-  onTypeLimitRef,
-}: UseParallelLimitClampArgs): void {
+// layout and a limit that arrives lower than the open layout are not opens. Their excess Chats are
+// parked (workspaceParking.ts) with the type-limit notice, and reopen on their own once the limit
+// leaves room again; none is dropped, and the clipboard never holds them.
+function useParallelLimitParking(args: UseParallelLimitParkingArgs): void {
+  const { wins, parked, parallelSessionLimit, connsRef, onTypeLimitRef } = args;
+  const argsRef = useRef(args);
+  argsRef.current = args;
   useEffect(() => {
     if (wins === null) return;
-    const { excess, typeLimitReached } = windowsOverParallelLimit(wins, parallelSessionLimit);
-    if (excess.length === 0) return;
-    const moved = new Set(excess.map((win) => win.id));
-    cutBufferRef.current = [...(cutBufferRef.current ?? []), ...excess];
-    setWins((current) => current?.filter((win) => !moved.has(win.id)) ?? current);
-    if (typeLimitReached !== undefined) {
-      onTypeLimitRef.current?.(typeLimitReached, parallelSessionLimit);
+    const parking = parkOverLimit(wins, connsRef.current, parked, parallelSessionLimit);
+    const change = parking ?? reopenParked(wins, parked, parallelSessionLimit);
+    if (change === null) return;
+    applyParkingChange(change, argsRef.current);
+    if (change.typeLimitReached !== undefined) {
+      onTypeLimitRef.current?.(change.typeLimitReached, parallelSessionLimit);
     }
-  }, [cutBufferRef, onTypeLimitRef, parallelSessionLimit, setWins, wins]);
+  }, [connsRef, onTypeLimitRef, parallelSessionLimit, parked, wins]);
 }
 
 function useHydrate({
   storageScope,
+  setParked,
   retireAutomaticGeometry,
   worldVP,
   wsRef,
@@ -1670,14 +1711,20 @@ function useHydrate({
     // GEN-PERF-PERSISTENCE-001 — seed the applied-serialization baseline from the
     // hydrated snapshot so an immediate cross-tab storage event echoing this exact
     // value is recognised as a no-op (before the debounced local persist runs).
-    lastAppliedSerializedRef.current = serializePersistedSnapshot(snapshot);
     retireAutomaticGeometry();
-    applyPersistedWorkspaceSnapshot(snapshot, setWins, setConns, zc, worldVP());
+    const applied = applyPersistedWorkspaceSnapshot(
+      snapshot,
+      { setWins, setConns, setParked },
+      zc,
+      worldVP(),
+    );
+    lastAppliedSerializedRef.current = serializePersistedSnapshot(applied);
   }, [
     wsRef,
     worldVP,
     setWins,
     setConns,
+    setParked,
     zc,
     lastAppliedSerializedRef,
     retireAutomaticGeometry,
@@ -1687,6 +1734,7 @@ function useHydrate({
 
 interface UseStorageSyncArgs {
   readonly storageScope: string | undefined;
+  readonly setParked: (parked: ParkedWorkspace) => void;
   readonly worldVP: () => ViewportWorld | null;
   readonly setWins: Dispatch<SetStateAction<AppWindow[] | null>>;
   readonly setConns: Dispatch<SetStateAction<Connection[]>>;
@@ -1711,6 +1759,7 @@ function serializePersistedSnapshot(snapshot: {
 
 function useWorkspaceStorageSync({
   storageScope,
+  setParked,
   worldVP,
   setWins,
   setConns,
@@ -1742,7 +1791,7 @@ function useWorkspaceStorageSync({
       // what the sibling tab wrote). suppressNextServerPersistRef already guards
       // the server PUT; this guards the localStorage write.
       suppressNextLocalPersistRef.current = true;
-      applyPersistedWorkspaceSnapshot(snapshot, setWins, setConns, zc, worldVP());
+      applyPersistedWorkspaceSnapshot(snapshot, { setWins, setConns, setParked }, zc, worldVP());
     };
     window.addEventListener("storage", onStorage);
     return () => {
@@ -1757,6 +1806,7 @@ function useWorkspaceStorageSync({
     lastAppliedSerializedRef,
     suppressNextLocalPersistRef,
     storageScope,
+    setParked,
   ]);
 }
 
@@ -1858,6 +1908,7 @@ function preserveRestoredWorkspace(
 
 interface UseServerSyncArgs {
   readonly storageScope: string | undefined;
+  readonly setParked: (parked: ParkedWorkspace) => void;
   readonly retireAutomaticGeometry: () => void;
   readonly worldVP: () => ViewportWorld | null;
   readonly wins: AppWindow[] | null;
@@ -1870,6 +1921,7 @@ interface UseServerSyncArgs {
 
 function useWorkspaceServerSync({
   storageScope,
+  setParked,
   retireAutomaticGeometry,
   worldVP,
   wins,
@@ -1969,11 +2021,16 @@ function useWorkspaceServerSync({
       }
       suppressNextPersistRef.current = true;
       retireAutomaticGeometry();
-      const fitted = applyPersistedWorkspaceSnapshot(snapshot, setWins, setConns, zc, worldVP());
+      const fitted = applyPersistedWorkspaceSnapshot(
+        snapshot,
+        { setWins, setConns, setParked },
+        zc,
+        worldVP(),
+      );
       // A local viewport adaptation is presentation, not a new shared-layout mutation.
       lastAcknowledgedSnapshotRef.current = serializePersistedSnapshot(fitted);
     },
-    [worldVP, setWins, setConns, zc, suppressNextPersistRef, retireAutomaticGeometry],
+    [worldVP, setWins, setConns, setParked, zc, suppressNextPersistRef, retireAutomaticGeometry],
   );
 
   useEffect(() => {
@@ -2616,6 +2673,8 @@ export function useWorkspace(
     useWorkspaceLayoutLock(clearLayoutInteraction);
   const [palOpen, setPalOpen] = useState(false);
   const [conns, setConns] = useState<Connection[]>([]);
+  // Chats over the parallel-session limit, waiting off the canvas (workspaceParking.ts).
+  const [parked, setParked] = useState<ParkedWorkspace>(NO_PARKED_WORKSPACE);
   const [connecting, setConnecting] = useState<ConnectingState | null>(null);
   const [connectionOutcome, setConnectionOutcome] = useState<ConnectionOutcome>();
   const [view, setView] = useState<View>(() => readView(storageScope));
@@ -2751,13 +2810,6 @@ export function useWorkspace(
   // the clipboard payload, never written to localStorage, and never reaches the
   // OS clipboard, so D5's "no content leaves the workspace" property is intact.
   const workspaceCutBufferRef = useRef<readonly AppWindow[] | null>(null);
-  useParallelLimitClamp({
-    wins,
-    parallelSessionLimit,
-    setWins,
-    cutBufferRef: workspaceCutBufferRef,
-    onTypeLimitRef: onWindowTypeLimitReachedRef,
-  });
   // A cut settles asynchronously, so the user can copy (or cut again) before it
   // finishes. Each cut takes a generation; copy bumps it. Only the completion
   // whose generation is still current may write the move buffer or the paste
@@ -2826,8 +2878,14 @@ export function useWorkspace(
     setWins,
   });
 
+  // What every save writes: the open layout plus its parked Chats (workspaceParking.ts).
+  const persistedLayout = useMemo(
+    () => (wins === null ? null : mergeParkedWorkspace(wins, conns, parked)),
+    [wins, conns, parked],
+  );
   useHydrate({
     storageScope,
+    setParked,
     wsRef,
     worldVP,
     setWins,
@@ -2838,6 +2896,7 @@ export function useWorkspace(
   });
   useWorkspaceStorageSync({
     storageScope,
+    setParked,
     worldVP,
     setWins,
     setConns,
@@ -2848,10 +2907,11 @@ export function useWorkspace(
   });
   useWorkspaceServerSync({
     storageScope,
+    setParked,
     retireAutomaticGeometry: automaticSizing.retire,
     worldVP,
-    wins,
-    conns,
+    wins: persistedLayout?.wins ?? null,
+    conns: persistedLayout?.conns ?? conns,
     setWins,
     setConns,
     zc,
@@ -2859,6 +2919,19 @@ export function useWorkspace(
   });
 
   useConnectionPrune(wins, setConns);
+  // After the prune: a reopened Chat's connections are added once its window is back, so the
+  // prune of this same render (which still sees it parked) must have run first.
+  useParallelLimitParking({
+    wins,
+    parked,
+    parallelSessionLimit,
+    connsRef,
+    setWins,
+    setConns,
+    setParked,
+    zc,
+    onTypeLimitRef: onWindowTypeLimitReachedRef,
+  });
 
   useEffect(() => {
     if (wins === null) {
@@ -2876,7 +2949,7 @@ export function useWorkspace(
   // every frame; without this each frame ran a synchronous sanitize + JSON.stringify
   // + setItem. Sanitize windows once and reuse the result for connection pruning/persistence.
   useDebouncedPersist(() => {
-    if (wins === null) return;
+    if (persistedLayout === null) return;
     // GEN-PERF-PERSISTENCE-012 — a snapshot that just arrived from a sibling tab's
     // storage event was immediately re-written to localStorage (a byte-identical
     // echo). Skip that single rewrite; a genuine later local mutation clears the
@@ -2885,7 +2958,7 @@ export function useWorkspace(
       suppressNextLocalPersistRef.current = false;
       return;
     }
-    const persisted = sanitizePersistedWorkspace(wins, conns);
+    const persisted = sanitizePersistedWorkspace(persistedLayout.wins, persistedLayout.conns);
     persistList(WS_LS, persisted.wins, storageScope);
     persistList(CONN_LS, persisted.conns, storageScope);
     // Track what is now durably applied so a cross-tab storage event echoing this
@@ -2894,7 +2967,7 @@ export function useWorkspace(
       windows: persisted.wins,
       connections: persisted.conns,
     });
-  }, [conns, wins, storageScope]);
+  }, [persistedLayout, storageScope]);
 
   useKeyboardCtrls({ setWins, rect, cancelConnectRef, snapRef: snapChordRef, isLayoutLocked });
   useFitMaximized({ wsRef, viewRef, setWins, automatic: automaticSizing });

@@ -3,7 +3,12 @@ import type {
   ExternalMcpConnection,
   ManagedMcpInvocationContext,
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
-import { connectExternalMcp, MCP_EXTERNAL_CONNECT_TIMEOUT_MS } from "./external-client.js";
+import {
+  connectExternalMcp,
+  MCP_EXTERNAL_CALL_IDLE_MS,
+  MCP_EXTERNAL_CALL_MAX_MS,
+  MCP_EXTERNAL_CONNECT_TIMEOUT_MS,
+} from "./external-client.js";
 
 /**
  * Hermetic fixtures for the connection's one owned startup deadline and for the tool POST's
@@ -19,7 +24,10 @@ type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 interface Rpc {
   readonly method?: string;
   readonly id?: number;
-  readonly params?: { readonly requestId?: number };
+  readonly params?: {
+    readonly requestId?: number;
+    readonly _meta?: { readonly progressToken?: string | number };
+  };
 }
 const probeTool = {
   name: "probe",
@@ -78,7 +86,11 @@ function legacySse(options: {
   readonly endpoint: boolean;
   readonly onCall?: (request: Request, rpc: Rpc) => Promise<Response> | undefined;
   readonly posts?: { readonly rpc: Rpc; readonly request: Request }[];
-}): { readonly fetch: Fetch; readonly streamSignal: () => AbortSignal | undefined } {
+}): {
+  readonly fetch: Fetch;
+  readonly streamSignal: () => AbortSignal | undefined;
+  readonly send: (message: unknown) => void;
+} {
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   let streamSignal: AbortSignal | undefined;
   const fetch: Fetch = async (input, init) => {
@@ -107,7 +119,10 @@ function legacySse(options: {
     );
     return new Response(null, { status: 202 });
   };
-  return { fetch, streamSignal: () => streamSignal };
+  const send = (message: unknown): void => {
+    stream?.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`));
+  };
+  return { fetch, streamSignal: () => streamSignal, send };
 }
 
 /** A Streamable HTTP server; `stallInitialized` never answers `notifications/initialized`. */
@@ -207,5 +222,106 @@ describe("a stopped tool call ends its own HTTP request", () => {
     );
     expect(sibling).toMatchObject({ content: [{ text: "ok" }] });
     expect(connection.signal.aborted).toBe(false);
+  });
+});
+
+/** A legacy server that holds its tools/call POST and reports progress for it on demand. */
+function progressingServer(): {
+  readonly server: ReturnType<typeof legacySse>;
+  readonly posts: { readonly rpc: Rpc; readonly request: Request }[];
+  readonly toolCall: () => { readonly rpc: Rpc; readonly request: Request } | undefined;
+  readonly progress: (step: number) => void;
+} {
+  const posts: { readonly rpc: Rpc; readonly request: Request }[] = [];
+  const server = legacySse({
+    endpoint: true,
+    posts,
+    onCall: (request, rpc) => (rpc.method === "tools/call" ? hung(request) : undefined),
+  });
+  const toolCall = (): { readonly rpc: Rpc; readonly request: Request } | undefined =>
+    posts.find(({ rpc }) => rpc.method === "tools/call");
+  const progress = (step: number): void => {
+    server.send({
+      jsonrpc: "2.0",
+      method: "notifications/progress",
+      params: { progressToken: toolCall()?.rpc.params?._meta?.progressToken, progress: step },
+    });
+  };
+  return { server, posts, toolCall, progress };
+}
+
+const MINUTE = 60_000;
+
+describe("a tool call that reports progress still ends at its hard cap", () => {
+  it("ends the call and its POST at the cap after progress at 10, 20 and just before 30 minutes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { server, posts, toolCall, progress } = progressingServer();
+    const connection = await connect("sse", server.fetch);
+    clients.push(connection);
+    let settled: unknown = "pending";
+    // The cap is armed at dispatch, a few fake milliseconds after this mark (vi.waitFor ticks).
+    const marked = Date.now();
+    void connection.call("probe", {}, invocation(new AbortController().signal, "capped")).then(
+      () => (settled = "answered"),
+      (reason: unknown) => (settled = reason),
+    );
+    await vi.waitFor(() => {
+      expect(toolCall()?.rpc.params?._meta?.progressToken).toBeDefined();
+    });
+    const dispatchedBy = Date.now() - marked;
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    progress(1);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    progress(2);
+    // Progress stops just before the cap: the SDK would restart its whole request timer here.
+    await vi.advanceTimersByTimeAsync(10 * MINUTE - dispatchedBy - 1_000);
+    progress(3);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(settled).toBe("pending");
+    expect(toolCall()?.request.signal.aborted).toBe(false);
+    // Half a second before the cap it ran; by the cap counted from dispatch it has ended, not at a
+    // cap the SDK restarted with the last progress.
+    await vi.advanceTimersByTimeAsync(500 + dispatchedBy);
+    await vi.waitFor(() => {
+      expect(settled).toMatchObject({ reason: "deadline-exceeded", effect: "possible" });
+    });
+    expect(toolCall()?.request.signal.aborted).toBe(true);
+    await vi.waitFor(() => {
+      expect(posts.some(({ rpc }) => rpc.method === "notifications/cancelled")).toBe(true);
+    });
+    expect(connection.signal.aborted).toBe(false);
+    expect(MCP_EXTERNAL_CALL_MAX_MS).toBe(30 * MINUTE);
+  });
+
+  it("keeps a progressing call alive past the idle budget until it answers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const { server, toolCall, progress } = progressingServer();
+    const connection = await connect("sse", server.fetch);
+    clients.push(connection);
+    let settled: unknown = "pending";
+    void connection.call("probe", {}, invocation(new AbortController().signal, "alive")).then(
+      (value: unknown) => (settled = value),
+      (reason: unknown) => (settled = reason),
+    );
+    await vi.waitFor(() => {
+      expect(toolCall()?.rpc.params?._meta?.progressToken).toBeDefined();
+    });
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    progress(1);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE);
+    progress(2);
+    // Twenty-five minutes in, well past one idle budget: progress kept it alive.
+    await vi.advanceTimersByTimeAsync(5 * MINUTE);
+    expect(25 * MINUTE).toBeGreaterThan(MCP_EXTERNAL_CALL_IDLE_MS);
+    expect(settled).toBe("pending");
+    expect(toolCall()?.request.signal.aborted).toBe(false);
+    server.send({
+      jsonrpc: "2.0",
+      id: toolCall()?.rpc.id,
+      result: { content: [{ type: "text", text: "late" }] },
+    });
+    await vi.waitFor(() => {
+      expect(settled).toMatchObject({ content: [{ text: "late" }] });
+    });
   });
 });

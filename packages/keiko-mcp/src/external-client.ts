@@ -334,6 +334,22 @@ class IdleDeadline {
     this.#timer = undefined;
   }
 }
+/** The call's hard cap: armed once at dispatch, never restarted by progress or a question. */
+class CallCap {
+  readonly #controller = new AbortController();
+  readonly #timer: NodeJS.Timeout;
+  constructor(ms: number) {
+    this.#timer = setTimeout(() => {
+      this.#controller.abort(new ManagedMcpError("deadline-exceeded"));
+    }, ms);
+  }
+  get signal(): AbortSignal {
+    return this.#controller.signal;
+  }
+  clear(): void {
+    clearTimeout(this.#timer);
+  }
+}
 /** A server asks at most once per call; a second request in the same call is declined. */
 const CONFIRMATION_MAX_ROUNDS = 2;
 /** How long a person may take to answer a server's confirmation, as long as a Chat approval lives. */
@@ -686,7 +702,11 @@ class ExternalClient implements ExternalMcpConnection {
         : CALL_MAX_MS + CONFIRMATION_WAIT_MAX_MS;
     const idle = new IdleDeadline(CALL_IDLE_TIMEOUT_MS);
     flight.idle = idle;
-    const called = AbortSignal.any([signal, idle.signal]);
+    // Keiko owns the call's hard cap, armed at dispatch: the SDK restarts its request timer on every
+    // progress notification and checks its total only at the next one, so a server that reports
+    // progress and then falls silent would outlive the cap. Progress never moves this deadline.
+    const hard = new CallCap(cap);
+    const called = AbortSignal.any([signal, idle.signal, hard.signal]);
     flight.called = called;
     try {
       const result = await this.#contexts.run(invocation, () =>
@@ -697,7 +717,7 @@ class ExternalClient implements ExternalMcpConnection {
             toolDefinition: tool,
             signal: called,
             // Keiko's own idle budget ends a silent server; it rests while the person answers the
-            // server's question. Progress restarts it, and the cap bounds the whole call.
+            // server's question. Progress restarts it; Keiko's hard cap above bounds the whole call.
             timeout: cap,
             resetTimeoutOnProgress: true,
             onprogress: (): void => {
@@ -709,7 +729,10 @@ class ExternalClient implements ExternalMcpConnection {
       );
       return capturedResult(result);
     } catch (error) {
-      throw idle.signal.aborted ? new ManagedMcpError("deadline-exceeded") : error;
+      const expired = (idle.signal.aborted || hard.signal.aborted) && !signal.aborted;
+      throw expired ? new ManagedMcpError("deadline-exceeded") : error;
+    } finally {
+      hard.clear();
     }
   }
   #leave(): void {
