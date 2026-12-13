@@ -1227,12 +1227,12 @@ export class CodingScheduledWakes {
   }
 
   /** A human's pause, resume or delete of one schedule, never while the task's run holds it. */
-  public async control(
+  public control(
     taskId: string,
     scheduleId: string,
     action: CodingWorkbenchScheduleAction,
     correlationId: string,
-  ): Promise<ScheduleControlOutcome> {
+  ): ScheduleControlOutcome {
     let outcome: ScheduleControlOutcome;
     try {
       outcome = this.withRetainedTask(taskId, (host) =>
@@ -1250,7 +1250,7 @@ export class CodingScheduledWakes {
         reason: "unavailable",
         error,
       });
-      return Promise.resolve({ ok: false, reason: "unavailable" });
+      return { ok: false, reason: "unavailable" };
     }
     recordScheduleControl(this.options.activityLog, {
       correlationId,
@@ -1261,7 +1261,7 @@ export class CodingScheduledWakes {
       scheduleId,
       ...(outcome.ok ? { status: outcome.status } : { reason: outcome.reason }),
     });
-    return Promise.resolve(outcome);
+    return outcome;
   }
 
   private withRetainedTask(

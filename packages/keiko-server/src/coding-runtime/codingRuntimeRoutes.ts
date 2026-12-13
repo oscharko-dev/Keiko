@@ -1366,7 +1366,7 @@ export function handleCodingRuntimeScheduleControl(
     const request = parseCodingWorkbenchScheduleControlRequest(await readBody(ctx.req));
     if (request === undefined)
       return scheduleError(400, "CODING_SCHEDULE_INVALID_REQUEST", ctx.correlationId);
-    const outcome = await wakes.control(
+    const outcome = wakes.control(
       request.taskId,
       scheduleId,
       action,

@@ -2529,7 +2529,7 @@ function spyingRuntime(channel: UiHandlerDeps["codingAppSessionChannel"]): Spyin
       codingScheduledWakes: {
         control: () => {
           invoked.push("scheduleControl");
-          return Promise.resolve({ ok: true as const, status: "paused" as const });
+          return { ok: true as const, status: "paused" as const };
         },
       },
     } as unknown as UiHandlerDeps,
@@ -2998,7 +2998,7 @@ describe("scheduled continuation routes (#4271, ADR-0137 D10)", () => {
   ] as const)("answers a %s refusal with %i", async (reason, status) => {
     const { channel, cookie } = pairedAppSession();
     const deps = scheduleDeps(channel, {
-      control: () => Promise.resolve({ ok: false, reason }),
+      control: () => ({ ok: false, reason }),
     });
 
     await expect(
@@ -3015,7 +3015,7 @@ describe("scheduled continuation routes (#4271, ADR-0137 D10)", () => {
     const deps = scheduleDeps(channel, {
       control: (...args: unknown[]) => {
         calls.push(args);
-        return Promise.resolve({ ok: true, status: "deleted" });
+        return { ok: true, status: "deleted" };
       },
     });
 
@@ -3053,7 +3053,7 @@ describe("scheduled continuation routes (#4271, ADR-0137 D10)", () => {
     const deps = scheduleDeps(channel, {
       control: () => {
         invoked.push("control");
-        return Promise.resolve({ ok: true, status: "paused" });
+        return { ok: true, status: "paused" };
       },
     });
 

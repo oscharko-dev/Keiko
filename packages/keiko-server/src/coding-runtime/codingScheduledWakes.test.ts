@@ -406,9 +406,7 @@ describe("process-wide scheduled wakes", () => {
     }
 
     expect(firstFinished).toBe(true);
-    await expect(
-      h.wakes.control(TASK, "aut_slow", "pause", "pause-after-conflict"),
-    ).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_slow", "pause", "pause-after-conflict")).toEqual({
       ok: true,
       status: "paused",
     });
@@ -431,15 +429,11 @@ describe("process-wide scheduled wakes", () => {
       h.clock.value += MIN_WAKE_INTERVAL_MS + 1;
       await h.wakes.tick();
       expect(h.starts.map(({ taskId }) => taskId)).toEqual([TASK]);
-      await expect(h.wakes.control(TASK, "aut_slow", "delete", "delete-starting")).resolves.toEqual(
-        {
-          ok: false,
-          reason: "run-active",
-        },
-      );
-      await expect(
-        h.wakes.control(PEER_TASK, "aut_later", "delete", "delete-other"),
-      ).resolves.toEqual({
+      expect(h.wakes.control(TASK, "aut_slow", "delete", "delete-starting")).toEqual({
+        ok: false,
+        reason: "run-active",
+      });
+      expect(h.wakes.control(PEER_TASK, "aut_later", "delete", "delete-other")).toEqual({
         ok: true,
         status: "deleted",
       });
@@ -448,9 +442,7 @@ describe("process-wide scheduled wakes", () => {
       await firstPoll;
     }
 
-    await expect(
-      h.wakes.control(TASK, "aut_slow", "delete", "delete-after-conflict"),
-    ).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_slow", "delete", "delete-after-conflict")).toEqual({
       ok: true,
       status: "deleted",
     });
@@ -480,7 +472,7 @@ describe("process-wide scheduled wakes", () => {
     h.state.next = { ok: true, runId: "run-later-peer", mode: "supervised-coding" };
     await wakes.tick();
     expect(h.starts.map((plan) => plan.taskId)).toEqual([TASK, PEER_TASK]);
-    await expect(wakes.control(TASK, "aut_due", "pause", "pause-unretained")).resolves.toEqual({
+    expect(wakes.control(TASK, "aut_due", "pause", "pause-unretained")).toEqual({
       ok: false,
       reason: "run-active",
     });
@@ -491,11 +483,11 @@ describe("process-wide scheduled wakes", () => {
     expect(lines(h, "coding-runtime.schedule.wake")).toContainEqual(
       expect.objectContaining({ outcome: "fired", taskDigest: retainedSessionKey(TASK) }),
     );
-    await expect(wakes.control(TASK, "aut_due", "pause", "pause-retained")).resolves.toEqual({
+    expect(wakes.control(TASK, "aut_due", "pause", "pause-retained")).toEqual({
       ok: true,
       status: "paused",
     });
-    await expect(wakes.control(PEER_TASK, "aut_due", "pause", "pause-peer")).resolves.toEqual({
+    expect(wakes.control(PEER_TASK, "aut_due", "pause", "pause-peer")).toEqual({
       ok: false,
       reason: "run-active",
     });
@@ -701,11 +693,11 @@ describe("process-wide scheduled wakes", () => {
     expect(lines(h, "coding-runtime.schedule.wake")).toMatchObject([
       { outcome: "waiting", wait: "run-active" },
     ]);
-    await expect(wakes.control(TASK, "aut_due", "pause", "corr-pause")).resolves.toEqual({
+    expect(wakes.control(TASK, "aut_due", "pause", "corr-pause")).toEqual({
       ok: true,
       status: "paused",
     });
-    await expect(wakes.control(TASK, "aut_due", "resume", "corr-resume")).resolves.toEqual({
+    expect(wakes.control(TASK, "aut_due", "resume", "corr-resume")).toEqual({
       ok: true,
       status: "active",
     });
@@ -1266,16 +1258,16 @@ describe("waking a task when its schedule is due", () => {
     expect(h.starts).toHaveLength(MAX_MISSES);
   });
 
-  it("keeps a human's committed resume while its response and the old deferred pause overlap", async () => {
+  it("keeps a human's committed resume when the scheduler checks the old deferred pause", async () => {
     const h = harness();
     await deferAutomaticPause(h, h.wakes);
     h.state.live = undefined;
     h.retain([{ id: "aut_a", status: "paused", dueAt: h.clock.value + MIN_WAKE_INTERVAL_MS }]);
-    const resumed = h.wakes.control(TASK, "aut_a", "resume", "resume-before-response");
-    const poll = h.wakes.tick();
-
-    await expect(resumed).resolves.toEqual({ ok: true, status: "active" });
-    await poll;
+    expect(h.wakes.control(TASK, "aut_a", "resume", "corr-resume")).toEqual({
+      ok: true,
+      status: "active",
+    });
+    await h.wakes.tick();
     expect(h.wakes.list(TASK, "read-after-resume")).toMatchObject({
       ok: true,
       schedules: [{ id: "aut_a", status: "active" }],
@@ -1353,23 +1345,23 @@ describe("listing and controlling a task's schedules", () => {
     expect(h.wakes.list(TASK, "corr-list-4")).toEqual({ ok: false, reason: "not-found" });
   });
 
-  it("pauses, resumes and deletes a schedule, and records each change", async () => {
+  it("pauses, resumes and deletes a schedule, and records each change", () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW + 60_000 }]);
 
-    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-1")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-1")).toEqual({
       ok: true,
       status: "paused",
     });
-    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-2")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-2")).toEqual({
       ok: false,
       reason: "not-applicable",
     });
-    await expect(h.wakes.control(TASK, "aut_a", "resume", "corr-c-3")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "resume", "corr-c-3")).toEqual({
       ok: true,
       status: "active",
     });
-    await expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-4")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-4")).toEqual({
       ok: true,
       status: "deleted",
     });
@@ -1393,29 +1385,29 @@ describe("listing and controlling a task's schedules", () => {
     const h = harness();
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
     h.state.live = TASK;
-    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-5")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-5")).toEqual({
       ok: false,
       reason: "run-active",
     });
 
     h.state.live = undefined;
     await h.wakes.tick();
-    await expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-6")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-6")).toEqual({
       ok: false,
       reason: "run-active",
     });
   });
 
-  it("names a change held back by the task's undo window apart from one held by a run", async () => {
+  it("names a change held back by the task's undo window apart from one held by a run", () => {
     const h = harness();
     h.retain([{ id: "aut_a" }]);
     Object.assign(h.state, { live: TASK, block: "undo-window" });
-    await expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-undo")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-undo")).toEqual({
       ok: false,
       reason: "undo-window",
     });
     h.state.block = "run-active";
-    await expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-run")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "delete", "corr-c-run")).toEqual({
       ok: false,
       reason: "run-active",
     });
@@ -1559,19 +1551,19 @@ describe("listing and controlling a task's schedules", () => {
     h.retain([{ id: "aut_a", dueAt: NOW - 1 }]);
     await h.wakes.tick();
     h.state.live = TASK;
-    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-wake-run")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-wake-run")).toEqual({
       ok: false,
       reason: "run-active",
     });
     h.state.block = "undo-window";
     await h.wakes.tick();
-    await expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-wake-undo")).resolves.toEqual({
+    expect(h.wakes.control(TASK, "aut_a", "pause", "corr-c-wake-undo")).toEqual({
       ok: false,
       reason: "undo-window",
     });
   });
 
-  it("records a change that fails as failed and unavailable", async () => {
+  it("records a change that fails as failed and unavailable", () => {
     const h = harness();
     h.retain([{ id: "aut_a" }]);
     const store = {
@@ -1586,7 +1578,7 @@ describe("listing and controlling a task's schedules", () => {
       host: scriptedHost(h.state, []),
     });
 
-    await expect(failing.control(TASK, "aut_a", "pause", "corr-c-7")).resolves.toEqual({
+    expect(failing.control(TASK, "aut_a", "pause", "corr-c-7")).toEqual({
       ok: false,
       reason: "unavailable",
     });
