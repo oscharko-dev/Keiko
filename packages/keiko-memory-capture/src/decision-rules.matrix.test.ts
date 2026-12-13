@@ -117,6 +117,10 @@ const NONE: Record<string, readonly string[]> = {
     "Ich habe mich nie für Kork entschieden.",
     "Ehrlich gesagt, ich habe Kork nicht gewählt.",
     "Ich habe keinen Kork gewählt.",
+    "I did not really choose cork.",
+    "I have never chosen cork for the walls.",
+    "Ich habe mich für das nicht entschieden.",
+    "Ich habe mich für Kork nicht entschieden.",
   ],
   modal: [
     "I would choose cork.",
@@ -171,6 +175,12 @@ const SOME: Record<string, readonly string[]> = {
     "Ich habe mich nicht für Kork, sondern für Filz entschieden.",
     "Ich habe Kork, nicht Filz gewählt.",
   ],
+  // A negation that belongs to another verb or to the chosen thing denies no choice.
+  "negation elsewhere": [
+    "I never hesitated to choose cork.",
+    "Ich habe mich für die nicht brennbaren Möbel entschieden.",
+    "Ich habe mich für nicht brennbare Möbel entschieden.",
+  ],
   plain: ["I chose cork for the walls.", "Ich habe mich für Kork entschieden."],
   aside: [
     "I chose, to be honest, cork for the walls.",
@@ -202,4 +212,12 @@ describe("decision rule matrix (#4684)", () => {
       expect(quoted?.length).toBe(1);
     },
   );
+
+  it.each([
+    "Ich habe mich für die nicht brennbaren Möbel entschieden.",
+    "Ich habe mich für nicht brennbare Möbel entschieden.",
+  ])("learns the decision of %j on every path", async (text) => {
+    const runs = await decisionsFromEveryPath(text);
+    expect(runs.map((bodies) => bodies.length)).toEqual([1, 1, 1]);
+  });
 });

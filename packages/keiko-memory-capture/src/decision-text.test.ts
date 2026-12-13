@@ -5,7 +5,12 @@ import {
   measureScaling,
   scalingRatio,
 } from "../../../tests/support/property-testing.js";
-import { choicesIn, comparisonIncludesOption, isNearMissChoice } from "./decision-text.js";
+import {
+  choicesIn,
+  comparisonIncludesOption,
+  isDeniedChoice,
+  isNearMissChoice,
+} from "./decision-text.js";
 
 describe("comparisonIncludesOption", () => {
   it.each([
@@ -59,6 +64,38 @@ describe("isNearMissChoice", () => {
       expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
     },
   );
+});
+
+describe("isDeniedChoice", () => {
+  it.each([
+    ["I did not choose cork", true],
+    ["I never chose cork", true],
+    ["I didn't pick cork", true],
+    ["I did not really choose cork", true],
+    ["I never hesitated to choose cork", false],
+    ["I chose not to use Redis", false],
+    ["Ich habe mich nicht für Kork entschieden", true],
+    ["Ich habe mich für Kork nicht entschieden", true],
+    ["Ich habe mich für das nicht entschieden", true],
+    ["Ich habe mich für die nicht brennbaren Möbel entschieden", false],
+    ["Ich habe mich für Kork, nicht für Filz entschieden", false],
+  ])("reads %j as a denied choice: %s", (clause, denied) => {
+    expect(isDeniedChoice(clause)).toBe(denied);
+  });
+
+  it.each([
+    "I did not choose cork, ",
+    "Ich habe mich nicht für Kork, nicht für Filz entschieden, ",
+  ])("reads a clause in linear time however many denied choices it repeats (%j)", (piece) => {
+    const scaling = measureScaling({
+      build: (size) => piece.repeat(Math.ceil(size / piece.length)),
+      run: (text) => isDeniedChoice(text),
+      size: 4_000,
+      maximumSize: 4_000,
+    });
+    expect(scaling.measurable, JSON.stringify(scaling)).toBe(true);
+    expect(scalingRatio(scaling), JSON.stringify(scaling)).toBeLessThan(LINEAR_RATIO_MAX);
+  });
 });
 
 describe("choicesIn", () => {

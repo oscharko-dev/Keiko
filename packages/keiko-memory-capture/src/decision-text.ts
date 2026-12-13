@@ -171,7 +171,12 @@ const UNAMBIGUOUS_ALTERNATIVE = /\S\s+(?:rather\s+than|instead\s+of|(?:an)?statt
 const NEGATED_CHOICE = /^(?:(?:to\s+)?not|never|nicht|nie|kein\w*|es\s+nicht|das\s+nicht)\b/iu;
 const GERMAN_NEGATED_INFINITIVE = /\bnicht\b[^,;]*\bzu\s+\p{L}+$/iu;
 
-function negatedChoice(rest: string): boolean {
+// After "für" a "nicht" may qualify the chosen noun instead: "für nicht brennbare Möbel".
+const GERMAN_PURPOSE_END = /\bfür\s+$/iu;
+const NEGATED_ATTRIBUTE = /^nicht\s+\p{Ll}[\p{L}-]*\s+\p{Lu}/u;
+
+function negatedChoice(opener: string, rest: string): boolean {
+  if (GERMAN_PURPOSE_END.test(opener) && NEGATED_ATTRIBUTE.test(rest)) return false;
   return NEGATED_CHOICE.test(rest) || GERMAN_NEGATED_INFINITIVE.test(rest);
 }
 
@@ -179,7 +184,7 @@ export function chosenOption(
   claim: string,
 ): { readonly key: string; readonly clear: boolean } | undefined {
   const opener = choiceOpening(claim);
-  if (opener === undefined || negatedChoice(claim.slice(opener.text.length))) return;
+  if (opener === undefined || negatedChoice(opener.text, claim.slice(opener.text.length))) return;
   const key = optionKey(claim.slice(opener.text.length));
   return key === ""
     ? undefined
@@ -774,64 +779,100 @@ function deniesAt(word: string): "english" | "german" | null {
   return null;
 }
 
-// Whether a negation in the choice verb's own stretch of the clause denies it. English denies a
-// choice before its verb ("did not choose"); after it, the negation is what was chosen ("chose not
-// to use Redis"). German denies it anywhere in the stretch ("mich nicht für Kork entschieden",
-// "wähle Kork nicht"), unless the negation opens a "zu" infinitive that is the choice ("beschlossen
-// Redis nicht zu nutzen"). Another stretch ("Kork, nicht Filz") denies only its own option.
-function stretchStart(words: readonly ClauseWord[], at: number): number {
-  let start = at;
-  while (start > 0 && words[start - 1]?.breaksClause !== true) start -= 1;
-  return start;
+// Whether a negation denies the choice its clause states. The negation must belong to the choice
+// verb itself, not to another verb ("I never hesitated to choose cork") or to the chosen thing ("für
+// die nicht brennbaren Möbel"). English binds it through the verb's auxiliaries just before the
+// verb ("did not really choose", "have never chosen"); after the verb, the negation is what was
+// chosen ("chose not to use Redis"). German denies a choice anywhere in the verb's stretch of the
+// clause ("mich nicht für Kork entschieden", "wähle Kork nicht"), unless the negation opens the "zu"
+// infinitive that is the choice ("beschlossen, Redis nicht zu nutzen") or qualifies a noun ("für die
+// nicht brennbaren Möbel"). Another stretch ("Kork, nicht Filz") denies only its own option.
+const ENGLISH_AUXILIARIES: ReadonlySet<string> = new Set(
+  "do does did have has had will would shall should really actually ever even yet truly".split(" "),
+);
+const GERMAN_ATTRIBUTE_OPENERS: ReadonlySet<string> = new Set(
+  "der die das den dem des ein eine einen einem einer für fuer mit ohne auf an in zu".split(" "),
+);
+const ATTRIBUTE_REACH = 3;
+
+function englishDenies(words: readonly ClauseWord[], verb: number): boolean {
+  let at = verb - 1;
+  while (at >= 0 && ENGLISH_AUXILIARIES.has(words[at]?.word ?? "")) at -= 1;
+  return deniesAt(words[at]?.word ?? "") === "english";
 }
 
-// An English negation denies the choice only before its verb; a German one anywhere, unless it
-// opens the "zu" infinitive that is the choice.
-function deniesHere(words: readonly ClauseWord[], at: number, verb: number): boolean {
-  const kind = deniesAt(words[at]?.word ?? "");
-  if (kind === "english") return at < verb;
-  return kind === "german" && words[at + 1]?.word !== "zu" && words[at + 2]?.word !== "zu";
-}
-
-function deniedIn(
-  words: readonly ClauseWord[],
-  from: number,
-  verb: number,
-): "english" | "german" | null {
-  for (let at = from; at < words.length && words[at]?.breaksClause !== true; at += 1) {
-    if (deniesHere(words, at, verb)) return deniesAt(words[at]?.word ?? "");
+// "für die nicht brennbaren Möbel": the negation stands after an article or preposition and before
+// lowercase attributes that end in a noun.
+function qualifiesNoun(words: readonly ClauseWord[], at: number): boolean {
+  if (!GERMAN_ATTRIBUTE_OPENERS.has(words[at - 1]?.word ?? "")) return false;
+  for (let next = at + 1; next <= at + ATTRIBUTE_REACH; next += 1) {
+    const word = words[next];
+    if (word === undefined || word.breaksClause) return false;
+    if (word.capitalized) return next > at + 1;
   }
-  return null;
+  return false;
+}
+
+function germanDeniesAt(words: readonly ClauseWord[], at: number): boolean {
+  return (
+    deniesAt(words[at]?.word ?? "") === "german" &&
+    words[at + 1]?.word !== "zu" &&
+    words[at + 2]?.word !== "zu" &&
+    !qualifiesNoun(words, at)
+  );
 }
 
 // Whether a stretch names an option: a "für" or a noun after the clause's first word.
-function namesOptionIn(words: readonly ClauseWord[], from: number, to: number): boolean {
-  for (let at = from; at < to; at += 1) {
-    const word = words[at];
-    if (REFLEXIVE_OPTION_WORDS.has(word?.word ?? "")) return true;
-    if (at > 0 && word?.capitalized === true) return true;
-  }
-  return false;
+function namesOptionAt(words: readonly ClauseWord[], at: number): boolean {
+  return (
+    REFLEXIVE_OPTION_WORDS.has(words[at]?.word ?? "") || (at > 0 && words[at]?.capitalized === true)
+  );
 }
 
-// A German verb at the clause's end also chooses what an earlier, undenied stretch names: "mich für
-// Kork, nicht für Filz entschieden", "nicht für Kork, sondern für Filz entschieden".
-function affirmedBefore(words: readonly ClauseWord[], start: number): boolean {
-  let from = 0;
-  for (let at = 0; at < start; at += 1) {
-    if (words[at]?.breaksClause !== true) continue;
-    if (namesOptionIn(words, from, at) && deniedIn(words, from, Number.MAX_SAFE_INTEGER) === null) {
-      return true;
+interface DenialScan {
+  // Per word: whether a German negation denies its stretch.
+  readonly germanDenied: readonly boolean[];
+  // Per word: whether an earlier, undenied stretch names an option. A German verb at the clause's
+  // end also chooses that option: "mich für Kork, nicht für Filz entschieden", "nicht für Kork,
+  // sondern für Filz entschieden".
+  readonly affirmedBefore: readonly boolean[];
+}
+
+interface Stretch {
+  start: number;
+  german: boolean;
+  english: boolean;
+  option: boolean;
+}
+
+// One pass over the clause, stretch by stretch.
+function denialScan(words: readonly ClauseWord[]): DenialScan {
+  const germanDenied: boolean[] = [];
+  const affirmedBefore: boolean[] = [];
+  let affirmed = false;
+  let stretch: Stretch = { start: 0, german: false, english: false, option: false };
+  const close = (end: number): void => {
+    germanDenied.fill(stretch.german, stretch.start, end);
+    if (stretch.option && !stretch.german && !stretch.english) affirmed = true;
+  };
+  for (let at = 0; at < words.length; at += 1) {
+    affirmedBefore.push(affirmed);
+    germanDenied.push(false);
+    stretch.german ||= germanDeniesAt(words, at);
+    stretch.english ||= deniesAt(words[at]?.word ?? "") === "english";
+    stretch.option ||= namesOptionAt(words, at);
+    if (words[at]?.breaksClause === true) {
+      close(at + 1);
+      stretch = { start: at + 1, german: false, english: false, option: false };
     }
-    from = at + 1;
   }
-  return false;
+  close(words.length);
+  return { germanDenied, affirmedBefore };
 }
 
-function deniesVerb(words: readonly ClauseWord[], verb: number): boolean {
-  const start = stretchStart(words, verb);
-  const kind = deniedIn(words, start, verb);
-  return kind === "english" || (kind === "german" && !affirmedBefore(words, start));
+function deniesVerb(words: readonly ClauseWord[], scan: DenialScan, verb: number): boolean {
+  if (englishDenies(words, verb)) return true;
+  return scan.germanDenied[verb] === true && scan.affirmedBefore[verb] !== true;
 }
 
 // After an English negation a choice verb stands in its base form: "I didn't pick", "did not opt".
@@ -850,7 +891,8 @@ function deniedVerbs(words: readonly ClauseWord[], verbs: ReadonlySet<number>): 
 export function isDeniedChoice(clause: string): boolean {
   const scan = scanClause(clause);
   const verbs = deniedVerbs(scan.words, scan.verbs);
-  return verbs.length > 0 && verbs.every((verb) => deniesVerb(scan.words, verb));
+  const denial = denialScan(scan.words);
+  return verbs.length > 0 && verbs.every((verb) => deniesVerb(scan.words, denial, verb));
 }
 
 /**
