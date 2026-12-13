@@ -22,6 +22,7 @@ import {
 import {
   activeSubagentCount,
   formatRunDuration,
+  startingMcpServerCount,
   nativeRunRetry,
   runSettledAt,
   runStartedAt,
@@ -103,11 +104,28 @@ function RunPhase({
   if (phase === null || runPhaseIsAnnounced(phase)) return null;
   return (
     <span className={styles.cmpRunStatusFact} data-testid="coding-runtime-phase">
-      {phase === "subagents"
-        ? subagentsLabel(activeSubagentCount(state.run.value, state.events), t)
-        : t(`codingWorkbench.runStatus.phase.${phase}`)}
+      {phaseLabel(phase, state, t)}
     </span>
   );
+}
+
+function phaseLabel(
+  phase: CodingWorkbenchRunPhase,
+  state: CodingWorkbenchRuntimeState,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (phase === "subagents")
+    return subagentsLabel(activeSubagentCount(state.run.value, state.events), t);
+  if (phase === "mcp")
+    return startingMcpLabel(startingMcpServerCount(state.run.value, state.events), t);
+  return t(`codingWorkbench.runStatus.phase.${phase}`);
+}
+
+// "Waiting for 1 MCP server to start" / "… N MCP servers …": a calm wait, never an alarm.
+function startingMcpLabel(count: number, t: CodingWorkbenchTranslate): string {
+  return count === 1
+    ? t("codingWorkbench.runStatus.phase.mcp.one")
+    : t("codingWorkbench.runStatus.phase.mcp", { count });
 }
 
 // "Waiting for 1 subagent" / "Waiting for N subagents": plural-aware like the failed-command count.

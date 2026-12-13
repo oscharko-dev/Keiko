@@ -169,11 +169,12 @@ export class CircuitOpenError extends GatewayError {
 
 // Provider 5xx responses are transient by the providers' own contracts (both
 // OpenAI-compatible and Anthropic APIs document retry-with-backoff for
-// 500/502/503/529); everything else a ProviderError carries (4xx validation,
-// permission, not-found …) is terminal. Streamed calls retry only startup failures
+// 500/502/503/529), and a gateway such as LiteLLM answers 504 when the upstream model
+// took too long — the peak-hour case Keiko waits out (owner decision 2026-12-12). Everything
+// else a ProviderError carries (4xx validation, permission, not-found …) is terminal. Streamed calls retry only startup failures
 // before delivering output;
 // once an answer starts, the caller must never generate it again automatically.
-const RETRYABLE_PROVIDER_HTTP_STATUS: ReadonlySet<number> = new Set([500, 502, 503, 529]);
+const RETRYABLE_PROVIDER_HTTP_STATUS: ReadonlySet<number> = new Set([500, 502, 503, 504, 529]);
 
 export class ProviderError extends GatewayError {
   // Explicit `ErrorCode` (rather than the inferred narrow literal) so a subclass — currently

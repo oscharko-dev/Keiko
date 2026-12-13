@@ -81,6 +81,12 @@ export interface ScheduledWakeHost {
   /** The task whose run is live or held for undo, if any: its retained entry is not edited. */
   readonly liveTaskId: () => string | undefined;
   /**
+   * Whether another Coding Workbench's run holds the task live or for undo (owner decision
+   * 2026-12-12): its retained entry is then not edited either, since that run retains its own
+   * session when it settles and would overwrite the change.
+   */
+  readonly taskHeldElsewhere?: ((taskId: string) => boolean) | undefined;
+  /**
    * The schedules in the live database of the run that holds the task's session, running or held
    * for undo; `undefined` when no run holds it (the retained entry is then current).
    */
@@ -858,7 +864,8 @@ export class CodingScheduledWakes {
   private pauseNow(taskId: string, scheduleId: string): ScheduleControlOutcome {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
-    if (this.options.host.liveTaskId() === taskId) return { ok: false, reason: "run-active" };
+    if (this.options.host.liveTaskId() === taskId || this.heldElsewhere(taskId))
+      return { ok: false, reason: "run-active" };
     return controlRetainedSchedule(store, taskId, scheduleId, "pause", this.now());
   }
 
@@ -1015,7 +1022,12 @@ export class CodingScheduledWakes {
     const live = this.options.host.liveTaskId() === taskId;
     if (live && this.options.host.blocked() === "undo-window")
       return { ok: false, reason: "undo-window" };
-    if (live || this.pending?.taskId === taskId) return { ok: false, reason: "run-active" };
+    if (live || this.pending?.taskId === taskId || this.heldElsewhere(taskId))
+      return { ok: false, reason: "run-active" };
     return controlRetainedSchedule(store, taskId, scheduleId, action, this.now());
+  }
+
+  private heldElsewhere(taskId: string): boolean {
+    return this.options.host.taskHeldElsewhere?.(taskId) === true;
   }
 }

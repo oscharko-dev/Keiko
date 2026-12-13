@@ -2702,6 +2702,17 @@ details[open] > .cmpCmdSummary {
   font-size: var(--text-caption);
 }
 
+.cmpFirstStepClock {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.cmpModelSpeedRow {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0;
+}
+
 .cmpFirstStepPulse {
   inline-size: 0.5rem;
   block-size: 0.5rem;

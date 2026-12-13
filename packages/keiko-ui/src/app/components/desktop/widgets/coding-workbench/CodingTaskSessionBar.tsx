@@ -1,4 +1,5 @@
 "use client";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { CodingTaskSession } from "./useCodingTaskSession";
 import { transcriptShows, type ShownRun } from "./codingWorkbenchRestoredRun";
@@ -91,6 +92,8 @@ function useFocusAfterAction(
   barRef: RefObject<HTMLElement | null>,
 ): (action: () => Promise<void>) => Promise<void> {
   const phase = useRef<"idle" | "armed" | "waiting">("idle");
+  // This Workbench's composer: several Workbenches render one each (#4681).
+  const composerId = useWorkbenchDomId()(COMPOSER_ID);
   const { pending, error } = session;
   useEffect(() => {
     if (phase.current === "armed") {
@@ -104,7 +107,7 @@ function useFocusAfterAction(
       return;
     }
     if (focusSettledElsewhere(barRef.current)) return;
-    const composer = document.getElementById(COMPOSER_ID);
+    const composer = document.getElementById(composerId);
     if (composer instanceof HTMLElement && !composer.hasAttribute("disabled")) composer.focus();
   });
   return (action) => {

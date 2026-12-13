@@ -24,7 +24,7 @@ import {
   PR_DESCRIPTION_REGION_START,
   PR_DESCRIPTION_REGION_END,
 } from "@oscharko-dev/keiko-contracts/runtime/pr-description-region";
-import { Gateway } from "../gateway.js";
+import { Gateway, type GatewayCallRequest } from "../gateway.js";
 import { createDefaultChatCapability } from "../capabilities.js";
 import type { ModelGatewayLogEvent } from "../observability.js";
 import { systemClock } from "../resilience.js";
@@ -841,6 +841,48 @@ describe("bounded PR narrative lifecycle", () => {
     const result = await pending;
     expect(result.status === "generated" && result.artifact.reason).toBe("timeout");
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("lets a Chat-driven call ride out a slow gateway past the fixed wall clock", async () => {
+    vi.useFakeTimers();
+    let release: ((value: NormalizedResponse) => void) | undefined;
+    const setup = fixture({
+      respond: async () => await new Promise<NormalizedResponse>((resolve) => (release = resolve)),
+    });
+    const dispatched: GatewayCallRequest[] = [];
+    const observer = (): void => undefined;
+    const pending = generatePrDescription(REQUEST, {
+      ...setup.deps,
+      gateway: {
+        chat: (request) => {
+          dispatched.push(request);
+          return setup.deps.gateway.chat(request);
+        },
+      },
+      limits: { timeoutMs: 10 },
+      callPolicy: { outagePolicy: "outage-window", retryObserver: observer },
+    });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(release).toBeDefined();
+    release?.(await response(candidate(setup.source.evidence[0]?.evidenceId ?? "")));
+    const result = await pending;
+    expect(result.status === "generated" && result.artifact.outcome).toBe("complete");
+    expect(dispatched[0]).toMatchObject({ outagePolicy: "outage-window", retryObserver: observer });
+  });
+
+  it("keeps the fixed wall clock for a call without the outage policy", async () => {
+    vi.useFakeTimers();
+    const setup = fixture({
+      respond: async () => await new Promise<NormalizedResponse>(() => undefined),
+    });
+    const pending = generatePrDescription(REQUEST, {
+      ...setup.deps,
+      limits: { timeoutMs: 10 },
+      callPolicy: { retryObserver: () => undefined },
+    });
+    await vi.advanceTimersByTimeAsync(11);
+    const result = await pending;
+    expect(result.status === "generated" && result.artifact.reason).toBe("timeout");
   });
 
   it("records closed provider failure without exposing the error body", async () => {

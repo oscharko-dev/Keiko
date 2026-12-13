@@ -134,11 +134,7 @@ export async function withGitIndexTransaction<T>(
   if (base === undefined) throw new Error("git-index-metadata-unavailable");
   const directory = lstatSync(base.path);
   const lock = join(base.path, "index.lock");
-  const descriptor = openSync(
-    lock,
-    constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
-    0o600,
-  );
+  const descriptor = openIndexLock(lock);
   const temporaryIndexPath = join(base.path, `.keiko-index-${randomUUID()}`);
   const check = (): boolean => sameDirectory(base.path, directory) && sameLock(lock, descriptor);
   const temporary = { owned: false };
@@ -409,6 +405,30 @@ export const GIT_REF_LOCK_HELD = "git-ref-lock-held";
 
 /** The message of the failure thrown when a branch ref lock cannot be created for another reason. */
 export const GIT_REF_LOCK_UNAVAILABLE = "git-ref-lock-unavailable";
+/**
+ * The repository's `index.lock` exists: another Git operation (a person's Git, another Coding
+ * Workbench on the same repository) is changing the index. The error keeps the `EEXIST` code the
+ * lock file's creation failed with, so existing busy-lock handling still recognizes it.
+ */
+export const GIT_INDEX_LOCK_HELD = "git-index-lock-held";
+
+/** True when `error` says another Git operation holds the repository's index lock. */
+export function isGitIndexLockHeld(error: unknown): boolean {
+  return error instanceof Error && error.message === GIT_INDEX_LOCK_HELD;
+}
+
+function openIndexLock(lock: string): number {
+  try {
+    return openSync(
+      lock,
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW,
+      0o600,
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw Object.assign(new Error(GIT_INDEX_LOCK_HELD, { cause: error }), { code: "EEXIST" });
+  }
+}
 
 // The directory that holds `refs/heads`: the repository's own gitdir, or the common directory a
 // linked worktree's gitdir (`<repo>/.git/worktrees/<name>`) shares.

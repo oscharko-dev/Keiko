@@ -926,6 +926,11 @@ export const OPENCODE_CONFIGURATION_DISPOSITIONS = flatten<OpenCodeConfiguration
       "mcp.servers.*.pool",
       "mcp.servers.*.type",
       "mcp.servers.*.url",
+      // Owner decision 2026-12-12: patient start and listing bounds for every server, so a slow
+      // customer MCP server is not dropped from the run (`OPENCODE_MCP_TIMEOUT`).
+      "mcp.timeout",
+      "mcp.timeout.catalog",
+      "mcp.timeout.startup",
     ],
   ),
   keikoSet(
@@ -1105,10 +1110,7 @@ export const OPENCODE_CONFIGURATION_DISPOSITIONS = flatten<OpenCodeConfiguration
       "mcp.servers.*.timeout.catalog",
       "mcp.servers.*.timeout.execution",
       "mcp.servers.*.timeout.startup",
-      "mcp.timeout",
-      "mcp.timeout.catalog",
       "mcp.timeout.execution",
-      "mcp.timeout.startup",
     ],
   ),
   refused(

@@ -1136,6 +1136,7 @@ function safeActivityController(
     },
     observeSubagents: subagentObserver(runId, () => tools.armed, onRuntimeEvent),
     observeAgentModels: agentModelsObserver(runId, () => tools.armed, onRuntimeEvent),
+    observeStartingMcpServers: startingMcpObserver(runId, () => tools.armed, onRuntimeEvent),
     clear: (): void => {
       tools.armed = false;
       tools.binding = undefined;
@@ -1368,6 +1369,28 @@ function subagentObserver(
       occurredAt: new Date().toISOString(),
       kind: "native-subagents-changed",
       activeSubagentCount: count,
+    });
+  };
+}
+
+// How many selected MCP servers are still starting while the run's first prompt waits for their
+// tools: a count alone, published each time it changes, 0 when the wait ends.
+function startingMcpObserver(
+  runId: string,
+  isArmed: () => boolean,
+  onRuntimeEvent: ProductionRuntimeBackendInput["onRuntimeEvent"],
+): (count: number) => void {
+  let sequence = 0;
+  return (count) => {
+    if (!isArmed()) return;
+    onRuntimeEvent({
+      schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
+      // An approved evidence label: an id the contract rejects drops the event before the Workbench.
+      eventId: `event-connector-status-${String(++sequence)}`,
+      runId,
+      occurredAt: new Date().toISOString(),
+      kind: "native-mcp-starting-changed",
+      startingMcpServerCount: count,
     });
   };
 }

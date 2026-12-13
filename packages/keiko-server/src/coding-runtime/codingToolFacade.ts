@@ -1406,7 +1406,7 @@ const BRANCH_BLOCKED_GUIDANCE: Readonly<Record<string, string>> = {
   "policy-block":
     "The repository's Git policy does not allow this branch to be created. Report this blocker to the operator.",
   "preflight-block":
-    "Git reports a repository condition that blocks the branch (for example a merge in progress). Read keiko_git_status, resolve nothing yourself, and report the blocker.",
+    "Git or Keiko reports a condition that blocks the branch, for example a merge in progress or another Workbench's run in this shared checkout. Read keiko_git_status, resolve nothing yourself, and report the blocker.",
 };
 
 function branchGuidance(result: CodingRuntimeGitResult): { readonly guidance?: string } {

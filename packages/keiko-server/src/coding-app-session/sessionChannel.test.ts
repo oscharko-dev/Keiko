@@ -238,6 +238,30 @@ describe("createCodingAppSessionChannel", () => {
     expect(live.subscribers()).toBe(0);
   });
 
+  it("gives the admission back when a source throws while it subscribes", () => {
+    const live = liveSource();
+    let failing = true;
+    const source: CodingAppSessionContentSource = {
+      contentFor: live.source.contentFor,
+      subscribeContent: (listener) => {
+        if (failing) throw new Error("controlled subscribe fault");
+        return (
+          live.source.subscribeContent?.(listener) ?? { admitted: false, detach: () => undefined }
+        );
+      },
+    };
+    const { channel, cookieToken } = pairedChannel(source);
+    for (let attempt = 0; attempt < CODING_APP_SESSION_MAX_LIVE_STREAMS; attempt += 1) {
+      expect(() => channel.subscribe(cookieToken, () => true)).toThrow(
+        "controlled subscribe fault",
+      );
+    }
+    failing = false;
+    const subscription = channel.subscribe(cookieToken, () => true);
+    expect(subscription.live).toBe(true);
+    subscription.detach();
+  });
+
   it("releases admission when a source synchronously closes a subscription", () => {
     let synchronousClose = true;
     let detached = 0;

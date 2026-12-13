@@ -1,7 +1,8 @@
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
-import { CodingScheduledWakes } from "./codingScheduledWakes.js";
+import { CodingScheduledWakes, type ScheduledWakeHost } from "./codingScheduledWakes.js";
 import type { RetainedSessionStore } from "./opencodeSessionRetention.js";
+import type { RetainedSchedule } from "./opencodeRetainedSchedules.js";
 import type { UiStore } from "../store/types.js";
 import type {
   CodingWorkbenchMode,
@@ -46,6 +47,7 @@ import type { CodingSafeActivityProjection } from "./codingSafeActivityProjectio
 import type { CodingRuntimeIssueIntake } from "./codingRuntimeIssueIntake.js";
 import type { CodingRuntimeEditOutcomeObserver } from "./codingToolFacadePorts.js";
 import type { SemanticSearchProvider } from "@oscharko-dev/keiko-workspace";
+import { workbenchCheckoutHeld } from "../workbench-checkout.js";
 
 /**
  * One opened repository semantic index, and the handle that closes it again (#3416). Structurally
@@ -232,6 +234,24 @@ export interface CodingRuntimeControlPlaneInput {
   readonly projectMemory?: CodingRuntimeProjectMemoryPort | undefined;
   readonly repositoryInstructions?:
     Pick<CodingRuntimeRepositoryInstructionsPort, "loadForRun"> | undefined;
+  /**
+   * The Coding Workbench slot this control plane serves (owner decision 2026-12-12); 0 when absent.
+   * Process-wide duties -- the orphaned run-state sweep and the scheduled wakes of retained
+   * sessions -- belong to slot 0 alone, so they run once however many Workbenches are open.
+   */
+  readonly workbenchSlot?: number | undefined;
+  /**
+   * The tasks the other Workbenches hold live or are starting: neither a start nor slot 0's
+   * scheduled wake begins one of them here, which would run one task in two Workbenches at once.
+   */
+  readonly liveTaskIdsElsewhere?: (() => readonly string[]) | undefined;
+  /**
+   * The live schedule rows of the other Workbench whose run holds the task (live or for undo);
+   * `undefined` when none does. Slot 0's schedule listing reads them, so a task held elsewhere never
+   * shows the older retained copy.
+   */
+  readonly liveSchedulesElsewhere?:
+    ((taskId: string) => readonly RetainedSchedule[] | undefined) | undefined;
 }
 
 export interface CodingRuntimeControlPlane {
@@ -286,10 +306,7 @@ export function createCodingRuntimeControlPlane(
   attachVerifiedHeadNotifier(input.runtimeHost, orchestrator);
   attachEditOutcomeObserver(input.runtimeHost, orchestrator);
   orchestrator.startupReconcileNow();
-  // A run keeps its state while its snapshot is unsettled: live, or recovery-required and not yet
-  // acknowledged. Everything else belongs to no run that could still use it.
-  sweepOrphanedRunState(input);
-  const scheduledWakes = scheduledWakesField(input, orchestrator);
+  const scheduledWakes = processWideDuties(input, orchestrator);
   return {
     orchestrator,
     eventHub,
@@ -300,6 +317,18 @@ export function createCodingRuntimeControlPlane(
       : {}),
     ...runtimeHostCapabilities(input.runtimeHost),
   };
+}
+
+// Slot 0 alone sweeps orphaned run state and wakes retained sessions. A run keeps its state while its
+// snapshot is unsettled: live, or recovery-required and not yet acknowledged. Everything else
+// belongs to no run that could still use it.
+function processWideDuties(
+  input: CodingRuntimeControlPlaneInput,
+  orchestrator: CodingRuntimeOrchestrator,
+): Pick<CodingRuntimeControlPlane, "codingScheduledWakes"> {
+  if ((input.workbenchSlot ?? 0) !== 0) return {};
+  sweepOrphanedRunState(input);
+  return scheduledWakesField(input, orchestrator);
 }
 
 /**
@@ -314,12 +343,39 @@ function scheduledWakesField(
   if (input.runtimeHost === undefined || store === undefined) return {};
   const wakes = new CodingScheduledWakes({
     store: (): RetainedSessionStore => store,
-    host: orchestrator.scheduledWakeHost(),
+    host: wakeHostBesideOtherWorkbenches(orchestrator.scheduledWakeHost(), input),
     activityLog: input.activityLog,
   });
   orchestrator.attachScheduledWakes(wakes);
   wakes.start();
   return { codingScheduledWakes: wakes };
+}
+
+export function wakeHostBesideOtherWorkbenches(
+  own: ScheduledWakeHost,
+  input: CodingRuntimeControlPlaneInput,
+): ScheduledWakeHost {
+  const elsewhere = input.liveTaskIdsElsewhere;
+  const schedulesElsewhere = input.liveSchedulesElsewhere;
+  if (elsewhere === undefined && schedulesElsewhere === undefined) return own;
+  // The holding run's live rows, in whichever Workbench holds the task; the retained copy only
+  // when no run holds it. Wakes still start from slot 0 alone.
+  const liveSchedules =
+    schedulesElsewhere === undefined
+      ? own.liveSchedules
+      : (taskId: string): readonly RetainedSchedule[] | undefined =>
+          own.liveSchedules?.(taskId) ?? schedulesElsewhere(taskId);
+  return {
+    ...own,
+    liveSchedules,
+    ...(elsewhere === undefined
+      ? {}
+      : {
+          taskAdmitted: (taskId: string): boolean =>
+            own.taskAdmitted(taskId) && !elsewhere().includes(taskId),
+          taskHeldElsewhere: (taskId: string): boolean => elsewhere().includes(taskId),
+        }),
+  };
 }
 
 function sweepOrphanedRunState(input: CodingRuntimeControlPlaneInput): void {
@@ -400,7 +456,27 @@ function createControlPlaneOrchestrator(
     ...hostRunFacts(input.runtimeHost),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
     ...(input.activityLog ? { activityLog: input.activityLog } : {}),
+    ...parallelWorkbenchGuards(input),
   });
+}
+
+// What keeps parallel Workbenches apart: one task in one Workbench, no start during a branch switch.
+function parallelWorkbenchGuards(
+  input: CodingRuntimeControlPlaneInput,
+): Pick<
+  Parameters<typeof createCodingRuntimeOrchestrator>[0],
+  "taskHeldElsewhere" | "checkoutHeld"
+> {
+  return {
+    taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
+    checkoutHeld: workbenchCheckoutHeld,
+  };
+}
+
+function taskHeldElsewhereOf(
+  elsewhere: (() => readonly string[]) | undefined,
+): ((taskId: string) => boolean) | undefined {
+  return elsewhere === undefined ? undefined : (taskId): boolean => elsewhere().includes(taskId);
 }
 
 /**

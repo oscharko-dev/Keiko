@@ -288,8 +288,16 @@ are unchanged because they bound one model request, not the run.
 Each adapter delegation has a fresh idempotency/replay
 identity. Before every delegation, the BFF re-resolves live facts and rejects task, workspace,
 project, branch, action/connector scope, budget, runtime source, or model source drift. Expiry,
-delegation replay, stop, and takeover fail closed. V1 permits exactly one active run per BFF; a
-concurrent start returns `active-run-conflict` deterministically.
+delegation replay, stop, and takeover fail closed. Each Coding Workbench slot permits exactly one
+active run; a concurrent start in the same slot returns `active-run-conflict` deterministically.
+**Parallel Workbenches — owner decision (2026-12-12).** The BFF composes one independent copy of the
+per-run stack (active-workspace pointer, live-run slot, runtime host, control plane, event hub,
+app-session channel) per slot, up to `KEIKO_PARALLEL_SESSION_LIMIT` (default 5, at most 16); slot 0
+is the Workbench that existed before. A request names its slot with `x-keiko-workbench-slot` or
+`?workbenchSlot=`; a run capability is routed to the slot whose authority minted it and a run-scoped
+route to the slot that owns the run, never by the header; a slot that is not open answers
+`409 WORKBENCH_SLOT_UNAVAILABLE`. Process-wide duties (orphan sweep, scheduled wakes) run in slot 0
+only. The pool is a thin facade over N copies, the seam for a later run-scoped refactor.
 
 **Default envelope widened — owner decision (2026-10-07, PR #3876; the duration default is superseded below).** Raising the duration
 default widens the default Authority Envelope of every installation: four times the duration, and

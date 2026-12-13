@@ -205,6 +205,23 @@ describe("local checkout selection", () => {
     ).toBe(true);
   });
 
+  it("reports a new binding when the checkout is selected on another branch, not on the same", () => {
+    const service = fixture();
+    let changes = 0;
+    service.onBindingChange(() => {
+      changes += 1;
+    });
+    service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    expect(changes).toBe(1);
+    service.selectLocal({ root, branch: "main", requestedBy: "test" });
+    expect(changes).toBe(1);
+    const switched = service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+    expect(switched.instance.taskBranch).toBe("feature");
+    expect(changes).toBe(2);
+    service.selectLocal({ root, branch: "feature", requestedBy: "test" });
+    expect(changes).toBe(2);
+  });
+
   it("switches the real checkout and restores a durable active binding", () => {
     const service = fixture();
     const selected = service.selectLocal({ root, branch: "feature", requestedBy: "test" });

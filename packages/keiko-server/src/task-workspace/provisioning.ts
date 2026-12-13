@@ -871,6 +871,15 @@ async function runWorktreeMutation(
 // `git worktree add` mutates shared repository metadata even for distinct task branches. The advisory
 // cross-actor LOCK_CONTENTION check (assertProvisionable → assertNotLocked) stays INSIDE this section,
 // preserving the across-actor rejection while the mutex only serializes same-process callers.
+// The server's write guard for an existing row of the task (see WorkspaceProvisionRequest.admit).
+function admitExisting(
+  request: WorkspaceProvisionRequest,
+  existing: WorkspaceInstance | undefined,
+): void {
+  if (existing === undefined) return;
+  request.admit?.({ kind: "workspace-transition", workspaceId: existing.workspaceId });
+}
+
 async function provisionLocked(
   ctx: ProvisioningCtx,
   request: WorkspaceProvisionRequest,
@@ -881,6 +890,7 @@ async function provisionLocked(
 
   const nowMs = ctx.deps.now();
   const existing = ctx.deps.store.findByRepositoryAndTask(repo.repositoryId, request.taskId);
+  admitExisting(request, existing);
   const reused = reuseExistingOrUndefined(
     ctx,
     repo,
@@ -910,6 +920,8 @@ async function provisionLocked(
     throw error;
   }
 
+  // The provisionability check awaited: the guard runs again before the row moves.
+  admitExisting(request, existing);
   const lock = makeLock(ctx, request.requestedBy, "provisioning", nowMs);
   const provisioning = ctx.deps.store.upsert(freshInstance(repo, request, existing, lock, nowMs));
   return runWorktreeMutation(ctx, repo, request, provisioning);
@@ -1194,6 +1206,8 @@ function activateLocked(
   const nowMs = ctx.deps.now();
   assertActivatable(ctx, instance, request, nowMs);
   assertPersistedManagedPath(ctx, instance);
+  // The write guard, inside the critical section and before the first write (a drift flag included).
+  request.admit?.();
   if (!managedTargetExists(instance.managedWorktreePath)) {
     flagDrift(ctx, "activate", instance, nowMs, request.correlationId);
   }

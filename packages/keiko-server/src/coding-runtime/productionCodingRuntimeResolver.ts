@@ -22,7 +22,10 @@ import type {
 import type { RuntimeGitService } from "../gitDelivery/runtimeGitService.js";
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
-import { createProductionTaskBranchPort } from "./productionTaskBranchPort.js";
+import {
+  createProductionTaskBranchPort,
+  type ProductionTaskBranchBinding,
+} from "./productionTaskBranchPort.js";
 import type { GitDeliveryDescriptionAuthorityMintRequest } from "../gitDelivery/runBoundAuthority.js";
 import { createProductionCiObservationService } from "./productionCiObservationRuntime.js";
 import { createProductionCiRepairBudget } from "./productionCiRepairRuntime.js";
@@ -249,6 +252,8 @@ export interface ProductionCodingRuntimeResolverInput {
   readonly governedTaskBranches?: GovernedTaskBranches | undefined;
   /** Moves a run's Coding History task onto the task branch the run adopted (#4491). */
   readonly followTaskBranchInHistory?: ((runId: string, branch: string) => void) | undefined;
+  /** The shared-checkout claim a governed task branch holds for its whole step (#4681). */
+  readonly claimTaskBranchCheckout?: ProductionTaskBranchBinding["claimCheckout"];
   readonly backend: ProductionRuntimeBackendResolver;
   readonly secureWorkspaceTextRead: ProductionManagedWorktreeToolInput["secureWorkspaceTextRead"];
   readonly editorAgentClient: ProductionManagedWorktreeToolInput["editorAgentClient"];
@@ -1109,6 +1114,9 @@ function taskBranchPortFor(
         ...(input.followTaskBranchInHistory === undefined
           ? {}
           : { followHistory: input.followTaskBranchInHistory }),
+        ...(input.claimTaskBranchCheckout === undefined
+          ? {}
+          : { claimCheckout: input.claimTaskBranchCheckout }),
       });
 }
 

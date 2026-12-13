@@ -456,13 +456,16 @@ export async function handleSetActiveTaskWorkspace(
       const unchanged = alreadyActiveWorkspace(deps, guard, ctx, workspaceId, body.acquireLock);
       if (unchanged !== undefined) return unchanged;
       assertRepositoryRegistered(deps, workspaceId);
-      await admitWorkspaceSelection(deps, ctx.correlationId);
-      const result = await guard.setActive({
-        workspaceId,
-        requestedBy,
-        acquireLock: body.acquireLock === true,
-        correlationId: ctx.correlationId,
-      });
+      // The reservation refuses every start of this Workbench until the pointer has moved, so no
+      // run begins on the old workspace while activation is under way.
+      const result = await withAdmittedSelection(deps, ctx.correlationId, () =>
+        guard.setActive({
+          workspaceId,
+          requestedBy,
+          acquireLock: body.acquireLock === true,
+          correlationId: ctx.correlationId,
+        }),
+      );
       return {
         status: 200,
         body: redacted(deps, { instance: result.instance, binding: result.binding }),
@@ -485,15 +488,38 @@ function assertRepositoryRegistered(deps: UiHandlerDeps, workspaceId: string): v
 
 /**
  * A selection ends a settled run's held undo window first (r4368730403); a run that is still live
- * keeps the workspace bound and the selection is refused.
+ * keeps the workspace bound and the selection is refused. An admitted selection reserves the
+ * Workbench until the returned release runs (see the orchestrator's `admitWorkspaceSelection`):
+ * the caller holds it across every await up to its last write and releases it in `finally`.
  */
 async function admitWorkspaceSelection(
   deps: UiHandlerDeps,
   correlationId: string | undefined,
-): Promise<void> {
+): Promise<() => void> {
   const orchestrator = deps.codingRuntimeOrchestrator;
-  if (orchestrator !== undefined && !(await orchestrator.admitWorkspaceSelection(correlationId))) {
+  if (orchestrator === undefined) return noReservation;
+  const release = await orchestrator.admitWorkspaceSelection(correlationId);
+  if (release === undefined) {
     throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
+  }
+  return release;
+}
+
+function noReservation(): void {
+  // No coding runtime: nothing can start, so nothing is reserved.
+}
+
+/** Runs one admitted selection's remaining steps while its reservation holds. */
+async function withAdmittedSelection<T>(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  step: () => T | Promise<T>,
+): Promise<T> {
+  const release = await admitWorkspaceSelection(deps, correlationId);
+  try {
+    return await step();
+  } finally {
+    release();
   }
 }
 
@@ -503,6 +529,8 @@ interface InPlaceSelection {
   readonly requestedBy: string;
   /** The selection names the workspace that is already active: nothing is admitted or changed. */
   readonly current?: ActiveWorkspaceView;
+  /** Ends the selection's reservation; the handler runs it in `finally` after its last write. */
+  readonly release: () => void;
 }
 
 /**
@@ -615,13 +643,14 @@ async function readInPlaceSelection(
   );
   if (current !== undefined) {
     recordUnchangedSelection(deps, current, ctx.correlationId);
-    return { body, realRoot: resolved.realRoot, requestedBy, current };
+    return { body, realRoot: resolved.realRoot, requestedBy, current, release: noReservation };
   }
-  await admitWorkspaceSelection(deps, ctx.correlationId);
+  const release = await admitWorkspaceSelection(deps, ctx.correlationId);
   if (deps.codingRuntimeOrchestrator?.workspaceSelectionRefused(ctx.correlationId) === true) {
+    release();
     throw new TaskWorkspaceError("RUN_ACTIVE", "A coding run is still active.");
   }
-  return { body, realRoot: resolved.realRoot, requestedBy };
+  return { body, realRoot: resolved.realRoot, requestedBy, release };
 }
 
 // The Workbench's Local choice binds the registered checkout itself. Git's ordinary safety checks
@@ -643,30 +672,45 @@ export async function handleSelectLocalCheckout(
     },
     async () => {
       const selection = await readInPlaceSelection(ctx, deps, guard, true);
-      if (selection.current !== undefined)
-        return { status: 200, body: redacted(deps, { active: selection.current }) };
-      const { body, realRoot, requestedBy } = selection;
-      const branch = requireSafeField(body.branch, "branch");
-      let active: ActiveWorkspaceView;
       try {
-        active = selectLocal({
-          root: realRoot,
-          branch,
-          requestedBy,
-          ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
-        });
-      } catch (error) {
-        if (error instanceof TaskWorkspaceError) throw error;
-        throw new TaskWorkspaceError(
-          "PROVISIONING_FAILED",
-          "The local checkout could not be selected. Check its branch and Git status.",
-          [],
-          { cause: error },
-        );
+        if (selection.current !== undefined)
+          return { status: 200, body: redacted(deps, { active: selection.current }) };
+        const active = selectLocalCheckout(ctx, selectLocal, selection);
+        return { status: 200, body: redacted(deps, { active }) };
+      } finally {
+        selection.release();
       }
-      return { status: 200, body: redacted(deps, { active }) };
     },
   );
+}
+
+/**
+ * The synchronous Local selection itself, after the selection's last await. The server's write
+ * guard (`workspace-write-guard.ts`) runs inside `selectLocal`, right before the switch.
+ */
+function selectLocalCheckout(
+  ctx: RouteContext,
+  selectLocal: NonNullable<WorkspaceLifecycleService["selectLocal"]>,
+  selection: InPlaceSelection,
+): ActiveWorkspaceView {
+  const { body, realRoot, requestedBy } = selection;
+  const branch = requireSafeField(body.branch, "branch");
+  try {
+    return selectLocal({
+      root: realRoot,
+      branch,
+      requestedBy,
+      ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
+    });
+  } catch (error) {
+    if (error instanceof TaskWorkspaceError) throw error;
+    throw new TaskWorkspaceError(
+      "PROVISIONING_FAILED",
+      "The local checkout could not be selected. Check its branch and Git status.",
+      [],
+      { cause: error },
+    );
+  }
 }
 
 // The Workbench's folder choice binds a registered ordinary folder that is not a Git repository,
@@ -689,15 +733,19 @@ export async function handleSelectFolderWorkspace(
     },
     async () => {
       const selection = await readInPlaceSelection(ctx, deps, guard, false);
-      if (selection.current !== undefined)
-        return { status: 200, body: redacted(deps, { active: selection.current }) };
-      const { realRoot, requestedBy } = selection;
-      const active = selectFolder({
-        root: realRoot,
-        requestedBy,
-        ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
-      });
-      return { status: 200, body: redacted(deps, { active }) };
+      try {
+        if (selection.current !== undefined)
+          return { status: 200, body: redacted(deps, { active: selection.current }) };
+        const { realRoot, requestedBy } = selection;
+        const active = selectFolder({
+          root: realRoot,
+          requestedBy,
+          ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
+        });
+        return { status: 200, body: redacted(deps, { active }) };
+      } finally {
+        selection.release();
+      }
     },
   );
 }
@@ -725,8 +773,10 @@ export function handleClearActiveTaskWorkspace(
       // is the way out of that drift. Left in place, the old binding would come back with its
       // directory (#4667).
       if (guard.activeWorkspaceId() !== undefined) {
-        await admitWorkspaceSelection(deps, ctx.correlationId);
-        guard.clearActive();
+        // The write guard runs right before the clear, while the reservation refuses every start.
+        await withAdmittedSelection(deps, ctx.correlationId, () => {
+          guard.clearActive({ correlationId: ctx.correlationId });
+        });
       }
       return { status: 200, body: redacted(deps, { active: null }) };
     },
@@ -757,15 +807,22 @@ async function runLifecycleAction(
       const body = await readJsonObject(ctx.req);
       const request = parseLifecycleActionBody(workspaceId, body, ctx.correlationId);
       // A resume moves the active binding; a pause or a handoff of the active workspace takes it
-      // away. Each is a selection, so a live run refuses it exactly as it refuses a switch (#4667).
-      if (operation === "resume" || guard.activeWorkspaceId() === request.workspaceId) {
-        await admitWorkspaceSelection(deps, ctx.correlationId);
+      // away. Each is a selection, so a live run refuses it exactly as it refuses a switch (#4667),
+      // and its reservation refuses this Workbench's starts until the transition has settled.
+      const selects = operation === "resume" || guard.activeWorkspaceId() === request.workspaceId;
+      const release = selects
+        ? await admitWorkspaceSelection(deps, ctx.correlationId)
+        : noReservation;
+      try {
+        // The server's write guard runs inside the lifecycle, right before the transition's write.
+        const result = await pick(guard)(request);
+        return {
+          status: 200,
+          body: redacted(deps, { instance: result.instance, binding: result.binding }),
+        };
+      } finally {
+        release();
       }
-      const result = await pick(guard)(request);
-      return {
-        status: 200,
-        body: redacted(deps, { instance: result.instance, binding: result.binding }),
-      };
     },
   );
 }
@@ -882,19 +939,20 @@ export async function handleRepairTaskWorkspace(
       const requestedBy = requireSafeField(body.requestedBy, "requestedBy");
       const strategy = parseRepairStrategy(body.strategy);
       // Abandoning the active workspace clears the active binding: a live run refuses it (#4667).
-      if (
+      const clearsActive =
         strategy === "abandon-and-cleanup" &&
-        deps.workspaceLifecycle?.activeWorkspaceId() === workspaceId
-      ) {
-        await admitWorkspaceSelection(deps, ctx.correlationId);
-      }
-      const result = await guard.repair({
-        workspaceId,
-        requestedBy,
-        strategy,
-        operatorApproved: body.operatorApproved === true,
-        correlationId: ctx.correlationId,
-      });
+        deps.workspaceLifecycle?.activeWorkspaceId() === workspaceId;
+      const repair = (): ReturnType<typeof guard.repair> =>
+        guard.repair({
+          workspaceId,
+          requestedBy,
+          strategy,
+          operatorApproved: body.operatorApproved === true,
+          correlationId: ctx.correlationId,
+        });
+      const result = clearsActive
+        ? await withAdmittedSelection(deps, ctx.correlationId, repair)
+        : await repair();
       return {
         status: 200,
         body: redacted(deps, {

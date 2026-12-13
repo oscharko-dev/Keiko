@@ -4,6 +4,7 @@ import {
   currentContentRedactor,
   withChatContentPolicy,
 } from "./content-redactor.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
 import { withMarkdownSkillAdmission } from "./markdown-skill-admission.js";
 import {
   markdownSkillPromptUsage,
@@ -270,6 +271,7 @@ export interface HybridAnswerer {
   readonly pendingSynthesisUsage?: GroundedSynthesisCallBudget["pendingUsage"];
   readonly takeFailedSynthesisUsage?: GroundedSynthesisCallBudget["takeUsage"];
   readonly reservedSynthesisOutputTokens?: GroundedSynthesisCallBudget["reservedOutputTokens"];
+  readonly logicalSynthesisOutputTokens?: GroundedSynthesisCallBudget["logicalOutputTokens"];
   readonly completedSynthesisCalls?: GroundedSynthesisCallBudget["completed"];
   readonly repair?: (
     original: string,
@@ -1083,6 +1085,7 @@ export function createHybridAnswerer(
       takeFailedSynthesisUsage: (): ReturnType<GroundedSynthesisCallBudget["takeUsage"]> =>
         synthesisBudget.takeUsage(),
       reservedSynthesisOutputTokens: (): number => synthesisBudget.reservedOutputTokens(),
+      logicalSynthesisOutputTokens: (): number => synthesisBudget.logicalOutputTokens(),
       completedSynthesisCalls: (): number => synthesisBudget.completed(),
       repair: (original: string, options: GroundedAnswerOptions): Promise<GroundedAnswerPayload> =>
         hybridGatewayRepair(ctx, original, options),
@@ -2331,7 +2334,7 @@ function resolveHybridAnswerer(ctx: HybridGroundedAskCtx): ResolvedAnswerer | Ro
     return { status: 400, body: errorBody("NO_MODEL", "No model provider is configured.") };
   }
   const model = withConversationReadinessAdmission(
-    withChatContentPolicy(ctx.deps, resolvedModel),
+    withChatOutageWindow(withChatContentPolicy(ctx.deps, resolvedModel)),
     ctx.modelId,
     readinessAdmission,
     ctx.deps,

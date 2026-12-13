@@ -1,5 +1,7 @@
 "use client";
 
+import { WorkbenchSection } from "./CodingWorkbenchPanelTitle";
+import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
   createContext,
   memo,
@@ -63,6 +65,7 @@ import { eventDetail, eventOffersErrorReport, eventTitle } from "./codingWorkben
 import {
   formatRunDuration,
   modelGatewayRetrying,
+  runStartingMcpServers,
   settledRunState,
 } from "./codingWorkbenchRunFacts";
 import { CodingWorkbenchQuestionsSurface } from "./CodingWorkbenchQuestions";
@@ -72,6 +75,9 @@ import { Icons } from "../../Icons";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import { useSecondClock } from "./useSecondClock";
+import { ModelSpeedIndicator, modelSpeedShown } from "../../model-speed/ModelSpeedIndicator";
+import { useModelSpeed, type ModelSpeedView } from "../../model-speed/useModelSpeed";
+import { formatWaitDuration } from "@/lib/model-speed";
 import {
   CommandError,
   CommandOutput,
@@ -380,7 +386,7 @@ export function Timeline({
       modelTexts={modelTexts}
       toolDetails={toolDetails}
     >
-      <section className={styles.cmpConversation} aria-labelledby="timeline-title">
+      <WorkbenchSection labelledBy="timeline-title" className={styles.cmpConversation}>
         <TimelineHeading titleRef={titleRef} t={t} />
         <ActivityStatus activity={activity} attention={attention} t={t} />
         <RunDetailsToggle
@@ -397,8 +403,8 @@ export function Timeline({
           restoreFocusRef={titleRef}
           t={t}
         />
-        <FirstStepWait waitKey={awaitedFirstStep(activity.feed, generating)} t={t} />
-      </section>
+        <RunModelProgress activity={activity} events={events} generating={generating} t={t} />
+      </WorkbenchSection>
     </TimelineContexts>
   );
 }
@@ -457,9 +463,11 @@ function awaitedFirstStep(
 // request it answers, below the rows.
 function FirstStepWait({
   waitKey,
+  speed,
   t,
 }: {
   readonly waitKey: string | undefined;
+  readonly speed: ModelSpeedView | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const [slowKey, setSlowKey] = useState<string | null>(null);
@@ -479,7 +487,140 @@ function FirstStepWait({
       {slowKey === waitKey
         ? t("codingWorkbench.activity.firstStep.slow")
         : t("codingWorkbench.activity.firstStep.waiting")}
+      {slowKey === waitKey && speed?.phase === "waiting" ? (
+        // The clock is hidden from assistive technology: a screen reader hears the sentence once.
+        <span className={styles.cmpFirstStepClock} aria-hidden="true">
+          {formatWaitDuration(speed.elapsedMs)}
+        </span>
+      ) : null}
     </output>
+  );
+}
+
+// The characters the open answer holds so far: its answer and its reasoning, each the length the
+// producer reports (which counts earlier text the feed leaves out) or the longer text streamed in
+// beside it. Earlier pages read when the person opens a long reasoning are within the reported
+// length, so they never read as new model text.
+function openMessageChars(
+  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  messageId: string | undefined,
+  texts: ModelTextsView,
+): number {
+  const message = feed?.turns.at(-1)?.messages.find((entry) => entry.messageId === messageId);
+  if (messageId === undefined || message?.role !== "assistant") return 0;
+  const own = texts.runId === feed?.runId;
+  const reported = reportedTextLengths(message);
+  return (
+    Math.max(reported.answer, readTextLength(own, texts.answers, messageId)) +
+    Math.max(reported.reasoning, readTextLength(own, texts.reasoning, messageId))
+  );
+}
+
+// The lengths the producer reports for a message: the whole text, even where the feed holds less.
+function reportedTextLengths(message: CodingSafeActivityMessage): {
+  readonly answer: number;
+  readonly reasoning: number;
+} {
+  const segments = message.segments.reduce((sum, segment) => sum + segment.text.length, 0);
+  return {
+    answer: Math.max(segments, message.fullAnswer?.length ?? 0),
+    reasoning: Math.max(message.reasoning?.text.length ?? 0, message.fullReasoning?.length ?? 0),
+  };
+}
+
+function readTextLength(own: boolean, texts: CodingWorkbenchAnswers, messageId: string): number {
+  return own ? (texts.get(messageId)?.text.length ?? 0) : 0;
+}
+
+// One measurement per model step: it starts at the request, or when the step's last tool call
+// settled, so the time to the first token is the model's own, and text the run already showed is
+// the step's baseline. The wait for the first step is measured too, for its notice's clock.
+function modelStepKey(
+  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  generating: boolean,
+): string | undefined {
+  if (!generating) return undefined;
+  const turn = feed?.turns.at(-1);
+  if (turn === undefined) return `${feed?.runId ?? "run"}:run-start`;
+  const settled = turn.tools.filter((tool) => tool.state !== "pending" && tool.state !== "running");
+  return `${feed?.runId ?? "run"}:${turn.turnId}:${String(settled.length)}`;
+}
+
+// While the first prompt waits for its MCP servers to start, the model has not been asked yet, so
+// its measurement (the slow notice's clock and the first-token time) starts only once they started.
+function useRunModelSpeed(
+  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  texts: ModelTextsView,
+  generating: boolean,
+  mcpStarting: boolean,
+): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
+  const waitKey = awaitedFirstStep(feed, generating);
+  const stepKey = modelStepKey(feed, generating);
+  const modelSpeed = useModelSpeed({
+    active: stepKey !== undefined && !(mcpStarting && waitKey !== undefined),
+    answerKey: stepKey,
+    chars: openMessageChars(feed, openMessageId(feed, generating), texts),
+  });
+  return { waitKey, modelSpeed };
+}
+
+// Below the rows: the wait for the model's first step, then its speed while its text streams in.
+function RunModelProgress({
+  activity,
+  events,
+  generating,
+  t,
+}: {
+  readonly activity: UseCodingWorkbenchSafeActivityResult;
+  readonly events: CodingWorkbenchTimelineProps["events"];
+  readonly generating: boolean;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const texts = useContext(ModelTextsContext);
+  // Selected MCP servers still starting: the first prompt waits for them, not for the model.
+  const startingMcp = generating ? runStartingMcpServers(events, events.at(-1)?.runId) : 0;
+  const { waitKey, modelSpeed } = useRunModelSpeed(
+    activity.feed,
+    texts,
+    generating,
+    startingMcp > 0,
+  );
+  if (waitKey !== undefined && startingMcp > 0)
+    return <StartingMcpWait count={startingMcp} t={t} />;
+  return (
+    <>
+      <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />
+      <RunModelSpeed view={modelSpeed} />
+    </>
+  );
+}
+
+// While the run's first prompt waits for the selected MCP servers to start, the wait says so: the
+// model has not been asked yet, so it is never called slow then (owner decision 2026-12-12).
+function StartingMcpWait({
+  count,
+  t,
+}: {
+  readonly count: number;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  return (
+    <output className={styles.cmpFirstStepWait} data-testid="coding-runtime-mcp-starting">
+      <span className={styles.cmpFirstStepPulse} aria-hidden="true" />
+      {count === 1
+        ? t("codingWorkbench.runStatus.phase.mcp.one")
+        : t("codingWorkbench.runStatus.phase.mcp", { count })}
+    </output>
+  );
+}
+
+// The model's speed while its text streams in; the indicator hides itself while the model is quiet.
+function RunModelSpeed({ view }: { readonly view: ModelSpeedView | undefined }): ReactNode {
+  if (!modelSpeedShown(view)) return null;
+  return (
+    <div className={styles.cmpModelSpeedRow}>
+      <ModelSpeedIndicator view={view} />
+    </div>
   );
 }
 
@@ -506,9 +647,10 @@ function TimelineHeading({
   readonly titleRef: RefObject<HTMLHeadingElement | null>;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const wid = useWorkbenchDomId();
   return (
     <>
-      <h3 className="sr-only" id="timeline-title" ref={titleRef} tabIndex={-1}>
+      <h3 className="sr-only" id={wid("timeline-title")} ref={titleRef} tabIndex={-1}>
         {t("codingWorkbench.timeline.title")}
       </h3>
       <p className="sr-only">{t("codingWorkbench.activity.reasoningBoundary")}</p>

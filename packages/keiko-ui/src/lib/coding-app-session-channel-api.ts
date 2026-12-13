@@ -24,6 +24,8 @@ import {
   CORRELATION_HEADER,
 } from "./http";
 
+import { withWorkbenchSlot, workbenchSlotHeaders } from "./workbench-slot";
+
 const CHANNEL_PATH = "/api/coding-workbench/app-session/channel";
 const CHANNEL_STREAM_PATH = `${CHANNEL_PATH}/stream`;
 const CHANNEL_ANSWER_PATH = `${CHANNEL_PATH}/answer`;
@@ -54,10 +56,14 @@ function channelValidator(path: string, value: unknown): CodingAppSessionChannel
 /** Read the latest authenticated activity projection without putting authority in a URL. */
 export function getCodingAppSessionChannelSnapshot(
   signal?: AbortSignal,
+  workbenchSlot?: number,
 ): Promise<CodingAppSessionChannelSnapshot> {
   return bffFetchJson(
     CHANNEL_PATH,
-    { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+    withWorkbenchSlot(
+      { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+      workbenchSlot,
+    ),
     { validator: channelValidator },
   );
 }
@@ -134,6 +140,8 @@ export interface CodingAppSessionStreamInput {
   readonly signal: AbortSignal;
   readonly onSnapshot: (snapshot: CodingAppSessionChannelSnapshot) => void;
   readonly fetchImpl?: typeof globalThis.fetch;
+  /** The Coding Workbench whose activity this stream follows; absent is the first one. */
+  readonly workbenchSlot?: number;
 }
 
 /**
@@ -148,7 +156,11 @@ export async function streamCodingAppSessionChannelSnapshots(
   // it a stream failure cannot be traced UI -> server the way every other request can.
   const response = await (input.fetchImpl ?? globalThis.fetch)(CHANNEL_STREAM_PATH, {
     cache: "no-store",
-    headers: { Accept: "text/event-stream", [CORRELATION_HEADER]: newClientCorrelationId() },
+    headers: {
+      Accept: "text/event-stream",
+      [CORRELATION_HEADER]: newClientCorrelationId(),
+      ...workbenchSlotHeaders(input.workbenchSlot),
+    },
     signal: input.signal,
   });
   if (!response.ok) throw await streamRefusal(response);
@@ -227,17 +239,38 @@ async function consumeStream(
 ): Promise<void> {
   const decoder = new TextDecoder();
   let buffer = "";
+  let ended = false;
   try {
     while (!input.signal.aborted) {
       const result = await readWithInactivityGuard(reader);
       buffer += decoder.decode(result.value, { stream: !result.done });
       buffer = deliverFrames(buffer, input.onSnapshot);
       if (buffer.length > MAX_STREAM_BUFFER_CHARS) throw streamError(502);
-      if (result.done) return;
+      if (result.done) {
+        ended = true;
+        return;
+      }
     }
+  } catch (error) {
+    // A stall was cancelled by its guard already, with the stall as its reason.
+    ended = error instanceof ApiError && error.code === "CODING_APP_SESSION_STREAM_STALLED";
+    throw error;
   } finally {
+    // A consumer that leaves before the stream ended (a rejected snapshot, an oversized frame, an
+    // abort) cancels the body, so its source stops writing into it and gives its connection back;
+    // only releasing the lock would leave the body open with nobody reading it. The original
+    // error stays the outcome.
+    if (!ended) cancelAbandonedStream(reader);
     reader.releaseLock();
   }
+}
+
+function cancelAbandonedStream(reader: ReadableStreamDefaultReader<Uint8Array>): void {
+  reader.cancel().catch((error: unknown) => {
+    reportClientDiagnostic(
+      `[keiko] coding app-session stream cancel-on-exit failed: ${clientErrorSummary(error)}`,
+    );
+  });
 }
 
 function deliverFrames(

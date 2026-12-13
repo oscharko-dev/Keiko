@@ -24,6 +24,7 @@ import {
   stripLeadingAndTrailingDashes,
 } from "./CodingWorkbenchSetup";
 import { CodingWorkbenchWindow } from "./CodingWorkbenchWindow";
+import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 
 const runtimeHookMock = vi.hoisted(() => vi.fn());
@@ -207,31 +208,34 @@ function renderWorkbench(
   api: ActiveWorkspaceApi,
   state: CodingWorkbenchRuntimeState = liveState(),
   selectedRoot?: string,
+  workbenchSlot = 0,
 ): ReturnType<typeof render> {
   runtimeHookMock.mockReturnValue({ state, actions: actions() });
   return render(
-    <ActiveWorkspaceProvider value={api}>
-      {selectedRoot === undefined || api.activeBinding !== null ? (
-        <CodingWorkbenchWindow selectedRoot={selectedRoot} />
-      ) : (
-        <CodingWorkbenchSetup
-          selectedRoot={selectedRoot}
-          selectedBaseBranch={branchRead.currentBranch}
-          refreshWorkspace={api.refresh}
-          runtimePosture="verified"
-          renderRepositoryControls={(pending): ReactNode => (
-            <>
-              <select aria-label="Choose coding repository" disabled={pending}>
-                <option>{selectedRoot.split("/").at(-1)}</option>
-              </select>
-              <select aria-label="Choose coding branch" disabled={pending}>
-                <option>{branchRead.currentBranch}</option>
-              </select>
-            </>
-          )}
-        />
-      )}
-    </ActiveWorkspaceProvider>,
+    <WorkbenchSlotProvider slot={workbenchSlot}>
+      <ActiveWorkspaceProvider value={api}>
+        {selectedRoot === undefined || api.activeBinding !== null ? (
+          <CodingWorkbenchWindow selectedRoot={selectedRoot} />
+        ) : (
+          <CodingWorkbenchSetup
+            selectedRoot={selectedRoot}
+            selectedBaseBranch={branchRead.currentBranch}
+            refreshWorkspace={api.refresh}
+            runtimePosture="verified"
+            renderRepositoryControls={(pending): ReactNode => (
+              <>
+                <select aria-label="Choose coding repository" disabled={pending}>
+                  <option>{selectedRoot.split("/").at(-1)}</option>
+                </select>
+                <select aria-label="Choose coding branch" disabled={pending}>
+                  <option>{branchRead.currentBranch}</option>
+                </select>
+              </>
+            )}
+          />
+        )}
+      </ActiveWorkspaceProvider>
+    </WorkbenchSlotProvider>,
   );
 }
 
@@ -384,6 +388,28 @@ describe("CodingWorkbenchSetup", () => {
     expect(setActiveMock).toHaveBeenCalledWith({
       workspaceId: "ws-9",
       requestedBy: "studio-operator",
+    });
+  });
+
+  // A further Workbench binds on its own slot, so the primary Workbench's workspace stays put.
+  it("binds a checkout from a further Workbench on that Workbench's own slot", async () => {
+    const user = userEvent.setup();
+    const api = workspaceApi();
+    provisionMock.mockResolvedValue({ instance: { workspaceId: "ws-9" }, created: true });
+    reconcileMock.mockResolvedValue(reconciliationReport("ws-9", "healthy"));
+    setActiveMock.mockResolvedValue({});
+    renderWorkbench(api, liveState(), "/repos/keiko-checkout", 3);
+
+    await user.click(await bindable());
+
+    await waitFor(() => {
+      expect(api.refresh).toHaveBeenCalledTimes(1);
+    });
+    expect(provisionMock).toHaveBeenCalledWith(expect.objectContaining({ workbenchSlot: 3 }));
+    expect(setActiveMock).toHaveBeenCalledWith({
+      workspaceId: "ws-9",
+      requestedBy: "studio-operator",
+      workbenchSlot: 3,
     });
   });
 
@@ -1090,6 +1116,25 @@ describe("CodingWorkbenchSetup in an ordinary folder", () => {
     expect(provisionMock).not.toHaveBeenCalled();
     expect(reconcileMock).not.toHaveBeenCalled();
     expect(setActiveMock).not.toHaveBeenCalled();
+  });
+
+  it("binds a folder from a further Workbench on that Workbench's own slot", async () => {
+    folderMode();
+    const user = userEvent.setup();
+    const api = workspaceApi();
+    selectFolderMock.mockResolvedValue({});
+    renderWorkbench(api, liveState(), "/repos/plain-folder", 3);
+
+    await user.click(await bindable());
+
+    await waitFor(() => {
+      expect(api.refresh).toHaveBeenCalledTimes(1);
+    });
+    expect(selectFolderMock).toHaveBeenCalledExactlyOnceWith({
+      root: "/repos/plain-folder",
+      requestedBy: "studio-operator",
+      workbenchSlot: 3,
+    });
   });
 
   it("names a refused folder binding without exposing server detail, and never refreshes", async () => {
