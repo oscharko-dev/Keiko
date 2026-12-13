@@ -65,6 +65,7 @@ import {
   type GitDeliveryRequestErrors,
 } from "./requestPreparation.js";
 import {
+  buildClientPullPreview,
   buildSyncPreview,
   runSyncExecute,
   type GitDeliverySyncSeams,
@@ -114,6 +115,7 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "remote",
   "approval",
   "userInitiated",
+  "pullTarget",
 ]);
 
 interface ValidatedRequest {
@@ -121,6 +123,7 @@ interface ValidatedRequest {
   readonly remote: string | undefined;
   readonly approval: ParsedGitDeliveryApprovalRequest;
   readonly userInitiated: boolean;
+  readonly pullTarget: string | undefined;
 }
 
 type Validation =
@@ -143,7 +146,7 @@ function isValidUserInitiatedMarker(value: unknown): boolean {
   return value === undefined || value === true;
 }
 
-function validate(parsed: unknown): Validation {
+function validate(parsed: unknown, executing?: GitSyncOperation): Validation {
   const bad: Validation = { kind: "err", result: errResult(400, "GIT_DELIVERY_SYNC_BAD_REQUEST") };
   if (!isPlainObject(parsed) || !hasOnlyAllowedKeys(parsed, ALLOWED_KEYS)) return bad;
   if (parsed.schemaVersion !== GIT_SYNC_SCHEMA_VERSION || !isNonEmptyString(parsed.projectId)) {
@@ -152,18 +155,32 @@ function validate(parsed: unknown): Validation {
   if (!isValidUserInitiatedMarker(parsed.userInitiated)) return bad;
   const scanErr = scanError(parsed);
   if (scanErr !== undefined) return { kind: "err", result: scanErr };
-  if (parsed.remote !== undefined && !isSafeGitRef(parsed.remote)) return bad;
-  const approval = parseGitDeliveryApprovalRequest(parsed.approval);
-  if (approval === undefined) return bad;
+  const dispatch = validateSyncDispatch(parsed, executing);
+  if (dispatch === undefined) return bad;
   return {
     kind: "ok",
     value: {
       projectId: parsed.projectId,
-      remote: parsed.remote,
-      approval,
-      userInitiated: parsed.userInitiated === true,
+      ...dispatch,
     },
   };
+}
+
+function validateSyncDispatch(
+  parsed: Record<string, unknown>,
+  executing: GitSyncOperation | undefined,
+): Omit<ValidatedRequest, "projectId"> | undefined {
+  if (parsed.remote !== undefined && !isSafeGitRef(parsed.remote)) return undefined;
+  const approval = parseGitDeliveryApprovalRequest(parsed.approval);
+  const userInitiated = parsed.userInitiated === true;
+  const pullTarget = validatePullTarget(parsed.pullTarget, executing === "pull" && userInitiated);
+  if (approval === undefined || pullTarget === false) return undefined;
+  return { remote: parsed.remote, approval, userInitiated, pullTarget };
+}
+
+function validatePullTarget(value: unknown, required: boolean): string | undefined | false {
+  if (!required) return value === undefined ? undefined : false;
+  return typeof value === "string" && /^[0-9a-f]{64}$/u.test(value) ? value : false;
 }
 
 // ─── Preview handler (read-only) ────────────────────────────────────────────────────────────────
@@ -182,7 +199,9 @@ export const createHandleSyncPreview = (
     const { workspace } = prepared;
     const { remote } = prepared.value;
     try {
-      const preview = await buildSyncPreview(operation, workspace.root, remote, seams);
+      const preview = await (operation === "pull"
+        ? buildClientPullPreview(workspace.root, remote, seams)
+        : buildSyncPreview(operation, workspace.root, remote, seams));
       return { status: 200, body: deps.redactor(preview) };
     } catch {
       return errResult(409, "GIT_DELIVERY_SYNC_WORKTREE_UNAVAILABLE");
@@ -540,10 +559,12 @@ async function handleSyncExecute(
   operation: GitSyncOperation,
   seams: GitDeliverySyncSeams,
 ): Promise<RouteResult> {
-  const prepared = await prepareGitDeliveryRequest(ctx, deps, SYNC_REQUEST_ERRORS, validate);
+  const prepared = await prepareGitDeliveryRequest(ctx, deps, SYNC_REQUEST_ERRORS, (parsed) =>
+    validate(parsed, operation),
+  );
   if (!prepared.ok) return prepared.result;
   const { workspace } = prepared;
-  const { projectId, remote, approval, userInitiated } = prepared.value;
+  const { projectId, remote, approval, userInitiated, pullTarget } = prepared.value;
   const nowMs = (seams.now ?? Date.now)();
   const binding = syncApprovalBinding(projectId, operation, remote);
   const admission = admitSyncExecute({
@@ -569,7 +590,7 @@ async function handleSyncExecute(
     deps,
     projectId,
     operation,
-    seams,
+    seams: { ...seams, expectedPullTarget: pullTarget },
     workspace,
     before,
     remote,

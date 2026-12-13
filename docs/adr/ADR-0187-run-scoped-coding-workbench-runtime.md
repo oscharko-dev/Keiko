@@ -137,8 +137,11 @@ synchronous step as the SQLite removal, and the repository's undo window closes 
   Governed branch changes, verified commits and pulls reserve the checkout through adoption or
   rollback. A preparing, live or unreaped peer blocks a HEAD change in that checkout. A new run
   cannot enter while the reservation is held. Registered aliases resolve to the same physical
-  checkout, and Git acts on that proved directory. Pull rechecks its branch and upstream while
-  holding the reservation. Checkout contention reports the retryable `checkout-busy` outcome and
+  checkout, and Git acts on that proved directory. The Git Client's Pull carries the preview's
+  checkout, branch, tracking ref, configured upstream remote and source ref, and requested remote
+  as an opaque target digest. Pull verifies that
+  target while holding the reservation, before contacting the remote. Checkout contention or a
+  changed target reports the retryable `checkout-busy` outcome and
   preserves any valid unused Git Client approval and any verified commit proposal. Git reads and
   operations on other checkouts remain available. Git also enforces its index lock.
   Worktree creation remains an explicit action.

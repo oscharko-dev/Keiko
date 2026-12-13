@@ -144890,7 +144890,7 @@
     {
       "op": "git.delivery.sync.approval.minted",
       "category": "security",
-      "site": "packages/keiko-server/src/gitDelivery/syncRoutes.ts:341",
+      "site": "packages/keiko-server/src/gitDelivery/syncRoutes.ts:360",
       "package": "keiko-server"
     },
     {

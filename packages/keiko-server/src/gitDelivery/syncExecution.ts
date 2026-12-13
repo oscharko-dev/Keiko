@@ -23,6 +23,7 @@ import type {
   GitUpstreamSummary,
 } from "@oscharko-dev/keiko-contracts";
 import { GIT_SYNC_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   classifyGitRemoteFailure,
   createGitProcessRunner,
@@ -62,7 +63,7 @@ import {
   type GitHubNativeSyncDeps,
   type GitHubSyncTransportResult,
 } from "./githubNativeSync.js";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
@@ -82,6 +83,8 @@ import { IGNORED_FILE_IN_THE_WAY, JOIN_TIMEOUT_MS, trackingRef } from "./syncInt
 import { pullInTwoSteps } from "./syncUnreviewedPull.js";
 import {
   pinSyncDestination,
+  plannedUpstream,
+  readPullUpstream,
   recordPullUndone,
   type PinnedSyncDestination,
   type SyncDestinationPin,
@@ -97,6 +100,7 @@ export interface GitDeliverySyncSeams {
   readonly timeoutMs?: number | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
   readonly reserveCheckoutMutation?: ReserveCodingCheckout | undefined;
+  readonly expectedPullTarget?: string | undefined;
   readonly adoptSuccessfulPull?: (() => Promise<void>) | undefined;
   readonly githubCredentialWebUrls?:
     ((correlationId?: string) => readonly string[] | undefined) | undefined;
@@ -376,6 +380,40 @@ export async function buildSyncPreview(
   // header (branch/upstream/ahead/behind) it carried is complete, so `dirty` stays truthful.
   const complete = { ...parsed, dirty: parsed.dirty || status.truncated };
   return previewFor(operation, complete, remote, hasRequestedRemote(remoteNames, remote));
+}
+
+/** Projects the opaque target the Git Client must return before applying the previewed Pull. */
+export async function buildClientPullPreview(
+  repoRoot: string,
+  remote: string | undefined,
+  seams: GitDeliverySyncSeams,
+): Promise<GitSyncPreview> {
+  const checkoutRoot = await realpath(repoRoot);
+  const preview = await buildSyncPreview("pull", checkoutRoot, remote, seams);
+  if (!preview.executable) return preview;
+  const pullTarget = await pullTargetDigest(checkoutRoot, preview, seams);
+  return pullTarget === undefined
+    ? { ...preview, executable: false, blockReason: "unavailable" }
+    : { ...preview, pullTarget };
+}
+
+async function pullTargetDigest(
+  checkoutRoot: string,
+  preview: GitSyncPreview,
+  seams: GitDeliverySyncSeams,
+): Promise<string | undefined> {
+  const branch = preview.branch;
+  if (branch === undefined) return undefined;
+  const { read, options } = localSyncRead(checkoutRoot, seams);
+  const configured = await readPullUpstream(read, preview.remote ?? "", branch, options);
+  const remote = preview.remote ?? configured?.remote;
+  if (remote === undefined || remote.length === 0) return undefined;
+  // A tracking name alone can stay unchanged when a custom refspec changes its remote source.
+  const upstream = plannedUpstream(configured, preview.upstream?.ref, remote);
+  if (upstream === undefined) return undefined;
+  return sha256Hex(
+    JSON.stringify([checkoutRoot, branch, remote, upstream.name, upstream.ref, preview.remote]),
+  );
 }
 
 function localSyncRead(
@@ -873,14 +911,34 @@ function runReservedPull(
     seams.reserveCheckoutMutation,
     async (admitted, effectRoot) => {
       if (!admitted) return refusedPullCheckout(preview, seams);
-      if (seams.reserveCheckoutMutation !== undefined) {
-        const current = await buildSyncPreview("pull", effectRoot, remote, seams);
-        if (!samePullTarget(preview, current)) return refusedPullCheckout(preview, seams);
+      const expected = seams.expectedPullTarget;
+      const checkoutRoot =
+        expected === undefined ? effectRoot : await realpath(effectRoot).catch(() => undefined);
+      if (checkoutRoot === undefined) return refusedPullCheckout(preview, seams);
+      if (expected !== undefined || seams.reserveCheckoutMutation !== undefined) {
+        const current = await buildSyncPreview("pull", checkoutRoot, remote, seams);
+        if (
+          !samePullTarget(preview, current) ||
+          !(await matchesClientPullTarget(expected, checkoutRoot, current, seams))
+        ) {
+          return refusedPullCheckout(preview, seams);
+        }
       }
-      const result = await runAdmittedSync("pull", preview, effectRoot, remote, seams);
+      const result = await runAdmittedSync("pull", preview, checkoutRoot, remote, seams);
       if (result.outcome === "succeeded") await seams.adoptSuccessfulPull?.();
       return result;
     },
+  );
+}
+
+async function matchesClientPullTarget(
+  expected: string | undefined,
+  checkoutRoot: string,
+  current: GitSyncPreview,
+  seams: GitDeliverySyncSeams,
+): Promise<boolean> {
+  return (
+    expected === undefined || expected === (await pullTargetDigest(checkoutRoot, current, seams))
   );
 }
 

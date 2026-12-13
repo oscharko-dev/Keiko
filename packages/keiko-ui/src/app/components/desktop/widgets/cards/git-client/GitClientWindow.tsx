@@ -27,6 +27,7 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { bffRequestErrorKind, newClientCorrelationId } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type { ClientGitRetryOperation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import type { GitSyncExecuteResponse } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import {
   isGitWireUnavailableReason,
   type GitWireUnavailableReason,
@@ -531,6 +532,37 @@ function failSync(context: SyncExecutionContext, error: unknown): void {
   context.setError(formatGitError(error));
 }
 
+function settleFetchOrPullSync(
+  context: SyncExecutionContext,
+  operation: "fetch" | "pull",
+  result: GitSyncExecuteResponse | undefined,
+  t: I18nTranslate,
+  optionalT: OptionalWidgetTranslate,
+): Promise<void> | undefined {
+  if (result === undefined) return undefined;
+  const label =
+    operation === "fetch" ? t("gitClientWindow.sync.fetch") : t("gitClientWindow.sync.pull");
+  const outcome = syncOutcomeWithMetrics(
+    context,
+    syncOutcomePresentation(label, result.status, t),
+    t,
+    result,
+  );
+  if (operation !== "pull" || result.status !== "succeeded") {
+    completeSync(context, outcome, true);
+    return undefined;
+  }
+  return context.reconcileEditorBuffers(context.projectId).then(
+    () => completeSync(context, outcome, true),
+    () =>
+      completeSync(
+        context,
+        { message: optionalT("gitClientWindow.sync.editorReconciliationFailed"), failed: true },
+        true,
+      ),
+  );
+}
+
 function runFetchOrPullSync(
   client: GitClientSeam,
   projectId: string,
@@ -541,10 +573,12 @@ function runFetchOrPullSync(
 ): void {
   if (syncView.action !== "fetch" && syncView.action !== "pull") return;
   const operation = syncView.action;
+  const input = { operation, projectId, remote: syncView.remoteAlias };
   void client
-    .syncPreview({ operation, projectId, remote: syncView.remoteAlias })
+    .syncPreview(input)
     .then((preview) => {
-      if (!preview.executable) {
+      const { pullTarget } = preview;
+      if (!preview.executable || (operation === "pull" && pullTarget === undefined)) {
         completeSync(
           context,
           blockedOutcome(
@@ -556,36 +590,10 @@ function runFetchOrPullSync(
         );
         return undefined;
       }
-      return client.syncExecute({ operation, projectId, remote: syncView.remoteAlias });
+      return client.syncExecute(pullTarget === undefined ? input : { ...input, pullTarget });
     })
     .then(
-      (result) => {
-        if (result === undefined) return;
-        const label =
-          operation === "fetch" ? t("gitClientWindow.sync.fetch") : t("gitClientWindow.sync.pull");
-        const outcome = syncOutcomeWithMetrics(
-          context,
-          syncOutcomePresentation(label, result.status, t),
-          t,
-          result,
-        );
-        if (operation !== "pull" || result.status !== "succeeded") {
-          completeSync(context, outcome, true);
-          return;
-        }
-        return context.reconcileEditorBuffers(projectId).then(
-          () => completeSync(context, outcome, true),
-          () =>
-            completeSync(
-              context,
-              {
-                message: optionalT("gitClientWindow.sync.editorReconciliationFailed"),
-                failed: true,
-              },
-              true,
-            ),
-        );
-      },
+      (result) => settleFetchOrPullSync(context, operation, result, t, optionalT),
       (error: unknown) => failSync(context, error),
     );
 }

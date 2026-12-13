@@ -114,6 +114,7 @@ function cutOffByOutputCap(): GitProcessResult {
 interface RunnerScript {
   readonly status?: GitProcessResult;
   readonly remote?: GitProcessResult;
+  readonly pullUpstream?: GitProcessResult;
   readonly fetch?: GitProcessResult;
   readonly pull?: GitProcessResult;
 }
@@ -129,6 +130,13 @@ function subcommand(args: readonly string[]): string {
   return args[4] ?? "";
 }
 
+function scriptedReadResult(cmd: string, script: RunnerScript): GitProcessResult | undefined {
+  if (cmd === "status") return script.status ?? ok(porcelain());
+  if (cmd === "remote") return script.remote ?? ok("origin\n");
+  if (cmd === "for-each-ref") return script.pullUpstream ?? ok("");
+  return undefined;
+}
+
 function scriptedRunner(script: RunnerScript): ScriptedRunner {
   const calls: string[] = [];
   const argsSeen: string[][] = [];
@@ -136,8 +144,8 @@ function scriptedRunner(script: RunnerScript): ScriptedRunner {
     const cmd = subcommand(args);
     argsSeen.push([...args]);
     calls.push(cmd);
-    if (cmd === "status") return Promise.resolve(script.status ?? ok(porcelain()));
-    if (cmd === "remote") return Promise.resolve(script.remote ?? ok("origin\n"));
+    const read = scriptedReadResult(cmd, script);
+    if (read !== undefined) return Promise.resolve(read);
     if (cmd === "fetch") return Promise.resolve(script.fetch ?? ok(""));
     // A pull without a card runs as its fetch and then the fast-forward `merge` of the upstream, so
     // a file Git ignores is never replaced; the scripted pull answer is the answer of that join.
@@ -374,7 +382,10 @@ describe("fetch preview — readiness", () => {
 describe("pull preview — readiness", () => {
   it("is executable with ahead/behind reported when upstream is set", async () => {
     const handler = createHandleSyncPreview("pull", {
-      execution: seams({ status: ok(porcelain({ upstream: "origin/main", ahead: 0, behind: 3 })) }),
+      execution: seams({
+        status: ok(porcelain({ upstream: "origin/main", ahead: 0, behind: 3 })),
+        pullUpstream: ok("origin/main\0origin\0refs/heads/main\n"),
+      }),
     });
     const res = await handler(ctxFor(PULL_PREVIEW, syncBody()), deps());
     const body = res.body as GitSyncPreview;
@@ -383,6 +394,7 @@ describe("pull preview — readiness", () => {
     expect(body.behind).toBe(3);
     expect(body.upstream?.ref).toBe("origin/main");
     expect(body.blockReason).toBeUndefined();
+    expect(body.pullTarget).toMatch(/^[a-f0-9]{64}$/u);
   });
 
   it("blocks with detached-head on a detached HEAD", async () => {
@@ -415,12 +427,33 @@ describe("pull preview — readiness", () => {
     expect((res.body as GitSyncPreview).blockReason).toBe("no-remote");
   });
 
+  it("does not offer an executable Pull for a remote other than the configured upstream", async () => {
+    const scripted = scriptedRunner({
+      status: ok(porcelain({ upstream: "origin/main" })),
+      remote: ok("origin\nmirror\n"),
+      pullUpstream: ok("origin/main\0origin\0refs/heads/main\n"),
+    });
+    const preview = createHandleSyncPreview("pull", { execution: { runner: scripted.runner } });
+    const blocked = await preview(ctxFor(PULL_PREVIEW, syncBody({ remote: "mirror" })), deps());
+    const allowed = await preview(ctxFor(PULL_PREVIEW, syncBody({ remote: "origin" })), deps());
+
+    expect(blocked).toMatchObject({
+      status: 200,
+      body: { executable: false, blockReason: "unavailable" },
+    });
+    expect(blocked.body).not.toHaveProperty("pullTarget");
+    expect(allowed).toMatchObject({ status: 200, body: { executable: true } });
+    expect((allowed.body as GitSyncPreview).pullTarget).toMatch(/^[a-f0-9]{64}$/u);
+    expect(scripted.calls()).not.toContain("fetch");
+  });
+
   it("stays executable with a dirty worktree when a tracking upstream exists", async () => {
     // A dirty worktree does not block the readiness gate (the pull may still fast-forward, and a
     // conflicting pull is reported at execute time as dirty-worktree, not blocked at preview).
     const handler = createHandleSyncPreview("pull", {
       execution: seams({
         status: ok(porcelain({ upstream: "origin/main", behind: 1, dirty: true })),
+        pullUpstream: ok("origin/main\0origin\0refs/heads/main\n"),
       }),
     });
     const res = await handler(ctxFor(PULL_PREVIEW, syncBody()), deps());
@@ -666,7 +699,101 @@ async function runPull(
   return res.body as GitSyncExecuteResponse;
 }
 
+interface ClientPullFixtureTarget extends StatusFixture {
+  readonly remoteSource: string;
+}
+
+const CLIENT_PULL_SOURCE: ClientPullFixtureTarget = {
+  branch: "feature/source",
+  upstream: "origin/main",
+  remoteSource: "refs/heads/main",
+};
+
+function clientPullFixture(): {
+  readonly routeDeps: UiHandlerDeps;
+  readonly options: { readonly execution: GitDeliverySyncSeams };
+  readonly switchTarget: (target: ClientPullFixtureTarget) => void;
+  readonly scripted: ScriptedRunner;
+  readonly activity: ReturnType<typeof captureActivityLog>;
+} {
+  let active = CLIENT_PULL_SOURCE;
+  const scripted = scriptedRunner({
+    get status(): GitProcessResult {
+      return ok(porcelain(active));
+    },
+    get pullUpstream(): GitProcessResult {
+      return ok(`${active.upstream ?? ""}\0origin\0${active.remoteSource}\n`);
+    },
+  });
+  const checkout = createCodingRunAdmission();
+  const activity = captureActivityLog();
+  const routeDeps = deps({
+    reserveCodingCheckoutMutation: (workspaceRoot) =>
+      checkout.reserveBranchChange({ workspaceRoot: realpathSync(workspaceRoot), runId: "pull" }),
+  });
+  return {
+    routeDeps,
+    options: { execution: { runner: scripted.runner, activityLog: activity.sink } },
+    switchTarget: (target): void => {
+      const release = checkout.reserveBranchChange({
+        workspaceRoot: realpathSync(projectId),
+        runId: "peer",
+      });
+      if (release === undefined) throw new Error("Expected the peer to own the checkout");
+      active = target;
+      release();
+    },
+    scripted,
+    activity,
+  };
+}
+
 describe("pull execute — outcomes", () => {
+  it.each([
+    ["branch", { ...CLIENT_PULL_SOURCE, branch: "feature/peer" }, "checkout-busy"],
+    ["upstream", { ...CLIENT_PULL_SOURCE, upstream: "origin/topic" }, "checkout-busy"],
+    [
+      "upstream source",
+      { ...CLIENT_PULL_SOURCE, remoteSource: "refs/heads/topic" },
+      "checkout-busy",
+    ],
+    ["unchanged target", CLIENT_PULL_SOURCE, "up-to-date"],
+  ] as const)(
+    "keeps the Pull bound to its separate preview when %s",
+    async (_case, next, status) => {
+      const { routeDeps, options, switchTarget, scripted, activity } = clientPullFixture();
+      const preview = await createHandleSyncPreview("pull", options)(
+        ctxFor(PULL_PREVIEW, syncBody()),
+        routeDeps,
+      );
+      expect(preview).toMatchObject({
+        status: 200,
+        body: { branch: "feature/source", executable: true, upstream: { ref: "origin/main" } },
+      });
+      const { pullTarget } = preview.body as GitSyncPreview;
+      expect(pullTarget).toMatch(/^[a-f0-9]{64}$/u);
+      switchTarget(next);
+
+      const execute = await createHandleSyncExecute("pull", options)(
+        {
+          ...ctxFor(PULL_EXECUTE, syncBody({ userInitiated: true, pullTarget })),
+          correlationId: "corr-pull-preview",
+        },
+        routeDeps,
+      );
+      expect(execute).toMatchObject({ status: 200, body: { status } });
+      if (status === "up-to-date") {
+        expectOperationRan(scripted.calls(), "pull");
+        return;
+      }
+      expect(scripted.calls()).not.toContain("fetch");
+      expect(scripted.calls()).not.toContain("merge");
+      expect(
+        activity.events.find((event) => event.op === "git.delivery.dispatch.no-spawn"),
+      ).toMatchObject({ correlationId: "corr-pull-preview", extra: { reason: "checkout-busy" } });
+    },
+  );
+
   it("reports succeeded on a fast-forward pull", async () => {
     const body = await runPull({
       pull: ok("Updating a1b2..c3d4\nFast-forward\n"),
@@ -1210,6 +1337,24 @@ describe("sync execute — admission redemption below autonomous-delivery", () =
 // ─── request hardening ────────────────────────────────────────────────────────
 
 describe("request hardening", () => {
+  it.each([undefined, "not-a-digest"])(
+    "does not dispatch an explicit Pull with target %s",
+    async (pullTarget) => {
+      const scripted = scriptedRunner({ status: ok(porcelain({ upstream: "origin/main" })) });
+      const handler = createHandleSyncExecute("pull", { execution: { runner: scripted.runner } });
+      const result = await handler(
+        ctxFor(PULL_EXECUTE, syncBody({ userInitiated: true, pullTarget })),
+        deps(),
+      );
+
+      expect(result).toMatchObject({
+        status: 400,
+        body: { error: { code: "GIT_DELIVERY_SYNC_BAD_REQUEST" } },
+      });
+      expect(scripted.calls()).toEqual([]);
+    },
+  );
+
   it("404s an unknown project", async () => {
     const handler = createHandleSyncPreview("fetch", { execution: seams({}) });
     const res = await handler(ctxFor(FETCH_PREVIEW, syncBody({ projectId: "/nope" })), deps());

@@ -145,6 +145,16 @@ describe("validateGitSyncPreview", () => {
     expect(validateGitSyncPreview(validPreview())).toEqual({ ok: true });
   });
 
+  it("accepts a Pull target digest only on an executable Pull preview", () => {
+    const preview = { ...validPreview(), pullTarget: "a".repeat(64) };
+    expect(validateGitSyncPreview(preview)).toEqual({ ok: true });
+    expect(validateGitSyncPreview({ ...preview, operation: "fetch" }).ok).toBe(false);
+    expect(validateGitSyncPreview({ ...preview, pullTarget: "main" }).ok).toBe(false);
+    expect(
+      validateGitSyncPreview({ ...preview, executable: false, blockReason: "no-upstream" }).ok,
+    ).toBe(false);
+  });
+
   it("accepts a blocked preview with a block reason", () => {
     const input = { ...validPreview(), executable: false, blockReason: "no-upstream" };
     expect(validateGitSyncPreview(input)).toEqual({ ok: true });

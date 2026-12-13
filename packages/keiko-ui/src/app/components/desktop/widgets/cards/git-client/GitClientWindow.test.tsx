@@ -364,6 +364,8 @@ function makeCommitDraft(
   };
 }
 
+const PULL_TARGET = "a".repeat(64);
+
 function makeSyncPreview(
   operation: "fetch" | "pull",
   overrides: Partial<GitSyncPreview> = {},
@@ -383,6 +385,7 @@ function makeSyncPreview(
     hasUpstream: true,
     dirty: false,
     executable: true,
+    pullTarget: operation === "pull" && overrides.executable !== false ? PULL_TARGET : undefined,
     ...overrides,
   };
 }
@@ -3655,7 +3658,25 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       operation: "pull",
       projectId: REPO_A.path,
       remote: "origin",
+      pullTarget: PULL_TARGET,
     });
+  });
+
+  it("does not execute a Pull when the preview cannot name its target", async () => {
+    const user = userEvent.setup();
+    const client = makeClient({
+      getSummary: vi.fn(async () => makeSummary({ behind: 1 })),
+      syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
+        makeSyncPreview(input.operation, { pullTarget: undefined }),
+      ),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+    await user.click(await screen.findByRole("button", { name: "Run sync: Pull" }));
+    await user.click(screen.getByRole("button", { name: "Pull changes" }));
+
+    expect(await screen.findByRole("status", { name: /blocked/i })).toBeVisible();
+    expect(client.syncExecute).not.toHaveBeenCalled();
   });
 
   it("confirms pull and reconciles editor buffers once after successful execution", async () => {

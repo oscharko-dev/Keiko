@@ -900,8 +900,9 @@ write records both at `info` level, and `github.review.workflow` keeps `warn` fo
 ## Governed index transaction cleanup
 
 A competing Git effect reports `checkout-busy` when a reservation or an admitted or preparing
-Workbench run holds its checkout. Pull also refuses with that outcome if its branch or upstream
-changed before taking the reservation. Pull and interactive Git mutations record
+Workbench run holds its checkout. Pull also refuses with that outcome if the checkout, branch,
+configured upstream or requested remote differs from the Git Client preview when checked under the
+reservation. The target digest stays out of the evidence. Pull and interactive Git mutations record
 `git.delivery.dispatch.no-spawn` with `reason: checkout-busy` and `errorKind: conflict` under the
 requesting correlation. Verified commit records its blocked `git.verified-commit` result with
 `reason: checkout-busy`. These refusals leave an unused approval valid until its existing deadline.
