@@ -5273,18 +5273,59 @@ describe("desktop chat SSE streaming handler", () => {
     let live = true;
     Object.assign(captured.res, { req });
     bindRequestStreamAuthority(req, () => live);
-    // The session ends while the provider is still answering, before any frame reaches the stream.
+    // The session ends as the provider is asked, before any frame reaches the stream: the step's
+    // `model-progress` start frame is written on the stream's first read, after this point (#4689).
     const model: ModelPort = {
       call: () => Promise.resolve(normalizedResponse("answer")),
-      // eslint-disable-next-line @typescript-eslint/require-await
-      async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+      callStream: (): AsyncGenerator<GatewayStreamChunk> => {
         live = false;
-        yield { type: "done", response: normalizedResponse("answer") };
+        // eslint-disable-next-line @typescript-eslint/require-await
+        return (async function* answer(): AsyncGenerator<GatewayStreamChunk> {
+          yield { type: "done", response: normalizedResponse("answer") };
+        })();
       },
     };
     await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
 
     expect(parseSse(captured.writes)).toEqual([]);
+    expect(captured.destroyed).toBe(true);
+  });
+
+  // The terminal gate on its own: the session ends right after the answer's text reached the
+  // stream, so the next frame the turn writes is its terminal `done` frame.
+  it("writes no terminal done frame when the browser session ends after the answer streamed", async () => {
+    const chatId = seedChat();
+    const captured = captureResWithEvents();
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      modelId: CHAT_MODEL,
+      content: "hello late end",
+    });
+    let live = true;
+    Object.assign(captured.res, { req });
+    bindRequestStreamAuthority(req, () => live);
+    const write = captured.res.write.bind(captured.res);
+    Object.assign(captured.res, {
+      write: (frame: string): boolean => {
+        const written = write(frame);
+        if (frame.startsWith("event: token")) live = false;
+        return written;
+      },
+    });
+    const model: ModelPort = {
+      call: () => Promise.resolve(normalizedResponse("answer")),
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *callStream(): AsyncGenerator<GatewayStreamChunk> {
+        yield { type: "delta", token: "answer" };
+        yield { type: "done", response: normalizedResponse("answer") };
+      },
+    };
+    await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
+
+    const events = parseSse(captured.writes).map((frame) => frame.event);
+    expect(events).toContain("token");
+    expect(events).not.toContain("done");
     expect(captured.destroyed).toBe(true);
   });
 

@@ -84,10 +84,10 @@ describe("LeftRail — workspace tool buttons", () => {
     const newChat = screen.getByRole("button", { name: "New chat" });
     const workbench = screen.getByRole("button", { name: "Coding Workbench" });
     const files = screen.getByRole("button", { name: "Files" });
-    expect(newChat.nextElementSibling).toBe(workbench);
+    expect(newChat.parentElement?.nextElementSibling).toContainElement(workbench);
     expect(newChat).toHaveAttribute("data-launcher", "chat");
     expect(workbench).toHaveAttribute("data-launcher", "coding");
-    expect(workbench.parentElement?.nextElementSibling).toBe(files);
+    expect(workbench.parentElement?.parentElement?.nextElementSibling).toBe(files);
     expect(files).toHaveClass("rail-new");
     expect(files).not.toHaveAttribute("data-launcher");
     expect(files.nextElementSibling).toHaveClass("rail-div", "rail-div-launch");
@@ -375,8 +375,18 @@ describe("LeftRail — capped launchers", () => {
       "data-tip",
       "Coding Workbench · 3 of 5 Coding Workbenches open",
     );
-    expect(workbench.querySelector('[aria-hidden="true"][data-full]')?.textContent).toBe("3");
+    expect(
+      workbench.parentElement?.querySelector('[aria-hidden="true"][data-full]')?.textContent,
+    ).toBe("3");
     expect(workbench).not.toHaveAttribute("aria-pressed");
+    // The badge and the description sit beside the button: text inside it would count as its visible
+    // label and no longer match its accessible name (axe label-content-name-mismatch, WCAG 2.5.3).
+    for (const button of [chat, workbench]) {
+      expect(button.textContent).toBe("");
+      const description = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+      expect(description).not.toBeNull();
+      expect(button.contains(description)).toBe(false);
+    }
   });
 
   it("marks a launcher full at the limit and says so", () => {
@@ -384,7 +394,9 @@ describe("LeftRail — capped launchers", () => {
     const chat = screen.getByRole("button", { name: "New chat" });
     expect(chat).toHaveAttribute("data-full", "true");
     expect(chat).toHaveAccessibleDescription("5 of 5 chats open. Limit reached");
-    expect(chat.querySelector('[aria-hidden="true"][data-full="true"]')?.textContent).toBe("5");
+    expect(
+      chat.parentElement?.querySelector('[aria-hidden="true"][data-full="true"]')?.textContent,
+    ).toBe("5");
   });
 
   it("opens one more Workbench per click and never toggles one closed", async () => {

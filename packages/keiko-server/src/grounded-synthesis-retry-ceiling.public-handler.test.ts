@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -785,7 +786,7 @@ describe("the shared two-call ceiling across actual configured gateway synthesis
     const requests = installProvider([TRANSIENT, TRANSIENT, TRANSIENT, TRANSIENT, CITED]);
     const { deps, chatId } = configuredRuntime(0, undefined, undefined, 1024, 32768, 600_000);
     const budgets = observeActualSynthesisBudgets();
-    const statusKey = "9c1e2d3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
+    const statusKey = randomUUID();
     const provider = globalThis.fetch;
     const statusAtRequest: string[] = [];
     vi.stubGlobal(

@@ -34,7 +34,7 @@ export function useWorkbenchSlot(): number {
  * adds its slot. Several Workbenches are open in one document, so a fixed id would make a label,
  * a description or a "go to the question" shortcut reach another Workbench's element (#4681).
  */
-export function workbenchDomId(slot: number, id: string): string {
+function workbenchDomId(slot: number, id: string): string {
   return slot === PRIMARY_WORKBENCH_SLOT ? id : `${id}-workbench-${String(slot)}`;
 }
 

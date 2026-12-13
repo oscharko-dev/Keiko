@@ -1,6 +1,7 @@
 // Desktop canvas chat routes: real UI chat persistence with an injected ModelPort, keeping provider
 // credentials behind the existing gateway seam and avoiding network calls in tests.
 
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -656,23 +657,21 @@ describe("desktop chat routes", () => {
       headers: Record<string, string> = { Cookie: cookie },
     ): Promise<Response> => fetch(`${base()}/api/desktop/chat/model-status${query}`, { headers });
     let during: unknown;
-    const statusKey = "5f0c7c1e-9a51-4f3b-8d2e-2b1d1c0a9e77";
+    const statusKey = randomUUID();
     await restartWithDeps(
-      deps(
-        {
-          async call(request): Promise<NormalizedResponse> {
-            request.retryObserver?.({
-              kind: "scheduled",
-              attempt: 1,
-              retryPolicy: "outage-window",
-            });
-            during = await (await read(`?statusKey=${statusKey}`)).json();
-            request.retryObserver?.({ kind: "settled", outcome: "answered" });
-            return fakeModel("recovered").call(request, new AbortController().signal);
-          },
+      deps({
+        async call(request): Promise<NormalizedResponse> {
+          request.retryObserver?.({
+            kind: "scheduled",
+            attempt: 1,
+            retryPolicy: "outage-window",
+          });
+          during = await (await read(`?statusKey=${statusKey}`)).json();
+          request.retryObserver?.({ kind: "settled", outcome: "answered" });
+          return fakeModel("recovered").call(request, new AbortController().signal);
         },
-        { codingAppSessionChannel: channel },
-      ),
+      }),
+      channel,
     );
     const chat = store.createChat(projectDir, "Buffered status", CHAT_MODEL);
     const sent = await fetch(`${base()}/api/desktop/chat`, {
@@ -683,7 +682,8 @@ describe("desktop chat routes", () => {
     expect(sent.status).toBe(200);
     expect(during).toEqual({ state: "retrying" });
     expect(await (await read(`?statusKey=${statusKey}`)).json()).toEqual({ state: "waiting" });
-    expect((await read(`?statusKey=${statusKey}`, {})).status).toBe(404);
+    // A browser without the paired session is refused before any status is read (#4673).
+    expect((await read(`?statusKey=${statusKey}`, {})).status).toBe(401);
     expect((await read("")).status).toBe(400);
     expect((await read("?statusKey=short")).status).toBe(400);
   });
@@ -1611,13 +1611,13 @@ describe("desktop chat routes", () => {
   // Owner decision 2026-12-12 (lab finding): a buffered Chat send waits out a gateway outage like
   // a streamed turn and a Coding run, instead of giving up after a few attempts.
   it("asks the gateway to ride out an outage for a buffered send", async () => {
-    const createRes = await fetch(`${base()}/api/desktop/chats`, {
+    const createRes = await browser.fetch(`${base()}/api/desktop/chats`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({ projectPath: projectDir, modelId: CHAT_MODEL }),
     });
     const created = (await createRes.json()) as { chat: { id: string } };
-    const sendRes = await fetch(`${base()}/api/desktop/chat`, {
+    const sendRes = await browser.fetch(`${base()}/api/desktop/chat`, {
       method: "POST",
       headers: POST_JSON_HEADERS,
       body: JSON.stringify({
@@ -1640,8 +1640,8 @@ describe("desktop chat routes", () => {
     "shows the Chat window that a buffered %s waits through an overloaded gateway",
     async (path) => {
       const seen: string[][] = [];
-      const ownKey = "0d6b1f3a-1111-4c55-9d2e-6e7f8a9b0c1d";
-      const otherKey = "0d6b1f3a-2222-4c55-9d2e-6e7f8a9b0c1d";
+      const ownKey = randomUUID();
+      const otherKey = randomUUID();
       const states = (): string[] => [
         readBufferedChatModelStatus(store, ownKey).state,
         readBufferedChatModelStatus(store, otherKey).state,

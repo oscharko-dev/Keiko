@@ -345,3 +345,12 @@ paths = ['''^packages/keiko-connectors/src/github-provider/projections\.test\.ts
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''^\n?const T[O]KEN = "vault-custodied-s[e]cret-[0-9a-f]{16}";[ \t]*$''']
+
+[[allowlists]]
+description = "PR #4681 (integrating #4689): the buffered Chat model-status tests named their per-request status keys with fixed UUIDs in this immutable checkpoint. A status key is a random request identifier the browser polls, not a credential; the generic-api-key rule matches the key name and the UUID's entropy. Later commits draw the keys from randomUUID() at runtime. Only UUID-shaped status-key lines at these two test paths in this one commit are exempt; the pattern names the shape, never a value."
+condition = "AND"
+commits = ["ca1b9022acc2cf6316d614dc65735964d653a2c1"]
+paths = ['''^packages/keiko-server/src/(desktop-chat-handlers|grounded-synthesis-retry-ceiling\.public-handler)\.test\.ts$''']
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''^\n?[ \t]*const (statusKey|ownKey|otherKey) = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";[ \t]*$''']

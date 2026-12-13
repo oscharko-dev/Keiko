@@ -1606,7 +1606,7 @@ function ChatPendingTurn({
     return (
       <div className="chat-turn chat-turn-pending">
         <div className="chat-turn-cell chat-turn-prompt" />
-        <div className={`chat-turn-cell chat-turn-answer ${styles.modelSpeedRow}`}>
+        <div className={`chat-turn-cell chat-turn-answer ${styles.cmpModelSpeedRow}`}>
           {tool === null ? (
             <ModelSpeedIndicator view={modelSpeed} />
           ) : (

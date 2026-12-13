@@ -485,7 +485,7 @@ article.cmpUserMessage[data-separate-tools="true"] {
 }
 
 /* The model speed indicator under a streaming answer (owner decision 2026-12-12). */
-.modelSpeedRow {
+.cmpModelSpeedRow {
   display: flex;
   justify-content: flex-start;
   padding-block-start: var(--space-2);

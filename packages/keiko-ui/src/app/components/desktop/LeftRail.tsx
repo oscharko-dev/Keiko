@@ -106,19 +106,24 @@ function CappedLauncherButton({
   const full = count.open >= count.limit;
   const description = openCountText(t, kind, count);
   const showsCount = count.open > 0;
+  // The badge and the description sit beside the button, not inside it: text inside would count as
+  // the button's visible label and no longer match its accessible name (WCAG 2.5.3, axe
+  // label-content-name-mismatch). The slot positions the badge over the button's corner.
   return (
-    <button
-      type="button"
-      className={`rail-new ${styles.cmpCapped}`}
-      onClick={onClick}
-      data-side="left"
-      data-launcher={kind}
-      data-full={full ? "true" : "false"}
-      aria-label={label}
-      aria-describedby={showsCount ? descriptionId : undefined}
-      data-tip={showsCount ? `${label} · ${description}` : label}
-    >
-      {children}
+    <span className={styles.cmpCappedSlot}>
+      <button
+        type="button"
+        className="rail-new"
+        onClick={onClick}
+        data-side="left"
+        data-launcher={kind}
+        data-full={full ? "true" : "false"}
+        aria-label={label}
+        aria-describedby={showsCount ? descriptionId : undefined}
+        data-tip={showsCount ? `${label} · ${description}` : label}
+      >
+        {children}
+      </button>
       {showsCount ? (
         <>
           <span className={styles.cmpBadge} data-full={full ? "true" : "false"} aria-hidden="true">
@@ -129,7 +134,7 @@ function CappedLauncherButton({
           </span>
         </>
       ) : null}
-    </button>
+    </span>
   );
 }
 

@@ -14,8 +14,10 @@
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
-.cmpCapped {
+/* The launcher's slot: the badge sits over the button's corner, outside the button itself. */
+.cmpCappedSlot {
   position: relative;
+  display: inline-flex;
 }
 
 .cmpUnlimited.cmpUnlimited {
