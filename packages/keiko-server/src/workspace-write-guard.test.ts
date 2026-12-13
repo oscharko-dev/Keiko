@@ -174,9 +174,10 @@ function gitAt(root: string, args: readonly string[]): string {
   return execFileSync("git", [...args], { cwd: root, encoding: "utf8" }).trim();
 }
 
-function taskBranchCheckout(
-  currentBranch: "keiko/task-a" | "keiko/task-b",
-): { readonly root: string; readonly remove: () => void } {
+function taskBranchCheckout(currentBranch: "keiko/task-a" | "keiko/task-b"): {
+  readonly root: string;
+  readonly remove: () => void;
+} {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-write-guard-checkout-")));
   try {
     gitAt(root, ["init", "-q", "-b", "keiko/task-a"]);

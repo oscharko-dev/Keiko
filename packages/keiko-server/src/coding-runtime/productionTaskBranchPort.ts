@@ -1,9 +1,6 @@
 import type { RuntimeGitTaskBranchPort } from "../gitDelivery/runtimeGitBranch.js";
 import type { WorkspaceLifecycleService } from "../task-workspace/types.js";
-import {
-  checkoutReservation,
-  type ProductionTaskBranchCheckout,
-} from "../workbench-checkout.js";
+import { checkoutReservation, type ProductionTaskBranchCheckout } from "../workbench-checkout.js";
 import type { GovernedTaskBranches } from "./governedTaskBranches.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
 import type { CodingCheckoutRelease } from "./codingRunAdmission.js";

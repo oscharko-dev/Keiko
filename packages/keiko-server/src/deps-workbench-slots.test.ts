@@ -714,8 +714,7 @@ async function prepareRetainedRetryUndoState(
     requestedMode: "supervised-coding",
     expectedWorkspace: { root: unrelated },
   });
-  if (!started.ok || started.snapshot.runId === undefined)
-    throw new Error(JSON.stringify(started));
+  if (!started.ok || started.snapshot.runId === undefined) throw new Error(JSON.stringify(started));
   completion.resolve("succeeded");
   await vi.waitFor(() => {
     expect(control.scheduledWakeHost().blocked()).toBe("undo-window");
@@ -835,13 +834,17 @@ async function verifyExclusiveRetainedRetryAdmission(state: string): Promise<voi
   const fixture = await prepareExclusiveRetryFixture(state);
   try {
     await assertRetryAdmissionIsExclusive(fixture);
+    fixture.release.resolve(undefined);
+    await finishExclusiveRetry(fixture);
   } finally {
     fixture.release.resolve(undefined);
-    await fixture.first;
-    fixture.restore();
-    await disposeComposedWorkbenches();
+    try {
+      await fixture.first;
+    } finally {
+      fixture.restore();
+      await disposeComposedWorkbenches();
+    }
   }
-  await finishExclusiveRetry(fixture);
 }
 
 afterEach(disposeComposedWorkbenches);

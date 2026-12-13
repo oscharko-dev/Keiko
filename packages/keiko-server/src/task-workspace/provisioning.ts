@@ -1213,10 +1213,13 @@ function activateLocked(
   }
   assertActivationIdentityCurrent(ctx, instance, nowMs, request.correlationId);
   const activate = (): PersistedActivation => persistActivation(ctx, instance, request, nowMs);
-  const { instance: persisted, binding, type } =
-    request.commitActivation === undefined
-      ? activate()
-      : request.commitActivation(instance, activate);
+  const {
+    instance: persisted,
+    binding,
+    type,
+  } = request.commitActivation === undefined
+    ? activate()
+    : request.commitActivation(instance, activate);
   emit(ctx, {
     operation: "activate",
     outcome: type === "resumed" ? "resumed" : "activated",

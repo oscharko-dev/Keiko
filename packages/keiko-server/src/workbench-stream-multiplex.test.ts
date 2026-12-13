@@ -79,7 +79,9 @@ function context(page: PageConnection): RouteContext {
     req,
     res: page as unknown as ServerResponse,
     params: {},
-    url: new URL(`http://127.0.0.1${WORKBENCH_STREAM_MULTIPLEX_PATH}?stream=run:run-target&stream=activity:1`),
+    url: new URL(
+      `http://127.0.0.1${WORKBENCH_STREAM_MULTIPLEX_PATH}?stream=run:run-target&stream=activity:1`,
+    ),
     correlationId: "mux-test",
   };
 }
@@ -219,9 +221,9 @@ describe("multiplexed stream admission", () => {
     await flushMicrotasks();
     expect(subscriptionSignal).toBeDefined();
     expect(page.frames.some((frame) => frame.includes('"key":"run:run-target"'))).toBe(true);
-    expect(
-      page.frames.some((frame) => frame.includes('"key":"run:run-target","status"')),
-    ).toBe(false);
+    expect(page.frames.some((frame) => frame.includes('"key":"run:run-target","status"'))).toBe(
+      false,
+    );
 
     page.destroy();
     expect(subscriptionSignal?.aborted).toBe(true);

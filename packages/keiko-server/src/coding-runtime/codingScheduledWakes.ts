@@ -809,9 +809,7 @@ export class CodingScheduledWakes {
   }
 
   private admissionOrRetentionPending(taskId: string): boolean {
-    return (
-      this.pending.has(taskId) || this.options.taskAdmissionPending?.(taskId) === true
-    );
+    return this.pending.has(taskId) || this.options.taskAdmissionPending?.(taskId) === true;
   }
 
   private dueSchedules(

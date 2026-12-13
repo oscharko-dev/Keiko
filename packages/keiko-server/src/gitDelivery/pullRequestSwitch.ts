@@ -188,8 +188,7 @@ export interface PullRequestSwitch {
 export async function switchToPullRequestBranch(
   request: PullRequestSwitch,
 ): Promise<ChatGitWriteResult> {
-  if (request.signal?.aborted === true)
-    return refuseSwitchDispatch(request, "cancelled");
+  if (request.signal?.aborted === true) return refuseSwitchDispatch(request, "cancelled");
   if (request.reserveCheckoutMutation === undefined) {
     const switched = await withWorkbenchCheckoutClaim(request.root, request.correlationId, () =>
       runPullRequestSwitch(request),

@@ -352,7 +352,8 @@ export async function runTaskBranch(
   try {
     // The verified head read and all resulting Git effects share one checkout reservation.
     const context = taskBranchCheckoutContext(input.context, claim);
-    const headSha = typeof input.headSha === "string" ? input.headSha : await input.headSha(context);
+    const headSha =
+      typeof input.headSha === "string" ? input.headSha : await input.headSha(context);
     const execution: GitDeliveryExecutionSeams =
       claim === undefined ? input.execution : { ...input.execution, checkoutClaimHeld: true };
     const prepared = { ...input, context, headSha, execution };

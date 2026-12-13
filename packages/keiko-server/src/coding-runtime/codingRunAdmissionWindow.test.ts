@@ -125,12 +125,7 @@ it("reserves an empty lane against interactive and background starts until idemp
     return "started";
   });
   const admit = (start: typeof interactive): Promise<AdmissionResult> =>
-    window.admit<AdmissionResult>(
-      "unavailable",
-      start,
-      undefined,
-      "selection-reserved",
-    );
+    window.admit<AdmissionResult>("unavailable", start, undefined, "selection-reserved");
 
   await entered.promise;
   const interactiveDuringPrepare = admit(interactive);
