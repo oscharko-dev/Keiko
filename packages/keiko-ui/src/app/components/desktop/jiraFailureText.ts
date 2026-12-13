@@ -50,7 +50,10 @@ export function jiraFailureKey(
   code: string | undefined,
   general: WidgetMessageKey,
 ): WidgetMessageKey {
-  const kind = code === undefined ? undefined : KIND_BY_CODE[code];
+  // The code is a string from the wire: only an own key counts, so a name such as `toString` or
+  // `__proto__` keeps the card's general sentence instead of resolving to an inherited member.
+  if (code === undefined || !Object.hasOwn(KIND_BY_CODE, code)) return general;
+  const kind = KIND_BY_CODE[code];
   return kind === undefined ? general : JIRA_FAILURE_KEYS[kind];
 }
 

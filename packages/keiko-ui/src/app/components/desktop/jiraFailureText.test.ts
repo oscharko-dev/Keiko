@@ -46,6 +46,11 @@ describe("the Jira card failure sentences", () => {
     expect(jiraFailureKey("JIRA_POD_UNSUPPORTED_VERSION", "chat.jira.draft.unavailable")).toBe(
       "chat.jira.failure.unsupportedVersion",
     );
+    // An inherited member name is not a code the card knows.
+    for (const inherited of ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf"])
+      expect(jiraFailureKey(inherited, "chat.jira.draft.unavailable")).toBe(
+        "chat.jira.draft.unavailable",
+      );
     expect(jiraFailureKey("NEW_CODE", "chat.jira.draft.unavailable")).toBe(
       "chat.jira.draft.unavailable",
     );
