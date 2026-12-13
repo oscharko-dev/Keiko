@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "dc244290ac2d36f1f65376051fe5b31142feebdf7934b4e381df42c02ac004b4",
+    "catalogDigest": "8fd7f4898564d7da6b2044f516ab469fa3ef45fe252fe14f7db98c4ca65cbc49",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -15645,7 +15645,7 @@
           }
         },
         "registrationSite": "packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:188",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:375"]
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/codingRuntimeRoutes.ts:377"]
       },
       {
         "contractKind": "activity-log-operation",
