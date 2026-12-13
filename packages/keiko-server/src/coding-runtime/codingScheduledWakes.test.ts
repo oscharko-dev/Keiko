@@ -1672,7 +1672,7 @@ describe("listing and controlling a task's schedules", () => {
     });
   });
 
-  it("names a change held back by the task's undo window apart from one held by a run", async () => {
+  it("names a change held back by the task's undo window apart from one held by a run", () => {
     const h = harness();
     h.retain([{ id: "aut_a" }]);
     Object.assign(h.state, { live: TASK, block: "undo-window" });

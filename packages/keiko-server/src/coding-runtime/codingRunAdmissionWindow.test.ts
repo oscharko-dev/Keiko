@@ -116,13 +116,13 @@ it("reserves an empty lane against interactive and background starts until idemp
     entered.resolve(undefined);
     return finishSelection.promise;
   });
-  const interactive = vi.fn(async (actor: Actor): Promise<AdmissionResult> => {
+  const interactive = vi.fn((actor: Actor): Promise<AdmissionResult> => {
     actor.durable();
-    return "started";
+    return Promise.resolve("started");
   });
-  const background = vi.fn(async (actor: Actor): Promise<AdmissionResult> => {
+  const background = vi.fn((actor: Actor): Promise<AdmissionResult> => {
     actor.durable();
-    return "started";
+    return Promise.resolve("started");
   });
   const admit = (start: typeof interactive): Promise<AdmissionResult> =>
     window.admit<AdmissionResult>("unavailable", start, undefined, "selection-reserved");

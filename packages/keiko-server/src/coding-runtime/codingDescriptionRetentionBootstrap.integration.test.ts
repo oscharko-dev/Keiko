@@ -112,27 +112,24 @@ it("prunes description jobs for bootstrap and earlier snapshot deletions in the 
     const deps = buildUiHandlerDeps(options);
     try {
       assertOwnedStartup(database);
-      expect(
-        capture.events.filter(
-          (entry) =>
-            entry.op === "coding-runtime.description" && entry.extra?.event === "orphan-pruned",
-        ),
-      ).toEqual(
-        expect.arrayContaining(
-          [ABSENT, PRUNED].map((runId) =>
-            expect.objectContaining({
-              correlationId: runId,
-              extra: {
-                runId,
-                event: "orphan-pruned",
-                generationVersion: 1,
-                completeness: "complete",
-                loss: "none",
-              },
-            }),
-          ),
-        ),
+      const prunedEvents = capture.events.filter(
+        (entry) =>
+          entry.op === "coding-runtime.description" && entry.extra?.event === "orphan-pruned",
       );
+      for (const runId of [ABSENT, PRUNED]) {
+        expect(prunedEvents).toContainEqual(
+          expect.objectContaining({
+            correlationId: runId,
+            extra: {
+              runId,
+              event: "orphan-pruned",
+              generationVersion: 1,
+              completeness: "complete",
+              loss: "none",
+            },
+          }),
+        );
+      }
     } finally {
       await deps.dispose?.();
     }

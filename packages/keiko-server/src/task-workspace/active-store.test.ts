@@ -315,7 +315,9 @@ describe("binding changes of a pointer", () => {
         throw new Error("local observer detail");
       });
       const next = observed(store);
-      store.transaction(() => set(store, "ws-1"));
+      store.transaction(() => {
+        set(store, "ws-1");
+      });
       expect(store.get()?.workspaceId).toBe("ws-1");
       expect(next.count()).toBe(1);
       const failed = sink.events.find(

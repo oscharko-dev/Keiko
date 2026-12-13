@@ -6137,7 +6137,7 @@ describe("CodingRuntimeOrchestrator", () => {
     let sequence = 0;
     const f = fixtureFrom({ snapshotStore, newRunId: () => `run-${String(++sequence)}` });
     await startAndAcknowledgeFixtureRecovery(f, snapshotStore);
-    const entered = deferred<void>();
+    const entered = deferred<undefined>();
     const prepared = deferred<undefined>();
     const prepare: NonNullable<CodingRuntimeLaunchResolver["prepare"]> = () => {
       entered.resolve(undefined);

@@ -12,6 +12,45 @@ export interface CodingRunControlDirectory<Control> {
   ) => CodingRuntimeSnapshotStore;
 }
 
+function trackRunControls<Control>(
+  runs: Map<string, Control>,
+  forget: (runId: string) => void,
+  snapshots: CodingRuntimeSnapshotStore,
+  owner: () => Control,
+  admitted: (() => void) | undefined,
+): CodingRuntimeSnapshotStore {
+  const assign = (
+    write: () => ReturnType<CodingRuntimeSnapshotStore["create"]>,
+  ): ReturnType<CodingRuntimeSnapshotStore["create"]> => {
+    const control = owner();
+    const snapshot = write();
+    runs.set(snapshot.runId, control);
+    admitted?.();
+    return snapshot;
+  };
+  const createWithHistory = snapshots.createWithHistory;
+  return {
+    ...snapshots,
+    create: (initial, releases) => assign(() => snapshots.create(initial, releases)),
+    ...(createWithHistory === undefined
+      ? {}
+      : {
+          createWithHistory: (initial, taskId, releases) =>
+            assign(() => createWithHistory(initial, taskId, releases)),
+        }),
+    delete: (runId): void => {
+      snapshots.delete(runId);
+      forget(runId);
+    },
+    deletePruned: (runIds): void => {
+      snapshots.deletePruned(runIds);
+      for (const runId of runIds) {
+        if (snapshots.get(runId) === undefined) forget(runId);
+      }
+    },
+  };
+}
+
 /** Routes operations to a live controller while the durable ledger retains the run. */
 export function createCodingRunControlDirectory<Control>(
   pruned?: (runId: string) => void,
@@ -30,37 +69,7 @@ export function createCodingRunControlDirectory<Control>(
     restore: (snapshots, control): void => {
       for (const { runId } of snapshots.listRecentActive()) runs.set(runId, control);
     },
-    track: (snapshots, owner, admitted): CodingRuntimeSnapshotStore => {
-      const assign = (
-        write: () => ReturnType<CodingRuntimeSnapshotStore["create"]>,
-      ): ReturnType<CodingRuntimeSnapshotStore["create"]> => {
-        const control = owner();
-        const snapshot = write();
-        runs.set(snapshot.runId, control);
-        admitted?.();
-        return snapshot;
-      };
-      const createWithHistory = snapshots.createWithHistory;
-      return {
-        ...snapshots,
-        create: (initial, releases) => assign(() => snapshots.create(initial, releases)),
-        ...(createWithHistory === undefined
-          ? {}
-          : {
-              createWithHistory: (initial, taskId, releases) =>
-                assign(() => createWithHistory(initial, taskId, releases)),
-            }),
-        delete: (runId): void => {
-          snapshots.delete(runId);
-          forget(runId);
-        },
-        deletePruned: (runIds): void => {
-          snapshots.deletePruned(runIds);
-          for (const runId of runIds) {
-            if (snapshots.get(runId) === undefined) forget(runId);
-          }
-        },
-      };
-    },
+    track: (snapshots, owner, admitted) =>
+      trackRunControls(runs, forget, snapshots, owner, admitted),
   };
 }

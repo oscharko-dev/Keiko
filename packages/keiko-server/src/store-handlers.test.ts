@@ -8,7 +8,10 @@ import { createBufferedServerLogSink } from "../../../tests/support/buffered-ser
 // real createUiServer. Every test injects an in-memory UiStore so the FS is never touched.
 
 import { EventEmitter } from "node:events";
-import { finishRepositoryRemoval } from "./coding-runtime/codingRuntimeOrchestrator.js";
+import {
+  finishRepositoryRemoval,
+  type RepositoryRemovalOutcome,
+} from "./coding-runtime/codingRuntimeOrchestrator.js";
 import {
   removeRepositoryThroughRunWindows,
   type CodingRunWindowView,
@@ -1641,7 +1644,10 @@ describe("DELETE /api/projects", () => {
   ): Pick<CodingRunWindowView, "withRepositoryRemoval"> {
     let held = false;
     return {
-      withRepositoryRemoval: async (owns, next) => {
+      withRepositoryRemoval: async <T>(
+        owns: (projectPath: string) => boolean,
+        next: () => RepositoryRemovalOutcome<T> | Promise<RepositoryRemovalOutcome<T>>,
+      ): Promise<RepositoryRemovalOutcome<T>> => {
         if (held) throw new Error(`${name} lane entered twice`);
         held = true;
         events.push(`${name}:enter`);

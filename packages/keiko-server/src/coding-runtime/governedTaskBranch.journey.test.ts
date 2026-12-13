@@ -430,7 +430,7 @@ describe("a model on a Local checkout of main gets a task branch of its own (#39
       },
       { check: (): boolean => true },
     );
-    if (ownerState === "a live peer" || ownerState === "a pending peer") {
+    if (["a live peer", "a pending peer"].includes(ownerState)) {
       expect(checkPreflightLease).not.toHaveBeenCalled();
       expect(result).toEqual({
         kind: "branch",

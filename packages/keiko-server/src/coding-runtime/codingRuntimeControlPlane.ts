@@ -458,9 +458,6 @@ function createControlPlaneOrchestrator(
     approvalAuthority,
     eventHub,
     snapshots: input.snapshots,
-    claimContinuingTask: input.claimContinuingTask,
-    claimRecoveryRetry: input.claimRecoveryRetry,
-    reserveStartingWorkspace: input.reserveStartingWorkspace,
     isDetachedRecovery: input.isDetachedRecovery,
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,
@@ -500,11 +497,18 @@ function parallelWorkbenchGuards(
   input: CodingRuntimeControlPlaneInput,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "taskHeldElsewhere" | "checkoutHeld"
+  | "taskHeldElsewhere"
+  | "checkoutHeld"
+  | "claimContinuingTask"
+  | "claimRecoveryRetry"
+  | "reserveStartingWorkspace"
 > {
   return {
     taskHeldElsewhere: taskHeldElsewhereOf(input.liveTaskIdsElsewhere),
     checkoutHeld: workbenchCheckoutHeld,
+    claimContinuingTask: input.claimContinuingTask,
+    claimRecoveryRetry: input.claimRecoveryRetry,
+    reserveStartingWorkspace: input.reserveStartingWorkspace,
   };
 }
 

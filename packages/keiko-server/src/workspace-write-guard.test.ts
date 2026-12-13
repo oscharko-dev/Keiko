@@ -145,7 +145,7 @@ function compose(
         (block.cause !== "runtime-slot-held" || block.undoWindowOpen === true) &&
         instance !== undefined &&
         (targetBranch === undefined || instance.taskBranch !== targetBranch) &&
-        sameCheckout(instance.managedWorktreePath ?? instance.repositoryRoot, root)
+        sameCheckout(instance.managedWorktreePath, root)
       );
     });
   Object.assign(deps, { workbenchWorkspaceInUse, workbenchCheckoutInUse });
@@ -190,7 +190,12 @@ function taskBranchCheckout(currentBranch: "keiko/task-a" | "keiko/task-b"): {
     rmSync(root, { recursive: true, force: true });
     throw error;
   }
-  return { root, remove: (): void => rmSync(root, { recursive: true, force: true }) };
+  return {
+    root,
+    remove: (): void => {
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
 }
 
 describe("the workspace write guard on every Workbench", () => {
