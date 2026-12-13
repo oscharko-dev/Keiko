@@ -4110,6 +4110,7 @@
     "CodingRuntimeKnowledgePodRefusedError",
     "CodingRuntimeLaunchRejectedError",
     "CodingRuntimeLaunchResolutionError",
+    "CodingRuntimeMcpServerNameReservedError",
     "CodingRuntimeQuestionAnswerRejectedError",
     "CodingRuntimeStartScopeUnresolved",
     "CodingSidecarGatewayEvidenceAggregationFailure",
