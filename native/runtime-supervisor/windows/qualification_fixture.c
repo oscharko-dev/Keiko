@@ -269,21 +269,30 @@ static int run_nested_probe(HANDLE job, const wchar_t *image, wchar_t *command) 
   PROCESS_INFORMATION spawner = {0};
   BOOL member = FALSE;
   int result;
-  if (!spawn_descendant(image, command, L"--nested-budget-spawner", CREATE_SUSPENDED, TRUE, &spawner))
-    return nested_failure(NESTED_SPAWN_PROBE, GetLastError());
-  if (!AssignProcessToJobObject(job, spawner.hProcess))
+  if (!spawn_descendant(image, command, L"--nested-budget-spawner", CREATE_SUSPENDED, TRUE, &spawner)) {
+    const DWORD error = GetLastError();
+    end_fixture_process(&spawner);
+    return nested_failure(NESTED_SPAWN_PROBE, error);
+  }
+  const HANDLE process = spawner.hProcess;
+  const HANDLE thread = spawner.hThread;
+  if (process == NULL || thread == NULL) {
+    end_fixture_process(&spawner);
+    return nested_failure(NESTED_SPAWN_PROBE, ERROR_INVALID_HANDLE);
+  }
+  if (!AssignProcessToJobObject(job, process))
     result = nested_failure(NESTED_ASSIGN_PROBE, GetLastError());
-  else if (!IsProcessInJob(spawner.hProcess, job, &member))
+  else if (!IsProcessInJob(process, job, &member))
     result = nested_failure(NESTED_VERIFY_MEMBER, GetLastError());
   else if (!member)
     result = nested_failure(NESTED_VERIFY_MEMBER, ERROR_INVALID_DATA);
   else
     result = check_nested_count(job, 1u, NESTED_INITIAL_COUNT);
-  if (result == 0 && ResumeThread(spawner.hThread) == (DWORD)-1)
+  if (result == 0 && ResumeThread(thread) == (DWORD)-1)
     result = nested_failure(NESTED_RESUME_PROBE, GetLastError());
   if (result == 0)
-    result = check_nested_wait(spawner.hProcess, 6500u, WAIT_OBJECT_0, NESTED_WAIT_PROBE);
-  if (result == 0) result = read_nested_probe_exit(spawner.hProcess);
+    result = check_nested_wait(process, 6500u, WAIT_OBJECT_0, NESTED_WAIT_PROBE);
+  if (result == 0) result = read_nested_probe_exit(process);
   end_fixture_process(&spawner);
   return result;
 }

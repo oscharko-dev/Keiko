@@ -66,7 +66,7 @@ describe("npm-lane runtime approvals", () => {
         // #4682: the release relay with per-run limits, qualified on windows-latest.
         sha256: "b5a1fc8cb8a0b77bdd214a9bc67210652436aff9bf4001e9e1883c6a42e78e20",
         sizeBytes: 257_024,
-        sourceTreeSha256: "c9d6f773269fd4f06e3fb5d6ff1ef8f0e7c247d076835337dc1a0566453ab385",
+        sourceTreeSha256: "2997020b532ec2db2a100e64ab53d3eec9f4c8ee46999dc0db8e6d55ebf9c0c7",
       },
     });
     const npm = NPM_LANE_RUNTIME_APPROVALS["windows-x64"];
