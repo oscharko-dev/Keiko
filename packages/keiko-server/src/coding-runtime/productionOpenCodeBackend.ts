@@ -790,7 +790,8 @@ interface RunPods {
 type RunMcpServers = Pick<OpenCodeRuntimeCompositionInput, "mcpServers" | "mcpGrantedServers">;
 
 // A Pod's managed server replaces a configured server of the same name and is granted its reads:
-// the human's selection of the Pod is that grant.
+// the human's selection of the Pod is that grant. Managed servers carry Keiko's own `keiko-` names,
+// so a person's own server under a common name ("memory", "knowledge") stays beside them.
 export function withPodServer(
   selected: RunMcpServers,
   definition: McpServerDefinition,
