@@ -45,8 +45,10 @@ const MEMORY_LEARN_EXTRACTION_OPERATION = defineActivityLogOperation({
       required: true,
       values: MEMORY_LEARN_SCHEMA_PATHS,
     },
-    decisionCount: { type: "integer", dataClass: "count", required: true },
-    reasonAddedCount: { type: "integer", dataClass: "count", required: true },
+    // What capture proposed (#4697): decisions and reasons for learned decisions, before policy,
+    // novelty and the write settle them; memory.learn.settled counts what was stored.
+    decisionCandidateCount: { type: "integer", dataClass: "count", required: true },
+    reasonCandidateCount: { type: "integer", dataClass: "count", required: true },
   },
   proofIds: ["memory.learn.extraction.line"],
 });
@@ -59,13 +61,41 @@ export function logLearnedExtraction(
     readonly sourceMessageCount: number;
     readonly statedPreferenceCount?: number;
     readonly schemaPath: (typeof MEMORY_LEARN_SCHEMA_PATHS)[number];
-    readonly decisionCount: number;
-    readonly reasonAddedCount: number;
+    readonly decisionCandidateCount: number;
+    readonly reasonCandidateCount: number;
   },
   correlationId: string,
 ): void {
   getServerLogger().info(
     activityLogEvent(MEMORY_LEARN_EXTRACTION_OPERATION, { correlationId }, fields),
+  );
+}
+
+// What one learning pass stored once every outcome settled (#4697): new decisions written and
+// reasons added to learned decisions. A candidate refused by policy, the person or a changed record
+// is not counted.
+const MEMORY_LEARN_SETTLED_OPERATION = defineActivityLogOperation({
+  ...MEMORY_LEARN_OPERATION_BASE,
+  op: "memory.learn.settled",
+  emitter: "memory-learned-facts-log.logLearnedSettlement",
+  fields: {
+    decisionCount: { type: "integer", dataClass: "count", required: true },
+    reasonAddedCount: { type: "integer", dataClass: "count", required: true },
+    sourceMessageCount: { type: "integer", dataClass: "count", required: true },
+  },
+  proofIds: ["memory.learn.settled.line"],
+});
+
+export function logLearnedSettlement(
+  fields: {
+    readonly decisionCount: number;
+    readonly reasonAddedCount: number;
+    readonly sourceMessageCount: number;
+  },
+  correlationId: string,
+): void {
+  getServerLogger().info(
+    activityLogEvent(MEMORY_LEARN_SETTLED_OPERATION, { correlationId }, fields),
   );
 }
 

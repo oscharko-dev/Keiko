@@ -916,8 +916,8 @@ describe("captureSalientFromTurn", () => {
         expectActivityLogProof("memory.learn.extraction.line", formatActivityLogProofLine(line)),
       ).toMatchObject({
         schemaPath,
-        decisionCount: 0,
-        reasonAddedCount: 0,
+        decisionCandidateCount: 0,
+        reasonCandidateCount: 0,
       });
     },
   );

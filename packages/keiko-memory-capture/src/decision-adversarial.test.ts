@@ -160,7 +160,13 @@ async function numberOf(
   const run = harness(reply());
   await extractSalientMemories(input(text, { knownFacts }), run.deps);
   const prompt = run.calls[0]?.at(-1)?.content ?? "";
-  const line = prompt.split("\n").find((l) => l.endsWith(`. ${body} (decision)`));
+  const line = prompt
+    .split("\n")
+    .find(
+      (l) =>
+        l.endsWith(`. ${body} (decision)`) ||
+        l.endsWith(`. ${body} (decision, latest in this chat)`),
+    );
   return Number(/^(\d+)\./u.exec(line ?? "")?.[1] ?? 0);
 }
 
@@ -951,7 +957,7 @@ describe("a later reason names its decision unambiguously", () => {
     ];
     const run = harness(reply());
     await extractSalientMemories(input("Weil es leiser ist.", { knownFacts: known }), run.deps);
-    expect(run.calls[0]?.at(-1)?.content).toContain("I chose Postgres (decision)");
+    expect(run.calls[0]?.at(-1)?.content).toContain("I chose Postgres (decision, latest in this chat)");
   });
 });
 
@@ -1252,5 +1258,24 @@ describe("third review round on #4699: strict rules, not single cases", () => {
   it("G13 a new item's number refers to nothing and leaves the answer's choices structured", async () => {
     const out = await learn(said, [choice, { ...fact("I like tea", "I like tea"), related: 5 }]);
     expect(decisions(out)).toHaveLength(1);
+  });
+
+  it("G14 the prompt marks the one decision a reason alone may explain", async () => {
+    const floor = "Ich nehme Kork für den Boden";
+    const wall = "Ich nehme Filz für die Wand";
+    const promptFor = async (latest: string): Promise<string> => {
+      const run = harness(reply());
+      const known = [floor, wall].map((body, i) =>
+        dec(`d-${String(i)}`, body, body === latest ? { latestInConversation: true } : {}),
+      );
+      await extractSalientMemories(input("Weil es länger hält.", { knownFacts: known }), run.deps);
+      return run.calls[0]?.at(-1)?.content ?? "";
+    };
+    const floorLatest = await promptFor(floor);
+    const wallLatest = await promptFor(wall);
+    expect(floorLatest).not.toEqual(wallLatest);
+    expect(floorLatest).toContain(`${floor} (decision, latest in this chat)`);
+    expect(floorLatest).toContain(`${wall} (decision)`);
+    expect(wallLatest).toContain(`${wall} (decision, latest in this chat)`);
   });
 });

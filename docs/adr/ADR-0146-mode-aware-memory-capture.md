@@ -292,7 +292,8 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     choice in it is unstructured. The check is the same whether the gateway enforced the
     `json_schema` response format (`supportsResponseFormat`) or the model only read the schema in
     the prompt, because a local model may offer no structured output; the extraction line names the
-    path the request took (`schemaPath`). An answer over 64,000 characters is read as none, and only
+    path the request took (`schemaPath`) and counts the decisions and reasons capture proposed;
+    `memory.learn.settled` counts what was stored once policy, novelty and the write settled them. An answer over 64,000 characters is read as none, and only
     its first sixteen items are checked.
   - _Verification._ A choice is kept only with `status: "chosen"`, its option quoted from its own
     evidence and any reason text quoted from the evidence's own admitted sentence. A quote covers
@@ -329,7 +330,7 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     code, a `>` line), adds nothing. The person, not the model's number, must tell which decision it
     explains: the option names no other learned changeable decision, and either the reason's own
     sentence names it, or the whole message is that one sentence, the answer holds nothing else and
-    the decision is the one Keiko learned last in this conversation (decisions learned in one turn
+    the decision is the one Keiko learned last in this conversation, which the prompt marks as such (decisions learned in one turn
     share their time, so a tie names none). The latest decision is always among the facts the model
     is shown. Competing reasons (two for one decision, one for two) add nothing
     (`decision-ambiguous`); a repeat counts once, and only bindings the model marks as the person's

@@ -1679,6 +1679,72 @@ describe("learning leaves body-free evidence", () => {
     expect([...liveBodies(vault, ctx)]).toEqual(["Ich bevorzuge Tabellen"]);
   });
 
+  it("counts a reason as stored only once the write succeeded", async () => {
+    const decided = "Ich nehme Kork für den Boden";
+    const decisionItem: ScriptedItem = {
+      body: decided,
+      type: "decision",
+      decision: { status: "chosen", option: "Kork", reason: null },
+    };
+    const reasonItem: ScriptedItem = {
+      body: decided,
+      evidence: "Weil Kork leiser ist",
+      type: "decision",
+      relation: "update",
+      related: 1,
+      decision: { status: "chosen", option: "Kork", reason: ownReason("Kork leiser ist") },
+    };
+    const settled = (sink: ReturnType<typeof createBufferedServerLogSink>): unknown[] =>
+      sink.events
+        .filter((event) => event.op === "memory.learn.settled")
+        .map((event) =>
+          expectActivityLogProof("memory.learn.settled.line", formatActivityLogProofLine(event)),
+        );
+
+    const refusedSink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: refusedSink, level: "info" }));
+    const refusedVault = makeVault();
+    const refusedCtx = context();
+    await say(refusedVault, refusedCtx, `${decided}.`, [decisionItem]);
+    await captureSalientFromTurn(
+      {
+        ...makeDeps(refusedVault, [reasonItem]),
+        modelPortFactory: () =>
+          changingDuringCall(scriptedModel([reasonItem]), () => {
+            changeWhileRunning(refusedVault, refusedCtx);
+          }),
+      },
+      { content: "Weil Kork leiser ist.", memory: { enabled: true } },
+      refusedCtx,
+      "gpt-test",
+      "ok",
+    );
+    expect(settled(refusedSink)).toEqual([
+      expect.objectContaining({ decisionCount: 1, reasonAddedCount: 0 }),
+      expect.objectContaining({ decisionCount: 0, reasonAddedCount: 0 }),
+    ]);
+    const extraction = refusedSink.events.filter((event) => event.op === "memory.learn.extraction");
+    const reasonTurn = extraction[1];
+    if (reasonTurn === undefined) throw new Error("expected the reason turn's extraction line");
+    expect(
+      expectActivityLogProof(
+        "memory.learn.extraction.line",
+        formatActivityLogProofLine(reasonTurn),
+      ),
+    ).toMatchObject({ reasonCandidateCount: 1 });
+
+    const storedSink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: storedSink, level: "info" }));
+    const vault = makeVault();
+    const ctx = context();
+    await say(vault, ctx, `${decided}.`, [decisionItem]);
+    await say(vault, ctx, "Weil Kork leiser ist.", [reasonItem]);
+    expect(settled(storedSink)).toEqual([
+      expect.objectContaining({ decisionCount: 1, reasonAddedCount: 0, sourceMessageCount: 0 }),
+      expect.objectContaining({ decisionCount: 0, reasonAddedCount: 1, sourceMessageCount: 0 }),
+    ]);
+  });
+
   it("logs every reason capture can report", () => {
     expect(MEMORY_LEARN_DROP_REASONS).toEqual(expect.arrayContaining([...FACT_DROP_REASONS]));
     expect(MEMORY_LEARN_RELATION_LABELS).toEqual([...FACT_RELATION_LABELS]);
@@ -1713,8 +1779,8 @@ describe("learning leaves body-free evidence", () => {
       knownFactCount: 1,
       sourceMessageCount: 0,
       schemaPath: "prompt",
-      decisionCount: 0,
-      reasonAddedCount: 0,
+      decisionCandidateCount: 0,
+      reasonCandidateCount: 0,
     });
     expect(
       expectActivityLogProof(

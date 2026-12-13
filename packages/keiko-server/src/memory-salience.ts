@@ -88,6 +88,7 @@ import { applyLearnedSupersession, isReplaceable, type SeenFact } from "./memory
 import {
   logLearnedDrop,
   logLearnedExtraction,
+  logLearnedSettlement,
   logLearnedRelation,
   type LearnedRelationDecision,
 } from "./memory-learned-facts-log.js";
@@ -397,8 +398,8 @@ function logExtractionSummary(
       knownFactCount: diagnostic.knownFactCount,
       sourceMessageCount: turn.sourceMessageCount,
       schemaPath: turn.schemaPath,
-      decisionCount: diagnostic.decisionCount ?? 0,
-      reasonAddedCount: diagnostic.reasonAddedCount ?? 0,
+      decisionCandidateCount: diagnostic.decisionCount ?? 0,
+      reasonCandidateCount: diagnostic.reasonAddedCount ?? 0,
       ...(diagnostic.statedPreferenceCount === undefined
         ? {}
         : { statedPreferenceCount: diagnostic.statedPreferenceCount }),
@@ -468,6 +469,8 @@ type LearnedCandidate = Extract<SalienceOutcome, { readonly kind: "candidate" }>
 interface PersistedCandidate {
   readonly action: ConversationMemoryActionWire | null;
   readonly disposition: CaptureDisposition;
+  // A reason was written to a learned decision.
+  readonly reasonAdded?: true;
 }
 
 // Who decided, in which mode, under which correlation: what every capture decision of one turn shares.
@@ -712,7 +715,7 @@ function addReasonToKnownDecision(
     },
   ]);
   recordRelation(outcome, "reason-added", trace);
-  return { action: null, disposition: "merged" };
+  return { action: null, disposition: "merged", reasonAdded: true };
 }
 
 // A replaceable decision of this conversation whose validity has not ended, checked against the
@@ -999,10 +1002,23 @@ interface SalienceCaptureSummary {
   accepted: number;
   rejected: number;
   merged: number;
+  // What was stored: new decisions and reasons added to learned ones (#4697).
+  decisions: number;
+  reasons: number;
 }
 
 function emptySalienceCaptureSummary(): SalienceCaptureSummary {
-  return { accepted: 0, rejected: 0, merged: 0 };
+  return { accepted: 0, rejected: 0, merged: 0, decisions: 0, reasons: 0 };
+}
+
+function tallyStored(
+  summary: SalienceCaptureSummary,
+  outcome: SalienceOutcome,
+  persisted: PersistedCandidate,
+): void {
+  if (persisted.reasonAdded === true) summary.reasons += 1;
+  const decision = outcome.kind === "candidate" && outcome.proposal.type === "decision";
+  if (decision && persisted.disposition === "accepted") summary.decisions += 1;
 }
 
 function tallyDisposition(summary: SalienceCaptureSummary, disposition: CaptureDisposition): void {
@@ -1057,9 +1073,10 @@ async function persistSalienceActions(
   const persistFrom = async (index: number): Promise<void> => {
     const outcome = outcomes[index];
     if (outcome === undefined || !memoryEffectivelyEnabled(deps)) return;
-    const { action, disposition } = await settleCandidate(deps, outcome, vault, trace);
-    if (action !== null) actions.push(action);
-    tallyDisposition(summary, disposition);
+    const persisted = await settleCandidate(deps, outcome, vault, trace);
+    if (persisted.action !== null) actions.push(persisted.action);
+    tallyDisposition(summary, persisted.disposition);
+    tallyStored(summary, outcome, persisted);
     await persistFrom(index + 1);
   };
   await persistFrom(0);
@@ -1165,8 +1182,28 @@ async function runSalienceCapture(
     statement: request.content,
     seen,
   });
-  if (outcomes.length > 0) logSalienceCaptureSummary(mode, summary, deps, correlationId);
+  if (outcomes.length > 0) logSettlement(deps, mode, summary, request, correlationId);
   return { kind: "captured", actions };
+}
+
+// What the turn stored, once every outcome settled: the diagnostic summary and the body-free
+// Activity Log line.
+function logSettlement(
+  deps: UiHandlerDeps,
+  mode: CodingWorkbenchMode,
+  summary: SalienceCaptureSummary,
+  request: SalienceTurnRequest,
+  correlationId: string,
+): void {
+  logSalienceCaptureSummary(mode, summary, deps, correlationId);
+  logLearnedSettlement(
+    {
+      decisionCount: summary.decisions,
+      reasonAddedCount: summary.reasons,
+      sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
+    },
+    correlationId,
+  );
 }
 
 // Captures salient memories from a completed chat turn. Never throws — any failure (model error,

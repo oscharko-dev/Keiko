@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "edd7bfc934f81777184ef6cd994a6f2ee369a7315538a9036ee2540a8feae2c5"
+    "catalogDigest": "0deb3976674e4e8f35bc3a9062b601e6c8023a4b8b3b458eb47abaa8056364e2"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 818,
-    "proofCount": 844,
-    "resolvedProofCount": 844,
+    "operationCount": 819,
+    "proofCount": 845,
+    "resolvedProofCount": 845,
     "failureClassCount": 436,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -714,6 +714,7 @@
         "memory.learn.pass.settled",
         "memory.learn.pass.started",
         "memory.learn.relation",
+        "memory.learn.settled",
         "memory.maintenance.candidates.selected",
         "memory.recall.withdrawn",
         "memory.switch.operator.resolved",
@@ -3353,6 +3354,7 @@
     "memory.learn.pass.settled.line": ["packages/keiko-server/src/memory-learning.test.ts"],
     "memory.learn.pass.started.line": ["packages/keiko-server/src/memory-learning.test.ts"],
     "memory.learn.relation.line": ["packages/keiko-server/src/memory-learned-facts.test.ts"],
+    "memory.learn.settled.line": ["packages/keiko-server/src/memory-learned-facts.test.ts"],
     "memory.maintenance.candidates.selected.line": [
       "packages/keiko-server/src/memory-maintenance-handlers.test.ts"
     ],
