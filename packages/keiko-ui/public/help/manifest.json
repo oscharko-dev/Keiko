@@ -306,7 +306,7 @@
   "windows": {
     "chat": {
       "sourceCount": 436,
-      "sourcesSha256": "065ad0b0931c63990d4287020ecef7623a0687a895d48c4731162e8adec663c7",
+      "sourcesSha256": "04fe85bc62abaff8501eb61a1c2c183808c9d1832a924de65f00e63bc83c843b",
       "messagesSha256": {
         "en": "e630448111dd2188992986ace5deb37212964e21b7f106ad580904f6e9b68203",
         "de": "00c946d101a6159b31d14e102010a2adec88d9c996fcdddd39a3347c9b0717aa"
@@ -314,7 +314,7 @@
     },
     "files": {
       "sourceCount": 110,
-      "sourcesSha256": "8142b193707d405bebf2cff93bcf3760a7ea2108792b7eee95cbd8f6d85a2ec8",
+      "sourcesSha256": "54791a2c61efc061ff6521ca25eed95d4636b32f671358065fb9591adc7c6a27",
       "messagesSha256": {
         "en": "2e488296bc90b3834efd3bb09c3f99154df4d124059486a6bc08c50b0e7a255c",
         "de": "6509b101e6decc2961d5f95c627214445898ce445085ab46291f75ae637060d0"
@@ -322,7 +322,7 @@
     },
     "chatHistory": {
       "sourceCount": 109,
-      "sourcesSha256": "9fb9b9f478833130929e0d761f3b81f37a13957fc1f0c88342f5497e76e7f4fb",
+      "sourcesSha256": "2839c1510b67cb0578b4661e8c34205dfcdc638c70b78e16753a6915176a0a10",
       "messagesSha256": {
         "en": "4fb690150cd67a384f9a623112922d2f39515431bd6b735ab8fac34cfd82f0a9",
         "de": "e62633c7cf62026112ebe004140cf077a4fafc086805242ac156118ce0b03343"
@@ -330,7 +330,7 @@
     },
     "codingHistory": {
       "sourceCount": 138,
-      "sourcesSha256": "08b0dc14ea63eb20d71011b1626027663f9d27b25d578ff9e6e701907081f667",
+      "sourcesSha256": "52f24c5cf8dafc8fbc1329e32498681e9e014ead607afa65c31c15c0af2f17ce",
       "messagesSha256": {
         "en": "054fb68e32049d60194970fc779b8deb60a98ba8d21427a936c6d4b3413d4e23",
         "de": "9aa6ff5c67275647bfd0b2f23e5b0ded91ed7d5dccffd10759c32a3aedbe90d5"
@@ -338,7 +338,7 @@
     },
     "memoria": {
       "sourceCount": 91,
-      "sourcesSha256": "f255ac154071a66fc373ca12dd8667d79c62ad75c217cffbcd3500232a339fd1",
+      "sourcesSha256": "a250272d7c6819e2edd297d36ce70c311506c5c9e132ae0a482d370ab0f77f63",
       "messagesSha256": {
         "en": "aea9a5051a9eff6f94e6c503802b02cc6879183873c75da753aab246a61dd44e",
         "de": "c95366a4b411a8c2ff448e4fc4e702d7d8e82ea3eef477b09e424d1a92113928"
@@ -346,7 +346,7 @@
     },
     "quality": {
       "sourceCount": 94,
-      "sourcesSha256": "8ee3937eae0dbcf5830a30212ab0cfd794587049e32f138b35d4c2b5bbd8b495",
+      "sourcesSha256": "d142d092054e04de59067904d88bdef8f3e2af3ced27b37ace0d89c2d580e636",
       "messagesSha256": {
         "en": "9285cba9d7d47263c8df4955125904c8a792c3d10c39aa18c35b8192f6aeff3b",
         "de": "0ad2e77ad85475e389bc0e95d486c941a92cfe141e32cba1266bab6e18a7b029"
@@ -354,7 +354,7 @@
     },
     "promptEnhancer": {
       "sourceCount": 93,
-      "sourcesSha256": "7341e243719bcffabf4fec88db69eb218d6b0dd3ebb5f0f3e71cd149c3c2face",
+      "sourcesSha256": "4e136e4bdcb8835f963cf8e2a1f84998c0e0d55ca557840483cbb596c2be98ee",
       "messagesSha256": {
         "en": "bec5b378e2c09ef57b82a1cfc597063d8b4856ce424a0d9c8fb9bd55cff68feb",
         "de": "e986bd47d4784781afc3ca6f1f0f906ca6e7d1c1ee5d51a8e1907cf2e895f4ab"
@@ -362,7 +362,7 @@
     },
     "coding": {
       "sourceCount": 426,
-      "sourcesSha256": "8309073ce4f485b83f01b02ea0e932ff9075015f565a09c80301646b37874a30",
+      "sourcesSha256": "0541c12fa5f7b5655e039b57de4f8c401180ac0fac650722ae5b15ba65bb1040",
       "messagesSha256": {
         "en": "8e4fbdb2795c44ff212d94a3a89268916858d0a20f1c7fb85b3ebbc535177893",
         "de": "bbfa97ac54adc355f4dfab2a44f6ce8ddba0f40847cc4fbe08a0f84e83cb23ce"
@@ -370,7 +370,7 @@
     },
     "governedGit": {
       "sourceCount": 154,
-      "sourcesSha256": "032a84fe2fbfce61564282b47fe6fab01dcb34bb0691772f8d487bdf08b2e21c",
+      "sourcesSha256": "bc57ab946cb1237fda1046ccc3bedb9be444190206db9c4623a81c855ff8fd18",
       "messagesSha256": {
         "en": "0b008ac45ff875a2993e21183ec312a2ac1ab93e017cad1da02c18c640a80be7",
         "de": "c0e5e9498d3c8f5eb4cc54ae452353d079b585b1e7d1e7ba86e9047367f4ff4d"
@@ -378,7 +378,7 @@
     },
     "editor": {
       "sourceCount": 255,
-      "sourcesSha256": "cfc07c782878435848de4bc85681cd8f3cfe39b6ef34e4cd4704d3e6e6f07d06",
+      "sourcesSha256": "879c51bceee3ed76a08d8207487b6c4e6ca09f188397742d8d3497ca6f81d832",
       "messagesSha256": {
         "en": "9e06416c3c6651fd76da7af7619e29198b7462d31f0ab2df6697c9173291d151",
         "de": "579f105bb4d7a775d1c8e46a5dc1076269098a5281d7d0ae97bd42c4533c5089"
@@ -386,7 +386,7 @@
     },
     "localKnowledge": {
       "sourceCount": 131,
-      "sourcesSha256": "9979aff81d6098e39d757c1e0c8f4381c2daf9cfcd3a7b9ca6f82e52a405406a",
+      "sourcesSha256": "3e8afb182d9787d9ddd2d23c4e98a8a38f49ea9ed62d8c95068b2e2f72e7b18c",
       "messagesSha256": {
         "en": "333ad8d36d757fc63f17b1ebfa1289d0d214e5dd0a79a28599dcf8b0913eab8f",
         "de": "6a39f668188ba09d2b58d194c1af06ae741bad6c9cea41054a934491a2ea7074"
@@ -394,7 +394,7 @@
     },
     "figma": {
       "sourceCount": 73,
-      "sourcesSha256": "d8d70a1dee307f62a00f61e650479122c2191f8c709c69f810bd7cebc9fd5a89",
+      "sourcesSha256": "a01ba7f8f98df3f99cac04de95f65fce4b607fc49a957b6a1d78a468fb0dadfa",
       "messagesSha256": {
         "en": "d4064c4f0cb061ba3b10615ddea701a1ef635e4dee8cb2650a0545049726b156",
         "de": "29e5123c69b2170adcaf04cdbe45874a13ef33d8adc0ba83bbb541c2cfd6a675"
@@ -402,7 +402,7 @@
     },
     "settings": {
       "sourceCount": 149,
-      "sourcesSha256": "28ae28eefe9561fdc7f60343115c30d9bc8abe4dc98590ba56984e8335f39342",
+      "sourcesSha256": "2c6ab4db2e85982e1ac42e9d178345bf70507fca60c880e140d6494d4ce96188",
       "messagesSha256": {
         "en": "6fed2b3027dc403dada85d4647cd63bfd86da674ee2ca3579767714479fbf8f2",
         "de": "a9d25c550f68e5935ae10f3f88e2dd156eab05ec04411b9af917f1ae42ca3eae"
@@ -602,7 +602,7 @@
     "packages/keiko-ui/src/app/components/desktop/format-error.ts": "7ecbcaa45e41f4f4cef1727dd6d2ee6b3a625985ead0e6e84c4e105a22a73296",
     "packages/keiko-ui/src/app/components/desktop/github-result-view.ts": "7d166e703b0fba11ae599b51d2e981b5ff59271104d63702e1135a5a5a106904",
     "packages/keiko-ui/src/app/components/desktop/help/HelpTooltip.tsx": "6258f52940190f167c4f7b202d772fd8b62bf073a7a83dab3ee3e051f2de4851",
-    "packages/keiko-ui/src/app/components/desktop/help/HelpWindowHost.tsx": "346e92f778fde009aa39ef337ba5e521e062058b77fc52f2176f030af76e3870",
+    "packages/keiko-ui/src/app/components/desktop/help/HelpWindowHost.tsx": "cb0de2d80c8d2c596269c61b94f40fb5557390bf85c5d8be4d695d8f480aa93e",
     "packages/keiko-ui/src/app/components/desktop/help/LazyWindowHelpButton.ts": "91d6fafeb1fea1d213cd529ee083df648fddf9cd944b6a1d3441cb3fb5da01ec",
     "packages/keiko-ui/src/app/components/desktop/help/WindowFrameHelp.module.css": "47cb57881eed90585c9b39df40f8b90b52bee009db002a6e214a7f277a28289d",
     "packages/keiko-ui/src/app/components/desktop/help/WindowHelp.module.css": "22a35be57dfb51bd7b641901a61f0e38f1d445de893989118af966311c24fec9",
@@ -1132,7 +1132,7 @@
     "packages/keiko-ui/src/app/memoriaviva/components/memory-failure.ts": "86197862a3cb8e727607bff4ff5ea4e39e8e70cdb4fe66405868a03a9ecae91c",
     "packages/keiko-ui/src/app/memoriaviva/components/use-memory-row-focus.ts": "d3c235d047e87567fa8def0320fac0a156d33dad62038c9533c23c5dc88395ba",
     "packages/keiko-ui/src/lib/api-shared-primitives.ts": "97f58f3c196ce4e38aaae94128d112d2b06a29cdec03ce0a630595ebccc9d980",
-    "packages/keiko-ui/src/lib/api.ts": "52fcc00dc0828198b3ae519bdfc8e536dc92a386de2bd4d26a2820c56fb91776",
+    "packages/keiko-ui/src/lib/api.ts": "a2d1eb7232832dde4b58b6c8d1dcc7b8f7bf699ccf5a640825fdcb47a153b15a",
     "packages/keiko-ui/src/lib/atlassian-connectors-api.ts": "02b841dfa0be5b24cadc9faf1df114f83c155af224e9ab75785f7b7898ff919e",
     "packages/keiko-ui/src/lib/autonomy-mode-labels.ts": "ee97008c79e9184017bc239efffa89389f7961b688a4b7679d761124be1f3f36",
     "packages/keiko-ui/src/lib/bff-correlation.ts": "d6353f4b4e7a79546fcf067cc4e1d76d60f2d4e80f14f4efc5202f257da81774",
