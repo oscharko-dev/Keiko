@@ -3,8 +3,9 @@
 Status: working inventory for [#3874](https://github.com/oscharko-dev/Keiko/issues/3874) and epic
 [#3897](https://github.com/oscharko-dev/Keiko/issues/3897), refreshed 2026-10-23 against the
 working tree of PR oscharko-dev/Keiko#4064, and for the runtime upgrade of
-[#4271](https://github.com/oscharko-dev/Keiko/issues/4271) on 2026-11-05. Pinned runtime: OpenCode
-2.4.2 (`OPENCODE_PINNED_VERSION`, commit `fc31a485`, [versions][versions]); Keiko runs
+[#4271](https://github.com/oscharko-dev/Keiko/issues/4271) on 2026-11-05 and of
+[#4679](https://github.com/oscharko-dev/Keiko/issues/4679) on 2026-12-12. Pinned runtime: OpenCode
+2.5.1 (`OPENCODE_PINNED_VERSION`, commit `d98c6c18`, [versions][versions]); Keiko runs
 exactly this one OpenCode on every channel (#4359); 2.1.4 is not approved and an installation that
 still holds its runtime package is refused (`runtime-outdated`). Executed heads and pending qualification are recorded separately in
 the live lab ledger ([lab][lab]). This document does not qualify an unexecuted current head, and no
@@ -1653,9 +1654,9 @@ Repository files read or searched for this refresh (paths relative to the reposi
 
 - Versions, protocol and tools:
   `packages/keiko-server/src/coding-runtime/opencodeRuntimeVersions.ts`,
-  `opencodeProtocolSurface.ts` and `opencodeProtocolSurface.opencode-2.4.2.fixture.json`,
+  `opencodeProtocolSurface.ts` and `opencodeProtocolSurface.opencode-2.5.1.fixture.json`,
   `opencodeV2HttpClient.ts`, `opencodeProtocol.ts`, `opencodeNativeTools.ts` and
-  `opencodeNativeTools.opencode-2.4.2.fixture.json`, `opencodeServiceInventory.ts` with its two
+  `opencodeNativeTools.opencode-2.5.1.fixture.json`, `opencodeServiceInventory.ts` with its two
   producer-derived fixtures (section 7) and `opencodeToolSchemas.ts` (mapped set).
 - Native profile: `opencodeLaunchProfile.ts`, `opencodeNativePolicy.ts` (and its test),
   `opencodeNativePolicyPlugin.ts`, `opencodeNativePluginReadiness.ts`, `opencodeNativeContext.ts`,
@@ -1705,7 +1706,7 @@ real home. The executable is staged by `npm run dev:coding-runtime:stage`:
 
 ```sh
 OC=.portable-sidecar-payloads/<target>/opencode-compatible/payload/bin/opencode
-"$OC" --version                      # opencode v2.4.2
+"$OC" --version                      # opencode v2.5.1
 "$OC" --help                         # subcommands and flags (the recursive walk is the section 7 CLI inventory)
 "$OC" mcp --help                     # likewise: plugin, session, debug, run, serve
 grep -a -o -E 'id:"opencode\.[A-Za-z0-9._-]+"' "$OC" | sort -u   # native plugin ids
@@ -1773,10 +1774,10 @@ names are the stable facts. The opt-in real-binary suites run with `KEIKO_OPENCO
 [native-readiness]: ../../packages/keiko-server/src/coding-runtime/opencodeNativePluginReadiness.ts
 [native-effect]: ../../packages/keiko-server/src/coding-runtime/codingToolNativeEffect.ts
 [native-tools]: ../../packages/keiko-server/src/coding-runtime/opencodeNativeTools.ts
-[native-tools-fixture]: ../../packages/keiko-server/src/coding-runtime/opencodeNativeTools.opencode-2.4.2.fixture.json
+[native-tools-fixture]: ../../packages/keiko-server/src/coding-runtime/opencodeNativeTools.opencode-2.5.1.fixture.json
 [profile]: ../../packages/keiko-server/src/coding-runtime/opencodeLaunchProfile.ts
 [qualification-test]: ../../packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts
-[protocol-fixture]: ../../packages/keiko-server/src/coding-runtime/opencodeProtocolSurface.opencode-2.4.2.fixture.json
+[protocol-fixture]: ../../packages/keiko-server/src/coding-runtime/opencodeProtocolSurface.opencode-2.5.1.fixture.json
 [protocol-surface]: ../../packages/keiko-server/src/coding-runtime/opencodeProtocolSurface.ts
 [commands]: ../../packages/keiko-server/src/coding-runtime/opencodeCommands.ts
 [prompt-inputs]: ../../packages/keiko-server/src/coding-runtime/opencodePromptInputs.ts
@@ -1813,7 +1814,7 @@ names are the stable facts. The opt-in real-binary suites run with `KEIKO_OPENCO
 [schemas]: ../../packages/keiko-server/src/coding-runtime/opencodeToolSchemas.ts
 [seatbelt-root]: ../../packages/keiko-sandbox/src/seatbelt-execution-root.ts
 [skill-catalog]: ../../packages/keiko-server/src/coding-runtime/skillCatalog.ts
-[tools-fixture]: ../../packages/keiko-server/src/coding-runtime/opencodeToolSchemas.opencode-2.4.2-direct-advertised.fixture.json
+[tools-fixture]: ../../packages/keiko-server/src/coding-runtime/opencodeToolSchemas.opencode-2.5.1-direct-advertised.fixture.json
 [v2-client]: ../../packages/keiko-server/src/coding-runtime/opencodeV2HttpClient.ts
 [verify-detect]: ../../packages/keiko-verification/src/detect.ts
 [versions]: ../../packages/keiko-server/src/coding-runtime/opencodeRuntimeVersions.ts
