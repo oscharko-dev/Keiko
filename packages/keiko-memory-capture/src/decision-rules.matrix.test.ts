@@ -130,6 +130,8 @@ const NONE: Record<string, readonly string[]> = {
     "Ich habe mich für das nicht wirklich endgültig entschieden.",
     "Ich habe mich für das nicht vollkommen endgültig entschieden.",
     "Ich habe mich für das nicht vollkommen verbindlich entschieden.",
+    "Ich habe mich für das nicht bis zum vereinbarten Termin entschieden.",
+    "Ich habe mich für das nicht vor dem nächsten Treffen entschieden.",
     // A lowercase word after the negation cannot be told from an adverb, so it fails closed.
     "Ich habe mich für die nicht brennbaren möbel entschieden.",
     "Ich habe mich für den nicht erhitzten honig entschieden.",

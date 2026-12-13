@@ -193,9 +193,32 @@ const ENDING_ADVERBS: ReadonlySet<string> = new Set(
   ),
 );
 
-function attributesNoun(attribute: string, nounCapitalized: boolean): boolean {
-  const lower = attribute.toLowerCase();
-  return nounCapitalized && ATTRIBUTE_ENDING.test(lower) && !ENDING_ADVERBS.has(lower);
+// The words between the negation and the noun must all belong to the attribute: lowercase, no
+// preposition (a phrase of its own: "nicht bis zum vereinbarten Termin"), at most a few of them.
+const GERMAN_PREPOSITIONS: ReadonlySet<string> = new Set(
+  "ab an am auf aus bei beim bis durch für fuer gegen hinter im in mit nach neben ohne seit trotz über um unter vom von vor während wegen zu zum zur zwischen".split(
+    " ",
+  ),
+);
+const ATTRIBUTE_REACH = 4;
+
+interface AttributeWord {
+  readonly word: string;
+  readonly capitalized: boolean;
+}
+
+function attributesNoun(between: readonly AttributeWord[], nounCapitalized: boolean): boolean {
+  const attribute = (between.at(-1)?.word ?? "").toLowerCase();
+  return (
+    nounCapitalized &&
+    between.length > 0 &&
+    between.length <= ATTRIBUTE_REACH &&
+    between.every(
+      ({ word, capitalized }) => !capitalized && !GERMAN_PREPOSITIONS.has(word.toLowerCase()),
+    ) &&
+    ATTRIBUTE_ENDING.test(attribute) &&
+    !ENDING_ADVERBS.has(attribute)
+  );
 }
 
 function negatedAttribute(rest: string): boolean {
@@ -204,7 +227,10 @@ function negatedAttribute(rest: string): boolean {
   return (
     words[0]?.toLowerCase() === "nicht" &&
     words.length > 2 &&
-    attributesNoun(words.at(-2) ?? "", /^\p{Lu}/u.test(words.at(-1) ?? ""))
+    attributesNoun(
+      words.slice(1, -1).map((word) => ({ word, capitalized: /^\p{Lu}/u.test(word) })),
+      /^\p{Lu}/u.test(words.at(-1) ?? ""),
+    )
   );
 }
 
@@ -835,9 +861,10 @@ function qualifiesNoun(scan: ClauseScan, at: number): boolean {
     nextAfter(scan.nextBreak, at),
     scan.words.length,
   );
-  return (
-    end - at > 2 &&
-    attributesNoun(scan.words[end - 2]?.word ?? "", scan.words[end - 1]?.capitalized === true)
+  if (end - at - 2 > ATTRIBUTE_REACH) return false;
+  return attributesNoun(
+    scan.words.slice(at + 1, end - 1),
+    scan.words[end - 1]?.capitalized === true,
   );
 }
 
