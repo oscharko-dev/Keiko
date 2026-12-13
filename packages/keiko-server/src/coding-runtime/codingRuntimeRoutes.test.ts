@@ -77,6 +77,29 @@ const snapshot: CodingWorkbenchRuntimeSnapshot = {
   modelSource: "keiko-model-gateway",
 };
 
+function expectRequestLease(
+  records: readonly { readonly op: string }[],
+  correlationId: string,
+): void {
+  expect(
+    records.filter((event) => event.op === "coding-app-session.operation.state"),
+  ).toMatchObject([
+    {
+      correlationId,
+      extra: { surface: "coding-run-admission", phase: "acquired", concurrentOperations: 1 },
+    },
+    {
+      correlationId,
+      extra: {
+        surface: "coding-run-admission",
+        phase: "released",
+        concurrentOperations: 0,
+        releaseReason: "settled",
+      },
+    },
+  ]);
+}
+
 function context(
   body = "{}",
   params: Record<string, string> = {},
@@ -554,10 +577,10 @@ describe("coding runtime routes", () => {
   // The refusal line now names the run, so the two halves of one failed start join.
   it("names the minted run on the refusal line of a start the runtime refused", async () => {
     const session = pairedAppSession();
-    const records: unknown[] = [];
+    const records: { readonly op: string }[] = [];
     const deps = runtime({
       codingAppSessionChannel: session.channel,
-      activityLog: { write: (event: unknown) => void records.push(event) },
+      activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
     });
     (
       deps.codingRuntimeOrchestrator as unknown as {
@@ -577,7 +600,7 @@ describe("coding runtime routes", () => {
     );
     expect(refused).toMatchObject({ status: 403 });
     expect(refused.body).not.toHaveProperty("preBodySessionDenied");
-    expect(records).toEqual([
+    expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
       expect.objectContaining({
         op: "coding-runtime.operation.refused",
         errorKind: "authority-denied",
@@ -591,6 +614,7 @@ describe("coding runtime routes", () => {
         },
       }),
     ]);
+    expectRequestLease(records, "start-corr-1");
   });
 
   // #3603: a start refused because of the chosen model's window names that reason in the body the
@@ -708,10 +732,10 @@ describe("coding runtime routes", () => {
   // refusal line and the cause again shared no key (review of PR #3452).
   it("names the newly minted run, not the URL predecessor, on a refused retry", async () => {
     const session = pairedAppSession();
-    const records: unknown[] = [];
+    const records: { readonly op: string }[] = [];
     const deps = runtime({
       codingAppSessionChannel: session.channel,
-      activityLog: { write: (event: unknown) => void records.push(event) },
+      activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
     });
     (
       deps.codingRuntimeOrchestrator as unknown as {
@@ -737,7 +761,7 @@ describe("coding runtime routes", () => {
       deps,
     );
     expect(refused).toMatchObject({ status: 403 });
-    expect(records).toEqual([
+    expect(records.filter((event) => event.op === "coding-runtime.operation.refused")).toEqual([
       expect.objectContaining({
         op: "coding-runtime.operation.refused",
         errorKind: "authority-denied",
@@ -751,6 +775,7 @@ describe("coding runtime routes", () => {
         },
       }),
     ]);
+    expectRequestLease(records, "retry-corr-1");
   });
 
   it("returns and logs the closed question-answer-rejected reason from the runtime", async () => {
@@ -1916,10 +1941,10 @@ describe("coding runtime routes", () => {
 
   it("names a start its client gave up on the refusal line, without a stored failure code", async () => {
     const session = pairedAppSession();
-    const records: unknown[] = [];
+    const records: { readonly op: string }[] = [];
     const deps = runtime({
       codingAppSessionChannel: session.channel,
-      activityLog: { write: (event: unknown) => void records.push(event) },
+      activityLog: { write: (event: { readonly op: string }) => void records.push(event) },
     });
     Object.assign(deps.codingRuntimeOrchestrator as object, {
       start: () =>
@@ -1938,12 +1963,17 @@ describe("coding runtime routes", () => {
       ),
       deps,
     );
-    expect(records).toHaveLength(1);
-    expect(records[0]).toMatchObject({
-      op: "coding-runtime.operation.refused",
-      errorKind: "cancelled",
-      extra: { operation: "start", reason: "start-abandoned" },
-    });
+    expect(
+      records.filter((event) => event.op === "coding-runtime.operation.refused"),
+    ).toMatchObject([
+      { errorKind: "cancelled", extra: { operation: "start", reason: "start-abandoned" } },
+    ]);
+    expect(
+      records.filter((event) => event.op === "coding-app-session.operation.state"),
+    ).toMatchObject([
+      { extra: { surface: "coding-run-admission", phase: "acquired", concurrentOperations: 1 } },
+      { extra: { surface: "coding-run-admission", phase: "released", concurrentOperations: 0 } },
+    ]);
   });
 
   it("parses a bounded JSON body and passes it only to the orchestrator", async () => {

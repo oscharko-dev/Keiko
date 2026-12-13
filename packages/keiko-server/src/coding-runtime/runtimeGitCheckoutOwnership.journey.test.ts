@@ -309,7 +309,7 @@ function fixture(): Fixture {
     peer,
     ownerAuthorized,
     events,
-    addLivePeer: () => {
+    addLivePeer: (): void => {
       createFixtureRun(ledger, workspace, runs.peer, 1);
     },
     reserveOutsideCheckoutMutation: (workspaceRoot) =>

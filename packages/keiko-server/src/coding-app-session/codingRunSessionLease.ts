@@ -17,6 +17,7 @@ import type {
   CodingWorkbenchOperatorDecision,
   CodingWorkbenchRuntimeStateName,
 } from "@oscharko-dev/keiko-contracts";
+import { MAX_PARALLEL_SESSION_LIMIT } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type { UiHandlerDeps } from "../deps.js";
 import {
   emitServerDiagnostic,
@@ -32,8 +33,6 @@ import { readSessionCookie } from "./sessionCookie.js";
 
 /** Poll interval for a held lease and deadline for an asynchronous run-state read. */
 export const CODING_RUN_SESSION_LEASE_OBSERVATION_MS = 5_000;
-/** Bounds per channel: the single active run, a parent with its children, and their windows. */
-const MAX_LEASED_RUNS = 8;
 const MAX_SESSIONS_PER_RUN = 4;
 
 /** The states in which the runtime is working or waiting on a human inside the run. */
@@ -226,7 +225,10 @@ class CodingRunSessionLeases {
       existing.diagnostics = diagnostics;
       return existing;
     }
-    if (this.runs.size >= MAX_LEASED_RUNS) return undefined;
+    // Run-addressed routes can share the primary channel. Release rows already observed terminal
+    // before counting them against the supported run concurrency.
+    if (this.runs.size >= MAX_PARALLEL_SESSION_LIMIT) this.observe();
+    if (this.runs.size >= MAX_PARALLEL_SESSION_LIMIT) return undefined;
     const run: LeasedRun = { sessions: new Map(), runState, diagnostics };
     this.runs.set(runId, run);
     return run;

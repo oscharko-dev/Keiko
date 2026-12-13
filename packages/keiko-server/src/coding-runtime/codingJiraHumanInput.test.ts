@@ -409,11 +409,10 @@ describe("Coding protected input on the existing native invocation and history",
       ["primary-run", primary],
       ["input-run", secondary],
     ]);
-    const deps = {
-      ...f.input.deps,
-      refreshCodingHistoryForRun: (id: string): Promise<void> =>
-        controls.get(id)?.refreshHistory(id) ?? Promise.resolve(),
-    };
+    const refreshCodingHistoryForRun = vi.fn(
+      (id: string): Promise<void> => controls.get(id)?.refreshHistory(id) ?? Promise.resolve(),
+    );
+    const deps = { ...f.input.deps, refreshCodingHistoryForRun };
     expect(primary.status()).toMatchObject({ runId: "primary-run", state: "running", revision: 4 });
     expect(secondary.status()).toMatchObject({ runId: "input-run", state: "running", revision: 4 });
 
@@ -426,8 +425,10 @@ describe("Coding protected input on the existing native invocation and history",
         ?.messages.find((message) => message.id === turn?.userMessageId);
       expect(persisted?.toolTranscript?.exchanges).toMatchObject([{ humanInput: view }]);
 
-      await primary.scheduledWakeHost().serial(() => undefined);
-      await secondary.scheduledWakeHost().serial(() => undefined);
+      expect(refreshCodingHistoryForRun).toHaveBeenCalledExactlyOnceWith("input-run");
+      const refreshed = refreshCodingHistoryForRun.mock.results[0];
+      if (refreshed?.type !== "return") throw new Error("Missing the owning run's refresh");
+      await refreshed.value;
       expect(primary.status()).toMatchObject({ state: "running", revision: 4 });
       expect(secondary.status()).toMatchObject({ state: "running", revision: 5 });
       expect(eventHub.replay("primary-run")).toEqual({ ok: true, events: [] });

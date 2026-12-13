@@ -188,6 +188,7 @@ export interface CodingAppSessionChannel {
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
   ) => (() => void) | undefined;
+  readonly observeAdmissionAuthority?: SessionRegistry["observeAdmissionAuthority"];
   readonly inspectOperationCount?: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
@@ -684,6 +685,7 @@ export function createCodingAppSessionChannel(
     },
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
       registry.beginOperation(cookieToken, observation),
+    observeAdmissionAuthority: registry.observeAdmissionAuthority,
     subscribe: (cookieToken, listener, options) =>
       subscribeToContent(
         registry,

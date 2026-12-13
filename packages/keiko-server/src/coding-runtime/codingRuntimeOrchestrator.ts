@@ -91,6 +91,7 @@ import type {
   CodingRuntimeFailureCode,
   CodingRuntimeHoldResult,
   CodingRuntimeManager,
+  CodingRuntimeStartupObservation,
 } from "./codingRuntimeManager.js";
 import type {
   CodingRuntimeRecoveryReleases,
@@ -147,10 +148,12 @@ import {
   type ServerLogSink,
 } from "@oscharko-dev/keiko-activity-log";
 import type {
+  CodingRuntimeAdmissionAuthority,
   CodingRuntimeLaunchResolver,
   CodingRuntimeOrchestratorDeps,
   CodingRuntimeOrchestratorResult,
   CodingRuntimeQuestionOperationResult,
+  CodingRuntimeSettledFacts,
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
 import {
@@ -994,6 +997,20 @@ const CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION = defineActivityLogOp
   releaseImpact: "patch",
 });
 
+export function recordWorkspaceSelectionRefusal(
+  activityLog: ServerLogSink | undefined,
+  block: WorkspaceSelectionBlock,
+  correlationId: string | undefined,
+): void {
+  activityLog?.write(
+    activityLogEvent(
+      CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION,
+      { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
+      { blockedBy: block.cause, runId: block.runId },
+    ),
+  );
+}
+
 const CODING_RUNTIME_DELIVERY_EVIDENCE_UNREADABLE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -1560,7 +1577,7 @@ interface PreparedRuntimeStart {
 
 type StartRefusal = Extract<CodingRuntimeStartResult, { ok: false }>;
 
-interface PendingPredecessorAdmission {
+interface PendingStartAdmission {
   readonly controller: AbortController;
   readonly signal: AbortSignal;
   readonly settled: Promise<void>;
@@ -1859,8 +1876,6 @@ interface ReleasedRecovery {
   readonly runId: string | undefined;
   readonly continuation: "retry" | "start";
 }
-
-const NO_RELEASED_RECOVERY: ReleasedRecovery = { runId: undefined, continuation: "start" };
 
 function awaitingRecoveryAcknowledgement(snapshot: CodingRuntimeSnapshot | undefined): boolean {
   return (
@@ -2524,6 +2539,7 @@ const ABANDONED_START = {
   failureCode: "runtime-unavailable",
   startAbandoned: true,
 } as const;
+const INACTIVE_START_AUTHORITY = { ok: false, failureCode: "authority-resolution-failed" } as const;
 
 export class CodingRuntimeOrchestrator {
   private tail: Promise<void> = Promise.resolve();
@@ -2559,7 +2575,7 @@ export class CodingRuntimeOrchestrator {
   // settles.
   private readonly editRefusals = new CodingRuntimeEditRefusalStreaks();
   /** Last accepted mode retained only for same-process post-terminal description work. */
-  private readonly settledEffectiveModes = new Map<string, CodingWorkbenchMode>();
+  private readonly settledFacts: NonNullable<CodingRuntimeOrchestratorDeps["settledFacts"]>;
   private readonly approvals = new Map<string, ApprovalChallenge>();
   private readonly queuedApprovals = new Map<string, ApprovalChallenge[]>();
   private readonly approvalExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -2578,6 +2594,7 @@ export class CodingRuntimeOrchestrator {
     private description?: CodingRuntimeDescriptionSupport,
   ) {
     this.now = deps.now ?? ((): Date => new Date());
+    this.settledFacts = deps.settledFacts ?? new Map<string, CodingRuntimeSettledFacts>();
     this.effort = new CodingRuntimeRunEffortLedger(deps.verificationDebt);
     // The run id becomes `authority.runId` inside the minted Authority Envelope, whose contract
     // admits only content-free evidence-safe labels; a raw UUID's hex segments are rejected there,
@@ -2596,7 +2613,7 @@ export class CodingRuntimeOrchestrator {
       effectiveMode: (runId: string): CodingWorkbenchMode | undefined =>
         this.activeRunId === runId ? this.activeEffectiveMode : undefined,
       runIdentity: (runId: string): Pick<PublicSnapshot, "modelId" | "agent"> | undefined =>
-        publicRunIdentity(this.runIdentity, runId),
+        publicRunIdentity(this.runIdentity, runId) ?? this.settledFacts.get(runId)?.identity,
       ...(deps.contextUsage ? { contextUsage: deps.contextUsage } : {}),
     });
     this.operations = new CodingRuntimeOperationCoordinator({
@@ -2642,8 +2659,9 @@ export class CodingRuntimeOrchestrator {
     input: unknown,
     correlationId?: string,
     abandoned?: AbortSignal,
+    authority?: CodingRuntimeAdmissionAuthority,
   ): Promise<CodingRuntimeStartResult> {
-    return this.serialStart(abandoned, async () => {
+    return this.serialStart(abandoned, authority, async () => {
       // The next run ends the previous run's undo window: its runtime holds the slot until then.
       await this.closeUndoWindow("next-run");
       return this.startFreshAgainstPredecessor(
@@ -2656,15 +2674,19 @@ export class CodingRuntimeOrchestrator {
 
   private serialStart(
     abandoned: AbortSignal | undefined,
+    authority: CodingRuntimeAdmissionAuthority | undefined,
     work: () => Promise<CodingRuntimeStartResult>,
   ): Promise<CodingRuntimeStartResult> {
     return this.serial(async () => {
       if (abandoned?.aborted === true) return ABANDONED_START;
+      if (authority?.isCurrent() === false) return INACTIVE_START_AUTHORITY;
       this.startAbandoned = abandoned;
+      this.startAuthority = authority;
       try {
         return await work();
       } finally {
         this.startAbandoned = undefined;
+        this.startAuthority = undefined;
       }
     });
   }
@@ -2681,7 +2703,11 @@ export class CodingRuntimeOrchestrator {
         (await deps.taskDispatcher.commitRevert?.(runId)) ?? "none",
       stop: async (runId): Promise<boolean> => (await deps.manager.stop(runId, "succeeded")).ok,
       expire: (close): void => {
-        void this.serial(close);
+        const runId = this.undoWindow.heldRunId();
+        void this.serial(async () => {
+          await close();
+          if (runId !== undefined) this.retireSettledController(runId);
+        });
       },
       now: (): number => this.now().getTime(),
       windowMs: deps.undoWindowMs,
@@ -2709,22 +2735,23 @@ export class CodingRuntimeOrchestrator {
     // A start still queued in the serial lane when the server began shutting down launches nothing.
     if (this.shutdownBegan()) return this.fail("runtime-unavailable");
     if (this.startAbandoned?.aborted === true) return ABANDONED_START;
+    if (this.startAuthority?.isCurrent() === false) return INACTIVE_START_AUTHORITY;
     if (statesNoExpectedWorkspace(input)) {
       return this.refuseStartScope({ gap: "expected-workspace-missing" }, correlationId);
     }
     const predecessorRunId = recovery.runId;
-    if (predecessorRunId === undefined)
-      return this.startFresh(input, NO_RELEASED_RECOVERY, correlationId, workspace);
-    const admission = this.beginPredecessorAdmission();
-    this.activeRunId = undefined;
-    this.activeEffectiveMode = undefined;
+    const admission = this.beginStartAdmission();
+    if (predecessorRunId !== undefined) {
+      this.activeRunId = undefined;
+      this.activeEffectiveMode = undefined;
+    }
     try {
       return await this.startFresh(input, recovery, correlationId, workspace);
     } finally {
       try {
         // A durable successor has taken ownership. Any earlier refusal must restore the
         // predecessor before shutdown can close the ledger.
-        if (this.pendingPredecessorAdmission === admission)
+        if (predecessorRunId !== undefined && this.pendingStartAdmission === admission)
           this.restoreUnsettledRecoverySlot(predecessorRunId);
       } finally {
         admission.finish();
@@ -2737,9 +2764,10 @@ export class CodingRuntimeOrchestrator {
     input: unknown,
     correlationId?: string,
     abandoned?: AbortSignal,
+    authority?: CodingRuntimeAdmissionAuthority,
     preparePrevious?: () => Promise<boolean>,
   ): Promise<CodingRuntimeStartResult> {
-    return this.serialStart(abandoned, async () => {
+    return this.serialStart(abandoned, authority, async () => {
       if (statesNoExpectedWorkspace(input)) {
         return this.refuseStartScope({ gap: "expected-workspace-missing" }, correlationId);
       }
@@ -2781,8 +2809,12 @@ export class CodingRuntimeOrchestrator {
   private finishRecoveryRelease(selection: PredecessorSelection): void {
     const { releasedRecoveryRunId, releasedSlotRecoveryRunId } = selection;
     if (releasedRecoveryRunId === undefined && releasedSlotRecoveryRunId === undefined) return;
-    for (const runId of [releasedRecoveryRunId, releasedSlotRecoveryRunId])
-      if (runId !== undefined) this.deps.safeActivityProjection?.purge(runId, "stop");
+    for (const runId of [releasedRecoveryRunId, releasedSlotRecoveryRunId]) {
+      if (runId === undefined) continue;
+      this.deps.safeActivityProjection?.purge(runId, "stop");
+      // The durable start retired the acknowledged row. The host still checks the exact process.
+      this.deps.retireRunControl?.(runId);
+    }
     this.pruneSettled();
   }
   /**
@@ -2822,9 +2854,8 @@ export class CodingRuntimeOrchestrator {
   }
 
   /**
-   * Removes one repository from Keiko on the serial lane, so none of its runs starts or settles while
-   * its rows go. Only a run of THAT repository matters (`owns` says which task roots are its), and a
-   * run whose task is unknown counts as its. Its executing run or unacknowledged recovery refuses the removal before anything is ended.
+   * Removes one repository from Keiko. An executing run or unacknowledged recovery of that
+   * repository refuses the write before anything ends. Unknown ownership fails closed.
    * Otherwise `commit`, the synchronous write, runs; only once it committed is the repository's undo
    * window closed (a staged undo is committed as at any close) or the stale runtime slot of its
    * settled run reaped; `runtimeKept` says when that failed and the slot stayed taken. A refused,
@@ -2840,18 +2871,18 @@ export class CodingRuntimeOrchestrator {
     return this.withRepositoryRemoval(owns, () => finishRepositoryRemoval(commit), correlationId);
   }
 
-  /** Holds this actor's lane through the shared repository commit and its own cleanup. */
-  withRepositoryRemoval<T>(
+  /** Only a settled runtime of the removed repository needs its lane through cleanup. */
+  async withRepositoryRemoval<T>(
     owns: (projectPath: string) => boolean,
     next: () => RepositoryRemovalOutcome<T> | Promise<RepositoryRemovalOutcome<T>>,
     correlationId?: string,
   ): Promise<RepositoryRemovalOutcome<T>> {
+    const refused = this.refuseRepositoryRemoval(owns, correlationId);
+    if (refused !== undefined) return refused;
+    if (!this.repositoryOwnsRuntime(owns)) return next();
     return this.serial(async () => {
-      const block = this.repositoryRemovalBlock(owns);
-      if (block !== undefined) {
-        this.recordWorkspaceSelectionRefusal(block, correlationId);
-        return { admitted: false, withdrawn: false };
-      }
+      const currentRefusal = this.refuseRepositoryRemoval(owns, correlationId);
+      if (currentRefusal !== undefined) return currentRefusal;
       // Read while the repository's tasks exist: once they are gone every run of theirs is unknown.
       const ownsRuntime = this.repositoryOwnsRuntime(owns);
       const outcome = await next();
@@ -2862,6 +2893,16 @@ export class CodingRuntimeOrchestrator {
         runtimeKept: outcome.runtimeKept || this.deps.manager.health().status !== "stopped",
       };
     });
+  }
+
+  private refuseRepositoryRemoval(
+    owns: (projectPath: string) => boolean,
+    correlationId: string | undefined,
+  ): Extract<RepositoryRemovalOutcome<never>, { admitted: false }> | undefined {
+    const block = this.repositoryRemovalBlock(owns);
+    if (block === undefined) return undefined;
+    recordWorkspaceSelectionRefusal(this.deps.activityLog, block, correlationId);
+    return { admitted: false, withdrawn: false };
   }
 
   /**
@@ -2905,7 +2946,10 @@ export class CodingRuntimeOrchestrator {
 
   private runBelongsToRepository(runId: string, owns: (projectPath: string) => boolean): boolean {
     const task = this.deps.history?.forRun(runId);
-    return task === undefined || owns(task.projectPath);
+    if (task !== undefined) return owns(task.projectPath);
+    const snapshot = this.deps.snapshots.get(runId);
+    const workspace = snapshot === undefined ? undefined : this.snapshotWorkspace(snapshot);
+    return workspace === undefined || owns(workspace.instance.repositoryRoot);
   }
 
   /**
@@ -2920,6 +2964,7 @@ export class CodingRuntimeOrchestrator {
     await this.undoWindow.close(reason);
     await this.reapSettledRuntimeSlot();
     await this.retryPendingStartCleanup();
+    if (this.settledRunId !== undefined) this.retireSettledController(this.settledRunId);
   }
 
   /** A failed first write has no row. Only disposing the unlaunched run can release its hold. */
@@ -2959,7 +3004,7 @@ export class CodingRuntimeOrchestrator {
   workspaceSelectionRefused(correlationId?: string): boolean {
     const block = this.workspaceSelectionBlock();
     if (block === undefined) return false;
-    this.recordWorkspaceSelectionRefusal(block, correlationId);
+    recordWorkspaceSelectionRefusal(this.deps.activityLog, block, correlationId);
     return true;
   }
 
@@ -2968,24 +3013,12 @@ export class CodingRuntimeOrchestrator {
     const row = runId === undefined ? undefined : this.deps.snapshots.get(runId);
     if (row?.state !== "recovery-required" || row.recoveryAcknowledgedAt !== undefined)
       return false;
-    this.recordWorkspaceSelectionRefusal(
+    recordWorkspaceSelectionRefusal(
+      this.deps.activityLog,
       { cause: "recovery-unacknowledged", runId: row.runId },
       correlationId,
     );
     return true;
-  }
-
-  private recordWorkspaceSelectionRefusal(
-    block: WorkspaceSelectionBlock,
-    correlationId: string | undefined,
-  ): void {
-    this.deps.activityLog?.write(
-      activityLogEvent(
-        CODING_RUNTIME_WORKSPACE_SELECTION_REFUSED_OPERATION,
-        { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
-        { blockedBy: block.cause, runId: block.runId },
-      ),
-    );
   }
 
   /**
@@ -3013,8 +3046,16 @@ export class CodingRuntimeOrchestrator {
       this.settledRunId === undefined ? undefined : this.deps.snapshots.get(this.settledRunId);
     return this.publicSnapshotWithDescription(settled);
   }
-  status(): PublicSnapshot {
-    return this.snapshot();
+  status(observation?: CodingRuntimeStartupObservation): PublicSnapshot {
+    return this.withStartupMemoryWait(this.snapshot(), observation);
+  }
+  withStartupMemoryWait(
+    snapshot: PublicSnapshot,
+    observation?: CodingRuntimeStartupObservation,
+  ): PublicSnapshot {
+    const startupMemoryWait =
+      observation === undefined ? undefined : this.deps.manager.startupMemoryWait?.(observation);
+    return startupMemoryWait === undefined ? snapshot : { ...snapshot, startupMemoryWait };
   }
   getSnapshot(runId: string): PublicSnapshot | undefined {
     const snapshot = this.deps.snapshots.get(runId);
@@ -4988,7 +5029,7 @@ export class CodingRuntimeOrchestrator {
   async shutdown(correlationId?: string): Promise<CodingRuntimeOrchestratorResult> {
     this.shuttingDown = true;
     this.scheduledWakes?.stop();
-    await this.drainPredecessorAdmission();
+    await this.drainStartAdmission();
     await this.undoWindow.close("shutdown");
     await this.retryPendingStartCleanup();
     const current = this.current();
@@ -5059,7 +5100,8 @@ export class CodingRuntimeOrchestrator {
 
   // The current interactive admission in the serial lane. A wake has no waiting caller.
   private startAbandoned: AbortSignal | undefined;
-  private pendingPredecessorAdmission: PendingPredecessorAdmission | undefined;
+  private startAuthority: CodingRuntimeAdmissionAuthority | undefined;
+  private pendingStartAdmission: PendingStartAdmission | undefined;
   // Set only while a scheduled wake starts in the serial lane (`startScheduledWake`).
   private startOrigin: CodingRuntimeTurnOrigin | undefined;
   private startingTaskId: string | undefined;
@@ -5086,7 +5128,6 @@ export class CodingRuntimeOrchestrator {
       liveSchedules: (taskId): readonly RetainedSchedule[] | undefined =>
         this.liveSchedules(taskId),
       start: (plan): Promise<ScheduledWakeStart> => this.startScheduledWake(plan),
-      serial: <T>(work: () => T): Promise<T> => this.serialValue(work),
     };
   }
 
@@ -5305,10 +5346,10 @@ export class CodingRuntimeOrchestrator {
       active,
       scope.request,
     );
-    const admission = this.pendingPredecessorAdmission;
+    const admission = this.pendingStartAdmission;
     const signal = admission?.signal;
-    const issue = await this.admitIssue(scope.request, active, runId, lineage);
-    const cancelled = this.predecessorAdmissionCancellation(signal);
+    const issue = await this.admitIssue(scope.request, active, runId, lineage, signal);
+    const cancelled = this.startAdmissionCancellation(signal);
     if (cancelled !== undefined) return { ...cancelled, runId };
     if (!issue.ok) return { ...issue, runId };
     const request = this.requestWithContextPurpose(scope.request, issue.contextBinding);
@@ -5334,16 +5375,29 @@ export class CodingRuntimeOrchestrator {
       finishWorkspaceReservation,
       releases: recoveryReleases(taskRecovery, recovery.runId),
     };
-    const refused =
-      signal === undefined
-        ? await this.persistResolvedStart(prepared)
-        : await this.admitPreparedSuccessor(prepared, signal, recovery.continuation === "retry");
+    const refused = await this.handoffPreparedStart(prepared, recovery, admission);
     if (refused !== undefined) return refused;
     return this.startWithCancellation(request, active, runId, launch, issue.attachment, admission);
   }
 
-  private beginPredecessorAdmission(): PendingPredecessorAdmission {
+  private handoffPreparedStart(
+    prepared: PreparedRuntimeStart,
+    recovery: ReleasedRecovery,
+    admission: PendingStartAdmission | undefined,
+  ): Promise<CodingRuntimeStartResult | undefined> {
+    // A fresh run can write its first row after a disconnect. The minted host retains the
+    // caller's signal for its memory wait. Shutdown still owns the handoff until startup or cleanup.
+    const signal = recovery.runId === undefined ? admission?.controller.signal : admission?.signal;
+    return signal === undefined
+      ? this.persistResolvedStart(prepared)
+      : this.admitPreparedStart(prepared, signal, recovery.continuation === "retry");
+  }
+
+  private beginStartAdmission(): PendingStartAdmission {
     const controller = new AbortController();
+    const signals = [controller.signal];
+    if (this.startAbandoned !== undefined) signals.push(this.startAbandoned);
+    if (this.startAuthority !== undefined) signals.push(this.startAuthority.signal);
     let settle: (() => void) | undefined;
     const settled = new Promise<void>((resolve) => {
       settle = resolve;
@@ -5351,42 +5405,43 @@ export class CodingRuntimeOrchestrator {
     const pending = {
       controller,
       settled,
-      signal:
-        this.startAbandoned === undefined
-          ? controller.signal
-          : AbortSignal.any([controller.signal, this.startAbandoned]),
+      signal: AbortSignal.any(signals),
       finish: (): void => {
-        if (this.pendingPredecessorAdmission !== pending) return;
-        this.pendingPredecessorAdmission = undefined;
+        if (this.pendingStartAdmission !== pending) return;
+        this.pendingStartAdmission = undefined;
         settle?.();
       },
     };
-    this.pendingPredecessorAdmission = pending;
+    this.pendingStartAdmission = pending;
     return pending;
   }
 
-  private async drainPredecessorAdmission(): Promise<void> {
-    const pending = this.pendingPredecessorAdmission;
+  private async drainStartAdmission(): Promise<void> {
+    const pending = this.pendingStartAdmission;
     if (pending === undefined) return;
     pending.controller.abort();
     await pending.settled;
   }
 
-  private async admitPreparedSuccessor(
+  private async admitPreparedStart(
     prepared: PreparedRuntimeStart,
     signal: AbortSignal,
     reserveCapacity: boolean,
   ): Promise<CodingRuntimeStartResult | undefined> {
     const { runId, finishWorkspaceReservation } = prepared;
-    let refused = this.predecessorAdmissionCancellation(signal);
+    let refused = this.startAdmissionCancellation(signal);
     try {
       if (refused === undefined && reserveCapacity) {
         const { manager } = this.deps;
         const reserved =
-          manager.reserveStartup === undefined || (await manager.reserveStartup(runId, signal));
+          manager.reserveStartup === undefined ||
+          (await manager.reserveStartup(
+            runId,
+            signal,
+            this.startupObservation(prepared.request.requestId),
+          ));
         refused =
-          this.predecessorAdmissionCancellation(signal) ??
-          this.retryWorkspaceRefusal(prepared, reserved);
+          this.startAdmissionCancellation(signal) ?? this.retryWorkspaceRefusal(prepared, reserved);
       }
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "launch-resolution", error);
@@ -5407,13 +5462,17 @@ export class CodingRuntimeOrchestrator {
       : this.refuseStartScope({ gap: "workspace-proof-changed" }, runId);
   }
 
-  private predecessorAdmissionCancellation(
-    signal: AbortSignal | undefined,
-  ): StartRefusal | undefined {
+  private startAdmissionCancellation(signal: AbortSignal | undefined): StartRefusal | undefined {
+    if (this.startAuthority?.isCurrent() === false) return INACTIVE_START_AUTHORITY;
     if (signal?.aborted !== true) return undefined;
     return this.startAbandoned?.aborted === true
       ? ABANDONED_START
       : { ok: false, failureCode: "runtime-unavailable" };
+  }
+
+  private startupObservation(requestId: string): CodingRuntimeStartupObservation | undefined {
+    const ownerId = this.startAuthority?.ownerId;
+    return ownerId === undefined ? undefined : { ownerId, requestId };
   }
 
   private async persistResolvedStart({
@@ -5564,9 +5623,12 @@ export class CodingRuntimeOrchestrator {
    * before the manager started it (r4368287263). The manager releases exactly that run; a release
    * it cannot prove leaves the run recovery-required, so no later start runs over it.
    */
-  private async failMintedStart(runId: string): Promise<CodingRuntimeOrchestratorResult> {
+  private async failMintedStart(
+    runId: string,
+    failure: CodingWorkbenchRuntimeFailureCode = "runtime-failed",
+  ): Promise<CodingRuntimeOrchestratorResult> {
     return (await this.stopForSettlement(runId, "failed"))
-      ? this.transitionActive("failed", "runtime-failed")
+      ? this.transitionActive("failed", failure)
       : this.transitionActive("recovery-required", "recovery-required");
   }
 
@@ -5576,7 +5638,7 @@ export class CodingRuntimeOrchestrator {
     runId: string,
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
     attachment: CodingRuntimeIssueAttachment | undefined,
-    admission: PendingPredecessorAdmission | undefined,
+    admission: PendingStartAdmission | undefined,
   ): Promise<CodingRuntimeOrchestratorResult> {
     // Shutdown began while the launch resolved: `shutdown` saw no run then, so this one releases
     // what its launch minted instead of starting a runtime nobody would stop.
@@ -5597,7 +5659,10 @@ export class CodingRuntimeOrchestrator {
         (await this.runInitialTurn(request, active, runId, startup.controller.signal, attachment))
       );
     } finally {
-      if (this.startup === startup) this.startup = undefined;
+      if (this.startup === startup) {
+        this.startup = undefined;
+        this.retireSettledController(runId);
+      }
     }
   }
 
@@ -5919,12 +5984,14 @@ export class CodingRuntimeOrchestrator {
     request: CodingWorkbenchRuntimeStartRequest,
     active: BoundWorkspaceView,
     runId: string,
-    predecessorRunId?: string,
+    predecessorRunId: string | undefined,
+    signal: AbortSignal | undefined,
   ): ReturnType<typeof admitCodingRuntimeIssue> {
     return admitCodingRuntimeIssue({
       request,
       active,
       runId,
+      signal,
       priorBinding:
         predecessorRunId === undefined
           ? undefined
@@ -6216,6 +6283,7 @@ export class CodingRuntimeOrchestrator {
       // Nothing is minted yet and no snapshot exists: a start the client gave up on ends here. Once
       // the run exists it stays, because the client can then find it, and a reload must not end it.
       if (this.startAbandoned?.aborted === true) return ABANDONED_START;
+      if (this.startAuthority?.isCurrent() === false) return INACTIVE_START_AUTHORITY;
       // Shutdown began while the start was prepared: nothing is minted yet, so nothing starts.
       if (this.shutdownBegan()) return { ok: false, failureCode: "runtime-unavailable" };
       if (!this.matchesAdmittedWorkspace(active, runId))
@@ -6323,6 +6391,9 @@ export class CodingRuntimeOrchestrator {
     launch: ReturnType<CodingRuntimeLaunchResolver["resolve"]>,
     signal: AbortSignal,
   ): Promise<CodingRuntimeOrchestratorResult | undefined> {
+    const startupAuthority = this.startAuthority;
+    if (startupAuthority?.isCurrent() === false)
+      return this.failMintedStart(runId, "authority-resolution-failed");
     let result: Awaited<ReturnType<CodingRuntimeManager["start"]>>;
     try {
       result = await this.deps.manager.start({
@@ -6331,6 +6402,8 @@ export class CodingRuntimeOrchestrator {
         workspaceRoot: active.binding.activeRoot,
         requestedMode: request.requestedMode,
         signal,
+        startupObservation: this.startupObservation(request.requestId),
+        startupAuthority,
       });
     } catch (error) {
       recordRuntimeStartFailure(this.deps.diagnostics, runId, "manager-exception", error);
@@ -6705,6 +6778,19 @@ export class CodingRuntimeOrchestrator {
     if (TERMINAL_STATES.has(state)) this.effort.forget(next.runId);
     this.publishSettlement(next, state, failureCode);
     if (state === "succeeded") this.dispatchDescriptionIfEligible(next);
+    this.retireSettledController(next.runId);
+  }
+
+  private retireSettledController(runId: string): void {
+    if (this.deps.retireRunControl === undefined) return;
+    if (
+      this.settledRunId !== runId ||
+      this.startup?.runId === runId ||
+      this.undoWindow.heldRunId() === runId ||
+      this.description?.jobs.hasLiveDispatch(runId) === true
+    )
+      return;
+    this.deps.retireRunControl(runId);
   }
 
   /**
@@ -6865,7 +6951,7 @@ export class CodingRuntimeOrchestrator {
     if (commit?.headSha === undefined) return undefined;
     const workspace = this.snapshotWorkspace(next);
     const applicationTarget = descriptionApplicationTarget(next, workspace, commit.headSha);
-    const acceptedMode = this.settledEffectiveModes.get(next.runId);
+    const acceptedMode = this.settledFacts.get(next.runId)?.acceptedMode;
     return {
       runId: next.runId,
       remoteDigest: commit.repositoryDigest,
@@ -6926,7 +7012,10 @@ export class CodingRuntimeOrchestrator {
           ...runtimeDeliveryErrorFields(error),
         });
       })
-      .finally(lease.release);
+      .finally(() => {
+        lease.release();
+        this.retireSettledController(scope.runId);
+      });
   }
 
   private isDescriptionScopeCurrent(scope: WorkbenchDescriptionScope): boolean {
@@ -7044,9 +7133,10 @@ export class CodingRuntimeOrchestrator {
       provenanceDigest: next.provenanceDigest,
     });
     if (TERMINAL_STATES.has(state)) {
-      if (this.activeEffectiveMode !== undefined) {
-        this.settledEffectiveModes.set(next.runId, this.activeEffectiveMode);
-      }
+      this.settledFacts.set(next.runId, {
+        acceptedMode: this.activeEffectiveMode,
+        identity: publicRunIdentity(this.runIdentity, next.runId),
+      });
       this.activeRunId = undefined;
       this.settledRunId = next.runId;
     }
@@ -7076,7 +7166,7 @@ export class CodingRuntimeOrchestrator {
         const generationVersion = this.description?.jobs.pruneRun(runId);
         if (generationVersion !== undefined)
           this.logDescriptionEvent({ runId }, "pruned", { generationVersion });
-        this.settledEffectiveModes.delete(runId);
+        this.settledFacts.delete(runId);
       }
     }
   }

@@ -2,6 +2,7 @@ import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js
 
 export interface CodingRunControlDirectory<Control> {
   readonly forRun: (runId: string) => Control | undefined;
+  readonly retire: (runId: string) => void;
   readonly restore: (snapshots: CodingRuntimeSnapshotStore, control: Control) => void;
   readonly track: (
     snapshots: CodingRuntimeSnapshotStore,
@@ -10,7 +11,7 @@ export interface CodingRunControlDirectory<Control> {
   ) => CodingRuntimeSnapshotStore;
 }
 
-/** Attaches control state at durable admission and retires it with the same retained ledger row. */
+/** Routes operations to a live controller while the durable ledger retains the run. */
 export function createCodingRunControlDirectory<Control>(
   pruned?: (runId: string) => void,
 ): CodingRunControlDirectory<Control> {
@@ -21,6 +22,9 @@ export function createCodingRunControlDirectory<Control>(
   };
   return {
     forRun: (runId) => runs.get(runId),
+    retire: (runId): void => {
+      runs.delete(runId);
+    },
     restore: (snapshots, control): void => {
       for (const { runId } of snapshots.listRecentActive()) runs.set(runId, control);
     },

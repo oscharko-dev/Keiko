@@ -1258,6 +1258,28 @@ function issueIntake(
   };
 }
 
+function holdIssueRead() {
+  const entered = deferred<{ readonly signal: AbortSignal | undefined }>();
+  const release = deferred<undefined>();
+  return {
+    entered: entered.promise,
+    release: release.resolve,
+    wait: (input: object): Promise<{ readonly ok: false; readonly failure: "cancelled" }> => {
+      const signal =
+        "signal" in input && input.signal instanceof AbortSignal ? input.signal : undefined;
+      const onAbort = (): void => {
+        release.resolve(undefined);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      entered.resolve({ signal });
+      return release.promise.then(() => {
+        signal?.removeEventListener("abort", onAbort);
+        return { ok: false, failure: "cancelled" };
+      });
+    },
+  };
+}
+
 function refusedStart(result: CodingRuntimeStartResult) {
   if (result.ok) throw new Error("expected a refused start");
   return result;
@@ -1510,11 +1532,15 @@ describe("CodingRuntimeOrchestrator", () => {
       const result = await f.orchestrator.start(start);
       await shutdown;
 
-      expect(result.ok).toBe(true);
-      expect(successfulSnapshot(result).state).toBe("failed");
       expect(f.manager.start).not.toHaveBeenCalled();
-      expect(f.manager.stop).toHaveBeenCalled();
+      expect(f.manager.stop).toHaveBeenCalledExactlyOnceWith("run-1", "failed");
       expect(f.orchestrator.hasLiveRun()).toBe(false);
+      expect(result).toMatchObject({
+        ok: false,
+        failureCode: "runtime-unavailable",
+        runId: "run-1",
+      });
+      expect(f.rows.has("run-1")).toBe(false);
     });
   });
 
@@ -1553,6 +1579,38 @@ describe("CodingRuntimeOrchestrator", () => {
       await f.orchestrator.start(start, undefined, abandonedDuringPrepare(f).signal);
       Object.assign(f.launchResolver, { prepare: undefined });
       expect((await f.orchestrator.start(start)).ok).toBe(true);
+    });
+
+    it("keeps the transport cancellation on the minted launch while its host queues for memory", async () => {
+      const f = fixture();
+      const client = new AbortController();
+      const hostWaiting = deferred<undefined>();
+      f.manager.start.mockImplementationOnce(() => {
+        const signal = f.launchResolver.resolve.mock.lastCall?.[0].abandoned;
+        if (signal === undefined) throw new Error("Expected the minted launch cancellation signal");
+        hostWaiting.resolve(undefined);
+        return new Promise((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              resolve({
+                ok: false,
+                failureCode: "start-aborted",
+                retryable: true,
+                callerCancelledBeforeNativeStart: true,
+              });
+            },
+            { once: true },
+          );
+        });
+      });
+
+      const starting = f.orchestrator.start(start, undefined, client.signal);
+      await hostWaiting.promise;
+      expect(f.orchestrator.status().state).toBe("starting");
+      client.abort();
+      expect(successfulSnapshot(await starting)).toMatchObject({ state: "cancelled" });
+      expect(f.taskDispatcher.dispatch).not.toHaveBeenCalled();
     });
 
     // The client leaves while the start is still in progress, once the run is being minted: the run
@@ -5905,10 +5963,11 @@ describe("CodingRuntimeOrchestrator", () => {
       client.signal,
     );
     const signal = await Promise.race([entered.promise, retry.then(() => undefined)]);
+    expect(signal?.aborted).toBe(false);
     client.abort();
+    expect(signal?.aborted).toBe(true);
     prepared.resolve(undefined);
     await expect(retry).resolves.toMatchObject({ ok: false, startAbandoned: true });
-    expect(signal).toBe(client.signal);
     expect(f.launchResolver.resolve).toHaveBeenCalledOnce();
     expect(f.manager.start).toHaveBeenCalledOnce();
     expect([...f.rows.values()]).toEqual([predecessor]);
@@ -8300,10 +8359,13 @@ describe("issue-bound runs (#3385)", () => {
     expect(f.rows.get("run-1")?.issueBinding).toEqual(ISSUE_BINDING);
     expect(f.orchestrator.status().issueBinding).toEqual(ISSUE_BINDING);
     expect(f.orchestrator.getSnapshot("run-1")?.issueBinding).toEqual(ISSUE_BINDING);
+    const signal = intake.resolve.mock.calls[0]?.[0].signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
     expect(intake.resolve).toHaveBeenCalledWith({
       repositoryRoot: ACTIVE_REPOSITORY_ROOT,
       issueRef: ISSUE_REF,
       correlationId: "run-1",
+      signal,
     });
     expect(intake.buildContext).toHaveBeenCalledWith({
       runId: "run-1",
@@ -8311,6 +8373,7 @@ describe("issue-bound runs (#3385)", () => {
       binding: ISSUE_BINDING,
       effectiveMode: "supervised-coding",
       correlationId: "run-1",
+      signal,
     });
     expect(f.launchResolver.resolve).toHaveBeenCalledWith(
       expect.objectContaining({ issueBinding: ISSUE_BINDING }),
@@ -8587,6 +8650,60 @@ describe("issue-bound runs (#3385)", () => {
     return f;
   }
 
+  it("cancels the bound issue lookup before starting a fresh run when the caller leaves", async () => {
+    const hold = holdIssueRead();
+    const intake = issueIntake({ resolve: hold.wait });
+    const f = fixture(undefined, undefined, [], undefined, undefined, intake);
+    const caller = new AbortController();
+    const starting = f.orchestrator.start(
+      { ...start, issueRef: ISSUE_REF },
+      undefined,
+      caller.signal,
+    );
+    try {
+      const lookup = await Promise.race([hold.entered, starting.then(() => undefined)]);
+      expect(lookup?.signal?.aborted).toBe(false);
+      caller.abort();
+      await expect(starting).resolves.toMatchObject({ ok: false, startAbandoned: true });
+      expect(f.rows.size).toBe(0);
+      expect(f.manager.start).not.toHaveBeenCalled();
+    } finally {
+      hold.release(undefined);
+      await starting;
+    }
+  });
+
+  it("keeps the acknowledged predecessor retryable when the caller leaves during issue attachment", async () => {
+    const intake = issueIntake();
+    const f = await acknowledgedIssueBoundRecovery(intake);
+    const predecessor = rowFor(f.rows, "run-1");
+    const hold = holdIssueRead();
+    intake.buildContext.mockImplementationOnce(hold.wait);
+    const caller = new AbortController();
+    const retry = f.orchestrator.retry(
+      "run-1",
+      { ...start, requestId: "cancel-issue-retry" },
+      undefined,
+      caller.signal,
+    );
+    try {
+      const lookup = await Promise.race([hold.entered, retry.then(() => undefined)]);
+      expect(lookup?.signal?.aborted).toBe(false);
+      caller.abort();
+      await expect(retry).resolves.toMatchObject({ ok: false, startAbandoned: true });
+      expect([...f.rows.values()]).toEqual([predecessor]);
+      expect(f.manager.start).toHaveBeenCalledOnce();
+    } finally {
+      hold.release(undefined);
+      await retry;
+    }
+    const next = await f.orchestrator.retry("run-1", {
+      ...start,
+      requestId: "retry-after-issue-cancel",
+    });
+    expect(successfulSnapshot(next).issueBinding).toEqual(ISSUE_BINDING);
+  });
+
   it("reattaches context-only issues after recovery without imposing delivery", async () => {
     const captured = captureActivityLog();
     const intake = issueIntake();
@@ -8699,6 +8816,7 @@ describe("issue-bound runs (#3385)", () => {
       binding: ISSUE_BINDING,
       effectiveMode: "supervised-coding",
       correlationId: "run-2",
+      signal: expect.any(AbortSignal) as unknown,
     });
     expect(f.taskDispatcher.dispatch).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -9406,7 +9524,9 @@ describe("CodingRuntimeOrchestrator — automatic description dispatch (#3401)",
         const { issueBindingDigest: _issue, ...receipt } = historicalVerifiedCommit(row);
         snapshots.recordVerifiedCommit(receipt);
         turn.resolve("succeeded");
-        await vi.waitFor(() => expect(generations.has(row.runId)).toBe(true));
+        await vi.waitFor(() => {
+          expect(generations.has(row.runId)).toBe(true);
+        });
         const generation = generations.get(row.runId);
         const terminal = snapshots.get(row.runId);
         if (generation === undefined || terminal === undefined)
@@ -9439,14 +9559,15 @@ describe("CodingRuntimeOrchestrator — automatic description dispatch (#3401)",
         "SELECT phase FROM coding_runtime_description_jobs WHERE run_id = ?",
       );
       expect(orphanJob.get(oldest.row.runId)).toBeUndefined();
-      expect(f.records).toContainEqual(
-        expect.objectContaining({
-          op: "coding-runtime.description",
-          correlationId: oldest.row.runId,
-          errorKind: "cancelled",
-          extra: { runId: oldest.row.runId, event: "pruned", generationVersion: 1 },
-        }),
+      const pruned = f.records.filter(
+        (record) => record.op === "coding-runtime.description" && record.extra?.event === "pruned",
       );
+      expect(pruned).toHaveLength(1);
+      expect(pruned[0]).toMatchObject({
+        correlationId: oldest.row.runId,
+        errorKind: "cancelled",
+        extra: { runId: oldest.row.runId, event: "pruned", generationVersion: 1 },
+      });
 
       // A late response cannot restore an expired job or settle another run's dispatch.
       oldest.outcome.resolve({ reason: "generated" });

@@ -3065,6 +3065,35 @@ describe("coding runtime manager", () => {
     expect(manager.health()).toEqual({ status: "stopped" });
   });
 
+  it("rechecks browser authority at spawn after asynchronous OpenCode preparation", async () => {
+    const fixture = createManagedFixture();
+    const harness = createSpawnHarness();
+    const signal = new AbortController().signal;
+    let sessionLive = true;
+    const manager = createTestCodingRuntimeManager({
+      supervisor: testSupervisor(harness.spawn),
+      processEnv: {},
+      openCodeLifecycleAdapter: {
+        prepare: async () => {
+          await settle();
+          sessionLive = false;
+          return { ok: true, env: {} };
+        },
+        handshake: () => Promise.resolve({ ok: true }),
+      },
+    });
+
+    await expect(
+      manager.start({
+        ...launchRequest(fixture.workspaceRoot, fixture.managedRoot, fixture.executablePath),
+        startupAuthority: { signal, isCurrent: () => sessionLive },
+      }),
+    ).resolves.toMatchObject({ ok: false, failureCode: "authority-resolution-failed" });
+    expect(harness.captures).toEqual([]);
+    expect(harness.children).toEqual([]);
+    expect(manager.health()).toEqual({ status: "stopped" });
+  });
+
   // #3347 owner P1: the run surface proves workspace access once, before backend construction, and
   // OpenCode/Codex preparation then awaits. Without a proof at the spawn itself, a worktree archived
   // during that await still received a long-lived runtime tree rooted in the stale path.

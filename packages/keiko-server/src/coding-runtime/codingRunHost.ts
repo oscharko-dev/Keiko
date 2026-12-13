@@ -15,8 +15,10 @@ import type {
   CodingRuntimeEventHubSubscribeResult,
 } from "./codingRuntimeEventHub.js";
 import type { CodingRuntimeInboxItems } from "./codingRuntimeInbox.js";
+import type { CodingRuntimeStartupObservation } from "./codingRuntimeManager.js";
 import type { CodingRuntimeOrchestrator } from "./codingRuntimeOrchestrator.js";
 import type {
+  CodingRuntimeAdmissionAuthority,
   CodingRuntimeOrchestratorResult,
   CodingRuntimeQuestionOperationResult,
   CodingRuntimeStartResult,
@@ -37,8 +39,11 @@ export interface CodingRunOperations {
     input: unknown,
     correlationId?: string,
     abandoned?: AbortSignal,
+    authority?: CodingRuntimeAdmissionAuthority,
   ) => Promise<CodingRuntimeStartResult>;
-  readonly status: () => RunRead<CodingWorkbenchRuntimeSnapshot>;
+  readonly status: (
+    observation?: CodingRuntimeStartupObservation,
+  ) => RunRead<CodingWorkbenchRuntimeSnapshot>;
   readonly getSnapshot: (
     runId: string,
     signal?: AbortSignal,
@@ -51,6 +56,7 @@ export interface CodingRunOperations {
     input: unknown,
     correlationId?: string,
     abandoned?: AbortSignal,
+    authority?: CodingRuntimeAdmissionAuthority,
   ) => Promise<CodingRuntimeStartResult>;
   readonly acknowledgeRecovery: RunMutation;
   readonly pause: RunMutation;

@@ -13,7 +13,9 @@ export interface CodingRunAdmission {
     runId: string,
     workspace: WorkspaceInstance,
   ) => (() => void) | undefined;
-  readonly usesStartingWorkspace: (holds: (workspace: WorkspaceInstance) => boolean) => boolean;
+  readonly startingWorkspaceOwner: (
+    holds: (workspace: WorkspaceInstance) => boolean,
+  ) => string | undefined;
   readonly branchChangeInProgress: (workspaceRoot: string) => boolean;
   readonly branchChangeBlocked: (checkout: CodingRunBranchCheckout) => boolean;
   readonly reserveBranchChange: (checkout: CodingRunBranchCheckout) => (() => void) | undefined;
@@ -69,7 +71,10 @@ export function createCodingRunAdmission(): CodingRunAdmission {
       branchChanges.has(workspace.managedWorktreePath)
         ? undefined
         : reserve(workspaces, runId, { ...workspace }),
-    usesStartingWorkspace: (holds) => [...workspaces.values()].some(holds),
+    startingWorkspaceOwner: (holds): string | undefined => {
+      for (const [runId, workspace] of workspaces) if (holds(workspace)) return runId;
+      return undefined;
+    },
     branchChangeInProgress: (workspaceRoot) => branchChanges.has(workspaceRoot),
     branchChangeBlocked,
     reserveBranchChange: (checkout) =>

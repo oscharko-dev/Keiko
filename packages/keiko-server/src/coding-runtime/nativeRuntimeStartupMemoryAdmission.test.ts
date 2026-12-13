@@ -93,7 +93,8 @@ describe("native startup memory admission", () => {
     vi.useFakeTimers();
     const { admission, lines, sample, changeAvailable } = fixture(0);
     const stop = new AbortController();
-    const cancelled = admission.acquire("run-cancelled", stop.signal);
+    const observer = { ownerId: "cookie-scope", requestId: "cancelled-request" };
+    const cancelled = admission.acquire("run-cancelled", stop.signal, observer);
     const peer = admission.acquire("run-peer", new AbortController().signal);
     await vi.advanceTimersByTimeAsync(3_000);
     expect(admittedRuns(lines)).toEqual([]);
@@ -102,6 +103,7 @@ describe("native startup memory admission", () => {
       correlationId: "run-cancelled",
       extra: { state: "queued", reason: "observation-unavailable" },
     });
+    expect(admission.waitingReason(observer)).toBe("observation-unavailable");
 
     changeAvailable(1_899);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -116,6 +118,7 @@ describe("native startup memory admission", () => {
     expect(admittedRuns(lines)).toEqual([]);
     stop.abort();
     await expect(cancelled).resolves.toBeUndefined();
+    expect(admission.waitingReason(observer)).toBeUndefined();
     changeAvailable(1_900);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(admittedRuns(lines)).toEqual(["run-peer"]);

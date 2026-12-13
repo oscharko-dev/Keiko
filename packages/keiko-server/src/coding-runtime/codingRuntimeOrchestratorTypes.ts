@@ -4,6 +4,7 @@ import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type { CodingSessionContinuity } from "./codingSessionContinuity.js";
 import type {
   CodingWorkbenchAgent,
+  CodingWorkbenchMode,
   CodingWorkbenchIssueBinding,
   CodingWorkbenchIssueBindingFailure,
   CodingWorkbenchModelRefusalReason,
@@ -46,6 +47,8 @@ import type {
 } from "./codingRuntimeRunEffort.js";
 import type { CodingRuntimeTerminalFacts } from "./codingRuntimeTerminalCause.js";
 
+export type { CodingRuntimeAdmissionAuthority } from "./codingRuntimeManager.js";
+
 export interface CodingRuntimeLaunchResolver {
   /** Bounded server-only reads before the existing start-confirmation claim is consumed. */
   readonly prepare?: (
@@ -53,7 +56,7 @@ export interface CodingRuntimeLaunchResolver {
   ) => Promise<void>;
   /** Resolves server-only launch material; the intent remains transient and must not be persisted. */
   resolve(input: {
-    /** Ends a preparation's wait when the client gave the start up; only `prepare` reads it. */
+    /** Ends a preparation's wait when its admission is abandoned. */
     readonly abandoned?: AbortSignal | undefined;
     readonly runId: string;
     readonly requestId: string;
@@ -120,9 +123,16 @@ export interface CodingRuntimeApprovalAuthority {
   readonly issue: (request: CodingRuntimeApprovalIssueRequest) => CodingRuntimeApprovalIssueResult;
 }
 
+export interface CodingRuntimeSettledFacts {
+  readonly acceptedMode: CodingWorkbenchMode | undefined;
+  readonly identity: Pick<CodingWorkbenchRuntimeSnapshot, "modelId" | "agent"> | undefined;
+}
+
 export interface CodingRuntimeOrchestratorDeps {
   readonly history?: CodingRuntimeHistory | undefined;
   readonly verificationDebt?: CodingRuntimeVerificationDebt | undefined;
+  readonly settledFacts?: Map<string, CodingRuntimeSettledFacts> | undefined;
+  readonly retireRunControl?: ((runId: string) => void) | undefined;
   /**
    * Native session continuity (S02/S03, #3904): how the orchestrator asks a run to resume a task's
    * saved session or fork it, and learns whether the run's runtime holds the task's history itself.

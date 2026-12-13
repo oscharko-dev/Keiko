@@ -87,8 +87,6 @@ export interface ScheduledWakeHost {
   readonly liveSchedules?:
     ((taskId: string) => readonly RetainedSchedule[] | undefined) | undefined;
   readonly start: (plan: ScheduledWakePlan) => Promise<ScheduledWakeStart>;
-  /** Runs `work` in the orchestrator's serial lane, so no start checks the entry out meanwhile. */
-  readonly serial: <T>(work: () => T) => Promise<T>;
 }
 
 export interface ScheduledWakeWorkbench {
@@ -126,6 +124,8 @@ export function codingWakeWorkbench(
 export interface CodingScheduledWakesOptions {
   readonly store: () => RetainedSessionStore | undefined;
   readonly host: ScheduledWakeHost | ScheduledWakeHosts;
+  /** Process-wide task claim, including admission before a run is visible in its Workbench. */
+  readonly taskAdmissionPending?: ((taskId: string) => boolean) | undefined;
   readonly activityLog?: ServerLogSink | undefined;
   readonly now?: (() => number) | undefined;
   readonly tickMs?: number | undefined;
@@ -564,7 +564,8 @@ export class CodingScheduledWakes {
   private readonly looking = new Set<number>();
   /** A task's in-flight admission, settlement or retained write can outlast its routing decision. */
   private readonly workingTasks = new Set<string>();
-  private readonly pending = new Map<number, PendingWake>();
+  /** Retention proof remains with the wake's task after execution frees its Workbench. */
+  private readonly pending = new Map<string, PendingWake>();
   private readonly misses = new Map<string, MissState>();
   private readonly lastWakeAt = new Map<string, number>();
   /** The wait last recorded per schedule, so a wait is one line, not one per look. */
@@ -606,6 +607,8 @@ export class CodingScheduledWakes {
   private async look(): Promise<void> {
     const store = this.options.store();
     if (store === undefined) return;
+    await this.applyDeferredPauses();
+    if (this.stopped) return;
     const host = this.options.host;
     if (!("forTask" in host)) {
       await this.lookAtWorkbench(store, { workbenchSlot: 0, host });
@@ -627,7 +630,7 @@ export class CodingScheduledWakes {
   }
 
   private pendingForTask(taskId: string): PendingWake | undefined {
-    return [...this.pending.values()].find((wake) => wake.taskId === taskId);
+    return this.pending.get(taskId);
   }
 
   private groupByWorkbench(
@@ -635,8 +638,8 @@ export class CodingScheduledWakes {
     hosts: ScheduledWakeHosts,
   ): readonly WorkbenchSchedules[] {
     const groups = new Map<number, WorkbenchSchedules>();
-    for (const [workbenchSlot, { workbench }] of this.pending)
-      groups.set(workbenchSlot, { workbench, taskIds: [] });
+    for (const { workbench } of this.pending.values())
+      groups.set(workbench.workbenchSlot, { workbench, taskIds: [] });
     const taskIds = new Set([
       ...store.listTaskIds(),
       ...[...this.deferredPauses.values()].map(({ taskId }) => taskId),
@@ -677,8 +680,13 @@ export class CodingScheduledWakes {
     try {
       await this.considerWake(store, workbench, taskIds);
     } catch (error) {
-      const pending = this.pending.get(workbenchSlot);
-      recordScheduleWake(this.options.activityLog, failedWakeRecord(error, pending));
+      const wakes = [...this.pending.values()].filter(
+        ({ workbench: owner }) => owner.workbenchSlot === workbenchSlot,
+      );
+      recordScheduleWake(
+        this.options.activityLog,
+        failedWakeRecord(error, wakes.length === 1 ? wakes[0] : undefined),
+      );
     } finally {
       this.looking.delete(workbenchSlot);
     }
@@ -689,22 +697,50 @@ export class CodingScheduledWakes {
     workbench: ScheduledWakeWorkbench,
     taskIds?: readonly string[],
   ): Promise<void> {
-    const pending = this.pending.get(workbench.workbenchSlot);
+    await this.settleWorkbenchWakes(store, workbench);
+    if (this.stopped) return;
     const block = workbench.host.blocked();
+    if (block === "shutting-down") return;
     if (block !== undefined) {
-      if (block !== "shutting-down") this.noteWaits(this.dueSchedules(store, taskIds), pending);
+      this.noteWaits(this.dueSchedules(store, taskIds), this.liveWake(workbench));
       return;
     }
-    await this.applyDeferredPauses(workbench.workbenchSlot);
-    if (
-      pending !== undefined &&
-      !(await this.workForTask(pending.taskId, () => this.settlePending(store, pending)))
-    )
-      return;
-    if (this.stopped) return;
     const next = this.earliestDue(this.dueSchedules(store, taskIds), workbench.workbenchSlot);
     if (next !== undefined)
       await this.workForTask(next.due.taskId, () => this.wake(next.due, next.workbench));
+  }
+
+  private liveWake(workbench: ScheduledWakeWorkbench): PendingWake | undefined {
+    const taskId = workbench.host.liveTaskId();
+    const pending = taskId === undefined ? undefined : this.pendingForTask(taskId);
+    return pending?.workbench.workbenchSlot === workbench.workbenchSlot ? pending : undefined;
+  }
+
+  private async settleWorkbenchWakes(
+    store: RetainedSessionStore,
+    workbench: ScheduledWakeWorkbench,
+  ): Promise<void> {
+    for (const pending of this.pending.values()) {
+      if (this.stopped) return;
+      if (pending.workbench.workbenchSlot !== workbench.workbenchSlot) continue;
+      if (!this.canObserveRetention(pending, workbench.host)) continue;
+      await this.workForTask(pending.taskId, async () => {
+        try {
+          await this.settlePending(store, pending);
+        } catch (error) {
+          recordScheduleWake(this.options.activityLog, failedWakeRecord(error, pending));
+        }
+      });
+    }
+  }
+
+  private canObserveRetention(pending: PendingWake, host: ScheduledWakeHost): boolean {
+    if (this.options.taskAdmissionPending?.(pending.taskId) === true) return false;
+    const block = host.blocked();
+    if (block === "shutting-down") return false;
+    if (block === undefined) return true;
+    const heldTask = host.liveTaskId();
+    return heldTask !== undefined && heldTask !== pending.taskId;
   }
 
   private async workForTask<T>(taskId: string, work: () => Promise<T>): Promise<T | undefined> {
@@ -718,7 +754,11 @@ export class CodingScheduledWakes {
   }
 
   private taskReserved(taskId: string): boolean {
-    return this.workingTasks.has(taskId) || this.pendingForTask(taskId) !== undefined;
+    return (
+      this.workingTasks.has(taskId) ||
+      this.pending.has(taskId) ||
+      this.options.taskAdmissionPending?.(taskId) === true
+    );
   }
 
   private dueSchedules(
@@ -760,8 +800,16 @@ export class CodingScheduledWakes {
     workbenchSlot: number,
   ): { readonly due: DueSchedule; readonly workbench: ScheduledWakeWorkbench } | undefined {
     for (const due of schedules) {
+      // The wake already has a start line. Its retained copy cannot prove a second wait.
+      if (this.pending.has(due.taskId)) continue;
       const workbench = this.workbenchForTask(due.taskId);
       if (workbench?.workbenchSlot !== workbenchSlot) continue;
+      const block = workbench.host.blocked();
+      if (block === "shutting-down") return undefined;
+      if (block !== undefined) {
+        this.noteWait(due, "run-active");
+        continue;
+      }
       const wait = this.waitOf(due, workbench.host);
       if (wait === undefined) return { due, workbench };
       this.noteWait(due, wait);
@@ -885,7 +933,7 @@ export class CodingScheduledWakes {
         await this.recordMiss(taskId, schedule.id, started.runId);
       return;
     }
-    this.pending.set(workbench.workbenchSlot, {
+    this.pending.set(taskId, {
       workbench,
       taskId,
       scheduleId: schedule.id,
@@ -904,34 +952,33 @@ export class CodingScheduledWakes {
     });
   }
 
-  /** `true` once the previous wake is settled; `false` while its run has not left its entry yet. */
-  private async settlePending(store: RetainedSessionStore, pending: PendingWake): Promise<boolean> {
+  /** An unresolved retention can delay only a later wake of the same task. */
+  private async settlePending(store: RetainedSessionStore, pending: PendingWake): Promise<void> {
     const listed = listRetainedSchedules(store, pending.taskId);
     const elapsed = this.now() - pending.startedAtMs;
     // An entry retained no later than the wake started is the one the wake run checked out.
     if (listed === undefined || listed.retainedAtMs <= pending.startedAtMs) {
-      if (listed !== undefined && elapsed < RETAIN_WAIT_MS) return false;
-      this.pending.delete(pending.workbench.workbenchSlot);
+      if (listed !== undefined && elapsed < RETAIN_WAIT_MS) return;
+      this.pending.delete(pending.taskId);
       this.recordSettled(pending, "retain-lost");
       // Counted as a miss: a schedule whose wake never comes back would otherwise stay due and
       // start a wake every interval, without the pause that three misses bring.
       await this.recordMiss(pending.taskId, pending.scheduleId, pending.runId);
-      return true;
+      return;
     }
-    this.pending.delete(pending.workbench.workbenchSlot);
+    this.pending.delete(pending.taskId);
     const fired = firedSince(pending.runCountsBefore, listed.schedules);
     for (const id of fired.ids) this.misses.delete(scheduleStateKey(pending.taskId, id));
     if (!listed.schedules.some((candidate) => candidate.id === pending.scheduleId)) {
       this.misses.delete(scheduleStateKey(pending.taskId, pending.scheduleId));
       this.recordSettled(pending, "removed");
-      return true;
+      return;
     }
     if (fired.ids.has(pending.scheduleId)) {
       this.recordSettled(pending, "fired", { firedCount: fired.count });
-      return true;
+      return;
     }
     await this.recordMiss(pending.taskId, pending.scheduleId, pending.runId);
-    return true;
   }
 
   private recordSettled(
@@ -976,7 +1023,7 @@ export class CodingScheduledWakes {
   }
 
   /**
-   * Pauses a schedule after three misses, in the orchestrator's serial lane and never while its
+   * Pauses a schedule after three misses, under the task's ownership check and never while its
    * task's run holds the entry: a retain would otherwise overwrite the pause with the run's copy. A
    * pause that cannot be written now is retried at each look until it can.
    */
@@ -985,7 +1032,9 @@ export class CodingScheduledWakes {
     const key = scheduleStateKey(taskId, scheduleId);
     let result: ScheduleControlOutcome;
     try {
-      result = await this.serialForTask(taskId, (host) => this.pauseNow(taskId, scheduleId, host));
+      result = await this.withRetainedTask(taskId, (host) =>
+        this.pauseNow(taskId, scheduleId, host),
+      );
     } catch (error) {
       this.deferredPauses.set(key, deferred);
       recordScheduleControl(this.options.activityLog, {
@@ -1033,30 +1082,17 @@ export class CodingScheduledWakes {
   ): ScheduleControlOutcome {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
-    if (host.liveTaskId() === taskId) return { ok: false, reason: "run-active" };
+    if (host.liveTaskId() === taskId || this.options.taskAdmissionPending?.(taskId) === true)
+      return { ok: false, reason: "run-active" };
     return controlRetainedSchedule(store, taskId, scheduleId, "pause", this.now());
   }
 
-  private async applyDeferredPauses(workbenchSlot: number): Promise<void> {
-    const deferred = [...this.deferredPauses.values()].filter(
-      ({ taskId }) => this.workbenchForTask(taskId)?.workbenchSlot === workbenchSlot,
-    );
-    // One at a time through the serial lane: each pause rewrites one task's retained entry.
-    await deferred.reduce<Promise<void>>(
-      (previous, pause) => previous.then(() => this.retryDeferredPause(pause, workbenchSlot)),
-      Promise.resolve(),
-    );
-  }
-
-  private async retryDeferredPause(pause: DeferredPause, workbenchSlot: number): Promise<void> {
-    const key = scheduleStateKey(pause.taskId, pause.scheduleId);
-    if (
-      this.stopped ||
-      this.deferredPauses.get(key) !== pause ||
-      this.workbenchForTask(pause.taskId)?.workbenchSlot !== workbenchSlot
-    )
-      return;
-    await this.workForTask(pause.taskId, () => this.autoPause(pause));
+  private async applyDeferredPauses(): Promise<void> {
+    // Each pause rewrites one task's retained entry.
+    for (const pause of this.deferredPauses.values()) {
+      if (this.stopped) return;
+      await this.workForTask(pause.taskId, () => this.autoPause(pause));
+    }
   }
 
   /** The task's schedules as the Workbench shows them; the prompt never leaves the server. */
@@ -1183,7 +1219,7 @@ export class CodingScheduledWakes {
   ): Promise<ScheduleControlOutcome> {
     let outcome: ScheduleControlOutcome;
     try {
-      outcome = await this.serialForTask(taskId, (host) =>
+      outcome = await this.withRetainedTask(taskId, (host) =>
         this.controlNow(taskId, scheduleId, action, host),
       );
     } catch (error) {
@@ -1212,18 +1248,17 @@ export class CodingScheduledWakes {
     return outcome;
   }
 
-  private serialForTask(
+  private withRetainedTask(
     taskId: string,
     operation: (host: ScheduledWakeHost) => ScheduleControlOutcome,
   ): Promise<ScheduleControlOutcome> {
+    if (this.stopped) return Promise.resolve({ ok: false, reason: "unavailable" });
     const workbench = this.workbenchForTask(taskId, "control");
-    if (workbench === undefined) return Promise.resolve({ ok: false, reason: "not-found" });
-    return workbench.host.serial(() => {
-      const current = this.workbenchForTask(taskId, "control");
-      return current?.workbenchSlot === workbench.workbenchSlot
-        ? operation(current.host)
-        : { ok: false, reason: "run-active" };
-    });
+    if (workbench?.host.taskOwned(taskId) !== true)
+      return Promise.resolve({ ok: false, reason: "not-found" });
+    // The operation checks this task's live and admission claims and commits the retained entry
+    // synchronously. An unrelated Workbench's startup cannot delay it.
+    return Promise.resolve(operation(workbench.host));
   }
 
   private controlNow(
@@ -1234,7 +1269,6 @@ export class CodingScheduledWakes {
   ): ScheduleControlOutcome {
     const store = this.options.store();
     if (store === undefined) return { ok: false, reason: "unavailable" };
-    if (!host.taskOwned(taskId)) return { ok: false, reason: "not-found" };
     // A settled run held for undo keeps the session until that window closes: a later retain
     // would overwrite the change, so it waits for that, not for a run. A wake run stays pending
     // until a look settles it, which waits for that window too, so the hold is named first.
@@ -1243,7 +1277,7 @@ export class CodingScheduledWakes {
     if (live || this.taskReserved(taskId)) return { ok: false, reason: "run-active" };
     const outcome = controlRetainedSchedule(store, taskId, scheduleId, action, this.now());
     if (outcome.ok) {
-      // Clear any background pause while the retained write is still in the serial lane.
+      // Clear any background pause as part of the same retained mutation.
       const key = scheduleStateKey(taskId, scheduleId);
       this.misses.delete(key);
       this.waits.delete(key);

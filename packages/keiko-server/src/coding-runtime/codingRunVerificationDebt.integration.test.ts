@@ -1,7 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contracts";
+import type {
+  CodingWorkbenchRuntimeSnapshot,
+  WorkbenchDescriptionDraftReview,
+} from "@oscharko-dev/keiko-contracts";
 import { WORKBENCH_SLOT_HEADER } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -10,7 +14,7 @@ import {
 } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
 import { buildCspHeader } from "../csp.js";
-import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
+import { buildUiHandlerDeps, type BuildHandlerDepsOptions, type UiHandlerDeps } from "../deps.js";
 import { UI_HOST } from "../server.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
@@ -63,11 +67,13 @@ interface ActorRun {
 function fixtureRuntimeHost(
   register: (runId: string, complete: ActorRun["complete"]) => void,
   taskRefFor: (workspaceId: string) => string,
+  prepare?: () => Promise<void>,
 ): runtimeControl.CodingRuntimeHost {
   const pending = new Map<string, ActorRun["complete"]>();
   return {
     createManager: fixtureManager,
     launchResolver: {
+      ...(prepare === undefined ? {} : { prepare }),
       resolve: ({ workspaceId }) => ({
         taskRef: taskRefFor(workspaceId),
         treeBindingId: "fixture-tree",
@@ -113,6 +119,7 @@ function fixtureRuntimeHost(
 function observeProductionActors(
   runs: Map<string, ActorRun>,
   activityLog: BufferedServerLogSink,
+  prepare?: () => Promise<void>,
 ): () => void {
   const create = runtimeControl.createCodingRuntimeControlPlane;
   const spy = vi
@@ -129,6 +136,7 @@ function observeProductionActors(
           if (bound === undefined) throw new Error("The run did not have a bound workspace");
           return bound.instance.taskId;
         },
+        prepare,
       );
       const plane = create({ ...input, runtimeHost, activityLog });
       return plane;
@@ -148,7 +156,16 @@ interface VerificationScenario {
   readonly fork: (id: string, taskId: string) => Promise<Started>;
   readonly acknowledge: (runId: string) => Promise<CodingWorkbenchRuntimeSnapshot>;
   readonly read: (runId: string) => Promise<CodingWorkbenchRuntimeSnapshot>;
+  readonly startResponse: (id: string, slot: number) => Promise<Response>;
+  readonly selectBranch: (slot: number, branch: string) => void;
   readonly recoveryCarriedDebt: (runId: string) => boolean;
+  readonly hasLiveController: (runId: string) => boolean;
+  readonly recordVerifiedCommit: (runId: string) => void;
+  readonly reviewDraft: (
+    runId: string,
+    proposalId: string,
+    snapshotDigest: string,
+  ) => Promise<Response>;
   readonly predecessor: (runId: string) => string | undefined;
   readonly settle: (run: Started) => Promise<CodingWorkbenchRuntimeSnapshot>;
 }
@@ -167,13 +184,13 @@ function verificationScenario(
   activityLog: BufferedServerLogSink,
 ): VerificationScenario {
   const url = `http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime/runs`;
-  async function requestStart(
+  function postStart(
     endpoint: string,
     requestId: string,
     selection: VerificationStartSelection = {},
     slot = 0,
-  ): Promise<Started> {
-    const response = await browser.fetch(endpoint, {
+  ): Promise<Response> {
+    return browser.fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -188,6 +205,14 @@ function verificationScenario(
         ...selection,
       }),
     });
+  }
+  async function requestStart(
+    endpoint: string,
+    requestId: string,
+    selection: VerificationStartSelection = {},
+    slot = 0,
+  ): Promise<Started> {
+    const response = await postStart(endpoint, requestId, selection, slot);
     const snapshot = (await response.json()) as CodingWorkbenchRuntimeSnapshot;
     expect({ status: response.status, snapshot }).toMatchObject({
       status: 200,
@@ -205,6 +230,24 @@ function verificationScenario(
   };
   return {
     read,
+    hasLiveController: (runId) => deps.codingRunControlFor?.(runId) !== undefined,
+    recordVerifiedCommit: (runId): void => {
+      recordFixtureVerifiedCommit(deps, runId);
+    },
+    reviewDraft: (runId, proposalId, snapshotDigest): Promise<Response> => {
+      const query = new URLSearchParams({ proposalId, snapshotDigest });
+      return browser.fetch(`${url}/${runId}/description-draft?${query.toString()}`);
+    },
+    startResponse: (id, slot) => postStart(url, id, {}, slot),
+    selectBranch: (slot, branch): void => {
+      const view = slot === 0 ? deps : deps.workbenchSelection?.(slot);
+      const selected = view?.workspaceLifecycle?.selectLocal?.({
+        root,
+        branch,
+        requestedBy: "test",
+      });
+      expect(selected?.instance.taskBranch).toBe(branch);
+    },
     predecessor: (runId) => deps.codingRuntimeSnapshotStore?.get(runId)?.predecessorRunId,
     recoveryCarriedDebt: (runId) =>
       activityLog.events.some(
@@ -241,24 +284,26 @@ function verificationScenario(
 
 async function runThroughWorkbench(
   probe: (scenario: VerificationScenario) => Promise<void>,
+  localCheckout = false,
+  codingRuntimeDescriptionDispatcher?: BuildHandlerDepsOptions["codingRuntimeDescriptionDispatcher"],
+  prepare?: () => Promise<void>,
 ): Promise<void> {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "keiko-verification-handoff-")));
   const root = mkdtempSync(join(directory, "workspace-"));
   const actors = new Map<string, ActorRun>();
   const activityLog = createBufferedServerLogSink();
-  const restore = observeProductionActors(actors, activityLog);
+  const restore = observeProductionActors(actors, activityLog, prepare);
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     env: { PATH: process.env.PATH ?? "", KEIKO_PARALLEL_SESSION_LIMIT: "2" },
     evidenceDir: join(directory, "evidence"),
     uiDbPath: join(directory, "keiko-ui.db"),
     codingRuntimeServerPrincipal: () => "verification-fixture-operator",
+    codingRuntimeDescriptionDispatcher,
   });
   try {
     deps.store.createProject(root);
-    for (const view of [deps, deps.workbenchSelection?.(1)]) {
-      expect(view?.workspaceLifecycle?.selectFolder?.({ root, requestedBy: "test" })).toBeDefined();
-    }
+    selectFixtureWorkspace(deps, root, localCheckout);
     const browser = createPairedBrowserFixture();
     const { server, port } = await startUiTestServer({
       staticRoot: root,
@@ -284,6 +329,119 @@ async function runThroughWorkbench(
     await deps.dispose?.();
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+const draftRemote = "d".repeat(64);
+const draftBase = "1".repeat(40);
+const draftHead = "2".repeat(40);
+const draftSnapshot = "3".repeat(64);
+
+const retainedDraft = {
+  schemaVersion: "1",
+  proposalId: "fixture-draft-proposal",
+  expiresAt: "2099-01-01T00:00:00.000Z",
+  artifact: {
+    schemaVersion: "1",
+    renderingVersion: "1",
+    binding: {
+      repositoryId: "fixture-repository",
+      remoteDigest: draftRemote,
+      baseRef: "main",
+      headRef: "topic",
+      baseSha: draftBase,
+      headSha: draftHead,
+      mergeBaseSha: draftBase,
+      snapshotDigest: draftSnapshot,
+    },
+    language: "en",
+    outcome: "complete",
+    reason: "none",
+    coverage: {
+      snapshot: {
+        totalFiles: 0,
+        files: 0,
+        hunks: 0,
+        bytes: 0,
+        omittedFiles: 0,
+        omittedHunks: 0,
+        truncatedFiles: 0,
+        kinds: {
+          add: 0,
+          modify: 0,
+          delete: 0,
+          rename: 0,
+          copy: 0,
+          "mode-change": 0,
+          binary: 0,
+          submodule: 0,
+        },
+        omissions: [],
+      },
+      suppliedEvidenceCount: 0,
+      processedEvidenceCount: 0,
+      omittedEvidenceCount: 0,
+    },
+    candidate: { summary: [], keyChanges: [], risks: [], reviewerFocus: [] },
+    markdown: "## Retained fixture draft",
+    artifactDigest: "4".repeat(64),
+  },
+} as const satisfies WorkbenchDescriptionDraftReview;
+
+function recordFixtureVerifiedCommit(deps: UiHandlerDeps, runId: string): void {
+  const store = deps.codingRuntimeSnapshotStore;
+  const run = store?.get(runId);
+  if (store === undefined || run === undefined) throw new Error("Expected the fixture run");
+  store.recordVerifiedCommit({
+    schemaVersion: "1",
+    status: "succeeded",
+    reason: "completed",
+    recordedAt: run.updatedAt,
+    proposalId: "fixture-commit-proposal",
+    runId,
+    envelopeDigest: "6".repeat(64),
+    runtimeAuthorityDigest: run.authorityDigest,
+    workspaceDigest: run.workspaceDigest,
+    repositoryDigest: draftRemote,
+    baseSha: draftBase,
+    parentSha: draftBase,
+    stagedTreeDigest: "7".repeat(64),
+    committedTreeDigest: "7".repeat(64),
+    verificationEvidenceId: "fixture-verification-evidence",
+    messageDigest: "8".repeat(64),
+    headSha: draftHead,
+  });
+}
+
+function selectFixtureWorkspace(deps: UiHandlerDeps, root: string, localCheckout: boolean): void {
+  if (localCheckout) initializeCheckout(root);
+  for (const view of [deps, deps.workbenchSelection?.(1)]) {
+    const lifecycle = view?.workspaceLifecycle;
+    const selected = localCheckout
+      ? lifecycle?.selectLocal?.({ root, branch: "main", requestedBy: "test" })
+      : lifecycle?.selectFolder?.({ root, requestedBy: "test" });
+    expect(selected).toBeDefined();
+  }
+}
+
+function initializeCheckout(root: string): void {
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Keiko Test",
+      "-c",
+      "user.email=test@example.invalid",
+      "commit",
+      "-q",
+      "--no-gpg-sign",
+      "--allow-empty",
+      "-m",
+      "Fixture",
+    ],
+    { cwd: root },
+  );
+  execFileSync("git", ["branch", "topic"], { cwd: root });
 }
 
 async function leaveUncheckedEdit(
@@ -320,7 +478,7 @@ async function verify(run: Started, status: "passed" | "failed"): Promise<void> 
   });
 }
 
-async function requireRecovery(scenario: VerificationScenario, run: Started): Promise<void> {
+async function enterRecovery(scenario: VerificationScenario, run: Started): Promise<void> {
   const result = await run.actor.ingest({
     schemaVersion: "1",
     eventId: `recovery-${run.runId}`,
@@ -334,12 +492,73 @@ async function requireRecovery(scenario: VerificationScenario, run: Started): Pr
     runId: run.runId,
     state: "recovery-required",
   });
+}
+
+async function requireRecovery(scenario: VerificationScenario, run: Started): Promise<void> {
+  await enterRecovery(scenario, run);
   expect(await scenario.acknowledge(run.runId)).toMatchObject({
     runId: run.runId,
     state: "recovery-required",
     recoveryAcknowledged: true,
   });
 }
+
+describe("checkout admission across Workbench selections", () => {
+  it("keeps a Local branch stable during another Workbench's pre-durable admission", async () => {
+    const entered = deferred<undefined>();
+    const resume = deferred<undefined>();
+    await runThroughWorkbench(
+      async (scenario) => {
+        const start = scenario.startResponse("pre-durable-checkout-owner", 0);
+        await entered.promise;
+        try {
+          expect(() => {
+            scenario.selectBranch(1, "topic");
+          }).toThrow(expect.objectContaining({ code: "RUN_ACTIVE" }));
+        } finally {
+          resume.resolve(undefined);
+          await start;
+        }
+        expect((await start).status).toBe(200);
+      },
+      true,
+      undefined,
+      () => {
+        entered.resolve(undefined);
+        return resume.promise;
+      },
+    );
+  });
+
+  it("refuses a stale Local selection after a peer switches its checkout", async () => {
+    await runThroughWorkbench(async (scenario) => {
+      scenario.selectBranch(1, "topic");
+      const refused = await scenario.startResponse("stale-main", 0);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        error: { code: "CODING_RUNTIME_WORKSPACE_SELECTION_MISMATCH" },
+      });
+      scenario.selectBranch(0, "topic");
+      const run = await scenario.start("selected-topic");
+      expect(await scenario.settle(run)).toMatchObject({ state: "succeeded" });
+    }, true);
+  });
+
+  it("keeps a peer recovery's checkout closed to an unrelated task until acknowledgement", async () => {
+    await runThroughWorkbench(async (scenario) => {
+      const interrupted = await scenario.start("recovery-peer", undefined, 1);
+      await enterRecovery(scenario, interrupted);
+      const refused = await scenario.startResponse("unrelated-task", 0);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        error: { code: "CODING_RUNTIME_ACTIVE_RUN_CONFLICT" },
+      });
+      await scenario.acknowledge(interrupted.runId);
+      const run = await scenario.start("unrelated-after-acknowledgement");
+      expect(await scenario.settle(run)).toMatchObject({ state: "succeeded" });
+    }, true);
+  });
+});
 
 const recoveryChecks = [
   ["continues a task with its unpaid recovery debt", false, "start", "failed"],
@@ -392,6 +611,74 @@ const ownEditRecoveryChecks = [
 ] as const;
 
 describe("verification debt across Workbench run actors", () => {
+  it("releases a reaped run's controller while its settled snapshot remains addressable", async () => {
+    await runThroughWorkbench(async (scenario) => {
+      const run = await scenario.start("controller-lifetime");
+      expect(scenario.hasLiveController(run.runId)).toBe(true);
+      const settled = await scenario.settle(run);
+
+      expect(scenario.hasLiveController(run.runId)).toBe(false);
+      expect(await scenario.read(run.runId)).toEqual(settled);
+    });
+  });
+
+  it("releases sequential controllers and keeps a retained draft readable", async () => {
+    const generated = deferred<undefined>();
+    const entered = deferred<undefined>();
+    const knownProposal = (id: string, digest: string): boolean =>
+      id === retainedDraft.proposalId && digest === draftSnapshot;
+    await runThroughWorkbench(
+      async (scenario) => {
+        const first = await scenario.start("draft-controller");
+        scenario.recordVerifiedCommit(first.runId);
+        const settled = await scenario.settle(first);
+        await entered.promise;
+        expect(scenario.hasLiveController(first.runId)).toBe(true);
+
+        for (let index = 0; index < 17; index += 1) {
+          const peer = await scenario.start(`controller-peer-${String(index)}`);
+          expect(scenario.hasLiveController(peer.runId)).toBe(true);
+          await scenario.settle(peer);
+          expect(scenario.hasLiveController(peer.runId)).toBe(false);
+        }
+        generated.resolve(undefined);
+        await vi.waitFor(() => {
+          expect(scenario.hasLiveController(first.runId)).toBe(false);
+        });
+        expect(await scenario.read(first.runId)).toMatchObject({
+          conversationId: settled.conversationId,
+          agent: settled.agent,
+          descriptionStatus: { state: "current", proposalId: retainedDraft.proposalId },
+        });
+        const draft = await scenario.reviewDraft(
+          first.runId,
+          retainedDraft.proposalId,
+          draftSnapshot,
+        );
+        expect(draft.status).toBe(200);
+        expect(await draft.json()).toEqual({ outcome: "draft", draft: retainedDraft });
+      },
+      false,
+      {
+        generate: async (scope) => {
+          entered.resolve(undefined);
+          expect(scope.acceptedMode).toBe("supervised-coding");
+          await generated.promise;
+          return {
+            reason: "generated",
+            snapshotDigest: draftSnapshot,
+            draftDigest: retainedDraft.artifact.artifactDigest,
+            artifactOutcome: "complete",
+            proposalId: retainedDraft.proposalId,
+          };
+        },
+        hasProposal: (_scope, id, digest) => knownProposal(id, digest),
+        reviewDraft: (_scope, id, digest) =>
+          knownProposal(id, digest) ? retainedDraft : undefined,
+      },
+    );
+  });
+
   it.each(ownEditRecoveryChecks)(
     "settles %s after the interrupted run's own edit (predecessor verified: %s, successor check: %s)",
     async (next, predecessorVerified, successorCheck) => {

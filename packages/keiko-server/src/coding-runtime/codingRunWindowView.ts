@@ -2,6 +2,7 @@ import type { CodingWorkbenchRuntimeSnapshot } from "@oscharko-dev/keiko-contrac
 import {
   CodingRunAdmissionWindow,
   type CodingRunAdmissionActor,
+  type QueuedCodingRunCancellation,
 } from "./codingRunAdmissionWindow.js";
 import type { CodingRunOperations, CodingWorkbenchRuntimeControl } from "./codingRunHost.js";
 import type { CodingSafeActivityProjection } from "./codingSafeActivityProjection.js";
@@ -12,6 +13,7 @@ import {
 } from "./codingRuntimeOrchestrator.js";
 import { codingRuntimeIdleSnapshot } from "./codingRuntimeOrchestratorState.js";
 import type {
+  CodingRuntimeAdmissionAuthority,
   CodingRuntimeOrchestratorResult,
   CodingRuntimeStartResult,
 } from "./codingRuntimeOrchestratorTypes.js";
@@ -54,13 +56,11 @@ export function createCodingRunWindowView(input: CodingRunWindowViewInput): Codi
     projection: input.projection,
     close: () => window.close(),
     withRepositoryRemoval: (owns, next, correlationId) =>
-      window.serial(
-        () => window.current()?.withRepositoryRemoval(owns, next, correlationId) ?? next(),
-      ),
+      window.current()?.withRepositoryRemoval(owns, next, correlationId) ?? Promise.resolve(next()),
   };
 }
 
-/** Hold the windows in their stable order around one repository write. */
+/** Let related actors guard one repository write in stable order. */
 export function removeRepositoryThroughRunWindows<T>(
   windows: readonly Pick<CodingRunWindowView, "withRepositoryRemoval">[],
   owns: (projectPath: string) => boolean,
@@ -122,28 +122,64 @@ type WindowOperation =
   | "retry"
   | "status";
 
+function queuedAdmissionCancellation(
+  abandoned: AbortSignal | undefined,
+  authority: CodingRuntimeAdmissionAuthority | undefined,
+): QueuedCodingRunCancellation<CodingRuntimeStartResult> | undefined {
+  const signal =
+    authority === undefined || abandoned === undefined
+      ? (abandoned ?? authority?.signal)
+      : AbortSignal.any([abandoned, authority.signal]);
+  return signal === undefined
+    ? undefined
+    : {
+        signal,
+        result: () =>
+          abandoned?.aborted === true
+            ? { ...CLOSED_START, startAbandoned: true }
+            : { ok: false, failureCode: "authority-resolution-failed" },
+      };
+}
+
+function interactiveWindowStarts(
+  window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
+): Pick<CodingRunOperations, "start" | "retry"> {
+  return {
+    start: (body, correlationId, abandoned, authority) =>
+      window.admit<CodingRuntimeStartResult>(
+        CLOSED_START,
+        async (actor, previous) => {
+          if (abandoned?.aborted === true || authority?.isCurrent() === false)
+            return actor.start(body, correlationId, abandoned, authority);
+          if (!(await preparePrecedingActor(previous))) return CONFLICTING_START;
+          return actor.start(body, correlationId, abandoned, authority);
+        },
+        queuedAdmissionCancellation(abandoned, authority),
+      ),
+    retry: (runId, body, correlationId, abandoned, authority) =>
+      window.admit<CodingRuntimeStartResult>(
+        CLOSED_START,
+        (actor, previous) =>
+          actor.retry(runId, body, correlationId, abandoned, authority, () =>
+            preparePrecedingActor(previous),
+          ),
+        queuedAdmissionCancellation(abandoned, authority),
+      ),
+  };
+}
+
 function scopedWorkbenchControl(
   input: CodingRunWindowViewInput,
   window: CodingRunAdmissionWindow<CodingRuntimeOrchestrator>,
 ): CodingWorkbenchRuntimeControl {
   const view: Pick<CodingWorkbenchRuntimeControl, WindowOperation> = {
-    start: (body, correlationId, abandoned) =>
-      window.admit<CodingRuntimeStartResult>(CLOSED_START, async (actor, previous) => {
-        if (abandoned?.aborted === true) return actor.start(body, correlationId, abandoned);
-        if (!(await preparePrecedingActor(previous))) return CONFLICTING_START;
-        return actor.start(body, correlationId, abandoned);
-      }),
-    retry: (runId, body, correlationId, abandoned) =>
-      window.admit<CodingRuntimeStartResult>(CLOSED_START, (actor, previous) =>
-        actor.retry(runId, body, correlationId, abandoned, () => preparePrecedingActor(previous)),
-      ),
-    status: () => readViewStatus(input, window.current()),
+    ...interactiveWindowStarts(window),
+    status: (observation) =>
+      input.fallback.withStartupMemoryWait(readViewStatus(input, window.current()), observation),
     getHistory: () => input.fallback.getHistory(),
     pruneRetainedSessions: () => input.fallback.pruneRetainedSessions(),
     removeRepository: (owns, commit, correlationId) =>
-      window.serial(() =>
-        (window.current() ?? input.fallback).removeRepository(owns, commit, correlationId),
-      ),
+      (window.current() ?? input.fallback).removeRepository(owns, commit, correlationId),
     shutdown: async (correlationId) => {
       const results = await shutdownCodingRunActors(window.close(), correlationId);
       return (
@@ -240,6 +276,5 @@ function scheduledWindowControl(
           return Promise.resolve(CLOSED_WAKE);
         return actor.scheduledWakeHost().start(plan);
       }),
-    serial: (work) => window.serial(work),
   };
 }

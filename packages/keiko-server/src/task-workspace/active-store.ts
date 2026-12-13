@@ -35,6 +35,8 @@ export interface ActiveWorkspacePointerStore {
   }) => ActiveWorkspacePointer;
   /** Delete the singleton row → unbound mode. Idempotent. */
   readonly clear: () => void;
+  /** A shared Local checkout changed branch. Peers must establish a new selection. */
+  readonly clearPeerSelections?: ((workspaceId: string) => void) | undefined;
 }
 
 interface PointerRow {
@@ -78,6 +80,7 @@ export const MAX_WORKSPACE_POINTER_SLOT = 15;
 
 const SQL_SLOT_GET = `SELECT workspace_id, set_by, set_at, updated_at FROM task_workspace_slot_pointer WHERE slot = ?`;
 const SQL_SLOT_CLEAR = `DELETE FROM task_workspace_slot_pointer WHERE slot = ?`;
+const SQL_CLEAR_PEER_SLOTS = `DELETE FROM task_workspace_slot_pointer WHERE workspace_id = ? AND slot <> ?`;
 const SQL_SLOT_SET = `
 INSERT INTO task_workspace_slot_pointer (slot, workspace_id, set_by, set_at, updated_at)
 VALUES (?, ?, ?, ?, ?)
@@ -114,6 +117,10 @@ function buildSlotPointerStore(db: DatabaseSync, slot: number): ActiveWorkspaceP
     clear: (): void => {
       db.prepare(SQL_SLOT_CLEAR).run(slot);
     },
+    clearPeerSelections: (workspaceId): void => {
+      db.prepare(`${SQL_CLEAR} AND workspace_id = ?`).run(workspaceId);
+      db.prepare(SQL_CLEAR_PEER_SLOTS).run(workspaceId, slot);
+    },
   };
 }
 
@@ -144,6 +151,9 @@ export function buildActiveWorkspacePointerStoreOverDatabase(
     },
     clear: (): void => {
       db.prepare(SQL_CLEAR).run();
+    },
+    clearPeerSelections: (workspaceId): void => {
+      db.prepare(SQL_CLEAR_PEER_SLOTS).run(workspaceId, 0);
     },
   };
 }

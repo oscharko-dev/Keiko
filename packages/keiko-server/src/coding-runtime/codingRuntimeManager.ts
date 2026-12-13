@@ -21,6 +21,7 @@ import {
   CODING_WORKBENCH_APPROVAL_REVIEW_MAX_PATHS,
   validateCodingWorkbenchRuntimeApprovalReviewChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
+import type { CodingWorkbenchStartupMemoryWaitReason } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   CODING_WORKBENCH_SCHEMA_VERSION,
   decideCodingWorkbenchActionForMode,
@@ -171,6 +172,18 @@ export type CodingRuntimeFailureCode =
 export type CodingRuntimeStatus =
   "ready" | "recovery-required" | "restart-denied" | "starting" | "stopped" | "stopping";
 
+/** An interactive approval remains current through admission, independently of the connection. */
+export interface CodingRuntimeAdmissionAuthority {
+  readonly ownerId?: string | undefined;
+  readonly signal: AbortSignal;
+  readonly isCurrent: () => boolean;
+}
+
+export interface CodingRuntimeStartupObservation {
+  readonly ownerId: string;
+  readonly requestId: string;
+}
+
 export interface CodingRuntimeLaunchRequest {
   readonly runId: string;
   /** Opaque backend-owned 128-bit process-tree recovery identity (32 lowercase hex chars). */
@@ -194,6 +207,8 @@ export interface CodingRuntimeLaunchRequest {
   readonly shutdownTimeoutMs: number;
   readonly startTimeoutMs: number;
   readonly signal?: AbortSignal | undefined;
+  readonly startupAuthority?: CodingRuntimeAdmissionAuthority | undefined;
+  readonly startupObservation?: CodingRuntimeStartupObservation | undefined;
   readonly confinement?: RuntimeQualificationIdentity | undefined;
 }
 
@@ -599,7 +614,14 @@ function mergedExitStatus(
 
 export interface CodingRuntimeManager {
   /** Reserves startup capacity for a minted replacement before it becomes durable. */
-  reserveStartup?(runId: string, signal: AbortSignal): Promise<boolean>;
+  reserveStartup?(
+    runId: string,
+    signal: AbortSignal,
+    observation?: CodingRuntimeStartupObservation,
+  ): Promise<boolean>;
+  startupMemoryWait?(
+    observation: CodingRuntimeStartupObservation,
+  ): CodingWorkbenchStartupMemoryWaitReason | undefined;
   start(
     request: CodingRuntimeLaunchRequest,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult>;
@@ -876,11 +898,12 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   public constructor(private readonly deps: NormalizedCodingRuntimeManagerDeps) {}
 
   public start(
-    request: CodingRuntimeLaunchRequest,
+    input: CodingRuntimeLaunchRequest,
   ): CodingRuntimeStartResult | Promise<CodingRuntimeStartResult> {
     if (this.active !== undefined && this.active.status !== "stopped") {
       return failure("runtime-already-running", true);
     }
+    const request = launchWithAuthoritySignal(input);
     const cancelled = cancellationFailure(request, this.deps);
     if (cancelled !== undefined) return cancelled;
     const adapter = validateAdapterSelection(request);
@@ -2159,7 +2182,10 @@ function runtimeSpawnEligibilityFailure(
   deadline: number | undefined,
 ): FailureResult | undefined {
   try {
-    if (deps.canSpawnRuntime?.(request) === false)
+    if (
+      deps.canSpawnRuntime?.(request) === false ||
+      request.startupAuthority?.isCurrent() === false
+    )
       return failure("authority-resolution-failed", false);
   } catch (error) {
     emitServerDiagnostic(deps.diagnostics, {
@@ -2177,6 +2203,20 @@ function runtimeSpawnEligibilityFailure(
   return deadline !== undefined && deps.now() >= deadline
     ? failure("start-timeout", true)
     : undefined;
+}
+
+function launchWithAuthoritySignal(
+  request: CodingRuntimeLaunchRequest,
+): CodingRuntimeLaunchRequest {
+  const { startupAuthority, signal } = request;
+  if (startupAuthority === undefined) return request;
+  return {
+    ...request,
+    signal:
+      signal === undefined
+        ? startupAuthority.signal
+        : AbortSignal.any([signal, startupAuthority.signal]),
+  };
 }
 
 async function portableAvailabilityFailureAsync(

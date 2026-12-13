@@ -67,6 +67,7 @@ export interface CodingRuntimeDescriptionJobStore {
   ) => WorkbenchDescriptionDispatchDecision;
   /** Holds cancellation for the exact currently dispatched revision. */
   readonly claimDispatch: (runId: string, revision: number) => DescriptionDispatchLease | undefined;
+  readonly hasLiveDispatch: (runId: string) => boolean;
   /** Removes the description job after snapshot retention and cancels its live attempt, if any. */
   readonly pruneRun: (runId: string) => number | undefined;
   /** Startup sweep for a job store that owns the same database as the process run ledger. */
@@ -510,6 +511,7 @@ export function createCodingRuntimeDescriptionJobStore(
     },
     claimDispatch: (runId, revision): DescriptionDispatchLease | undefined =>
       claimDispatch(statements, live, runId, revision),
+    hasLiveDispatch: (runId) => live.has(runId),
     pruneRun: (runId): number | undefined => {
       const removed = statements.pruneOrphan.get(runId) as
         Pick<Row, "revision" | "generation_version"> | undefined;

@@ -282,6 +282,8 @@ export interface CodingRuntimeRunStore extends CodingRuntimeSnapshotStore {
   readonly workbenchSlotOf: (runId: string) => number | undefined;
   /** Tests all nonterminal runs that still hold this physical checkout. */
   readonly hasBlockingWorkspaceRun: (workspaceDigest: string, exceptRunId?: string) => boolean;
+  /** Healthy parallel runs can share a checkout, but an unacknowledged recovery holds it. */
+  readonly hasUnacknowledgedWorkspaceRecovery: (workspaceDigest: string) => boolean;
   /** Retains the Workbench's status and admission semantics using the same ledger. */
   readonly forWorkbench: (workbenchSlot: number) => CodingRuntimeSnapshotStore;
 }
@@ -376,6 +378,7 @@ export function createCodingRuntimeRunStore(
     SELECT 1 FROM coding_runtime_snapshots
     WHERE terminal_at IS NULL AND workspace_digest = ? AND run_id IS NOT ?
       AND (state <> 'recovery-required' OR recovery_acknowledged_at IS NULL)
+      AND (? = 0 OR state = 'recovery-required')
     LIMIT 1
   `);
   const listAll = db.prepare(
@@ -553,7 +556,9 @@ export function createCodingRuntimeRunStore(
     workbenchSlotOf: (runId): number | undefined =>
       (slotOf.get(runId) as { workbench_slot: number } | undefined)?.workbench_slot,
     hasBlockingWorkspaceRun: (workspaceDigest, exceptRunId): boolean =>
-      blockingWorkspaceRun.get(workspaceDigest, exceptRunId ?? null) !== undefined,
+      blockingWorkspaceRun.get(workspaceDigest, exceptRunId ?? null, 0) !== undefined,
+    hasUnacknowledgedWorkspaceRecovery: (workspaceDigest): boolean =>
+      blockingWorkspaceRun.get(workspaceDigest, null, 1) !== undefined,
     listRecentActive: (limit = 100): readonly CodingRuntimeSnapshot[] =>
       rows(listActive.all(null, null, assertLimit(limit)) as unknown as Row[]),
     listAll: (limit = 100): readonly CodingRuntimeSnapshot[] =>

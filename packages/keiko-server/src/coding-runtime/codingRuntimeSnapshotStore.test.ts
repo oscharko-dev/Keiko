@@ -1189,6 +1189,24 @@ describe("workbench slots", () => {
 });
 
 describe("run ledger", () => {
+  it("guards the exact checkout for a legacy recovery in a retired Workbench", () => {
+    using db = new DatabaseSync(":memory:");
+    runMigrations(db);
+    const ledger = createCodingRuntimeRunStore(db);
+    const otherDigest = "b".repeat(64);
+    const old = ledger.forWorkbench(15);
+    old.create(snapshot("run-legacy"));
+    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(false);
+
+    expect(ledger.markNonterminalRecoveryRequired(at)).toEqual(["run-legacy"]);
+    expect(old.get("run-legacy")?.workspaceId).toBeUndefined();
+    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(true);
+    expect(ledger.hasUnacknowledgedWorkspaceRecovery(otherDigest)).toBe(false);
+
+    old.acknowledgeRecovery("run-legacy", at);
+    expect(ledger.hasUnacknowledgedWorkspaceRecovery(digest)).toBe(false);
+  });
+
   it("recovers every occupied Workbench, even when its slot is no longer offered", () => {
     using db = new DatabaseSync(":memory:");
     runMigrations(db);

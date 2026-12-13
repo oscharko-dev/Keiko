@@ -216,6 +216,8 @@ export interface CodingRuntimeControlPlaneInput {
   readonly verificationDebt?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["verificationDebt"];
+  readonly settledFacts?: Parameters<typeof createCodingRuntimeOrchestrator>[0]["settledFacts"];
+  readonly retireRunControl?: ((runId: string) => void) | undefined;
   /** The server's native session continuity service, shared with the runtime host. */
   readonly sessionContinuity?: CodingSessionContinuity | undefined;
   readonly issueIntake?: CodingRuntimeIssueIntake | undefined;
@@ -380,11 +382,11 @@ function sweepOrphanedRunState(input: CodingRuntimeControlPlaneInput): void {
   });
 }
 
-function taskContinuityDependencies(
+function runContinuityDependencies(
   input: CodingRuntimeControlPlaneInput,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "history" | "sessionContinuity" | "verificationDebt"
+  "history" | "sessionContinuity" | "verificationDebt" | "settledFacts" | "retireRunControl"
 > {
   return {
     history:
@@ -393,6 +395,8 @@ function taskContinuityDependencies(
         : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog),
     sessionContinuity: input.sessionContinuity,
     verificationDebt: input.verificationDebt,
+    settledFacts: input.settledFacts,
+    retireRunControl: input.retireRunControl,
   };
 }
 
@@ -420,7 +424,7 @@ function createControlPlaneOrchestrator(
   launchResolver: CodingRuntimeLaunchResolver,
 ): CodingRuntimeOrchestrator {
   return createCodingRuntimeOrchestrator({
-    ...taskContinuityDependencies(input),
+    ...runContinuityDependencies(input),
     issueIntake: input.issueIntake,
     deploymentCeiling: input.deploymentCeiling,
     manager,

@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as runtimeControl from "./coding-runtime/codingRuntimeControlPlane.js";
 import { CodingRunAdmissionWindow } from "./coding-runtime/codingRunAdmissionWindow.js";
+import type { CodingRuntimeManager } from "./coding-runtime/codingRuntimeManager.js";
+import type { CodingRuntimeTaskOutcome } from "./coding-runtime/productionCodingRuntimeHost.js";
 import {
   PARALLEL_SESSION_LIMIT_ENV,
   WORKBENCH_SLOT_HEADER,
@@ -57,11 +59,13 @@ function compose(
   env: Record<string, string>,
   injectedStore = false,
   uiDbPath = join(tmp("ui-workbench-slots-"), "keiko-ui.db"),
+  activityLog?: UiHandlerDeps["activityLog"],
 ): UiHandlerDeps {
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir: tmp("ev-workbench-slots-"),
     env,
+    activityLog,
     ...(injectedStore ? { store: createInMemoryUiStore() } : { uiDbPath }),
   });
   open.push(deps);
@@ -211,6 +215,7 @@ async function seedRetiredLocalRun(
   uiDbPath: string,
   roots: readonly [protectedCheckout: string, unrelatedCheckout: string],
   retainWorkspaceId: boolean,
+  retainHistory = false,
 ): Promise<string | undefined> {
   const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "5" };
   const initial = compose(env, false, uiDbPath);
@@ -220,8 +225,27 @@ async function seedRetiredLocalRun(
     initial.store.createProject(root);
   }
   const workspaceId = seedRetiredLocalSnapshot(initial, roots[0], retainWorkspaceId);
+  if (retainHistory) seedLegacyRemovalHistory(initial, roots[0]);
   await initial.dispose?.();
   return workspaceId;
+}
+
+function seedLegacyRemovalHistory(deps: UiHandlerDeps, root: string): void {
+  const instance = workbenchLifecycle(deps, 4).getActive()?.instance;
+  const history = deps.store.codingHistory;
+  if (instance === undefined || history === undefined)
+    throw new Error("Missing Local history fixture");
+  history.begin({
+    projectPath: root,
+    title: "Recover the interrupted Local task",
+    modelId: "coding",
+    workspaceId: instance.workspaceId,
+    taskId: instance.taskId,
+    branch: instance.taskBranch,
+    operatorDigest: createHash("sha256").update(TEST_OPERATOR).digest("hex"),
+    runId: RETIRED_LOCAL_RUN,
+    intent: "Continue the selected task",
+  });
 }
 
 function seedRetiredLocalSnapshot(
@@ -250,25 +274,82 @@ function localBranch(root: string): string {
   return execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" }).trim();
 }
 
-async function withRetiredLocalRun(
+interface RetiredLocalProbe {
+  readonly root: string;
+  readonly unrelated: string;
+  readonly select: (checkout: string, branch: string) => Promise<Response>;
+  readonly acknowledge: () => Promise<Response>;
+  readonly remove: (checkout: string) => Promise<Response>;
+  readonly historyPresent: () => boolean;
+}
+
+async function restartRetiredLocalRun(
+  state: string,
   retainWorkspaceId: boolean,
-  probe: (scenario: {
-    readonly root: string;
-    readonly unrelated: string;
-    readonly select: (checkout: string, branch: string) => Promise<Response>;
-    readonly acknowledge: () => Promise<Response>;
-  }) => Promise<void>,
-): Promise<void> {
-  const state = tmp("keiko-local-recovery-");
+  retainHistory: boolean,
+  activityLog: UiHandlerDeps["activityLog"],
+): Promise<{ root: string; unrelated: string; restarted: UiHandlerDeps }> {
   const uiDbPath = join(state, "keiko-ui.db");
   const root = join(state, "protected");
   const unrelated = join(state, "unrelated");
-  const workspaceId = await seedRetiredLocalRun(uiDbPath, [root, unrelated], retainWorkspaceId);
+  const workspaceId = await seedRetiredLocalRun(
+    uiDbPath,
+    [root, unrelated],
+    retainWorkspaceId,
+    retainHistory,
+  );
   const env = { PATH: process.env.PATH ?? "", [PARALLEL_SESSION_LIMIT_ENV]: "1" };
-  const restarted = compose(env, false, uiDbPath);
+  const restarted = compose(env, false, uiDbPath, activityLog);
   expect(restarted.workbenchSelection).toBeUndefined();
   expect(restarted.codingRuntimeSnapshotStore?.get(RETIRED_LOCAL_RUN)?.workspaceId).toBe(
     workspaceId,
+  );
+  return { root, unrelated, restarted };
+}
+
+function retiredLocalActions(
+  state: { root: string; unrelated: string; restarted: UiHandlerDeps },
+  base: string,
+  run: string,
+  browser: ReturnType<typeof createPairedBrowserFixture>,
+): RetiredLocalProbe {
+  const headers = { "Content-Type": "application/json", "X-Keiko-CSRF": "1" };
+  const post = (url: string, body: unknown): Promise<Response> =>
+    browser.fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+  return {
+    root: state.root,
+    unrelated: state.unrelated,
+    select: (checkout, branch) =>
+      post(`${base}/api/task-workspaces/local`, {
+        root: checkout,
+        branch,
+        requestedBy: TEST_OPERATOR,
+      }),
+    acknowledge: () =>
+      post(`${run}/recovery-ack`, { requestId: RETIRED_LOCAL_RUN, acknowledged: true }),
+    remove: (checkout): Promise<Response> => {
+      const url = new URL("/api/projects", base);
+      url.searchParams.set("path", checkout);
+      url.searchParams.set("removeCodingHistory", "true");
+      return browser.fetch(url.href, { method: "DELETE", headers });
+    },
+    historyPresent: () =>
+      state.restarted.store.codingHistory?.forRun(RETIRED_LOCAL_RUN) !== undefined,
+  };
+}
+
+async function withRetiredLocalRun(
+  retainWorkspaceId: boolean,
+  probe: (scenario: RetiredLocalProbe) => Promise<void>,
+  retainHistory = false,
+  activityLog?: UiHandlerDeps["activityLog"],
+): Promise<void> {
+  const state = tmp("keiko-local-recovery-");
+  const fixture = await restartRetiredLocalRun(
+    state,
+    retainWorkspaceId,
+    retainHistory,
+    activityLog,
   );
   const browser = createPairedBrowserFixture();
   const staticRoot = join(state, "static");
@@ -276,16 +357,10 @@ async function withRetiredLocalRun(
   const { server, port } = await startUiTestServer({
     staticRoot,
     csp: buildCspHeader([]),
-    handlerDeps: { ...restarted, codingAppSessionChannel: browser.channel },
+    handlerDeps: { ...fixture.restarted, codingAppSessionChannel: browser.channel },
   });
   const base = `http://${UI_HOST}:${String(port)}`;
   const run = `${base}/api/coding-workbench/runtime/runs/${RETIRED_LOCAL_RUN}`;
-  const post = (url: string, body: unknown): Promise<Response> =>
-    browser.fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
-      body: JSON.stringify(body),
-    });
   try {
     const recovery = await browser.fetch(run);
     expect(recovery.status).toBe(200);
@@ -293,18 +368,7 @@ async function withRetiredLocalRun(
       runId: RETIRED_LOCAL_RUN,
       state: "recovery-required",
     });
-    await probe({
-      root,
-      unrelated,
-      select: (checkout, branch): Promise<Response> =>
-        post(`${base}/api/task-workspaces/local`, {
-          root: checkout,
-          branch,
-          requestedBy: TEST_OPERATOR,
-        }),
-      acknowledge: (): Promise<Response> =>
-        post(`${run}/recovery-ack`, { requestId: RETIRED_LOCAL_RUN, acknowledged: true }),
-    });
+    await probe(retiredLocalActions(fixture, base, run, browser));
   } finally {
     await closeUiTestServer(server);
     await disposeComposedWorkbenches();
@@ -320,6 +384,129 @@ function removeFixtureProject(deps: UiHandlerDeps, root: string): Promise<RouteR
     { req, res: mockResponse().res, params: {}, url, correlationId: "workbench-removal" },
     deps,
   );
+}
+
+function fixtureRepositoryManager(): CodingRuntimeManager {
+  const unused = (): never => {
+    throw new Error("Unexpected operation in the repository removal fixture");
+  };
+  return {
+    start: ({ runId }) => ({ ok: true, runId, status: "ready" }),
+    stop: () => Promise.resolve({ ok: true, status: "stopped" }),
+    health: () => ({ status: "stopped" }),
+    result: () => undefined,
+    pendingApprovalReview: () => undefined,
+    issueApproval: unused,
+    pause: unused,
+    resume: unused,
+    takeover: unused,
+    reconcile: unused,
+  };
+}
+
+function installRepositoryRuntime(
+  heldRoot: string,
+  entered: () => void,
+  releaseLaunch: Promise<undefined>,
+): () => void {
+  const create = runtimeControl.createCodingRuntimeControlPlane;
+  const spy = vi
+    .spyOn(runtimeControl, "createCodingRuntimeControlPlane")
+    .mockImplementation((input) =>
+      create({
+        ...input,
+        runtimeHost: repositoryRuntimeHost(input, heldRoot, entered, releaseLaunch),
+      }),
+    );
+  return (): void => {
+    spy.mockRestore();
+  };
+}
+
+function observeQueuedWorkbench(queued: () => void): () => void {
+  const serial = Object.getOwnPropertyDescriptor(CodingRunAdmissionWindow.prototype, "serial")
+    ?.value as CodingRunAdmissionWindow<unknown>["serial"];
+  const spy = vi.spyOn(CodingRunAdmissionWindow.prototype, "serial").mockImplementation(function <
+    T,
+  >(this: CodingRunAdmissionWindow<unknown>, work: () => T | Promise<T>): Promise<T> {
+    if (this.starting()) queued();
+    return serial.call(this, work) as Promise<T>;
+  });
+  return (): void => {
+    spy.mockRestore();
+  };
+}
+
+function repositoryRuntimeHost(
+  input: Parameters<typeof runtimeControl.createCodingRuntimeControlPlane>[0],
+  heldRoot: string,
+  entered: () => void,
+  releaseLaunch: Promise<undefined>,
+): runtimeControl.CodingRuntimeHost {
+  const completion = deferred<CodingRuntimeTaskOutcome>();
+  return {
+    createManager: fixtureRepositoryManager,
+    approvalAuthority: {
+      issue: (): never => {
+        throw new Error("Unexpected approval in the fixture");
+      },
+    },
+    cancellationRegistry: { signalFor: () => undefined },
+    taskDispatcher: {
+      dispatch: () => Promise.resolve({ ok: true, completion: completion.promise }),
+      abort: (): Promise<boolean> => {
+        completion.resolve("cancelled");
+        return Promise.resolve(true);
+      },
+    },
+    launchResolver: {
+      prepare: ({ workspaceRoot }): Promise<void> => {
+        if (workspaceRoot !== heldRoot) return Promise.resolve();
+        entered();
+        return releaseLaunch;
+      },
+      resolve: ({
+        workspaceId,
+      }): ReturnType<runtimeControl.CodingRuntimeHost["launchResolver"]["resolve"]> => {
+        const instance = input.workspaceLifecycle.getBoundWorkspace?.(workspaceId)?.instance;
+        if (instance === undefined) throw new Error("Missing repository");
+        return {
+          taskRef: instance.taskId,
+          treeBindingId: "repository-removal-fixture",
+          authorityEnvelopeDigest: digest,
+          adapterKind: "codex-cli",
+          runtimeSource: "codex-cli-adapter",
+          modelSource: "keiko-model-gateway",
+          effectiveMode: "supervised-coding",
+          executablePath: "/managed/runtime",
+          managedRoot: "/managed",
+          gatewayUrl: "http://127.0.0.1:1",
+          modelProfileId: "fixture-model",
+          args: [],
+          inheritedEnvAllowlist: [],
+          shutdownTimeoutMs: 1_000,
+          startTimeoutMs: 1_000,
+        };
+      },
+    },
+  };
+}
+
+function startRemovalFixtureRun(
+  deps: UiHandlerDeps,
+  slot: number,
+  root: string,
+): ReturnType<NonNullable<UiHandlerDeps["codingRuntimeOrchestrator"]>["start"]> {
+  const view = deps.workbenchSelection?.(slot);
+  const selected = view?.workspaceLifecycle?.selectFolder?.({ root, requestedBy: TEST_OPERATOR });
+  if (selected === undefined || view?.codingRuntimeOrchestrator === undefined)
+    throw new Error("Missing a bound Workbench");
+  return view.codingRuntimeOrchestrator.start({
+    requestId: `start-removal-fixture-${String(slot)}`,
+    taskIntent: "Keep the Workbench usable",
+    requestedMode: "supervised-coding",
+    expectedWorkspace: { root },
+  });
 }
 
 function manageWorkspaceActivation(deps: UiHandlerDeps, workspaceId: string): Promise<RouteResult> {
@@ -506,6 +693,90 @@ describe("parallel Coding Workbench slots", () => {
     } finally {
       await disposeComposedWorkbenches();
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("holds the repository of a retired legacy recovery with Coding History", async () => {
+    const sink = createBufferedServerLogSink();
+    await withRetiredLocalRun(
+      false,
+      async ({ root, unrelated, remove, acknowledge, historyPresent }) => {
+        expect(historyPresent()).toBe(true);
+        const refused = await remove(root);
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ error: { code: "ACTIVE_RUN_CONFLICT" } });
+        const correlationId = refused.headers.get("x-keiko-correlation-id");
+        const runRefusal = sink.events.find(
+          (line) =>
+            line.correlationId === correlationId &&
+            line.op === "coding-runtime.workspace-selection.refused",
+        );
+        if (runRefusal === undefined) throw new Error("Missing the retired run's removal refusal");
+        expect(
+          expectActivityLogProof(
+            "coding-runtime.workspace-selection.refused.emitted-line",
+            formatActivityLogProofLine(runRefusal),
+          ),
+        ).toMatchObject({ blockedBy: "recovery-unacknowledged", runId: RETIRED_LOCAL_RUN });
+        expect(historyPresent()).toBe(true);
+        expect((await remove(unrelated)).status).toBe(204);
+        expect((await acknowledge()).status).toBe(200);
+        expect((await remove(root)).status).toBe(204);
+        expect(historyPresent()).toBe(false);
+      },
+      true,
+      sink,
+    );
+  });
+
+  it("removes a repository while an unrelated Workbench waits to launch", async () => {
+    const heldRoot = tmp("removal-held-repository-");
+    const removableRoot = tmp("removal-unrelated-repository-");
+    const freeRoot = tmp("removal-free-workbench-repository-");
+    const entered = deferred<undefined>();
+    const launch = deferred<undefined>();
+    const queued = deferred<undefined>();
+    const restoreRuntime = installRepositoryRuntime(
+      heldRoot,
+      () => {
+        entered.resolve(undefined);
+      },
+      launch.promise,
+    );
+    const restoreWorkbenchLane = observeQueuedWorkbench(() => {
+      queued.resolve(undefined);
+    });
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "3" });
+    for (const root of [heldRoot, removableRoot, freeRoot]) deps.store.createProject(root);
+    const held = startRemovalFixtureRun(deps, 1, heldRoot);
+    try {
+      await Promise.race([
+        entered.promise,
+        held.then(() => {
+          throw new Error("The first Workbench never reached launch preparation");
+        }),
+      ]);
+      const remove = (root: string): Promise<RouteResult | string> =>
+        Promise.race([
+          removeFixtureProject(deps, root),
+          queued.promise.then((): string => "queued behind unrelated Workbench"),
+        ]);
+      expect(await remove(removableRoot)).toMatchObject({ status: 204 });
+      expect(await remove(heldRoot)).toMatchObject({
+        status: 409,
+        body: { error: { code: "ACTIVE_RUN_CONFLICT" } },
+      });
+      expect(await startRemovalFixtureRun(deps, 2, freeRoot)).toMatchObject({
+        ok: true,
+        snapshot: { state: "running" },
+      });
+      launch.resolve(undefined);
+      expect(await held).toMatchObject({ ok: true, snapshot: { state: "running" } });
+    } finally {
+      launch.resolve(undefined);
+      await held;
+      restoreWorkbenchLane();
+      restoreRuntime();
     }
   });
 

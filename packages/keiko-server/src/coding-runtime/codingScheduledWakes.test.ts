@@ -26,6 +26,8 @@ import { UI_HOST } from "../server.js";
 import { createInMemoryUiStore } from "../store/db.js";
 import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
+import { createCodingRunAdmission } from "./codingRunAdmission.js";
+import { CodingRunAdmissionWindow } from "./codingRunAdmissionWindow.js";
 import {
   codingWakeWorkbench,
   CodingScheduledWakes,
@@ -142,7 +144,6 @@ function scriptedHost(
       starts.push(plan);
       return Promise.resolve(state.next);
     },
-    serial: <T>(work: () => T): Promise<T> => Promise.resolve(work()),
     ...overrides,
   };
 }
@@ -455,6 +456,51 @@ describe("process-wide scheduled wakes", () => {
     });
   });
 
+  it("wakes another task from the same historical Workbench while retention is still unresolved", async () => {
+    const h = harness();
+    const windows = [h.state, { ...h.state }].map((state, workbenchSlot) => ({
+      host: scriptedHost(state, h.starts),
+      workbenchSlot,
+    }));
+    const wakes = new CodingScheduledWakes({
+      store: (): RetainedSessionStore => h.store,
+      activityLog: h.sink,
+      now: (): number => h.clock.value,
+      host: {
+        forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
+          codingWakeWorkbench(taskId, windows, "run-previous", () => 0, purpose),
+      },
+    });
+    h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
+    h.retain([{ id: "aut_due", dueAt: NOW + 1 }], "supervised-coding", PEER_TASK);
+    await wakes.tick();
+    expect(h.starts.map((plan) => plan.taskId)).toEqual([TASK]);
+
+    h.clock.value += 2;
+    h.state.next = { ok: true, runId: "run-later-peer", mode: "supervised-coding" };
+    await wakes.tick();
+    expect(h.starts.map((plan) => plan.taskId)).toEqual([TASK, PEER_TASK]);
+    await expect(wakes.control(TASK, "aut_due", "pause", "pause-unretained")).resolves.toEqual({
+      ok: false,
+      reason: "run-active",
+    });
+    expect(wakeOutcomes(h)).not.toContain("retain-lost");
+
+    h.retain([{ id: "aut_due", dueAt: NOW + MIN_WAKE_INTERVAL_MS, runCount: 1 }]);
+    await wakes.tick();
+    expect(lines(h, "coding-runtime.schedule.wake")).toContainEqual(
+      expect.objectContaining({ outcome: "fired", taskDigest: retainedSessionKey(TASK) }),
+    );
+    await expect(wakes.control(TASK, "aut_due", "pause", "pause-retained")).resolves.toEqual({
+      ok: true,
+      status: "paused",
+    });
+    await expect(wakes.control(PEER_TASK, "aut_due", "pause", "pause-peer")).resolves.toEqual({
+      ok: false,
+      reason: "run-active",
+    });
+  });
+
   it("records a holding Workbench's read failure against its run and still wakes another task", async () => {
     const h = harness();
     const otherTask = "task-2";
@@ -499,7 +545,7 @@ describe("process-wide scheduled wakes", () => {
     const h = harness();
     const otherTask = "task-2";
     h.retain([{ id: "aut_due", dueAt: NOW + 60_000 }], "supervised-coding", otherTask);
-    const { other, host, serialSlots } = scheduleWorkbenches(h, otherTask);
+    const { other, host } = scheduleWorkbenches(h, otherTask);
     const routes = await openScheduleRoutes(h, host, otherTask);
     try {
       const read = await routes.list("0");
@@ -525,7 +571,6 @@ describe("process-wide scheduled wakes", () => {
         status: 200,
         body: { status: "paused" },
       });
-      expect(serialSlots).toEqual([1, 1, 0]);
     } finally {
       await routes.close();
     }
@@ -575,6 +620,67 @@ describe("process-wide scheduled wakes", () => {
     }
   });
 
+  it("controls a retained schedule while its former Workbench admission is still blocked", async () => {
+    const h = harness();
+    h.retain([{ id: "aut_due", dueAt: NOW + MIN_WAKE_INTERVAL_MS }]);
+    const admission = createCodingRunAdmission();
+    const window = new CodingRunAdmissionWindow<object>(
+      () => ({ actor: {} }),
+      () => false,
+    );
+    const entered = deferred<undefined>();
+    const launch = deferred<undefined>();
+    const queuedBehindLaunch = deferred<undefined>();
+    const previousWindow = retainedControlWindow(h, window, () => {
+      queuedBehindLaunch.resolve(undefined);
+    });
+    const routes = await openScheduleRoutes(
+      h,
+      { forTask: () => previousWindow },
+      TASK,
+      (taskId) => admission.owner(taskId) !== undefined,
+    );
+    const controlWhileStarting = (
+      action: CodingWorkbenchScheduleAction,
+    ): Promise<ScheduleHttpOutcome | string> =>
+      Promise.race([
+        routes.control("0", action),
+        queuedBehindLaunch.promise.then((): string => "queued behind unrelated launch"),
+      ]);
+    const start = window.admit(undefined, () => {
+      entered.resolve(undefined);
+      return launch.promise;
+    });
+    try {
+      await entered.promise;
+      const releaseTask = admission.claim(TASK, "run-starting-before-durable");
+      if (releaseTask === undefined) throw new Error("expected an admission claim");
+      try {
+        await expect(controlWhileStarting("pause")).resolves.toMatchObject({
+          status: 409,
+          body: { error: { code: "CODING_SCHEDULE_RUN_ACTIVE" } },
+        });
+      } finally {
+        releaseTask();
+      }
+      const control = await controlWhileStarting("pause");
+      expect(control).toMatchObject({ status: 200, body: { status: "paused" } });
+      await expect(controlWhileStarting("resume")).resolves.toMatchObject({
+        status: 200,
+        body: { status: "active" },
+      });
+      await expect(controlWhileStarting("delete")).resolves.toMatchObject({
+        status: 200,
+        body: { status: "deleted" },
+      });
+      expect(window.starting()).toBe(true);
+    } finally {
+      launch.resolve(undefined);
+      await start;
+      await routes.close();
+    }
+  });
+
   it("reports a task's pending recovery without hiding its retained schedule or controls", async () => {
     const h = harness();
     h.retain([{ id: "aut_due", dueAt: NOW - 1 }]);
@@ -616,7 +722,6 @@ function scheduleWorkbenches(
 ): {
   readonly other: Harness["state"];
   readonly host: ScheduledWakeHosts;
-  readonly serialSlots: number[];
 } {
   const other: Harness["state"] = {
     ...h.state,
@@ -633,15 +738,9 @@ function scheduleWorkbenches(
       },
     ],
   };
-  const serialSlots: number[] = [];
   const windows = [h.state, other].map((state, workbenchSlot): ScheduledWakeWorkbench => ({
     workbenchSlot,
-    host: scriptedHost(state, h.starts, {
-      serial: <T>(work: () => T): Promise<T> => {
-        serialSlots.push(workbenchSlot);
-        return Promise.resolve(work());
-      },
-    }),
+    host: scriptedHost(state, h.starts),
   }));
   return {
     other,
@@ -649,8 +748,25 @@ function scheduleWorkbenches(
       forTask: (taskId, purpose): ScheduledWakeWorkbench | undefined =>
         codingWakeWorkbench(taskId, windows, "run-latest", () => 0, purpose),
     },
-    serialSlots,
   };
+}
+
+function retainedControlWindow(
+  h: Harness,
+  window: CodingRunAdmissionWindow<object>,
+  queuedBehindLaunch: () => void,
+): ScheduledWakeWorkbench {
+  const host = {
+    ...scriptedHost(h.state, h.starts, {
+      blocked: (): ScheduledWakeBlock | undefined => (window.starting() ? "run-active" : undefined),
+    }),
+    // Detect a regression to queuing a retained write on the Workbench's startup lane.
+    serial: <T>(work: () => T): Promise<T> => {
+      queuedBehindLaunch();
+      return window.serial(work);
+    },
+  };
+  return { workbenchSlot: 0, host };
 }
 
 interface ScheduleHttpOutcome {
@@ -662,6 +778,7 @@ async function openScheduleRoutes(
   h: Harness,
   host: ScheduledWakeHosts,
   taskId: string,
+  taskAdmissionPending?: (taskId: string) => boolean,
 ): Promise<{
   readonly list: (slot: string) => Promise<ScheduleHttpOutcome>;
   readonly control: (
@@ -679,6 +796,7 @@ async function openScheduleRoutes(
     store: (): RetainedSessionStore => h.store,
     activityLog: h.sink,
     host,
+    taskAdmissionPending,
     now: (): number => h.clock.value,
   });
   const selection = {
@@ -1150,42 +1268,18 @@ describe("waking a task when its schedule is due", () => {
 
   it("keeps a human's committed resume while its response and the old deferred pause overlap", async () => {
     const h = harness();
-    const committed = deferred<undefined>();
-    const returnControl = deferred<undefined>();
-    let holdSerialResult = false;
-    const wakes = new CodingScheduledWakes({
-      store: (): RetainedSessionStore => h.store,
-      activityLog: h.sink,
-      now: (): number => h.clock.value,
-      host: scriptedHost(h.state, h.starts, {
-        serial: async <T>(work: () => T): Promise<T> => {
-          const outcome = work();
-          if (holdSerialResult) {
-            holdSerialResult = false;
-            committed.resolve(undefined);
-            await returnControl.promise;
-          }
-          return outcome;
-        },
-      }),
-    });
-    await deferAutomaticPause(h, wakes);
+    await deferAutomaticPause(h, h.wakes);
     h.state.live = undefined;
     h.retain([{ id: "aut_a", status: "paused", dueAt: h.clock.value + MIN_WAKE_INTERVAL_MS }]);
-    holdSerialResult = true;
-    const resumed = wakes.control(TASK, "aut_a", "resume", "resume-before-response");
-    try {
-      await committed.promise;
-      await wakes.tick();
+    const resumed = h.wakes.control(TASK, "aut_a", "resume", "resume-before-response");
+    const poll = h.wakes.tick();
 
-      expect(wakes.list(TASK, "read-after-resume")).toMatchObject({
-        ok: true,
-        schedules: [{ id: "aut_a", status: "active" }],
-      });
-    } finally {
-      returnControl.resolve(undefined);
-      await expect(resumed).resolves.toEqual({ ok: true, status: "active" });
-    }
+    await expect(resumed).resolves.toEqual({ ok: true, status: "active" });
+    await poll;
+    expect(h.wakes.list(TASK, "read-after-resume")).toMatchObject({
+      ok: true,
+      schedules: [{ id: "aut_a", status: "active" }],
+    });
   });
 
   it("does not start a wake from a poll that was suspended when the service stopped", async () => {
@@ -1480,12 +1574,16 @@ describe("listing and controlling a task's schedules", () => {
   it("records a change that fails as failed and unavailable", async () => {
     const h = harness();
     h.retain([{ id: "aut_a" }]);
+    const store = {
+      ...h.store,
+      editEntry: (): never => {
+        throw new Error("retained write failed");
+      },
+    };
     const failing = new CodingScheduledWakes({
-      store: (): RetainedSessionStore => h.store,
+      store: (): RetainedSessionStore => store,
       activityLog: h.sink,
-      host: scriptedHost(h.state, [], {
-        serial: (): Promise<never> => Promise.reject(new Error("lane fault")),
-      }),
+      host: scriptedHost(h.state, []),
     });
 
     await expect(failing.control(TASK, "aut_a", "pause", "corr-c-7")).resolves.toEqual({

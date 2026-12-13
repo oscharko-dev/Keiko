@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { deferred } from "../_support.js";
 import {
   CodingRunAdmissionWindow,
   type CodingRunAdmissionActor,
@@ -73,4 +74,35 @@ it("retains a failed attempt privately until its process cleanup is established"
   expect(window.close()).toEqual([window.current()]);
   expect(await window.admit(false, () => Promise.resolve(true))).toBe(false);
   expect(create).toHaveBeenCalledTimes(2);
+});
+
+it("settles an abandoned admission without waiting for or releasing the active lane", async () => {
+  const { create, window } = fixture();
+  const entered = deferred<undefined>();
+  const finished = deferred<undefined>();
+  const active = window.admit(false, async () => {
+    entered.resolve(undefined);
+    await finished.promise;
+    return true;
+  });
+  const abandoned = new AbortController();
+  const obsolete = vi.fn(() => Promise.resolve(true));
+  const pending = window.admit(false, obsolete, {
+    signal: abandoned.signal,
+    result: () => false,
+  });
+  const next = vi.fn(() => Promise.resolve(true));
+  const following = window.admit(false, next);
+  try {
+    await entered.promise;
+    abandoned.abort();
+    await expect(Promise.race([pending, Promise.resolve("still waiting")])).resolves.toBe(false);
+    expect(create).toHaveBeenCalledOnce();
+    expect(next).not.toHaveBeenCalled();
+  } finally {
+    finished.resolve(undefined);
+    await Promise.all([active, pending, following]);
+  }
+  expect(obsolete).not.toHaveBeenCalled();
+  expect(next).toHaveBeenCalledOnce();
 });

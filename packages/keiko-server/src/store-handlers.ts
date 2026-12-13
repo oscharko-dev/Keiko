@@ -902,21 +902,23 @@ function detachActiveManagedBinding(
 
 type RemovalOutcome = RepositoryRemovalOutcome<CommittedRemoval>;
 
-// Every removal is judged against the removed repository's own run only: a run, an undo window or a
-// held runtime slot of another repository is none of its business. The write runs on the runtime's
-// serial lane, where no run starts meanwhile, and ends the repository's undo window only once it
-// committed. A write that returns `undefined` withdrew: it found Coding tasks it may not remove.
+// Check the process-wide repository reservation before waiting on any related actor and again in
+// the same synchronous operation as the write. A retained undo window ends only after commit.
+// A write that returns `undefined` withdrew: it found Coding tasks it may not remove.
 async function removeThroughRuntime(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   repository: RemovedRepository,
   write: () => CommittedRemoval | undefined,
 ): Promise<RemovalOutcome> {
+  const occupied = (): boolean =>
+    (deps.codingRepositoryInUse?.(repository.owns, ctx.correlationId) ??
+      deps.workbenchWorkspaceInUse?.((instance) => repository.owns(instance.repositoryRoot))) ===
+    true;
+  if (occupied()) return { admitted: false, withdrawn: false };
   const guard = { busy: false };
   const guardedWrite = (): CommittedRemoval | undefined => {
-    guard.busy =
-      deps.workbenchWorkspaceInUse?.((instance) => repository.owns(instance.repositoryRoot)) ===
-      true;
+    guard.busy = occupied();
     return guard.busy ? undefined : write();
   };
   const pending =

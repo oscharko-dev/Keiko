@@ -14,7 +14,16 @@ import {
   createCodingAppSessionChannel,
   type CodingAppSessionContentSource,
 } from "../coding-app-session/sessionChannel.js";
-import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
+import {
+  abortCodingRunSessionLeases,
+  CODING_RUN_SESSION_LEASE_OBSERVATION_MS,
+} from "../coding-app-session/codingRunSessionLease.js";
+import {
+  createSessionRegistry,
+  type SessionApprovalBinding,
+  type SessionRegistry,
+} from "../coding-app-session/sessionRegistry.js";
+import { NativeRuntimeStartupMemoryAdmission } from "./nativeRuntimeStartupMemoryAdmission.js";
 import { buildCspHeader } from "../csp.js";
 import { buildRedactor, type UiHandlerDeps } from "../deps.js";
 import {
@@ -31,6 +40,7 @@ import { runMigrations } from "../store/schema.js";
 import { closeUiTestServer, startUiTestServer } from "../ui-test-server/_support.js";
 import { createCodingRuntimeRunStore } from "./codingRuntimeSnapshotStore.js";
 import type { CodingRunEvents, CodingRunHost, CodingRunOperations } from "./codingRunHost.js";
+import type { CodingRuntimeAdmissionAuthority } from "./codingRuntimeOrchestratorTypes.js";
 import type {
   CodingRuntimeEventHubSubscriber,
   CodingRuntimeEventHubSubscribeResult,
@@ -60,6 +70,8 @@ interface RunBffOptions {
     "codingRunHostFor" | "workbenchSelection" | "codingRuntimeSnapshotStore" | "repositoryRelay"
   >;
   readonly contentSource?: CodingAppSessionContentSource;
+  readonly sessionRegistry?: SessionRegistry;
+  readonly sessionApproval?: SessionApprovalBinding | undefined;
 }
 
 async function runThroughBff(
@@ -71,8 +83,13 @@ async function runThroughBff(
   const store = createInMemoryUiStore();
   try {
     await writeFile(join(staticRoot, "index.html"), "<html></html>");
-    const registry = createSessionRegistry();
-    const cookie = `${APP_SESSION_COOKIE_NAME}=${registry.mint("test-operator").cookieToken}`;
+    const registry = options.sessionRegistry ?? createSessionRegistry();
+    const principal = "test-operator";
+    const mint =
+      options.sessionApproval === undefined
+        ? registry.mint(principal)
+        : registry.mintForApproval(principal, options.sessionApproval);
+    const cookie = `${APP_SESSION_COOKIE_NAME}=${mint.cookieToken}`;
     const codingAppSessionChannel = createCodingAppSessionChannel({ registry });
     const codingRunReadChannel = createCodingAppSessionChannel({
       registry,
@@ -104,6 +121,7 @@ async function runThroughBff(
     try {
       await probe(`http://${UI_HOST}:${String(port)}/api/coding-workbench/runtime`, cookie);
     } finally {
+      abortCodingRunSessionLeases(codingAppSessionChannel);
       await closeUiTestServer(server);
     }
   } finally {
@@ -154,6 +172,301 @@ function observedWorkbenchLookups(db: DatabaseSync): NonNullable<RunBffOptions["
 const capacityEvents: CodingRunEvents = {
   subscribe: () => ({ ok: false, reason: "subscriber-capacity", snapshotNeeded: true }),
 };
+
+function postRuntimeControl(route: string, cookie: string): Promise<Response> {
+  return fetch(route, {
+    method: "POST",
+    headers: { cookie, "Content-Type": "application/json", "X-Keiko-CSRF": "1" },
+    body: JSON.stringify({ requestId: "test-request" }),
+  });
+}
+
+function retryOwners(): {
+  readonly runs: readonly string[];
+  readonly settled: Set<string>;
+  readonly hostFor: (runId: string) => CodingRunHost | undefined;
+} {
+  const predecessors = new Map<string, CodingRunHost>();
+  const runs: string[] = [];
+  const settled = new Set<string>();
+  for (let index = 0; index < 9; index++) {
+    const predecessor = `run-predecessor-${String(index)}`;
+    const successor = `run-successor-${String(index)}`;
+    const before = { ...SNAPSHOT, runId: predecessor, state: "recovery-required" as const };
+    const after = { ...SNAPSHOT, runId: successor };
+    const host: CodingRunHost = {
+      events: capacityEvents,
+      operations: {
+        getSnapshot: (runId: string): CodingWorkbenchRuntimeSnapshot | undefined => {
+          if (runId === predecessor) return before;
+          if (runId !== successor) return undefined;
+          return settled.has(successor) ? { ...after, state: "succeeded" } : after;
+        },
+        retry: () => Promise.resolve({ ok: true as const, snapshot: after }),
+      } as unknown as CodingRunOperations,
+    };
+    predecessors.set(predecessor, host);
+    predecessors.set(successor, host);
+    runs.push(predecessor);
+  }
+  return { runs, settled, hostFor: (runId) => predecessors.get(runId) };
+}
+
+it("keeps the ninth run-addressed Retry paired after its peers settle", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let now = Date.parse(SNAPSHOT.updatedAt);
+  const idleTtlMs = 30 * 60_000;
+  const registry = createSessionRegistry({ now: () => now, idleTtlMs });
+  const owners = retryOwners();
+  try {
+    await runThroughBff(
+      { events: capacityEvents, operations: {} as CodingRunOperations },
+      async (base, cookie) => {
+        const token = cookie.slice(APP_SESSION_COOKIE_NAME.length + 1);
+        const successors: string[] = [];
+        for (const id of owners.runs) {
+          const response = await postRuntimeControl(`${base}/runs/${id}/retry`, cookie);
+          expect(response.status).toBe(200);
+          const run = (await response.json()) as CodingWorkbenchRuntimeSnapshot;
+          if (run.runId === undefined) throw new Error("expected an admitted successor");
+          successors.push(run.runId);
+        }
+        for (const id of successors.slice(0, -1)) owners.settled.add(id);
+        await vi.advanceTimersByTimeAsync(CODING_RUN_SESSION_LEASE_OBSERVATION_MS);
+        expect(registry.inspectOperationCount(token)).toBe(1);
+        now += idleTtlMs + 1;
+        const quiet = successors.at(-1);
+        if (quiet === undefined) throw new Error("expected the ninth admitted successor");
+        const response = await fetch(`${base}/runs/${quiet}`, { headers: { cookie } });
+        expect(response.status).toBe(200);
+        await response.json();
+        owners.settled.add(quiet);
+        await vi.advanceTimersByTimeAsync(CODING_RUN_SESSION_LEASE_OBSERVATION_MS);
+        expect(registry.inspectOperationCount(token)).toBe(0);
+      },
+      { sessionRegistry: registry, deps: { codingRunHostFor: owners.hostFor } },
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["start", "retry"] as const)(
+  "keeps a queued %s paired before it hands off to the run lease",
+  async (kind) => {
+    let now = Date.parse(SNAPSHOT.updatedAt);
+    const idleTtlMs = 30 * 60_000;
+    const registry = createSessionRegistry({ now: () => now, idleTtlMs });
+    const entered = deferred<undefined>();
+    const canLaunch = deferred<undefined>();
+    const start = async (): Promise<{ ok: true; snapshot: typeof SNAPSHOT }> => {
+      entered.resolve(undefined);
+      await canLaunch.promise;
+      return { ok: true, snapshot: SNAPSHOT };
+    };
+    const stop = vi.fn(() =>
+      Promise.resolve({
+        ok: true as const,
+        snapshot: { ...SNAPSHOT, state: "cancelled" as const },
+      }),
+    );
+    const host: CodingRunHost = {
+      events: capacityEvents,
+      operations: {
+        start,
+        retry: start,
+        stop,
+        getSnapshot: () => SNAPSHOT,
+      } as unknown as CodingRunOperations,
+    };
+    await runThroughBff(
+      host,
+      async (base, cookie) => {
+        const route = kind === "start" ? `${base}/runs` : `${base}/runs/${RUN_ID}/retry`;
+        const pending = postRuntimeControl(route, cookie);
+        const token = cookie.slice(APP_SESSION_COOKIE_NAME.length + 1);
+        try {
+          await entered.promise;
+          now += idleTtlMs + 1;
+          expect(registry.inspectOperationCount(token)).toBe(1);
+        } finally {
+          canLaunch.resolve(undefined);
+          const response = await pending;
+          expect(response.status).toBe(200);
+          await response.json();
+        }
+        expect(registry.inspectOperationCount(token)).toBe(1);
+        const stopped = await postRuntimeControl(`${base}/runs/${RUN_ID}/stop`, cookie);
+        expect(stopped.status).toBe(200);
+        await stopped.json();
+        expect(stop).toHaveBeenCalledOnce();
+      },
+      { sessionRegistry: registry },
+    );
+  },
+);
+
+it.each([
+  ["start", "lifetime"],
+  ["retry", "approval"],
+  ["retry", "revoked"],
+] as const)(
+  "never launches a queued %s after its browser proof ends by %s",
+  async (kind, expiry) => {
+    let now = Date.parse(SNAPSHOT.updatedAt);
+    const deadline = now + 60 * 60_000;
+    const registry = createSessionRegistry({ now: () => now, absoluteTtlMs: deadline - now });
+    const sessionApproval =
+      expiry === "approval"
+        ? { approvalId: `bra_${"a".repeat(32)}`, expiresAtMs: deadline - 10_000 }
+        : undefined;
+    const entered = deferred<CodingRuntimeAdmissionAuthority | undefined>();
+    const available = deferred<undefined>();
+    const launch = vi.fn();
+    const start: CodingRunOperations["start"] = async (
+      _body,
+      _correlation,
+      _abandoned,
+      authority,
+    ) => {
+      entered.resolve(authority);
+      await available.promise;
+      if (authority?.isCurrent() === false)
+        return { ok: false, failureCode: "authority-resolution-failed" };
+      launch();
+      return { ok: true, snapshot: SNAPSHOT };
+    };
+    const retry: CodingRunOperations["retry"] = (_runId, ...args) => start(...args);
+    const host: CodingRunHost = {
+      events: capacityEvents,
+      operations: { start, retry, getSnapshot: () => SNAPSHOT } as unknown as CodingRunOperations,
+    };
+    await runThroughBff(
+      host,
+      async (base, cookie) => {
+        const pending = postRuntimeControl(
+          kind === "start" ? `${base}/runs` : `${base}/runs/${RUN_ID}/retry`,
+          cookie,
+        );
+        const token = cookie.slice(APP_SESSION_COOKIE_NAME.length + 1);
+        const proof = await entered.promise;
+        try {
+          if (expiry === "revoked") {
+            const sessionId = registry.inspect(token)?.sessionId;
+            if (sessionId === undefined) throw new Error("expected a paired session");
+            registry.revoke(sessionId);
+            expect(proof?.signal.aborted).toBe(true);
+          } else {
+            // Move only the registry clock. The synchronous launch witness must not depend on timers.
+            now = sessionApproval?.expiresAtMs ?? deadline;
+          }
+        } finally {
+          available.resolve(undefined);
+          const response = await pending;
+          expect(response.status).toBe(403);
+          await response.json();
+        }
+        expect(launch).not.toHaveBeenCalled();
+        expect(registry.inspectOperationCount(token)).toBeUndefined();
+      },
+      { sessionRegistry: registry, sessionApproval },
+    );
+  },
+);
+
+function memoryWaitingHost(
+  kind: "start" | "retry",
+  queue: NativeRuntimeStartupMemoryAdmission,
+  entered: ReturnType<typeof deferred<undefined>>,
+): CodingRunHost {
+  const prior =
+    kind === "start"
+      ? { ...SNAPSHOT, runId: undefined, state: "idle" as const }
+      : { ...SNAPSHOT, state: "recovery-required" as const };
+  let visible: CodingWorkbenchRuntimeSnapshot = prior;
+  const start: CodingRunOperations["start"] = async (_body, _correlation, abandoned, authority) => {
+    const ownerId = authority?.ownerId;
+    const observation = ownerId === undefined ? undefined : { ownerId, requestId: "test-request" };
+    const waiting = queue.acquire(RUN_ID, abandoned ?? new AbortController().signal, observation);
+    entered.resolve(undefined);
+    const release = await waiting;
+    if (release === undefined) return { ok: false, failureCode: "runtime-unavailable" };
+    visible = SNAPSHOT;
+    release();
+    return { ok: true, snapshot: SNAPSHOT };
+  };
+  const retry: CodingRunOperations["retry"] = (_runId, ...args) => start(...args);
+  return {
+    events: capacityEvents,
+    operations: {
+      status: (read?: { readonly ownerId: string; readonly requestId: string }) => {
+        const startupMemoryWait = read === undefined ? undefined : queue.waitingReason(read);
+        return startupMemoryWait === undefined ? visible : { ...visible, startupMemoryWait };
+      },
+      getSnapshot: () => visible,
+      start,
+      retry,
+    } as unknown as CodingRunOperations,
+  };
+}
+
+it.each(["start", "retry"] as const)(
+  "projects the native %s memory wait only to its paired admission and removes it on resume",
+  async (kind) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const registry = createSessionRegistry();
+    const sample = vi.fn(() => 1_000);
+    const queue = new NativeRuntimeStartupMemoryAdmission({
+      physicalBytes: 6_400,
+      availableBytes: sample,
+      activityLog: { write: (): void => undefined },
+    });
+    const entered = deferred<undefined>();
+    try {
+      await runThroughBff(
+        memoryWaitingHost(kind, queue, entered),
+        async (base, cookie) => {
+          const other = `${APP_SESSION_COOKIE_NAME}=${registry.mint("test-operator").cookieToken}`;
+          const pending = postRuntimeControl(
+            kind === "start" ? `${base}/runs` : `${base}/runs/${RUN_ID}/retry`,
+            cookie,
+          );
+          const read = async (value: string, requestId = "test-request"): Promise<unknown> => {
+            const response = await fetch(`${base}/status?admission=${requestId}`, {
+              headers: { cookie: value },
+            });
+            return response.json();
+          };
+          try {
+            await entered.promise;
+            expect(await read(cookie)).toMatchObject({ startupMemoryWait: "memory-pressure" });
+            expect(await read(other)).not.toHaveProperty("startupMemoryWait");
+            expect(await read(cookie, "other-request")).not.toHaveProperty("startupMemoryWait");
+            sample.mockImplementationOnce(() => {
+              throw new Error("fixture sampler failed");
+            });
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(await read(cookie)).toMatchObject({
+              startupMemoryWait: "observation-unavailable",
+            });
+          } finally {
+            sample.mockReturnValue(6_400);
+            await vi.advanceTimersByTimeAsync(1_000);
+            const response = await pending;
+            expect(response.status).toBe(200);
+            await response.json();
+          }
+          const resumed = await read(cookie);
+          expect(resumed).toMatchObject({ state: "running" });
+          expect(resumed).not.toHaveProperty("startupMemoryWait");
+        },
+        { sessionRegistry: registry },
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 function npmRelayRun(
   relay: RepositoryCredentialRelay,

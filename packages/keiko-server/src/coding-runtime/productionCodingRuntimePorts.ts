@@ -457,14 +457,19 @@ function buildProductionRuntimeManager(
 function productionStartupReservation(
   runs: ReadonlyMap<string, ProductionRuntimeRunRecord>,
   admission: RuntimeStartupMemoryAdmission | undefined,
-): Pick<CodingRuntimeManager, "reserveStartup"> {
+): Pick<CodingRuntimeManager, "reserveStartup" | "startupMemoryWait"> {
   if (admission === undefined) return {};
   return {
-    reserveStartup: async (runId, signal): Promise<boolean> => {
+    startupMemoryWait: (observation) => admission.waitingReason?.(observation),
+    reserveStartup: async (runId, signal, observation): Promise<boolean> => {
       const record = runs.get(runId);
       if (record === undefined) return false;
       const startupSignal = hostStartupSignal(record, signal);
-      const reservation = (record.startupReservation ??= admission.acquire(runId, startupSignal));
+      const reservation = (record.startupReservation ??= admission.acquire(
+        runId,
+        startupSignal,
+        observation,
+      ));
       return (
         (await reservation) !== undefined && !startupSignal.aborted && runs.get(runId) === record
       );
@@ -488,7 +493,7 @@ async function startProductionRuntime(
   try {
     const result =
       context.startupMemoryAdmission === undefined
-        ? await record.manager.start(request)
+        ? await startAdmittedRuntime(record, record.manager, request)
         : await startWithHostMemoryAdmission(
             context.startupMemoryAdmission,
             record,
@@ -517,27 +522,41 @@ async function startWithHostMemoryAdmission(
   request: Parameters<CodingRuntimeManager["start"]>[0],
 ): Promise<CodingRuntimeStartResult> {
   const reserved = takeStartupReservation(record);
-  const signal = hostStartupSignal(record, request.signal, reserved === undefined);
-  const release = await (reserved ?? admission.acquire(request.runId, signal));
+  const runSignal = hostStartupSignal(record, request.signal, reserved === undefined);
+  const authoritySignal = request.startupAuthority?.signal;
+  const signal =
+    authoritySignal === undefined ? runSignal : AbortSignal.any([runSignal, authoritySignal]);
+  const release = await (reserved ??
+    admission.acquire(request.runId, signal, request.startupObservation));
   try {
     if (release === undefined || signal.aborted)
-      return abortedHostStartup(record, request.signal, reserved === undefined);
-    return await manager.start(request);
+      return abortedHostStartup(record, request, reserved === undefined);
+    return await startAdmittedRuntime(record, manager, request);
   } finally {
     release?.();
   }
 }
 
+function startAdmittedRuntime(
+  record: ProductionRuntimeRunRecord,
+  manager: CodingRuntimeManager,
+  request: Parameters<CodingRuntimeManager["start"]>[0],
+): ReturnType<CodingRuntimeManager["start"]> {
+  return request.startupAuthority?.isCurrent() === false
+    ? abortedHostStartup(record, request, false)
+    : manager.start(request);
+}
+
 function abortedHostStartup(
   record: ProductionRuntimeRunRecord,
-  runSignal: AbortSignal | undefined,
+  request: Parameters<CodingRuntimeManager["start"]>[0],
   includeClient: boolean,
 ): CodingRuntimeStartResult {
+  const admissionEnded =
+    request.startupAuthority?.isCurrent() === false ||
+    (includeClient && record.startupAbandoned?.aborted === true);
   const callerCancelled =
-    includeClient &&
-    record.startupAbandoned?.aborted === true &&
-    runSignal?.aborted !== true &&
-    !record.controller.signal.aborted;
+    admissionEnded && request.signal?.aborted !== true && !record.controller.signal.aborted;
   return {
     ok: false,
     failureCode: "start-aborted",

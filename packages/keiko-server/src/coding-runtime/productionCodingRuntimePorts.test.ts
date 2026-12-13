@@ -1447,6 +1447,47 @@ describe("production runtime manager", () => {
     return { settled, waiting: waiting.promise, admission };
   }
 
+  it("rechecks the initiating browser's proof after the host grants memory", async () => {
+    const inner = fakeManager({ health: () => ({ status: "stopped" }) });
+    const nativeStart = vi.spyOn(inner, "start");
+    const authority = fakeAuthority();
+    const abandon = vi.spyOn(authority, "abandonUnlaunched");
+    const pending = managedRecord("run-1", inner);
+    const runs = new Map([["run-1", pending]]);
+    const waiting = deferred<undefined>();
+    const admit = deferred<() => void>();
+    const releaseMemory = vi.fn();
+    const manager = createProductionRuntimeManager(runs, authority, undefined, undefined, {
+      acquire: () => {
+        waiting.resolve(undefined);
+        return admit.promise;
+      },
+    });
+    let sessionLive = true;
+    const signal = new AbortController().signal;
+    const starting = manager.start({
+      ...launch("run-1"),
+      startupAuthority: { signal, isCurrent: () => sessionLive },
+    });
+    try {
+      await waiting.promise;
+      // The exact proof can fail before the registry's timer has delivered its abort notification.
+      sessionLive = false;
+    } finally {
+      admit.resolve(releaseMemory);
+    }
+    await expect(starting).resolves.toMatchObject({
+      ok: false,
+      failureCode: "start-aborted",
+      callerCancelledBeforeNativeStart: true,
+    });
+    expect(nativeStart).not.toHaveBeenCalled();
+    expect(pending.dispose).toHaveBeenCalledOnce();
+    expect(abandon).toHaveBeenCalledExactlyOnceWith("run-1", expect.any(String));
+    expect(releaseMemory).toHaveBeenCalledOnce();
+    expect(runs.has("run-1")).toBe(false);
+  });
+
   it.each(["stop", "reconcile", "response closed"] as const)(
     "cancels a host-memory wait on %s and keeps the ready peer responsive",
     async (cancel) => {

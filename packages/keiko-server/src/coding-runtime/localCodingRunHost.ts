@@ -33,17 +33,19 @@ export interface LocalCodingRunHost {
   readonly forInjectedSingleton: () => CodingRuntimeHost;
   readonly forBootstrap: () => CodingRuntimeHost;
   readonly forView: () => LocalCodingRunView;
+  readonly retireController: (runId: string) => boolean;
   readonly forget: (runId: string) => void;
 }
 
 /** Shares local runtime resources while keeping each run's callbacks attached to its owner. */
 export function createLocalCodingRunHost(host: CodingRuntimeHost): LocalCodingRunHost {
   const owners = new Map<string, RunOwner>();
+  let notifySettled: RunOwner["verified"];
   const manager = host.createManager((event) => {
     owners.get(event.runId)?.receive?.(event);
   });
   host.attachVerifiedHeadNotifier?.((runId) => {
-    owners.get(runId)?.verified?.(runId);
+    (owners.get(runId)?.verified ?? notifySettled)?.(runId);
   });
   host.attachEditOutcomeObserver?.(routeEditOutcomes(owners));
   const forget = (runId: string): void => {
@@ -64,8 +66,17 @@ export function createLocalCodingRunHost(host: CodingRuntimeHost): LocalCodingRu
         { feedScope: undefined },
       ),
       safeActivityProjection: undefined,
+      attachVerifiedHeadNotifier: (notify): void => {
+        notifySettled = notify;
+      },
     }),
     forView: () => createLocalCodingRunView(host, manager, owners, forget),
+    retireController: (runId): boolean => {
+      if (manager.health(runId).status !== "stopped") return false;
+      const owner = owners.get(runId);
+      if (owner !== undefined) owners.set(runId, { feedScope: owner.feedScope });
+      return true;
+    },
     forget,
   };
 }

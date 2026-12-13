@@ -583,7 +583,6 @@ describe("scheduled wakes beside further Workbenches", () => {
       taskOwned: () => true,
       liveTaskId: () => undefined,
       start: vi.fn(),
-      serial: (work) => Promise.resolve(work()),
     };
   }
 

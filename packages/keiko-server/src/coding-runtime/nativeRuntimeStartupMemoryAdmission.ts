@@ -5,6 +5,7 @@ import {
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { correlationIdOrUnknown } from "../correlation.js";
+import type { CodingRuntimeStartupObservation } from "./codingRuntimeManager.js";
 
 const POLL_INTERVAL_MS = 1_000;
 const WAIT_REASONS = ["memory-pressure", "in-flight-starts", "observation-unavailable"] as const;
@@ -40,7 +41,12 @@ type ReleaseRuntimeStartupMemory = () => void;
 
 export interface RuntimeStartupMemoryAdmission {
   /** The reservation ends when the start settles. The OS then accounts for any live tree. */
-  acquire(runId: string, signal: AbortSignal): Promise<ReleaseRuntimeStartupMemory | undefined>;
+  acquire(
+    runId: string,
+    signal: AbortSignal,
+    observation?: CodingRuntimeStartupObservation,
+  ): Promise<ReleaseRuntimeStartupMemory | undefined>;
+  waitingReason?(observation: CodingRuntimeStartupObservation): WaitReason | undefined;
 }
 
 interface StartupMemoryAdmissionOptions {
@@ -51,6 +57,7 @@ interface StartupMemoryAdmissionOptions {
 
 interface StartupWaiter {
   readonly runId: string;
+  readonly observation: CodingRuntimeStartupObservation | undefined;
   readonly settle: (release?: ReleaseRuntimeStartupMemory) => void;
   reason?: WaitReason;
 }
@@ -81,6 +88,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
   public acquire(
     runId: string,
     signal: AbortSignal,
+    observation?: CodingRuntimeStartupObservation,
   ): Promise<ReleaseRuntimeStartupMemory | undefined> {
     if (signal.aborted) {
       this.record(runId, "cancelled");
@@ -94,6 +102,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
       };
       const waiter: StartupWaiter = {
         runId,
+        observation,
         settle: (release): void => {
           signal.removeEventListener("abort", onAbort);
           this.waiters.delete(waiter);
@@ -104,6 +113,16 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
       this.waiters.add(waiter);
       this.drain();
     });
+  }
+
+  public waitingReason({
+    ownerId,
+    requestId,
+  }: CodingRuntimeStartupObservation): WaitReason | undefined {
+    const matches = [...this.waiters].filter(
+      ({ observation }) => observation?.ownerId === ownerId && observation.requestId === requestId,
+    );
+    return matches.length === 1 ? matches[0]?.reason : undefined;
   }
 
   private drain(): void {

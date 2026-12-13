@@ -3,6 +3,11 @@ export interface CodingRunAdmissionActor<Actor> {
   readonly releaseUnadmitted?: (() => void) | undefined;
 }
 
+export interface QueuedCodingRunCancellation<Result> {
+  readonly signal: AbortSignal;
+  readonly result: () => Result;
+}
+
 /** Selection holds a serial admission lane. An actor appears only when a run can be attempted. */
 export class CodingRunAdmissionWindow<Actor> {
   private latestActor: Actor | undefined;
@@ -32,8 +37,9 @@ export class CodingRunAdmissionWindow<Actor> {
   admit<Result>(
     unavailable: Result,
     start: (actor: Actor, previous: Actor | undefined) => Promise<Result>,
+    cancellation?: QueuedCodingRunCancellation<Result>,
   ): Promise<Result> {
-    return this.serial(async () => {
+    const work = async (): Promise<Result> => {
       if (this.closed) return unavailable;
       const previous = this.current();
       const attempt = this.createActor(() => {
@@ -48,6 +54,31 @@ export class CodingRunAdmissionWindow<Actor> {
         this.attemptingActor = undefined;
         if (this.latestActor !== actor) this.finishUnadmitted(attempt);
       }
+    };
+    return cancellation === undefined
+      ? this.serial(work)
+      : this.cancelWhileQueued(work, cancellation);
+  }
+
+  /** Drop a queued request immediately. Once it enters, the actor owns cancellation and cleanup. */
+  private cancelWhileQueued<Result>(
+    work: () => Promise<Result>,
+    { signal, result }: QueuedCodingRunCancellation<Result>,
+  ): Promise<Result> {
+    if (signal.aborted) return Promise.resolve(result());
+    return new Promise((resolve, reject) => {
+      let queued: (() => Promise<Result>) | undefined = work;
+      const onAbort = (): void => {
+        queued = undefined;
+        resolve(result());
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      void this.serial(async () => {
+        signal.removeEventListener("abort", onAbort);
+        const enter = queued;
+        queued = undefined;
+        if (enter !== undefined) resolve(await enter());
+      }).catch(reject);
     });
   }
 

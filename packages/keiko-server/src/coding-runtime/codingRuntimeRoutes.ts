@@ -25,6 +25,7 @@ import { CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION } from "@oscharko-dev/keiko-c
 import { resolveEffectiveCodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import {
   CODING_WORKBENCH_PROMPT_REQUEST_MAX_BYTES,
+  isCodingWorkbenchRuntimeRequestId,
   parseCodingWorkbenchRuntimeReadinessRequest,
   unpairedCodingWorkbenchRuntimeCommandsChannelPayload,
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
@@ -41,7 +42,10 @@ import {
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { RequestBodyTooLargeError, readBoundedRequestBody } from "../bounded-request-body.js";
-import { resolveAppSessionReadAuthority } from "../coding-app-session/appSessionReadAuthority.js";
+import {
+  beginAppSessionAdmission,
+  resolveAppSessionReadAuthority,
+} from "../coding-app-session/appSessionReadAuthority.js";
 import { holdAppSessionForCodingRun } from "../coding-app-session/codingRunSessionLease.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
@@ -61,7 +65,10 @@ import type {
   CodingRuntimeEventHubSubscriber,
   CodingRuntimeEventHubSubscribeResult,
 } from "./codingRuntimeEventHub.js";
-import type { CodingRuntimeStartResult } from "./codingRuntimeOrchestratorTypes.js";
+import type {
+  CodingRuntimeAdmissionAuthority,
+  CodingRuntimeStartResult,
+} from "./codingRuntimeOrchestratorTypes.js";
 import type { ScheduleControlReason } from "./codingScheduledWakes.js";
 import { openCodeSelectableAgents } from "./opencodeAgents.js";
 import { openCodePromptInputs } from "./opencodePromptInputs.js";
@@ -513,17 +520,78 @@ function admittedMutation(
   return { status: 200, body: snapshot };
 }
 
+type InvokeRuntimeMutation = (
+  runtime: CodingRunOperations,
+  body: unknown,
+  correlationId?: string,
+  authority?: CodingRuntimeAdmissionAuthority,
+) => ReturnType<CodingRunOperations["start"]>;
+
+interface RuntimeMutation {
+  readonly ctx: RouteContext;
+  readonly deps: UiHandlerDeps;
+  readonly runId: string | undefined;
+  readonly operationName: RuntimeMutationOperationName;
+  readonly invoke: InvokeRuntimeMutation;
+  readonly abandoned: AbortSignal | undefined;
+}
+
+function refuseLostAdmission(
+  { ctx, deps, runId, operationName }: RuntimeMutation,
+  abandoned: boolean,
+): RouteResult {
+  const reason = abandoned ? "start-abandoned" : "authority-resolution-failed";
+  logMutationRefusal(deps, ctx, operationName, undefined, reason);
+  return runId === undefined
+    ? failureResult(
+        abandoned ? "runtime-unavailable" : "authority-resolution-failed",
+        ctx.correlationId,
+      )
+    : notFound(ctx.correlationId);
+}
+
+async function mutateReadBody(
+  input: RuntimeMutation,
+  operations: CodingRunOperations,
+  body: unknown,
+): Promise<RouteResult> {
+  const { ctx, deps, runId, operationName, invoke, abandoned } = input;
+  const { correlationId } = ctx;
+  if (body === undefined) {
+    logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
+    return failureResult("invalid-intent", correlationId);
+  }
+  const admission =
+    abandoned === undefined
+      ? undefined
+      : beginAppSessionAdmission(deps, ctx.req, abandoned, correlationId);
+  if (abandoned !== undefined && admission === undefined)
+    return refuseLostAdmission(input, abandoned.aborted);
+  try {
+    const result = await invoke(operations, body, correlationId, admission?.authority);
+    if (result.ok) return admittedMutation(deps, ctx, operations, result.snapshot);
+    // A refused start or retry may name a new run. Join the refusal to that run's own evidence.
+    logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
+    return failureResult(
+      result.failureCode,
+      correlationId,
+      result.issueBindingFailure,
+      result.modelRefusalReason,
+    );
+  } finally {
+    // Transfer inactivity protection to a successful run before dropping the request's lease.
+    admission?.release();
+  }
+}
+
 async function mutation(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   runId: string | undefined,
   operationName: RuntimeMutationOperationName,
-  invoke: (
-    runtime: CodingRunOperations,
-    body: unknown,
-    correlationId?: string,
-  ) => ReturnType<CodingRunOperations["start"]>,
+  invoke: InvokeRuntimeMutation,
   concealment?: MutationConcealment,
+  abandoned?: AbortSignal,
 ): Promise<RouteResult> {
   const denied = requireMutationAuthority(ctx, deps, runId, concealment);
   if (denied !== undefined) {
@@ -541,27 +609,12 @@ async function mutation(
   if (runId !== undefined && (await required.operations.getSnapshot(runId)) === undefined)
     return notFound(ctx.correlationId);
   return withBody(
-    async () => {
-      const body = await readBody(ctx.req, bodyLimitOf(operationName));
-      if (body === undefined) {
-        logMutationRefusal(deps, ctx, operationName, runId, "invalid-intent");
-        return failureResult("invalid-intent", ctx.correlationId);
-      }
-      const result = await invoke(required.operations, body, ctx.correlationId);
-      if (result.ok) return admittedMutation(deps, ctx, required.operations, result.snapshot);
-      // The refusal line names the run the refusal happened under, so this request-scoped line joins
-      // the run-scoped lines that carry the cause (see CodingRuntimeOrchestratorResult.runId). The
-      // result's run id comes first: a refused start or retry minted a NEW run before it was refused,
-      // and a retry's URL names only the predecessor -- keyed on that, the refusal and its cause
-      // shared no key (review of PR #3452). The URL run is the fallback for a result without one.
-      logMutationRefusal(deps, ctx, operationName, result.runId ?? runId, refusalReason(result));
-      return failureResult(
-        result.failureCode,
-        ctx.correlationId,
-        result.issueBindingFailure,
-        result.modelRefusalReason,
-      );
-    },
+    async () =>
+      mutateReadBody(
+        { ctx, deps, runId, operationName, invoke, abandoned },
+        required.operations,
+        await readBody(ctx.req, bodyLimitOf(operationName)),
+      ),
     ctx.correlationId,
     () => {
       logMutationRefusal(deps, ctx, operationName, runId, "payload-too-large");
@@ -584,8 +637,15 @@ export function handleCreateCodingRuntimeRun(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const abandoned = clientAbandonSignal(ctx);
-  return mutation(ctx, deps, undefined, "start", (runtime, body, correlationId) =>
-    runtime.start(body, correlationId, abandoned),
+  return mutation(
+    ctx,
+    deps,
+    undefined,
+    "start",
+    (runtime, body, correlationId, authority) =>
+      runtime.start(body, correlationId, abandoned, authority),
+    undefined,
+    abandoned,
   );
 }
 
@@ -593,14 +653,38 @@ export async function handleCodingRuntimeStatus(
   ctx: RouteContext,
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
-  // The status request has no input surface. Rejecting every query parameter both makes the
-  // transport contract exact and ensures this handler cannot silently grow a caller-controlled
-  // selector that turns the otherwise content-free projection into an existence oracle (#2644).
-  if (ctx.url.searchParams.size !== 0) return failureResult("invalid-intent", ctx.correlationId);
+  const { searchParams } = ctx.url;
+  const requestId = searchParams.get("admission");
+  if (
+    searchParams.size !== 0 &&
+    (searchParams.size !== 1 || !isCodingWorkbenchRuntimeRequestId(requestId))
+  )
+    return failureResult("invalid-intent", ctx.correlationId);
   const required = requireRuntime(deps, ctx.correlationId);
   return isRouteResult(required)
     ? required
-    : { status: 200, body: await required.operations.status() };
+    : {
+        status: 200,
+        body: await readCodingRuntimeStatus(ctx, deps, required.operations, requestId),
+      };
+}
+
+/** Only the owner of the unfinished request can observe a first-launch wait. */
+async function readCodingRuntimeStatus(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  operations: CodingRunOperations,
+  requestId: string | null,
+): Promise<CodingWorkbenchRuntimeSnapshot> {
+  if (requestId === null) return operations.status();
+  const observe = (): string | undefined =>
+    resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false })?.sessionId;
+  const ownerId = observe();
+  if (ownerId === undefined) return operations.status();
+  const snapshot = await operations.status({ ownerId, requestId });
+  return snapshot.startupMemoryWait === undefined || observe() === ownerId
+    ? snapshot
+    : { ...snapshot, startupMemoryWait: undefined };
 }
 
 /**
@@ -777,8 +861,15 @@ export function handleCodingRuntimeRetry(
   const runId = ctx.params.runId;
   if (runId === undefined) return Promise.resolve(notFound(ctx.correlationId));
   const abandoned = clientAbandonSignal(ctx);
-  return mutation(ctx, deps, runId, "retry", (runtime, body, correlationId) =>
-    runtime.retry(runId, body, correlationId, abandoned),
+  return mutation(
+    ctx,
+    deps,
+    runId,
+    "retry",
+    (runtime, body, correlationId, authority) =>
+      runtime.retry(runId, body, correlationId, abandoned, authority),
+    undefined,
+    abandoned,
   );
 }
 export const handleCodingRuntimeRecoveryAcknowledgement = runMutationRoute(
