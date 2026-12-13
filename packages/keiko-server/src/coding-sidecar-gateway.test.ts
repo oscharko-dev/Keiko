@@ -13143,6 +13143,43 @@ describe("coding sidecar gateway textual tool-call recovery (M-1)", () => {
     expect(JSON.stringify(sink.events)).not.toContain("npm test");
   });
 
+  // Three attempts the provider measured differently: the two discarded ones and the final one.
+  const measuredMarkup = (promptTokens: number, completionTokens: number): NormalizedResponse => {
+    const answer = textual(GEMMA_MARKUP);
+    return { ...answer, usage: { ...answer.usage, promptTokens, completionTokens } };
+  };
+  const exhaustedAttempts = (): readonly NormalizedResponse[] => [
+    measuredMarkup(101, 11),
+    measuredMarkup(202, 22),
+    measuredMarkup(303, 33),
+  ];
+
+  it.each([
+    [
+      "buffered",
+      (): Promise<{ readonly sink: BufferedServerLogSink }> => buffered(exhaustedAttempts()),
+    ],
+    ["live", (): Promise<{ readonly sink: BufferedServerLogSink }> => live(exhaustedAttempts())],
+  ])(
+    "settles a %s turn's final measured usage when its textual recovery is exhausted",
+    async (_path, run) => {
+      const { sink } = await run();
+      const usage = lineOf(sink.events, "coding-sidecar.gateway.usage-settled");
+      expect(usage?.extra).toMatchObject({
+        completionTokens: 33,
+        source: "provider-reported",
+        discardedAttemptCount: 2,
+        discardedPromptTokens: 303,
+        discardedCompletionTokens: 33,
+      });
+      expect(usage?.extra?.promptTokens).toBe(303 + 303);
+      expect(lineOf(sink.events, "coding-sidecar.gateway.turn-failed")?.extra).toMatchObject({
+        failureCode: "invalid-tool-call",
+      });
+      expect(JSON.stringify(sink.events)).not.toContain("npm test");
+    },
+  );
+
   it("recovers a live turn without the runtime ever receiving the markup", async () => {
     const { body, seq, sink } = await live([textual(GEMMA_MARKUP), nativeCall()]);
 

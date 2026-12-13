@@ -3870,6 +3870,8 @@ interface TextualRecoveryState {
   readonly discarded: DiscardedAttempts;
   retries: number;
   outcome?: TextualToolCallRecoveryOutcome;
+  /** The final attempt once the retries were spent: never delivered, but measured and paid for. */
+  exhausted?: NormalizedResponse;
 }
 
 function textualRecoveryStateFor(
@@ -3895,7 +3897,9 @@ function textualRecoveryRecord(state: TextualRecoveryState): TextualRecoveryReco
 
 // The reservation of a call that failed or was cancelled: the attempts the recovery discarded were
 // paid for, so their prompt tokens settle with it (beside the estimate of the attempt that never
-// finished) and the usage line names them. A no-op once the reservation was settled.
+// finished) and the usage line names them. A recovery that spent its retries did finish its final
+// attempt: that attempt settles from its own measured usage, as a delivered answer would. A no-op
+// once the reservation was settled.
 function settleReservationAfterFailure(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -3903,6 +3907,13 @@ function settleReservationAfterFailure(
   reservation: PromptTokenReservation,
   state: TextualRecoveryState,
 ): void {
+  if (state.exhausted !== undefined) {
+    settleExhaustedRecovery(ctx, deps, runId, reservation, {
+      final: state.exhausted,
+      discarded: state.discarded,
+    });
+    return;
+  }
   const alreadySettled = reservation.settled;
   const { discarded } = state;
   const settlement = settlePromptTokenReservation(
@@ -3925,6 +3936,34 @@ function settleReservationAfterFailure(
       discardedCompletionTokens: discarded.completionTokens,
     },
     "output-byte-estimate",
+    settlement,
+  );
+}
+
+// The final attempt of an exhausted recovery settles exactly like a delivered answer: its measured
+// prompt and completion usage, with the earlier discarded attempts beside it.
+function settleExhaustedRecovery(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  runId: string,
+  reservation: PromptTokenReservation,
+  attempts: { readonly final: NormalizedResponse; readonly discarded: DiscardedAttempts },
+): void {
+  if (reservation.settled) return;
+  const final = withDiscardedAttempts(attempts.final, attempts.discarded);
+  const settlement = settlePromptTokenReservation(
+    deps,
+    reservation,
+    final.usage,
+    discardedPromptTokens(final),
+  );
+  const output = outputMetrics(final);
+  const usage = completionUsage(final, output.outputBytes, 0);
+  logGatewayCompletionUsage(
+    ctx,
+    runId,
+    { ...output, completionTokens: usage.completionTokens, ...answerShares(final) },
+    usage.source,
     settlement,
   );
 }
@@ -4230,6 +4269,7 @@ async function requestBufferedWithTextualRecovery(
     }
     if (state.retries >= TEXTUAL_TOOL_CALL_MAX_RETRIES) {
       state.outcome = "retry-exhausted";
+      state.exhausted = response;
       throw textualToolCallUnrecovered();
     }
     foldDiscardedAttempt(state.discarded, response);
@@ -4773,8 +4813,10 @@ async function settleTextualAnswer(
   }
   state.outcome = "retry-exhausted";
   if (proseForwarded) return false;
-  // Drops the held markup, so the failure path forwards nothing of this attempt.
+  // Drops the held markup, so the failure path forwards nothing of this attempt; its measured usage
+  // still settles there.
   session.recovery.hold.restart(false);
+  state.exhausted = response;
   throw textualToolCallUnrecovered();
 }
 
