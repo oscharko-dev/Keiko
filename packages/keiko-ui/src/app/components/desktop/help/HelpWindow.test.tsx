@@ -1,0 +1,103 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { axe } from "jest-axe";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { translateOptionalWidget } from "@/lib/optional-widget-i18n";
+import { localizedWindowTitle } from "../windows/WindowsRegistry";
+import { helpContent } from "./helpContent";
+import { HELP_TOPICS, type HelpTopic } from "./helpTopics";
+import { HelpWindow } from "./HelpWindow";
+
+const en = (
+  key: Parameters<typeof translateOptionalWidget>[1],
+  values?: Record<string, string | number>,
+): string => translateOptionalWidget("en", key, values);
+const title = (topic: HelpTopic): string => localizedWindowTitle(en, topic);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function renderGuide(topic: unknown): {
+  readonly onTopicChange: ReturnType<typeof vi.fn>;
+  readonly onAskChat: ReturnType<typeof vi.fn>;
+  readonly container: HTMLElement;
+} {
+  const onTopicChange = vi.fn();
+  const onAskChat = vi.fn();
+  const { container } = render(
+    <HelpWindow topic={topic} onTopicChange={onTopicChange} onAskChat={onAskChat} />,
+  );
+  return { onTopicChange, onAskChat, container };
+}
+
+describe("HelpWindow", () => {
+  it.each(HELP_TOPICS)("renders the %s guide with its steps and screenshots", (topic) => {
+    renderGuide(topic);
+    const content = helpContent(topic);
+    expect(screen.getByRole("heading", { level: 1, name: en(content.titleKey) })).toBeVisible();
+    expect(screen.getByText(en("help.guide.eyebrow", { label: title(topic) }))).toBeVisible();
+    const figures = content.steps.flatMap((step) =>
+      step.figure === undefined ? [] : [step.figure],
+    );
+    const images = screen.queryAllByRole("img");
+    expect(images.map((image) => image.getAttribute("src"))).toEqual(figures.map((f) => f.src));
+    figures.forEach((figure, index) => {
+      expect(images[index]).toHaveAttribute("width", String(figure.width));
+      expect(images[index]).toHaveAttribute("height", String(figure.height));
+      expect(
+        screen.getByText(
+          en("help.guide.figure", { number: index + 1, caption: en(figure.captionKey) }),
+        ),
+      ).toBeVisible();
+    });
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(content.steps.length);
+  });
+
+  it("offers every other guide and switches to the one picked", () => {
+    const { onTopicChange } = renderGuide("localKnowledge");
+    const others = screen.getByRole("navigation", { name: en("help.guide.otherTopics") });
+    const labels = within(others)
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    expect(labels).toEqual(HELP_TOPICS.filter((t) => t !== "localKnowledge").map(title));
+    fireEvent.click(within(others).getByRole("button", { name: title("files") }));
+    expect(onTopicChange).toHaveBeenCalledWith("files");
+  });
+
+  it("opens a chat for follow-up questions", () => {
+    const { onAskChat } = renderGuide("chat");
+    fireEvent.click(screen.getByRole("button", { name: en("help.guide.askChat") }));
+    expect(onAskChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("jumps to a step from the contents", () => {
+    const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    renderGuide("coding");
+    const contents = screen.getByRole("navigation", { name: en("help.guide.contents") });
+    const chips = within(contents).getAllByRole("button");
+    expect(chips).toHaveLength(helpContent("coding").steps.length);
+    const last = chips.at(-1);
+    if (last === undefined) throw new Error("no contents entry");
+    fireEvent.click(last);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
+  });
+
+  it.each([undefined, "", "terminal", "../chat", 42])(
+    "asks to choose a guide for an unknown topic (%s)",
+    (topic) => {
+      const { onTopicChange } = renderGuide(topic);
+      expect(
+        screen.getByRole("heading", { level: 1, name: en("help.guide.chooseTitle") }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("img")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: title("chat") }));
+      expect(onTopicChange).toHaveBeenCalledWith("chat");
+    },
+  );
+
+  it("jest-axe: has no violations", async () => {
+    const { container } = renderGuide("files");
+    const results = await axe(container);
+    expect(results).toHaveNoViolations();
+  });
+});

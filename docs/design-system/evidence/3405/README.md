@@ -1301,3 +1301,29 @@ holds. The nine Chromium cases passed in the Linux gates image
 with Node 26.13.1, from a clean clone of this branch. `11-progress-state.png` and
 `13-reconnecting-state-mocked.png` changed bytes and were inspected; the Editor bundle record did
 not change.
+
+## Window help merged with dev — 2026-12-12 (#4650)
+
+The first-load message catalogs gained the Help window's name and title and gave the
+connected-evidence inspection texts to the optional widget catalogs, which also hold every help
+guide. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The records were
+renewed from a clean clone of `4164e263d`; the updater evidence, Editor release evidence and
+first-load bundle checks passed there. `09-settings-entrypoint.png` was renewed and inspected:
+Settings now carries the help button and the narrow column kept free for it. The other captures
+showed no visible change and were kept as committed.
+
+## Informal German help guides — 2026-12-12 (#4650)
+
+The German optional widget catalog now addresses readers of the help guides informally, as the rest
+of the interface does. The nine Chromium cases passed in the Linux gates image with Node 26.13.1.
+The three records were renewed from a clean clone of `420b6d4be`; the Editor bundle record did not
+change. The captures showed no visible change and were kept as committed.
+
+## Paired evidence browser — 2026-12-12 (#4650)
+
+Since #4673 the workspace routes need a paired browser session. This suite did not pair, so six of
+its nine Chromium cases failed before their first assertion; the required run selects only the
+real-BFF outage case, which pairs by itself. The suite now starts from the shared paired browser
+state. All nine cases passed in the Linux gates image with Node 26.13.1. The three records were
+renewed from a clean clone of `fd527807c`. A pixel comparison of all 14 captures with the committed
+ones found no visible change, so the committed captures were kept.

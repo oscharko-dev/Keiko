@@ -75,6 +75,8 @@ import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import { chatConnectedScopeIdentity } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { connectedScopeFingerprint } from "./workspaceScopeIdentity";
+import { findWindowByIdentity, windowIdentity } from "./windowIdentity";
+import { helpTopicsByWindowId, reportHelpWindowsClosed } from "../help/openWindowHelp";
 import { protectWorkspaceLayout, useWorkspaceLayoutLock } from "./useWorkspaceLayoutLock";
 import {
   WorkspaceStorageScopeContext,
@@ -671,45 +673,9 @@ function toolToggleActivationWindowId(
   return classifyToolToggle(wins, type) === "minimize" ? null : existing.id;
 }
 
-type ReusableWindowIdentity = {
-  readonly key: "chatId" | "runId";
-  readonly type: "chat" | "qiRun";
-  readonly value: string;
-};
-
-function cfgString(cfg: AppWindow["cfg"] | undefined, key: "chatId" | "runId"): string | null {
-  const value = cfg?.[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
 function singletonWindowId(wins: readonly AppWindow[], type: AppWindow["type"]): string | null {
   if (WIN_TYPES[type].singleton !== true) return null;
   return wins.find((win) => win.type === type)?.id ?? null;
-}
-
-function reusableWindowIdentity(
-  type: AppWindow["type"],
-  cfg: AppWindow["cfg"] | undefined,
-): ReusableWindowIdentity | null {
-  if (type === "qiRun") {
-    const runId = cfgString(cfg, "runId");
-    return runId === null ? null : { key: "runId", type, value: runId };
-  }
-  if (type === "chat") {
-    const chatId = cfgString(cfg, "chatId");
-    return chatId === null ? null : { key: "chatId", type, value: chatId };
-  }
-  return null;
-}
-
-function reusableWindowId(
-  wins: readonly AppWindow[],
-  identity: ReusableWindowIdentity,
-): string | null {
-  return (
-    wins.find((win) => win.type === identity.type && win.cfg[identity.key] === identity.value)
-      ?.id ?? null
-  );
 }
 
 function existingAddWindowId(
@@ -719,8 +685,8 @@ function existingAddWindowId(
 ): string | null {
   const singletonId = singletonWindowId(wins, type);
   if (singletonId !== null) return singletonId;
-  const identity = reusableWindowIdentity(type, cfg);
-  return identity === null ? null : reusableWindowId(wins, identity);
+  const identity = windowIdentity(type, cfg);
+  return identity === null ? null : (findWindowByIdentity(wins, identity)?.id ?? null);
 }
 
 function predictableAddWindowId(
@@ -3068,11 +3034,8 @@ export function useWorkspace(
     ],
   );
 
-  const closeWindowsWithTeardown = useCallback(
-    async (ids: readonly string[]): Promise<readonly string[]> => {
-      const targets = ids.filter(
-        (id) => !pendingWindowClosesRef.current.has(id) && winsByIdRef.current.has(id),
-      );
+  const closeGuardedWindows = useCallback(
+    async (targets: readonly string[]): Promise<readonly string[]> => {
       if (!targets.some((id) => chatWindowCloseGuard(id) !== undefined))
         return finishWindowCloses(targets);
       for (const id of targets) pendingWindowClosesRef.current.add(id);
@@ -3083,7 +3046,21 @@ export function useWorkspace(
         for (const id of targets) pendingWindowClosesRef.current.delete(id);
       }
     },
-    [finishWindowCloses, winsByIdRef],
+    [finishWindowCloses],
+  );
+
+  const closeWindowsWithTeardown = useCallback(
+    async (ids: readonly string[]): Promise<readonly string[]> => {
+      const targets = ids.filter(
+        (id) => !pendingWindowClosesRef.current.has(id) && winsByIdRef.current.has(id),
+      );
+      // A Help window's topic is read before it closes, so its close is recorded with the topic.
+      const helpTopics = helpTopicsByWindowId(targets, winsByIdRef.current);
+      const closed = await closeGuardedWindows(targets);
+      reportHelpWindowsClosed(closed, helpTopics);
+      return closed;
+    },
+    [closeGuardedWindows, winsByIdRef],
   );
 
   const closeWithTeardown = useCallback<WorkspaceApi["close"]>(

@@ -95,7 +95,10 @@ export type WindowType =
   // Epic #470, Issue #478 — Governed merge command center. Turns a review-ready PR into a merged base
   // branch (eligible-strategy selector + readiness + final high-risk approval) through the governed
   // merge gateway.
-  | "governedMerge";
+  | "governedMerge"
+  // Shipped guide for one window, opened from that window's help button. One per topic: a second
+  // help click on the same window focuses the open guide. Not palette-launchable.
+  | "help";
 
 export type WindowCfgRecord = Record<string, WindowCfgValue>;
 
@@ -172,6 +175,7 @@ export type WindowCfgByType = {
     readonly sourceLabel?: string;
     readonly documentLabel?: string;
   };
+  readonly help: WindowCfgRecord & { readonly topic?: string };
 };
 
 interface WindowSize {
@@ -903,6 +907,16 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
       { key: "projectPath", labelKey: "window.field.projectPath", type: "text" },
       { key: "headBranchName", labelKey: "window.field.headBranch", type: "text" },
     ],
+  },
+  help: {
+    titleKey: "window.type.help.title",
+    icon: "help",
+    accent: true,
+    descKey: "window.type.help.desc",
+    w: 640,
+    h: 720,
+    min: { w: 360, h: 320 },
+    tiny: { w: 300, h: 220 },
   },
 };
 

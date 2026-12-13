@@ -578,6 +578,7 @@ export const CLIENT_MODULE_LOAD_FAILURES = [
   "browser-approval",
   "update-startup",
   "task-workspace-binding",
+  "window-help-button",
 ] as const;
 export type ClientModuleLoadFailure = (typeof CLIENT_MODULE_LOAD_FAILURES)[number];
 const CLIENT_MODULE_LOAD_FAILURE_SET: ReadonlySet<unknown> = new Set(CLIENT_MODULE_LOAD_FAILURES);
@@ -1173,6 +1174,7 @@ export const CLIENT_STAGE_IDS = [
   "knowledge pod selection",
   "jira human input",
   "jira starter draft",
+  "window help",
   "chat connector selection",
   "chat connector refresh",
 ] as const;
@@ -1203,6 +1205,39 @@ export const CLIENT_BROWSER_APPROVAL_OUTCOMES = [
 export interface ClientBrowserApprovalEvidence {
   readonly operation: (typeof CLIENT_BROWSER_APPROVAL_OPERATIONS)[number];
   readonly outcome?: (typeof CLIENT_BROWSER_APPROVAL_OUTCOMES)[number] | undefined;
+}
+
+/**
+ * The windows that ship a guide; each names the window type its guide explains. A guide may also
+ * serve related windows (the Knowledge Pod window opens the Local Knowledge guide); that grouping
+ * lives in the UI, so this set stays the closed vocabulary of guides.
+ */
+export const CLIENT_WINDOW_HELP_TOPICS = [
+  "chat",
+  "files",
+  "chatHistory",
+  "codingHistory",
+  "memoria",
+  "quality",
+  "promptEnhancer",
+  "coding",
+  "governedGit",
+  "editor",
+  "localKnowledge",
+  "figma",
+  "settings",
+] as const;
+export type ClientWindowHelpTopic = (typeof CLIENT_WINDOW_HELP_TOPICS)[number];
+export const CLIENT_WINDOW_HELP_ACTIONS = ["open", "close"] as const;
+/** `guide` is a link from one open guide to another. */
+export const CLIENT_WINDOW_HELP_TRIGGERS = ["click", "f1", "guide"] as const;
+
+/** A guide opened or closed: closed values only, never a text the person saw. */
+export interface ClientWindowHelpEvidence {
+  readonly action: (typeof CLIENT_WINDOW_HELP_ACTIONS)[number];
+  readonly topic: ClientWindowHelpTopic;
+  /** How an `open` was asked for; a `close` carries none. */
+  readonly trigger?: (typeof CLIENT_WINDOW_HELP_TRIGGERS)[number] | undefined;
 }
 
 export const CLIENT_STAGE_PHASES = ["started", "settled"] as const;
@@ -1243,6 +1278,7 @@ export interface ClientStageStartedIngestRequest {
   readonly parentCorrelationId?: string | undefined;
   readonly deletion?: ClientChatHistoryDeletionCounts | undefined;
   readonly browserApproval?: ClientBrowserApprovalEvidence | undefined;
+  readonly windowHelp?: ClientWindowHelpEvidence | undefined;
 }
 
 export interface ClientSourcePreviewCounts {
@@ -1283,6 +1319,7 @@ export interface ClientStageSettledIngestRequest {
   readonly modelCatalog?: ClientModelCatalogEvidence | undefined;
   readonly gatewayProfile?: ClientGatewayProfileRefreshEvidence | undefined;
   readonly browserApproval?: ClientBrowserApprovalEvidence | undefined;
+  readonly windowHelp?: ClientWindowHelpEvidence | undefined;
 }
 
 /** The wire shape `useWindowStageEvidence` sends instead of a free-text diagnostic message. */
@@ -1304,6 +1341,7 @@ const CLIENT_STAGE_INGEST_REQUEST_KEYS: ReadonlySet<string> = new Set([
   "preview",
   "modelCatalog",
   "gatewayProfile",
+  "windowHelp",
 ]);
 
 export const CLIENT_NAVIGATION_OUTCOMES = [
@@ -1329,6 +1367,7 @@ const NAVIGATION_OUTCOME_STAGES: ReadonlySet<string> = new Set([
   "files source reveal",
   "files directory navigation",
   "files project selection",
+  "window help",
 ]);
 
 function hasValidNavigationOutcome(value: Record<string, unknown>): boolean {
@@ -1495,6 +1534,20 @@ function hasValidBrowserApprovalStage(value: Record<string, unknown>): boolean {
     : typeof evidence.outcome === "string" && BROWSER_APPROVAL_OUTCOMES.has(evidence.outcome);
 }
 
+const WINDOW_HELP_EVIDENCE_KEYS: ReadonlySet<string> = new Set(["action", "topic", "trigger"]);
+
+// Both phases of a `window help` stage carry the same evidence: an `open` names its trigger, a
+// `close` never does.
+function hasValidWindowHelpStage(value: Record<string, unknown>): boolean {
+  const evidence = value.windowHelp;
+  if (value.stage !== "window help") return evidence === undefined;
+  if (!isRecord(evidence)) return false;
+  if (Object.keys(evidence).some((key) => !WINDOW_HELP_EVIDENCE_KEYS.has(key))) return false;
+  if (!isOneOf(evidence.topic, CLIENT_WINDOW_HELP_TOPICS)) return false;
+  if (evidence.action === "close") return evidence.trigger === undefined;
+  return evidence.action === "open" && isOneOf(evidence.trigger, CLIENT_WINDOW_HELP_TRIGGERS);
+}
+
 function hasValidStageContext(value: Record<string, unknown>): boolean {
   return (
     hasValidStageDeletion(value) &&
@@ -1503,6 +1556,7 @@ function hasValidStageContext(value: Record<string, unknown>): boolean {
     hasValidModelCatalogStage(value) &&
     hasValidGatewayProfileStage(value) &&
     hasValidBrowserApprovalStage(value) &&
+    hasValidWindowHelpStage(value) &&
     isOptional(value.parentCorrelationId, isActivityLogCorrelationId)
   );
 }

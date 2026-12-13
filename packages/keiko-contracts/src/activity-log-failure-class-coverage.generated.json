@@ -9789,6 +9789,24 @@
               "required": false
             },
             {
+              "name": "helpAction",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpTopic",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpTrigger",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "modelSurface",
               "type": "string",
               "dataClass": "closed-enum",
@@ -9894,6 +9912,24 @@
               "name": "failedCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "helpAction",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpTopic",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "helpTrigger",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {

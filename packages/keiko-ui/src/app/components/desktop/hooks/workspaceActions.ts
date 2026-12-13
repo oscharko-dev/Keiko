@@ -53,6 +53,7 @@ import {
 import { MAX_WORKSPACE_WINDOWS } from "./workspace-persistence";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { connectedScopeFingerprint, isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
+import { findWindowByIdentity, windowIdentity } from "./windowIdentity";
 
 function addPosition(
   vp: ViewportWorld,
@@ -415,16 +416,36 @@ function reusesExistingWindow(
   cfg: AppWindow["cfg"] | undefined,
 ): boolean {
   if (WIN_TYPES[type].singleton === true) return list.some((window) => window.type === type);
-  let identityKey: "chatId" | "runId" | undefined;
-  if (type === "qiRun") identityKey = "runId";
-  if (type === "chat") identityKey = "chatId";
-  if (identityKey === undefined) return false;
-  const identity = cfg?.[identityKey];
-  return (
-    typeof identity === "string" &&
-    identity.length > 0 &&
-    list.some((window) => window.type === type && window.cfg[identityKey] === identity)
-  );
+  const identity = windowIdentity(type, cfg);
+  return identity !== null && findWindowByIdentity(list, identity) !== undefined;
+}
+
+// Focuses (and restores) the window that already carries the requested identity. A QI run card or a
+// Help guide merges the incoming cfg so a reopened card receives fresh connected-source handles
+// (Issue #744 drift re-check); a chat keeps its own cfg because its id alone names the conversation.
+function focusIdentifiedWindow(
+  list: readonly AppWindow[],
+  type: WindowType,
+  cfg: AppWindow["cfg"] | undefined,
+  zc: { current: number },
+): { readonly id: string; readonly windows: AppWindow[] } | null {
+  const identity = windowIdentity(type, cfg);
+  const existing = identity === null ? undefined : findWindowByIdentity(list, identity);
+  if (existing === undefined) return null;
+  const mergeCfg = type !== "chat" && cfg !== undefined;
+  return {
+    id: existing.id,
+    windows: list.map((w) =>
+      w.id === existing.id
+        ? {
+            ...w,
+            ...(mergeCfg ? { cfg: { ...w.cfg, ...cfg } } : {}),
+            minimized: false,
+            z: ++zc.current,
+          }
+        : w,
+    ),
+  };
 }
 
 function newWindowGeometry(
@@ -494,36 +515,12 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
           );
         }
       }
-      // Epic #270 — QI run cards are identified by runId: opening a run that already has a card
-      // focuses it instead of stacking a duplicate (the per-run "n+1" model is per-run, not per-click).
-      // Merge the incoming cfg while focusing so a restored card can receive fresh connected-source
-      // handles when the user reopens it from the connected QI hub (Issue #744 drift re-check).
-      const dedupeRunId = type === "qiRun" ? cfg?.["runId"] : undefined;
-      if (typeof dedupeRunId === "string" && dedupeRunId.length > 0) {
-        const existing = list.find((w) => w.type === "qiRun" && w.cfg["runId"] === dedupeRunId);
-        if (existing !== undefined) {
-          createdId = existing.id;
-          return list.map((w) =>
-            w.id === existing.id
-              ? {
-                  ...w,
-                  cfg: cfg === undefined ? w.cfg : { ...w.cfg, ...cfg },
-                  minimized: false,
-                  z: ++zc.current,
-                }
-              : w,
-          );
-        }
-      }
-      const dedupeChatId = type === "chat" ? cfg?.["chatId"] : undefined;
-      if (typeof dedupeChatId === "string" && dedupeChatId.length > 0) {
-        const existing = list.find((w) => w.type === "chat" && w.cfg["chatId"] === dedupeChatId);
-        if (existing !== undefined) {
-          createdId = existing.id;
-          return list.map((w) =>
-            w.id === existing.id ? { ...w, minimized: false, z: ++zc.current } : w,
-          );
-        }
+      // Epic #270 — QI run cards (runId), chats (chatId) and Help guides (topic) exist once per
+      // identity: opening one that already has a window focuses it instead of stacking a duplicate.
+      const focused = focusIdentifiedWindow(list, type, cfg, zc);
+      if (focused !== null) {
+        createdId = focused.id;
+        return focused.windows;
       }
       const allocation = allocateNewWindow({
         onWindowAllocated: args.onWindowAllocated,

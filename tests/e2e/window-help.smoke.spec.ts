@@ -1,0 +1,328 @@
+// Window help button smoke (#4649, #4650).
+//
+// Chat, Local Knowledge, Files and the Coding Workbench carry a help button (a question mark)
+// directly under their close button. It must never cover one of the window's own controls, also at
+// the smallest size a person can drag the window to; it must work from the keyboard; and a click or
+// F1 opens one "Help · <window>" guide per topic. The minimum size comes from the product's own
+// resize clamp: the journey drags each window's corner far past it instead of restating the sizes.
+//
+// Tagged @smoke so every engine in the required browser lanes proves the layout.
+
+import { workspaceStorageArgs } from "./support/workspace-storage.js";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
+
+test.use({ viewport: { width: 1600, height: 1000 } });
+
+const HELP_WINDOWS = [
+  { id: "e2e-help-chat", type: "chat", title: "Chat", x: 20, y: 20 },
+  { id: "e2e-help-knowledge", type: "localKnowledge", title: "Local Knowledge", x: 740, y: 20 },
+  { id: "e2e-help-files", type: "files", title: "Files", x: 20, y: 470 },
+  { id: "e2e-help-coding", type: "coding", title: "Coding Workbench", x: 740, y: 470 },
+] as const;
+
+interface Overlap {
+  readonly window: string;
+  readonly control: string;
+}
+
+async function seedHelpWindows(page: Page): Promise<void> {
+  await page.addInitScript(
+    ({ argument: windows, storageKeys }) => {
+      window.localStorage.setItem(
+        storageKeys.workspace,
+        JSON.stringify(
+          windows.map((win, index) => ({
+            id: win.id,
+            type: win.type,
+            x: win.x,
+            y: win.y,
+            w: 700,
+            h: 420,
+            z: index + 1,
+            cfg: {},
+            max: false,
+          })),
+        ),
+      );
+      window.localStorage.removeItem(storageKeys.connections);
+    },
+    await workspaceStorageArgs(page, HELP_WINDOWS),
+  );
+}
+
+function windowFrame(page: Page, id: string): Locator {
+  return page.locator(`.window[data-window-id="${id}"]`);
+}
+
+function helpButton(page: Page, id: string): Locator {
+  return windowFrame(page, id).getByRole("button", { name: /^Help for / });
+}
+
+// A point on the window's resize handle for `edge` that the pointer really reaches: neighbouring
+// handles and connection ports overlap the ends and the middle of an edge.
+async function handleGrabPoint(
+  page: Page,
+  id: string,
+  edge: "e" | "s",
+): Promise<{ readonly x: number; readonly y: number }> {
+  const point = await windowFrame(page, id)
+    .locator(`.wz-${edge}`)
+    .evaluate((handle) => {
+      const box = handle.getBoundingClientRect();
+      const horizontal = box.width > box.height;
+      for (let step = 1; step < 20; step += 1) {
+        const x = horizontal ? box.left + (box.width * step) / 20 : box.left + box.width / 2;
+        const y = horizontal ? box.top + box.height / 2 : box.top + (box.height * step) / 20;
+        if (document.elementFromPoint(x, y) === handle) return { x, y };
+      }
+      return null;
+    });
+  if (point === null) throw new Error(`No reachable point on ${id}'s ${edge} resize handle`);
+  return point;
+}
+
+// Drags the east and south edges onto the window's own top-left corner; the product clamps the
+// size to the type minimum. The pointer stays inside the viewport, where the browser reports it.
+async function shrinkToMinimum(page: Page, id: string): Promise<void> {
+  for (const edge of ["e", "s"] as const) {
+    const frame = await windowFrame(page, id).boundingBox();
+    if (frame === null) throw new Error(`Window ${id} has no bounding box`);
+    const start = await handleGrabPoint(page, id, edge);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(
+      edge === "e" ? frame.x + 4 : start.x,
+      edge === "s" ? frame.y + 4 : start.y,
+      { steps: 10 },
+    );
+    await page.mouse.up();
+  }
+}
+
+// Every visible control and heading in a window whose box intersects that window's help button.
+async function helpButtonOverlaps(page: Page): Promise<readonly Overlap[]> {
+  return page.evaluate(() => {
+    const overlaps: { window: string; control: string }[] = [];
+    // Controls a person operates and the headings next to the button. A focusable scroll region or
+    // status container is a surface the button legitimately sits on, not a control it covers.
+    const selector = [
+      "button",
+      "a[href]",
+      "input",
+      "select",
+      "textarea",
+      "summary",
+      "[role='button']",
+      "[role='link']",
+      "[role='tab']",
+      "[role='checkbox']",
+      "[role='switch']",
+      "[role='combobox']",
+      "[role='menuitem']",
+      "h1",
+      "h2",
+      "h3",
+      "h4",
+    ].join(", ");
+    const measurable = (control: HTMLElement, button: HTMLElement): boolean => {
+      if (control === button || control.closest("[role='tooltip']") !== null) return false;
+      const box = control.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && getComputedStyle(control).visibility !== "hidden";
+    };
+    const intersects = (a: DOMRect, b: DOMRect): boolean =>
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    const describe = (control: HTMLElement): string =>
+      `${control.tagName} ${control.getAttribute("aria-label") ?? control.textContent.trim().slice(0, 40)}`;
+    for (const button of document.querySelectorAll<HTMLElement>(
+      'button[aria-label^="Help for "]',
+    )) {
+      const frame = button.closest<HTMLElement>(".window");
+      if (frame === null) continue;
+      const help = button.getBoundingClientRect();
+      for (const control of frame.querySelectorAll<HTMLElement>(selector)) {
+        if (!measurable(control, button)) continue;
+        if (!intersects(help, control.getBoundingClientRect())) continue;
+        overlaps.push({ window: frame.dataset.windowId ?? "", control: describe(control) });
+      }
+    }
+    return overlaps;
+  });
+}
+
+test("window help @smoke — the help button never covers a control, also at minimum size", async ({
+  page,
+}) => {
+  await seedHelpWindows(page);
+  await page.goto("/");
+  for (const win of HELP_WINDOWS) {
+    await expect(helpButton(page, win.id)).toBeVisible({ timeout: 30_000 });
+  }
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+
+  for (const win of HELP_WINDOWS) {
+    const frame = windowFrame(page, win.id);
+    const before = await frame.boundingBox();
+    await shrinkToMinimum(page, win.id);
+    // A positive control: the drags really shrank the window to its clamp.
+    await expect
+      .poll(async () => (await frame.boundingBox())?.width ?? Infinity)
+      .toBeLessThan(before?.width ?? 0);
+    // A type whose minimum height is the seeded height (the Workbench) keeps it.
+    await expect
+      .poll(async () => (await frame.boundingBox())?.height ?? Infinity)
+      .toBeLessThanOrEqual(before?.height ?? 0);
+  }
+  // A window too small for its content shows no help button (Chat turns compact, Files shows its
+  // "too small" card); the two whose minimum still shows their content must keep it, clear.
+  await expect(helpButton(page, "e2e-help-knowledge")).toBeVisible();
+  await expect(helpButton(page, "e2e-help-coding")).toBeVisible();
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+});
+
+// The column kept free for the help button narrows the window's own header. Its buttons must move to
+// the next row before they cover the heading, at every width between the minimum and a wide window.
+test("window help @smoke — the Knowledge Pods heading stays clear of its buttons", async ({
+  page,
+}) => {
+  await seedHelpWindows(page);
+  await page.goto("/");
+  await expect(helpButton(page, "e2e-help-knowledge")).toBeVisible({ timeout: 30_000 });
+  const frame = windowFrame(page, "e2e-help-knowledge");
+  await expect(
+    frame.getByRole("heading", { level: 1, name: "Knowledge Pods", exact: true }),
+  ).toBeVisible();
+  const measured = await frame.evaluate((element: HTMLElement) => {
+    const heading = element.querySelector("h1");
+    const toolbar = heading?.parentElement;
+    if (!heading || !toolbar) throw new Error("The Knowledge Pods toolbar is missing");
+    const text = document.createRange();
+    text.selectNodeContents(heading);
+    const buttons = [...toolbar.querySelectorAll<HTMLElement>("button")];
+    const widths: number[] = [];
+    const covered: number[] = [];
+    for (let width = 360; width <= 760; width += 10) {
+      element.style.width = `${String(width)}px`;
+      widths.push(element.getBoundingClientRect().width);
+      const title = text.getBoundingClientRect();
+      const hit = buttons.some((button) => {
+        const box = button.getBoundingClientRect();
+        return (
+          Math.min(title.right, box.right) - Math.max(title.left, box.left) > 0.5 &&
+          Math.min(title.bottom, box.bottom) - Math.max(title.top, box.top) > 0.5
+        );
+      });
+      if (hit) covered.push(width);
+    }
+    return { buttons: buttons.length, distinctWidths: new Set(widths).size, covered };
+  });
+  // Positive controls: there were buttons to hit, and the window really took every width.
+  expect(measured.buttons).toBeGreaterThanOrEqual(2);
+  expect(measured.distinctWidths).toBe(41);
+  expect(measured.covered).toEqual([]);
+});
+
+// The other left-rail windows with a guide (#4650), cascaded so each window's east and south resize
+// handles stay reachable: the topmost window sits furthest left and every lower one reaches further
+// right and down than the windows above it. The Prompt Enhancer keeps nothing across a reload, so
+// the journey opens it from the left rail instead of seeding it.
+const RAIL_HELP_WINDOWS = [
+  "chatHistory",
+  "codingHistory",
+  "memoria",
+  "quality",
+  "governedGit",
+  "editor",
+  "figma",
+  "settings",
+].map((type, index, all) => ({
+  id: `e2e-help-${type}`,
+  type,
+  x: 20 + index * 60,
+  y: 20 + index * 30,
+  z: all.length - index,
+}));
+
+async function seedRailHelpWindows(page: Page): Promise<void> {
+  await page.addInitScript(
+    ({ argument: windows, storageKeys }) => {
+      window.localStorage.setItem(
+        storageKeys.workspace,
+        JSON.stringify(windows.map((win) => ({ ...win, w: 900, h: 600, cfg: {}, max: false }))),
+      );
+      window.localStorage.removeItem(storageKeys.connections);
+    },
+    await workspaceStorageArgs(page, RAIL_HELP_WINDOWS),
+  );
+}
+
+test("window help @smoke — every left-rail guide's button stays clear at minimum size", async ({
+  page,
+}) => {
+  await seedRailHelpWindows(page);
+  await page.goto("/");
+  for (const win of RAIL_HELP_WINDOWS) {
+    await expect(helpButton(page, win.id)).toBeAttached({ timeout: 30_000 });
+  }
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+
+  await page
+    .locator("nav.rail-left")
+    .getByRole("button", { name: "Prompt Enhancer", exact: true })
+    .click();
+  const enhancer = page.locator('.window[aria-label^="Prompt Enhancer"]');
+  await expect(enhancer.getByRole("button", { name: /^Help for / })).toBeVisible();
+  const enhancerId = await enhancer.getAttribute("data-window-id");
+  if (enhancerId === null) throw new Error("The Prompt Enhancer window has no id");
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+
+  for (const id of [enhancerId, ...RAIL_HELP_WINDOWS.map((win) => win.id)]) {
+    const frame = windowFrame(page, id);
+    const before = await frame.boundingBox();
+    await shrinkToMinimum(page, id);
+    await expect
+      .poll(async () => (await frame.boundingBox())?.width ?? Infinity)
+      .toBeLessThan(before?.width ?? 0);
+  }
+  expect(await helpButtonOverlaps(page)).toEqual([]);
+});
+
+test("window help @smoke — keyboard, click and F1 open one guide per topic", async ({ page }) => {
+  await seedHelpWindows(page);
+  await page.goto("/");
+  const filesHelp = helpButton(page, "e2e-help-files");
+  await expect(filesHelp).toBeVisible({ timeout: 30_000 });
+
+  // The button is a native, focusable control with an accessible name and a tooltip description.
+  await expect(filesHelp).toHaveAccessibleName("Help for Files");
+  const tooltipId = await filesHelp.getAttribute("aria-describedby");
+  expect(tooltipId).toMatch(/.+/);
+  await expect(page.locator(`[id="${tooltipId ?? ""}"][role="tooltip"]`)).toContainText(
+    "Help · Files",
+  );
+  await filesHelp.focus();
+  await expect(filesHelp).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  const filesGuide = page.getByRole("region", { name: /^Help · Files/ });
+  await expect(filesGuide).toBeVisible();
+
+  // A second request for the same topic focuses the open guide instead of opening another.
+  await helpButton(page, "e2e-help-files").focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("region", { name: /^Help · Files/ })).toHaveCount(1);
+
+  // F1 inside a window opens that window's guide as a separate Help window.
+  await windowFrame(page, "e2e-help-knowledge").dispatchEvent("pointerdown", {
+    button: 0,
+    isPrimary: true,
+  });
+  await windowFrame(page, "e2e-help-knowledge").focus();
+  await page.keyboard.press("F1");
+  await expect(page.getByRole("region", { name: /^Help · Local Knowledge/ })).toBeVisible();
+  await expect(page.locator('.window[data-window-id^="help"]')).toHaveCount(2);
+
+  const violations = seriousOrCritical(await runAxe(page, ".window"));
+  expect(violations, formatViolations(violations)).toEqual([]);
+});

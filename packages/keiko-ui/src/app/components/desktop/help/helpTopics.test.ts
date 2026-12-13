@@ -1,0 +1,124 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { OPTIONAL_WIDGET_DE_MESSAGES as de } from "@/lib/i18n-messages.optional.de";
+import {
+  OPTIONAL_WIDGET_EN_MESSAGES as en,
+  type OptionalWidgetMessageKey,
+} from "@/lib/i18n-messages.optional.en";
+import { WIN_TYPES, type WindowType } from "../windows/WindowsRegistry";
+import { helpContent } from "./helpContent";
+import {
+  HELP_EXCLUSIONS,
+  HELP_TOPICS,
+  RELATED_WINDOW_TOPICS,
+  helpTopicForWindow,
+  isHelpTopic,
+  type HelpTopic,
+} from "./helpTopics";
+
+const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../public");
+const WINDOW_TYPES = Object.keys(WIN_TYPES) as WindowType[];
+
+// A PNG stores its pixel size in the IHDR chunk: width at byte 16, height at byte 20.
+function pngSize(bytes: Buffer): { readonly width: number; readonly height: number } {
+  expect(bytes.subarray(1, 4).toString("ascii")).toBe("PNG");
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+function guideKeys(topic: HelpTopic): readonly OptionalWidgetMessageKey[] {
+  const content = helpContent(topic);
+  return [
+    content.summaryKey,
+    ...content.pointKeys,
+    content.titleKey,
+    content.leadKey,
+    ...content.steps.flatMap((step) => [
+      step.titleKey,
+      step.bodyKey,
+      ...(step.figure === undefined ? [] : [step.figure.captionKey]),
+    ]),
+    content.noteKey,
+  ];
+}
+
+describe("help coverage (#4650)", () => {
+  const exclusions: Readonly<Partial<Record<WindowType, string>>> = HELP_EXCLUSIONS;
+
+  it.each(WINDOW_TYPES)("gives the %s window a guide or a reason, never both", (type) => {
+    const topic = helpTopicForWindow(type);
+    if (topic === null) expect(exclusions[type]).toMatch(/^\w+$/);
+    else expect(exclusions[type]).toBeUndefined();
+  });
+
+  it("lists only real window types", () => {
+    for (const type of [...Object.keys(HELP_EXCLUSIONS), ...Object.keys(RELATED_WINDOW_TOPICS)]) {
+      expect(WINDOW_TYPES).toContain(type);
+    }
+  });
+
+  it("explains every guide's own window with that guide", () => {
+    for (const topic of HELP_TOPICS) {
+      expect(WIN_TYPES[topic]).toBeDefined();
+      expect(helpTopicForWindow(topic)).toBe(topic);
+    }
+  });
+
+  it("opens the guide of the window a related window belongs to", () => {
+    expect(helpTopicForWindow("connector")).toBe("localKnowledge");
+    expect(helpTopicForWindow("qiRun")).toBe("quality");
+    expect(helpTopicForWindow("governedPullRequest")).toBe("governedGit");
+    expect(helpTopicForWindow("governedMerge")).toBe("governedGit");
+    expect(helpTopicForWindow("figmaView")).toBe("figma");
+    expect(helpTopicForWindow("figmaJson")).toBe("figma");
+    expect(helpTopicForWindow("figmaImage")).toBe("figma");
+  });
+
+  it("has no guide for the Help window itself", () => {
+    expect(helpTopicForWindow("help")).toBeNull();
+  });
+});
+
+describe("help guides", () => {
+  it.each(HELP_TOPICS)("writes a complete %s guide in German and English", (topic) => {
+    const content = helpContent(topic);
+    expect(content.pointKeys.length).toBeGreaterThanOrEqual(2);
+    expect(content.steps.length).toBeGreaterThanOrEqual(3);
+    expect(content.steps.length).toBeLessThanOrEqual(6);
+    const keys = guideKeys(topic);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const key of keys) {
+      expect(key.startsWith(`help.topic.${topic}.`), key).toBe(true);
+      expect(en[key].trim().length, key).toBeGreaterThan(0);
+      expect(de[key].trim().length, key).toBeGreaterThan(0);
+      expect(en[key], key).not.toMatch(/lorem|ipsum|!/i);
+      expect(de[key], key).not.toMatch(/lorem|ipsum|!/i);
+    }
+  });
+
+  it("shows every guide text the catalogs ship", () => {
+    const shipped = Object.keys(en).filter((key) => key.startsWith("help.topic."));
+    const shown: readonly string[] = HELP_TOPICS.flatMap(guideKeys);
+    expect([...shown].sort()).toStrictEqual(shipped.sort());
+  });
+
+  it.each([undefined, null, "", "Chat", "chat ", "../files", "help", "connector", 1, {}])(
+    "rejects %s as a topic",
+    (value) => {
+      expect(isHelpTopic(value)).toBe(false);
+    },
+  );
+
+  it("ships every screenshot at the size the guide reserves for it", () => {
+    const figures = HELP_TOPICS.flatMap((topic) =>
+      helpContent(topic).steps.flatMap((step) => (step.figure === undefined ? [] : [step.figure])),
+    );
+    expect(figures.length).toBeGreaterThan(0);
+    for (const figure of figures) {
+      expect(figure.src).toMatch(/^\/help\/[a-zA-Z]+\.png$/);
+      const bytes = readFileSync(`${PUBLIC_DIR}${figure.src}`);
+      expect(pngSize(bytes)).toEqual({ width: figure.width, height: figure.height });
+    }
+  });
+});

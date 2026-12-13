@@ -36,7 +36,10 @@
   flex-wrap: wrap;
 }
 
+/* The title takes part in the wrap decision with its real width. With a zero basis the buttons stayed
+   in the first row of a narrow window and covered the title. */
 .cmpEmbeddedToolbar .cmpPodTitle {
+  flex: 1 1 auto;
   min-inline-size: 0;
 }
 

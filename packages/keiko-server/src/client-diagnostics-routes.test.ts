@@ -4336,6 +4336,86 @@ it.each([
   },
 );
 
+it.each([
+  ["started", { action: "open", topic: "localKnowledge", trigger: "click" }],
+  ["settled", { action: "open", topic: "coding", trigger: "f1" }],
+  ["settled", { action: "open", topic: "files", trigger: "guide" }],
+  ["started", { action: "close", topic: "chat" }],
+  ["settled", { action: "close", topic: "chat" }],
+] as const)(
+  "persists a window help %s line with its closed action, topic and trigger",
+  async (phase, windowHelp) => {
+    const sink = captureServerLog();
+    const body = {
+      kind: "stage",
+      stage: "window help",
+      phase,
+      ordinal: 1,
+      correlationId: "window-help-123",
+      windowHelp,
+      ...(phase === "settled" ? { durationMs: 0, navigationOutcome: "applied" } : {}),
+    };
+    expect((await handleClientDiagnosticIngest(context(JSON.stringify(body)))).status).toBe(204);
+    const events = clientStageEvents(sink, `client.stage.${phase}`);
+    expect(events).toHaveLength(1);
+    const line = formatActivityLogProofLine(events[0] ?? {});
+    if (phase === "started") expectActivityLogProof("client.stage.started.line", line);
+    else expectActivityLogProof("client.stage.settled.line", line);
+    const parsed: Record<string, unknown> = JSON.parse(line) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      level: "info",
+      correlationId: body.correlationId,
+      stage: "window-help",
+      helpAction: windowHelp.action,
+      helpTopic: windowHelp.topic,
+      completeness: "complete",
+      loss: "none",
+    });
+    expect(parsed.helpTrigger).toBe("trigger" in windowHelp ? windowHelp.trigger : undefined);
+    if (phase === "settled") expect(parsed.navigationOutcome).toBe("applied");
+  },
+);
+
+it.each([
+  ["no evidence", { stage: "window help" }],
+  [
+    "a topic outside the closed set",
+    { stage: "window help", windowHelp: { action: "open", topic: "help", trigger: "click" } },
+  ],
+  [
+    "an open without a trigger",
+    { stage: "window help", windowHelp: { action: "open", topic: "chat" } },
+  ],
+  [
+    "a close with a trigger",
+    { stage: "window help", windowHelp: { action: "close", topic: "chat", trigger: "f1" } },
+  ],
+  [
+    "an unknown trigger",
+    { stage: "window help", windowHelp: { action: "open", topic: "chat", trigger: "voice" } },
+  ],
+  [
+    "a free-text field",
+    { stage: "window help", windowHelp: { action: "close", topic: "chat", title: "PRIVATE" } },
+  ],
+  [
+    "help evidence on another stage",
+    { stage: "chat connector selection", windowHelp: { action: "close", topic: "chat" } },
+  ],
+] as const)("refuses a window help stage with %s", async (_case, shape) => {
+  const sink = captureServerLog();
+  const body = {
+    kind: "stage",
+    phase: "started",
+    ordinal: 1,
+    correlationId: "window-help-1",
+    ...shape,
+  };
+  expect((await handleClientDiagnosticIngest(context(JSON.stringify(body)))).status).toBe(400);
+  expect(clientStageEvents(sink, "client.stage.started")).toEqual([]);
+  expect(sink.lines().join("\n")).not.toContain("PRIVATE");
+});
+
 it("persists closed model selection stage evidence through the existing formatter at info", async () => {
   const sink = captureServerLog();
   const parentCorrelationId = "catalog-read-123";

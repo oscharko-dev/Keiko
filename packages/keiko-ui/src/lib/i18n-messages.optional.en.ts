@@ -7184,6 +7184,373 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "workspaceTrust.settings.description":
     "Review or revoke the execution trust assigned to registered workspace roots.",
   "workspaceTrust.settings.open": "Open Workspace Trust",
+  "help.button.aria": "Help for {label}",
+  "help.guide.eyebrow": "Guide · {label}",
+  "help.guide.contents": "Steps in this guide",
+  "help.guide.figure": "Fig. {number} · {caption}",
+  "help.guide.noteLabel": "Good to know.",
+  "help.guide.otherTopics": "Other guides",
+  "help.guide.askChat": "Ask in a chat",
+  "help.guide.chooseTitle": "Choose a guide",
+  "help.topic.chat.title": "Chatting with Keiko",
+  "help.topic.chat.lead":
+    "The Chat window is a conversation with a model you activated. Keiko can ground the answer in Knowledge Pods or in a connected Files window and shows where the answer comes from.",
+  "help.topic.chat.step1.title": "Choose a model",
+  "help.topic.chat.step1.body":
+    "Open the model button in the composer (Change model) and pick one of your activated models. Without an activated model the chat points you to Settings > Models.",
+  "help.topic.chat.step1.caption": "A chat with the composer at the bottom",
+  "help.topic.chat.step2.title": "Choose the sources",
+  "help.topic.chat.step2.body":
+    "In the source menu choose Model only, Live Files context or a ready Knowledge Pod or Pod Set. Live Files context is available once a Files window is connected to the chat.",
+  "help.topic.chat.step3.title": "Attach files if needed",
+  "help.topic.chat.step3.body":
+    "Use Attach file or drop files onto the composer. Keiko reads the text of documents for models that cannot read the format themselves; images need a model that reads images.",
+  "help.topic.chat.step4.title": "Ask and send",
+  "help.topic.chat.step4.body":
+    "Type your question into Ask Keiko... and send it. While the answer is being written you can stop it with Cancel response.",
+  "help.topic.chat.step5.title": "Work with the answer",
+  "help.topic.chat.step5.body":
+    "Check the cited sources, ask a follow-up question or use Regenerate response for a new answer.",
+  "help.topic.chat.note":
+    "Connectors such as MCP servers or Jira and GitHub Pods are switched on in the Connectors menu. Its Access setting decides whether Keiko asks before a connector acts. A switched-off connector is never offered to the model.",
+  "help.topic.files.title": "Browsing and opening files",
+  "help.topic.files.lead":
+    "The Files window shows the tree of a folder on your computer. You preview files read-only, manage files and folders, and hand a file to the Editor when you want to change it.",
+  "help.topic.files.step1.title": "Open a folder",
+  "help.topic.files.step1.body":
+    "Enter the folder path in the path field and choose Open. The tree of that folder appears.",
+  "help.topic.files.step1.caption": "The Files window with a folder tree",
+  "help.topic.files.step2.title": "Preview a file",
+  "help.topic.files.step2.body":
+    "Expand folders and click a file. The preview is read-only, so nothing changes by looking.",
+  "help.topic.files.step3.title": "Edit in the Editor",
+  "help.topic.files.step3.body": "Choose Open in editor to change the file in an Editor window.",
+  "help.topic.files.step4.title": "Manage files",
+  "help.topic.files.step4.body":
+    "Use New file, New folder and Refresh folder in the toolbar. The file actions menu offers Rename, Duplicate and Delete; Keiko asks before it deletes.",
+  "help.topic.files.step5.title": "Connect it to a chat",
+  "help.topic.files.step5.body":
+    "Connect the Files window to a Chat window so the chat can use Live Files context as a source.",
+  "help.topic.files.note":
+    "Secret and generated paths such as .env files, keys, node_modules or .git are never shown. Large folders show the first entries first, and long files are previewed only up to a size limit.",
+  "help.topic.chatHistory.title": "Finding and managing chats",
+  "help.topic.chatHistory.lead":
+    "The Chat history lists your conversations. You find a chat by its title, model or branch, open it again, and tidy up the list.",
+  "help.topic.chatHistory.step1.title": "Search",
+  "help.topic.chatHistory.step1.body":
+    "Type into Search. The list matches the title, the model name and the branch.",
+  "help.topic.chatHistory.step2.title": "Choose a tab",
+  "help.topic.chatHistory.step2.body":
+    "Active shows your current chats, Deleted the chats you removed. Each tab shows how many chats it holds.",
+  "help.topic.chatHistory.step3.title": "Open a chat",
+  "help.topic.chatHistory.step3.body":
+    "Click a chat to continue it in a Chat window. New starts a new chat.",
+  "help.topic.chatHistory.step4.title": "Rename",
+  "help.topic.chatHistory.step4.body":
+    "Choose Rename, change the title and confirm with Save or Enter. Esc cancels.",
+  "help.topic.chatHistory.step5.title": "Delete and restore",
+  "help.topic.chatHistory.step5.body":
+    "Delete moves a chat to the Deleted tab. Select several chats to delete them together. On the Deleted tab choose Restore, or delete the chat permanently.",
+  "help.topic.chatHistory.note":
+    "Deleting from the Active tab can be undone. Deleting permanently from the Deleted tab asks first and removes the chat and its stored messages for good.",
+  "help.topic.codingHistory.title": "Continuing coding tasks",
+  "help.topic.codingHistory.lead":
+    "The Coding History lists the tasks you gave the coding agent. You open a task again, rename it, or move it between computers as an export.",
+  "help.topic.codingHistory.step1.title": "Search and filter",
+  "help.topic.codingHistory.step1.body":
+    "Type into Search coding tasks; the list matches the title, the project path and the branch. Active and Completed narrow the list.",
+  "help.topic.codingHistory.step2.title": "Continue a task",
+  "help.topic.codingHistory.step2.body":
+    "Click a task to open it in the Coding Workbench. New task starts a fresh one.",
+  "help.topic.codingHistory.step3.title": "Rename",
+  "help.topic.codingHistory.step3.body":
+    "Choose Rename and give the task a clear title of up to 100 characters.",
+  "help.topic.codingHistory.step4.title": "Export",
+  "help.topic.codingHistory.step4.body":
+    "Export as JSON or Export as Markdown saves a redacted copy on your computer. Nothing is uploaded.",
+  "help.topic.codingHistory.step5.title": "Import",
+  "help.topic.codingHistory.step5.body":
+    "Import task reads a Keiko JSON export or an OpenCode transcript into the open workspace. Refresh reloads the list.",
+  "help.topic.codingHistory.note":
+    "An import stays on your computer and needs an open workspace. Keiko refuses files that are too large, invalid or made by a newer Keiko version, and may leave out older messages of a long task.",
+  "help.topic.memoria.title": "Checking what Keiko remembers",
+  "help.topic.memoria.lead":
+    "MemoriaViva is Keiko's governed memory. It shows what Keiko learned from your conversations, and you decide what stays, what changes and what is deleted.",
+  "help.topic.memoria.step1.title": "Find memories",
+  "help.topic.memoria.step1.body":
+    "What Keiko knows about you shows the facts Keiko can take into your chats. The other memories are listed below; Search memories finds a particular one.",
+  "help.topic.memoria.step2.title": "Open a memory",
+  "help.topic.memoria.step2.body":
+    "Click a memory to see where it comes from. If what you said is still available, Show what you said displays it.",
+  "help.topic.memoria.step3.title": "Correct a memory",
+  "help.topic.memoria.step3.body":
+    "Choose Correct, change the text and save it. Under Tags and sensitivity you can also adjust both.",
+  "help.topic.memoria.step4.title": "Pin what matters",
+  "help.topic.memoria.step4.body":
+    "Pin keeps a memory at the top of What Keiko knows about you. Unpin takes it out of that section; the memory itself stays.",
+  "help.topic.memoria.step5.title": "Delete memories",
+  "help.topic.memoria.step5.body":
+    "Delete removes a single memory and Keiko no longer uses it. Delete everything asks first and removes all private memories and unused proposals.",
+  "help.topic.memoria.step6.title": "Allow or stop memory",
+  "help.topic.memoria.step6.body":
+    "With Allow memory you turn memory on or off. The Journal shows what Keiko recently learned, refused or deleted.",
+  "help.topic.memoria.note":
+    "When you clearly tell Keiko in a chat to remember or forget something, it acts at once in every mode. Entries under Not used are not used by Keiko. Your operator can turn memory off for the whole installation.",
+  "help.topic.quality.title": "Generating and reviewing test cases",
+  "help.topic.quality.lead":
+    "Quality Intelligence turns requirements, files, folders or Knowledge Pods into test cases. Each run opens as a QI run where you review the test cases and export the approved ones.",
+  "help.topic.quality.step1.title": "Choose the source",
+  "help.topic.quality.step1.body":
+    "Under New run pick the Source type: requirements, folder, file, Knowledge Pod or Knowledge Pod Set. Paste the requirements or choose the path with Browse.",
+  "help.topic.quality.step2.title": "Set the options",
+  "help.topic.quality.step2.body":
+    "Optionally name the source and choose a Policy profile and a Seed for repeatable results.",
+  "help.topic.quality.step3.title": "Generate",
+  "help.topic.quality.step3.body":
+    "Choose Generate test cases. While the run works the button cancels it; when it is done, the QI run opens.",
+  "help.topic.quality.step4.title": "Review",
+  "help.topic.quality.step4.body":
+    "Enter a display name for audit notes, then approve, reject or request changes for each test case. Reopen undoes a final decision.",
+  "help.topic.quality.step5.title": "Export",
+  "help.topic.quality.step5.body":
+    "Under Export choose a format and Download or Preview. Approved only is selected by default.",
+  "help.topic.quality.note":
+    "Runs are deleted automatically after a retention period, and only the newest runs are kept; you set this under the retention policy for new runs. Exports to Jira, qTest, Xray, Polarion or Quality Center are previews until a connector is configured.",
+  "help.topic.promptEnhancer.title": "Improving a prompt",
+  "help.topic.promptEnhancer.lead":
+    "The Prompt Enhancer turns a rough task description into a structured prompt and checks it before you use it. It works without a model; a model can improve the result further.",
+  "help.topic.promptEnhancer.step1.title": "Describe the task",
+  "help.topic.promptEnhancer.step1.body": "Type your rough prompt into Raw prompt.",
+  "help.topic.promptEnhancer.step2.title": "Choose how it is improved",
+  "help.topic.promptEnhancer.step2.body":
+    "Optionally choose a Profile and decide whether missing information becomes clarifying questions or explicit assumptions.",
+  "help.topic.promptEnhancer.step3.title": "Choose a model if you want one",
+  "help.topic.promptEnhancer.step3.body":
+    "Under Enhancement model keep Deterministic only, or choose a model. If the model fails, Keiko falls back to the deterministic result.",
+  "help.topic.promptEnhancer.step4.title": "Improve and check",
+  "help.topic.promptEnhancer.step4.body":
+    "Choose Enhance prompt. Read the safety review: a prompt marked for review needs a person to check it, and a rejected prompt must not be used.",
+  "help.topic.promptEnhancer.step5.title": "Copy the result",
+  "help.topic.promptEnhancer.step5.body":
+    "Copy rendered prompt puts the result on the clipboard. Clear starts over.",
+  "help.topic.promptEnhancer.note":
+    "Nothing in this window is saved; Clear or closing the window discards it. To ground the prompt in files, connect a Files window.",
+  "help.topic.coding.title": "Working in the Coding Workbench",
+  "help.topic.coding.lead":
+    "The Coding Workbench gives a coding agent a task in a repository or folder you choose. The mode you pick decides what the agent may do without asking; you review its approvals, changes and outcome.",
+  "help.topic.coding.step1.title": "Bind the workspace",
+  "help.topic.coding.step1.body":
+    "Under Code setup choose the repository and the branch, then choose Bind workspace.",
+  "help.topic.coding.step1.caption": "The Coding Workbench with a bound repository",
+  "help.topic.coding.step2.title": "Choose a model",
+  "help.topic.coding.step2.body":
+    "Pick the Coding model and, if offered, the reasoning level. The model must have passed the tool-calling check.",
+  "help.topic.coding.step3.title": "Choose the run authority",
+  "help.topic.coding.step3.body":
+    "Under Run authority choose Ask for approval, Supervised workspace or Full access. Modes above your installation's limit are unavailable.",
+  "help.topic.coding.step4.title": "Describe the task and start",
+  "help.topic.coding.step4.body":
+    "Describe what Keiko should do in this project and choose Start coding run.",
+  "help.topic.coding.step5.title": "Answer approvals",
+  "help.topic.coding.step5.body":
+    "When the agent needs permission, an approval card appears. Choose Approve once or Deny.",
+  "help.topic.coding.step6.title": "Finish",
+  "help.topic.coding.step6.body":
+    "Follow the run and its Changes. When you are done, complete the task or start a new one; the Coding History keeps it.",
+  "help.topic.coding.note":
+    "Secret files and files outside the workspace are never accessible in any mode. Keiko, not the agent, commits, pushes and opens pull requests; a merge always needs a separate approval. A folder without Git allows no commits or pushes.",
+  "help.topic.governedGit.title": "Committing, pushing and opening pull requests",
+  "help.topic.governedGit.lead":
+    "The Git window is the control center of a repository. You review changes, commit them, sync with the remote, and open the Pull Request and Merge panels. Each step is checked against policy.",
+  "help.topic.governedGit.step1.title": "Connect a repository",
+  "help.topic.governedGit.step1.body":
+    "If no repository is connected, choose Connect repository or Clone from URL.",
+  "help.topic.governedGit.step2.title": "Stage changes",
+  "help.topic.governedGit.step2.body":
+    "On the Changes tab select the files you want to commit, or choose Stage all.",
+  "help.topic.governedGit.step3.title": "Commit",
+  "help.topic.governedGit.step3.body":
+    "Write a Summary, or let Keiko draft one with Generate with Keiko, then commit to the current branch. On a protected branch, create a branch first.",
+  "help.topic.governedGit.step4.title": "Push",
+  "help.topic.governedGit.step4.body":
+    "Choose Push, or Publish upstream for a new branch. Keiko never force-pushes and checks every push against policy.",
+  "help.topic.governedGit.step5.title": "Open a pull request",
+  "help.topic.governedGit.step5.body":
+    "Choose Create pull request, check the Preview and the Title, and create or update the pull request. Each create or update asks for your approval.",
+  "help.topic.governedGit.step6.title": "Merge",
+  "help.topic.governedGit.step6.body":
+    "Choose Merge, enter the pull request number, check the Preview, pick a Strategy and merge. A high-risk merge needs your explicit confirmation.",
+  "help.topic.governedGit.note":
+    "Switching branches and pulling ask before they act. Drafting a commit message needs an activated model. Your repository may require signed commits or block pushes to protected branches.",
+  "help.topic.editor.title": "Editing files",
+  "help.topic.editor.lead":
+    "The Editor is a file editor for one project folder. You edit files yourself, split the view, and keep a local file history with restore points.",
+  "help.topic.editor.step1.title": "Open a folder",
+  "help.topic.editor.step1.body":
+    "Choose Select folder, or enter the project folder path and choose Open.",
+  "help.topic.editor.step2.title": "Pick a file",
+  "help.topic.editor.step2.body":
+    "Choose a file in the project tree. Show or hide project tree toggles the tree.",
+  "help.topic.editor.step3.title": "Edit and save",
+  "help.topic.editor.step3.body":
+    "Make your changes and choose Save. More file actions offers Format and Reload.",
+  "help.topic.editor.step4.title": "Split the view",
+  "help.topic.editor.step4.body":
+    "Split a file to the right or down to work on two places at once.",
+  "help.topic.editor.step5.title": "Use the file history",
+  "help.topic.editor.step5.body":
+    "Open file history to compare an earlier version with the current one, or restore it. Before a restore Keiko saves the current file as a restore point.",
+  "help.topic.editor.note":
+    "Closing a file with unsaved edits asks whether to save, discard or cancel. If a file changes on disk while it is open, you choose which version to keep. Workspace Trust can restrict workspace scripts.",
+  "help.topic.localKnowledge.title": "Creating and using Knowledge Pods",
+  "help.topic.localKnowledge.lead":
+    "Local Knowledge is where you create and maintain Knowledge Pods: indexed local folders or documents that Chat and Quality Intelligence can use as a source. The Knowledge Pod window picks one ready pod or Pod Set as a source.",
+  "help.topic.localKnowledge.step1.title": "Create a pod",
+  "help.topic.localKnowledge.step1.body":
+    "Choose Create Knowledge Pod, give it a name and confirm. The pod's details open.",
+  "help.topic.localKnowledge.step1.caption": "Local Knowledge with a Knowledge Pod",
+  "help.topic.localKnowledge.step2.title": "Connect a source",
+  "help.topic.localKnowledge.step2.body":
+    "Under Connect knowledge source choose a folder or documents and choose Connect.",
+  "help.topic.localKnowledge.step3.title": "Index",
+  "help.topic.localKnowledge.step3.body":
+    "Choose Index now. The state shows Ready once the pod can be used.",
+  "help.topic.localKnowledge.step4.title": "Combine pods",
+  "help.topic.localKnowledge.step4.body":
+    "Create a Knowledge Pod Set to use several pods together, or add a pod to the workspace as a card.",
+  "help.topic.localKnowledge.step5.title": "Use it as a source",
+  "help.topic.localKnowledge.step5.body":
+    "In a Chat choose the pod as a source. In the Knowledge Pod window pick it from the source list.",
+  "help.topic.localKnowledge.note":
+    "Pods are stored locally. Jira and GitHub Pods are also created here. Removing a source or deleting a set asks first, and deleting a pod asks you to type its name.",
+  "help.topic.figma.title": "Capturing Figma screens",
+  "help.topic.figma.lead":
+    "The Figma Snapshot window captures the screens of a Figma board section as a stored snapshot that does not change afterwards. You look at single screens and use them as a source for Quality Intelligence.",
+  "help.topic.figma.step1.title": "Copy the link in Figma",
+  "help.topic.figma.step1.body":
+    "In Figma select a frame or section and copy its link with Copy link to selection.",
+  "help.topic.figma.step2.title": "Paste the board link",
+  "help.topic.figma.step2.body":
+    "Paste the link into Board link. Before the first snapshot of a board, confirm that the configured Figma token is read-only.",
+  "help.topic.figma.step3.title": "Take the snapshot",
+  "help.topic.figma.step3.body": "Choose Snapshot. Large boards can take a few minutes.",
+  "help.topic.figma.step4.title": "Inspect a screen",
+  "help.topic.figma.step4.body":
+    "Click a screen to open it in a Figma view. There you can inspect or copy its JSON, or drag it out as a separate JSON or image window.",
+  "help.topic.figma.step5.title": "Use it as a source",
+  "help.topic.figma.step5.body":
+    "Choose Add to workspace to make a screen a Quality Intelligence source. Snapshot again captures the current state of the board.",
+  "help.topic.figma.note":
+    "Keiko needs a read-only Figma access token, which you enter in the model gateway setup. The token stays on the server and never reaches the page. Generated code is only a proposal and is never applied automatically.",
+  "help.topic.settings.title": "Setting up Keiko",
+  "help.topic.settings.lead":
+    "Settings is where you connect Keiko to your models and tools and adjust how it behaves. Each tab covers one area.",
+  "help.topic.settings.step1.title": "Connect models",
+  "help.topic.settings.step1.body":
+    "On the Models tab connect your model gateway with its address and access token, check readiness and activate the models you want to use. Credentials are stored locally and never sent back to the page.",
+  "help.topic.settings.step2.title": "Add MCP servers",
+  "help.topic.settings.step2.body":
+    "On the MCP tab add MCP servers or import them as JSON. Chat and the Coding Workbench can then use them.",
+  "help.topic.settings.step3.title": "Adjust general options",
+  "help.topic.settings.step3.body":
+    "On the General tab choose the language, the assistant voice, the workspace background and how updates are handled.",
+  "help.topic.settings.step4.title": "Set up the editor",
+  "help.topic.settings.step4.body":
+    "The Editor, Languages and Debugging tabs hold editor settings, keyboard shortcuts, snippets, language servers and debugging.",
+  "help.topic.settings.step5.title": "Check security",
+  "help.topic.settings.step5.body":
+    "On the Security tab manage browser approvals, set the autonomy mode under Autonomy and governance and open Workspace Trust. A mode above your deployment's limit cannot be chosen.",
+  "help.topic.settings.note":
+    "Knowledge Pods and their Jira and GitHub connections are not set up here but in Local Knowledge. An activated model stays activated across restarts as long as its configuration does not change.",
+  "help.tooltip.eyebrow": "Help · {label}",
+  "help.tooltip.heading": "What can I do here?",
+  "help.tooltip.open": "Click for the full guide",
+  "help.topic.chat.summary":
+    "Talk with a model, optionally grounded in your Knowledge Pods or files.",
+  "help.topic.chat.point1": "Ask questions and get answers",
+  "help.topic.chat.point2": "Ground answers in pods or connected files",
+  "help.topic.chat.point3": "Attach documents and images",
+  "help.topic.files.summary": "Browse a folder, preview files and open them in the editor.",
+  "help.topic.files.point1": "Open any folder and browse its tree",
+  "help.topic.files.point2": "Preview files read-only",
+  "help.topic.files.point3": "Create, rename and delete files",
+  "help.topic.chatHistory.summary": "Find, open, rename, delete and restore your chats.",
+  "help.topic.chatHistory.point1": "Search all your chats",
+  "help.topic.chatHistory.point2": "Open a chat where you left off",
+  "help.topic.chatHistory.point3": "Delete and restore chats",
+  "help.topic.codingHistory.summary":
+    "Find a coding task again, continue it, or export and import it.",
+  "help.topic.codingHistory.point1": "Search your coding tasks",
+  "help.topic.codingHistory.point2": "Continue a task in the Coding Workbench",
+  "help.topic.codingHistory.point3": "Export and import tasks",
+  "help.topic.memoria.summary":
+    "See, correct and delete what Keiko remembers from your conversations.",
+  "help.topic.memoria.point1": "See what Keiko knows about you",
+  "help.topic.memoria.point2": "Correct, pin or delete a memory",
+  "help.topic.memoria.point3": "Turn memory on or off",
+  "help.topic.quality.summary":
+    "Generate test cases from requirements, files or Knowledge Pods and review them.",
+  "help.topic.quality.point1": "Generate test cases from a source",
+  "help.topic.quality.point2": "Review each test case",
+  "help.topic.quality.point3": "Export the approved test cases",
+  "help.topic.promptEnhancer.summary":
+    "Turn a rough prompt into a structured prompt with a safety check.",
+  "help.topic.promptEnhancer.point1": "Structure a rough prompt",
+  "help.topic.promptEnhancer.point2": "Get clarifying questions or explicit assumptions",
+  "help.topic.promptEnhancer.point3": "Copy the result",
+  "help.topic.coding.summary":
+    "Give a coding agent a task in a repository and review what it does.",
+  "help.topic.coding.point1": "Bind a repository and branch",
+  "help.topic.coding.point2": "Choose how much the agent may do",
+  "help.topic.coding.point3": "Review approvals and changes",
+  "help.topic.governedGit.summary":
+    "Review changes, commit, push and open or merge pull requests under policy.",
+  "help.topic.governedGit.point1": "Review and stage changes",
+  "help.topic.governedGit.point2": "Commit and push",
+  "help.topic.governedGit.point3": "Open and merge pull requests",
+  "help.topic.editor.summary":
+    "Open a project folder, edit files and go back to an earlier version.",
+  "help.topic.editor.point1": "Open a project folder",
+  "help.topic.editor.point2": "Edit and save files",
+  "help.topic.editor.point3": "Compare and restore earlier versions",
+  "help.topic.localKnowledge.summary":
+    "Index local folders and documents as Knowledge Pods for Chat and Quality Intelligence.",
+  "help.topic.localKnowledge.point1": "Create a Knowledge Pod",
+  "help.topic.localKnowledge.point2": "Connect folders or documents and index them",
+  "help.topic.localKnowledge.point3": "Use pods as a source",
+  "help.topic.figma.summary":
+    "Capture the screens of a Figma board as a stored snapshot and use them as a source.",
+  "help.topic.figma.point1": "Snapshot a Figma frame or section",
+  "help.topic.figma.point2": "Inspect a screen as image or structure",
+  "help.topic.figma.point3": "Use screens as a Quality Intelligence source",
+  "help.topic.settings.summary":
+    "Connect models and MCP servers and set language, editor and security options.",
+  "help.topic.settings.point1": "Connect and activate models",
+  "help.topic.settings.point2": "Add MCP servers",
+  "help.topic.settings.point3": "Set language, editor and security",
+  "grounded.files.capabilityUnattached":
+    "This model does not reliably add citations itself. No evidence citations were attached to this answer.",
+  "grounded.files.inspection": "Connected evidence inspection",
+  "grounded.files.inspect": "Inspect files",
+  "grounded.files.assembled": "Files assembled for this answer",
+  "grounded.files.omitted": "Omitted files",
+  "grounded.files.path": "Scope-relative file",
+  "grounded.files.lines": "Lines",
+  "grounded.files.bytes": "Excerpt bytes",
+  "grounded.files.reason": "Reason",
+  "grounded.files.scope": "Scope: {scope}",
+  "grounded.files.root": "Connected root folder",
+  "grounded.files.loading": "Loading evidence…",
+  "grounded.files.failed": "Unable to load evidence. Close and reopen this section to retry.",
+  "grounded.files.manifestBoundary":
+    "These are the files recorded by retrieval before prompt fitting. The prompt counter above records how many files actually reached the model.",
+  "grounded.files.boundedDetail":
+    "The manifest retains a bounded list of omissions. The summary reports the full recorded total.",
+  "grounded.files.capability": "This model does not add citations itself; Keiko attaches evidence.",
+  "grounded.files.copy": "Copy",
+  "grounded.files.copyPath": "Copy path: {path}",
+  "grounded.files.copied": "Path copied.",
+  "grounded.files.copyFailed": "Copy failed. Select the path and copy it manually.",
 } as const;
 
 export type OptionalWidgetMessageKey = keyof typeof OPTIONAL_WIDGET_EN_MESSAGES;

@@ -1,0 +1,15 @@
+/* What a window frame itself needs for its help button. The button and its explanation load after the
+   first paint with their own styles (WindowHelp.module.css). */
+
+/* A window that carries the help button keeps a narrow right column free so the button never
+   covers the window's own controls. */
+.cmpWithHelp [data-window-body] {
+  padding-right: 36px;
+}
+
+/* While the pointer rests on the help button or its explanation, the window's connection ports step
+   back so they do not sit on top of the tooltip. A window in a connect flow keeps them. */
+.cmpWithHelp:not([data-conn]):has([data-window-help]:hover) [data-window-port] {
+  opacity: 0;
+  pointer-events: none;
+}

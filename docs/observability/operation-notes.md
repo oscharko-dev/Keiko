@@ -2179,6 +2179,22 @@ created` when the browser refuses an event source (editor verification, relation
 Workbench runtime); and `run events stream frame unreadable` once per stream with `errorKind:
 validation-failed`, never the frame. None carries a path, an endpoint or content.
 
+## Window help
+
+The help button (a question mark under a window's close button) and F1 record the `window-help`
+stage on `client.stage.started` / `client.stage.settled` (#4649). Both lines of one request share a
+correlation id and carry the closed `helpAction` (`open`, `close`) and `helpTopic`, one of the
+guides in `CLIENT_WINDOW_HELP_TOPICS` (the left-rail windows since #4650; a related window such as
+the Knowledge Pod window records the topic of the guide it opens). An `open` also carries
+`helpTrigger`: `click` (the button, by pointer or Enter/Space), `f1` (F1 inside the window) or
+`guide` (a link from one open guide to another); a `close` never does. The settled line's
+`navigationOutcome` is `applied`, or `unavailable` when the workspace could not open a window. There
+is one Help window per topic, so a second `open` of the same topic settles `applied` on the guide it
+focused. No guide text, window title or path enters these lines.
+
+The help button loads after the first paint. When its module cannot load, the client diagnostic
+carries `moduleLoadFailure=window-help-button`; only the button is missing, F1 still opens the guide.
+
 ## GitHub review audit window and release reads
 
 `github.review-audit` keeps its page-by-page counts (`pulls`, `reviews`, `follows`, `lacks`, `none`,

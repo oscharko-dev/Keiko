@@ -38,6 +38,8 @@ import {
   CLIENT_DIAGNOSTIC_READY_STATES,
   CLIENT_STAGE_DURATION_MS_MAX,
   CLIENT_STAGE_IDS,
+  CLIENT_WINDOW_HELP_TOPICS,
+  CLIENT_WINDOW_HELP_TRIGGERS,
   CLIENT_STAGE_ORDINAL_MAX,
   CLIENT_VOICE_DIALOGUE_STAGES,
   CLIENT_VOICE_CAPTURE_REASONS,
@@ -794,9 +796,44 @@ describe("isClientStageIngestRequest", () => {
             ? { deletion: { requestedCount: 1, deletedCount: 0, failedCount: 0 } }
             : {}),
           ...(stage === "browser approval" ? { browserApproval: { operation: "key-load" } } : {}),
+          ...(stage === "window help" ? { windowHelp: { action: "close", topic: "chat" } } : {}),
         }),
       ).toBe(true);
     }
+  });
+
+  it.each(CLIENT_WINDOW_HELP_TOPICS)("accepts the closed window help topic %s (#4650)", (topic) => {
+    for (const windowHelp of [
+      ...CLIENT_WINDOW_HELP_TRIGGERS.map((trigger) => ({ action: "open", topic, trigger })),
+      { action: "close", topic },
+    ]) {
+      for (const base of [startedRequest(), settledRequest()]) {
+        expect(isClientStageIngestRequest({ ...base, stage: "window help", windowHelp })).toBe(
+          true,
+        );
+      }
+    }
+  });
+
+  it.each([
+    undefined,
+    "chat",
+    { action: "open", topic: "chat" },
+    { action: "open", topic: "chat", trigger: "hover" },
+    { action: "close", topic: "chat", trigger: "click" },
+    { action: "open", topic: "terminal", trigger: "f1" },
+    { action: "open", topic: "../chat", trigger: "f1" },
+    { action: "read", topic: "chat", trigger: "f1" },
+    { action: "close", topic: "chat", title: "Private window title" },
+  ])("refuses window help evidence outside the closed shape (%j)", (windowHelp) => {
+    expect(
+      isClientStageIngestRequest({ ...startedRequest(), stage: "window help", windowHelp }),
+    ).toBe(false);
+  });
+
+  it("refuses window help evidence on any other stage", () => {
+    const windowHelp = { action: "close", topic: "chat" };
+    expect(isClientStageIngestRequest({ ...startedRequest(), windowHelp })).toBe(false);
   });
 
   it("admits the human-input stage without accepting private entry or request metadata", () => {
@@ -1675,6 +1712,7 @@ describe("client module and markdown identity boundaries", () => {
     "browser-approval",
     "update-startup",
     "task-workspace-binding",
+    "window-help-button",
   ])("accepts the closed module %s", (moduleLoadFailure) => {
     expect(isClientDiagnosticIngestRequest({ ...base, moduleLoadFailure })).toBe(true);
   });
