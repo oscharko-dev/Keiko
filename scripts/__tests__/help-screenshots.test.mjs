@@ -88,9 +88,10 @@ beforeEach(() => {
   // Copying every source takes longer than the default hook timeout on a cold Windows disk.
 }, 60_000);
 
+// Removing the copied tree needs the same room as copying it when other suites load the disk.
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
-});
+}, 60_000);
 
 describe("help screenshot sources", () => {
   it("knows the sources of every window that has a figure", () => {
