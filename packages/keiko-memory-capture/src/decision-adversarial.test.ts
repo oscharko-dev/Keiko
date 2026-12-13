@@ -957,7 +957,9 @@ describe("a later reason names its decision unambiguously", () => {
     ];
     const run = harness(reply());
     await extractSalientMemories(input("Weil es leiser ist.", { knownFacts: known }), run.deps);
-    expect(run.calls[0]?.at(-1)?.content).toContain("I chose Postgres (decision, latest in this chat)");
+    expect(run.calls[0]?.at(-1)?.content).toContain(
+      "I chose Postgres (decision, latest in this chat)",
+    );
   });
 });
 
@@ -1277,5 +1279,49 @@ describe("third review round on #4699: strict rules, not single cases", () => {
     expect(floorLatest).toContain(`${floor} (decision, latest in this chat)`);
     expect(floorLatest).toContain(`${wall} (decision)`);
     expect(wallLatest).toContain(`${wall} (decision, latest in this chat)`);
+  });
+
+  it("G15 an update or repeat without a number leaves no decision", async () => {
+    for (const relation of ["update", "same", "contradiction"]) {
+      const out = await learn(said, [{ ...choice, relation, related: null }]);
+      expect(decisions(out)).toEqual([]);
+    }
+  });
+
+  it("G16 the latest decision does not explain a sentence that says more than a reason", async () => {
+    const cork = "I chose cork for my floor";
+    const known = [
+      dec("d-1", cork, { latestInConversation: true }),
+      dec("d-2", "I chose felt for my wall"),
+    ];
+    const misread = (said: string, related: number): object =>
+      fact(cork, said, {
+        type: "decision",
+        relation: "update",
+        related,
+        ...chose("cork", "it is quieter"),
+      });
+    const text = "I chose felt for my wall because it is quieter.";
+    const n = await numberOf(text, known, cork);
+    expect(n).toBeGreaterThan(0);
+    const out = await learn(text, [misread(text.slice(0, -1), n)], { knownFacts: known });
+    expect(supersedes(out)).toEqual([]);
+    const short = "Because it is quieter.";
+    const m = await numberOf(short, known, cork);
+    const alone = await learn(short, [misread("Because it is quieter", m)], {
+      knownFacts: known,
+    });
+    expect(supersedes(alone).map((m) => m.memoryId)).toEqual(["d-1"]);
+  });
+
+  it("G17 a choice not made blocks every spelling of its words", async () => {
+    const text = "I prefer cork for this sample. I  prefer cork for this sample.";
+    const items = [
+      fact("I prefer cork", "I prefer cork for this sample", {
+        decision: { status: "one-off", option: "cork", reason: null },
+      }),
+      fact("I prefer cork", "I  prefer cork for this sample"),
+    ];
+    expect(await learn(text, items)).toEqual([]);
   });
 });

@@ -287,7 +287,7 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     (`stated`, `asked`, `supposed`) and `polarity` (`affirmed`, `negated`). Only a Markdown fence
     around the whole reply is removed before this check; text inside JSON strings is never rewritten.
     Any other answer (a recovered array, a truncated envelope, an extra root key, one malformed
-    sibling, a `same`, `update` or `contradiction` item referring to a fact the model was not shown)
+    sibling, a `same`, `update` or `contradiction` item that names no fact the model was shown)
     still feeds ordinary capture, but every
     choice in it is unstructured. The check is the same whether the gateway enforced the
     `json_schema` response format (`supportsResponseFormat`) or the model only read the schema in
@@ -307,8 +307,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   - _The whole answer._ Words the model classifies as a choice the person did not make, carries in
     a malformed choice, types as a decision without a decision object, or marks as a choice in an
     entry that cannot be read at all, teach nothing under any type: from no other item, in any
-    order, and not from the stated-preference fallback. They are compared by their place in the
-    person's message, not by their text, and against the words admission finally keeps, so a quote
+    order, and not from the stated-preference fallback. They are compared by their places in the
+    person's message (every place, after the same normalisation as quotes, whatever its spacing),
+    not by their text, and against the words admission finally keeps, so a quote
     that admission widens is covered too. Words that do not stand in the message refer to none of
     it and block nothing. Two choices in one sentence, or one reason quoted for two choices, keep
     their choices but no reason; a later reason the model marks as not the person's own claims no
@@ -329,7 +330,8 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     question mark, whatever follows it), or evidence the person marked as a quote (quotation marks,
     code, a `>` line), adds nothing. The person, not the model's number, must tell which decision it
     explains: the option names no other learned changeable decision, and either the reason's own
-    sentence names it, or the whole message is that one sentence, the answer holds nothing else and
+    sentence names it, or the whole message is that one sentence, it says nothing but the reason
+    behind at most one joining word (a count of words, not a list), the answer holds nothing else and
     the decision is the one Keiko learned last in this conversation, which the prompt marks as such (decisions learned in one turn
     share their time, so a tie names none). The latest decision is always among the facts the model
     is shown. Competing reasons (two for one decision, one for two) add nothing
@@ -344,7 +346,8 @@ doubt Keiko learns too little rather than too much, because nobody approves what
     whose reason the person forgot or rejected is refused by the same gate. An option that names
     any other learned decision, shown to the model or not, tells nothing. Because the
     reason's message becomes a source of the decision, forgetting that message forgets the decision
-    too, as for any memory resting on it. When the person later only gives the decision another end
+    too, as for any memory resting on it. A reason given together with a new end date replaces the
+    decision, in its stored words, through the governed validity change by one that carries both. When the person later only gives the decision another end
     date in the same conversation, the replacement keeps the reason and the messages it rests on,
     unless the person forgot or rejected that reason; in another conversation it carries neither.
   - _Request._ The salience call waits for a slow gateway like a coding turn (the coding timeout

@@ -427,10 +427,9 @@ function withResolvedReferences(
   items: readonly RawSalienceItem[],
   shown: readonly KnownFact[],
 ): readonly RawSalienceItem[] {
-  // A new item refers to nothing, so its number is not read.
+  // A new item refers to nothing, so its number is not read; any other must name a shown fact.
   const resolved = items.every(
-    (item) =>
-      item.relation === "new" || item.related === null || relatedFact(item, shown) !== undefined,
+    (item) => item.relation === "new" || relatedFact(item, shown) !== undefined,
   );
   if (resolved) return items;
   return items.map((item) => (item.decision === null ? item : { ...item, decision: "invalid" }));
@@ -801,6 +800,7 @@ function confirmationOf(
 // so the ordinary path judges it.
 function reasonForKnownDecision(
   item: RawSalienceItem,
+  index: number,
   turn: LearningTurn,
 ): SalienceOutcome | null | undefined {
   const named = knownDecisionNamed(item, turn);
@@ -824,7 +824,7 @@ function reasonForKnownDecision(
     turn.drop(drop);
     return null;
   }
-  return reasonedDecision(item, known, check.reason, turn);
+  return reasonedDecision({ item, index, known, reason: check.reason }, turn);
 }
 
 // The learned decision Keiko may change that a decision item names by number as one it updates,
@@ -845,6 +845,12 @@ function knownDecisionNamed(
   return named ? { known, decision } : undefined;
 }
 
+// Words that also give the decision a new end date change more than its reason.
+function statesEndDate(item: RawSalienceItem, turn: LearningTurn): boolean {
+  const sentence = turn.sentences.find((candidate) => isQuotedFrom(item.evidence, [candidate]));
+  return sentence !== undefined && statedDateEnd(sentence, turn.context.nowMs) !== null;
+}
+
 // A decision Keiko learned in the person's own scope and may change.
 function isChangeableOwnDecision(known: KnownFact): boolean {
   return known.type === "decision" && known.fixed !== true && known.scopeKind !== "project";
@@ -855,11 +861,12 @@ function isChangeableOwnDecision(known: KnownFact): boolean {
 // either the reason's own sentence names it, or the whole message is that one sentence, the answer
 // holds nothing else, and it is the one decision Keiko learned last in this conversation.
 function isDistinguished(
-  option: string,
+  claim: { readonly option: string; readonly reason: string },
   known: KnownFact,
   sentence: string,
   turn: LearningTurn,
 ): boolean {
+  const { option, reason } = claim;
   if (known.inConversation !== true) return false;
   // Every decision the person could mean, shown to the model or not.
   const shared = [...turn.shown, ...turn.known].some(
@@ -868,8 +875,18 @@ function isDistinguished(
   );
   if (shared) return false;
   if (isQuotedFrom(option, [sentence])) return true;
-  const alone = turn.itemCount === 1 && turn.sentences.filter((s) => s.length > 0).length === 1;
+  const alone =
+    turn.itemCount === 1 &&
+    turn.sentences.filter((s) => s.length > 0).length === 1 &&
+    isReasonAlone(sentence, reason);
   return alone && known.latestInConversation === true;
+}
+
+// The sentence says nothing but the reason, at most behind one joining word ("Weil …", "Because
+// …"): a count of words, not a list of them. A sentence that names a choice of its own says more.
+function isReasonAlone(sentence: string, reason: string): boolean {
+  const words = (text: string): number => normalized(text).split(" ").length;
+  return words(withoutClosingStop(sentence)) - words(reason) <= 1;
 }
 
 // The words that give the reason must stand word for word in one sentence of this message, hold the
@@ -889,7 +906,7 @@ function reasonDrop(
   const marked = markedSpanDrop(turn.input.userText, evidence, sentence);
   if (marked !== null) return marked;
   const option = item.decision === null || item.decision === "invalid" ? "" : item.decision.option;
-  if (!isDistinguished(option, known, sentence, turn)) return "decision-ambiguous";
+  if (!isDistinguished({ option, reason }, known, sentence, turn)) return "decision-ambiguous";
   return isDeniedContent([evidence], turn.policy) ? "denied-content" : null;
 }
 
@@ -919,25 +936,25 @@ function endsAsQuestion(text: string, from: number): boolean {
   return false;
 }
 
-function reasonedDecision(
-  item: RawSalienceItem,
-  known: KnownFact,
-  reason: string,
-  turn: LearningTurn,
-): SalienceOutcome | null {
+interface LaterReason {
+  readonly item: RawSalienceItem;
+  readonly index: number;
+  readonly known: KnownFact;
+  readonly reason: string;
+}
+
+function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutcome | null {
+  const { item, known, reason } = later;
   const memoryId = known.id as MemoryId;
   if (known.validUntil !== undefined && known.validUntil <= turn.context.nowMs) {
     // A decision no longer in force gains no reason.
     turn.drop("past-statement");
     return null;
   }
-  if (known.reason !== undefined) {
-    // Only a decision without a reason gains one; a different reason leaves the stored one alone.
-    if (reason !== normalized(known.reason)) {
-      turn.drop("decision-reason-kept");
-      return null;
-    }
-    return { kind: "confirmation", memoryId, relationLabel: item.relation };
+  // Only a decision without a reason gains one; a different reason leaves the stored one alone.
+  if (known.reason !== undefined && reason !== normalized(known.reason)) {
+    turn.drop("decision-reason-kept");
+    return null;
   }
   const evidence = originalSpan(turn.input.userText, item.evidence).trim();
   const payload = checkedDecisionPayload(known.body, reason, turn.policy);
@@ -946,6 +963,10 @@ function reasonedDecision(
   if (payload === undefined || policy.requiresApproval) {
     turn.drop("denied-content");
     return null;
+  }
+  if (statesEndDate(item, turn)) return datedDecision(later, payload, turn);
+  if (known.reason !== undefined) {
+    return { kind: "confirmation", memoryId, relationLabel: item.relation };
   }
   return {
     kind: "details-added",
@@ -957,6 +978,27 @@ function reasonedDecision(
       : { sourceMessageIds: turn.input.sourceMessageIds }),
     relationLabel: item.relation,
   };
+}
+
+// A reason given together with a new end date: the decision, in its stored words, is replaced through
+// the governed validity change by one that carries both, so neither is lost.
+function datedDecision(
+  later: LaterReason,
+  payload: MemoryStructuredPayload,
+  turn: LearningTurn,
+): SalienceOutcome | null {
+  const fact = admitItem(later.item, later.index, turn);
+  if (fact === null) return null;
+  const relation = {
+    kind: "supersede",
+    memoryId: later.known.id as MemoryId,
+    basis: "validity-changed",
+  } as const;
+  return learnedCandidate(
+    { ...fact, body: later.known.body, reason: later.reason, payload },
+    relation,
+    turn,
+  );
 }
 
 // ─── Decisions settled across the whole answer (#4697) ──────────────────────
@@ -987,8 +1029,8 @@ function isRejectedChoice(item: RawSalienceItem): boolean {
   return item.decision === "invalid" || item.decision.status !== "chosen";
 }
 
-// Where in the person's message words stand: every place, after the same NFC and whitespace
-// normalisation as quotes. Comparing places, not quotes, also covers what admission widens a quote to.
+// Where in the person's message words stand: every place in the message after the same NFC and
+// whitespace normalisation as quotes, whatever spacing each place has. Comparing places, not quotes, also covers what admission widens a quote to.
 type SourceRange = readonly [number, number];
 
 // Past this many places, the words are taken to cover everything from their first place on, so the
@@ -996,8 +1038,9 @@ type SourceRange = readonly [number, number];
 const MAX_SOURCE_RANGES = 64;
 
 function sourceRanges(userText: string, evidence: string): readonly SourceRange[] {
-  const text = userText.normalize("NFC");
-  const quoted = originalSpan(text, evidence).normalize("NFC").trim();
+  // One normalised text for every comparison, so each spelling of the same words is found.
+  const text = normalized(userText);
+  const quoted = normalized(evidence);
   const ranges: SourceRange[] = [];
   if (quoted.length === 0) return ranges;
   for (let at = text.indexOf(quoted); at !== -1; at = text.indexOf(quoted, at + 1)) {
@@ -1183,7 +1226,7 @@ function outcomeForItem(
     turn.drop(settled);
     return null;
   }
-  const reasoned = reasonForKnownDecision(item, turn);
+  const reasoned = reasonForKnownDecision(item, index, turn);
   return reasoned === undefined ? admittedOutcome(item, index, turn, accepted) : reasoned;
 }
 

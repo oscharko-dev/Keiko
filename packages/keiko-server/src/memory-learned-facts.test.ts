@@ -1416,6 +1416,29 @@ describe("what a pronoun and a team's decision become", () => {
     expect(record?.provenance.sourceMessageIds).toEqual(["m-1", "m-2", "m-3"]);
   });
 
+  it("keeps both the reason and the new end date when one sentence gives them together", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    await sourceLearner(vault, ctx, `${decided}.`, "m-1")([decisionItem]);
+    const said = `${decided} bis zum 14. März 2099, weil Kork leiser ist`;
+    await sourceLearner(
+      vault,
+      ctx,
+      `${said}.`,
+      "m-2",
+    )([reasonFor("Kork", said, "Kork leiser ist")]);
+    const [record, ...rest] = recordsWith(vault, ctx, "accepted");
+    expect(rest).toEqual([]);
+    expect(record?.validity.validUntil).toBeDefined();
+    expect(record?.payload).toEqual({
+      kind: "key-value",
+      entries: [
+        { key: "decision", value: decided },
+        { key: "reason", value: "Kork leiser ist" },
+      ],
+    });
+  });
+
   it("carries no rejected reason, and no reason across conversations, into a dated restatement", async () => {
     const dated = `${decided} bis zum 14. März 2099`;
     const learnWithReason = async (
