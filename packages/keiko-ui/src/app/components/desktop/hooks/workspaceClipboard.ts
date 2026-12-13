@@ -37,6 +37,8 @@ export interface DuplicateWorkspaceClipboardArgs {
   readonly pasteOffsetPx: number;
   /** The live parallel-session limit; a paste never opens a limited type past it (2026-12-12). */
   readonly parallelSessionLimit?: number;
+  /** Windows the canvas may still hold: the persisted cap less the parked Chats (default: the cap). */
+  readonly windowCapacity?: number;
 }
 
 export interface DuplicateWorkspaceClipboardResult {
@@ -254,6 +256,7 @@ export function admitWorkspaceWindows<T extends { readonly type: WindowType }>(
   wins: readonly AppWindow[],
   candidates: readonly T[],
   parallelSessionLimit: number,
+  windowCapacity: number = MAX_WORKSPACE_WINDOWS,
 ): {
   readonly admitted: readonly T[];
   readonly typeLimitReached?: WindowType;
@@ -271,7 +274,9 @@ export function admitWorkspaceWindows<T extends { readonly type: WindowType }>(
     open.set(candidate.type, count + 1);
     return true;
   });
-  const admitted = withinTypeLimit.slice(0, Math.max(0, MAX_WORKSPACE_WINDOWS - wins.length));
+  // The canvas holds at most `windowCapacity` windows: the persisted cap less the parked Chats,
+  // which the same persisted layout still carries (workspaceParking.ts).
+  const admitted = withinTypeLimit.slice(0, Math.max(0, windowCapacity - wins.length));
   return typeLimitReached === undefined ? { admitted } : { admitted, typeLimitReached };
 }
 
@@ -308,10 +313,11 @@ export function duplicateWorkspaceClipboardWindows({
   nowMs,
   pasteOffsetPx,
   parallelSessionLimit = DEFAULT_PARALLEL_SESSION_LIMIT,
+  windowCapacity = MAX_WORKSPACE_WINDOWS,
 }: DuplicateWorkspaceClipboardArgs): DuplicateWorkspaceClipboardResult | null {
   const descriptors = parseWorkspaceClipboardPayload(payload);
   if (descriptors.length === 0 || !Number.isFinite(pasteOffsetPx)) return null;
-  const admission = admitWorkspaceWindows(wins, descriptors, parallelSessionLimit);
+  const admission = admitWorkspaceWindows(wins, descriptors, parallelSessionLimit, windowCapacity);
   const acceptedDescriptors = admission.admitted;
   const typeLimit =
     admission.typeLimitReached === undefined

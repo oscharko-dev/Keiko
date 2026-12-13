@@ -7,7 +7,7 @@
 import type { AppWindow, Connection } from "../windows/types";
 import type { WindowType } from "../windows/WindowsRegistry";
 import { admitWorkspaceWindows, windowsOverParallelLimit } from "./workspaceClipboard";
-import { workspaceWindowIdentity } from "./workspace-persistence";
+import { MAX_WORKSPACE_WINDOWS, workspaceWindowIdentity } from "./workspace-persistence";
 
 export interface ParkedWorkspace {
   readonly wins: readonly AppWindow[];
@@ -15,6 +15,16 @@ export interface ParkedWorkspace {
 }
 
 export const NO_PARKED_WORKSPACE: ParkedWorkspace = { wins: [], conns: [] };
+
+/**
+ * Windows the canvas may still hold: the persisted layout carries the parked Chats after the open
+ * windows, and it holds at most MAX_WORKSPACE_WINDOWS, so every parked Chat takes one place. Every
+ * way a window opens (a new window, a paste, a cut restored, a parked Chat reopened) is admitted
+ * against this, so a save never cuts a parked Chat off the end of the layout.
+ */
+export function workspaceWindowCapacity(parked: ParkedWorkspace): number {
+  return Math.max(0, MAX_WORKSPACE_WINDOWS - parked.wins.length);
+}
 
 interface WorkspaceLayout {
   readonly wins: AppWindow[];
@@ -115,6 +125,8 @@ export function reopenParked(
   if (parked.wins.length === 0) return null;
   const isOpen = alreadyOpen(wins);
   const candidates = parked.wins.filter((win) => !isOpen(win)).sort((a, b) => b.z - a.z);
+  // A reopened Chat only moves from the parked list to the canvas, so the layout does not grow:
+  // the canvas is bounded by the whole cap here, never by the parked places it is giving back.
   const admitted = admitWorkspaceWindows(wins, candidates, parallelSessionLimit).admitted;
   const stale = parked.wins.length - candidates.length;
   if (admitted.length === 0 && stale === 0) return null;
@@ -135,4 +147,60 @@ export function reopenParked(
       conns: parked.conns.filter((conn) => touches(conn, remainingIds)),
     },
   };
+}
+
+export interface WorkspaceTeardownIndex {
+  readonly winsById: ReadonlyMap<string, AppWindow>;
+  readonly connsByEndpoint: ReadonlyMap<string, readonly Connection[]>;
+}
+
+/**
+ * What closing or cutting a window tears down: its connections to open windows and to parked
+ * Chats alike. A parked Chat keeps its relationships (it is only off the canvas), so a Files
+ * window closed while its Chat is parked still unbinds that Chat's scope exactly once, and the
+ * edge leaves the parked list only after the unbind succeeded.
+ */
+export function workspaceTeardownIndex(
+  winsById: ReadonlyMap<string, AppWindow>,
+  connsByEndpoint: ReadonlyMap<string, readonly Connection[]>,
+  parked: ParkedWorkspace,
+): WorkspaceTeardownIndex {
+  if (parked.wins.length === 0) return { winsById, connsByEndpoint };
+  const allWins = new Map(winsById);
+  for (const win of parked.wins) if (!allWins.has(win.id)) allWins.set(win.id, win);
+  const allConns = new Map<string, Connection[]>();
+  for (const [endpoint, conns] of connsByEndpoint) allConns.set(endpoint, [...conns]);
+  for (const conn of parked.conns) {
+    for (const endpoint of [conn.a, conn.b]) {
+      const list = allConns.get(endpoint);
+      if (list === undefined) allConns.set(endpoint, [conn]);
+      else if (!list.some((known) => known.id === conn.id)) list.push(conn);
+    }
+  }
+  return { winsById: allWins, connsByEndpoint: allConns };
+}
+
+/** The parked list without the connections whose teardown has been acknowledged. */
+export function withoutParkedConnections(
+  parked: ParkedWorkspace,
+  removed: ReadonlySet<string>,
+): ParkedWorkspace {
+  if (!parked.conns.some((conn) => removed.has(conn.id))) return parked;
+  return { wins: parked.wins, conns: parked.conns.filter((conn) => !removed.has(conn.id)) };
+}
+
+/**
+ * The parked list without the connections whose open peer is gone. A window can leave the canvas
+ * without a teardown (an undone tool toggle); its edge to a parked Chat then names a window id that
+ * a later window of the same type may take again, and reopening the Chat would attach it to a
+ * window it was never bound to. Each edge keeps only endpoints that are parked or open right now.
+ */
+export function pruneParkedConnections(
+  parked: ParkedWorkspace,
+  openWins: readonly AppWindow[],
+): ParkedWorkspace {
+  if (parked.conns.length === 0) return parked;
+  const live = new Set([...openWins.map((win) => win.id), ...parked.wins.map((win) => win.id)]);
+  const conns = parked.conns.filter((conn) => live.has(conn.a) && live.has(conn.b));
+  return conns.length === parked.conns.length ? parked : { wins: parked.wins, conns };
 }

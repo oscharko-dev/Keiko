@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { AppWindow, Connection } from "../windows/types";
-import { sanitizePersistedWorkspace } from "./workspace-persistence";
+import { MAX_WORKSPACE_WINDOWS, sanitizePersistedWorkspace } from "./workspace-persistence";
 import {
   NO_PARKED_WORKSPACE,
   mergeParkedWorkspace,
   parkOverLimit,
+  pruneParkedConnections,
   reopenParked,
   splitParkedWorkspace,
+  withoutParkedConnections,
+  workspaceTeardownIndex,
+  workspaceWindowCapacity,
 } from "./workspaceParking";
 
 function win(id: string, z: number, type: AppWindow["type"] = "chat", cfg = {}): AppWindow {
@@ -70,5 +74,46 @@ describe("parked Chats", () => {
     const change = reopenParked([win("chat-2", 2, "chat", { chatId: "same" })], parked, 1);
     expect(change?.reopened.wins).toEqual([]);
     expect(change?.parked.wins).toEqual([]);
+  });
+
+  it("gives every parked Chat a place of the layout's window cap", () => {
+    expect(workspaceWindowCapacity(NO_PARKED_WORKSPACE)).toBe(MAX_WORKSPACE_WINDOWS);
+    const parked = { wins: [win("chat-1", 1), win("chat-2", 2)], conns: [] };
+    expect(workspaceWindowCapacity(parked)).toBe(MAX_WORKSPACE_WINDOWS - 2);
+  });
+
+  it("indexes parked Chats and their connections for teardown, once per connection", () => {
+    const files = win("files-1", 3, "files");
+    const open = new Map([[files.id, files]]);
+    const openConns = new Map([["files-1", [conn("c0", "files-1", "chat-9")]]]);
+    const parked = { wins: [win("chat-1", 1)], conns: [conn("c1", "files-1", "chat-1")] };
+    const index = workspaceTeardownIndex(open, openConns, parked);
+    expect([...index.winsById.keys()].sort()).toEqual(["chat-1", "files-1"]);
+    expect(index.connsByEndpoint.get("files-1")?.map((c) => c.id)).toEqual(["c0", "c1"]);
+    expect(index.connsByEndpoint.get("chat-1")?.map((c) => c.id)).toEqual(["c1"]);
+    expect(openConns.get("files-1")).toHaveLength(1);
+    expect(workspaceTeardownIndex(open, openConns, NO_PARKED_WORKSPACE).winsById).toBe(open);
+  });
+
+  it("drops a parked edge whose open peer left the canvas, so a same-id window never inherits it", () => {
+    const parked = { wins: [win("chat-1", 1)], conns: [conn("c1", "files-1", "chat-1")] };
+    const stillOpen = [win("chat-2", 2), win("files-1", 3, "files")];
+    expect(pruneParkedConnections(parked, stillOpen)).toBe(parked);
+    const pruned = pruneParkedConnections(parked, [win("chat-2", 2)]);
+    expect(pruned).toEqual({ wins: parked.wins, conns: [] });
+    // A later Files window that takes the same id gets no edge when the Chat reopens.
+    const change = reopenParked([win("files-1", 4, "files")], pruned, 1);
+    expect(change?.reopened).toEqual({ wins: [win("chat-1", 1)], conns: [] });
+  });
+
+  it("drops only acknowledged connections from the parked list", () => {
+    const parked = {
+      wins: [win("chat-1", 1)],
+      conns: [conn("c1", "files-1", "chat-1"), conn("c2", "files-2", "chat-1")],
+    };
+    expect(withoutParkedConnections(parked, new Set(["c9"]))).toBe(parked);
+    expect(withoutParkedConnections(parked, new Set(["c1"])).conns.map((c) => c.id)).toEqual([
+      "c2",
+    ]);
   });
 });
