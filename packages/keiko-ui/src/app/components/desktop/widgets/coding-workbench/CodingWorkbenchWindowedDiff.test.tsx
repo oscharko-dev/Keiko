@@ -528,6 +528,23 @@ describe("opening a diff's file in the Editor", () => {
     });
   });
 
+  it("offers no button for a diff inside an answer, whose paths are model text", () => {
+    const open = opener();
+    const { files } = parse(syntheticPatch(1, 1, 3));
+    render(
+      <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={open}>
+        <CodingWorkbenchDiffFiles
+          surface="answer-diff"
+          files={files}
+          idPrefix="t-answer"
+          labels={labels}
+        />
+      </CodingWorkbenchOpenFileProvider>,
+    );
+    expect(screen.queryByRole("button", { name: /in the Editor$/u })).toBeNull();
+    expect(screen.getByText("src/generated/module-000.ts")).toBeDefined();
+  });
+
   it("offers no button for a deleted file and none without a root", () => {
     const open = opener();
     const { files } = parse(DELETED);
@@ -585,7 +602,7 @@ describe("opening a diff's file in the Editor", () => {
       render(
         <CodingWorkbenchOpenFileProvider root="/work/task" openEditorFile={opener(ok)}>
           <CodingWorkbenchDiffFiles
-            surface="answer-diff"
+            surface="tool-diff"
             files={files}
             idPrefix="t-ev"
             labels={labels}
@@ -598,7 +615,7 @@ describe("opening a diff's file in the Editor", () => {
       );
       const interaction = {
         interaction: "file-opened-in-editor",
-        surface: "answer-diff",
+        surface: "tool-diff",
         opened: ok,
       };
       expect(reports).toEqual([

@@ -49,7 +49,9 @@ export function useCodingWorkbenchOpenFile(
   const target = useContext(CodingWorkbenchOpenFileContext);
   const t = useCodingWorkbenchTranslate();
   return useMemo(() => {
-    if (target === null) return undefined;
+    // An answer's diff is model text: its paths need not name files of the run, so only the run's
+    // own changes and tool results open files.
+    if (target === null || surface === "answer-diff") return undefined;
     return {
       label: (path: string): string => t("codingWorkbench.diff.openInEditor", { path }),
       open: (path: string, line: number | undefined): void => {
