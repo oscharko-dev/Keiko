@@ -105,6 +105,7 @@ const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,251}$/u;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const RUNTIME_VERSION = /^\d+\.\d+\.\d+$/u;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/u;
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const HASH_CHUNK_BYTES = MIB;
 
 /** The closed vocabulary the Activity Log and the caller use for every refusal. */
@@ -173,6 +174,8 @@ export interface RetainedSessionManifest extends RetainedSessionBinding {
   readonly databaseBytes: number;
   readonly databaseSha256: string;
   readonly retainedAtMs: number;
+  /** The run whose private database was copied. Older entries lack this provenance. */
+  readonly retainedByRunId?: string | undefined;
   /** Absent when the session holds no schedule. */
   readonly scheduleModes?: RetainedScheduleModes | undefined;
 }
@@ -239,6 +242,7 @@ export interface RetainedSessionStore {
     readonly sessionId: string;
     readonly directory: string;
     readonly sourceDatabase: string;
+    readonly retainedByRunId?: string | undefined;
     /**
      * The settled run's effective mode: a schedule the entry did not hold before is recorded with
      * it, and a schedule it held keeps the narrower of the two. Absent records the narrowest mode.
@@ -347,7 +351,11 @@ class Store {
   }
 
   public retain(input: Parameters<RetainedSessionStore["retain"]>[0]): RetainResult {
-    if (!validBinding(input.binding) || !SESSION_ID.test(input.sessionId)) {
+    if (
+      !validBinding(input.binding) ||
+      !SESSION_ID.test(input.sessionId) ||
+      !validRetentionRunId(input.retainedByRunId)
+    ) {
       return { ok: false, reason: "session-mismatch" };
     }
     const staging = join(this.root, `.staging-${randomBytes(8).toString("hex")}`);
@@ -557,6 +565,7 @@ class Store {
       databaseBytes: hashed.bytes,
       databaseSha256: hashed.sha256,
       retainedAtMs: this.now(),
+      ...(input.retainedByRunId === undefined ? {} : { retainedByRunId: input.retainedByRunId }),
       ...(scheduleModes === undefined ? {} : { scheduleModes }),
     };
     writeFileSync(join(staging, MANIFEST_FILE), JSON.stringify(manifest), { mode: 0o600 });
@@ -825,7 +834,7 @@ function compareKeys(a: string, b: string): number {
 function parseManifest(value: unknown): RetainedSessionManifest | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const keys = Object.keys(value)
-    .filter((key) => key !== "continuationRouteDigest" && key !== "scheduleModes")
+    .filter((key) => !OPTIONAL_MANIFEST_KEYS.has(key))
     .sort(compareKeys);
   if (keys.length !== MANIFEST_KEYS.length || keys.some((key, i) => key !== MANIFEST_KEYS[i])) {
     return undefined;
@@ -833,9 +842,20 @@ function parseManifest(value: unknown): RetainedSessionManifest | undefined {
   const candidate = value as RetainedSessionManifest;
   return validBinding(candidate) &&
     validManifestEvidence(candidate) &&
+    validRetentionRunId(candidate.retainedByRunId) &&
     validScheduleModes(candidate.scheduleModes)
     ? candidate
     : undefined;
+}
+
+const OPTIONAL_MANIFEST_KEYS = new Set([
+  "continuationRouteDigest",
+  "retainedByRunId",
+  "scheduleModes",
+]);
+
+function validRetentionRunId(runId: unknown): boolean {
+  return runId === undefined || (typeof runId === "string" && RUN_ID.test(runId));
 }
 
 function validManifestEvidence(manifest: RetainedSessionManifest): boolean {
