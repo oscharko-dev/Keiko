@@ -268,6 +268,17 @@ export type NpmLaneSupervisorDiscovery =
       readonly sizeBytes: number;
     };
 
+function admittedSupervisorPath(
+  runtimeRoot: string,
+  target: DevLaneOpenCodeTarget,
+): string | undefined {
+  const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
+  const admitted =
+    isRegularFile(path) &&
+    trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)]);
+  return admitted ? path : undefined;
+}
+
 export function discoverNpmLaneRuntimeSupervisor(
   input: DevLaneOpenCodeDiscoveryInput,
 ): NpmLaneSupervisorDiscovery {
@@ -276,18 +287,18 @@ export function discoverNpmLaneRuntimeSupervisor(
   const approval = (input.npmLaneApprovals ?? NPM_LANE_RUNTIME_APPROVALS)[target];
   if (approval === undefined) return { outcome: "inactive" };
   try {
-    const packageRoot = npmLaneRuntimePackageRoots(input.env, approval.packageName)[0];
-    if (packageRoot === undefined) return { outcome: "inactive" };
-    const runtimeRoot = join(packageRoot, NPM_LANE_RUNTIME_DIR);
+    const packageRoots = npmLaneRuntimePackageRoots(input.env, approval.packageName);
+    if (packageRoots.length === 0) return { outcome: "inactive" };
     const pin = approval.runtimeSupervisor;
-    const path = join(runtimeRoot, runtimeSupervisorRelativePath(target));
-    const admitted =
-      pin !== undefined &&
-      isRegularFile(path) &&
-      trustedNativeHelperDirectory(runtimeRoot, target, [npmLaneRipgrepName(target)]);
-    return admitted
-      ? { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes }
-      : { outcome: "refused" };
+    if (pin === undefined) return { outcome: "refused" };
+    // Every installed copy carries the same compiled supervisor pin, so any copy whose supervisor is
+    // structurally admitted serves; a broken nearest copy never hides a later one that works.
+    const path = packageRoots
+      .map((packageRoot) => admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target))
+      .find((candidate) => candidate !== undefined);
+    return path === undefined
+      ? { outcome: "refused" }
+      : { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes };
   } catch (error) {
     emitServerDiagnostic(
       input.diagnostics,

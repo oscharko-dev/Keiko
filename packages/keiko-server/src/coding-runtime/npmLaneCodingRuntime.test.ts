@@ -594,6 +594,25 @@ describe("npm-lane OpenCode discovery on Windows", () => {
       expect(locate(install)).toEqual({ outcome: "refused" });
     });
 
+    it("finds a later copy's supervisor when the nearest copy npm keeps inside Keiko lacks one", () => {
+      const install = windowsInstall();
+      const keikoRoot = dirname(dirname(dirname(install.env.KEIKO_CLI_BIN_PATH ?? "")));
+      const nested = join(
+        keikoRoot,
+        "node_modules",
+        "@oscharko-dev",
+        "keiko-coding-runtime-win32-x64",
+      );
+      write(join(nested, "package.json"), JSON.stringify({ name: WINDOWS_PACKAGE }));
+      write(join(nested, "runtime", "native", "keiko-secure-workspace-read.exe"), HELPER, 0o755);
+      expect(locate(install)).toEqual({
+        outcome: "found",
+        supervisorPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+        sha256: sha256(SUPERVISOR),
+        sizeBytes: SUPERVISOR.length,
+      });
+    });
+
     it("is inactive when no runtime package is installed or the host is not Windows", () => {
       const install = windowsInstall();
       expect(locate(install, install.approval, "darwin")).toEqual({ outcome: "inactive" });
