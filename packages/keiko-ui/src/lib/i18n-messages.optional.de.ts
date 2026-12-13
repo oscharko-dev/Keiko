@@ -3567,6 +3567,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Jira-Verbindung ist nicht bereit. Öffne das Fenster Lokales Wissen und verifiziere die Verbindung.",
   "chat.jira.failure.authentication":
     "Jira hat das Token dieser Verbindung abgelehnt. Öffne das Fenster Lokales Wissen und ersetze das Token am Jira Pod.",
+  "chat.jira.failure.unsupportedVersion":
+    "Diese Jira-Version wird nicht unterstützt: Keiko benötigt Jira Data Center 10.3.0 oder neuer. Aktualisiere Jira oder wähle einen anderen Jira Pod.",
   "chat.jira.tool": "Jira-Aktion",
   "chat.jira.catalog.discover": "Jira-Aktionen finden",
   "chat.jira.catalog.describe": "Jira-Aktionen auswählen",

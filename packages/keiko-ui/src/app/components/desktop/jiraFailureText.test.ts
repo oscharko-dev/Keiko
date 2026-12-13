@@ -42,6 +42,10 @@ describe("the Jira card failure sentences", () => {
     expect(jiraFailureKey("JIRA_AUTHENTICATION_FAILED", "chat.jira.draft.unavailable")).toBe(
       "chat.jira.failure.authentication",
     );
+    // An unsupported release is not fixed by verifying the connection: its own sentence says so.
+    expect(jiraFailureKey("JIRA_POD_UNSUPPORTED_VERSION", "chat.jira.draft.unavailable")).toBe(
+      "chat.jira.failure.unsupportedVersion",
+    );
     expect(jiraFailureKey("NEW_CODE", "chat.jira.draft.unavailable")).toBe(
       "chat.jira.draft.unavailable",
     );

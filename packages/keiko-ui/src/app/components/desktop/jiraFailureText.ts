@@ -7,7 +7,8 @@ import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
  * needs verifying and a rejected token are not all "it failed". A code the card does not know keeps
  * the card's own general sentence, so no failure ever reads as nothing.
  */
-type JiraFailureKind = "unavailable" | "invalid" | "tooLarge" | "connection" | "authentication";
+type JiraFailureKind =
+  "unavailable" | "invalid" | "tooLarge" | "connection" | "authentication" | "unsupportedVersion";
 
 const KIND_BY_CODE: Readonly<Record<string, JiraFailureKind>> = {
   CHAT_WRITE_APPROVAL_UNAVAILABLE: "unavailable",
@@ -24,7 +25,7 @@ const KIND_BY_CODE: Readonly<Record<string, JiraFailureKind>> = {
   JIRA_POD_UNAVAILABLE: "connection",
   JIRA_POD_VERIFICATION_REQUIRED: "connection",
   JIRA_POD_CONNECTION_CHANGED: "connection",
-  JIRA_POD_UNSUPPORTED_VERSION: "connection",
+  JIRA_POD_UNSUPPORTED_VERSION: "unsupportedVersion",
   JIRA_AUTHENTICATION_FAILED: "authentication",
 };
 
@@ -34,6 +35,7 @@ export const JIRA_FAILURE_KEYS = {
   tooLarge: "chat.jira.failure.tooLarge",
   connection: "chat.jira.failure.connection",
   authentication: "chat.jira.failure.authentication",
+  unsupportedVersion: "chat.jira.failure.unsupportedVersion",
 } as const satisfies Record<JiraFailureKind, WidgetMessageKey>;
 
 export const JIRA_FAILURE_CODES: readonly string[] = Object.keys(KIND_BY_CODE);
