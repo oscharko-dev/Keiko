@@ -67,7 +67,7 @@ function refuseSharedCheckoutSwitch(
   exceptRunId?: string,
 ): void {
   const { root, branch } = write;
-  const liveBranch = readLocalCheckoutBinding(root)?.branch;
+  const liveBranch = readLocalCheckoutBinding(root, correlationId)?.branch;
   if (
     deps.workbenchCheckoutInUse?.(root, exceptRunId, liveBranch === branch ? branch : undefined) ===
     true

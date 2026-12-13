@@ -38,7 +38,7 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { runMigrations } from "../store/schema.js";
 import { buildActiveWorkspacePointerStoreOverDatabase } from "./active-store.js";
-import { withLocalCheckout } from "./local-checkout.js";
+import { readLocalCheckoutBinding, withLocalCheckout } from "./local-checkout.js";
 import { buildWorkspaceInstanceStoreOverDatabase } from "./store.js";
 import type { WorkspaceLifecycleService } from "./types.js";
 
@@ -182,6 +182,28 @@ describe("local checkout selection", () => {
     ).toThrow("The local checkout is unavailable.");
     expect(service.getActive()).toBeUndefined();
     expect(git("branch", "--show-current")).toBe("main");
+  });
+
+  it("records a body-free diagnostic when checkout admission cannot read the Git binding", () => {
+    const sink = createBufferedServerLogSink();
+    const correlationId = "req-unreadable-local-binding";
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      expect(
+        readLocalCheckoutBinding(join(root, "missing-checkout"), correlationId),
+      ).toBeUndefined();
+    } finally {
+      resetServerLogger();
+    }
+
+    expect(sink.events).toHaveLength(1);
+    expect(sink.events[0]).toMatchObject({
+      op: "task-workspace.lifecycle",
+      correlationId,
+      extra: { operation: "verify-head", failureKind: "REPOSITORY_UNREACHABLE" },
+    });
+    expect(JSON.stringify(sink.events)).not.toContain(root);
+    expect(JSON.stringify(sink.events)).not.toContain("missing-checkout");
   });
 
   it("binds a checkout registered under another spelling of the same directory (#4404)", () => {

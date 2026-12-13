@@ -22,6 +22,7 @@ import type { ActiveWorkspacePointerStore } from "./active-store.js";
 import { buildBinding } from "./binding.js";
 import {
   logWorkspaceLifecycle,
+  logWorkspaceLifecycleFailure,
   recordWorkspaceSelection,
   type WorkspaceActivityLogSeam,
   type WorkspaceSelectionEvidenceDeps,
@@ -246,6 +247,7 @@ function gitDirectoryIdentity(root: string, gitdir: string): string {
 /** Proves the existing Local workspace ID and live branch without altering the checkout. */
 export function readLocalCheckoutBinding(
   root: string,
+  correlationId?: string,
 ): { readonly workspaceId: string; readonly branch: string } | undefined {
   try {
     const state = readProductionWorkspaceGitState(root, root);
@@ -254,7 +256,19 @@ export function readLocalCheckoutBinding(
       workspaceId: `${LOCAL_PREFIX}${gitDirectoryIdentity(root, state.gitDir)}`,
       branch: state.branch,
     };
-  } catch {
+  } catch (cause) {
+    logWorkspaceLifecycleFailure(
+      {},
+      { operation: "verify-head", workspaceIdentitySeed: root, correlationId },
+      new TaskWorkspaceError(
+        "REPOSITORY_UNREACHABLE",
+        "The local checkout could not be inspected.",
+        [],
+        {
+          cause,
+        },
+      ),
+    );
     // Checkout admission treats an unproved branch as a potential switch.
     return undefined;
   }

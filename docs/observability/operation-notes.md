@@ -1417,10 +1417,11 @@ records the closed commit refusal cause `index-locked` (class `conflict`).
 A Local, folder, or managed selection emits its successful activation after the workspace row and
 pointer commit. A shared Local switch clears the affected peer pointers in that commit. When a
 failed Local switch leaves the checkout outcome unverifiable, `task-workspace.lifecycle` records
-`POINTER_DRIFT` with `retry-required` under the selection's correlation id. If a binding observer
-fails after commit, `task-workspace.binding-observer.failed` records the failure without the
-exception text, repository details, or the actor. Other observers still receive the committed
-change.
+`POINTER_DRIFT` with `retry-required` under the selection's correlation id. A checkout admission
+probe that cannot inspect the Git binding records `verify-head` with `REPOSITORY_UNREACHABLE` and
+the hashed workspace identity. If a binding observer fails after commit,
+`task-workspace.binding-observer.failed` records the failure without the exception text, repository
+details, or the actor. Other observers still receive the committed change.
 
 ## Coding Workbench request deadlines, Editor and window binding
 
