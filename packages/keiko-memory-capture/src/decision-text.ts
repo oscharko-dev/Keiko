@@ -784,12 +784,28 @@ function deniesAt(word: string): "english" | "german" | null {
 // negation inside the option phrase also denies it ("für die nicht brennbaren Möbel"): without a
 // gender lexicon it cannot be told from one before a time phrase ("für das nicht letzte Woche"), so
 // it fails closed. Another stretch ("Kork, nicht Filz") denies only its own option.
+// The negation opens the "zu" infinitive that is the choice only when "zu" follows it (at most one
+// word between) and exactly one lowercase verb after "zu" closes the clause: "Redis nicht zu
+// nutzen", "nicht mehr zu nutzen". A "zu" before a phrase ("nicht zu diesem Zeitpunkt", "die nicht
+// zu teuren Möbel") is no such infinitive, so the negation denies the choice.
+function closingInfinitive(words: readonly ClauseWord[], zu: number): boolean {
+  const verb = words[zu + 1];
+  const after = words[zu + 2];
+  return (
+    words[zu]?.word === "zu" &&
+    verb !== undefined &&
+    !verb.breaksClause &&
+    !verb.capitalized &&
+    (after === undefined || after.breaksClause)
+  );
+}
+
 function germanDeniesAt(scan: ClauseScan, at: number): boolean {
   const words = scan.words;
   return (
     deniesAt(words[at]?.word ?? "") === "german" &&
-    words[at + 1]?.word !== "zu" &&
-    words[at + 2]?.word !== "zu"
+    !closingInfinitive(words, at + 1) &&
+    !closingInfinitive(words, at + 2)
   );
 }
 

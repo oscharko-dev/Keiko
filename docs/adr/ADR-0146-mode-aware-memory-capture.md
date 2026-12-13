@@ -478,7 +478,9 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   ("I have not, as yet, chosen cork"), unless the choice is the "to" infinitive of "hesitate"; a
   German "nicht" inside the option phrase always denies the choice, also where it qualifies the
   noun ("für die nicht brennbaren Möbel"), because without a gender lexicon it cannot be told from
-  a time phrase ("für das nicht letzte Woche entschieden"); a reason is tied
+  a time phrase ("für das nicht letzte Woche entschieden"), and a "nicht zu" is the chosen
+  infinitive only when one lowercase verb after "zu" closes the clause ("Redis nicht zu nutzen",
+  not "nicht zu diesem Zeitpunkt"); a reason is tied
   to a stored value decision only when the value is an amount (digits or a number word, an
   optional article and closed amount qualifier before it, an optional closed unit after it), and
   not when a bracket in the message holds "for"/"für", "or"/"oder", an opening "and"/"und" or a

@@ -134,6 +134,8 @@ const NONE: Record<string, readonly string[]> = {
     "Ich habe mich für das nicht vor dem nächsten Treffen entschieden.",
     "Ich habe mich für das nicht letzte Woche entschieden.",
     "Ich habe mich für das nicht vergangenen Montag entschieden.",
+    "Ich habe mich für das nicht zu diesem Zeitpunkt entschieden.",
+    "Ich habe mich für die nicht zu teuren Möbel entschieden.",
     // A negation inside the option phrase cannot be told from one before a time phrase without a
     // gender lexicon, so it fails closed even where it qualifies the noun.
     "Ich habe mich für die nicht brennbaren Möbel entschieden.",
@@ -191,6 +193,8 @@ const SOME: Record<string, readonly string[]> = {
   "negation inside the choice": [
     "I chose not to use Redis.",
     "Ich habe beschlossen, Redis nicht zu nutzen.",
+    "Ich habe beschlossen, Redis nicht mehr zu nutzen.",
+    "Ich habe beschlossen, Redis nicht zu nutzen und Postgres zu behalten.",
     "I chose cork, not felt.",
     "Ich habe mich für Kork, nicht für Filz entschieden.",
     "Ich habe mich nicht für Kork, sondern für Filz entschieden.",
