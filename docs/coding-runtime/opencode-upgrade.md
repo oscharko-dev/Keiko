@@ -35,7 +35,8 @@ request after the upgrade merged (owner decision, 2026-11-06), so the upgrade's 
 reviewable.
 
 The weekly `OpenCode release watch` lane (`.github/workflows/opencode-release-watch.yml`) asks
-upstream for its newest published release. When it is newer than the pin, the lane files or updates
+upstream for its newest published release, reading every page of the release listing. A listing
+that is not complete within its page limit fails the run and leaves the issue as it is. When it is newer than the pin, the lane files or updates
 one issue titled `OpenCode <version> is available` that carries the upgrade report of section 2,
 step 1. The first run after the pin caught up closes it, and an issue closed earlier by hand is filed
 again on the next run. The lane never bumps anything itself: the fixtures need the real binary.

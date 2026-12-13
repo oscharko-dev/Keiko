@@ -337,14 +337,37 @@ export async function buildUpgradeReport(to, deps) {
   });
 }
 
+const RELEASES_PER_PAGE = 100;
+// Upstream lists a few hundred releases; a listing longer than this is not read as complete.
+export const RELEASE_PAGE_LIMIT = 20;
+
+/**
+ * Every upstream release, page by page. A page shorter than a full one ends the listing; a listing
+ * still full at the page limit, or a page that is not a list, fails the run, so an incomplete
+ * listing is never read as "current".
+ */
+async function allReleases(deps) {
+  const releases = [];
+  for (let page = 1; page <= RELEASE_PAGE_LIMIT; page += 1) {
+    const url = `${API_BASE}/releases?per_page=${String(RELEASES_PER_PAGE)}&page=${String(page)}`;
+    const entries = await fetchJson(deps, url);
+    if (!Array.isArray(entries)) throw new Error(`${url} did not answer a release list`);
+    releases.push(...entries);
+    if (entries.length < RELEASES_PER_PAGE) return releases;
+  }
+  throw new Error(
+    `upstream lists more than ${String(RELEASE_PAGE_LIMIT * RELEASES_PER_PAGE)} releases; the listing is incomplete`,
+  );
+}
+
 /**
  * The newest published upstream release when it is newer than the current pin, else `undefined`.
  * Drafts and prereleases never count, and the highest version wins: GitHub's "latest" is the most
  * recently created release, which a backport on an older line would take.
  */
 export async function newerUpstreamRelease(deps, current = PINS.pins[0].version) {
-  const releases = await fetchJson(deps, `${API_BASE}/releases?per_page=100`);
-  const versions = (Array.isArray(releases) ? releases : [])
+  const releases = await allReleases(deps);
+  const versions = releases
     .filter((release) => release?.draft === false && release.prerelease === false)
     .map((release) => String(release.tag_name ?? "").replace(/^v/u, ""))
     .filter((version) => VERSION_PATTERN.test(version))

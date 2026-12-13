@@ -4,6 +4,7 @@ import {
   admittedSurfaceDiff,
   breakingChanges,
   buildUpgradeReport,
+  RELEASE_PAGE_LIMIT,
   newerUpstreamRelease,
   renderUpgradeReport,
   sourceTreeDiff,
@@ -322,7 +323,7 @@ describe("newerUpstreamRelease", () => {
     ...extra,
   });
   const listing = (...releases) => ({
-    fetchFn: offlineFetch({ "/releases?per_page=100": releases }),
+    fetchFn: offlineFetch({ "/releases?per_page=100&page=1": releases }),
   });
 
   it("names the highest published release, numerically, even when a backport is newer", async () => {
@@ -358,6 +359,39 @@ describe("newerUpstreamRelease", () => {
     );
   });
 
+  it("follows the release pages, so a higher release on a later page still counts", async () => {
+    const fullPage = Array.from({ length: 100 }, (_, index) =>
+      published(`v2.5.${String(index + 2)}`, { prerelease: true }),
+    );
+    const deps = {
+      fetchFn: offlineFetch({
+        "/releases?per_page=100&page=1": fullPage,
+        "/releases?per_page=100&page=2": [published("v2.7.0"), published("v2.5.1")],
+      }),
+    };
+    await expect(newerUpstreamRelease(deps, "2.5.1")).resolves.toBe("2.7.0");
+  });
+
+  it("fails without an answer when the listing is still full at the page limit", async () => {
+    const fullPage = Array.from({ length: 100 }, () => published("v2.5.1"));
+    const requested = [];
+    const deps = {
+      fetchFn: async (url) => {
+        requested.push(url);
+        return new globalThis.Response(JSON.stringify(fullPage));
+      },
+    };
+    await expect(newerUpstreamRelease(deps, "2.5.1")).rejects.toThrow("listing is incomplete");
+    expect(requested).toHaveLength(RELEASE_PAGE_LIMIT);
+  });
+
+  it("fails when a release page is not a list", async () => {
+    const deps = { fetchFn: offlineFetch({ "/releases?per_page=100&page=1": { message: "x" } }) };
+    await expect(newerUpstreamRelease(deps, "2.5.1")).rejects.toThrow(
+      "did not answer a release list",
+    );
+  });
+
   it("fails when GitHub cannot answer, never reading that as current", async () => {
     await expect(newerUpstreamRelease({ fetchFn: offlineFetch({}) }, "2.5.1")).rejects.toThrow(
       "answered 404",
@@ -368,7 +402,7 @@ describe("newerUpstreamRelease", () => {
 describe("watchAnswer", () => {
   const deps = {
     fetchFn: offlineFetch({
-      "/releases?per_page=100": [{ tag_name: "v2.6.0", draft: false, prerelease: false }],
+      "/releases?per_page=100&page=1": [{ tag_name: "v2.6.0", draft: false, prerelease: false }],
     }),
   };
 
