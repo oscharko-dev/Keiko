@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
+import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import type {
   UpdatePreflightReport,
   UpdateRemediationStatusReport,
@@ -8,6 +9,7 @@ import type {
   UpdateSessionStatus,
 } from "@/lib/types";
 import { ApiError } from "@/lib/api";
+import { redeemCodingAppSessionPairingNavigation } from "@/lib/coding-app-session-client";
 import { UpdateWindow, type UpdateWindowApi } from "./UpdateWindow";
 import styles from "./UpdateWindow.module.css";
 import { UpdateStartupNotice } from "./UpdateStartupNotice";
@@ -2464,6 +2466,54 @@ describe("UpdateWindow", () => {
       expect(screen.getByText("Update verified by the local Keiko backend.")).toBeInTheDocument();
       expect(screen.queryByText(/Reconnecting to the local Keiko backend/i)).toBeNull();
       expect(api.fetchRemediationStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears unauthorized progress and reloads authoritative status after browser pairing", async () => {
+    vi.useFakeTimers();
+    const running = sessionStatus({ activeSession: session() });
+    const recovered = sessionStatus({
+      lastSession: session({
+        phase: "succeeded",
+        message: "Recovery verified by the local Keiko backend.",
+        cancelable: false,
+      }),
+    });
+    const api = apiFor({ status: running });
+    vi.mocked(api.fetchSessionStatus)
+      .mockResolvedValueOnce(running)
+      .mockRejectedValue(new ApiError("BROWSER_SESSION_REQUIRED", "Pairing required.", 401));
+    try {
+      render(<UpdateWindow api={api} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByRole("progressbar", { name: "Update progress" })).toBeVisible();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(screen.getByRole("alert")).toHaveTextContent("Pairing required.");
+      expect(screen.queryByRole("progressbar", { name: "Update progress" })).toBeNull();
+      expect(api.fetchSessionStatus).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        await redeemCodingAppSessionPairingNavigation({
+          readFragment: () =>
+            encodeCodingAppSessionPairingFragment({
+              requestId: "req_update-repair",
+              issuedAtMs: 1,
+              claim: "e".repeat(64),
+            }),
+          stripFragment: (): void => undefined,
+          postPairing: (): Promise<unknown> => {
+            vi.mocked(api.fetchSessionStatus).mockResolvedValue(recovered);
+            return Promise.resolve({ schemaVersion: "1" });
+          },
+        });
+      });
+      expect(screen.getByText("Recovery verified by the local Keiko backend.")).toBeVisible();
+      expect(screen.queryByRole("alert")).toBeNull();
     } finally {
       vi.useRealTimers();
     }

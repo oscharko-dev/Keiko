@@ -19,6 +19,9 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readActivityLogText } from "../../scripts/lib/activity-log-files.mjs";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./support/evidence.js";
+import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
+import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./support/file-history-2531.js";
+import { pairBrowserWorkspace } from "./support/paired-browser-state.js";
 
 // Issue #3405 (Epic #3403) - current browser qualification for the governed update UI. The test
 // boots the packaged CLI UI and opens Updates through the real Settings/startup entry points. Its
@@ -212,6 +215,7 @@ async function createOutageHarness(): Promise<OutageHarness> {
       KEIKO_UI_STATIC_ROOT: PACKAGED_STATIC_ROOT,
       KEIKO_CONFIG_FILE: configPath,
       KEIKO_E2E_UPDATE_OUTAGE: "1",
+      KEIKO_CODING_APP_SESSION_LAUNCHER_SECRET: FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET,
     },
   };
 }
@@ -246,14 +250,14 @@ function runOutageLifecycle(harness: OutageHarness, command: "start" | "stop" | 
   );
 }
 
-async function updateStatus(origin: string): Promise<JsonObject> {
-  const response = await fetch(`${origin}/api/update/session`, { cache: "no-store" });
+async function updateStatus(page: Page, origin: string): Promise<JsonObject> {
+  const response = await page.request.get(`${origin}/api/update/session`);
   if (!response.ok) throw new Error(`Update status returned ${String(response.status)}`);
   return (await response.json()) as JsonObject;
 }
 
-async function fetchUpdatePreflight(origin: string): Promise<JsonObject> {
-  const response = await fetch(`${origin}/api/update/preflight`, { cache: "no-store" });
+async function fetchUpdatePreflight(page: Page, origin: string): Promise<JsonObject> {
+  const response = await page.request.get(`${origin}/api/update/preflight`);
   if (!response.ok) throw new Error(`Update preflight returned ${String(response.status)}`);
   return (await response.json()) as JsonObject;
 }
@@ -805,6 +809,7 @@ async function seedSettingsWindow(
   locale: "en" | "de" = "en",
   origin: string = APP_ORIGIN,
 ): Promise<void> {
+  await pairBrowserWorkspace(page.request, origin);
   await page.addInitScript(
     ({ argument: { theme, highContrast, nextLocale }, storageKeys }) => {
       window.localStorage.setItem("keiko.theme", theme);
@@ -839,6 +844,7 @@ async function seedStartupOnly(
   theme: "dark" | "light",
   highContrast = false,
 ): Promise<void> {
+  await pairBrowserWorkspace(page.request, APP_ORIGIN);
   await page.addInitScript(
     ({ argument: { nextTheme, nextHighContrast }, storageKeys }) => {
       window.localStorage.setItem("keiko.theme", nextTheme);
@@ -848,7 +854,11 @@ async function seedStartupOnly(
       if (nextHighContrast) document.documentElement.dataset.hc = "more";
       else document.documentElement.removeAttribute("data-hc");
     },
-    await workspaceStorageArgs(page, { nextTheme: theme, nextHighContrast: highContrast }),
+    await workspaceStorageArgs(
+      page,
+      { nextTheme: theme, nextHighContrast: highContrast },
+      APP_ORIGIN,
+    ),
   );
 }
 
@@ -1900,14 +1910,6 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
     // server proves it is the outage fixture through the fixture-only release-impact entry it
     // injects, which no real catalog carries.
     expect(existsSync(join(harness.stateDir, "ui.log"))).toBe(false);
-    const offered = await fetchUpdatePreflight(harness.origin);
-    expect(offered, `real-BFF preflight:\n${JSON.stringify(offered, undefined, 2)}`).toHaveProperty(
-      "candidate",
-    );
-    expect(JSON.stringify(offered)).toContain(
-      "Exercises update recovery across a real local BFF outage.",
-    );
-
     await seedSettingsWindow(
       page,
       {
@@ -1918,12 +1920,20 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
       "en",
       harness.origin,
     );
+    const offered = await fetchUpdatePreflight(page, harness.origin);
+    expect(offered, `real-BFF preflight:\n${JSON.stringify(offered, undefined, 2)}`).toHaveProperty(
+      "candidate",
+    );
+    expect(JSON.stringify(offered)).toContain(
+      "Exercises update recovery across a real local BFF outage.",
+    );
+
     const settings = await openSettingsGeneral(page, harness.origin);
     const updateWindow = await openUpdateFromSettings(page, settings, /Update available/u);
     await updateWindow.getByRole("button", { name: "Install update" }).click();
 
     await expect
-      .poll(() => updateStatus(harness.origin))
+      .poll(() => updateStatus(page, harness.origin))
       .toMatchObject({
         activeSession: {
           phase: "running",
@@ -1943,8 +1953,20 @@ test("@real-bff-outage preserves accepted update progress and reconnects to dura
     await expect(updateWindow.getByLabel("Update progress")).toBeVisible();
 
     expect(runOutageLifecycle(harness, "restart")).toContain("Starting Keiko UI");
+    const paired = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.origin === harness.origin &&
+        url.pathname === "/api/coding-workbench/app-session/pair" &&
+        response.request().method() === "POST"
+      );
+    });
+    await page.evaluate((fragment) => {
+      window.location.hash = fragment;
+    }, editorM11PairingFragment("update-outage-recovery"));
+    expect((await paired).ok()).toBe(true);
     await expect
-      .poll(() => updateStatus(harness.origin))
+      .poll(() => updateStatus(page, harness.origin))
       .toMatchObject({
         activeSession: {
           phase: "restart-required",

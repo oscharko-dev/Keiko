@@ -29,6 +29,7 @@ import {
 } from "@/lib/api";
 
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
 import type {
   UpdatePreflightReport,
   UpdateRemediationAction,
@@ -1777,6 +1778,7 @@ async function loadRefreshProjection(
 
 export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNode {
   const t = useTranslate();
+  const sessionRedemptions = useCodingAppSessionRedemptions();
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [busy, setBusy] = useState<BusyAction>();
   const [checkFeedback, setCheckFeedback] = useState<string>();
@@ -1862,7 +1864,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
 
   useEffect(() => {
     void refresh("initial");
-  }, [refresh]);
+  }, [refresh, sessionRedemptions]);
 
   const visibleSession =
     state.status === "ready" ? sessionForDisplay(state.session, state.report) : undefined;
