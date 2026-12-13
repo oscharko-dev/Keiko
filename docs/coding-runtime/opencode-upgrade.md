@@ -76,9 +76,22 @@ The owner's steps:
    qualified against. For each package, pass the absolute path of the package staged in the scratch
    checkout:
    `node scripts/opencode-runtime-approval.mjs sign /absolute/path/to/scratch/<package-dir> --upstream-version <v> --commit <sha> --raw-schema-sha256 <hex> --protocol-surface-sha256 <hex>`.
-   Then check it with `verify /absolute/path/to/scratch/<package-dir>` in the same checkout, and
-   publish the package with a new version. `verify` trusts the keys compiled into that checkout; for
-   a key added after its tag, pass `--public-key <pem-file>`.
+   Then run the publication check `verify /absolute/path/to/scratch/<package-dir>` in the same
+   checkout on the final package, and publish it with a new version only when it passes. `verify`
+   runs the shipping build's own package admission (`judgeNpmLaneRuntimePackage`, the one discovery
+   runs): the signature against the keys compiled into that build, then the OpenCode payload,
+   license and SBOM, and the secure-read helper, Windows supervisor and native directory against
+   that build's compiled pins. A package with a rebuilt or missing helper fails here, not after
+   installation. `--public-key <pem-file>` only prints a diagnostic line about that key's signature
+   and never makes the check pass: a key the shipping release does not trust is refused there as
+   `key-untrusted`, so a new key first ships in a Keiko release.
+4. On an installation, the operator installs the new runtime package version beside Keiko
+   (`npm install -g <package>@<new version>`, or into the same prefix Keiko was installed to). npm
+   may keep the release Keiko was built against under Keiko's own `node_modules`; Keiko judges
+   every installed copy of the package through the same admission and runs the newest one that
+   verifies completely. A copy that does not verify never displaces one that does, and only the
+   copy that runs makes its signed version approved; another verified signed copy is logged as
+   `package-superseded`.
 
 Take the protocol surface digest from the upgrade report, never type it by hand. The script
 refuses a digest that differs from the pin's, and Keiko checks the live service against the pin's

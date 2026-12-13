@@ -33,6 +33,7 @@ import {
   isNewerOpenCodeVersion,
   npmLaneApprovalForPackage,
   settleSignedRuntimeAdmission,
+  type OpenCodeRuntimeAdmissionRefusal,
   type SignedRuntimePackageVerdict,
 } from "./opencodeRuntimeAdmission.js";
 import {
@@ -344,6 +345,8 @@ export interface NpmLanePackageJudgement {
   readonly discovery: DevLaneOpenCodeDiscovery;
   /** Present when the package carried an owner-signed approval that held. */
   readonly signedPin: OpenCodeRuntimeVersionPin | undefined;
+  /** Why an approval file the package carried does not hold; the compiled approval judged it. */
+  readonly approvalRefusal?: OpenCodeRuntimeAdmissionRefusal | undefined;
 }
 
 export interface NpmLanePackageJudgementInput {
@@ -370,6 +373,7 @@ export function judgeNpmLaneRuntimePackage(
   input: NpmLanePackageJudgementInput,
 ): NpmLanePackageJudgement {
   let signedPin: OpenCodeRuntimeVersionPin | undefined;
+  let approvalRefusal: OpenCodeRuntimeAdmissionRefusal | undefined;
   try {
     const admitted = npmLaneApprovalForPackage({
       runtimeRoot: input.runtimeRoot,
@@ -380,7 +384,7 @@ export function judgeNpmLaneRuntimePackage(
       diagnostics: input.diagnostics,
       trustedKeys: input.trustedKeys,
     });
-    signedPin = admitted.signedPin;
+    ({ signedPin, approvalRefusal } = admitted);
     const discovery = discoverNpmLanePackage(
       input.runtimeRoot,
       input.target,
@@ -388,7 +392,7 @@ export function judgeNpmLaneRuntimePackage(
       input.retiredTrees,
       signedPin,
     );
-    return { discovery, signedPin };
+    return { discovery, signedPin, approvalRefusal };
   } catch (error) {
     emitServerDiagnostic(
       input.diagnostics,
@@ -400,7 +404,7 @@ export function judgeNpmLaneRuntimePackage(
         redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
       }),
     );
-    return { discovery: refused("payload-tampered"), signedPin };
+    return { discovery: refused("payload-tampered"), signedPin, approvalRefusal };
   }
 }
 

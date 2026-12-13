@@ -16,8 +16,14 @@
 //                          Run it from a build of the Keiko version installations run, never from
 //                          the scratch checkout that staged the new release.
 //   verify <package-dir> [--public-key <pem-file>]
-//                          Checks the package's approval the way a Keiko built from this checkout
-//                          will: signature, payload digests, qualification and version order.
+//                          The publication check. Runs the shipping build's own package admission
+//                          (judgeNpmLaneRuntimePackage, the one discovery runs) on the final package:
+//                          the signature against the keys compiled into this build, the approval's
+//                          qualification and version order, the OpenCode payload, license and SBOM,
+//                          and the secure-read helper, Windows supervisor and native directory
+//                          against this build's compiled pins. Run it from a build of the shipping
+//                          Keiko version. `--public-key` only adds a diagnostic line about that
+//                          key's signature; it never makes the check pass.
 //
 // The private key never leaves the keychain except into this process's memory while signing, and
 // nothing here prints it.
@@ -41,16 +47,22 @@ const TARGET_BY_PACKAGE = {
 const SILENT_SINK = Object.freeze({ write: () => undefined });
 
 async function defaultDeps() {
-  const [trust, keychain, admission, pins, attestation] = await Promise.all([
+  const [trust, keychain, admission, pins, attestation, runtime, approvals] = await Promise.all([
     import("../packages/keiko-security/dist/opencode-runtime-approval-trust.js"),
     import("../packages/keiko-security/dist/macos-keychain.js"),
     import("../packages/keiko-server/dist/coding-runtime/opencodeRuntimeAdmission.js"),
     import("../packages/keiko-contracts/dist/opencode-runtime-pins.js"),
     import("../packages/keiko-security/dist/portable-tree-attestation.js"),
+    import("../packages/keiko-server/dist/coding-runtime/devLanePortableCodingRuntime.js"),
+    import("../packages/keiko-server/dist/coding-runtime/npmLaneRuntimeApprovals.js"),
   ]);
   return {
     trust,
     admission,
+    runtime,
+    // The shipping build's compiled package approvals and trusted keys; never a test seam here.
+    compiledApprovals: approvals.NPM_LANE_RUNTIME_APPROVALS,
+    trustedKeys: undefined,
     pinnedVersion: pins.OPENCODE_PINNED_VERSION,
     treeDigest: attestation.computePortableSidecarPayloadTreeDigest,
     platform: process.platform,
@@ -206,33 +218,46 @@ export function sign(packageDir, options, deps) {
   return { path: out, keyId: document.trust.keyId, version: body.upstream.version };
 }
 
-/** Checks a package's approval with the keys Keiko trusts, or with one named public key. */
+function approvalDocumentOf(packageDir) {
+  return JSON.parse(readFileSync(join(packageDir, ...APPROVAL_PATH), "utf8"));
+}
+
+/** Whether `publicKeyPem` signed the package's approval: a diagnostic, never a publication pass. */
+function signatureDiagnostic(packageDir, publicKeyPem, deps) {
+  const key = { keyId: deps.trust.openCodeRuntimeApprovalKeyId(publicKeyPem), publicKeyPem };
+  const trust = deps.trust.verifyOpenCodeRuntimeApproval(approvalDocumentOf(packageDir), [key]);
+  return trust.ok ? "signature-holds" : trust.reason;
+}
+
+const SILENT_LOG = Object.freeze({ write: () => undefined });
+
+/**
+ * The publication check: the package passes only when the shipping build's own admission, with
+ * its compiled keys and pins, admits the signed release it carries.
+ */
 export function verify(packageDir, options, deps) {
-  const keys =
-    options.publicKeyPem === undefined
-      ? deps.trust.KEIKO_OPENCODE_RUNTIME_APPROVAL_TRUSTED_KEYS
-      : [
-          {
-            keyId: deps.trust.openCodeRuntimeApprovalKeyId(options.publicKeyPem),
-            publicKeyPem: options.publicKeyPem,
-          },
-        ];
-  const document = JSON.parse(readFileSync(join(packageDir, ...APPROVAL_PATH), "utf8"));
-  const trust = deps.trust.verifyOpenCodeRuntimeApproval(document, keys);
-  if (!trust.ok) return { ok: false, reason: trust.reason };
-  const body = deps.admission.parseOpenCodeRuntimeApprovalBody(trust.approval);
-  if (body === undefined) return { ok: false, reason: "approval-malformed" };
   const facts = packageFacts(packageDir);
-  const digests = payloadDigests(facts, deps);
-  const matches =
-    body.target === facts.target &&
-    body.packageName === facts.packageName &&
-    Object.entries(digests).every(([key, value]) => body.payload[key] === value);
-  if (!matches) return { ok: false, reason: "payload-mismatch" };
-  // The same eligibility an installed build of this checkout's version applies at discovery.
-  const eligibility = deps.admission.signedApprovalEligibility(body);
-  if (eligibility !== undefined) return { ok: false, reason: eligibility };
-  return { ok: true, keyId: trust.keyId, version: body.upstream.version };
+  const compiled = deps.compiledApprovals[facts.target];
+  const diagnostic =
+    options.publicKeyPem === undefined
+      ? {}
+      : { diagnostic: signatureDiagnostic(packageDir, options.publicKeyPem, deps) };
+  if (compiled === undefined) return { ok: false, reason: "target-unapproved", ...diagnostic };
+  const judged = deps.runtime.judgeNpmLaneRuntimePackage({
+    runtimeRoot: join(packageDir, "runtime"),
+    target: facts.target,
+    compiled,
+    log: SILENT_LOG,
+    ...(deps.trustedKeys === undefined ? {} : { trustedKeys: deps.trustedKeys }),
+  });
+  if (judged.signedPin === undefined) {
+    return { ok: false, reason: judged.approvalRefusal ?? "approval-absent", ...diagnostic };
+  }
+  if (judged.discovery.outcome !== "activated") {
+    return { ok: false, reason: judged.discovery.reason, ...diagnostic };
+  }
+  const { keyId } = approvalDocumentOf(packageDir).trust;
+  return { ok: true, keyId, version: judged.signedPin.version, ...diagnostic };
 }
 
 function flags(args) {
@@ -275,9 +300,12 @@ function runVerify(packageDir, rest, deps, print) {
   const result = verify(resolve(packageDir), { publicKeyPem }, deps);
   print(
     result.ok
-      ? `Approval holds: OpenCode ${result.version}, key ${result.keyId}`
-      : `Approval refused: ${result.reason}`,
+      ? `Approval holds for the shipping build: OpenCode ${result.version}, key ${result.keyId}`
+      : `Approval refused by the shipping build: ${result.reason}`,
   );
+  if (result.diagnostic !== undefined) {
+    print(`Diagnostic only (not a publication check): --public-key ${result.diagnostic}`);
+  }
   return result.ok ? 0 : 1;
 }
 

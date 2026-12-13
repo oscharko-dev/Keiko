@@ -354,6 +354,8 @@ function verifiedBody(input: OpenCodeRuntimeAdmissionInput, document: unknown): 
 export interface NpmLanePackageApproval {
   readonly approval: NpmLaneRuntimeApproval;
   readonly signedPin?: OpenCodeRuntimeVersionPin | undefined;
+  /** Why an approval file the package carried does not hold (it is also logged). */
+  readonly approvalRefusal?: OpenCodeRuntimeAdmissionRefusal | undefined;
 }
 
 /**
@@ -375,7 +377,7 @@ export function npmLaneApprovalForPackage(
       : ({ ok: false, reason: "unreadable" } as const);
   if (!verified.ok) {
     recordAdmission(input.log, input.correlationId, verified.reason);
-    return { approval: input.compiled };
+    return { approval: input.compiled, approvalRefusal: verified.reason };
   }
   const { body } = verified;
   const compiledPin = openCodeRuntimeVersionPin(OPENCODE_PINNED_VERSION);
