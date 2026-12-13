@@ -271,11 +271,24 @@ doubt Keiko learns too little rather than too much, because nobody approves what
   stored it. A span from inside a sentence starts with a capital letter, a trailing comma or dash is
   dropped, and a resolved leading pronoun is replaced by what it stood for. Provenance keeps the exact
   span of the person's message it rests on (`evidenceSpan`, sealed at rest like the body) and the
-  person's turns it came from (`sourceMessageIds`). A decision keeps its reason in the key-value
-  payload, and a stated end in the future closes validity; both are parsed from the words, never
-  taken from the model. A stated end that has passed means the fact is over, so nothing is stored.
+  person's turns it came from (`sourceMessageIds`). A stated end in the future closes validity; it
+  is parsed from the words, never taken from the model. A stated end that has passed means the fact is over, so nothing is stored.
   A named calendar day such as “until March 14, 2027” or “bis zum 14. März 2027” ends on that local
   day. A day given without a year uses its next calendar occurrence, including February 29.
+- **Decisions (#4697, 2026-12-13).** The model classifies a choice and capture only verifies the
+  classification; no word list decides whether a choice was negated, taken back, hypothetical or
+  one-off, because such rules never converged across review rounds (#4684). Every item the model
+  reports as a decision, and every item of another type that carries a `decision` object, must
+  match the response schema exactly (`status`, `option`, `reason`; known keys, enums and types
+  only), carry `status: "chosen"`, quote its option from its own evidence, and quote any reason
+  from the person's words in this or the previous message (after Unicode NFC and whitespace
+  normalisation, case-sensitive). Anything else learns nothing and is dropped as
+  `decision-unstructured`, `decision-not-chosen` or `decision-unanchored`, so a choice the person
+  negated or took back is learned under no memory type. The check is the same whether the gateway
+  enforced the `json_schema` response format (`supportsResponseFormat`) or the model only read the
+  schema in the prompt, because a local model may offer no structured output. A decision keeps its
+  verified reason in the key-value payload. The extraction prompt grew from under 1000 to under
+  1400 characters for this classification; its effect on small models is measured in the lab.
 - **Admission.** The span appears verbatim in the person's message and ends at a clause boundary.
   A bare announcement such as "Ich habe eine neue Regel für meine Berichte" or "I have a new rule
   for my reports" states no rule content and is dropped as `not-entailed`. A concrete rule,
