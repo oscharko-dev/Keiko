@@ -714,7 +714,8 @@ async function prepareRetainedRetryUndoState(
     requestedMode: "supervised-coding",
     expectedWorkspace: { root: unrelated },
   });
-  if (!started.ok) throw new Error(JSON.stringify(started));
+  if (!started.ok || started.snapshot.runId === undefined)
+    throw new Error(JSON.stringify(started));
   completion.resolve("succeeded");
   await vi.waitFor(() => {
     expect(control.scheduledWakeHost().blocked()).toBe("undo-window");
