@@ -845,3 +845,9 @@ covered their heading at medium widths; that is fixed in #4690.
 digest and the compiled stylesheet digests changed. All four original producers passed in the Linux
 gates image (Node 26.13.1) on a clean checkout of the signed head the records name. No fixture or
 producer changed. The checked-in PNGs retain their original capture provenance.
+
+## Questions about the help guides — 2026-12-13 (#4654)
+
+All four original producers passed in the Linux gates image (Node 26.13.1) on a clean checkout of
+the signed head the records name, after the help answers were merged with the wrapping Settings
+tabs. No fixture or producer changed. The checked-in PNGs retain their original capture provenance.

@@ -1363,3 +1363,11 @@ no visible change, so the committed ones were kept.
 The records were renewed from a clean clone of `0b612dc41`. All nine cases passed in the Linux gates
 image with Node 26.13.1, and the Editor bundle record did not change. A pixel comparison of the 14
 captures showed no visible change, so the committed ones were kept.
+
+## Questions about the help guides — 2026-12-13 (#4654)
+
+The optional widget catalogs gained the texts of the questions a person asks the Keiko orb about a
+guide. The nine Chromium cases passed in the Linux gates image with Node 26.13.1. The three records
+were renewed from a clean clone of `0d0410a8c`, which also holds the wrapping Settings tabs. A pixel
+comparison of the 14 captures with the committed ones showed no visible change, so the committed
+ones were kept.
