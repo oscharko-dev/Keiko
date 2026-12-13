@@ -1225,8 +1225,15 @@ export function claimClause(evidence: string): string {
 }
 
 // "Ich nutze Excel, weil es früher besser war" is about now; only the claim's own tense counts.
+// A paired comma aside says nothing about the claim's tense: "Ich habe mich, ehrlich gesagt, für Kork
+// entschieden" is no past statement, "Ich habe, wie gesagt, Excel genutzt" still is.
+function withoutCommaAsides(claim: string): string {
+  const parts = claim.split(",");
+  return parts.length < 3 ? claim : `${parts[0] ?? ""} ${parts.at(-1) ?? ""}`;
+}
+
 function isPast(evidence: string): boolean {
-  const claim = claimClause(evidence);
+  const claim = withoutCommaAsides(claimClause(evidence));
   if (PAST_RE.test(claim) || PRETERITE_RE.test(claim)) return true;
   return PERFECT_AUXILIARY_RE.test(claim) && hasPastParticiple(claim);
 }

@@ -416,9 +416,14 @@ function limitWords(text: string): readonly string[] {
   });
 }
 
-// Where a limit's own words start once a connective and a limit preposition before them are skipped.
+// A word that narrows a limit to it alone: ", but only for this week", "– nur für diesen Monat".
+const LIMIT_RESTRICTORS: ReadonlySet<string> = new Set(["only", "just", "solely", "nur", "bloß"]);
+
+// Where a limit's own words start once a connective, a restricting word and a limit preposition
+// before them are skipped.
 function limitStart(words: readonly string[]): number {
-  const start = OPENING_CONNECTIVES.has(words[0] ?? "") ? 1 : 0;
+  let start = OPENING_CONNECTIVES.has(words[0] ?? "") ? 1 : 0;
+  if (LIMIT_RESTRICTORS.has(words[start] ?? "")) start += 1;
   return LIMIT_PREPOSITIONS.has(words[start] ?? "") ? start + 1 : start;
 }
 
@@ -516,8 +521,8 @@ interface ClauseWord {
 }
 
 function clauseWordsOf(clause: string): readonly ClauseWord[] {
-  const words = Array.from(clause.matchAll(/[\p{L}\p{N}-]+|[,;:–—]/gu), ([token]) => {
-    const word = token.toLowerCase();
+  const words = Array.from(clause.matchAll(/[\p{L}\p{N}'’-]+|[,;:–—]/gu), ([token]) => {
+    const word = token.toLowerCase().replaceAll("’", "'");
     return {
       word,
       breaksClause: !/\p{L}|\p{N}/u.test(token) || CLAUSE_JOINS.has(word),
@@ -756,6 +761,96 @@ export function choicesIn(clause: string): number {
   const verbs = scanClause(clause).verbs.size;
   const option = chosenOption(clause);
   return Math.max(verbs, option === undefined ? 0 : optionsListed(option.key));
+}
+
+// The words that deny a choice: "I did not choose", "I never chose", "Ich habe mich nicht für …
+// entschieden", "Ich habe Kork nie gewählt", "keinen Kork gewählt".
+const ENGLISH_NEGATORS: ReadonlySet<string> = new Set(["not", "never", "no"]);
+const GERMAN_NEGATORS: ReadonlySet<string> = new Set(["nicht", "nie", "niemals"]);
+
+function deniesAt(word: string): "english" | "german" | null {
+  if (ENGLISH_NEGATORS.has(word) || word.endsWith("n't")) return "english";
+  if (GERMAN_NEGATORS.has(word) || word.startsWith("kein")) return "german";
+  return null;
+}
+
+// Whether a negation in the choice verb's own stretch of the clause denies it. English denies a
+// choice before its verb ("did not choose"); after it, the negation is what was chosen ("chose not
+// to use Redis"). German denies it anywhere in the stretch ("mich nicht für Kork entschieden",
+// "wähle Kork nicht"), unless the negation opens a "zu" infinitive that is the choice ("beschlossen
+// Redis nicht zu nutzen"). Another stretch ("Kork, nicht Filz") denies only its own option.
+function stretchStart(words: readonly ClauseWord[], at: number): number {
+  let start = at;
+  while (start > 0 && words[start - 1]?.breaksClause !== true) start -= 1;
+  return start;
+}
+
+// An English negation denies the choice only before its verb; a German one anywhere, unless it
+// opens the "zu" infinitive that is the choice.
+function deniesHere(words: readonly ClauseWord[], at: number, verb: number): boolean {
+  const kind = deniesAt(words[at]?.word ?? "");
+  if (kind === "english") return at < verb;
+  return kind === "german" && words[at + 1]?.word !== "zu" && words[at + 2]?.word !== "zu";
+}
+
+function deniedIn(
+  words: readonly ClauseWord[],
+  from: number,
+  verb: number,
+): "english" | "german" | null {
+  for (let at = from; at < words.length && words[at]?.breaksClause !== true; at += 1) {
+    if (deniesHere(words, at, verb)) return deniesAt(words[at]?.word ?? "");
+  }
+  return null;
+}
+
+// Whether a stretch names an option: a "für" or a noun after the clause's first word.
+function namesOptionIn(words: readonly ClauseWord[], from: number, to: number): boolean {
+  for (let at = from; at < to; at += 1) {
+    const word = words[at];
+    if (REFLEXIVE_OPTION_WORDS.has(word?.word ?? "")) return true;
+    if (at > 0 && word?.capitalized === true) return true;
+  }
+  return false;
+}
+
+// A German verb at the clause's end also chooses what an earlier, undenied stretch names: "mich für
+// Kork, nicht für Filz entschieden", "nicht für Kork, sondern für Filz entschieden".
+function affirmedBefore(words: readonly ClauseWord[], start: number): boolean {
+  let from = 0;
+  for (let at = 0; at < start; at += 1) {
+    if (words[at]?.breaksClause !== true) continue;
+    if (namesOptionIn(words, from, at) && deniedIn(words, from, Number.MAX_SAFE_INTEGER) === null) {
+      return true;
+    }
+    from = at + 1;
+  }
+  return false;
+}
+
+function deniesVerb(words: readonly ClauseWord[], verb: number): boolean {
+  const start = stretchStart(words, verb);
+  const kind = deniedIn(words, start, verb);
+  return kind === "english" || (kind === "german" && !affirmedBefore(words, start));
+}
+
+// After an English negation a choice verb stands in its base form: "I didn't pick", "did not opt".
+const ENGLISH_BASE_CHOICES: ReadonlySet<string> = new Set(["pick", "select", "opt", "decide"]);
+
+function deniedVerbs(words: readonly ClauseWord[], verbs: ReadonlySet<number>): readonly number[] {
+  const base = words.flatMap(({ word }, index) =>
+    ENGLISH_BASE_CHOICES.has(word) && deniesAt(words[index - 1]?.word ?? "") === "english"
+      ? [index]
+      : [],
+  );
+  return [...verbs, ...base];
+}
+
+/** Whether every choice a clause states is denied, so it chose nothing. */
+export function isDeniedChoice(clause: string): boolean {
+  const scan = scanClause(clause);
+  const verbs = deniedVerbs(scan.words, scan.verbs);
+  return verbs.length > 0 && verbs.every((verb) => deniesVerb(scan.words, verb));
 }
 
 /**

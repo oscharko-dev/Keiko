@@ -23,6 +23,7 @@ import {
   isLimitOccasion,
   isOneOffChoice,
   isNearMissChoice,
+  isDeniedChoice,
   statesChoice,
   isOneOffOpening,
   opensOwnStatement,
@@ -619,6 +620,20 @@ function choiceIsAmbiguous(
   );
 }
 
+// A choice that could mean either compared option, nearly happened, or that the person denies
+// ("Ich habe mich nicht für Kork entschieden") chooses nothing, on every path.
+function choosesNothing(
+  type: MemoryType,
+  admission: Parameters<typeof choiceIsAmbiguous>[1],
+  turn: LearningTurn,
+): boolean {
+  return (
+    choiceIsAmbiguous(type, admission, turn) ||
+    isNearMissChoice(admission.claim) ||
+    (type === "decision" && isDeniedChoice(admission.claim))
+  );
+}
+
 function admitItem(
   item: RawSalienceItem,
   turn: LearningTurn,
@@ -645,7 +660,7 @@ function admitItem(
     turn.drop("past-statement");
     return null;
   }
-  if (choiceIsAmbiguous(type, admission, turn) || isNearMissChoice(admission.claim)) {
+  if (choosesNothing(type, admission, turn)) {
     turn.drop("uncertain");
     return null;
   }

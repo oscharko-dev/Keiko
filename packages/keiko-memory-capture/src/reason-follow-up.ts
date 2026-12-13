@@ -323,7 +323,7 @@ function statesFact(text: string, fact: KnownFact): boolean {
 // A bracket sets off an aside like a comma does, so a choice inside it is counted: "I chose cork for
 // the walls (and oak for the floor)".
 export function withoutBrackets(text: string): string {
-  return text.replaceAll(/\s*[()[\]]\s*/gu, ", ");
+  return ["(", ")", "[", "]"].reduce((plain, bracket) => plain.replaceAll(bracket, " , "), text);
 }
 
 // The parts of a message in which a choice may stand: its sentences, split where a further choice
