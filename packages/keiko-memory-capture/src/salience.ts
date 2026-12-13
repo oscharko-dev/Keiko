@@ -856,11 +856,19 @@ function knownDecisionNamed(
   return named ? { known, decision } : undefined;
 }
 
-// Whether the reason's sentence names any date at all; only then can the decision's own clause carry
-// a new end date, which admission alone decides.
-function namesDate(item: RawSalienceItem, turn: LearningTurn): boolean {
-  const sentence = turn.sentences.find((candidate) => isQuotedFrom(item.evidence, [candidate]));
-  return sentence !== undefined && statedDateEnd(sentence, turn.context.nowMs) !== null;
+// The end date the decision's own clause states, as admission derives it, at the message's own time;
+// null when the words state none or do not stand as the person's statement. No side effect: a reason
+// whose words cannot carry a new end date is still judged on its own.
+function statedDecisionEnd(item: RawSalienceItem, turn: LearningTurn): number | null {
+  const { userText, previousUserText } = turn.input;
+  const admission = admitProposedFact(withOriginalSpan(item, userText), userText, {
+    previousUserText,
+  });
+  if (!admission.admitted) return null;
+  return statedDateEnd(
+    admission.validityClause,
+    turn.input.sourceTimestampMs ?? turn.context.nowMs,
+  );
 }
 
 // A decision Keiko learned in the person's own scope and may change.
@@ -978,7 +986,8 @@ function reasonedDecision(later: LaterReason, turn: LearningTurn): SalienceOutco
     turn.drop("denied-content");
     return null;
   }
-  if (namesDate(item, turn)) return datedDecision(later, payload, evidence, turn);
+  const end = statedDecisionEnd(item, turn);
+  if (end !== null && end !== known.validUntil) return datedDecision(later, payload, turn);
   return reasonOutcome(later, payload, evidence, turn);
 }
 
@@ -1007,19 +1016,14 @@ function reasonOutcome(
 
 // A reason given together with a new end date for the decision itself: the decision, in its stored
 // words, is replaced through the governed validity change by one that carries both, so neither is
-// lost. The end date is the one admission derives from the decision's own clause; a date elsewhere in
-// the sentence, or the end the decision already has, changes nothing but the reason.
+// lost. Only a new end date from the decision's own clause takes this path (statedDecisionEnd).
 function datedDecision(
   later: LaterReason,
   payload: MemoryStructuredPayload,
-  evidence: string,
   turn: LearningTurn,
 ): SalienceOutcome | null {
   const fact = admitItem(later.item, later.index, turn);
   if (fact === null) return null;
-  if (fact.validUntil === null || fact.validUntil === later.known.validUntil) {
-    return reasonOutcome(later, payload, evidence, turn);
-  }
   const relation = {
     kind: "supersede",
     memoryId: later.known.id as MemoryId,

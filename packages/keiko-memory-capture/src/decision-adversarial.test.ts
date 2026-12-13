@@ -1396,6 +1396,30 @@ describe("third review round on #4699: strict rules, not single cases", () => {
     expect(supersedes(kept).map((outcome) => outcome.memoryId)).toEqual(["d-1"]);
   });
 
+  it("G20 a date in another clause neither replaces the decision nor costs its reason", async () => {
+    const cork = "I chose cork for my floor";
+    const known = [dec("d-1", cork, { latestInConversation: true })];
+    const cases = [
+      ["Because cork is quieter", "cork is quieter"],
+      ["I keep cork, because cork is quieter", "cork is quieter"],
+    ] as const;
+    for (const [evidence, reason] of cases) {
+      const text = `${evidence}, and I rent the flat until 2099-03-01.`;
+      const n = await numberOf(text, known, cork);
+      const item = fact(cork, evidence, {
+        type: "decision",
+        relation: "update",
+        related: n,
+        ...chose("cork", reason),
+      });
+      const out = await learn(text, [item], { knownFacts: known });
+      expect(supersedes(out)).toEqual([
+        expect.objectContaining({ memoryId: "d-1", basis: "details-added", reason }),
+      ]);
+      expect(candidates(out)).toEqual([]);
+    }
+  });
+
   it("G17 a choice not made blocks every spelling of its words", async () => {
     const text = "I prefer cork for this sample. I  prefer cork for this sample.";
     const items = [

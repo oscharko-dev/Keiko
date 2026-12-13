@@ -539,7 +539,8 @@ function noveltyOptions(
   vault: MemoryVaultStore,
   relation: LearnedFactRelation,
   trace: LearningTrace,
-  onDecision: (decision: LearnedRelationDecision) => void,
+  // The record a replacement superseded comes with "superseded".
+  onDecision: (decision: LearnedRelationDecision, superseded?: MemoryRecord) => void,
 ): NoveltyInsertOptions {
   const { seen } = trace;
   // The person may forget the turn while its embedding is computed.
@@ -562,7 +563,7 @@ function noveltyOptions(
     const applied = applyLearnedSupersession(vault, record, duplicateOf, seenFact, {
       restates: true,
     });
-    if (applied.superseded !== undefined) onDecision("superseded");
+    if (applied.superseded !== undefined) onDecision("superseded", applied.superseded);
     return applied.record;
   };
   if (relation.kind === "same-unconfirmed") {
@@ -580,7 +581,7 @@ function noveltyOptions(
         seen.get(relation.memoryId),
         { restates: relation.basis === "validity-changed" },
       );
-      if (applied.superseded !== undefined) onDecision("superseded");
+      if (applied.superseded !== undefined) onDecision("superseded", applied.superseded);
       return applied.record;
     },
   };
@@ -810,12 +811,14 @@ async function persistCandidate(
   const admission = admitFreshMemoryCapture(deps, mode, outcome, record);
   if (admission.kind === "rejected") return refuse(admission.reason);
   let decision: LearnedRelationDecision = "new";
+  let replaced: MemoryRecord | undefined;
   const outcomeOfInsert = await insertSalienceMemoryWithNoveltyGate(
     deps,
     vault,
     admission.record,
-    noveltyOptions(vault, outcome.relation, trace, (settled) => {
+    noveltyOptions(vault, outcome.relation, trace, (settled, superseded) => {
       decision = settled;
+      replaced = superseded;
     }),
   );
   if (outcomeOfInsert.kind === "suppressed" || outcomeOfInsert.kind === "disabled") {
@@ -829,32 +832,27 @@ async function persistCandidate(
   if (outcomeOfInsert.kind === "merged") {
     return { action: null, disposition: "merged" };
   }
-  return acceptedCandidate(deps, vault, outcome, outcomeOfInsert.record, trace);
+  return acceptedCandidate(deps, outcomeOfInsert.record, replaced, trace);
 }
 
 function acceptedCandidate(
   deps: UiHandlerDeps,
-  vault: MemoryVaultStore,
-  outcome: SalienceOutcome,
   inserted: MemoryRecord,
+  replaced: MemoryRecord | undefined,
   trace: LearningTrace,
 ): PersistedCandidate {
   const { mode, surface, correlationId } = trace;
   recordAutoAcceptedMemoryCaptureDecision(deps, mode, surface, inserted, correlationId);
   const stored = { action: acceptedMemoryAction(inserted), disposition: "accepted" } as const;
-  return addsReason(vault, outcome, inserted) ? { ...stored, reasonAdded: true } : stored;
+  return addsReason(replaced, inserted) ? { ...stored, reasonAdded: true } : stored;
 }
 
-// A replacement that gives a decision its first reason, such as a reason stated together with a new
-// end date, adds a reason as much as an in-place update does; restating one it had adds none.
-function addsReason(
-  vault: MemoryVaultStore,
-  outcome: SalienceOutcome,
-  stored: MemoryRecord,
-): boolean {
-  if (outcome.kind !== "candidate" || outcome.relation.kind !== "supersede") return false;
-  const before = vault.getMemory(outcome.relation.memoryId);
-  return reasonOfRecord(stored) !== undefined && reasonOfRecord(before) === undefined;
+// A replacement that actually superseded a decision without a reason and gives it one, such as a
+// reason stated together with a new end date, adds a reason as much as an in-place update does;
+// restating one it had, or storing a record beside it, adds none.
+function addsReason(replaced: MemoryRecord | undefined, stored: MemoryRecord): boolean {
+  if (replaced === undefined) return false;
+  return reasonOfRecord(stored) !== undefined && reasonOfRecord(replaced) === undefined;
 }
 
 function reasonOfRecord(record: MemoryRecord | undefined): string | undefined {
