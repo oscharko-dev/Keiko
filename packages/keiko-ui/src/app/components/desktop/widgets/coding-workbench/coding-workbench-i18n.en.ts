@@ -493,7 +493,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedWaiting":
     "A task from Chat is waiting for this window. This window still shows a run; press New task to put the task into the composer.",
   "codingWorkbench.composer.taskSeedUnread":
-    "A task from Chat is waiting for this window. It goes into the composer once this window has read its coding run.",
+    "A task from Chat is waiting for this window. It goes into the composer once this window has read its coding run; returning to this window reads it again.",
   "codingWorkbench.composer.activeRunElsewhere":
     "Another coding run is already active in this installation, so this window now shows it. Your task text was kept, so you can start it when that run ends.",
   "codingWorkbench.composer.workspaceMismatch":

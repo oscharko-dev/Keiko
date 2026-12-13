@@ -287,6 +287,41 @@ function admittedSupervisorPath(
   return admitted ? path : undefined;
 }
 
+/**
+ * The first copy's supervisor that is admitted. A copy whose check cannot read (a permission
+ * error, a file removed while it was judged) is not a match: it is reported body-free and the next
+ * copy is judged; with none left the discovery refuses.
+ */
+function firstMatchingSupervisor(
+  input: DevLaneOpenCodeDiscoveryInput,
+  packageRoots: readonly string[],
+  target: DevLaneOpenCodeTarget,
+  pin: NpmLaneRuntimeSupervisorApproval,
+): string | undefined {
+  for (const packageRoot of packageRoots) {
+    try {
+      const path = admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin);
+      if (path !== undefined) return path;
+    } catch (error) {
+      reportDiscoveryFailure(input, error);
+    }
+  }
+  return undefined;
+}
+
+function reportDiscoveryFailure(input: DevLaneOpenCodeDiscoveryInput, error: unknown): void {
+  emitServerDiagnostic(
+    input.diagnostics,
+    serverDiagnosticFromError({
+      correlationId: input.correlationId ?? randomUUID(),
+      operation: "coding.runtime.discover",
+      source: "coding.runtime.discovery",
+      error,
+      redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+    }),
+  );
+}
+
 export function discoverNpmLaneRuntimeSupervisor(
   input: DevLaneOpenCodeDiscoveryInput,
 ): NpmLaneSupervisorDiscovery {
@@ -300,27 +335,14 @@ export function discoverNpmLaneRuntimeSupervisor(
     const pin = approval.runtimeSupervisor;
     if (pin === undefined) return { outcome: "refused" };
     // Every installed copy is judged against the same compiled supervisor pin, layout and bytes, so
-    // the first copy whose supervisor matches serves; a damaged nearest copy never hides a later
-    // one that matches. The step attests the bytes it executes again (time of use).
-    const path = packageRoots
-      .map((packageRoot) =>
-        admittedSupervisorPath(join(packageRoot, NPM_LANE_RUNTIME_DIR), target, pin),
-      )
-      .find((candidate) => candidate !== undefined);
+    // the first copy whose supervisor matches serves; a damaged or unreadable nearest copy never
+    // hides a later one that matches. The step attests the bytes it executes again (time of use).
+    const path = firstMatchingSupervisor(input, packageRoots, target, pin);
     return path === undefined
       ? { outcome: "refused" }
       : { outcome: "found", supervisorPath: path, sha256: pin.sha256, sizeBytes: pin.sizeBytes };
   } catch (error) {
-    emitServerDiagnostic(
-      input.diagnostics,
-      serverDiagnosticFromError({
-        correlationId: input.correlationId ?? randomUUID(),
-        operation: "coding.runtime.discover",
-        source: "coding.runtime.discovery",
-        error,
-        redact: () => DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
-      }),
-    );
+    reportDiscoveryFailure(input, error);
     return { outcome: "refused" };
   }
 }

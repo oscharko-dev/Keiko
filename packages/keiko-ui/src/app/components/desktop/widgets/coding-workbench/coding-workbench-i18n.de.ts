@@ -522,7 +522,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.taskSeedWaiting":
     "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Es zeigt noch einen Lauf; drücke „Neue Aufgabe“, um die Aufgabe in das Eingabefeld zu übernehmen.",
   "codingWorkbench.composer.taskSeedUnread":
-    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Sie kommt in das Eingabefeld, sobald dieses Fenster seinen Coding-Lauf lesen konnte.",
+    "Eine Aufgabe aus dem Chat wartet auf dieses Fenster. Sie kommt in das Eingabefeld, sobald dieses Fenster seinen Coding-Lauf lesen konnte; beim Zurückkehren zu diesem Fenster wird er erneut gelesen.",
   "codingWorkbench.composer.activeRunElsewhere":
     "In dieser Installation läuft bereits ein anderer Coding-Lauf, deshalb zeigt dieses Fenster ihn jetzt an. Dein Aufgabentext bleibt erhalten, damit du ihn starten kannst, sobald dieser Lauf beendet ist.",
   "codingWorkbench.composer.workspaceMismatch":

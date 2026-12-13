@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   discoverNpmLaneOpenCode,
@@ -37,6 +37,20 @@ import {
   NPM_LANE_RUNTIME_APPROVALS,
   type NpmLaneRuntimeApproval,
 } from "./npmLaneRuntimeApprovals.js";
+
+// A listed path reads as an I/O failure while its digest is taken (a permission error or a file
+// removed while it was judged); every other path is hashed for real.
+const unreadablePaths = vi.hoisted(() => new Set<string>());
+vi.mock("../file-sha256.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../file-sha256.js")>();
+  return {
+    ...actual,
+    sha256FileSync: (path: string): string => {
+      if (unreadablePaths.has(path)) throw new Error("EACCES: permission denied");
+      return actual.sha256FileSync(path);
+    },
+  };
+});
 
 // Field defect 1.1.1 (#3577). The customer installs Keiko from npm because a desktop package needs
 // admin rights and an infrastructure approval they cannot get. The npm package carried no coding
@@ -636,6 +650,32 @@ describe("npm-lane OpenCode discovery on Windows", () => {
         sha256: sha256(SUPERVISOR),
         sizeBytes: SUPERVISOR.length,
       });
+    });
+
+    it("skips a nearest copy whose supervisor cannot be read for a later copy that matches", () => {
+      const install = windowsInstall();
+      const keikoRoot = dirname(dirname(dirname(install.env.KEIKO_CLI_BIN_PATH ?? "")));
+      const nested = join(
+        keikoRoot,
+        "node_modules",
+        "@oscharko-dev",
+        "keiko-coding-runtime-win32-x64",
+      );
+      write(join(nested, "package.json"), JSON.stringify({ name: WINDOWS_PACKAGE }));
+      write(join(nested, "runtime", "native", "keiko-secure-workspace-read.exe"), HELPER, 0o755);
+      const unreadable = join(nested, "runtime", "native", "keiko-runtime-supervisor.exe");
+      write(unreadable, SUPERVISOR, 0o755);
+      unreadablePaths.add(unreadable);
+      try {
+        expect(locate(install)).toEqual({
+          outcome: "found",
+          supervisorPath: join(install.runtimeRoot, "native", "keiko-runtime-supervisor.exe"),
+          sha256: sha256(SUPERVISOR),
+          sizeBytes: SUPERVISOR.length,
+        });
+      } finally {
+        unreadablePaths.clear();
+      }
     });
 
     it("is inactive when no runtime package is installed or the host is not Windows", () => {
